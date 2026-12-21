@@ -1,3 +1,4 @@
+import { Button } from "../../shared/ui/Button";
 import { ModelGlyph } from "./ModelGlyph";
 import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
 import { EXECUTOR_KIND_LABELS, formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
@@ -138,9 +139,9 @@ export function Enrollment({ worker, detail, detailStatus, detailError, onRetryD
             Worker details unavailable
             {detailError ? `: ${detailError}` : "."}
           </span>
-          <button type="button" className="button button-sm" onClick={onRetryDetail}>
+          <Button size="sm" onClick={onRetryDetail}>
             Retry
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

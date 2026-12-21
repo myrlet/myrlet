@@ -1,3 +1,4 @@
+import "../shared/ui/settings-dialog.css";
 /**
  * Admin Capabilities settings page (a modal over the workspace).
  *
@@ -9,6 +10,7 @@
  * stated plainly; the list is never edited locally, only re-read from the Hub.
  */
 
+import { Button, IconButton } from "../shared/ui/Button";
 import { useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { X } from "lucide-react";
@@ -124,14 +126,12 @@ export function CapabilitiesPanel({
               Tasks may require a listed name; Workers report the ones they provide.
             </p>
           </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close capabilities"
+          <IconButton
+            label="Close capabilities"
             onClick={onClose}
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
 
         <div className="dialog-body">
@@ -176,14 +176,14 @@ export function CapabilitiesPanel({
                 </span>
               </label>
               <div className="capability-add-actions">
-                <button
+                <Button
                   type="submit"
-                  className="button button-sm button-primary"
+                  size="sm" variant="primary"
                   aria-busy={busy ? "true" : undefined}
                   disabled={busy || name.trim() === "" || description.trim() === ""}
                 >
                   {busy ? "Adding…" : "Add capability"}
-                </button>
+                </Button>
               </div>
             </form>
           ) : (
@@ -198,7 +198,7 @@ export function CapabilitiesPanel({
             </div>
           ) : null}
 
-          <div className="capability-list-head">
+          <div className="settings-list-head">
             <h3 className="detail-section-title">Listed capabilities</h3>
             <span className="header-spacer" />
             {loading ? <span className="detail-refreshing">Loading…</span> : null}
@@ -213,7 +213,7 @@ export function CapabilitiesPanel({
           {list === null ? (
             /* The list container keeps a stable height while it loads, so the
                dialog never jumps vertically under the reader's cursor. */
-            <div className="capability-rows capability-rows-skeleton" aria-busy="true" aria-label="Loading capabilities">
+            <div className="settings-rows" aria-busy="true" aria-label="Loading capabilities">
               {[0, 1, 2].map((index) => (
                 <div className="capability-skeleton-row" key={index}>
                   <span className="skeleton-line" data-width="30%" />
@@ -223,11 +223,11 @@ export function CapabilitiesPanel({
               {error === null ? null : <p className="detail-empty">The list is unavailable.</p>}
             </div>
           ) : list.length === 0 ? (
-            <p className="detail-empty capability-rows-capability">
+            <p className="detail-empty settings-rows">
               No capabilities are listed. Tasks cannot require one until you add it.
             </p>
           ) : (
-            <ul className="capability-rows" aria-label="Listed capabilities">
+            <ul className="settings-rows" aria-label="Listed capabilities">
               {list.map((capability) => (
                 <CapabilityRow
                   key={capability.name}
@@ -268,21 +268,20 @@ function CapabilityRow({
   const confirming = pendingRemove !== null;
 
   return (
-    <li className="capability-row" data-capability={capability.name}>
-      <div className="capability-row-body">
-        <span className="capability-row-name mono">{capability.name}</span>
-        <span className="capability-row-description">{capability.description}</span>
+    <li className="settings-row" data-capability={capability.name}>
+      <div className="settings-row-body">
+        <span className="settings-row-name mono">{capability.name}</span>
+        <span className="settings-row-description">{capability.description}</span>
         <span
-          className="capability-row-created"
+          className="settings-row-created"
           title={`Added ${formatTimestamp(capability.createdAtMs)}`}
         >
           Added {formatRelativeTime(capability.createdAtMs)}
         </span>
       </div>
       {canRemove ? (
-        <button
-          type="button"
-          className="button button-sm button-danger"
+        <Button
+          size="sm" variant="danger"
           aria-label={`Remove capability ${capability.name}`}
           aria-busy={busy ? "true" : undefined}
           disabled={busy}
@@ -290,27 +289,25 @@ function CapabilityRow({
           onClick={(event) => openRemoveConfirm(true, event.currentTarget)}
         >
           {busy ? "Removing…" : "Remove"}
-        </button>
+        </Button>
       ) : null}
       {confirming && canRemove ? (
         <div
-          className="capability-row-confirm"
+          className="settings-row-confirm"
           role="group"
           aria-label={`Confirm remove ${capability.name}`}
           onKeyDown={removeConfirmKeyDown}
         >
-          <button
+          <Button
             ref={cancelRemoveRef}
-            type="button"
-            className="button button-sm"
+            size="sm"
             disabled={busy}
             onClick={cancelRemoveConfirm}
           >
             Cancel
-          </button>
-          <button
-            type="button"
-            className="button button-sm button-danger"
+          </Button>
+          <Button
+            size="sm" variant="danger"
             aria-label={`Confirm remove capability ${capability.name}`}
             aria-busy={busy ? "true" : undefined}
             disabled={busy}
@@ -320,7 +317,7 @@ function CapabilityRow({
             }}
           >
             {busy ? "Removing…" : "Confirm remove"}
-          </button>
+          </Button>
         </div>
       ) : null}
     </li>

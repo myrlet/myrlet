@@ -9,6 +9,7 @@
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
  */
 
+import { IconButton } from "../shared/ui/Button";
 import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../shared/ui/DropdownMenu";
 import type { HubClient } from "../api/client";
 import { useEffect, useState, useRef, type RefObject } from "react";
@@ -282,15 +283,14 @@ export function RightIsland(props: RightIslandProps) {
         className="settings-popover"
         finalFocus={interaction => interaction === "keyboard"}
         trigger={
-          <button
+          <IconButton
             ref={settingsTriggerRef}
-            type="button"
-            className="icon-button workspace-settings-trigger"
-            aria-label="Settings and theme"
+            className="workspace-settings-trigger"
+            label="Settings and theme"
             title="Settings and theme"
           >
             <Settings size={15} strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          </IconButton>
         }
       >
         <div className="settings-section-label mobile-drawer-item">Workspace</div>

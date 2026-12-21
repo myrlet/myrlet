@@ -22,7 +22,7 @@ import type { TaskPresentation } from "../model/taskPresentation";
 import { useTaskCardFacts } from "../state/TaskCardFacts";
 
 /** `detail` is the direct By Worker live-card mode; `densityFor` never returns it. */
-export type TaskCardDensity = AtlasDensity | "detail";
+type TaskCardDensity = AtlasDensity | "detail";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
@@ -436,7 +436,7 @@ export const TaskCard = memo(function TaskCard({
     : undefined;
   return (
     <div
-      className="triage flex min-w-0 flex-1 flex-col text-secondary"
+      className="triage"
       data-density={density}
       data-reading={readout ? true : undefined}
       data-status={m.status}

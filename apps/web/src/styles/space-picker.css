@@ -48,7 +48,6 @@
   cursor: not-allowed;
 }
 
-
 .space-picker-value {
   min-width: 0;
   max-width: 132px;
@@ -73,21 +72,7 @@
   transform: rotate(180deg);
 }
 
-.space-picker-menu {
-  position: fixed;
-  z-index: var(--z-workbench);
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: min(320px, calc(100vh - 16px));
-  padding: 5px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-popover);
-  overflow-y: auto;
-  animation: popover-enter 140ms var(--ease-out);
-}
+.space-picker-menu { gap: 1px; }
 
 /* Every option reserves the leading check and aligns its count on the right. */
 .space-picker-option {
@@ -161,7 +146,6 @@
     min-width: min(220px, calc(100vw - 92px));
     max-width: min(260px, calc(100vw - 92px));
   }
-
 
   .space-picker-value {
     max-width: 92px;

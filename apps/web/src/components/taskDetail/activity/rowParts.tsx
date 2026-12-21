@@ -1,5 +1,6 @@
 /** Shared chrome for one Activity timeline row: head, toggle, status/error badges, IO blocks. */
 
+import { Button } from "../../../shared/ui/Button";
 import type { ReactNode } from "react";
 import {
   Bell, Brain, ChevronRight, CircleAlert, CircleDashed, Copy, FileOutput, Layers, ListMinus,
@@ -202,20 +203,19 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide, tone = "out
     <div className="activity-io" data-io={tone}>
       <div className="activity-io-head">
         <span className="activity-io-label">{label}</span>
-        <button
-          type="button"
-          className="button button-sm button-ghost activity-io-copy"
+        <Button
+          size="sm" variant="ghost" className="activity-io-copy"
           onClick={onCopy}
           aria-label={`Copy ${copyName}`}
           title={`Copy ${copyName}`}
         >
           <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
           <span>Copy</span>
-        </button>
+        </Button>
         {onOpenWide === undefined ? null : (
-          <button type="button" className="button button-sm button-ghost activity-io-wide" onClick={onOpenWide}>
+          <Button size="sm" variant="ghost" className="activity-io-wide" onClick={onOpenWide}>
             Wide view
-          </button>
+          </Button>
         )}
       </div>
       <pre className="activity-io-value" tabIndex={0}>

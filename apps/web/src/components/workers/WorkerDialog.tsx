@@ -1,3 +1,4 @@
+import { IconButton } from "../../shared/ui/Button";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { Dialog } from "../../shared/ui/Dialog";
@@ -7,9 +8,9 @@ export function WorkerDialog({ title, children, close }: { title: string; childr
     <Dialog className="worker-pair-dialog worker-tool" label={title} onClose={close}>
       <header>
         <strong>{title}</strong>
-        <button className="icon-button" aria-label={`Close ${title}`} onClick={close}>
+        <IconButton label={`Close ${title}`} onClick={close}>
           <X size={16} />
-        </button>
+        </IconButton>
       </header>
       {children}
     </Dialog>

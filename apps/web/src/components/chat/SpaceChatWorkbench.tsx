@@ -1,3 +1,6 @@
+import { Button, IconButton } from "../../shared/ui/Button";
+import "./chat.css";
+import { EmptyState } from "../../shared/ui/EmptyState";
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, MessageSquare, RefreshCw, Send } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -143,11 +146,11 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   }
   return <WorkspaceDrawer label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
-    actions={<button className="icon-button" aria-label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></button>}>
-    {feed.error && <p role="status" className="hub-empty-hint">{feed.error}</p>}
-    {!located && feed.ready && !feed.error && <p role="status" className="hub-empty-hint">
+    actions={<IconButton label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></IconButton>}>
+    {feed.error && <EmptyState>{feed.error}</EmptyState>}
+    {!located && feed.ready && !feed.error && <EmptyState>
       {feed.busy ? "Finding message…" : feed.cursor ? "Message outside loaded history. Load older messages to continue." : "Message no longer available."}
-    </p>}
+    </EmptyState>}
     {!!routes.size && <>
       <div className="chat-routes-summary">
         <button type="button" aria-expanded={routesExpanded} onClick={() => setRoutesExpanded(open => !open)}>
@@ -174,9 +177,9 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         if (atEnd) setPending(0);
       }}>
       <div>
-        {feed.cursor && <button className="button button-sm" disabled={feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</button>}
-        {!feed.error && !feed.messages.length && <p className="hub-empty-hint">{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</p>}
-        {!!messages.length && !visible.length && <p className="hub-empty-hint">No matching messages on loaded pages.</p>}
+        {feed.cursor && <Button size="sm" disabled={feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</Button>}
+        {!feed.error && !feed.messages.length && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
+        {!!messages.length && !visible.length && <EmptyState>No matching messages on loaded pages.</EmptyState>}
         {visible.map(({ msg, task, header, deliveries }) => {
           const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
           const sender = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);
@@ -222,7 +225,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         onChange={e => setDraft(e.target.value)} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); } }} />
       {(guard || error) && <p role="alert">{guard || error}</p>}
       <div className="drawer-tools"><span>{names.size ? `${names.size}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter"}</span>
-        <button className="button button-sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</button></div>
+        <Button size="sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</Button></div>
     </form> : !canPost && <div className="drawer-tools">Read only</div>}
   </WorkspaceDrawer>;
 }

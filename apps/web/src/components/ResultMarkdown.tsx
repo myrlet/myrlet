@@ -1,3 +1,5 @@
+import { IconButton } from "../shared/ui/Button";
+import "../styles/result-markdown.css";
 import { githubLabel } from "../model/triage";
 /**
  * Read-only rendering of the latest Harness-written Markdown result.
@@ -82,14 +84,14 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
             return (
               <div className="result-code">
                 <pre>{children}</pre>
-                <button type="button" className="icon-button" title="Copy code" aria-label="Copy code"
+                <IconButton title="Copy code" label="Copy code"
                   onClick={event => {
                     // Markdown adds a final newline to code blocks. Never copy a soft wrap.
                     const code = event.currentTarget.previousElementSibling?.textContent;
                     if (code) onCopyText("code", code.replace(/\n$/, ""));
                   }}>
                   <Copy size={14} aria-hidden />
-                </button>
+                </IconButton>
               </div>
             );
           },

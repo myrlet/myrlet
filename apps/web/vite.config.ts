@@ -73,6 +73,8 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
+      cssCodeSplit: true,
+      assetsInlineLimit: 0,
       outDir: "dist",
       emptyOutDir: true,
       rollupOptions: {

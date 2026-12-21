@@ -1,18 +1,9 @@
-import type { RoundStats, SnapshotTaskSummary, TaskRecord, TaskStatus } from "../api/types";
+import type { SnapshotTaskSummary, TaskRecord, TaskStatus } from "../api/types";
 
 export type TaskTreeSource = SnapshotTaskSummary | TaskRecord;
 
 export function taskParentId(task: TaskTreeSource): string | null {
   return "task" in task ? task.task.parentTaskId : task.parentTaskId;
-}
-
-/**
- * The derived Round statistics every Task read carries. A list row built from a
- * full record and a row built from a Snapshot summary both read the same fields,
- * so a projection never invents counts from steps.
- */
-export function taskRoundStats(task: TaskTreeSource): RoundStats {
-  return task.rounds;
 }
 
 export function compareTasks(a: TaskTreeSource, b: TaskTreeSource): number {

@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../../shared/ui/Button";
 import { X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../../api/types";
@@ -54,12 +55,12 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   return <Dialog label="Pair a Worker" className="worker-pair-dialog" onClose={onClose} initialFocus={showCode ? copyRef : lifetimeRef}>
     <div className="pairing-card">
       <header className="pair-dialog-heading"><h2 id="pair-dialog-title" className="pairing-title">Pair a Worker</h2>
-        <button type="button" className="icon-button" aria-label="Close pairing dialog" onClick={onClose}><X size={16}/></button></header>
+        <IconButton label="Close pairing dialog" onClick={onClose}><X size={16}/></IconButton></header>
       {issued && command && showCode ? <div className="pairing-result">
         <span className="field-label">Pairing code</span><div className="pairing-code-line"><strong className="pair-code">{issued.enrollmentCode}</strong>
         <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span></div>
         <span className="field-label">Enrollment command</span><div className="terminal-bar"><code className="terminal-command">{command}</code>
-          <button ref={copyRef} type="button" className="button button-sm" onClick={() => onCopyText("enrollment command", command)}>Copy command</button></div>
+          <Button ref={copyRef} size="sm" onClick={() => onCopyText("enrollment command", command)}>Copy command</Button></div>
       </div> : <form className="pairing-controls" noValidate onSubmit={async e => {
         e.preventDefault(); if (busy) return;
         const ttlSeconds = Number(lifetime);
@@ -72,7 +73,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="ABCDEFGHJKMNPQRT" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
-        <div className="pairing-action"><button type="button" className="button button-ghost" disabled={busy} onClick={onClose}>Cancel</button><button type="submit" className="button button-primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</button></div>
+        <div className="pairing-action"><Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</Button></div>
       </form>}
     </div>
   </Dialog>;

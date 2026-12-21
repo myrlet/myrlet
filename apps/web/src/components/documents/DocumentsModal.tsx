@@ -1,3 +1,6 @@
+import "./documents.css";
+import { EmptyState } from "../../shared/ui/EmptyState";
+import { Button, IconButton } from "../../shared/ui/Button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { BookOpen, ChevronDown, History, Maximize2, RefreshCw, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -51,12 +54,12 @@ export function DocumentsModal(props: Props) {
   return <WorkspaceDrawer label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
     header={<h2><BookOpen size={16} />Board &amp; Memory <small className="truncate">{tab !== "Hub memory" && spaceId}</small></h2>}
     actions={<>
-      <button className="icon-button" aria-label="Wide reading" title="Wide reading" onClick={() => setWide(true)}><Maximize2 size={15} /></button>
-      <button className="icon-button" aria-label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></button>
+      <IconButton label="Wide reading" title="Wide reading" onClick={() => setWide(true)}><Maximize2 size={15} /></IconButton>
+      <IconButton label="Refresh document" disabled={editing} onClick={() => refresh(v => v + 1)}><RefreshCw size={14} /></IconButton>
     </>}>
     <div className="drawer-tools" role="group" aria-label="Document slots">
       {[...(spaceId ? ["Board", "Memory"] : []), "Hub memory"].map(name =>
-        <button className="button button-sm button-ghost" key={name} disabled={editing} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+        <Button size="sm" variant="ghost" key={name} disabled={editing} aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</Button>)}
     </div>
     <DocumentSlot key={`${id}-${version}`} {...props} id={id} setEditing={setEditing} onDirtyChange={setDirty}
       wide={wide} closeWide={() => setWide(false)} />
@@ -65,8 +68,8 @@ export function DocumentsModal(props: Props) {
         <strong>Discard unsaved changes?</strong>
         <span>Your draft will be lost if you close Board &amp; Memory.</span>
         <div className="drawer-tools">
-          <button type="button" className="button button-sm" onClick={() => setConfirmClose(false)}>Keep editing</button>
-          <button type="button" className="button button-sm button-danger" onClick={discardAndClose}>Discard &amp; close</button>
+          <Button size="sm" onClick={() => setConfirmClose(false)}>Keep editing</Button>
+          <Button size="sm" variant="danger" onClick={discardAndClose}>Discard &amp; close</Button>
         </div>
       </div>
     </Dialog>}
@@ -202,7 +205,7 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
         {doc && <span>Revision {doc.revision}</span>}
         {draftStatus && <span className="docs-draft">{draftStatus}</span>}
         {wideSections.length > 1 && <ResultSections headings={wideSections} documentReader={wideReader} />}
-        <button className="icon-button" aria-label="Close wide reading" onClick={finishWide}><X size={16} /></button>
+        <IconButton label="Close wide reading" onClick={finishWide}><X size={16} /></IconButton>
       </header>
       <div className="docs-reader" ref={wideReader}>
         {!doc ? error || "Loading document…" : markdown
@@ -211,10 +214,10 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
       </div>
     </Dialog>}
     {error && <div role="status" className="hub-empty-hint">{error}
-      {draft !== null && <div><button className="button button-sm" onClick={() => onCopyText("draft", draft)}>Copy draft</button>
-        <button className="button button-sm" onClick={() => { edit(null); setDoc(undefined); refresh(n => n + 1); }}>Discard &amp; reload</button></div>}
+      {draft !== null && <div><Button size="sm" onClick={() => onCopyText("draft", draft)}>Copy draft</Button>
+        <Button size="sm" onClick={() => { edit(null); setDoc(undefined); refresh(n => n + 1); }}>Discard &amp; reload</Button></div>}
     </div>}
-    {!doc ? !error && <p className="hub-empty-hint">Loading document…</p> : <>
+    {!doc ? !error && <EmptyState>Loading document…</EmptyState> : <>
       <div className="drawer-tools docs-meta">
         <div className="docs-info">
           <strong title={id}>Revision {doc.revision}</strong>
@@ -225,21 +228,21 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
         {!history && (!draftEditing || preview) && markdown && sections.length > 1 &&
           <ResultSections headings={sections} documentReader={reader} />}
         {draft === null ? <>
-          <button className="button button-sm button-ghost" aria-label="Revisions" title="Revisions" aria-pressed={history} onClick={() => { setRevisions(undefined); compare(undefined); showHistory(!history); }}><History size={13} /><span>Revisions</span></button>
-          {!canManage ? <span>Read only</span> : !history && <button className="button button-sm" onClick={() => edit(doc.markdown)}>Edit</button>}
-        </> : <button className="button button-sm" onClick={togglePreview}>{preview ? "Write" : "Preview"}</button>}
+          <Button size="sm" variant="ghost" aria-label="Revisions" title="Revisions" aria-pressed={history} onClick={() => { setRevisions(undefined); compare(undefined); showHistory(!history); }}><History size={13} /><span>Revisions</span></Button>
+          {!canManage ? <span>Read only</span> : !history && <Button size="sm" onClick={() => edit(doc.markdown)}>Edit</Button>}
+        </> : <Button size="sm" onClick={togglePreview}>{preview ? "Write" : "Preview"}</Button>}
       </div>
       {history ? <>
         {prior ? <>
           <div className="drawer-tools">
-            <DropdownMenu label="Prior revisions" align="start" trigger={<button className="button button-sm">rev {prior.revision} → rev {doc.revision} <ChevronDown size={12} /></button>}>
+            <DropdownMenu label="Prior revisions" align="start" trigger={<Button size="sm">rev {prior.revision} → rev {doc.revision} <ChevronDown size={12} /></Button>}>
               {revisions?.map(r => <MenuItem className="settings-menu-item" key={r.revision} onClick={() => compare(r)}>rev {r.revision} · {formatCompactDateTime(r.savedAtMs)}</MenuItem>)}
             </DropdownMenu>
-            {canManage && <button className="button button-sm button-ghost" onClick={() => edit(prior.markdown)}>Restore as draft</button>}
+            {canManage && <Button size="sm" variant="ghost" onClick={() => edit(prior.markdown)}>Restore as draft</Button>}
           </div>
           <pre className="docs-diff mono" aria-label="Changes from prior revision to current">{changes.map(({kind, text}, i) =>
             <span key={i} data-change={kind}>{kind === "added" ? "+ " : kind === "removed" ? "− " : "  "}{text}{"\n"}</span>)}</pre>
-        </> : !error && <p className="hub-empty-hint">{revisions ? "No prior revisions." : "Loading revisions…"}</p>}
+        </> : !error && <EmptyState>{revisions ? "No prior revisions." : "Loading revisions…"}</EmptyState>}
       </> : draft !== null && !preview ? (
         <textarea ref={editor} className="docs-editor mono" aria-label={`Edit ${id}`} disabled={saving || !canManage}
           value={draft} onChange={e => setDraft(e.target.value)} placeholder="Write Markdown…" />
@@ -250,8 +253,8 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
       )}
       {draft !== null && <div className="drawer-tools docs-footer">
         <span data-over={bytes > 65536 || undefined}>{bytes.toLocaleString()} / 65,536 bytes</span>
-        <button className="button button-sm" disabled={saving} onClick={() => edit(null)}>Cancel</button>
-        <button className="button button-primary button-sm" disabled={!canManage || saving || bytes > 65536 || !dirty} aria-busy={saving} onClick={save}>Save rev {doc.revision + 1}</button>
+        <Button size="sm" disabled={saving} onClick={() => edit(null)}>Cancel</Button>
+        <Button variant="primary" size="sm" disabled={!canManage || saving || bytes > 65536 || !dirty} aria-busy={saving} onClick={save}>Save rev {doc.revision + 1}</Button>
       </div>}
     </>}
   </>;

@@ -1,3 +1,5 @@
+import { Button } from "./Button";
+import "./json-viewer.css";
 /**
  * JSON viewer: a supplied record as a collapsible,
  * syntax-highlighted tree, with per-branch folding and the copy action.
@@ -221,25 +223,23 @@ export function JsonViewer({ value, onCopyText, label }: JsonViewerProps) {
         <span className="header-spacer" />
         <div className="json-controls">
           {(nested.size > 0 || canExpand) && (
-            <button
-              type="button"
-              className="button button-sm button-ghost"
+            <Button
+              size="sm" variant="ghost"
               onClick={() => setFolded(canExpand ? new Set() : nested)}
               title={canExpand ? "Expand every branch" : "Collapse every nested branch"}
             >
               {canExpand ? <ChevronsUpDown size={13} aria-hidden /> : <ChevronsDownUp size={13} aria-hidden />}
               <span>{canExpand ? "Expand all" : "Fold nested"}</span>
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className="button button-sm button-ghost"
+          <Button
+            size="sm" variant="ghost"
             onClick={copy}
             title={`Copy the full ${label}`}
           >
             <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
             <span>Copy JSON</span>
-          </button>
+          </Button>
         </div>
       </div>
       <div className="json-tree" aria-label={`${label} tree`} tabIndex={0}>

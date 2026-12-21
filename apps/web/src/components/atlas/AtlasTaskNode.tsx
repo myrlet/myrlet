@@ -111,7 +111,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const commonProps = {
     "data-outcome": outcome,
     "data-related": relatedToSelection || undefined,
-    className: "atlas-node flex flex-col overflow-hidden rounded-card text-ink",
+    className: "atlas-node",
     "data-task-id": task.id,
     "data-status": task.status,
     "data-kind": task.kind,

@@ -212,7 +212,7 @@ export function tokenCount(usage?: TokenUsage | null) {
   );
 }
 
-export function timeoutText(seconds?: number | null) {
+function timeoutText(seconds?: number | null) {
   if (seconds == null) return null;
   return seconds % 3600 === 0 && seconds > 0
     ? `${seconds / 3600}h`

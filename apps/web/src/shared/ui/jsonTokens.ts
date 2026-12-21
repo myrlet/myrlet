@@ -6,7 +6,7 @@
  * does not recognize stays `plain` and is rendered verbatim.
  */
 
-export type JsonTokenKind = "plain" | "key" | "string" | "number" | "literal" | "punct";
+type JsonTokenKind = "plain" | "key" | "string" | "number" | "literal" | "punct";
 
 export interface JsonToken {
   readonly text: string;

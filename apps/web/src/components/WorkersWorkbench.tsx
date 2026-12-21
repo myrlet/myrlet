@@ -1,3 +1,4 @@
+import "../styles/workers.css";
 import { ArrowLeft } from "lucide-react";
 import { DialogClose } from "../shared/ui/Dialog";
 import { useState } from "react";

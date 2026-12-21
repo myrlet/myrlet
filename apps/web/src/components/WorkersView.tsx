@@ -1,3 +1,6 @@
+import { Button } from "../shared/ui/Button";
+import "./workers/inventory.css";
+import { MasterDetail } from "../shared/ui/PanelLayout";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
@@ -152,8 +155,8 @@ export function WorkersView(props: WorkersViewProps) {
 
   const assignments = selected ? (claimsByWorker.get(selected.workerId) ?? NO_TASKS) : NO_TASKS;
   return (
-    <div className="fleet-split grid min-h-0 flex-1 md:grid-cols-[280px_minmax(0,1fr)]">
-      <aside className="fleet-rail min-h-0 overflow-y-auto bg-canvas" aria-label="Worker inventory">
+    <MasterDetail layout="inventory">
+      <aside className="fleet-rail" aria-label="Worker inventory">
         <header>
           <h2 className="visually-hidden">Workers</h2>
           {singleStatus && (
@@ -165,10 +168,10 @@ export function WorkersView(props: WorkersViewProps) {
             </div>
           )}
           {canManage && (
-            <button type="button" className="button button-sm button-primary" onClick={onOpenPairing}>
+            <Button size="sm" variant="primary" onClick={onOpenPairing}>
               <Plus size={14} />
               Pair worker
-            </button>
+            </Button>
           )}
         </header>
         {choices.length > 2 && <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
@@ -208,7 +211,7 @@ export function WorkersView(props: WorkersViewProps) {
         {!visible.length && <p className="muted">No matching workers.</p>}
       </aside>
       {selected ? (
-        <main key={selected.workerId} className="fleet-main min-h-0 overflow-y-auto overscroll-contain">
+        <main key={selected.workerId} className="fleet-main">
           <WorkerDetailCanvas
             worker={selected}
             access={access}
@@ -233,6 +236,6 @@ export function WorkersView(props: WorkersViewProps) {
       ) : (
         <p className="reading-empty">No workers enrolled yet.</p>
       )}
-    </div>
+    </MasterDetail>
   );
 }

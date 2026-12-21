@@ -1,3 +1,4 @@
+@layer panels {
 .task-diagnostic {
   --diagnostic-ink: var(--status-dispatched-fg);
   min-width: 0;
@@ -102,3 +103,4 @@
 .queue-diagnostic .context-values { margin-bottom: var(--space-3); }
 .queue-diagnostic .context-values div { flex-wrap: wrap; }
 .queue-diagnostic .context-values dt { min-width: 0; max-width: 100%; }
+}

@@ -3,6 +3,7 @@
  * Pure presentation; every action arrives as a callback.
  */
 
+import { Button } from "../../shared/ui/Button";
 import { History, Waypoints } from "lucide-react";
 
 interface AtlasEmptyBoardProps {
@@ -38,9 +39,9 @@ export function AtlasEmptyBoard({
       <div className="pane-empty atlas-empty">
         <Waypoints size={20} aria-hidden="true" />
         <span className="pane-empty-title">No Tasks match the current filters</span>
-        <button type="button" className="button button-sm" onClick={onClearFilter}>
+        <Button size="sm" onClick={onClearFilter}>
           {showAll ? "View all Tasks" : "Clear status filters"}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -57,14 +58,13 @@ export function AtlasEmptyBoard({
           {standaloneHistoryCount === 1 ? "task is" : "tasks are"} tucked below.
         </span>
         {onOpenHistory ? (
-          <button
-            type="button"
-            className="button button-sm"
+          <Button
+            size="sm"
             onClick={onOpenHistory}
           >
             <History size={13} strokeWidth={1.75} aria-hidden="true" />
             <span>Open History ({standaloneHistoryCount})</span>
-          </button>
+          </Button>
         ) : null}
       </div>
     );

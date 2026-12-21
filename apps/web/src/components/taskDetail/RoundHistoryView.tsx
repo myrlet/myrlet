@@ -1,3 +1,4 @@
+import { Button } from "../../shared/ui/Button";
 import { useRef, type RefObject } from "react";
 import { ArrowDown, ChevronRight, Copy, Fingerprint, ListChecks } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -39,10 +40,10 @@ function RoundDetailView({
     return (
       <div className="alert alert-error round-load-error" role="alert">
         <span>{error}</span>
-        <button type="button" className="button button-sm" disabled={read.loading} onClick={event => {
+        <Button size="sm" disabled={read.loading} onClick={event => {
           event.currentTarget.closest<HTMLElement>(".round-history-detail")?.focus({ preventScroll: true });
           read.retry();
-        }}>Retry</button>
+        }}>Retry</Button>
       </div>
     );
   }

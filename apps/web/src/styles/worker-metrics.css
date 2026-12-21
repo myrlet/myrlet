@@ -1,3 +1,4 @@
+@layer panels {
 .fleet-telemetry {
   padding-block: 6px 10px;
   color: var(--text-muted);
@@ -19,12 +20,11 @@
 .worker-metric-io { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .worker-metric-bar {
   height: 3px;
-  border-radius: var(--radius-sm);
   background: var(--border-subtle);
   overflow: hidden;
   margin-top: var(--space-1);
 }
-.worker-metric-bar-fill { height: 100%; border-radius: inherit; background: var(--accent); }
+.worker-metric-bar-fill { height: 100%; background: var(--accent); }
 .worker-metric-bar-fill[data-warn] { background: var(--status-queued-fg); }
 .fleet-telemetry[data-stale] .worker-metric-bar-fill { background: var(--text-muted); }
 @container fleet (max-width: 570px) {
@@ -37,10 +37,7 @@
 
 .resource-reading { padding-block: 6px; }
 .metrics-sparkline { grid-column: 1 / -1; width: 100%; height: 20px; stroke: var(--level-color, var(--status-running-fg)); stroke-width: 1.4; fill: none; }
-:is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
-:is(.resource-reading, .fleet-water span, .lane-resource)[data-level="critical"] { --level-color: var(--status-cancelled-fg); }
 .resource-reading[data-level] h4, .fleet-water [data-level] { color: var(--level-color); }
 .resource-reading[data-level] .worker-metric-bar-fill { background: var(--level-color); }
-.worker-metric-bar { border-radius: 0; }
-.worker-metric-bar-fill { border-radius: 0; }
 .worker-metrics-notice { color: var(--text-muted); }
+}

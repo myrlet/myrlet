@@ -1,8 +1,7 @@
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { type ReactNode, type RefObject } from "react";
-import { X } from "lucide-react";
-import { Dialog, DialogClose } from "../shared/ui/Dialog";
-import { Tooltip } from "../shared/ui/Tooltip";
+import { PanelHeader } from "../shared/ui/PanelLayout";
+import { Dialog } from "../shared/ui/Dialog";
 
 interface Props {
   label: string;
@@ -21,7 +20,7 @@ export function WorkbenchShell({ label, className = "", header, actions, childre
     <Dialog
       label={label}
       workbench
-      className={`bench flex flex-col overflow-clip bg-surface text-ink ${className}`}
+      className={`bench overflow-clip ${className}`}
       onClose={onClose}
       returnFocus={fallbackRef}
       onKeyDown={(event) => {
@@ -37,17 +36,7 @@ export function WorkbenchShell({ label, className = "", header, actions, childre
         }
       }}
     >
-      <header className="bench-bar">
-        {header}
-        <div className="bench-actions flex items-center gap-1 justify-self-end">
-          {actions}
-          <Tooltip label="Close (Esc)">
-            <DialogClose className="bench-close" aria-label="Close workbench">
-              <X size={16} />
-            </DialogClose>
-          </Tooltip>
-        </div>
-      </header>
+      <PanelHeader actions={actions}>{header}</PanelHeader>
       {children}
     </Dialog>
   );

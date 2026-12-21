@@ -28,7 +28,7 @@ export function WorkerRow({
     <button
       type="button"
       role="option"
-      className="fleet-row rounded-control text-left text-secondary"
+      className="fleet-row"
       aria-selected={selected}
       data-worker-id={worker.workerId}
       tabIndex={tabIndex}

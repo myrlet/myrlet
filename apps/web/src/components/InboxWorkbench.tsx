@@ -1,3 +1,6 @@
+import "./inbox.css";
+import { Button } from "../shared/ui/Button";
+import { MasterDetail } from "../shared/ui/PanelLayout";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronDown, Mail, MailOpen } from "lucide-react";
 import type { AnswerInboxRequest, InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
@@ -284,7 +287,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
           {!findUnread && more}
         </div>
       ) : (
-        <div ref={split} className="inbox-split" data-reading={reading || undefined} inert={children ? true : undefined}>
+        <MasterDetail ref={split} layout="stack" reading={reading} inert={children ? true : undefined}>
           <nav className="inbox-list" ref={list} aria-label="Messages" onKeyDown={event => {
             if (!isPlainKey(event)) return;
             const key = event.key.toLowerCase();
@@ -464,22 +467,21 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
                         </p>
                       )}
                       <div className="inbox-decision-actions">
-                        <button
+                        <Button
                           type="submit"
-                          className="button button-primary button-sm"
+                          variant="primary" size="sm"
                           disabled={readOnly || !connected || decisionBusy || (!selectedChoiceId && !freeTextAnswer.trim())}
                         >
                           {decisionBusy && decisionAction?.kind === "answer" ? "Submitting…" : "Submit answer"}
-                        </button>
+                        </Button>
                         {withdrawMessage && (
-                          <button
-                            type="button"
-                            className="button button-sm button-ghost"
+                          <Button
+                            variant="ghost" size="sm"
                             disabled={readOnly || !connected || decisionBusy}
                             onClick={() => void withdrawMessage(current)}
                           >
                             {decisionBusy && decisionAction?.kind === "withdraw" ? "Withdrawing…" : "Withdraw"}
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </form>
@@ -488,7 +490,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
               )}
             </div>
           </article>
-        </div>
+        </MasterDetail>
       )}
       {children}
     </WorkspaceDrawer>

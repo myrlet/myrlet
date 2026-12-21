@@ -1,6 +1,6 @@
 import type { SpaceAccessLevel, SpaceGrantList, WorkerRecord } from "../api/types";
 
-export const ACCESS_LABELS: Record<SpaceAccessLevel, string> = {
+const ACCESS_LABELS: Record<SpaceAccessLevel, string> = {
   read: "Read",
   collaborate: "Collaborate",
 };

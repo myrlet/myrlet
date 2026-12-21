@@ -15,13 +15,10 @@ export const NODE_HEIGHT = 192;
 /** Finished executions only need a two-line title and references. */
 export const FINISHED_HEIGHT = 104;
 export const NODE_HEIGHT_COMPACT = 176;
-/** Cancelled cards retain their reason. */
-export const NODE_HEIGHT_CANCELLED = NODE_HEIGHT_COMPACT;
 
 /** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(state: TaskState): number {
   if (state.kind === "execution" && state.status === "finished") return FINISHED_HEIGHT;
-  if (state.kind === "execution" && state.status === "cancelled") return NODE_HEIGHT_CANCELLED;
   return isTaskTerminal(state) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT;
 }
 

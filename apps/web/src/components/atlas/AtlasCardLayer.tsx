@@ -33,7 +33,7 @@ interface AtlasCardLayerProps {
   readonly onSelectTask: (taskId: string) => void;
 }
 
-export function AtlasCardLayerView({
+function AtlasCardLayerView({
   nodes,
   tileSize,
   summaryOnly,

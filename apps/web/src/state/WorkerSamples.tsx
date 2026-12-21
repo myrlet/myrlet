@@ -7,7 +7,7 @@ const Samples = createContext<History>(new Map());
 export const useWorkerSamples = (id: string) => useContext(Samples).get(id) ?? [];
 
 /** Snapshot has no history. Keep only distinct, ordered observations from this connection. */
-export function collectSamples(previous: History, workers: readonly WorkerRecord[]): History {
+function collectSamples(previous: History, workers: readonly WorkerRecord[]): History {
   const next = new Map<string, readonly WorkerMetricSampleRecord[]>();
   for (const worker of workers) {
     const sample = worker.metrics?.latest;

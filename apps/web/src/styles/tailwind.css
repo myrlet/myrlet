@@ -1,5 +1,8 @@
-@layer theme, base, legacy, components, utilities;
-@import "tailwindcss";
+@layer theme, base, legacy, panels, surfaces, components, utilities;
+/* Keep Markdown defaults below their reader overrides regardless of load order. */
+@layer legacy.markdown;
+@import "tailwindcss" source("../");
+@source not "../**/*.test.{ts,tsx}";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 @theme inline {
   --color-canvas: var(--bg-canvas);

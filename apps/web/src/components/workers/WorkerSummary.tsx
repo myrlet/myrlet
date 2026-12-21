@@ -1,3 +1,4 @@
+import { Button } from "../../shared/ui/Button";
 import { SpaceAccess, type SpaceAccessProps } from "./SpaceAccess";
 import { ModelGlyph } from "./ModelGlyph";
 import { WorkerMark } from "./WorkerMark";
@@ -150,7 +151,7 @@ export function WorkerDetailCanvas({
 
   return (
     <article className="worker-detail" aria-label={`${workerLabel(worker)} details`}>
-      <header className="fleet-identity flex flex-wrap items-center justify-between gap-2">
+      <header className="fleet-identity">
         <div>
           <div className="fleet-name">
             <WorkerMark id={worker.workerId} label={workerLabel(worker)} osFamily={workerOsFamily(worker)} />
@@ -197,35 +198,32 @@ export function WorkerDetailCanvas({
         </div>
         <div className="worker-detail-actions">
           {canApprove ? (
-            <button
-              type="button"
-              className="button button-sm button-primary"
+            <Button
+              size="sm" variant="primary"
               aria-label={`Approve ${worker.workerId}`}
               disabled={busy}
               onClick={() => void approve()}
             >
               Approve
-            </button>
+            </Button>
           ) : null}
           {worker.revoked && canManage && (
-            <button type="button" className="button button-sm" onClick={onOpenPairing}>
+            <Button size="sm" onClick={onOpenPairing}>
               Pair again
-            </button>
+            </Button>
           )}
           {onFocusWorker === undefined ? null : (
-            <button
-              type="button"
-              className="button button-sm worker-view-tasks"
+            <Button
+              size="sm" className="worker-view-tasks"
               title="Show this Worker's Tasks in the workspace"
               onClick={() => onFocusWorker(worker.workerId)}
             >
               View tasks ({taskCount}) <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
-            </button>
+            </Button>
           )}
           {canEdit ? (
-            <button
-              type="button"
-              className="button button-sm worker-edit-action"
+            <Button
+              size="sm" className="worker-edit-action"
               aria-label="Edit"
               title="Edit worker"
               data-active={editing ? "true" : undefined}
@@ -236,12 +234,12 @@ export function WorkerDetailCanvas({
             >
               <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>Edit</span>
-            </button>
+            </Button>
           ) : null}
-          <button className="button button-sm" onClick={() => setJson(true)}>
+          <Button size="sm" onClick={() => setJson(true)}>
             <Braces size={13} />
             JSON
-          </button>
+          </Button>
           {canEdit && (
             <DetailActionMenu label="More actions">
               <MenuItem className="activity-overflow-item" disabled={busy} onClick={() => request("rotate")}>
@@ -289,17 +287,15 @@ export function WorkerDetailCanvas({
 
       {canEdit && (pending === "rotate" || pending === "revoke") ? (
         <div className="worker-confirm" role="group" aria-label="Confirm credential action">
-          <button type="button" className="button button-sm" disabled={busy} onClick={cancel}>
+          <Button size="sm" disabled={busy} onClick={cancel}>
             Cancel
-          </button>
-          <button
-            type="button"
-            className={`button button-sm ${pending === "revoke" ? "button-danger" : "button-primary"}`}
+          </Button>
+          <Button size="sm" variant={pending === "revoke" ? "danger" : "primary"}
             disabled={busy}
             onClick={() => void (pending === "rotate" ? rotate() : revoke())}
           >
             {pending === "revoke" ? "Confirm revoke" : "Confirm rotate"}
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -320,13 +316,12 @@ export function WorkerDetailCanvas({
           <span className="field-label">New credential (shown once)</span>
           <div className="copy-row">
             <code className="code-block">{rotatedCredential}</code>
-            <button
-              type="button"
-              className="button button-sm"
+            <Button
+              size="sm"
               onClick={() => onCopyText("worker credential", rotatedCredential)}
             >
               Copy
-            </button>
+            </Button>
           </div>
         </div>
       ) : null}
@@ -348,7 +343,7 @@ export function WorkerDetailCanvas({
       </section>
       <WorkerMetricsSection worker={worker} online={online} />
 
-      <div className="fleet-lower grid gap-5">
+      <div className="fleet-lower">
         <section className="fleet-executions" aria-label="Occupied slots">
           <header className="worker-section-head">
             <span className="worker-section-title">Occupied slots</span>

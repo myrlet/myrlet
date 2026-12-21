@@ -9,6 +9,7 @@
  * finish, subtask, and retry belong to the CLI, never here.
  */
 
+import { Button } from "./shared/ui/Button";
 import { AuthGate } from "./components/AuthGate";
 import { BrandMark } from "./components/BrandMark";
 import { ToastStack } from "./components/ToastStack";
@@ -41,20 +42,18 @@ export default function App() {
               {hub.error ?? "The Hub could not be reached. Check that it is running and retry."}
             </p>
             <div className="session-restoring-actions">
-              <button
-                type="button"
-                className="button button-sm button-primary"
+              <Button
+                size="sm" variant="primary"
                 onClick={() => void hub.restore()}
               >
                 Retry
-              </button>
-              <button
-                type="button"
-                className="button button-sm"
+              </Button>
+              <Button
+                size="sm"
                 onClick={hub.showSignIn}
               >
                 Sign in instead
-              </button>
+              </Button>
             </div>
           </div>
         </main>

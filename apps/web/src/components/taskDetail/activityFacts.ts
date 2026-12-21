@@ -123,7 +123,7 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
 const PREVIEW_CHARS = 400;
 
 /** First non-empty line of text; CSS handles visual overflow naturally. */
-export function firstLine(text: string | null | undefined): string | null {
+function firstLine(text: string | null | undefined): string | null {
   if (text == null) return null;
   const line = text
     .split(/\r?\n/)
@@ -132,7 +132,7 @@ export function firstLine(text: string | null | undefined): string | null {
   return line ?? null;
 }
 
-export function preview(text: string | null | undefined): string | null {
+function preview(text: string | null | undefined): string | null {
   if (text == null || text === "") return null;
   return text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS)}…` : text;
 }

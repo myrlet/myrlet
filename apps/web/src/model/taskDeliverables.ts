@@ -1,7 +1,7 @@
 import type { TaskRecord } from "../api/types";
 import { classifyHref, linkTitle, type LinkKind } from "./triage";
 
-export type DeliverableKind = "pullRequest" | "issue" | "commit" | "file" | "document" | "link";
+type DeliverableKind = "pullRequest" | "issue" | "commit" | "file" | "document" | "link";
 
 export interface TaskDeliverable {
   readonly kind: DeliverableKind;

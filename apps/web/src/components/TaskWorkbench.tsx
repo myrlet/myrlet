@@ -1,3 +1,11 @@
+import "./taskDetail/task-detail.css";
+import "./taskDetail/DetailSection.css";
+import "./taskDetail/TaskDiagnostics.css";
+import "./taskDetail/raw-logs.css";
+import "./taskDetail/execution-feedback.css";
+import "../styles/round-history.css";
+import "./taskDetail/context.css";
+import "./taskDetail/task-workbench.css";
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { Activity, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Activity as ActivityIcon, ArrowDown, ArrowLeft, ArrowUp, History, Undo2 } from "lucide-react";
@@ -320,7 +328,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         />
       )}
       {task && (mode || coordination) ? (
-        <div ref={split} className="bench-split min-h-0 flex-1" key={task.id} inert={switching} aria-busy={switching || undefined}>
+        <div ref={split} className="bench-split" key={task.id} inert={switching} aria-busy={switching || undefined}>
           <TaskContext
             task={task}
             hub={previous ? { ...hub, selectedTree: previous.tree } : hub}
