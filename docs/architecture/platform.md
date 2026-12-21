@@ -45,7 +45,7 @@ Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Doc
 
 ## Embedded Web UI
 
-`apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). UI serving, the `uiEnabled` toggle, and the API-only fallback are owned by [Hub API — Embedded Web UI](hub-api.md#embedded-web-ui-admin-only). The visual and interaction system is owned by [UI Design System](../../DESIGN.md#web-ui-design-system).
+`apps/web` (React/TypeScript/Vite) builds to `apps/web/dist`, which the `hub` build script embeds into the `hub` binary at compile time (no runtime filesystem dependency). UI serving, the `uiEnabled` toggle, and the API-only fallback are owned by [Hub API — Embedded Web UI](hub-api.md#embedded-web-ui-admin-only). The visual and interaction system is owned by [UI Design System](../contributing/design.md#web-ui-design-system).
 
 ### Web Surface Boundary: Observe + Light Actions
 

@@ -1,6 +1,6 @@
 {"id":1,"result":{"userAgent":"myrlet-capture/0.172.0"}}
-{"id":2,"result":{"thread":{"id":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","model":"group/deepseek","modelProvider":"magpie"},"model":"group/deepseek"}}
-{"method":"thread/started","params":{"thread":{"id":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","model":"group/deepseek","modelProvider":"magpie"}}}
+{"id":2,"result":{"thread":{"id":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","model":"group/deepseek","modelProvider":"mock-gateway"},"model":"group/deepseek"}}
+{"method":"thread/started","params":{"thread":{"id":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","model":"group/deepseek","modelProvider":"mock-gateway"}}}
 {"method":"thread/status/changed","params":{"threadId":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","status":{"type":"active","activeFlags":[]}},"emittedAtMs":1796635024656}
 {"method":"turn/started","params":{"threadId":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","turn":{"id":"01a24fca-dcf2-7c73-ad3b-fd9df11b4e9b","rootTurnId":"01a24fca-dcf2-7c73-ad3b-fd9df11b4e9b","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1796635024,"completedAt":null,"durationMs":null}},"emittedAtMs":1796635024657}
 {"method":"item/started","params":{"item":{"type":"userMessage","id":"01a24fca-eb3f-7783-97ec-547fa42d1c87","clientId":null,"content":[{"type":"text","text":"Run `echo hi` with bash, then reply DONE.","text_elements":[]}],"startedAtMs":1796635028288,"completedAtMs":null},"threadId":"01a24fca-dc77-78f1-b9c6-6591bcce9dea","turnId":"01a24fca-dcf2-7c73-ad3b-fd9df11b4e9b"}}

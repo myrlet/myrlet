@@ -107,7 +107,7 @@ More integrations are planned. See [Harness setup](docs/guides/harness-setup.md)
 | Coordinate tasks and review results | [Task workflow](docs/guides/tasks.md) · [Owner Agent guide](docs/guides/agent-integration.md) |
 | Connect an agent | [Agent skill](skills/myrlet/SKILL.md) · [CLI reference](skills/myrlet/references/cli.md) |
 | Operate a Hub | [Deployment](docs/guides/deployment.md) · [Operations](docs/guides/operations.md) · [Backup and recovery](docs/guides/backup-and-recovery.md) |
-| Understand the design | [Product principles](PRODUCT.md#product-principles) · [Architecture](docs/architecture/README.md) |
+| Understand the design | [Product principles](docs/contributing/product.md#product-principles) · [Architecture](docs/architecture/README.md) |
 
 ## Status and contributing
 

@@ -14,7 +14,7 @@ for (const file of ts.sys.readDirectory("src", [".ts", ".tsx"], ["**/*.test.*"])
       (file.startsWith("src/model/") && /^(src\/(components|state|shared\/ui|api\/(?!types))|react\b|zustand\b)/.test(target)) ||
       (file.startsWith("src/state/") && target.startsWith("src/components/"));
     if (invalid) {
-      console.error(`${file} cannot import ${name}. See Frontend ownership in DESIGN.md.`);
+      console.error(`${file} cannot import ${name}. See Frontend ownership in docs/contributing/design.md.`);
       process.exitCode = 1;
     }
   }

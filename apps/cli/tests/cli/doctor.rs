@@ -408,11 +408,13 @@ fn http_date_now() -> String {
     let days = seconds.div_euclid(86_400);
     let remainder = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
+    let weekdays = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    let weekday = weekdays[days.rem_euclid(7) as usize];
     let months = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     format!(
-        "Sun, {day:02} {} {year:04} {:02}:{:02}:{:02} GMT",
+        "{weekday}, {day:02} {} {year:04} {:02}:{:02}:{:02} GMT",
         months[(month - 1) as usize],
         remainder / 3_600,
         (remainder % 3_600) / 60,

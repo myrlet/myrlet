@@ -1,7 +1,7 @@
 /**
  * Pure formatting and projection helpers for Worker resource metrics (#232).
  *
- * Truthfulness rules (`DESIGN.md` & Issue #232 F1/F6/F8):
+ * Truthfulness rules (`docs/contributing/design.md` & Issue #232 F1/F6/F8):
  * - Unknown / `null` values always format as `"—"`, never `0`.
  * - Observed `0` stays `0` (`0c`, `0 B`, `0 B/s`).
  * - Never invent percentages when capacity is `null` or `<= 0`.

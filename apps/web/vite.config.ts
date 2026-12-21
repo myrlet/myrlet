@@ -87,7 +87,7 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       globals: true,
       /* One active suite. The former parked UI tests were recovered into
-         `src/` or removed with the interfaces they targeted; see TESTS.md. */
+         `src/` or removed with the interfaces they targeted; see docs/contributing/web-tests.md. */
       include: ["src/**/*.{test,spec}.{ts,tsx}"],
       exclude: ["node_modules/**", "dist/**"],
     },

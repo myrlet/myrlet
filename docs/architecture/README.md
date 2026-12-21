@@ -2,7 +2,7 @@
 
 This directory is the **single normative contract** for Myrlet's first release (`0.1.0`).
 
-Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines. The [Product brief](../../PRODUCT.md) explains why these independent execution environments are connected.
+Myrlet is a self-hosted, single-Hub, cross-host Task Broker connecting Humans, Owner Agents, and enrolled Workers across machines. The [Product brief](../contributing/product.md) explains why these independent execution environments are connected.
 
 > **Core boundary:** Hub owns Task and Worker facts. Owner Agents make decisions. Workers execute independently.
 > Hub persists information, enforces authorization, and applies the explicit Task coordination and selection rules defined by this contract. It does not interpret capabilities, choose models on semantic grounds, decide task decomposition, assess Deliverables, or determine the next business action.
