@@ -463,6 +463,7 @@ body:has(.bench) .workspace-view-layer * {
 
 /* ---- 3. Topology Column + Collapsible Bottom History Ledger ---- */
 .topology-column {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
@@ -504,12 +505,12 @@ body:has(.bench) .workspace-view-layer * {
   .workspace-stage:has(.workspace-drawer) > .workspace-split { visibility: hidden; }
 }
 .timeline-tools, .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }
-.timeline-tools button, .signal-strip button, .digest-body button, .jump-errors { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); color: inherit; background: transparent; border: none; border-radius: var(--radius-md); font: inherit; cursor: pointer; }
+.timeline-tools button, .signal-strip button, .digest-body button { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); color: inherit; background: transparent; border: none; border-radius: var(--radius-md); font: inherit; cursor: pointer; }
 .timeline-tools button:hover, .signal-strip button:hover, .digest-body button:enabled:hover { background: var(--bg-hover); }
 .signal-strip, .digest-body { border-bottom: 1px solid var(--border-subtle); background: var(--bg-surface); color: var(--text-secondary); font-size: var(--type-fact); padding-inline: var(--space-3); }
 .signal-strip { flex: none; overflow-x: auto; white-space: nowrap; }
 .signal-strip > * { flex: none; }
-.signal-strip.attention { color: var(--atlas-queued-amber); background: color-mix(in srgb, var(--status-held-bg) 34%, var(--bg-surface)); }
+.signal-strip.attention button[data-decision="true"] { color: var(--accent); font-weight: 550; }
 .digest { position: relative; z-index: 2; flex: none; }
 .digest .signal-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-1); overflow: visible; }
 .digest-label { white-space: normal; text-wrap: pretty; font-variant-numeric: tabular-nums; padding: var(--space-1); }

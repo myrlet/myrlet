@@ -205,7 +205,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.click(within(row).getByRole("button", { name: /expand/ }));
     const values = Array.from(row.querySelectorAll(".activity-io-value"), (element) => element.textContent);
-    expect(values).toEqual([JSON.stringify({ command: "cargo test" }, null, 2), "test failed: exit 101"]);
+    expect(values).toEqual(["test failed: exit 101", "cargo test"]);
     expect(row.textContent).toContain("Bash");
   });
 
@@ -927,7 +927,7 @@ it("shows a concise command while keeping its native name and full input accessi
   expect(toggle.querySelector(".log-tool")).toBeNull();
   expect(toggle.querySelector(".log-command-name")?.textContent).toBe("commandExecution");
   fireEvent.click(toggle);
-  expect(view.container.querySelector(".activity-io-value")?.textContent).toContain("/repo");
+  expect(view.container.querySelector(".activity-full-input")?.textContent).toContain("/repo");
   expect(view.container.querySelector(".activity-meta-line")?.textContent).toContain("commandExecution");
 });
 
@@ -1421,7 +1421,9 @@ it("defaults to milestones, jumps to errors and folds successful repeated tools 
   const view = render(<Timeline task={makeTaskRecord("story", { activityCount: 5 })} activity={makeActivityState(items)} onCopyText={vi.fn()} />);
   expect(view.getByText("Key Milestones").getAttribute("aria-pressed")).toBe("true");
   expect(view.getByText("Read 2 files").closest("details")?.open).toBe(false);
-  fireEvent.click(view.getByLabelText("Jump to 1 error"));
+  expect(view.queryByLabelText("Jump to 1 error")).toBeNull();
+  fireEvent.click(view.getByRole("button", { name: "Errors 1" }));
+  expect(document.activeElement?.closest("[data-seq]")?.getAttribute("data-seq")).toBe("1");
   expect(view.queryByRole("slider")).toBeNull();
   expect(view.container.querySelector('[data-seq="1"]')).toBeTruthy();
   fireEvent.click(view.getByRole("button", { name: /^All / }));
@@ -1452,8 +1454,26 @@ it("splits long exploration into bounded milestones while keeping every event ex
     activity={makeActivityState(items)} onCopyText={vi.fn()} />);
   expect(view.getAllByText("Ran 20 commands")).toHaveLength(2);
   expect(view.getByText("Ran 3 commands")).toBeTruthy();
-  expect(view.container.querySelectorAll(".tool-batch-end")).toHaveLength(3);
+  expect(view.container.querySelector(".tool-batch-end")).toBeNull();
   expect(view.container.querySelectorAll("li[data-seq]")).toHaveLength(43);
+});
+
+it("returns from surrounding records to the same filtered error and search", () => {
+  const view = render(<Timeline task={makeTaskRecord("context", { activityCount: 3 })}
+    activity={makeActivityState(allKinds.slice(0, 3))} initialErrors onCopyText={vi.fn()} />);
+  fireEvent.click(view.getByRole("button", { name: "Search Activity" }));
+  fireEvent.change(view.getByRole("searchbox"), { target: { value: "cargo" } });
+  const row = () => view.container.querySelector('[data-seq="1"] > .log-line')!;
+  fireEvent.click(row());
+  fireEvent.click(view.getByRole("button", { name: "View surrounding records" }));
+  expect(view.getByRole("button", { name: "All 3" }).getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(row());
+  fireEvent.click(view.getByRole("button", { name: "Back to errors" }));
+  expect(view.getByRole("button", { name: "Errors 1" }).getAttribute("aria-pressed")).toBe("true");
+  expect((view.getByRole("searchbox") as HTMLInputElement).value).toBe("cargo");
+  expect(row().getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(row());
+  expect(view.queryByRole("button", { name: "Back to errors" })).toBeNull();
 });
 
 it("locates a timed tool inside a collapsed batch, even when a different filter is active", async () => {
@@ -1463,17 +1483,19 @@ it("locates a timed tool inside a collapsed batch, even when a different filter 
     activity={makeActivityState(items)} onCopyText={vi.fn()} />);
   const timing = view.getByRole("button", { name: /Timing.*3 timed calls/ });
   expect(timing.getAttribute("aria-expanded")).toBe("false");
-  expect(view.queryByRole("group", { name: "Tool durations" })).toBeNull();
+  expect(view.queryByRole("group", { name: "Tool durations, longest first" })).toBeNull();
   fireEvent.click(timing);
-  const bars = view.container.querySelectorAll(".operator-bars button");
-  expect(bars).toHaveLength(3);
-  expect(bars[2].hasAttribute("data-error")).toBe(true);
+  const ranked = view.container.querySelectorAll(".timing-calls button");
+  expect(Array.from(ranked, row => row.getAttribute("data-tool"))).toEqual(["3", "2", "1"]);
+  expect(ranked[0].hasAttribute("data-error")).toBe(true);
   fireEvent.click(view.container.querySelector('[data-filter="errors"]')!);
-  fireEvent.click(bars[1]);
+  fireEvent.click(ranked[1]);
   await waitFor(() => {
     const row = view.container.querySelector('.activity-row[data-seq="2"][aria-current="true"]');
     expect(row).toBeTruthy();
     expect(row?.closest("details")?.open).toBe(true);
+    expect(row?.getAttribute("data-expanded")).toBe("true");
+    expect(document.activeElement).toBe(row?.querySelector(".log-line"));
   });
 });
 
@@ -1510,4 +1532,41 @@ it("previews reported command names and leaves corrected errors out of the batch
   view.rerender(show([items[0], { seq: 2, kind: "toolCall", data: { name: "commandExecution", status: "completed", isError: true } }, items[2]]));
   expect(view.container.querySelector(".tool-batch")).toBeNull();
   expect(view.container.querySelector('[data-seq="2"][data-error]')).toBeTruthy();
+});
+
+it("previews eight shell lines, copies the original command and preserves literal escapes", () => {
+  const command = ["cd /tmp", "printf '\\n'", ...Array.from({ length: 7 }, (_, i) => `  echo ${i}`)].join("\n");
+  const copy = vi.fn();
+  const item: ActivityItem = { seq: 5, kind: "toolCall", data: {
+    name: "Bash", status: "completed", input: { command, cwd: "/repo" }, isError: true, output: "oops", truncated: true,
+  } };
+  const view = render(<ActivityTabView task={makeTaskRecord("script")} activity={makeActivityState([item])} onCopyText={copy} />);
+  fireEvent.click(screen.getByRole("button", { name: /Bash.*expand/ }));
+  expect(screen.getByText("Output · truncated")).toBeTruthy();
+  const code = view.container.querySelector('[data-io="input"] pre')!;
+  expect(code.textContent).toBe(command.split("\n").slice(0, 8).join("\n"));
+  fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+  expect(copy).toHaveBeenCalledWith("Command", command);
+  fireEvent.click(screen.getByText("Show 1 more line"));
+  expect(code.textContent).toBe(command);
+  fireEvent.click(screen.getByText("Show less"));
+  expect(code.textContent).not.toContain("echo 6");
+});
+
+it("shows five slowest measured calls first and can open every other timed call", () => {
+  const items: ActivityItem[] = [0, 40, 60, 20, 40, 10, 30, null].map((durationMs, seq) => ({ seq, kind: "toolCall",
+    data: { name: "Bash", durationMs, status: "completed" } }));
+  const view = render(<Timeline task={makeTaskRecord("timing-range", { activityCount: items.length })}
+    activity={makeActivityState(items)} onCopyText={vi.fn()} />);
+  const toggle = view.getByRole("button", { name: /Timing.*7 timed calls/ });
+  const tools = () => Array.from(view.container.querySelectorAll<HTMLElement>(".timing-calls button"), row => row.dataset.tool);
+  fireEvent.click(toggle);
+  expect(tools()).toEqual(["2", "1", "4", "6", "3"]);
+  fireEvent.click(view.getByRole("button", { name: "Show all 7" }));
+  expect(tools()).toEqual(["2", "1", "4", "6", "3", "5", "0"]);
+  fireEvent.click(view.getByRole("button", { name: /Jump to Bash #0/ }));
+  expect(view.container.querySelector('[data-seq="0"]')?.getAttribute("aria-current")).toBe("true");
+  fireEvent.click(toggle);
+  expect(tools()).toHaveLength(5);
+  expect(view.container.querySelector('.timing-calls button[tabindex="0"]')?.getAttribute("data-tool")).toBe("2");
 });

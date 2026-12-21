@@ -10,7 +10,7 @@ import { ArrowUpRight, CalendarClock, ChevronRight, ChevronsDownUp, ChevronsUpDo
 
 import { useHubSearch, type SearchSession } from "../../state/useHubSearch";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { SearchHit } from "./SearchHit";
+import { SearchExcerpt, SearchHit } from "./SearchHit";
 import type { SearchResult, WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
@@ -37,7 +37,6 @@ export interface FinderPosition {
   readonly taskId: string;
   readonly top: number;
   readonly inSearch: boolean;
-  readonly panelHeight?: number;
 }
 
 export interface TaskListPanelProps {
@@ -131,7 +130,24 @@ export function TaskListPanel({
   const matches = filterActive ? visibleRows.filter(row => row.matchesFilter).length : visibleRows.length;
   const contextRows = visibleRows.length - matches;
 
-  const { results, status } = useHubSearch(searchSession, query.trim(), kind);
+  const { results: hits, status } = useHubSearch(searchSession, query.trim(), kind);
+  // Keep the synchronous row and its focus when the same task arrives from FTS.
+  const { results, excerpts } = useMemo(() => {
+    const local = new Map(visibleRows.map(row => [row.id, row.title]));
+    const excerpts = new Map<string, string>();
+    const seen = new Set<string>();
+    const results = hits.filter(hit => {
+      if (hit.kind !== "task") return true;
+      if (seen.has(hit.id)) return false;
+      seen.add(hit.id);
+      const title = local.get(hit.id);
+      if (title === undefined) return true;
+      const text = hit.snippet.replace(/<\/?mark>/g, "").replace(/^…|…$/g, "").trim();
+      if (text && !title.includes(text)) excerpts.set(hit.id, hit.snippet);
+      return false;
+    });
+    return { results, excerpts };
+  }, [hits, visibleRows]);
   const ids = [...visibleRows.map(row => row.id), ...results.map(hit => `${hit.kind}:${hit.id}`)];
   const focused = focusedTaskId ?? selectedTaskId;
   const activeTaskId = (focused && ids.includes(focused) ? focused : undefined) ??
@@ -142,9 +158,6 @@ export function TaskListPanel({
   const attachBody = useCallback((body: HTMLDivElement | null) => {
     bodyRef.current = body;
     if (!saved || !body) return;
-    if (saved.panelHeight && saved.query) {
-      body.closest<HTMLElement>(".workspace-list-panel")?.style.setProperty("--finder-height", `${saved.panelHeight}px`);
-    }
     body.scrollTop = saved.top;
     rowRef.current = body.querySelector('[role="treeitem"][aria-selected="true"]');
     rowRef.current?.scrollIntoView?.({ block: "nearest" });
@@ -181,12 +194,11 @@ export function TaskListPanel({
     if (openDetail && onOpenDetail) {
       if (positionRef) positionRef.current = {
         query, kind, taskId, top: bodyRef.current?.scrollTop ?? 0,
-        panelHeight: bodyRef.current?.closest<HTMLElement>(".workspace-list-panel")?.offsetHeight,
         inSearch: document.activeElement === searchInputRef.current,
       };
       onOpenDetail(
         hit?.id ?? taskId,
-        hit ? results.filter(result => result.kind === "task").map(result => result.id) : visibleRows.map(row => row.id),
+        [...visibleRows.map(row => row.id), ...results.filter(result => result.kind === "task").map(result => result.id)],
       );
     } else {
       onSelectTask(hit?.id ?? taskId);
@@ -196,7 +208,6 @@ export function TaskListPanel({
   function clearSearch() {
     setKind(undefined);
     setQuery("");
-    searchInputRef.current?.closest<HTMLElement>(".workspace-list-panel")?.style.removeProperty("--finder-height");
     searchInputRef.current?.focus({ preventScroll: true });
   }
 
@@ -243,7 +254,7 @@ export function TaskListPanel({
   return (
     <Dialog
       instant
-      className="workspace-list-panel"
+      className="workspace-list-panel mt-[var(--finder-top)]"
       label="Task list"
       onClose={onClose}
       returnFocus={returnFocusRef}
@@ -251,12 +262,12 @@ export function TaskListPanel({
       onKeyDown={handleDialogKeyDown}
     >
       <header className="list-panel-head" onKeyDown={clearOnEscape}>
-        {kind ? <h2 className="list-panel-title">Search Hub</h2> : <div className="list-panel-title-group">
-          <h2 className="list-panel-title">{searching && searchSession ? "Local tasks" : "Tasks"}</h2>
+        <div className="list-panel-title-group" aria-live="polite" aria-atomic="true">
+          <h2 className="list-panel-title">{searching ? "Results" : "Tasks"}</h2>
           <span className="list-panel-count tabular" title={contextRows
             ? `${matches} matching · ${contextRows} ${contextRows === 1 ? "parent" : "parents"} shown for context`
-            : undefined}>{matches}</span>
-        </div>}
+            : undefined}>{searching ? ids.length : matches}</span>
+        </div>
         <div className="list-panel-actions">
           {!kind && archiveToggle && <ArchiveToggle {...archiveToggle} />}
           {hasTreeRows && !searching && !filterActive ? (
@@ -319,19 +330,15 @@ export function TaskListPanel({
             aria-label="Search tasks and Hub content"
             value={query}
             onChange={event => {
-              // Keep the field under the pointer as matches appear and disappear.
-              const panel = event.currentTarget.closest<HTMLElement>(".workspace-list-panel");
               const value = event.target.value;
-              if (!value) panel?.style.removeProperty("--finder-height");
-              else if (!query && panel) panel.style.setProperty("--finder-height", `${panel.offsetHeight}px`);
               restoreHit.current = false;
               if (!value.trim()) setKind(undefined);
               setQuery(value);
             }}
           />
         </label>
-        {visibleRows.length > 0 && results.length > 0 && <Button size="sm" variant="ghost" onClick={() => highlight(visibleRows.length, true)}>
-          Hub results · {results.length === 20 ? "Top 20" : results.length}
+        {visibleRows.length > 6 && results.length > 0 && <Button size="sm" variant="ghost" onClick={() => highlight(visibleRows.length, true)}>
+          Jump to Hub
         </Button>}
       </div>
 
@@ -347,7 +354,7 @@ export function TaskListPanel({
       </div>}
 
       <div className="list-panel-body" ref={attachBody} onKeyDown={clearOnEscape}>
-        {visibleRows.length > 0 && !results.length && <div className="list-panel-col-head" aria-hidden="true">
+        {visibleRows.length > 0 && !searching && <div className="list-panel-col-head" aria-hidden="true">
           <span>Title</span>
           <span className="list-panel-col-head-meta">
             <span>Status</span>
@@ -375,9 +382,10 @@ export function TaskListPanel({
             ) : null}
           </div>
         ) : (
-          <ul id={treeId} className="list-panel-rows" data-tree={hasTreeRows && !searching || undefined} role="tree" aria-label="Task list">
+          <ul id={treeId} className="list-panel-rows" data-searching={searching || undefined} data-tree={hasTreeRows && !searching || undefined} role="tree" aria-label="Task list">
             {visibleRows.map((row) => {
               const selected = row.id === activeTaskId;
+              const excerpt = excerpts.get(row.id);
               const model = selectTaskPresentation(row.task, { ...facts, workerById });
               const progress = model.progress.knownSteps > 0
                 ? `${formatCount(model.progress.completedSteps)}/${formatCount(model.progress.knownSteps)}`
@@ -442,6 +450,7 @@ export function TaskListPanel({
                         {searching && model.handle && `@${model.handle}`.toLowerCase().includes(trimmed) && (
                           <span className="list-panel-handle mono truncate">@{model.handle}</span>
                         )}
+                        {excerpt && <SearchExcerpt snippet={excerpt} />}
                       </span>
                       {isArchived ? (
                         <span
@@ -459,26 +468,26 @@ export function TaskListPanel({
                           <CalendarClock size={13} aria-hidden /><span className="truncate">{model.signal.text}</span>
                         </span>
                       ) : <>
-                        <span className="list-panel-slot-worker" title={[workerName, harness].filter(Boolean).join(" · ")}>
+                        {(!searching || workerName || executorKind) && <span className="list-panel-slot-worker" title={[workerName, harness].filter(Boolean).join(" · ")}>
                           {executorKind && harness && (
                             <span className="worker-harness-pill-icon" data-kind={executorKind} role="img" aria-label={harness}>
                               <HarnessGlyph kind={executorKind} />
                             </span>
                           )}
                           {row.task.claimedWorkerId && <WorkerMark id={row.task.claimedWorkerId} label={model.worker.label} osFamily={model.worker.osFamily} />}
-                          <span className="truncate">{workerName || "—"}</span>
-                        </span>
-                        <span className="list-panel-slot-steps" title={model.progress.ariaText}>
+                          <span className="truncate">{workerName || (searching ? "" : "—")}</span>
+                        </span>}
+                        {(!searching || progress) && <span className="list-panel-slot-steps" title={model.progress.ariaText}>
                           {model.progress.knownSteps > 0 ? <>
                             <i className={`list-step-bar${(model.status === "finished" || (model.status === "idle" && model.progress.knownSteps > 0 && model.progress.completedSteps === model.progress.knownSteps)) ? " list-step-bar-done" : ""}`} aria-hidden><b style={{ width: `${Math.min(100, model.progress.completedSteps / model.progress.knownSteps * 100)}%` }} /></i>
                             <span>{progress}</span>
                           </> : "—"}
                           {progress && <span className="visually-hidden"> steps</span>}
-                        </span>
-                        <span className="list-panel-pr" data-empty={!linked || undefined}>{linked ? <a href={linked.url} title={linked.fullLabel}
+                        </span>}
+                        {(!searching || linked) && <span className="list-panel-pr" data-empty={!linked || undefined}>{linked ? <a href={linked.url} title={linked.fullLabel}
                           aria-label={`Open PR ${linked.fullLabel}`} target="_blank" rel="noopener noreferrer"
-                          onClick={event => event.stopPropagation()}>{linked.shortLabel.replace(/^PR /, "")}</a> : "—"}</span>
-                        <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : model.activeTime}</span>
+                          onClick={event => event.stopPropagation()}>{linked.shortLabel.replace(/^PR /, "")}</a> : "—"}</span>}
+                        {!searching && <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : model.activeTime}</span>}
                       </>}
                       <span className="list-panel-slot-time">{model.relativeTime}</span>
                       {onOpenDetail ? (
@@ -502,7 +511,7 @@ export function TaskListPanel({
               );
             })}
             {status && <li role="none" className="finder-section"><span role="status">{status}</span></li>}
-            {results.length > 0 && <li role="none" className="finder-section">Across the Hub · {results.length === 20 ? "Top 20" : results.length} {results.length === 1 ? "match" : "matches"}</li>}
+            {hits.length === 20 && <li role="none" className="finder-section">Showing matches from the top 20 Hub results</li>}
             {results.map(hit => {
               const key = `${hit.kind}:${hit.id}`;
               return <li key={key} role="none">

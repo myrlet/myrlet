@@ -73,3 +73,11 @@ describe("StandaloneHistoryLedger", () => {
     expect(screen.queryByText("Other Task")).toBeNull();
   });
 });
+
+
+it("keeps abnormal termination distinct from Finished in the count and row", () => {
+  render(<StandaloneHistoryLedger open finished={[makeSnapshot("error", { status: "failed" }),
+    makeSnapshot("done", { status: "finished" })]} cancelled={[]} selectedTaskId={null} onSelectTask={vi.fn()} />);
+  expect(screen.getByText("1 finished · 1 failed")).toBeTruthy();
+  expect(screen.getByText("Task error").closest("button")?.querySelector('svg[data-status="failed"]')).toBeTruthy();
+});

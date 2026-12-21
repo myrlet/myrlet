@@ -1014,8 +1014,6 @@
 .activity-age[data-tone="active"]::before { background: var(--status-idle-fg); margin-inline-end: var(--space-1); vertical-align: middle; }
 .atlas-node:has([data-arrival]), .slot-task-card:has([data-arrival]), .atlas-compact-row[data-arrival] { outline: 2px solid var(--accent); }
 @media (prefers-reduced-motion: no-preference) {
-  .activity-age[data-tone="active"]::before { animation: activity-breathe 3s ease-in-out infinite; }
-  @keyframes activity-breathe { 50% { opacity: .5; } }
   .atlas-node:has([data-arrival]), .slot-task-card:has([data-arrival]), .atlas-compact-row[data-arrival] { animation: chat-arrival 1.5s ease-in-out; }
   @keyframes chat-arrival { 0%, 100% { outline-color: transparent; } 50% { outline-offset: 3px; } }
 }
@@ -1119,4 +1117,28 @@
 .atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head:hover { background: var(--bg-hover); }
 .atlas-group-frame[data-ended][data-collapsed="true"] .atlas-group-head .atlas-rollup {
   grid-column: 2; margin: 0; gap: var(--space-2); font-size: var(--type-fact); color: var(--text-muted);
+}
+.atlas-stage .atlas-node .triage[data-compact-run] {
+  & .triage-head { min-height: var(--space-5); height: var(--space-5); }
+  & .triage-title { margin-top: var(--space-1); line-height: 1.2; font-size: clamp(var(--type-item-title), 14px / var(--atlas-zoom), 20px); -webkit-line-clamp: 2; }
+  & .triage-footer { margin-top: auto; padding-top: var(--space-1); }
+}
+.triage-head .task-card-status[data-stale]::before { background: transparent; border: 1px solid currentColor; }
+.atlas-stage .atlas-node[data-selected="true"] { outline: 2px solid var(--selection-ring); outline-offset: 2px; }
+.atlas-stage[data-low-zoom] .atlas-node[data-status="held"] .triage {
+  & .triage-title { margin-top: var(--space-1); -webkit-line-clamp: 2; font-size: 19px; }
+  & .triage-body { margin-top: var(--space-1); }
+  & .triage-blockers { display: grid; gap: 2px; }
+  & .triage-blockers .triage-line:nth-child(-n+3) { display: flex; font-size: 15px; }
+  & .triage-blockers .triage-line > span:not(.card-eta) { display: block; white-space: nowrap; }
+  & .triage-footer { margin-top: auto; padding-top: var(--space-1); }
+}
+
+/* Share the second title line with a current step without moving graph anchors. */
+.atlas-stage .atlas-node .triage[data-compact-run]:has(.triage-current-step) .triage-title { -webkit-line-clamp: 1; }
+.triage-current-step {
+  display: block;
+  font-size: clamp(var(--type-fact), 12px / var(--atlas-zoom, 1), 16px);
+  line-height: 1.35;
+  color: var(--text-secondary);
 }

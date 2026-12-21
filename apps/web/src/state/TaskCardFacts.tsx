@@ -14,6 +14,7 @@ const EMPTY_INBOX_SUMMARY: ReadonlyMap<string, InboxTaskSummary> = new Map();
 const NO_RECORDS: readonly TaskRecord[] = [];
 // Absent means pending. A null entry is a failed read, retried on the next snapshot.
 const Facts = createContext<{
+  connected: boolean;
   graph?: TaskRelationIndex;
   observeCard?: RefCallback<HTMLElement>;
   workers: readonly WorkerRecord[];
@@ -23,6 +24,7 @@ const Facts = createContext<{
   inboxSummaryByTask: ReadonlyMap<string, InboxTaskSummary>;
   onOpenInboxForTask?: (taskId: string) => void;
 }>({
+  connected: false,
   workers: [],
   workerById: new Map(),
   factsById: new Map(),
@@ -56,12 +58,14 @@ export function TaskCardFactsProvider({
   client,
   invalidateCardsRef,
   chatSpace,
+  connected = false,
   workers,
   inboxSummaryByTask = EMPTY_INBOX_SUMMARY,
   onOpenInboxForTask,
   children,
 }: {
   readonly graph: TaskRelationIndex;
+  readonly connected?: boolean;
   readonly readingId?: string;
   readonly tree?: readonly TaskRecord[];
   readonly tasks: readonly SnapshotTaskSummary[];
@@ -77,8 +81,8 @@ export function TaskCardFactsProvider({
   const { factsById, roundsById, observeCard } = useCardFactReads(client, tasks, readingId, selected, tree, invalidateCardsRef, chatSpace);
   const workerById = useMemo(() => new Map(workers.map((worker) => [worker.workerId, worker])), [workers]);
   const context = useMemo(
-    () => ({ graph, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask }),
-    [graph, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask],
+    () => ({ graph, connected, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask }),
+    [graph, connected, workers, workerById, factsById, roundsById, observeCard, inboxSummaryByTask, onOpenInboxForTask],
   );
   return <TaskClockProvider><Facts.Provider value={context}>{children}</Facts.Provider></TaskClockProvider>;
 }

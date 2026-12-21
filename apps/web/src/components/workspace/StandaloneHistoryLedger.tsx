@@ -5,13 +5,14 @@
  * tasks grouped in their own disclosure. Archive-only spaces start expanded.
  */
 
+import { TaskStatusIcon } from "../StatusBadge";
 import { IconButton } from "../../shared/ui/Button";
 import { WorkerMark } from "../workers/WorkerMark";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { ArchiveToggle } from "./ArchiveToggle";
 import { isTaskArchived } from "../../model/taskFilters";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, Ban, CheckCircle2, ChevronRight, Clock3, ListChecks, Search, X } from "lucide-react";
+import { Archive, ChevronRight, Clock3, ListChecks, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { CANCEL_STATE_LABELS, formatCount, taskStateMeta } from "../../format";
@@ -45,14 +46,14 @@ export function StandaloneHistoryLedger({
   const context = useTaskCardFacts();
   const [internalOpen, setInternalOpen] = useState(false);
   const [cancelledChoice, setCancelledOpen] = useState<boolean | null>(null);
+  const failedCount = finished.filter(task => task.status === "failed").length;
+  const finishedCount = finished.length - failedCount;
   const totalCount = finished.length + cancelled.length;
   const archivedCount = finished.filter(isTaskArchived).length + cancelled.filter(isTaskArchived).length;
   const onlyArchived = archiveOnly || (totalCount > 0 && archivedCount === totalCount);
   const cancelledOpen = cancelledChoice ?? onlyArchived;
 
   const open = controlledOpen ?? internalOpen;
-  const drawer = useRef<HTMLDivElement>(null);
-  const [retainRows, setRetainRows] = useState(false);
   const toggleOpen = (): void => {
     const next = !open;
     if (!next) savedScroll.current = scrollRef.current?.scrollTop ?? null;
@@ -113,26 +114,9 @@ export function StandaloneHistoryLedger({
     if (next < 0) searchField.current?.focus({ preventScroll: true });
     else rows[next]?.focus();
   }
-  // Remove the rows only after the actual collapse transition. Reopening
-  // cancels that cleanup; reduced motion needs no timer or delayed focus.
   useLayoutEffect(() => {
-    if (open) {
-      setRetainRows(true);
-      if (archiveChoice === null && onlyArchived) setIncluded(true);
-      return;
-    }
-    if (!retainRows) return;
-    const transitions = drawer.current?.getAnimations?.() ?? [];
-    if (!transitions.length) {
-      setRetainRows(false);
-      return;
-    }
-    let cancelled = false;
-    void Promise.allSettled(transitions.map(animation => animation.finished)).then(() => {
-      if (!cancelled) setRetainRows(false);
-    });
-    return () => { cancelled = true; };
-  }, [open, retainRows, archiveChoice, onlyArchived]);
+    if (open && archiveChoice === null && onlyArchived) setIncluded(true);
+  }, [open, archiveChoice, onlyArchived]);
   useLayoutEffect(() => {
     if (!open || savedScroll.current === null || !scrollRef.current) return;
     scrollRef.current.scrollTop = savedScroll.current;
@@ -144,7 +128,6 @@ export function StandaloneHistoryLedger({
 
   function renderRow(task: SnapshotTaskSummary) {
     const cancelled = task.status === "cancelled";
-    const Icon = cancelled ? Ban : CheckCircle2;
     const warning = task.cancelState === "failed" || task.cancelState === "uncertain" ? task.cancelState : null;
     const model = selectTaskPresentation(task, context);
     const progress = model.progress.knownSteps > 0
@@ -153,7 +136,10 @@ export function StandaloneHistoryLedger({
     return <li key={task.id}>
       <button type="button" className="history-ledger-row" data-task-id={task.id} data-selected={task.id === selectedTaskId || undefined}
         onClick={() => openTask(task.id)}>
-        <Icon size={13} className="history-ledger-icon" data-tone={task.status} aria-hidden="true" />
+        <span className="history-ledger-icon" data-tone={task.status} title={model.statusLabel}>
+          <TaskStatusIcon size={15} status={model.statusTone} />
+          {task.status !== "failed" && <span className="visually-hidden">{model.statusLabel}</span>}
+        </span>
         <span className="history-ledger-row-title" data-cancelled={cancelled || undefined}>
           {model.archived && <span className="history-archive" title="Archived">
             <Archive size={12} aria-hidden /><span className="visually-hidden">Archived </span>
@@ -161,6 +147,7 @@ export function StandaloneHistoryLedger({
           {task.kind === "coordination" && (
             <span className="list-panel-archived-tag mr-1" title={taskStateMeta(task).description}>Group</span>
           )}
+          {task.status === "failed" && <strong>Failed</strong>}
           <span className="history-task-name" title={model.title}>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>
         <span className="history-ledger-worker" title={task.claimedWorkerId ?? undefined}>
@@ -204,14 +191,14 @@ export function StandaloneHistoryLedger({
         <span className="history-ledger-counts tabular">
           {open && (term || (!included && archivedCount > 0))
             ? `${matchesCount} of ${totalCount} ${term ? "matching" : "included"}`
-            : [finished.length > 0 && `${finished.length} finished`, cancelled.length > 0 && `${cancelled.length} cancelled`]
+            : [finishedCount > 0 && `${finishedCount} finished`, failedCount > 0 && `${failedCount} failed`, cancelled.length > 0 && `${cancelled.length} cancelled`]
               .filter(Boolean).join(" · ")}
         </span>
       </button>
 
-      <div ref={drawer} className="history-ledger-drawer" data-open={open} aria-hidden={!open} inert={!open}>
+      <div className="history-ledger-drawer" data-open={open} aria-hidden={!open} inert={!open}>
         <div className="history-ledger-drawer-inner" onKeyDown={navigate}>
-          {open || retainRows ? (
+          {open ? (
             <>
               <div className="history-ledger-tools">
                 <ArchiveToggle count={archivedCount} included={included} onChange={setIncluded} />

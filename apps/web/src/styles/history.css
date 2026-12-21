@@ -238,9 +238,17 @@
   }
 }
 
-/* Keep the canvas available while giving an all-history space room to read. */
-.topology-column[data-history-only] .history-ledger .history-ledger-body {
-  height: min(65dvh, calc(100dvh - 210px));
-  max-height: none;
+/* History replaces the board visually without unmounting or resizing its camera. */
+.topology-column:has(.history-ledger[data-open="true"]) .topology-canvas-pane { visibility: hidden; }
+.topology-column .history-ledger[data-open="true"] {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-shadow: none;
+  & .history-ledger-drawer { flex: 1; min-height: 0; transition: none; }
+  & .history-ledger-drawer-inner { display: flex; flex-direction: column; min-height: 0; }
+  & .history-ledger-body { flex: 1; min-height: 0; max-height: none; }
 }
+.topology-column .history-ledger-drawer[data-open="false"] { transition: none; }
 .topology-column[data-history-only] .atlas-quiet {gap:6px;}

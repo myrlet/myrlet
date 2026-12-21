@@ -183,4 +183,15 @@
     }
   }
 }
+.result-table-scroll:focus-visible { outline-offset: -2px; }
+.result-markdown .result-table-scroll[data-frozen] {
+  & :is(th, td):first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background-color: var(--bg-surface);
+    box-shadow: 1px 0 var(--border-subtle);
+  }
+  & tbody tr:hover td:first-child { background-color: var(--bg-hover); }
+}
 }

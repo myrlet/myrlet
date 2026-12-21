@@ -40,7 +40,8 @@ export function WorkspaceViewStack({
 }) {
   const selectedTaskId = useWorkspaceStore(canvasSelection);
   const projection = useWorkspaceStore((s) => s.layoutMode);
-  const boardMode = useWorkspaceStore((s) => s.surface?.kind !== "list");
+  const surface = useWorkspaceStore((s) => s.surface?.kind);
+  const boardMode = surface !== "list";
   const finderPosition = useRef<FinderPosition | null>(null);
   useEffect(() => {
     if (boardMode && nav.reading?.origin !== "List") finderPosition.current = null;
@@ -81,13 +82,16 @@ export function WorkspaceViewStack({
   const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
 
   const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
-  const historyOpen = historyChoice?.space === currentSpace ? historyChoice.open : historyOnly;
+  const historyOpen = standaloneHistoryCount > 0 && (historyChoice?.space === currentSpace ? historyChoice.open : historyOnly);
 
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const located = useWorkspaceStore(s => s.locatedTaskId);
   useEffect(() => {
-    if (located && projection === "topology") setFlyToTaskId(located);
-  }, [located, projection]);
+    if (located && projection === "topology") {
+      setHistoryChoice({ space: currentSpace, open: false });
+      setFlyToTaskId(located);
+    }
+  }, [located, projection, currentSpace]);
   const focusTaskOnCanvas = (id: string) => {
     locateTask(id);
     setFlyToTaskId(id);
@@ -109,12 +113,12 @@ export function WorkspaceViewStack({
   };
 
   return (
-    <div className="workspace-split" data-view="board" data-projection={projection}>
+    <div className="workspace-split" inert={surface === "documents" || undefined} data-view="board" data-projection={projection}>
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
           <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
             <div className="topology-column" data-history-only={historyOnly || undefined}>
-              <div className="topology-canvas-pane">
+              <div className="topology-canvas-pane" inert={historyOpen || undefined}>
                 {projection === "topology" ? (
                   <TaskGraphView
                     tasks={matchingCards}
@@ -147,7 +151,7 @@ export function WorkspaceViewStack({
                     tasks={scopedTasks}
                     workers={workers}
                     relationTasks={relationTasks}
-                    selectedTaskId={selectedTaskId}
+                    selectedTaskId={located}
                     onSelectTask={(id, order) => nav.open(id, "By Worker", order)}
                   />
                 )}

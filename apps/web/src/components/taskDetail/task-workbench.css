@@ -204,7 +204,8 @@
   .context-toggle[aria-expanded="true"] svg {
     transform: rotate(180deg);
   }
-  .bench-context:has(.context-toggle[aria-expanded="false"]) > :not(header, .round-history-list, .cancellation-diagnostic) {
+  .bench-context:has(.context-toggle[aria-expanded="false"]) > :not(header, .round-history-list, .cancellation-diagnostic),
+  .bench-split:not([data-rounds]) .bench-context:has(.context-toggle[aria-expanded="false"]) > .round-history-list {
     display: none;
   }
   .bench-context {
@@ -281,8 +282,8 @@
   .bench-context h2 { font-size: var(--type-panel-title); }
 }
 
-/* A shared reading measure for instructions and both kinds of result. */
-.task-workbench { max-width: 1248px; }
+.task-workbench { height: 92dvh; }
+.context-stale { color: var(--text-secondary); font-size: var(--type-fact); }
 .task-workbench .bench-actions { grid-column: -2; }
 .bench-switching {
   position: absolute;
@@ -368,14 +369,21 @@
   .bench-context { padding: var(--space-4); }
 }
 @media (max-width: 760px) {
+  .task-workbench { width: 100%; height: 100dvh; border-radius: 0; }
   .task-workbench .bench-bar { grid-template-columns: minmax(0, 1fr) auto; }
   .task-workbench .bench-nav { gap: var(--space-1); }
   .task-workbench .bench-stepper { flex: none; padding: 0; border: 0; }
   .task-workbench .bench-actions { grid-row: 1; }
-  .bench-current-task + .bench-modes { grid-row: 3; }
+  /* Keep one title in view. Details exposes the unabridged heading in context. */
+  .task-workbench:has(.context-toggle[aria-expanded="false"]) {
+    & .bench-current-task { display: flex; }
+    & .bench-current-task + .bench-modes { grid-row: 3; }
+    & .bench-context > header > h2,
+    & .bench-facts > .status-badge { display: none; }
+  }
   .bench-current-task {
     grid-area: 2 / 1 / 3 / -1;
-    display: flex;
+    margin: 0;
     align-items: flex-start;
     padding-inline: var(--space-1);
     gap: var(--space-1);

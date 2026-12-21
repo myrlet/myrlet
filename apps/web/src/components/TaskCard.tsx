@@ -28,6 +28,7 @@ export interface TaskCardProps {
   readonly presentation: TaskPresentation;
   readonly tileSize?: TileSize;
   readonly summaryOnly?: boolean;
+  readonly compactRun?: boolean;
   readonly onZoom?: () => void;
   readonly zoomed?: boolean;
   /** A known Slot id, shown as one compact token (By Worker lanes only). */
@@ -82,7 +83,7 @@ export function taskCardAriaParts(
   const plan = presentation.currentPlan;
   if (plan) {
     parts.push(plan.knownSteps ? `${plan.completedSteps} of ${plan.knownSteps} steps this round` : "No steps reported this round");
-    if (plan.focus) parts.push(plan.focus);
+    if (presentation.currentStep) parts.push(presentation.currentStep);
   }
   if (extras.slotLabel) {
     parts.push(extras.slotLabel);
@@ -129,12 +130,12 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
   );
 }
 
-export function RoundNumber({ model }: { model: TaskPresentation }) {
+function RoundNumber({ model }: { model: TaskPresentation }) {
   if (model.status !== "running" || model.kind !== "execution" || model.roundNumber == null) return null;
   return <span className="card-round-number tabular" title={`Current round ${model.roundNumber}`}>R{model.roundNumber}</span>;
 }
 
-export function ActivityPulse({ model }: { model: TaskPresentation }) {
+function ActivityPulse({ model }: { model: TaskPresentation }) {
   const sample = useDispatchFacts().observations.get(model.id);
   if (model.status !== "running" || !sample?.activity?.length) return null;
   const bins = Array.from({ length: 8 }, () => ({ count: 0, error: false }));
@@ -191,7 +192,8 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   const idleNote = reviewer && idleMs != null && !slotShown && !expanded
     ? `Idle ${age(idleMs)} · review ${reviewer.activeTasks}/${reviewer.inventory!.slots} full`
     : waiting ?? occupancy;
-  const note = stale ? signal.text : idle ? idleNote : currentPlan?.focus;
+  const note = stale ? (idle && m.worker.online === false ? occupancy : signal.text)
+    : idle ? idleNote : currentPlan?.focus;
   const missing = roundNumber == null ? "Running" : `Round ${roundNumber} · running`;
   const recent = roomy && !stale && currentPlan?.recent;
   const room = (currentPlan?.note && !roomy ? 1 : 3) - Number(m.downstreamTasks.length > 0) - Number(!!recent);
@@ -310,7 +312,10 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
   }
   if (status === "held" && signal.tone === "blocked") {
     const { blockers } = m;
-    const single = blockers.length === 1 ? blockers[0] : null;
+    const limit = expanded ? 4 : 2;
+    const single = blockers.length === 1;
+    const shared = blockers.every(row => row.condition === blockers[0].condition) ? blockers[0]?.condition : null;
+    const waiting = shared === "finished" ? "Waiting for completion" : shared === "idle" ? "Waiting for idle or completion" : null;
     if (expanded && m.blockerDetail && !forecast?.unlock) {
       return <BlockingTask task={blockers[0]} detail={m.blockerDetail} nowMs={m.nowMs} />;
     }
@@ -318,16 +323,16 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
       <div className="triage-plan triage-blockers" title={signal.ariaText}>
         <div className="triage-line">
           <Lock size={12} aria-hidden />
-          <span className="truncate">{single ? (single.condition === "finished"
-            ? "Waiting for completion" : "Waiting for idle or completion") : signal.text}</span>
+          <span className="truncate">{waiting ?? (blockers.length > limit ? "Blocked" : signal.text)}</span>
+          {blockers.length > limit && <span className="triage-condition">{limit} of {blockers.length} shown</span>}
           {!!forecast?.unlock && <span className="card-eta" title="Estimated time to unblock">
             {forecast.hops > 1 && `${forecast.hops} hops · `}~{minutes(forecast.unlock)}
           </span>}
         </div>
-        {blockers.slice(0, expanded ? 4 : 2).map(task => (
+        {blockers.slice(0, limit).map(task => (
           <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
             <span className={single && !expanded ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
-            {!single && <span className="triage-condition">{DEPENDENCY_LABELS[task.condition]}</span>}
+            {!shared && <span className="triage-condition">{DEPENDENCY_LABELS[task.condition]}</span>}
             {expanded && !!task.rounds?.knownSteps && (
               <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
                 {formatRoundStepCounts(task.rounds)}
@@ -390,6 +395,7 @@ export const TaskCard = memo(function TaskCard({
   slot,
   density,
   summaryOnly,
+  compactRun,
   tileSize,
   onZoom,
   zoomed,
@@ -437,6 +443,7 @@ export const TaskCard = memo(function TaskCard({
   return (
     <div
       className="triage"
+      data-compact-run={compactRun || undefined}
       data-density={density}
       data-reading={readout ? true : undefined}
       data-status={m.status}
@@ -445,7 +452,7 @@ export const TaskCard = memo(function TaskCard({
     >
       <div className="triage-head">
         <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
-        <RoundNumber model={m} />
+        {!compactRun && <RoundNumber model={m} />}
         <PriorityMark priority={m.priority} />
         {pendingDecisions > 0 && (
           openInbox ? (
@@ -491,19 +498,22 @@ export const TaskCard = memo(function TaskCard({
             </span>
           )
         )}
-        <span className="triage-agent">
+        {!compactRun && <span className="triage-agent">
           <CardRuntime model={m} />
           {!slot && worker.kind === "assigned" && worker.workerId && <WorkerMark id={worker.workerId} label={worker.label} osFamily={worker.osFamily} />}
           {!(status === "draft" && worker.kind === "unclaimed") && <span className="triage-owner truncate" title={worker.title} data-kind={worker.kind}>
             {slot ?? (m.routingPending ? "…" : worker.kind === "preferred" && !m.executorPreferred ? `Pref ${worker.label}` : worker.label)}
-            {worker.kind === "assigned" && worker.online === false && " · offline"}
+            {worker.kind === "assigned" && worker.online === false && m.signal.tone !== "stale" && " · offline"}
           </span>}
-        </span>
+        </span>}
       </div>
       <div className="triage-title" title={m.title}>
         {m.title}
       </div>
-      <div className="triage-body">
+      {compactRun && m.currentStep && <span className="triage-current-step truncate" title={m.currentStep}>
+        {m.currentStep}
+      </span>}
+      {!compactRun && <div className="triage-body">
         {showHistory && !summaryOnly && (m.cancelReason || m.promptExcerpt) && (
           <div className="triage-excerpt">{m.cancelReason || m.promptExcerpt}</div>
         )}
@@ -523,17 +533,17 @@ export const TaskCard = memo(function TaskCard({
         {showOutputs && <CardOutputs model={m} expanded />}
         {roomy && quietRun && !m.resultPreview && !m.currentPlan?.knownSteps && !downstreamTasks.length &&
           m.usage && tokenCount(m.usage) !== null && <TokenBar usage={m.usage} compact />}
-      </div>
-      {showMetrics && <CardMetrics model={m} detailed={detailed} planShown={planShown} />}
+      </div>}
+      {!compactRun && showMetrics && <CardMetrics model={m} detailed={detailed} planShown={planShown} />}
       <div className="triage-footer flex items-center gap-1 text-muted">
         <CardCopy id={m.id} handle={m.handle} />
-        {!showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
+        {!compactRun && !showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
           <CardPullRequests links={m.links} compactReview={!expanded} limit={expanded && !tileSize ? 4 : 1} />
         )}
-        {source && inspect && <button type="button" className="retry-link truncate" onPointerDown={e => e.stopPropagation()}
+        {!compactRun && source && inspect && <button type="button" className="retry-link truncate" onPointerDown={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); inspect(source); }} title={source}>Retry of #{source.slice(-6)}</button>}
-        {weight}
-        {!weight && !expanded && !!downstreamTasks.length && m.stateFacts && (
+        {!compactRun && weight}
+        {!compactRun && !weight && !expanded && !!downstreamTasks.length && m.stateFacts && (
           <span className="triage-downstream truncate" title={`Blocks: ${downstreamTasks.map(task => task.title).join(", ")}`}>
             <CornerDownRight size={12} aria-hidden /> {downstreamTasks.length}
           </span>
@@ -542,7 +552,7 @@ export const TaskCard = memo(function TaskCard({
           {facts}
         </span>}
         <span className="triage-swap">
-          {activity ? (
+          {compactRun ? <span /> : activity ? (
             <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>
               <span className="age-long">{activity.text}</span>
               <span className="age-short">{activity.tone === "active" ? activity.elapsed : `${activity.tone} ${activity.elapsed}`}</span>

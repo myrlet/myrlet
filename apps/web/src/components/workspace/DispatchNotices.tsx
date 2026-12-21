@@ -70,10 +70,11 @@ export function DispatchNotices({ inbox, connected }: { inbox: ReturnType<typeof
   const nowMs = useTaskClock();
   const { openInbox, openWorkersWorkbench, openOverlay } = useWorkspaceStore.getState();
   const decision = inbox.messages.find(m => m.decision && !m.answer && !m.withdrawnAtMs);
-  const pending = Array.from(inbox.summaryByTask.values()).reduce((n,t) => n + t.pendingDecisionCount, 0) ||
+  const summary = Array.from(inbox.summaryByTask.values());
+  const pending = summary.reduce((n,t) => n + t.pendingDecisionCount, 0) ||
     inbox.messages.filter(m => m.decision && !m.answer && !m.withdrawnAtMs).length;
-  const issues: { text: string; action: () => void }[] = [];
-  if (pending) issues.push({ text: `${pending} decision${pending === 1 ? "" : "s"} pending`, action: () => openInbox(undefined, decision?.id) });
+  const issues: { decision?: boolean; text: string; action: () => void }[] = [];
+  if (pending) issues.push({ decision: true, text: `${pending} decision${pending === 1 ? "" : "s"} pending`, action: () => openInbox(decision ? undefined : summary.find(entry => entry.pendingDecisionCount)?.taskId, decision?.id) });
   const blocked = [...messages].reverse().find(m => /^\s*(?:@[\w:-]+[\s,]*)*\[blocked\]/i.test(m.markdown) && m.taskId &&
     tasks.some(t => t.id === m.taskId && t.status !== "finished" && t.status !== "cancelled") &&
     !messages.some(n => n.taskId === m.taskId && n.createdAtMs > m.createdAtMs && /^\s*(?:@[\w:-]+[\s,]*)*\[(unblocked|resolved|approved|merged)\]/i.test(n.markdown)));
@@ -86,12 +87,17 @@ export function DispatchNotices({ inbox, connected }: { inbox: ReturnType<typeof
     const impact = estimates.get(t.id)?.impact;
     if (failed || stalled) issues.push({ text: `${t.handle ? `@${t.handle}` : `#${t.id.slice(-6)}`} ${failed ? "failed run" : "stalled?"}${impact ? ` · blocking ${impact}` : ""}`, action: () => inspect?.(t.id) });
   }
+  const offline = workers.filter(worker => connected && !worker.revoked && worker.approval === "approved" && !worker.online);
   for (const worker of workers) {
-    if (worker.revoked || worker.approval !== "approved") continue;
+    if (!connected || !worker.online || worker.revoked || worker.approval !== "approved") continue;
     const { low, disk } = resourceLevels(worker);
-    if (connected && (!worker.online || low)) issues.push({ text: `${workerLabel(worker)} ${worker.online ? `${Math.round(disk!)}% disk free` : "offline"}`, action: () => openWorkersWorkbench(worker.workerId) });
+    if (low) issues.push({ text: `${workerLabel(worker)} ${Math.round(disk!)}% disk free`, action: () => openWorkersWorkbench(worker.workerId) });
   }
+  if (offline.length) issues.push({
+    text: offline.length === 1 ? `${workerLabel(offline[0])} offline` : `${offline.length} workers offline`,
+    action: () => openWorkersWorkbench(offline.length === 1 ? offline[0].workerId : undefined),
+  });
   return <><CatchUp />{issues.length > 0 && <nav className="signal-strip attention" aria-label="Needs attention">
-    <CircleAlert size={13} />{issues.map(({ text, action }, i) => <button key={i} onClick={action}>{text}</button>)}
+    <CircleAlert size={13} />{issues.map(({ text, action, decision }, i) => <button key={i} data-decision={decision} onClick={action}>{text}</button>)}
   </nav>}</>;
 }

@@ -313,8 +313,8 @@
   color: var(--text-secondary);
 }
 .inbox-decision-pill[data-state="pending"] {
-  background: var(--status-queued-bg, var(--bg-well));
-  color: var(--status-queued-fg);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .inbox-decision-pill[data-state="answered"] {
   color: var(--status-online-fg);

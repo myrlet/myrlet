@@ -273,10 +273,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             )}
           </div>
           {identity && (
-            <span className="bench-current-task" aria-hidden="true" title={identity.title}>
+            <h2 className="bench-current-task" title={identity.title}>
               <TaskStatusIcon status={identity.state.tone} size={14} />
               <span>{identity.state.label} · {identity.title}</span>
-            </span>
+            </h2>
           )}
           {!coordination && <div
             className="bench-modes"
@@ -328,7 +328,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         />
       )}
       {task && (mode || coordination) ? (
-        <div ref={split} className="bench-split" key={task.id} inert={switching} aria-busy={switching || undefined}>
+        <div ref={split} data-rounds={mode === "Round history" || undefined} className="bench-split" key={task.id} inert={switching} aria-busy={switching || undefined}>
           <TaskContext
             task={task}
             hub={previous ? { ...hub, selectedTree: previous.tree } : hub}

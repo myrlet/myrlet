@@ -1,4 +1,5 @@
 @layer panels {
+.bench-dialog { width: min(94vw, 1360px); height: 88vh; border-radius: var(--radius-xl); }
 .master-detail {
   display: grid;
   flex: 1;

@@ -359,7 +359,6 @@
 .round-comparison { display: grid; position: absolute; bottom: 1px; inset-inline: var(--space-2); height: 3px; pointer-events: none; overflow: hidden; }
 .round-comparison i, .round-comparison b { height: 1px; background: var(--status-running-fg); }
 .round-comparison b { background: var(--usage-output); }
-.log-controls .jump-errors { color: var(--status-cancelled-fg); white-space: nowrap; }
 .log-controls { flex-wrap: wrap; }
 .log-filters { min-width: 0; overflow-x: auto; }
 .log-filters button { flex: none; }

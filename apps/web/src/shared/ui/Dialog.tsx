@@ -70,7 +70,7 @@ export function Dialog({
             return returnFocus?.current ?? true;
           }}
           onKeyDown={onKeyDown}
-          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${workbench ? "h-[88vh] w-[min(94vw,1360px)] rounded-[12px] border border-line shadow-xl" : "ui-dialog"} ${className}`}
+          className={`fixed inset-0 z-workbench m-auto min-w-0 bg-surface text-ink outline-none ${workbench ? "bench-dialog border border-line shadow-xl" : "ui-dialog"} ${className}`}
         >
           {children}
         </Base.Popup>

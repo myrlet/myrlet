@@ -12,12 +12,14 @@ import { isTaskTerminal, taskStateOf } from "../model/taskState";
 export const NODE_WIDTH = 320;
 /** Shared height for active and staging cards. */
 export const NODE_HEIGHT = 192;
-/** Finished executions only need a two-line title and references. */
+/** Compact topology cards retain space for a two-line title and reference. */
+export const RUNNING_HEIGHT = 120;
 export const FINISHED_HEIGHT = 104;
 export const NODE_HEIGHT_COMPACT = 176;
 
 /** Morphological status-driven fixed card height on the Topology canvas. */
 export function nodeHeightFor(state: TaskState): number {
+  if (state.kind === "execution" && state.status === "running") return RUNNING_HEIGHT;
   if (state.kind === "execution" && state.status === "finished") return FINISHED_HEIGHT;
   return isTaskTerminal(state) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT;
 }

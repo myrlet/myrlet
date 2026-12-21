@@ -60,7 +60,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const fromInbox = reading?.origin === "Inbox" || (inspectingTask && inspection?.origin === "Inbox");
   const readOnly = !!document.querySelector('meta[name="myrlet-read-only"][content="true"]');
   const canWrite = !readOnly && hub.adminAuthorization === "confirmed" && hub.connection === "connected";
-  const inboxMessageId = useWorkspaceStore(s => s.surface?.kind === "inbox" ? s.surface.messageId : undefined);
+  // Keep a directly linked message available behind a nested task dialog.
+  const inboxTarget = useWorkspaceStore(s => s.surface?.kind === "inbox" ? s.surface : null)
+    ?? (fromInbox ? reading?.inbox ?? inspection?.inbox : undefined);
+  const inboxMessageId = inboxTarget?.messageId;
   const inboxEnabled = hub.adminAuthorization === "confirmed";
   const inboxOpen = surface === "inbox" || fromInbox;
   const chatOpen = surface === "chat";
@@ -68,6 +71,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
   const docsTriggerRef = useRef<HTMLButtonElement>(null);
+  const [editingDocument, setEditingDocument] = useState(false);
   useEffect(() => {
     if (!inspectingTask) setInspection(null);
   }, [inspectingTask]);
@@ -94,7 +98,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     return () => window.clearTimeout(timer);
   }, [metricsVisible, connection, lastSyncedAtMs, workers, refreshSnapshot]);
   const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
-  const inboxTaskId = useWorkspaceStore((s) => (s.surface?.kind === "inbox" ? s.surface.taskId ?? null : null));
   const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
@@ -109,10 +112,15 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const workspaceRef = useRef<HTMLDivElement>(null);
   const selectProjection = useCallback(
     (next: WorkspaceProjection) => {
-      const current = useWorkspaceStore.getState().layoutMode;
+      const { layoutMode: current, surface } = useWorkspaceStore.getState();
+      if (surface?.kind === "documents") {
+        closeSurface();
+        if (current !== next) setProjection(next);
+        return;
+      }
       switchCanvasLayout(workspaceRef.current, next === current ? undefined : () => setProjection(next));
     },
-    [setProjection],
+    [closeSurface, setProjection],
   );
   /** Chrome joins the inert background while the workbench is modal. */
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -260,6 +268,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       workers={workers}
       tasks={tasks}
       graph={model.graph}
+      connected={connection === "connected"}
       chatSpace={chatOpen ? drawerSpace : undefined}
       readingId={reading?.id}
       tree={hub.selectedTree?.tasks}
@@ -272,64 +281,67 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       <DispatchProvider client={hub.clientRef.current} tasks={tasks} feed={feed} connected={connection === "connected"} inspect={inspect} byWorker={projection === "workers"}>
       <ActivityUiCacheProvider>
         <div className="workspace-root" data-hub-offline={hub.connection !== "connected" ? "true" : undefined}>
-          <WorkspaceChrome
-            client={hub.clientRef.current}
-            canInspectWebhooks={hub.adminAuthorization === "confirmed" && !!hub.clientRef.current}
-            connection={hub.connection}
-            workers={workers}
-            theme={theme}
-            onChangeTheme={onChangeTheme}
-            onDisconnect={() => void hub.logout()}
-            disconnectPending={hub.logoutPending}
-            settings={hub.settings}
-            settingsBusy={settingsBusy}
-            settingsError={settingsError ?? hub.settingsError}
-            onChangeSecurityTrust={changeSecurityTrust}
-            settingsTriggerRef={settingsTriggerRef}
-            listTriggerRef={listTriggerRef}
-            inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
-            chatTriggerRef={chatTriggerRef}
-            docsTriggerRef={docsTriggerRef}
-            hasUnread={inbox.hasUnread}
-            perspective={perspective}
-            activeCount={activeCount}
-            onSelectPerspective={setPerspective}
-            statuses={statuses}
-            statusCounts={canvasCounts}
-            onToggleStatus={toggleStatus}
-            onClearStatuses={clearStatuses}
-            archivedCount={archivedCount}
-            workerToken={focusWorkerToken}
-            onClearWorker={() => setFocusWorkerId(null)}
-            onClearIsolation={() => atlasRef.current?.isolateSelected()}
-            spaces={spaces}
-            currentSpace={currentSpace}
-            scopedTasks={model.scopedTasks}
-            totalTaskCount={allTasksCount}
-            matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
-            tasksTruncated={hub.snapshot?.tasksTruncated}
-            onSelectSpace={space => { if (source) closeSurface(); changeSpace(space); }}
-            spacesError={hub.spacesError}
-            onSelectProjection={selectProjection}
-          />
+          {/* Drafts can only be left through the document's guarded close action. */}
+          <div className="contents" inert={editingDocument || undefined}>
+            <WorkspaceChrome
+              client={hub.clientRef.current}
+              canInspectWebhooks={hub.adminAuthorization === "confirmed" && !!hub.clientRef.current}
+              connection={hub.connection}
+              workers={workers}
+              theme={theme}
+              onChangeTheme={onChangeTheme}
+              onDisconnect={() => void hub.logout()}
+              disconnectPending={hub.logoutPending}
+              settings={hub.settings}
+              settingsBusy={settingsBusy}
+              settingsError={settingsError ?? hub.settingsError}
+              onChangeSecurityTrust={changeSecurityTrust}
+              settingsTriggerRef={settingsTriggerRef}
+              listTriggerRef={listTriggerRef}
+              inboxTriggerRef={inboxEnabled ? inboxTriggerRef : undefined}
+              chatTriggerRef={chatTriggerRef}
+              docsTriggerRef={docsTriggerRef}
+              hasUnread={inbox.hasUnread}
+              perspective={perspective}
+              activeCount={activeCount}
+              onSelectPerspective={setPerspective}
+              statuses={statuses}
+              statusCounts={canvasCounts}
+              onToggleStatus={toggleStatus}
+              onClearStatuses={clearStatuses}
+              archivedCount={archivedCount}
+              workerToken={focusWorkerToken}
+              onClearWorker={() => setFocusWorkerId(null)}
+              onClearIsolation={() => atlasRef.current?.isolateSelected()}
+              spaces={spaces}
+              currentSpace={currentSpace}
+              scopedTasks={model.scopedTasks}
+              totalTaskCount={allTasksCount}
+              matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
+              tasksTruncated={hub.snapshot?.tasksTruncated}
+              onSelectSpace={space => { if (source) closeSurface(); changeSpace(space); }}
+              spacesError={hub.spacesError}
+              onSelectProjection={selectProjection}
+            />
 
-          {hub.logoutError === null ? null : (
-            <div className="alert alert-error workspace-logout-error" role="alert">
-              <span className="workspace-logout-error-text">{hub.logoutError}</span>
-              <Button
-                size="sm"
-                onClick={() => void hub.logout()}
-                disabled={hub.logoutPending}
-              >
-                Retry sign-out
-              </Button>
-              <Button size="sm" variant="ghost" onClick={hub.clearLogoutError}>
-                Dismiss
-              </Button>
-            </div>
-          )}
+            {hub.logoutError === null ? null : (
+              <div className="alert alert-error workspace-logout-error" role="alert">
+                <span className="workspace-logout-error-text">{hub.logoutError}</span>
+                <Button
+                  size="sm"
+                  onClick={() => void hub.logout()}
+                  disabled={hub.logoutPending}
+                >
+                  Retry sign-out
+                </Button>
+                <Button size="sm" variant="ghost" onClick={hub.clearLogoutError}>
+                  Dismiss
+                </Button>
+              </div>
+            )}
 
-          <DispatchNotices inbox={inbox} connected={connection === "connected"} />
+            <DispatchNotices inbox={inbox} connected={connection === "connected"} />
+          </div>
           <div className="workspace-stage">
             <WorkspaceViewStack
               model={model}
@@ -350,7 +362,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               )}
               {surface === "documents" && (
                 <DocumentsModal initialId={source?.id} searchTerm={source?.term} key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
-                  canManage={canWrite} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
+                  canManage={canWrite} onEditingChange={setEditingDocument} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
               )}
               {inboxEnabled && inboxOpen && (
                 <InboxWorkbench
@@ -358,7 +370,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                   workers={workers}
                   tasks={tasks}
                   connected={hub.connection === "connected"}
-                  focusTaskId={inboxTaskId}
+                  focusTaskId={inboxTarget?.taskId}
                   focusMessageId={inboxMessageId}
                   readOnly={readOnly}
                   fallbackRef={inboxTriggerRef}

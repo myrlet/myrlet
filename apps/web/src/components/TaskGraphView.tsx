@@ -201,10 +201,11 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     let focus;
     for (const task of tasks) {
       const priority = placementPriority(task);
-      if (priority >= best || !positions.has(task.id)) continue;
+      const position = positions.get(task.id);
+      if (!position || priority > best) continue;
+      if (priority === best && focus && (position.y > focus.y || (position.y === focus.y && position.x >= focus.x))) continue;
       best = priority;
-      focus = positions.get(task.id);
-      if (best === 0) break;
+      focus = position;
     }
     return focus;
   }, [tasks, positions, tiled]);

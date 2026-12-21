@@ -6,9 +6,11 @@
   max-width: 100%;
   min-width: 0;
   --finder-columns: minmax(0, 1fr) 102px 116px 92px 54px 78px 76px 28px;
-  height: var(--finder-height, fit-content);
-  max-height: min(78vh, 680px);
-  min-height: min(280px, 78vh);
+  /* Anchor the field while the result list grows and shrinks below it. */
+  --finder-top: max(11dvh, 50dvh - 340px);
+  height: fit-content;
+  max-height: min(78dvh, 680px);
+  min-height: min(220px, 78dvh);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-default);
@@ -299,7 +301,7 @@
 }
 
 @media (max-width: 600px) {
-  .workspace-list-panel { width: calc(100vw - var(--space-4)); max-height: min(88dvh, 760px); }
+  .workspace-list-panel { --finder-top: max(6dvh, 50dvh - 380px); width: calc(100vw - var(--space-4)); max-height: min(88dvh, 760px); }
   .workspace-list-panel :is(.list-panel-col-head, .list-panel-keyboard, .list-panel-detail-btn, .list-panel-pr[data-empty]) { display: none; }
   .list-panel-row {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -443,4 +445,23 @@
   .list-panel-row:has(.list-panel-schedule) .list-panel-slot-time { display: none; }
 }
 .list-step-bar-done b { background: var(--status-idle-fg); }
+/* A query has variable metadata. Keep the column grid for the unfiltered tree. */
+.list-panel-rows[data-searching] {
+  .list-panel-row { display: flex; gap: var(--space-3); padding-block: var(--space-2); }
+  .list-panel-task-cell { flex: 1; }
+  .list-panel-identity { gap: var(--space-1); }
+  .list-panel-row-title { font-weight: 550; }
+  .list-panel-slot-worker { max-width: 18%; }
+  .list-panel-schedule { max-width: 30%; }
+  .list-panel-slot-steps { min-width: auto; }
+  .list-panel-identity .finder-excerpt { grid-area: auto; color: var(--text-secondary); font-size: var(--type-fact); }
+}
+@media (max-width: 600px) {
+  .list-panel-rows[data-searching] {
+    .list-panel-row { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+    .list-panel-task-cell { flex: 1 0 100%; }
+    .list-panel-slot-worker, .list-panel-schedule { max-width: 42%; }
+    .list-panel-slot-time { margin-left: auto; }
+  }
+}
 }

@@ -11,6 +11,11 @@ const first: InboxMessage = {
 };
 const second = { ...first, id: "two", taskId: "other-task", markdown: "Independent message", readAtMs: 2500 };
 
+function messageButtons() {
+  return within(screen.getByRole("navigation", { name: "Messages" })).getAllByRole("button")
+    .filter(button => button.hasAttribute("data-message"));
+}
+
 function open(hasMore = false) {
   const toggleRead = vi.fn();
   const onOpenTask = vi.fn();
@@ -25,6 +30,8 @@ function open(hasMore = false) {
 
 it("reads safe Markdown without changing the marker and only follows an explicit task", async () => {
   const { toggleRead, onOpenTask } = open();
+  expect(screen.queryByRole("article")).toBeNull();
+  fireEvent.click(messageButtons()[0]);
   const article = screen.getByRole("article");
   const link = await within(article).findByRole("link", { name: /notes/ });
   expect(link.getAttribute("rel")).toContain("noreferrer");
@@ -41,6 +48,7 @@ it("reads safe Markdown without changing the marker and only follows an explicit
 
 it("removes the shared marker action from the keyboard path while disconnected", () => {
   const { update } = open();
+  fireEvent.click(messageButtons()[0]);
   update([first, second], false);
   expect((screen.getByRole("button", { name: "Mark as read" }) as HTMLButtonElement).disabled).toBe(true);
 });
@@ -55,7 +63,7 @@ it("shows loaded triage counts and filters semantic Inbox messages", () => {
   expect(screen.getByRole("button", { name: "Merged" }).textContent).toContain("1");
   fireEvent.click(screen.getByRole("button", { name: "Failed" }));
   const list = within(screen.getByRole("navigation", { name: "Messages" }));
-  expect(list.getAllByRole("button")).toHaveLength(1);
+  expect(messageButtons()).toHaveLength(1);
   expect(list.getByRole("button", { name: /Release notes/ })).toBeTruthy();
 });
 
@@ -63,21 +71,25 @@ it("recognizes status markers after an explicit sender mention", () => {
   const { update } = open();
   update([{ ...first, markdown: "@owner [merged] PR #482 merged" }]);
   expect(screen.getByRole("button", { name: "Merged" }).textContent).toContain("1");
-  expect(screen.getByRole("region", { name: "Message content" }).textContent).toContain("@owner PR #482 merged");
+  expect(messageButtons()[0].textContent).toContain("@owner PR #482 merged");
 });
 
 it("retains the selected message, scroll and keyboard target through an insertion", async () => {
   const { update, toggleRead } = open();
+  fireEvent.click(messageButtons()[0]);
   await screen.findByRole("heading", { name: "Handoff" });
-  const rows = within(screen.getByRole("navigation", { name: "Messages" })).getAllByRole("button");
+  const rows = messageButtons();
   act(() => rows[0].focus());
   fireEvent.keyDown(rows[0], { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows[1]);
-  const content = screen.getByRole("region", { name: "Message content" });
-  content.scrollTop = 320;
+  const content = screen.getByRole("article", { name: "Message content" });
+  const port = screen.getByRole("navigation", { name: "Messages" });
+  port.scrollTop = 320;
+  // The row moves relative to the list. Its own button stays at offset zero.
+  Object.defineProperty(rows[1].parentElement!, "offsetTop", { get: () => port.querySelectorAll("[data-message]").length === 3 ? 86 : 0 });
   update([{ ...first, id: "new" }, first, second], false);
-  expect(screen.getByRole("region", { name: "Message content" })).toBe(content);
-  expect(content.scrollTop).toBe(320);
+  expect(screen.getByRole("article", { name: "Message content" })).toBe(content);
+  expect(port.scrollTop).toBe(406);
   expect(document.activeElement).toBe(rows[1]);
   fireEvent.keyDown(content, { key: "ArrowUp" });
   expect(rows[1].getAttribute("aria-current")).toBe("true");
@@ -90,7 +102,7 @@ it("retains the selected message, scroll and keyboard target through an insertio
 
 it("keeps one message in the tab order and supports unmodified Home and End", () => {
   open();
-  const [a, b] = within(screen.getByRole("navigation", { name: "Messages" })).getAllByRole("button");
+  const [a, b] = messageButtons();
   expect([a.tabIndex, b.tabIndex]).toEqual([0, -1]);
   act(() => a.focus());
   fireEvent.keyDown(a, { key: "End", shiftKey: true });
@@ -107,17 +119,19 @@ it("retains the message being read in the unread view until the operator moves o
   const { update } = open();
   fireEvent.click(screen.getByRole("button", { name: "Unread" }));
   const list = within(screen.getByRole("navigation", { name: "Messages" }));
-  expect(list.getAllByRole("button")).toHaveLength(1);
-  const content = screen.getByRole("region", { name: "Message content" });
-  content.scrollTop = 280;
+  expect(messageButtons()).toHaveLength(1);
+  fireEvent.click(messageButtons()[0]);
+  const content = screen.getByRole("article", { name: "Message content" });
+  const port = screen.getByRole("navigation", { name: "Messages" });
+  port.scrollTop = 280;
   update([{ ...first, readAtMs: 4 }, { ...second, readAtMs: null }]);
-  expect(list.getAllByRole("button")).toHaveLength(2);
-  expect(screen.getByRole("region", { name: "Message content" })).toBe(content);
-  expect(content.scrollTop).toBe(280);
+  expect(messageButtons()).toHaveLength(2);
+  expect(screen.getByRole("article", { name: "Message content" })).toBe(content);
+  expect(port.scrollTop).toBe(280);
   fireEvent.click(list.getByRole("button", { name: /Independent message/ }));
-  expect(list.getAllByRole("button")).toHaveLength(1);
+  expect(messageButtons()).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Unread" }));
-  expect(list.getAllByRole("button")).toHaveLength(2);
+  expect(messageButtons()).toHaveLength(2);
   expect(list.getByRole("button", { name: /Independent message/ }).getAttribute("aria-current")).toBe("true");
 });
 
@@ -128,6 +142,7 @@ it("distinguishes unread filter misses on partial pages from a fully read inbox"
   expect(screen.getByText("No unread messages here")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Load older messages" })).toBeTruthy();
   update([second, first]);
+  fireEvent.click(messageButtons()[0]);
   expect(screen.getByRole("button", { name: "Open task Release notes" })).toBeTruthy();
 });
 
@@ -145,17 +160,18 @@ it("uses the Worker OS glyph and accessible name in the Inbox", () => {
   expect(marks.every(mark => mark.getAttribute("data-os") === "linux")).toBe(true);
 });
 
-it("leads with the originating Task and retains the sending Worker even when the title is missing", () => {
+it("leads with the message and keeps task identity and the sending Worker accessible", () => {
   const { onOpenTask } = open();
-  const rows = within(screen.getByRole("navigation", { name: "Messages" })).getAllByRole("button");
-  expect(rows[0].textContent).toMatch(/^Release notes.*Studio/);
-  expect(rows[1].textContent).toMatch(/^other-task.*Studio/);
+  const rows = messageButtons();
+  expect(rows[0].textContent).toMatch(/Studio.*Handoff/);
+  expect(rows[0].getAttribute("aria-label")).toContain("Release notes");
+  expect(rows[1].textContent).toMatch(/Studio.*Independent message/);
   fireEvent.click(rows[1]);
   fireEvent.click(screen.getByRole("button", { name: "Open task other-task" }));
   expect(onOpenTask).toHaveBeenCalledWith("other-task");
 });
 
-it("releases a read message on mobile Back and focuses the next unread row or the filter", () => {
+it("releases a read message on collapse and focuses the next unread row or the filter", () => {
   const { update } = open();
   const unread = { ...second, readAtMs: null };
   update([first, unread]);
@@ -163,12 +179,12 @@ it("releases a read message on mobile Back and focuses the next unread row or th
   fireEvent.click(filter);
   fireEvent.click(screen.getByRole("button", { name: /Handoff/ }));
   update([{ ...first, readAtMs: 3 }, unread]);
-  fireEvent.click(screen.getByRole("button", { name: "Back to messages" }));
+  fireEvent.click(messageButtons()[0]);
   expect(screen.queryByRole("button", { name: /Handoff/ })).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: /Independent message/ }));
   fireEvent.click(document.activeElement!);
   update([second]);
-  fireEvent.click(screen.getByRole("button", { name: "Back to messages" }));
+  fireEvent.click(messageButtons()[0]);
   expect(screen.getByText("No unread messages")).toBeTruthy();
   expect(document.activeElement).toBe(filter);
 });
@@ -184,6 +200,133 @@ it("finds the first older unread message without moving an existing selection", 
   fireEvent.click(screen.getByRole("button", { name: "Unread" }));
   expect(load).toHaveBeenCalledWith(true, true);
   rerender(view([second, first]));
-  expect(screen.getByRole("button", { name: "Open task linked-task" })).toBeTruthy();
+  expect(messageButtons()[0].getAttribute("aria-label")).toContain("linked-task");
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+it("scopes choice shortcuts to an actionable decision and keeps the custom draft", () => {
+  const message = { ...first, decision: { choices: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }] } };
+  const answerMessage = vi.fn().mockResolvedValue(false);
+  const view = (connected: boolean) => <InboxWorkbench workers={[worker]} tasks={[]} connected={connected}
+    fallbackRef={{ current: null }} onOpenTask={vi.fn()} onClose={vi.fn()}
+    inbox={{ messages: [message], hasUnread: true, olderMatch: false, loading: false, marker: null, error: null,
+      load: vi.fn(), hasMore: false, toggleRead: vi.fn(), answerMessage }} />;
+  const { rerender } = render(view(true));
+  const panel = screen.getByRole("dialog");
+  fireEvent.click(messageButtons()[0]);
+  const [a, b] = screen.getAllByRole("radio") as HTMLInputElement[];
+  fireEvent.keyDown(panel, { key: "2", isComposing: true });
+  expect(b.checked).toBe(false);
+  fireEvent.keyDown(panel, { key: "2" });
+  expect(b.checked).toBe(true);
+  expect(answerMessage).not.toHaveBeenCalled();
+  fireEvent.keyDown(b, { key: "Enter", metaKey: true });
+  expect(answerMessage).toHaveBeenCalledWith(message, { choiceId: "b" });
+  fireEvent.click(screen.getByText("Write a custom reply"));
+  const text = screen.getByRole("textbox");
+  fireEvent.change(text, { target: { value: "Draft" } });
+  fireEvent.keyDown(text, { key: "1" });
+  expect(a.checked).toBe(false);
+  fireEvent.click(a);
+  fireEvent.click(screen.getByText("Resume custom reply"));
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Draft");
+  rerender(view(false));
+  fireEvent.keyDown(panel, { key: "1" });
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
+  expect(a.checked).toBe(false);
+  expect(answerMessage).toHaveBeenCalledTimes(1);
+});
+
+const pending = { ...first, id: "pending", markdown: "[decision-needed] Choose a branch",
+  decision: { choices: [{ id: "private-id", label: "Main" }, { id: "release", label: "Release" }] } };
+
+function queue(messages: InboxMessage[], options: { focusTaskId?: string; focusMessageId?: string; hasMore?: boolean } = {}) {
+  const { focusTaskId, focusMessageId, hasMore = false } = options;
+  const answerMessage = vi.fn().mockResolvedValue(true);
+  const load = vi.fn();
+  const app = (messages: InboxMessage[]) => <InboxWorkbench workers={[worker]} tasks={[]} connected
+    focusTaskId={focusTaskId} focusMessageId={focusMessageId} fallbackRef={{ current: null }}
+    onOpenTask={vi.fn()} onClose={vi.fn()} inbox={{ messages, hasUnread: true, olderMatch: false,
+      loading: false, hasMore, load, marker: null, error: null, toggleRead: vi.fn(), answerMessage,
+      summaryByTask: new Map([[first.taskId, { taskId: first.taskId, pendingDecisionCount: 1, unreadNoticeCount: 0 }]]) }} />;
+  const result = render(app(messages));
+  return { answerMessage, load, update: (next: InboxMessage[]) => result.rerender(app(next)) };
+}
+
+it("only counts structured actionable requests and keeps notices readable without opening them", () => {
+  queue([{ ...first, markdown: "[decision] FYI only" }, { ...second, markdown: "Line one\n\nLine two\n\nLine three\n\nLine four" },
+    { ...pending, id: "withdrawn", withdrawnAtMs: 1234 }, pending]);
+  expect(messageButtons()[0].textContent).toContain("Choose a branch");
+  expect(messageButtons()[0].textContent).not.toContain("decision-needed");
+  expect(messageButtons()[2].textContent).toContain("Line four");
+  expect(screen.queryByRole("form")).toBeNull();
+  const filter = screen.getByRole("button", { name: "Pending" });
+  expect(filter.textContent).toContain("1");
+  fireEvent.click(filter);
+  expect(messageButtons()).toHaveLength(1);
+  fireEvent.click(messageButtons()[0]);
+  expect(screen.queryByText("private-id")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
+});
+
+it("opens only the targeted request and keeps each message's draft isolated", () => {
+  const other = { ...pending, id: "p2", markdown: "Second decision", decision: { choices: [] } };
+  const { answerMessage } = queue([pending, other], { focusMessageId: other.id });
+  const text = screen.getByRole("textbox");
+  fireEvent.change(text, { target: { value: "Draft two" } });
+  fireEvent.click(messageButtons()[0]);
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect((screen.getByRole("button", { name: "Submit answer" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.keyDown(messageButtons()[0], { key: "1" });
+  fireEvent.keyDown(screen.getByRole("radio", { name: "Main" }), { key: "Enter" });
+  expect(answerMessage).not.toHaveBeenCalled();
+  fireEvent.click(messageButtons()[1]);
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Draft two");
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ctrlKey: true });
+  expect(answerMessage).toHaveBeenCalledWith(other, { text: "Draft two" });
+  fireEvent.click(messageButtons()[0]);
+  expect((screen.getByRole("radio", { name: "Main" }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getAllByRole("form")).toHaveLength(1);
+});
+
+it("finds an older task decision without opening an unrelated notice", () => {
+  const { load, update } = queue([first, second], { focusTaskId: first.taskId, hasMore: true });
+  expect(load).toHaveBeenCalledWith(true, false);
+  expect(screen.queryByRole("article")).toBeNull();
+  update([first, second, pending]);
+  expect(screen.getByRole("form", { name: "Decision request" })).toBeTruthy();
+  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+  expect(messageButtons()).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "This task only" }));
+  expect(messageButtons()).toHaveLength(2);
+  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+});
+
+it("keeps an incoming answer visible until collapse and blocks stale submission", () => {
+  const { answerMessage, update } = queue([pending]);
+  fireEvent.click(screen.getByRole("button", { name: "Pending" }));
+  fireEvent.click(messageButtons()[0]);
+  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
+  update([{ ...pending, answer: { choiceId: "release", answeredAtMs: 2000, answeredBy: { kind: "admin" },
+    appendResult: { outcome: "unavailable", taskId: first.taskId, requestId: "reply", operation: "append", startsRound: false } } }]);
+  expect(screen.getByText("Append unavailable")).toBeTruthy();
+  expect(screen.getByText("Release")).toBeTruthy();
+  expect(screen.queryByRole("form")).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter", metaKey: true });
+  expect(answerMessage).not.toHaveBeenCalled();
+  fireEvent.click(messageButtons()[0]);
+  expect(screen.getByText("No pending decisions here")).toBeTruthy();
+});
+
+it("renders every supplied choice, without giving the third or later choice a numeric shortcut", () => {
+  const choices = Array.from({ length: 16 }, (_, i) => ({ id: `id-${i}`, label: `Choice ${i + 1} ${"x".repeat(225)}` }));
+  const { answerMessage } = queue([{ ...pending, decision: { choices } }], { focusMessageId: pending.id });
+  const radios = screen.getAllByRole("radio") as HTMLInputElement[];
+  expect(radios).toHaveLength(16);
+  fireEvent.keyDown(messageButtons()[0], { key: "3" });
+  expect(radios.some(r => r.checked)).toBe(false);
+  fireEvent.click(radios[15]);
+  expect(radios[15].checked).toBe(true);
+  fireEvent.keyDown(radios[15], { key: "Enter", metaKey: true, isComposing: true });
+  expect(answerMessage).not.toHaveBeenCalled();
 });

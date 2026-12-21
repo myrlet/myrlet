@@ -1,15 +1,41 @@
 @layer surfaces {
+/* Documents own the stage. Keep the previous canvas mounted at its original size. */
+.workspace-stage > .workspace-split[inert] { visibility: hidden; }
+.workspace-stage > .workspace-page {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  overflow: hidden;
+  container: reader / inline-size;
+}
+.docs-pane { --doc-inset: max(var(--surface-inline-inset), (100% - 1320px) / 2); }
+.docs-pane .bench-bar { height: auto; min-height: var(--view-header-height); padding-inline: var(--doc-inset); }
+.docs-pane .bench-bar h2 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; font-size: var(--type-body); font-weight: 600; white-space: nowrap; }
+.docs-pane .bench-bar h2 svg { flex: none; }
+.docs-pane .bench-bar small { font-size: var(--type-fact); color: var(--text-muted); font-weight: 400; }
+.docs-pane .bench-bar .drawer-tools { align-self: stretch; border: none; }
+.docs-pane .bench-bar .drawer-tools[role="group"] button { height: 100%; min-height: var(--surface-row-height); }
+.docs-pane .bench-actions { justify-self: end; }
+.docs-pane > .drawer-tools { padding-inline: var(--doc-inset); }
+.docs-pane .docs-reader { padding: var(--space-5) var(--doc-inset) var(--space-6); scrollbar-gutter: stable; }
+.docs-pane .docs-editor { margin-inline: var(--doc-inset); }
+.docs-pane .docs-diff { padding-inline: var(--doc-inset); }
+.docs-pane .docs-reader:focus-visible { outline-offset: -2px; }
+@container reader (max-width: 760px) {
+  .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto; gap: 0; padding-bottom: 0; }
+  .docs-pane .bench-actions { grid-area: 1 / 2; }
+  .docs-pane .bench-bar .drawer-tools { grid-column: 1 / -1; justify-content: center; padding-inline: 0; }
+}
 .docs-pane .drawer-tools { border-bottom: 1px solid var(--border-subtle); }
 .docs-meta, .docs-footer { font-variant-numeric: tabular-nums; }
 .docs-info { min-width: 0; flex: 1; line-height: 1.5; }
 .docs-info strong { color: var(--text-primary); font-weight: 600; }
-.docs-info > span { display: block; font-size: var(--type-meta); }
+.docs-info > span { display: inline; margin-inline-start: var(--space-3); font-size: var(--type-meta); }
+@container reader (max-width: 600px) { .docs-info > span { display: block; margin: 0; } }
 .docs-draft { color: var(--status-queued-fg); font-weight: 550; }
 .docs-pane .docs-footer { border-top: 1px solid var(--border-subtle); border-bottom: 0; justify-content: end; }
 .docs-footer > span { margin-inline-end: auto; font-size: var(--type-meta); }
 .docs-footer [data-over] { color: var(--status-cancelled-fg); }
-.document-wide > header strong { flex: 1 1 12ch; min-width: 0; color: var(--text-primary); }
-.document-wide > header .icon-button { margin-inline-start: auto; }
 .docs-reader .result-markdown > :is(h1,h2,h3) { scroll-margin-top: var(--space-3); }
 @container reader (width < 360px) {
   .docs-meta .button-ghost span { display: none; }
@@ -24,10 +50,9 @@
 .docs-pane .drawer-tools[role="group"] button { height: var(--surface-row-height); padding-inline: 0; border: 0; border-radius: 0; border-bottom: 2px solid transparent; background: transparent; }
 .docs-pane .drawer-tools[role="group"] button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--accent); background: transparent; }
 
-/* Board and Memory share a narrow, continuously scrolling reading column. */
+/* Let tables use the full document width while prose stays readable. */
 .docs-reader .result-markdown {
-  max-width: 66ch;
-  margin-inline: auto;
+  & > :not(.result-table-scroll, .result-code, pre, :has(.result-table-scroll)) { max-width: 80ch; }
   font-size: var(--type-body);
   line-height: 1.65;
   & :is(h1, h2, h3, h4) { line-height: 1.35; letter-spacing: -.015em; text-wrap: balance; }
@@ -51,22 +76,10 @@
   & tbody tr:hover { background: var(--bg-hover); }
 }
 
-.document-wide { width: min(1320px, 94vw); height: 86dvh; display: flex; flex-direction: column; box-shadow: var(--shadow-overlay); }
-.document-wide > header { border-bottom: 1px solid var(--border-subtle); }
-.document-wide .docs-reader { padding: clamp(16px, 3vw, 40px); }
-.document-wide .result-markdown { max-width: none; }
-.document-wide .result-markdown > :not(.result-table-scroll) { max-width: 78ch; }
-.docs-reader .result-table-scroll { overflow-x: auto; max-width: 100%; overscroll-behavior-inline: contain; }
-
-@media (max-width: 640px) {
-  .document-wide { width: 100vw; max-width: 100vw; height: 100dvh; border-radius: 0; }
-  .document-wide .docs-reader { padding: 10px; }
+.docs-reader .result-table-scroll { overscroll-behavior-inline: contain; }
+/* Keep the overflow cue at the edge of the viewport as the table scrolls. */
+.docs-reader .result-table-scroll[data-scroll-end="false"] {
+  mask-image: linear-gradient(to left, transparent, var(--text-primary) var(--space-5));
 }
-.docs-reader, .document-wide .docs-reader { line-height: 1.65; }
-.docs-reader .result-markdown h1, .document-wide .result-markdown h1 { font-size: var(--text-xl); line-height: 1.25; }
-.docs-reader .result-markdown h2, .document-wide .result-markdown h2 { font-size: var(--type-panel-title); }
-.docs-reader .result-table-scroll, .document-wide .result-table-scroll { position: relative; }
-.docs-reader .result-table-scroll::after, .document-wide .result-table-scroll::after { content: ""; position: absolute; inset: 0 0 0 auto; width: 28px; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--bg-surface) 92%, transparent)); opacity: 1; transition: opacity 140ms ease; }
-.docs-reader .result-table-scroll[data-scroll-end="true"]::after, .document-wide .result-table-scroll[data-scroll-end="true"]::after { opacity: 0; }
 .docs-pane .docs-meta { border-top: 0; border-bottom: 1px solid var(--border-subtle); min-height: 34px; }
 }
