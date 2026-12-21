@@ -1,6 +1,6 @@
 ---
 name: myrlet
-description: Execute, submit, inspect, and coordinate Myrlet Hub Tasks through the flat headless Myrlet CLI, including the mandatory per-Task context read and Progress/Result/Deliverable reporting.
+description: Execute, submit, inspect, and coordinate Myrlet Hub Tasks, recover Task context, post Space Chat updates, report Progress and Results, and hand off Deliverables through the Myrlet CLI.
 ---
 
 # Myrlet Tasks
@@ -43,6 +43,31 @@ myrlet context '<task-id>'
 It returns the `# Hub`, `# Space`, `# Worker`, and `# Task` sections in one call: the three
 reusable instruction texts plus the assignment and runtime paths. It reads the local claim
 snapshot, so it works while the Hub is unreachable and never paginates.
+
+On a new instruction or after context loss, read it again for current Round paths. Recover
+the latest authorized changes from the conversation and Task Result. The captured Prompts
+stay fixed for this claim. Check the current Round's Progress and verify any previous handoff
+before repeating it.
+
+## Coordinate in a Space
+
+As Owner or Admin, read the Space's `doc:space:<id>:memory` and `doc:space:<id>:board` when
+configured. Check live Tasks and Workers before routing. Require capabilities for essential
+tools. A preferred Worker is a soft preference. Ordinary Workers rely on their Task Context
+and ask the coordinator for missing instructions.
+
+Before posting, check the entire message, including pasted text.
+
+- **Log only.** Omit mentions. Use a bare Task ID. A passive entry stays on the timeline.
+- **Signal the coordinator.** `@owner` or `@admin` raises attention. Verify that a coordinator
+  is watching before relying on a response.
+- **Hand off work.** `@task:<id>`, `@role:<name>` and `@<handle>` resolve within the same
+  Space and use `append`. Even a notice can steer a running Task or start a new Round from
+  idle. Verify the target and authority first. For cross-Space work, use an authorized
+  direct `append` or ask a coordinator to relay the handoff.
+
+Inspect `deliveries` per target. An `appended` receipt confirms acceptance. Check the Task
+and Round before claiming execution. See the [CLI reference](references/cli.md) for retry rules.
 
 ## Report to the operator
 
