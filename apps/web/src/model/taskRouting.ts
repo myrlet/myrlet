@@ -9,7 +9,7 @@ import { isWorkerOnline, isWorkerSchedulable, workerLabel } from "./workerPresen
  * approved, not revoked, reports every required name, and reports no unknown
  * name. A missing inventory satisfies nothing (zero facts are not a match).
  */
-export function workerMeetsCapabilities(worker: WorkerRecord, required: readonly string[]): boolean {
+function workerMeetsCapabilities(worker: WorkerRecord, required: readonly string[]): boolean {
   if (!isWorkerSchedulable(worker)) return false;
   const reported = worker.inventory?.capabilities ?? [];
   const unknown = worker.unknownCapabilities ?? [];
@@ -39,7 +39,7 @@ export function matchCapabilities(workers: readonly WorkerRecord[], required: re
 }
 
 /** `none` is a coordination Task, which is never claimed and has no routing. */
-export type TaskWorkerKind = "assigned" | "preferred" | "unclaimed" | "none";
+type TaskWorkerKind = "assigned" | "preferred" | "unclaimed" | "none";
 
 export interface TaskWorkerPresentation {
   readonly kind: TaskWorkerKind;

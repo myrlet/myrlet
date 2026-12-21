@@ -1,3 +1,4 @@
+import "./timeline.css";
 import { useLayoutEffect, useRef, useState } from "react";
 import { TimelinePlot } from "./TimelinePlot";
 import { slotMix } from "../../model/dispatch";
@@ -185,7 +186,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
       {groups.map(({ worker, claims }) => {
         const rows = ordered.filter(row => row.id === worker.workerId);
         const hidden = Math.max(0, worker.activeTasks - claims.length);
-        return <section className="worker-section" key={worker.workerId} data-lane-anchor={worker.workerId}
+        return <section className="worker-section" key={worker.workerId}
           data-state={workerState(worker)} data-empty={!rows.length && !hidden || undefined} tabIndex={-1} aria-label={workerLabel(worker)}>
           <WorkerLaneHeader worker={worker} claims={claims} onSelect={() => inspectWorker(worker.workerId)} />
           {rows.map(({ key, intervals, slotId, claim }) => {

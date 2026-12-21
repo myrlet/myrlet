@@ -1,3 +1,5 @@
+import { Button, IconButton } from "../../shared/ui/Button";
+import "./finder.css";
 /** The task finder preserves the filtered display order for workbench stepping. */
 
 import { WorkerMark } from "../workers/WorkerMark";
@@ -269,25 +271,21 @@ export function TaskListPanel({
         <div className="list-panel-actions">
           {!kind && archiveToggle && <ArchiveToggle {...archiveToggle} />}
           {hasTreeRows && !searching && !filterActive ? (
-            <button
-              type="button"
-              className="icon-button"
+            <IconButton
               title={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
-              aria-label={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
+              label={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
               onClick={onToggleExpandAll}
             >
               {allExpanded ? <ChevronsDownUp size={14} aria-hidden /> : <ChevronsUpDown size={14} aria-hidden />}
-            </button>
+            </IconButton>
           ) : null}
-          <button
-            type="button"
-            className="icon-button"
+          <IconButton
             title="Close list panel"
-            aria-label="Close list panel"
+            label="Close list panel"
             onClick={onClose}
           >
             <X size={14} strokeWidth={1.75} aria-hidden="true" />
-          </button>
+          </IconButton>
         </div>
       </header>
 
@@ -339,20 +337,20 @@ export function TaskListPanel({
             }}
           />
         </label>
-        {visibleRows.length > 6 && results.length > 0 && <button type="button" className="button button-sm button-ghost" onClick={() => highlight(visibleRows.length, true)}>
+        {visibleRows.length > 6 && results.length > 0 && <Button size="sm" variant="ghost" onClick={() => highlight(visibleRows.length, true)}>
           Jump to Hub
-        </button>}
+        </Button>}
       </div>
 
       {searching && searchSession?.clientRef.current && <div className="finder-kinds" role="group" aria-label="Search scope" onKeyDown={clearOnEscape}>
-        {HUB_KINDS.map(([value, label]) => <button key={label} type="button" className="button button-sm button-ghost"
+        {HUB_KINDS.map(([value, label]) => <Button key={label} size="sm" variant="ghost"
           aria-pressed={kind === value} onClick={() => {
             restoreHit.current = false;
             setKind(value);
             setFocusedTaskId(null);
             if (bodyRef.current) bodyRef.current.scrollTop = 0;
             searchInputRef.current?.focus({ preventScroll: true });
-          }}>{label}</button>)}
+          }}>{label}</Button>)}
       </div>}
 
       <div className="list-panel-body" ref={attachBody} onKeyDown={clearOnEscape}>
@@ -374,13 +372,13 @@ export function TaskListPanel({
             {searching && <SearchTrail />}
             <p role="status">{status ?? (searching ? "No matching tasks" : "No tasks in this view")}</p>
             {trimmed !== "" ? (
-              <button type="button" className="button button-sm" onClick={clearSearch}>
+              <Button size="sm" onClick={clearSearch}>
                 Clear search
-              </button>
+              </Button>
             ) : filterActive && !filterLabel ? (
-              <button type="button" className="button button-sm" onClick={onClearFilters}>
+              <Button size="sm" onClick={onClearFilters}>
                 Clear filters
-              </button>
+              </Button>
             ) : null}
           </div>
         ) : (

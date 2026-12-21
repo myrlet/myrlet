@@ -80,7 +80,7 @@ function simpleSignal(text: string, ariaText: string, tone: TaskSignalTone): Tas
 }
 
 /** Per-Task connectivity facts the Hub reported; `null` means not reported. */
-export interface TaskAvailability {
+interface TaskAvailability {
   readonly workerOnline: boolean | null;
   readonly controlAvailable: boolean | null;
 }

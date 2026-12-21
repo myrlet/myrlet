@@ -6,9 +6,10 @@
  * not readable by page scripts, and only the Hub CLI can rotate it.
  */
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Button } from "../shared/ui/Button";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Loader2, Plus, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Plus, ShieldCheck } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
@@ -17,7 +18,7 @@ import type {
   IssueAdminCredentialResponse,
 } from "../api/types";
 import { formatTimestamp } from "../format";
-import { Dialog } from "../shared/ui/Dialog";
+import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface AdminAccessPanelProps {
@@ -47,8 +48,6 @@ export function AdminAccessPanel({
   client,
   returnFocusRef,
 }: AdminAccessPanelProps) {
-  const titleId = useId();
-  const closeRef = useRef<HTMLButtonElement | null>(null);
 
   const [state, setState] = useState<AccessState>(EMPTY);
   const [issued, setIssued] = useState<IssueAdminCredentialResponse | null>(null);
@@ -150,139 +149,101 @@ export function AdminAccessPanel({
   };
 
   return (
-    <Dialog label="Admin access" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
-        <div className="dialog-header">
-          <div className="dialog-heading">
-            <h2 className="dialog-title" id={titleId}>
-              Admin access
-            </h2>
-            <p className="dialog-description">
-              Issue a new per-device Admin CLI credential, or revoke an issued one.
-              The secret is shown once; only its verifier is stored. The shared Web
-              login credential is never shown.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Refresh admin access"
-            onClick={() => void load()}
-            disabled={state.loading}
+    <SettingsDialog label="Admin access" onClose={onClose} returnFocus={returnFocusRef}
+      busy={state.loading} onRefresh={() => void load()}
+      description="Issue a new per-device Admin CLI credential, or revoke an issued one. The secret is shown once; only its verifier is stored. The shared Web login credential is never shown.">
+      <div className="dialog-body">
+        {state.error ? (
+          <p className="settings-hint settings-hint-error" role="alert">
+            {state.error}
+          </p>
+        ) : null}
+
+        {issued ? (
+          <section className="alert alert-info" role="status" aria-label="Issued Admin CLI credential">
+            <div>
+              <strong>Store this credential now; it is not shown again.</strong>
+              <p className="mono">Credential ID: {issued.credentialId}</p>
+              <p className="mono" data-testid="issued-admin-credential">{issued.credential}</p>
+              <Button
+                size="sm"
+                onClick={() => setIssued(null)}
+              >
+                Stored it
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        <div className="settings-list-head">
+          <ShieldCheck size={14} aria-hidden="true" />
+          <span className="field-label">CLI credentials</span>
+          <Button
+            variant="primary" size="sm"
+            onClick={() => void issue()}
+            disabled={busy === "issue"}
           >
-            {state.loading ? (
-              <Loader2 size={16} className="spin" aria-hidden="true" />
-            ) : (
-              <RefreshCw size={16} aria-hidden="true" />
-            )}
-          </button>
-          <button
-            ref={closeRef}
-            type="button"
-            className="icon-button"
-            aria-label="Close admin access"
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
+            <Plus size={12} aria-hidden="true" />
+            Issue credential
+          </Button>
         </div>
-
-        <div className="dialog-body">
-          {state.error ? (
-            <p className="settings-hint settings-hint-error" role="alert">
-              {state.error}
-            </p>
-          ) : null}
-
-          {issued ? (
-            <section className="alert alert-info" role="status" aria-label="Issued Admin CLI credential">
-              <div>
-                <strong>Store this credential now; it is not shown again.</strong>
-                <p className="mono">Credential ID: {issued.credentialId}</p>
-                <p className="mono" data-testid="issued-admin-credential">{issued.credential}</p>
-                <button
-                  type="button"
-                  className="button button-sm"
-                  onClick={() => setIssued(null)}
+        {state.credentials.length === 0 ? (
+          <p className="settings-hint">No Admin CLI credential is issued.</p>
+        ) : (
+          <ul className="settings-rows">
+            {state.credentials.map((credential) => (
+              <li key={credential.credentialId} className="settings-row">
+                <div className="settings-row-body">
+                  <span className="settings-row-name mono">
+                    {credential.credentialId}
+                  </span>
+                  <span className="settings-row-created">
+                    issued {formatTimestamp(credential.createdAtMs)}
+                  </span>
+                </div>
+                <Button
+                  variant="ghost"
+                  style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
+                  onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
+                  disabled={busy === credential.credentialId}
                 >
-                  Stored it
-                </button>
-              </div>
-            </section>
-          ) : null}
-
-          <div className="capability-list-head">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <span className="field-label">CLI credentials</span>
-            <button
-              type="button"
-              className="button button-primary button-sm"
-              onClick={() => void issue()}
-              disabled={busy === "issue"}
-            >
-              <Plus size={12} aria-hidden="true" />
-              Issue credential
-            </button>
-          </div>
-          {state.credentials.length === 0 ? (
-            <p className="settings-hint">No Admin CLI credential is issued.</p>
-          ) : (
-            <ul className="capability-rows capability-rows-capability">
-              {state.credentials.map((credential) => (
-                <li key={credential.credentialId} className="capability-row">
-                  <div className="capability-row-body">
-                    <span className="capability-row-name mono">
-                      {credential.credentialId}
-                    </span>
-                    <span className="capability-row-created">
-                      issued {formatTimestamp(credential.createdAtMs)}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="button button-ghost"
-                    style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
-                    onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
-                    disabled={busy === credential.credentialId}
+                  Revoke
+                </Button>
+                {confirmRevokeId === credential.credentialId ? (
+                  <div
+                    className="settings-row-confirm"
+                    role="group"
+                    aria-label={`Confirm revoke ${credential.credentialId}`}
+                    onKeyDown={revokeConfirmKeyDown}
                   >
-                    Revoke
-                  </button>
-                  {confirmRevokeId === credential.credentialId ? (
-                    <div
-                      className="capability-row-confirm"
-                      role="group"
-                      aria-label={`Confirm revoke ${credential.credentialId}`}
-                      onKeyDown={revokeConfirmKeyDown}
+                    <Button
+                      ref={cancelRevokeRef}
+                      size="sm"
+                      onClick={cancelRevokeConfirm}
+                      disabled={busy === credential.credentialId}
                     >
-                      <button
-                        ref={cancelRevokeRef}
-                        type="button"
-                        className="button button-sm"
-                        onClick={cancelRevokeConfirm}
-                        disabled={busy === credential.credentialId}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="button button-sm button-danger"
-                        onClick={() => void revoke(credential.credentialId)}
-                        disabled={busy === credential.credentialId}
-                      >
-                        Confirm revoke
-                      </button>
-                    </div>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+                      Cancel
+                    </Button>
+                    <Button
+                      size="sm" variant="danger"
+                      onClick={() => void revoke(credential.credentialId)}
+                      disabled={busy === credential.credentialId}
+                    >
+                      Confirm revoke
+                    </Button>
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
 
-        <div className="dialog-footer">
-          <button type="button" className="button button-secondary" onClick={onClose}>
-            Close
-          </button>
-        </div>
-    </Dialog>
+      <div className="dialog-footer">
+        <Button onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </SettingsDialog>
   );
 }

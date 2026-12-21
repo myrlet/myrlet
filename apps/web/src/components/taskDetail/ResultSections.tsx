@@ -1,3 +1,4 @@
+import "./report-outline.css";
 import { ArrowUp, List } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";

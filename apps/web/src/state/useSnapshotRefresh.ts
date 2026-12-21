@@ -25,12 +25,12 @@ import { HubApiError } from "../api/http";
 import type { GlobalSnapshot } from "../api/types";
 import { MAX_BACKOFF_ATTEMPT, backoffDelay } from "./backoff";
 import {
-  NEUTRAL_INTENT,
+  NO_REFRESH,
   mergeIntent,
   type RefreshOptions,
 } from "./refreshIntent";
 
-export type { RefreshOptions, SelectedRefresh } from "./refreshIntent";
+export type { RefreshOptions } from "./refreshIntent";
 
 /** Default an actual refresh request; a missing scope means "full". */
 function normalizeOptions(options: RefreshOptions): Required<RefreshOptions> {
@@ -48,7 +48,7 @@ function mergeOptions(
 ): RefreshOptions {
   // A missing pending intent is neutral, not a full refresh. Normalizing
   // `null` through `{}` would silently escalate every merge to `full`.
-  const left = current === null ? NEUTRAL_INTENT : normalizeOptions(current);
+  const left = current === null ? NO_REFRESH : normalizeOptions(current);
   return mergeIntent(left, normalizeOptions(next));
 }
 
@@ -146,7 +146,7 @@ export function useSnapshotRefresh({
         if (clientRef.current !== client) {
           return;
         }
-        void refreshAllRef.current(retryOptionsRef.current ?? NEUTRAL_INTENT);
+        void refreshAllRef.current(retryOptionsRef.current ?? NO_REFRESH);
       }, delay);
     },
     [clientRef, setConnection],
@@ -155,7 +155,7 @@ export function useSnapshotRefresh({
   const refreshAll = useCallback(
     async (options: RefreshOptions = {}): Promise<void> => {
       // A successful narrow read must not discard a wider pending retry.
-      const requested = mergeIntent(retryOptionsRef.current ?? NEUTRAL_INTENT, normalizeOptions(options));
+      const requested = mergeIntent(retryOptionsRef.current ?? NO_REFRESH, normalizeOptions(options));
       retryOptionsRef.current = null;
       const client = clientRef.current;
       if (!client) return;
@@ -174,7 +174,7 @@ export function useSnapshotRefresh({
               if (clientRef.current === client) {
                 // Include anything that queued while this read was failing.
                 retryOptionsRef.current = normalizeOptions(
-                  mergeOptions(current, pendingOptionsRef.current ?? NEUTRAL_INTENT),
+                  mergeOptions(current, pendingOptionsRef.current ?? NO_REFRESH),
                 );
                 pendingOptionsRef.current = null;
                 scheduleRefreshRetry(client);

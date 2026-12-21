@@ -1,3 +1,4 @@
+import "./slots.css";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { taskStateMeta } from "../../format";
@@ -5,36 +6,6 @@ import { isWorkerOnline } from "../../model/workerPresence";
 import { Tooltip } from "../../shared/ui/Tooltip";
 
 const MAX_CELLS = 12;
-
-/** Use discrete cells only while individual slots remain distinguishable. */
-export function CapacityBar({ occupied, slots, compact = false, aggregate = false, mix }: {
-  occupied: number;
-  slots: number;
-  compact?: boolean;
-  aggregate?: boolean;
-  mix?: { running: number; idle: number; free: number; other: number; label: string };
-}) {
-  if (slots <= 0) return null;
-  if (mix) return <span className="fleet-slots slot-mix" role="img" aria-label={mix.label} title={mix.label}>
-    {(["running", "idle", "other", "free"] as const).map(state => mix[state] > 0 &&
-      <span key={state} data-slot={state} style={{ flex: mix[state] }} />)}
-  </span>;
-  const continuous = aggregate || slots > MAX_CELLS;
-  return (
-    <span className="fleet-slots" role="meter" aria-label="Worker capacity" aria-hidden={compact || undefined}
-      data-continuous={continuous || undefined}
-      aria-valuenow={occupied} aria-valuemin={0} aria-valuemax={slots}>
-      {!continuous ? (
-        Array.from({ length: slots }, (_, i) => <span key={i} data-busy={i < occupied || undefined} />)
-      ) : (
-        <>
-          {occupied > 0 && <span data-busy style={{ flex: occupied }} />}
-          {occupied < slots && <span style={{ flex: slots - occupied }} />}
-        </>
-      )}
-    </span>
-  );
-}
 
 export function SlotBar({
   worker,
@@ -52,7 +23,13 @@ export function SlotBar({
   const online = isWorkerOnline(worker);
   // Incomplete snapshots cannot tell us which gaps are free. Keep the total
   // here and the known task links in the occupied slots list below.
-  const total = <CapacityBar occupied={occupied} slots={slots} aggregate />;
+  const total = (
+    <span className="fleet-slots" role="meter" aria-label="Worker capacity" data-continuous
+      aria-valuenow={occupied} aria-valuemin={0} aria-valuemax={slots}>
+      {occupied > 0 && <span data-busy style={{ flex: occupied }} />}
+      {occupied < slots && <span style={{ flex: slots - occupied }} />}
+    </span>
+  );
   if (slots > MAX_CELLS || assignments.length !== occupied || (!onSelectTask && !online)) return total;
   const bySlot = new Map(assignments.map((task) => [task.slotId, task]));
   const cells = Array.from({ length: slots }, (_, i) => bySlot.get(`slot-${i + 1}`));

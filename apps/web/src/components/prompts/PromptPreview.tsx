@@ -8,6 +8,7 @@
  * is surfaced inline instead of being swallowed.
  */
 
+import { Button } from "../../shared/ui/Button";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, FileText, Folder, Globe, Pencil, Server, Trash2 } from "lucide-react";
 
@@ -19,7 +20,7 @@ import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
 const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
 
 /** Hard upper bound the Hub enforces on one Prompt's UTF-8 byte length. */
-export const PROMPT_MAX_BYTES = 64 * 1024;
+const PROMPT_MAX_BYTES = 64 * 1024;
 
 export interface PromptPreviewProps {
   readonly selection: PromptSelection | null;
@@ -61,7 +62,7 @@ function formatBytes(bytes: number): string {
 const encoder = new TextEncoder();
 
 /** UTF-8 byte length, the unit the Hub enforces for the 64 KiB bound. */
-export function utf8ByteLength(text: string): number {
+function utf8ByteLength(text: string): number {
   return encoder.encode(text).length;
 }
 
@@ -326,23 +327,21 @@ export function PromptPreview(props: PromptPreviewProps) {
               </span>
             ) : null}
             <span className="header-spacer" />
-            <button
-              type="button"
-              className="button button-sm"
+            <Button
+              size="sm"
               onClick={cancelEdit}
               disabled={saving}
             >
               Cancel
-            </button>
-            <button
-              type="button"
-              className="button button-sm button-primary"
+            </Button>
+            <Button
+              size="sm" variant="primary"
               onClick={() => void save()}
               aria-busy={saving ? "true" : undefined}
               disabled={saving || localError !== null}
             >
               {saving ? "Saving…" : "Save"}
-            </button>
+            </Button>
           </div>
         </div>
       ) : confirmDelete ? (
@@ -356,24 +355,22 @@ export function PromptPreview(props: PromptPreviewProps) {
             Delete the Prompt for {scopePhrase(selection)}? This cannot be undone.
           </p>
           <div className="prompts-confirm-actions">
-            <button
+            <Button
               ref={cancelDeleteRef}
-              type="button"
-              className="button button-sm"
+              size="sm"
               onClick={cancelDeleteConfirm}
               disabled={saving}
             >
               Cancel
-            </button>
-            <button
-              type="button"
-              className="button button-sm button-danger"
+            </Button>
+            <Button
+              size="sm" variant="danger"
               onClick={() => void confirmRemove()}
               aria-busy={saving ? "true" : undefined}
               disabled={saving}
             >
               {saving ? "Deleting…" : "Delete"}
-            </button>
+            </Button>
           </div>
         </div>
       ) : (
@@ -391,9 +388,8 @@ export function PromptPreview(props: PromptPreviewProps) {
               <p>
                 {scopePhrase(selection)} is empty. {emptyScopeHint(selection)}
               </p>
-              <button
-                type="button"
-                className="button button-sm"
+              <Button
+                size="sm"
                 ref={editTrigger}
                 onClick={beginEdit}
                 disabled={saving}
@@ -401,7 +397,7 @@ export function PromptPreview(props: PromptPreviewProps) {
               >
                 <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
                 <span>Create Prompt</span>
-              </button>
+              </Button>
             </div>
           ) : (
             <Suspense fallback={<pre className="prompts-raw-text">{record.text}</pre>}>

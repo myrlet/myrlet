@@ -16,9 +16,14 @@ import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
 import { taskStateOf } from "../model/taskState";
+import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+  vi.useRealTimers();
+});
 
 const WORKER = makeWorker("4TBQYXS9A7PW3C77", { name: "Builder", activeTasks: 1 });
 
@@ -234,7 +239,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     }
   });
 
-  it("keeps the canvas in its normal state when History opens an archived Task", () => {
+  it("keeps the canvas in its normal state when History opens an archived Task", async () => {
     render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
     const archived = screen.getByRole("button", { name: "Include archived (1)" });
@@ -244,12 +249,12 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.click(archived);
     expect(screen.getByText("Archived")).toBeTruthy();
     fireEvent.click(screen.getByText("Ended visible"));
-    expect(screen.getByRole("button", { name: "Back to History" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Back to History" }, { timeout: 5000 })).toBeTruthy();
     expect(within(screen.getByRole("dialog")).getByText("Archived")).toBeTruthy();
     expect(document.querySelector('.atlas-node[data-dimmed="true"], .atlas-node[data-selected="true"]')).toBeNull();
   });
 
-  it("reveals both archived records when switching to an archive-only space and respects manual hiding", () => {
+  it("reveals both archived records when switching to an archive-only space and respects manual hiding", async () => {
     const archived = { ...ENDED, archivedAtMs: 100, spaceId: "myrlet" };
     render(<Harness calls={[]} tasks={[TARGET, archived, { ...archived, id: "second", title: "Second result" }]} />);
     fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
@@ -261,29 +266,29 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(ledger.queryByText("Second result")).toBeNull();
     fireEvent.click(ledger.getByText("Include archived (2)"));
     fireEvent.click(ledger.getByText("Second result"));
-    expect(screen.getByRole("button", { name: "Back to History" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Back to History" }, { timeout: 5000 })).toBeTruthy();
   });
 
-  it("does not expand Staging behind the task dialog when stepping from a slot", () => {
+  it("does not expand Staging behind the task dialog when stepping from a slot", async () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
     const staging = screen.getByRole("button", { name: /Staging/ });
     fireEvent.click(screen.getByRole("button", { name: /Slot 1 Filtered target/ }));
-    const dialog = screen.getByRole("dialog", { name: "Task workbench" });
+    const dialog = await screen.findByRole("dialog", { name: "Task workbench" });
     fireEvent.keyDown(dialog, { key: "k" });
     expect(calls).toEqual([TARGET.id, OTHER.id]);
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(staging.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", () => {
+  it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", async () => {
     render(<Harness calls={[]} tasks={[{ ...ENDED, archivedAtMs: 1 }]} />);
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
     expect(screen.getByRole("button", { name: /^History/ }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Ended visible")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Search Hub" }));
-    const list = within(screen.getByRole("dialog", { name: "Task list" }));
+    const list = within(await screen.findByRole("dialog", { name: "Task list" }));
     expect(list.getByText("Include archived (1)").getAttribute("aria-pressed")).toBe("true");
     expect(list.getByText("Archived")).toBeTruthy();
     expect(list.queryByText("Locate on canvas")).toBeNull();
@@ -319,21 +324,23 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
   });
 
-  it("scopes execution statistics to the chosen Space and keeps capacity global", () => {
+  it("scopes execution statistics to the chosen Space and keeps capacity global", async () => {
     render(<Harness calls={[]} tasks={[TARGET, { ...ENDED, spaceId: "release" }]} />);
-    const statistics = () => {
+    const statistics = async () => {
       fireEvent.click(screen.getByRole("button", { name: /Workspace statistics · 1\/2 slots/ }));
-      return within(screen.getByRole("dialog", { name: "Workspace statistics" }));
+      return within(await screen.findByRole("dialog", { name: "Workspace statistics" }));
     };
-    const all = statistics();
+    const all = await statistics();
     expect(all.getByRole("heading", { name: "All Tasks" })).toBeTruthy();
     expect(all.getByText("Finished").textContent).toContain("1/2");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /release, 1 task/ }));
-    const scoped = statistics();
+    const scoped = await statistics();
     expect(scoped.getByRole("heading", { name: "release" })).toBeTruthy();
     expect(scoped.getByText("Finished").textContent).toContain("1/1");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Workspace statistics" })).toBeNull());
   });
 
   it("shares quick status selections and counts with Filter and clears them with Escape", () => {
@@ -436,15 +443,16 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 });
 
 describe("AuthenticatedWorkspace finder keyboard flow", () => {
-  function showList(): void {
+  async function showList() {
     fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search Hub" }));
+    await screen.findByRole("combobox");
   }
 
-  it("finds a collapsed child and restores the collapsed outline after clearing search", () => {
+  it("finds a collapsed child and restores the collapsed outline after clearing search", async () => {
     const child = { ...OTHER, title: "Acceptance check", rootTaskId: TARGET.id, parentTaskId: TARGET.id, depth: 1 };
     render(<Harness calls={[]} tasks={[TARGET, child]} />);
-    showList();
-    const list = within(screen.getByRole("dialog", { name: "Task list" }));
+    await showList();
+    const list = within(await screen.findByRole("dialog", { name: "Task list" }));
     fireEvent.click(list.getByRole("button", { name: "Collapse all subtasks" }));
     expect(list.queryByText(child.title)).toBeNull();
     const input = list.getByRole("combobox");
@@ -457,18 +465,18 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
 
   it("moves focus into a keyboard-opened detail and returns it to the List trigger on close", async () => {
     render(<Harness calls={[]} />);
-    showList();
+    await showList();
     const row = document.querySelector<HTMLElement>('.list-panel-row[data-task-id="task-other"]');
     expect(row).not.toBeNull();
     act(() => row!.focus());
     fireEvent.keyDown(row!, { key: "Enter" });
 
-    const panel = document.querySelector<HTMLElement>(".bench");
+    const panel = await screen.findByRole("dialog", { name: "Task workbench" });
     expect(panel).not.toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(panel));
     expect(screen.queryByRole("dialog", { name: "Task list" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close workbench" }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
         within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search Hub" }),
@@ -478,17 +486,17 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
 
   it("opens the same modal from a pointer and restores focus after closing", async () => {
     render(<Harness calls={[]} />);
-    showList();
+    await showList();
     const row = document.querySelector<HTMLElement>('.list-panel-row[data-task-id="task-other"]');
     const trigger = within(row!).getByRole("button", { name: /Open detail for/ });
     act(() => trigger.focus());
     const opener = document.activeElement;
     fireEvent.click(trigger);
-    expect(document.querySelector(".bench")).not.toBeNull();
+    expect(await screen.findByRole("dialog", { name: "Task workbench" })).toBeTruthy();
     // The opener unmounts with the finder; the peek panel is a click target and
     // claims focus. A later close has no stale return target to jump to.
     expect((opener as HTMLElement).isConnected).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close workbench" }));
     expect(document.querySelector(".bench")).toBeNull();
   });
 });
@@ -566,7 +574,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
-    fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close workbench" }));
     showTopology();
     openFilters();
     expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Queued/, pressed: true })).toBeTruthy();
@@ -597,7 +605,7 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
     // TARGET was visible under Active + Running, so neither is cleared.
-    fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close workbench" }));
     showTopology();
     openFilters();
     expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Running/, pressed: true })).toBeTruthy();
@@ -611,21 +619,22 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 });
 
 describe("AuthenticatedWorkspace Worker administration", () => {
-  function openWorkers(): HTMLElement {
+  async function openWorkers() {
     fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Manage workers" }));
-    return document.querySelector(".bench") as HTMLElement;
+    return screen.findByRole("dialog", { name: "Workers and pairing" });
   }
 
-  function showList(): void {
+  async function showList() {
     const viewSwitch = screen.getByRole("group", { name: "Task list panel" });
     fireEvent.click(within(viewSwitch).getByRole("button", { name: "Search Hub" }));
+    await screen.findByRole("combobox");
   }
 
   it("offers administrative actions only when Admin authority is confirmed", async () => {
     render(<Harness calls={[]} adminAuthorization="confirmed" />);
 
-    const panel = openWorkers();
+    const panel = await openWorkers();
     expect(panel).not.toBeNull();
     expect(await within(panel).findByRole("button", { name: /Pair worker/i })).toBeTruthy();
     fireEvent.click(within(panel).getByRole("option"));
@@ -648,8 +657,8 @@ describe("AuthenticatedWorkspace Worker administration", () => {
     fireEvent.click(card as HTMLElement);
     await waitFor(() => expect(calls).toContain(TARGET.id));
 
-    fireEvent.click(screen.getByRole("button", { name: "Close workbench" }));
-    const panel = openWorkers();
+    fireEvent.click(await screen.findByRole("button", { name: "Close workbench" }));
+    const panel = await openWorkers();
     fireEvent.click(within(panel).getByRole("option"));
     expect(within(panel).queryByRole("button", { name: /Pair worker/i })).toBeNull();
     expect(within(panel).queryByLabelText("More actions")).toBeNull();
@@ -669,11 +678,11 @@ describe("AuthenticatedWorkspace Worker administration", () => {
       />,
     );
 
-    showList();
+    await showList();
     expect(document.querySelector('.list-panel-row[data-task-id="task-target"]')).not.toBeNull();
 
     fireEvent.keyDown(screen.getByRole("combobox"), {key:"Escape"});
-    let panel = openWorkers();
+    let panel = await openWorkers();
     expect(within(panel).queryByRole("button", { name: /Pair worker/i })).toBeNull();
 
     // A later successful Admin-only read confirms authority and enables the
@@ -743,7 +752,7 @@ it("only loads Inbox for a confirmed Admin and immediately discards it after acc
   const trigger = screen.getByRole("button", { name: "Inbox" });
   await waitFor(() => expect(trigger.hasAttribute("data-unread")).toBe(true));
   fireEvent.click(trigger);
-  const panel = screen.getByRole("dialog", { name: "Inbox" });
+  const panel = await screen.findByRole("dialog", { name: "Inbox" });
   fireEvent.click(within(panel).getByRole("button", { name: /Review handoff/ }));
   expect(within(panel).getByRole("button", { name: "Mark as read" })).toBeTruthy();
   view.rerender(app("denied"));
@@ -764,7 +773,7 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
   const inspect = await screen.findByRole("button", { name: "Inspect workers" });
   inspect.focus();
   fireEvent.click(inspect);
-  const workers = screen.getByRole("dialog", { name: "Workers and pairing" });
+  const workers = await screen.findByRole("dialog", { name: "Workers and pairing" });
   fireEvent.click(within(workers).getByRole("button", { name: "Back to task" }));
   await waitFor(() => expect(document.activeElement).toBe(inspect));
   expect(screen.getByRole("tabpanel", { name: "Queue" })).toBeTruthy();
@@ -796,11 +805,11 @@ it("keeps Topology interactive across drawer switches and locates an active hand
   expect(screen.getByRole("button", { name: /Filtered target — Running/ }).getAttribute("aria-pressed")).toBe("true");
   expect(calls).toEqual([]);
   fireEvent.click(screen.getByRole("button", { name: "Board and Memory" }));
-  expect(client.getDocument).toHaveBeenCalledWith("space:busy:board", expect.any(AbortSignal));
+  await waitFor(() => expect(client.getDocument).toHaveBeenCalledWith("space:busy:board", expect.any(AbortSignal)));
   expect(screen.queryByRole("dialog", { name: "Space Chat" })).toBeNull();
   await screen.findByText("No content yet.");
   fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
-  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(await screen.findAllByRole("dialog")).toHaveLength(1);
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -899,7 +908,7 @@ it("keeps task navigation in a single modal and returns to the original canvas c
   const trigger = screen.getByRole("button", { name: /Filtered target — Running/ });
   act(() => trigger.focus());
   fireEvent.click(trigger);
-  const dialog = screen.getByRole("dialog", { name: "Task workbench" });
+  const dialog = await screen.findByRole("dialog", { name: "Task workbench" });
   expect(dialog.getAttribute("aria-modal")).toBe("true");
   expect(dialog.closest(".workspace-stage")).toBeNull();
   expect(trigger.isConnected).toBe(true);

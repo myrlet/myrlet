@@ -1,3 +1,4 @@
+import "./lanes.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
@@ -9,7 +10,6 @@ import { NODE_HEIGHT, NODE_HEIGHT_COMPACT } from "../workAtlasLayout";
 import { slotLabel } from "../../format";
 import { TaskCard, taskCardAriaParts } from "../TaskCard";
 import { SlotTimeline } from "./SlotTimeline";
-import { LaneNavigation } from "./LaneNavigation";
 import { sortWorkers } from "./workerFilters";
 
 interface Props {
@@ -39,7 +39,7 @@ function LaneTask({
   return (
     <div
       ref={observeCard}
-      className="slot-task-card worker-card relative flex cursor-pointer overflow-hidden rounded-card"
+      className="slot-task-card worker-card"
       style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
       data-task-id={task.id}
       data-status={task.status}
@@ -117,18 +117,16 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
 
   return (
     <section
-      className="worker-slots-view flex h-full min-h-0 w-full flex-col bg-canvas"
+      className="worker-slots-view"
       aria-label="By Worker"
       data-staging-empty={!staging.length || undefined}
     >
-      <LaneNavigation sections={sections} lanes={lanes} waiting={staging.length} />
       <div ref={sections} className="worker-sections">
         <div className="worker-sections-inner">
           {staging.length > 0 && (
             <section
               className="worker-staging-bar"
               aria-label="Staging"
-              data-lane-anchor="staging"
               data-open={stagingOpen || undefined}
               tabIndex={-1}
             >

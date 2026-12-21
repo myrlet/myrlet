@@ -1,3 +1,4 @@
+import { Button } from "../shared/ui/Button";
 import { useState, type RefObject } from "react";
 import type { AnswerInboxRequest, InboxMessage } from "../api/types";
 import { formatTimestamp } from "../format";
@@ -68,10 +69,10 @@ export function InboxDecision({ message, form, drafts, disabled, submitting, err
     {error && <p className="alert alert-error" role="alert">{error}</p>}
     <div className="inbox-decision-actions">
       <span>One reply · forwarded to this task</span>
-      <button type="submit" className="button button-primary button-sm" disabled={disabled || !payload}
+      <Button type="submit" variant="primary" size="sm" disabled={disabled || !payload}
         aria-keyshortcuts="Meta+Enter Control+Enter">
         {submitting ? "Submitting…" : <>Submit answer <span aria-hidden="true">⌘↵</span></>}
-      </button>
+      </Button>
     </div>
   </form>;
 }

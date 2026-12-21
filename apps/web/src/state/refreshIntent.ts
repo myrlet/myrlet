@@ -12,7 +12,7 @@
 import type { HubEventEnvelope } from "../api/types";
 
 /** How much of the selected Task an invalidation can change. */
-export type SelectedRefresh = "none" | "detail" | "full";
+type SelectedRefresh = "none" | "detail" | "full";
 
 export interface RefreshOptions {
   /** Selected Task read scope; defaults to `full` (record plus root tree). */
@@ -29,14 +29,11 @@ export interface RefreshOptions {
 }
 
 /** The neutral intent when no request is pending: change nothing. */
-export const NEUTRAL_INTENT: Required<RefreshOptions> = {
+export const NO_REFRESH: Required<RefreshOptions> = {
   selected: "none",
   settings: false,
   snapshot: false,
 };
-
-/** A hint that changes nothing the Web currently displays. */
-export const NO_REFRESH: Required<RefreshOptions> = NEUTRAL_INTENT;
 
 /** A hint that can only change Global Snapshot facts (workers, capabilities, spaces). */
 export const SNAPSHOT_ONLY: Required<RefreshOptions> = {

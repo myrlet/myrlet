@@ -1,3 +1,4 @@
+import { IconButton } from "../shared/ui/Button";
 import { Kbd } from "./Kbd";
 import { useRef } from "react";
 import type { RefObject } from "react";
@@ -47,9 +48,9 @@ export function ShortcutsModal({ open, onClose, returnFocusRef }: ShortcutsModal
     <Dialog instant label="Keyboard shortcuts" onClose={onClose} initialFocus={closeRef} returnFocus={returnFocusRef}>
       <div className="dialog-header">
         <h2 className="dialog-heading dialog-title">Keyboard shortcuts</h2>
-        <button type="button" ref={closeRef} className="icon-button" aria-label="Close keyboard shortcuts" onClick={onClose}>
+        <IconButton ref={closeRef}  label="Close keyboard shortcuts" onClick={onClose}>
           <X size={16} aria-hidden="true" />
-        </button>
+        </IconButton>
       </div>
       <div className="dialog-body shortcut-list">
         {SHORTCUTS.map(([group, entries]) => (

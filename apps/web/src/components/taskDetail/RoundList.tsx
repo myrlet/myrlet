@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../../shared/ui/Button";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import type { RoundDetail, RoundSummary, TaskRecord } from "../../api/types";
@@ -255,23 +256,23 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
         )}
         {latest > 1 && (
           <div className="round-nav">
-            <button type="button" className="icon-button" aria-label="Previous round" title="Previous round"
+            <IconButton label="Previous round" title="Previous round"
               disabled={selectedNumber <= 1} onClick={() => moveTo(selectedNumber - 1, selectedNumber === 2)}>
               <ChevronLeft size={16} aria-hidden />
-            </button>
-            <button type="button" className="icon-button" aria-label="Next round" title="Next round"
+            </IconButton>
+            <IconButton label="Next round" title="Next round"
               disabled={selectedNumber >= latest} onClick={() => moveTo(selectedNumber + 1, selectedNumber + 1 === latest)}>
               <ChevronRight size={16} aria-hidden />
-            </button>
+            </IconButton>
           </div>
         )}
       </header>}
       {error !== null ? (
         <div className="alert alert-error" role="alert">
           <span>{error}</span>
-          <button type="button" className="button button-sm" onClick={() => void retry()}>
+          <Button size="sm" onClick={() => void retry()}>
             Retry
-          </button>
+          </Button>
         </div>
       ) : null}
       {rounds.length === 0 ? (
@@ -301,7 +302,7 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
           ))}
           {hasMore && (
             <li className="round-page">
-              <button type="button" className="button button-sm round-more"
+              <Button size="sm" className="round-more"
                 aria-busy={loadingMore || undefined} aria-disabled={loadingMore || undefined}
                 onClick={event => {
                   if (loadingMore) return;
@@ -309,7 +310,7 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
                   void loadMore();
                 }}>
                 {loadingMore ? "Loading…" : remaining > 0 ? `Load more (${remaining} left)` : "Load more"}
-              </button>
+              </Button>
             </li>
           )}
           {outside && (

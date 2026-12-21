@@ -76,7 +76,7 @@ export function TaskContext({
   const roleTag = task.task.tags?.find((tag) => tag.startsWith("role:"))?.slice("role:".length) ?? null;
   const handle = task.task.handle ?? null;
   return (
-    <aside className="bench-context min-w-0 overflow-y-auto bg-canvas" aria-label="Task context">
+    <aside className="bench-context bg-canvas" aria-label="Task context">
       <header>
         <h2>{m.title}</h2>
         <div className="bench-facts">

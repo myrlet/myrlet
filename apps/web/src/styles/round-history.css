@@ -1,3 +1,4 @@
+@layer surfaces {
 /* One list in the task rail, with its own scroll only for longer histories. */
 .round-history-list {
   container: rounds / inline-size;
@@ -311,4 +312,5 @@
 .activity-row[data-native-child="true"] {
   padding-inline-start: var(--space-5);
   border-inline-start: 2px solid var(--border-subtle);
+}
 }

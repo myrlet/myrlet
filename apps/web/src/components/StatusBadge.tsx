@@ -8,6 +8,7 @@
  * Worker connectivity keeps its own hairline dot and pill frame.
  */
 
+import { StatusBadge } from "../shared/ui/StatusBadge";
 import type { TaskState, TaskStatus, WorkerApprovalStatus } from "../api/types";
 import { taskStateMeta } from "../format";
 
@@ -140,36 +141,12 @@ export function TaskStatusBadge({
 }: TaskStatusBadgeProps) {
   const meta = taskStateMeta(state);
 
-  if (variant === "icon") {
-    return (
-      <span
-        className="status-badge"
-        data-variant="icon"
-        data-tone={meta.tone}
-        data-terminal={meta.terminal}
-        data-kind={state.kind}
-        role="img"
-        aria-label={meta.label}
-        title={`${meta.label} — ${meta.description}`}
-      >
-        <TaskStatusIcon status={meta.tone} />
-      </span>
-    );
-  }
-
   return (
-    <span
-      className="status-badge"
-      data-variant="labeled"
-      data-tone={meta.tone}
-      data-terminal={meta.terminal}
-      data-compact={compact ? "true" : undefined}
-      data-kind={state.kind}
-      title={meta.description}
-    >
+    <StatusBadge label={meta.label} tone={meta.tone} variant={variant} compact={compact}
+      data-terminal={meta.terminal} data-kind={state.kind}
+      title={variant === "icon" ? `${meta.label} — ${meta.description}` : meta.description}>
       <TaskStatusIcon status={meta.tone} />
-      <span className="status-label">{meta.label}</span>
-    </span>
+    </StatusBadge>
   );
 }
 
@@ -210,9 +187,8 @@ export function WorkerStatusBadge({ online, revoked, approval }: WorkerStatusBad
           };
 
   return (
-    <span className="status-badge" data-tone={state.tone} title={state.description}>
+    <StatusBadge label={state.label} tone={state.tone} title={state.description}>
       <span className="connection-dot" aria-hidden="true" />
-      <span className="status-label">{state.label}</span>
-    </span>
+    </StatusBadge>
   );
 }

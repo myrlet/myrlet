@@ -400,6 +400,8 @@ async fn global_flags_parse_only_in_flag_position() {
     for (args, needle) in [
         (vec!["show", "--help"], "myrlet show"),
         (vec!["list", "tasks", "--help"], "myrlet list tasks"),
+        (vec!["chat", "post", "--help"], "idle Task"),
+        (vec!["chat", "post", "--help"], "omit mentions"),
         (vec!["show", "R1DX502S605EFK24", "--help"], "myrlet show"),
     ] {
         let (out, _) = ok(&args, &url).await;

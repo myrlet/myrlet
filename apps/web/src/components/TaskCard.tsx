@@ -22,7 +22,7 @@ import type { TaskPresentation } from "../model/taskPresentation";
 import { useTaskCardFacts } from "../state/TaskCardFacts";
 
 /** `detail` is the direct By Worker live-card mode; `densityFor` never returns it. */
-export type TaskCardDensity = AtlasDensity | "detail";
+type TaskCardDensity = AtlasDensity | "detail";
 
 export interface TaskCardProps {
   readonly presentation: TaskPresentation;
@@ -130,12 +130,12 @@ export function CardRuntime({ model }: { model: TaskPresentation }) {
   );
 }
 
-export function RoundNumber({ model }: { model: TaskPresentation }) {
+function RoundNumber({ model }: { model: TaskPresentation }) {
   if (model.status !== "running" || model.kind !== "execution" || model.roundNumber == null) return null;
   return <span className="card-round-number tabular" title={`Current round ${model.roundNumber}`}>R{model.roundNumber}</span>;
 }
 
-export function ActivityPulse({ model }: { model: TaskPresentation }) {
+function ActivityPulse({ model }: { model: TaskPresentation }) {
   const sample = useDispatchFacts().observations.get(model.id);
   if (model.status !== "running" || !sample?.activity?.length) return null;
   const bins = Array.from({ length: 8 }, () => ({ count: 0, error: false }));
@@ -442,7 +442,7 @@ export const TaskCard = memo(function TaskCard({
     : undefined;
   return (
     <div
-      className="triage flex min-w-0 flex-1 flex-col text-secondary"
+      className="triage"
       data-compact-run={compactRun || undefined}
       data-density={density}
       data-reading={readout ? true : undefined}

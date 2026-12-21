@@ -1,23 +1,4 @@
-.inbox-trigger {
-  position: relative;
-  color: var(--text-secondary);
-  width: 30px;
-  height: 30px;
-}
-.inbox-trigger[data-unread]::after,
-.inbox-row[data-unread]::before {
-  content: "";
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.inbox-trigger[data-unread]::after {
-  inset: 5px 4px auto auto;
-  box-shadow: 0 0 0 2px var(--bg-surface);
-}
-
+@layer surfaces {
 /* One scrollport for the queue, the open message and its answer. */
 .workspace-stage > .workspace-drawer.inbox-bench { flex-basis: clamp(380px, 39vw, 500px); }
 .inbox-bench .bench-nav { font-size: var(--type-fact); }
@@ -52,7 +33,7 @@
 .inbox-row[aria-expanded="true"] { padding-block-end: var(--space-1); }
 .inbox-row:hover { background: var(--bg-hover); }
 .inbox-row:focus-visible, .inbox-triage button:focus-visible { outline-offset: -2px; }
-.inbox-row[data-unread]::before { inset: calc(var(--space-3) + 6px) auto auto 5px; }
+.inbox-row[data-unread]::before { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); inset: calc(var(--space-3) + 6px) auto auto 5px; }
 .inbox-byline {
   display: flex;
   align-items: center;
@@ -142,24 +123,6 @@
 }
 .inbox-triage button[aria-pressed="true"] span { color: currentColor; }
 
-/* The task card entry point shares these labels. */
-.inbox-decision-pill {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--bg-well);
-  color: var(--text-secondary);
-}
-.inbox-decision-pill[data-state="pending"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.inbox-decision-pill[data-state="answered"] {
-  color: var(--status-online-fg);
-}
-
 .inbox-decision-form, .inbox-decision-receipt {
   display: flex;
   flex-direction: column;
@@ -220,4 +183,5 @@
 @container reader (max-width: 380px) {
   .inbox-triage { gap: var(--space-3); }
   .inbox-choice-btn { gap: var(--space-2); }
+}
 }

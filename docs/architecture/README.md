@@ -82,6 +82,7 @@ document catalog.
 | SSE mechanics and event kinds | [Hub API — Live invalidation](hub-api.md#live-invalidation) |
 | Hub operations statistics, usage and latency analytics, Prometheus `/metrics` | [Hub API — Hub operations statistics](hub-api.md#hub-operations-statistics), [Usage and latency statistics](hub-api.md#usage-and-latency-statistics), [Prometheus metrics](hub-api.md#prometheus-metrics) |
 | Hub outbound webhooks: static config, high-signal events, HMAC-SHA256 signing, delivery bounds, connectivity test, recent delivery receipts | [Hub Outbound Webhooks](webhooks.md) |
+| Shared Owner-attention occurrence semantics, Watch parity, and Remote MCP Events subscriptions and delivery | [MCP Events and Shared Attention](mcp-events.md) |
 | Full-text search index scope, incremental synchronization, read authorization, `GET /v1/search`, and CLI search bounds | [Full-Text Search](search.md) |
 | Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |
 | Ingress bounds and shutdown behavior | [Hub API — Ingress bounds and shutdown](hub-api.md#ingress-bounds-and-shutdown) |
@@ -160,7 +161,7 @@ To prevent over-engineering in `0.1.0`, the following are explicitly **excluded*
 
 - Arbitrary configurable RBAC, custom permission scopes, multi-tenant isolation, explicit Task Assignment records / grant tokens, and per-Agent credentials. Myrlet uses only fixed `worker` / `owner` / `admin` tiers and Task owner assignment as coordination metadata.
 - Multi-stage credential issuance, Device Authorization, per-Task or per-claim approval, approval workflows, Hub self-service configuration history or rollback, deterministic credential seed derivation, and proxy `X-Forwarded-For` rate limiters.
-- Priority scheduling beyond the fixed `high`/`normal`/`low` claim order (no weighted scores, aging, preemption, or deadlines), priority validation ceremony, per-user mailboxes, and notification delivery.
+- Priority scheduling beyond the fixed `high`/`normal`/`low` claim order (no weighted scores, aging, preemption, or deadlines), priority validation ceremony, per-user mailboxes, and general notification delivery. The only proposed exception is the narrow, authenticated Remote MCP Events webhook contract in [MCP Events and Shared Attention](mcp-events.md), pending Issue #494 approval.
 - General cron expressions, calendar/event triggers, shell cron, PR watchers, automatic Dev/QA loops, Hub-managed Role replica pools / reconcilers, or abstract Task entities. Myrlet exposes only the fixed standalone Schedule model with one-shot or whole-interval repeats (static submit-time [Roles](collaboration.md#roles-and-readable-handles) are a blueprint convenience, not an abstract runtime entity).
 - `GET /v1/work`, `GET /v1/history`, `POST /v1/matches/preview`, `POST /v1/task-bundles/preview`, Queue Intent stale reauthorization, and SHA-256 view-fingerprint / signed pagination cursors.
 - A general `dispatch` operation, Hub-side offer/accept/release handoff states, refusal codes, candidate polling loops, hidden scheduling scores, automatic fallback, and capability relaxation.

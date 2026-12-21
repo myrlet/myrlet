@@ -1,3 +1,4 @@
+@layer panels {
 /* One scrollport, one baseline per event. Keep source evidence selectable on expansion. */
 .log-stream {
   min-width: 0;
@@ -584,4 +585,5 @@
 @container (max-width: 620px) {
   .inspector-time { gap: 3px 10px; }
   .inspector-time small { flex-basis: 100%; }
+}
 }

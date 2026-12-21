@@ -1,5 +1,5 @@
 import { useEffect, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
-import { X } from "lucide-react";
+import { PanelHeader } from "../../shared/ui/PanelLayout";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
 /** Shared focus and dismissal for non-modal drawers and the full-stage document reader. */
@@ -53,13 +53,7 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
         onStep(key === "j" || key === "arrowdown" ? 1 : -1);
       }
     }}>
-    <header className="bench-bar">
-      {header}
-      <div className="bench-actions flex items-center gap-1">
-        {actions}
-        <button type="button" className="bench-close" aria-label="Close workbench" title="Close (Esc)" onClick={onClose}><X size={16} /></button>
-      </div>
-    </header>
+    <PanelHeader actions={actions} onClose={onClose}>{header}</PanelHeader>
     {children}
   </Panel>;
 }

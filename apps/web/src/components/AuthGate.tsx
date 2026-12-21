@@ -1,3 +1,5 @@
+import { Button, IconButton } from "../shared/ui/Button";
+import "../styles/auth-gate.css";
 /**
  * Sign-in surface for the Hub's embedded Web UI.
  *
@@ -126,11 +128,9 @@ export function AuthGate(props: AuthGateProps) {
                   autoFocus
                   aria-describedby="auth-token-note"
                 />
-                <button
-                  type="button"
-                  className="icon-button"
+                <IconButton
                   onClick={toggleToken}
-                  aria-label={revealed ? "Hide Web login credential" : "Show Web login credential"}
+                  label={revealed ? "Hide Web login credential" : "Show Web login credential"}
                   aria-pressed={revealed}
                 >
                   {revealed ? (
@@ -138,7 +138,7 @@ export function AuthGate(props: AuthGateProps) {
                   ) : (
                     <Eye size={14} aria-hidden="true" />
                   )}
-                </button>
+                </IconButton>
               </div>
             </div>
 
@@ -149,9 +149,9 @@ export function AuthGate(props: AuthGateProps) {
               </div>
             ) : null}
 
-            <button type="submit" className="button button-primary button-block">
+            <Button type="submit" variant="primary" className="button-block">
               Sign in
-            </button>
+            </Button>
           </form>
 
           <p className="auth-note" id="auth-token-note">

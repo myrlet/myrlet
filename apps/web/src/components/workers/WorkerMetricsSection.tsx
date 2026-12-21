@@ -1,3 +1,4 @@
+import "../../styles/worker-metrics.css";
 import { Cpu, HardDrive, MemoryStick, type LucideIcon } from "lucide-react";
 
 import { useWorkerSamples } from "../../state/WorkerSamples";

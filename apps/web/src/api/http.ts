@@ -64,7 +64,7 @@ export class HubApiError extends Error {
   }
 }
 
-export type QueryValue = string | number | boolean | null | undefined;
+type QueryValue = string | number | boolean | null | undefined;
 export type QueryParams = Record<string, QueryValue>;
 
 /** Normalize a user-entered Hub URL: trim, drop trailing slashes, keep `""`. */
@@ -85,7 +85,7 @@ export function isAbortError(error: unknown): boolean {
   );
 }
 
-export function defaultErrorCode(status: number): string {
+function defaultErrorCode(status: number): string {
   switch (status) {
     case 400:
       return "BadRequest";

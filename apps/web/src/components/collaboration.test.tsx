@@ -56,6 +56,22 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(copy).toHaveBeenCalledWith("Role submit command", expect.stringContaining("myrlet submit --role web-reviewer"));
   });
 
+  it("keeps the settings dialog open through retry and switches the selected role details", async () => {
+    const role = { name: "review", tags: [], routing: {}, execution: {}, updatedAtMs: 0 };
+    const listRoles = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({
+      roles: [role, { ...role, name: "build", spaceId: "release" }],
+    });
+    const onClose = vi.fn();
+    const view = render(<RolesModal clientRef={{ current: { listRoles } as unknown as HubClient }}
+      onClose={onClose} onCopyText={vi.fn()} />);
+    fireEvent.click(await view.findByRole("button", { name: "Retry" }));
+    fireEvent.click(await view.findByRole("button", { name: /build release/ }));
+    expect(view.getByRole("heading", { level: 3 }).textContent).toBe("build");
+    expect(view.getByText("Default Space").nextElementSibling?.textContent).toBe("release");
+    fireEvent.click(view.getByRole("button", { name: "Close Roles" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("loads Space Board and surfaces 409 optimistic-lock conflict in DocumentsModal", async () => {
     const board: DocumentRecord = {
       id: "space:myrlet:board",

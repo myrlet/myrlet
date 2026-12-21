@@ -60,7 +60,7 @@ interface AtlasEdgeLayerProps {
   readonly traceFrom?: string | null;
 }
 
-export function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
+function AtlasEdgeLayerView({ width, height, edges, subgraph, traceFrom }: AtlasEdgeLayerProps) {
   const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
   // Paint each shared port once. Give the inspected path priority so a quiet
   // sibling cannot cover its arrow, even when their last segments coincide.

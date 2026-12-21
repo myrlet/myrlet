@@ -1,3 +1,4 @@
+import { Button, IconButton } from "../../shared/ui/Button";
 import { InspectorTiming } from "./InspectorTiming";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownToLine, ArrowUpToLine, ArrowLeft, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, File, Search, Terminal, X } from "lucide-react";
@@ -493,20 +494,20 @@ function ActivityTimeline({
             )}
             {shownItems.length > 0 && (
               <>
-                <button className="icon-button" title="Top" aria-label="Top" onClick={() => { setLocated(null); goToTop(); }}>
+                <IconButton title="Top" label="Top" onClick={() => { setLocated(null); goToTop(); }}>
                   <ArrowUpToLine size={14} />
-                </button>
-                <button className="icon-button" title={following && task.status === "running" ? "Following latest" : "Jump to latest"}
-                  data-following={(following && task.status === "running") || undefined} aria-label="Bottom" onClick={jumpToLatest}>
+                </IconButton>
+                <IconButton title={following && task.status === "running" ? "Following latest" : "Jump to latest"}
+                  data-following={(following && task.status === "running") || undefined} label="Bottom" onClick={jumpToLatest}>
                   <ArrowDownToLine size={14} />
-                </button>
+                </IconButton>
               </>
             )}
             {(expandable.length > 0 || hasGroups) && (
-              <button type="button" className="icon-button activity-expand-action"
-                aria-label={bulkLabel} title={bulkLabel} onClick={toggleAll}>
+              <IconButton className="activity-expand-action"
+                label={bulkLabel} title={bulkLabel} onClick={toggleAll}>
                 {collapse ? <ChevronsDownUp size={15} aria-hidden /> : <ChevronsUpDown size={15} aria-hidden />}
-              </button>
+              </IconButton>
             )}
           </div>
         </div>
@@ -555,15 +556,14 @@ function ActivityTimeline({
       {activity.error ? (
         <div className="alert alert-error" role="alert">
           <span>{activity.error}</span>
-          <button
-            type="button"
-            className="button button-sm"
+          <Button
+            size="sm"
             onClick={() => {
               void activity.retry();
             }}
           >
             Retry
-          </button>
+          </Button>
         </div>
       ) : null}
 
@@ -600,12 +600,12 @@ function ActivityTimeline({
                 {trimmedQuery && matches.all.length > 0 ? (
                   <>
                     <p>{`No matching ${filter}${complete ? "" : " in loaded events"}.`}</p>
-                    <button type="button" className="button button-sm" onClick={() => {
+                    <Button size="sm" onClick={() => {
                       selectFilter("all");
                       searchField.current?.focus({ preventScroll: true });
                     }}>
                       Show {matches.all.length} {matches.all.length === 1 ? "match" : "matches"}
-                    </button>
+                    </Button>
                   </>
                 ) : (
                   <p>
@@ -682,24 +682,22 @@ function ActivityTimeline({
             </ul>
           )}
           {trimmedQuery !== "" && shownItems.length === 0 && activity.hasMore ? (
-            <button
-              type="button"
-              className="button button-sm"
+            <Button
+              size="sm"
               aria-busy={activity.loadingMore || continueSearch ? "true" : undefined}
               disabled={activity.loadingMore || continueSearch}
               onClick={() => setContinueSearch(true)}
             >
               {activity.loadingMore || continueSearch ? "Continuing search…" : "Search more records"}
-            </button>
+            </Button>
           ) : null}
         </>
       )}
 
       {activity.hasMore ? (
         <div ref={sentinelRef} className="activity-load-sentinel">
-          <button
-            type="button"
-            className="button button-sm activity-more"
+          <Button
+            size="sm" className="activity-more"
             aria-busy={activity.loadingMore ? "true" : undefined}
             disabled={activity.loadingMore}
             onClick={() => {
@@ -707,7 +705,7 @@ function ActivityTimeline({
             }}
           >
             {activity.loadingMore ? "Loading…" : "Load more records"}
-          </button>
+          </Button>
         </div>
       ) : null}
       {task.status === "running" && task.run?.endedAtMs == null && !following && offscreenNewCount > 0 && (

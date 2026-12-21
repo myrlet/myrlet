@@ -1,3 +1,4 @@
+import "./inbox.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowUpRight, ChevronUp, Info, Mail, MailOpen } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";

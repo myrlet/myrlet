@@ -1,3 +1,4 @@
+import { Button } from "../shared/ui/Button";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
@@ -12,11 +13,6 @@ import { useWorkspaceModel } from "../state/useWorkspaceModel";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { useInbox } from "../state/useInbox";
-import { InboxWorkbench } from "./InboxWorkbench";
-import { TaskWorkbench } from "./TaskWorkbench";
-import { WorkersWorkbench } from "./WorkersWorkbench";
-import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
-import { DocumentsModal } from "./documents/DocumentsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { TaskGraphControls } from "./TaskGraphView";
@@ -27,6 +23,11 @@ import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
 
+const TaskWorkbench = lazy(() => import("./TaskWorkbench").then(module => ({ default: module.TaskWorkbench })));
+const WorkersWorkbench = lazy(() => import("./WorkersWorkbench").then(module => ({ default: module.WorkersWorkbench })));
+const InboxWorkbench = lazy(() => import("./InboxWorkbench").then(module => ({ default: module.InboxWorkbench })));
+const SpaceChatWorkbench = lazy(() => import("./chat/SpaceChatWorkbench").then(module => ({ default: module.SpaceChatWorkbench })));
+const DocumentsModal = lazy(() => import("./documents/DocumentsModal").then(module => ({ default: module.DocumentsModal })));
 const WebhooksPanel = lazy(() => import("./WebhooksPanel").then(module => ({ default: module.WebhooksPanel })));
 const AdminAccessPanel = lazy(() => import("./AdminAccessPanel").then(module => ({ default: module.AdminAccessPanel })));
 const CapabilitiesPanel = lazy(() => import("./CapabilitiesPanel").then(module => ({ default: module.CapabilitiesPanel })));
@@ -34,6 +35,8 @@ const SpacesPanel = lazy(() => import("./SpacesPanel").then(module => ({ default
 const PromptsModal = lazy(() => import("./prompts/PromptsModal").then(module => ({ default: module.PromptsModal })));
 const RolesModal = lazy(() => import("./roles/RolesModal").then(module => ({ default: module.RolesModal })));
 const SchedulesModal = lazy(() => import("./schedules/SchedulesModal").then(module => ({ default: module.SchedulesModal })));
+
+const loading = <div role="status" className="surface-loading">Loading…</div>;
 
 interface AuthenticatedWorkspaceProps {
   readonly hub: WorkspaceHub;
@@ -213,45 +216,49 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   // Keep the originating reader mounted underneath the inspector so its tab,
   // relation trail, scroll position and focus target survive a round trip.
   const taskPanel = reading && (
-    <TaskWorkbench
-      hub={hub}
-      nav={navigation}
-      onCopyText={copyText}
-      fallbackRef={listTriggerRef}
-      onInspectWorkers={() => fromWorkers ? clearSelection() : setInspection(reading)}
-    />
+    <Suspense fallback={loading}>
+      <TaskWorkbench
+        hub={hub}
+        nav={navigation}
+        onCopyText={copyText}
+        fallbackRef={listTriggerRef}
+        onInspectWorkers={() => fromWorkers ? clearSelection() : setInspection(reading)}
+      />
+    </Suspense>
   );
   const workersPanel = workersOpen ? (
-    <WorkersWorkbench
-      /* Administration belongs to the Admin principal only. An Owner-tier
-         credential can hold a read-only session, and a transient policy-read
-         failure proves nothing: fail closed until the Admin-only read succeeds. */
-      canManage={hub.adminAuthorization === "confirmed"}
-      returnFocusRef={settingsTriggerRef}
-      spaces={spaces}
-      fromTask={inspectingTask}
-      initialSpace={inspectingTask ? hub.selectedTask?.task.spaceId : inspectSpace ?? currentSpace}
-      accessSession={hub}
-      baseUrl={baseUrl}
-      workers={workers}
-      tasks={tasks}
-      issued={hub.enrollmentCode}
-      busy={hub.issuingCode}
-      onClose={inspectingTask ? closeWorkers : closeSurface}
-      onCreateEnrollmentCode={hub.createEnrollmentCode}
-      onApproveWorker={approveWorker}
-      onRotateWorker={rotateWorker}
-      onRevokeWorker={revokeWorker}
-      onUpdateWorker={updateWorker}
-      refreshRevision={hub.refreshRevision}
-      workerRevision={hub.workerRevision}
-      onFetchWorkerDetail={hub.fetchWorkerDetail}
-      onSelectTask={(id, order) => navigation.open(id, "Workers", order)}
-      onFocusWorker={focusWorkerTasks}
-      onCopyText={copyText}
-    >
-      {fromWorkers && taskPanel}
-    </WorkersWorkbench>
+    <Suspense fallback={loading}>
+      <WorkersWorkbench
+        /* Administration belongs to the Admin principal only. An Owner-tier
+           credential can hold a read-only session, and a transient policy-read
+           failure proves nothing: fail closed until the Admin-only read succeeds. */
+        canManage={hub.adminAuthorization === "confirmed"}
+        returnFocusRef={settingsTriggerRef}
+        spaces={spaces}
+        fromTask={inspectingTask}
+        initialSpace={inspectingTask ? hub.selectedTask?.task.spaceId : inspectSpace ?? currentSpace}
+        accessSession={hub}
+        baseUrl={baseUrl}
+        workers={workers}
+        tasks={tasks}
+        issued={hub.enrollmentCode}
+        busy={hub.issuingCode}
+        onClose={inspectingTask ? closeWorkers : closeSurface}
+        onCreateEnrollmentCode={hub.createEnrollmentCode}
+        onApproveWorker={approveWorker}
+        onRotateWorker={rotateWorker}
+        onRevokeWorker={revokeWorker}
+        onUpdateWorker={updateWorker}
+        refreshRevision={hub.refreshRevision}
+        workerRevision={hub.workerRevision}
+        onFetchWorkerDetail={hub.fetchWorkerDetail}
+        onSelectTask={(id, order) => navigation.open(id, "Workers", order)}
+        onFocusWorker={focusWorkerTasks}
+        onCopyText={copyText}
+      >
+        {fromWorkers && taskPanel}
+      </WorkersWorkbench>
+    </Suspense>
   ) : null;
 
   const focusWorkerToken = focusWorkerName === null ? null : `${focusWorkerName} · ${model.visibleTasks.length}`;
@@ -320,17 +327,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             {hub.logoutError === null ? null : (
               <div className="alert alert-error workspace-logout-error" role="alert">
                 <span className="workspace-logout-error-text">{hub.logoutError}</span>
-                <button
-                  type="button"
-                  className="button button-sm"
+                <Button
+                  size="sm"
                   onClick={() => void hub.logout()}
                   disabled={hub.logoutPending}
                 >
                   Retry sign-out
-                </button>
-                <button type="button" className="button button-sm button-ghost" onClick={hub.clearLogoutError}>
+                </Button>
+                <Button size="sm" variant="ghost" onClick={hub.clearLogoutError}>
                   Dismiss
-                </button>
+                </Button>
               </div>
             )}
 
@@ -346,37 +352,39 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               relationTasks={tasks}
               searchSession={hub}
             />
-            {!fromWorkers && !fromInbox && taskPanel}
-            {chatOpen && (
-              <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
-                focusMessageId={source?.id} workers={workers} canPost={canWrite} feed={feed}
-                fallbackRef={chatTriggerRef} onOpenTask={locate} onCopyText={copyText}
-                onOpenInbox={inboxEnabled ? id => openInbox(undefined, id) : undefined} onClose={closeSurface} />
-            )}
-            {surface === "documents" && (
-              <DocumentsModal initialId={source?.id} searchTerm={source?.term} key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
-                canManage={canWrite} onEditingChange={setEditingDocument} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
-            )}
-            {inboxEnabled && inboxOpen && (
-              <InboxWorkbench
-                inbox={inbox}
-                workers={workers}
-                tasks={tasks}
-                connected={hub.connection === "connected"}
-                focusTaskId={inboxTarget?.taskId}
-                focusMessageId={inboxMessageId}
-                readOnly={readOnly}
-                fallbackRef={inboxTriggerRef}
-                onOpenTask={id => navigation.open(id, "Inbox")}
-                onClose={closeSurface}
-              >
-                {fromInbox && !fromWorkers && taskPanel}
-              </InboxWorkbench>
-            )}
+            <Suspense fallback={loading}>
+              {!fromWorkers && !fromInbox && taskPanel}
+              {chatOpen && (
+                <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
+                  focusMessageId={source?.id} workers={workers} canPost={canWrite} feed={feed}
+                  fallbackRef={chatTriggerRef} onOpenTask={locate} onCopyText={copyText}
+                  onOpenInbox={inboxEnabled ? id => openInbox(undefined, id) : undefined} onClose={closeSurface} />
+              )}
+              {surface === "documents" && (
+                <DocumentsModal initialId={source?.id} searchTerm={source?.term} key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
+                  canManage={canWrite} onEditingChange={setEditingDocument} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
+              )}
+              {inboxEnabled && inboxOpen && (
+                <InboxWorkbench
+                  inbox={inbox}
+                  workers={workers}
+                  tasks={tasks}
+                  connected={hub.connection === "connected"}
+                  focusTaskId={inboxTarget?.taskId}
+                  focusMessageId={inboxMessageId}
+                  readOnly={readOnly}
+                  fallbackRef={inboxTriggerRef}
+                  onOpenTask={id => navigation.open(id, "Inbox")}
+                  onClose={closeSurface}
+                >
+                  {fromInbox && !fromWorkers && taskPanel}
+                </InboxWorkbench>
+              )}
+            </Suspense>
           </div>
           {workersPanel}
-          {surface === "prompts" ? (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Prompts…</div>}>
+          <Suspense fallback={loading}>
+            {surface === "prompts" && (
               <PromptsModal
                 refreshRevision={hub.refreshRevision}
                 clientRef={hub.clientRef}
@@ -386,33 +394,27 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 onClose={closeSurface}
                 onCopyText={copyText}
               />
-            </Suspense>
-          ) : null}
+            )}
 
-          {surface === "roles" ? (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Roles…</div>}>
+            {surface === "roles" && (
               <RolesModal
                 clientRef={hub.clientRef}
                 returnFocusRef={settingsTriggerRef}
                 onClose={closeSurface}
                 onCopyText={copyText}
               />
-            </Suspense>
-          ) : null}
+            )}
 
-          {surface === "schedules" ? (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Schedules…</div>}>
+            {surface === "schedules" && (
               <SchedulesModal
                 clientRef={hub.clientRef}
                 returnFocusRef={settingsTriggerRef}
                 onClose={closeSurface}
                 onCopyText={copyText}
               />
-            </Suspense>
-          ) : null}
+            )}
 
-          {surface === "capabilities" && (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Capabilities…</div>}>
+            {surface === "capabilities" && (
               <CapabilitiesPanel
                 open
                 onClose={closeSurface}
@@ -420,11 +422,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 canManage={hub.adminAuthorization === "confirmed"}
                 returnFocusRef={settingsTriggerRef}
               />
-            </Suspense>
-          )}
+            )}
 
-          {surface === "spaces" && (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Spaces…</div>}>
+            {surface === "spaces" && (
               <SpacesPanel
                 revision={hub.spaceRevision}
                 open
@@ -434,17 +434,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 onMutated={() => void hub.refreshSnapshot()}
                 returnFocusRef={settingsTriggerRef}
               />
-            </Suspense>
-          )}
+            )}
 
-          {surface === "webhooks" && hub.adminAuthorization === "confirmed" && hub.clientRef.current && (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Webhooks…</div>}>
+            {surface === "webhooks" && hub.adminAuthorization === "confirmed" && hub.clientRef.current && (
               <WebhooksPanel client={hub.clientRef.current} failSession={hub.failSession} canTest={canWrite}
                 onClose={closeSurface} returnFocusRef={settingsTriggerRef} />
-            </Suspense>
-          )}
-          {surface === "adminAccess" && (
-            <Suspense fallback={<div className="workspace-root workspace-loading" role="status">Loading Admin access…</div>}>
+            )}
+            {surface === "adminAccess" && (
               <AdminAccessPanel
                 revision={hub.accessRevision}
                 open
@@ -452,8 +448,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                 client={hub.clientRef.current}
                 returnFocusRef={settingsTriggerRef}
               />
-            </Suspense>
-          )}
+            )}
+          </Suspense>
 
           <ShortcutsModal
             open={surface === "shortcuts"}

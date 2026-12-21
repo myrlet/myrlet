@@ -13,7 +13,7 @@ import type { PromptSummary, WorkerRecord } from "../../api/types";
 import { workerLabel } from "../../model/workerPresence";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
 
-export type ScopeKind = "hub" | "space" | "worker" | "named";
+type ScopeKind = "hub" | "space" | "worker" | "named";
 
 /** One selectable Prompt: Hub, Space, Worker, or an independent named key. */
 export interface ScopeTarget {

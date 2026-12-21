@@ -1,5 +1,6 @@
 /** Kind-specific expanded body for one Activity item. Rendering only; no Harness parsing. */
 
+import { Button } from "../../../shared/ui/Button";
 import { Copy } from "lucide-react";
 import { MarkdownText } from "../MarkdownText";
 import type { ActivityItem } from "../../../api/types";
@@ -67,15 +68,14 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
                   : "System message"}
               {data.isSynthetic === true ? " · Synthetic input" : ""}
             </span>
-            <button
-              type="button"
-              className="button button-sm button-ghost activity-io-copy"
+            <Button
+              size="sm" variant="ghost" className="activity-io-copy"
               onClick={() => onCopyText("Activity message", data.text)}
               title="Copy message"
             >
               <Copy size={11} strokeWidth={1.75} aria-hidden />
               <span>Copy</span>
-            </button>
+            </Button>
           </div>
           {data.role === "assistant" ? (
             <MarkdownText markdown={data.text} />
@@ -206,13 +206,12 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
           <pre className="activity-message-full" tabIndex={0}>
             {data.text}
           </pre>
-          <button
-            type="button"
-            className="button button-sm button-ghost activity-io-copy"
+          <Button
+            size="sm" variant="ghost" className="activity-io-copy"
             onClick={() => onCopyText("Harness error", data.text)}
           >
             Copy
-          </button>
+          </Button>
         </div>
       );
     }
@@ -222,15 +221,14 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
         <div className="activity-row-body">
           <div className="activity-io-head">
             <span className="activity-io-label">Final output</span>
-            <button
-              type="button"
-              className="button button-sm button-ghost activity-io-copy"
+            <Button
+              size="sm" variant="ghost" className="activity-io-copy"
               onClick={() => onCopyText("Activity output", data.text)}
               title="Copy output"
             >
               <Copy size={11} strokeWidth={1.75} aria-hidden />
               <span>Copy</span>
-            </button>
+            </Button>
           </div>
           <pre className="raw-logs-message-text" tabIndex={0}>{data.text}</pre>
         </div>

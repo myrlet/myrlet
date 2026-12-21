@@ -1,5 +1,5 @@
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeSnapshot, makeWorker } from "../../test/fixtures";
@@ -114,44 +114,6 @@ describe("ByWorkerCanvas", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Inspect Worker mac-studio/i }));
     expect(useWorkspaceStore.getState().surface).toEqual({ kind: "workers", workerId: "w_mac" });
-  });
-
-  it("exposes section jumps only when sections overflow vertically and distinguishes visible states", () => {
-    let resize!: () => void;
-    vi.stubGlobal("ResizeObserver", class {
-      constructor(callback: () => void) { resize = callback; }
-      observe() {}
-      disconnect() {}
-    });
-    try {
-      const workers = [
-        makeWorker("alpha", { name: "alpha", activeTasks: 2 }),
-        makeWorker("beta", { name: "beta", activeTasks: 0 }),
-      ];
-      const tasks = [
-        makeSnapshot("work", { status: "running", claimedWorkerId: "alpha" }),
-        makeSnapshot("parked", { status: "idle", claimedWorkerId: "alpha" }),
-      ];
-      const view = render(<ByWorkerCanvas tasks={tasks} workers={workers} selectedTaskId={null} onSelectTask={vi.fn()} />);
-      const port = view.container.querySelector<HTMLElement>(".worker-sections")!;
-      const anchors = port.querySelectorAll<HTMLElement>("[data-lane-anchor]");
-      expect(screen.queryByRole("navigation", { name: "Worker sections" })).toBeNull();
-      Object.defineProperty(port, "scrollHeight", { value: 900 });
-      Object.defineProperty(port, "clientHeight", { value: 400 });
-      Object.defineProperty(anchors[0], "offsetTop", { value: 16 });
-      Object.defineProperty(anchors[1], "offsetTop", { value: 360 });
-      port.scrollTo = vi.fn();
-      act(() => resize());
-      const nav = screen.getByRole("navigation", { name: "Worker sections" });
-      const alphaButton = within(nav).getByRole("button", { name: /alpha · 1 running · 1 idle/ });
-      expect(alphaButton).toBeTruthy();
-      const betaButton = within(nav).getByRole("button", { name: /beta · 0 running · 0 idle/ });
-      fireEvent.click(betaButton);
-      expect(port.scrollTo).toHaveBeenCalledWith({ top: 344, left: 0, behavior: "instant" });
-      expect(document.activeElement).toBe(anchors[1]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 
   it("omits Staging when empty and collapses an idle worker to its compact header", () => {

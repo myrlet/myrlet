@@ -212,7 +212,7 @@ export function tokenCount(usage?: TokenUsage | null) {
   );
 }
 
-export function timeoutText(seconds?: number | null) {
+function timeoutText(seconds?: number | null) {
   if (seconds == null) return null;
   return seconds % 3600 === 0 && seconds > 0
     ? `${seconds / 3600}h`
@@ -316,7 +316,7 @@ export function compactInboxPreview(markdown: string) {
   return preview.length > 240 ? `${preview.slice(0, 239).trimEnd()}…` : preview;
 }
 
-export type InboxSemantic = "merged" | "blocked" | "decision" | "failed" | null;
+type InboxSemantic = "merged" | "blocked" | "decision" | "failed" | null;
 export function inboxSemantic(markdown: string) {
   const match = /^(\s*(?:@[^\s]+\s+)?)(?:\[(merged|blocked|decision|failed)\]\s*)/i.exec(markdown);
   const semantic = match?.[2].toLowerCase() as Exclude<InboxSemantic, null> | undefined;

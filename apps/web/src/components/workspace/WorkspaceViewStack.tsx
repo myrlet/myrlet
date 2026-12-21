@@ -1,6 +1,6 @@
 /** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { SearchSession } from "../../state/useHubSearch";
@@ -16,7 +16,9 @@ import { TaskGraphView } from "../TaskGraphView";
 import type { TaskGraphControls } from "../TaskGraphView";
 import { ByWorkerCanvas } from "../workers/ByWorkerCanvas";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
-import { TaskListPanel, type FinderPosition } from "./TaskListPanel";
+import type { FinderPosition } from "./TaskListPanel";
+
+const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ default: module.TaskListPanel })));
 
 export function WorkspaceViewStack({
   model,
@@ -168,38 +170,40 @@ export function WorkspaceViewStack({
             </div>
           </div>
           {!boardMode ? (
-            <TaskListPanel
-              searchSession={searchSession}
-              positionRef={finderPosition}
-              rows={rows}
-              getSearchRows={model.getSearchRows}
-              canvasTaskIds={canvasTaskIds}
-              archiveToggle={{
-                count: model.listArchivedCount,
-                included: model.includeListArchived,
-                onChange: model.setIncludeListArchived,
-              }}
-              workers={workers}
-              selectedTaskId={selectedTaskId}
-              allExpanded={allExpanded}
-              hasTreeRows={hasTreeRows}
-              filterActive={filterActive}
-              filterLabel={[perspective === "active" && "Active & Blocked", activeStatusLabel].filter(Boolean).join(" · ")}
-              focusWorkerName={focusWorkerName}
-              onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
-              onSelectTask={focusTaskOnCanvas}
-              onOpenDetail={(id, order) => {
-                nav.open(id, "List", order);
-              }}
-              onToggleExpand={toggleExpand}
-              onToggleExpandAll={toggleExpandAll}
-              onClearFilters={() => {
-                model.setPerspective("all");
-                model.clearFilter();
-              }}
-              onClose={onCloseListPanel}
-              returnFocusRef={listTriggerRef}
-            />
+            <Suspense fallback={<div className="surface-loading" role="status">Loading search…</div>}>
+              <TaskListPanel
+                searchSession={searchSession}
+                positionRef={finderPosition}
+                rows={rows}
+                getSearchRows={model.getSearchRows}
+                canvasTaskIds={canvasTaskIds}
+                archiveToggle={{
+                  count: model.listArchivedCount,
+                  included: model.includeListArchived,
+                  onChange: model.setIncludeListArchived,
+                }}
+                workers={workers}
+                selectedTaskId={selectedTaskId}
+                allExpanded={allExpanded}
+                hasTreeRows={hasTreeRows}
+                filterActive={filterActive}
+                filterLabel={[perspective === "active" && "Active & Blocked", activeStatusLabel].filter(Boolean).join(" · ")}
+                focusWorkerName={focusWorkerName}
+                onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
+                onSelectTask={focusTaskOnCanvas}
+                onOpenDetail={(id, order) => {
+                  nav.open(id, "List", order);
+                }}
+                onToggleExpand={toggleExpand}
+                onToggleExpandAll={toggleExpandAll}
+                onClearFilters={() => {
+                  model.setPerspective("all");
+                  model.clearFilter();
+                }}
+                onClose={onCloseListPanel}
+                returnFocusRef={listTriggerRef}
+              />
+            </Suspense>
           ) : null}
         </div>
       </div>

@@ -815,7 +815,12 @@ struct LocalTarget {
 
 #[derive(Subcommand)]
 enum ChatVerb {
-    /// Post one message to a Space timeline; explicit @mentions route to Tasks or Inbox
+    /// Post to Space Chat. Task mentions can start a new Round on an idle Task
+    ///
+    /// For a passive update, omit mentions and use bare IDs. Even in a notice,
+    /// @task:<id>, @role:<name> and @<handle> use append in the same Space and can
+    /// steer a running Task. @owner and @admin signal coordinator attention.
+    /// Check deliveries for each target.
     ///
     /// Credential: Task sender needs an active claim and Space collaborate authority;
     /// Owner-tier Workers and Admin may post standalone.

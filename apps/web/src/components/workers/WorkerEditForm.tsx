@@ -1,5 +1,6 @@
 /** In-place Worker attribute editor: display name and tier. */
 
+import { Button } from "../../shared/ui/Button";
 import type { PermissionTier } from "../../api/types";
 
 const TIERS: readonly { readonly value: PermissionTier; readonly label: string }[] = [
@@ -69,22 +70,21 @@ export function WorkerEditForm({
         </span>
       </div>
       <div className="worker-edit-actions">
-        <button
+        <Button
           type="submit"
-          className="button button-sm button-primary"
+          size="sm" variant="primary"
           aria-busy={busy ? "true" : undefined}
           disabled={busy}
         >
           {busy ? "Saving…" : "Save"}
-        </button>
-        <button
-          type="button"
-          className="button button-sm"
+        </Button>
+        <Button
+          size="sm"
           disabled={busy}
           onClick={onCancel}
         >
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );

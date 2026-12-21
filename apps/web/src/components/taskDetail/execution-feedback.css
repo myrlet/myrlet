@@ -1,3 +1,4 @@
+@layer panels {
 .resource-group .task-deliverable-list { grid-template-columns: minmax(0, 1fr); }
 .resource-group .task-deliverable-list li { min-width: 0; }
 
@@ -136,71 +137,4 @@
   color: var(--text-muted);
   padding-right: 2px;
 }
-
-.activity-overflow-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-default);
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--type-body);
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
 }
-
-.activity-overflow-item:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.activity-overflow-item:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.activity-overflow-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.activity-util-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: 24px;
-  padding: 0 7px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--text-xs);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-
-/* Icon-only actions keep a 24px target and an accessible name. */
-.activity-util-btn.activity-util-icon {
-  width: 24px;
-  padding: 0;
-  justify-content: center;
-}
-
-.activity-util-btn:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.activity-util-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.activity-overflow-menu { min-width: 190px; }

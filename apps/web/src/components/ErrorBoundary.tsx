@@ -8,6 +8,7 @@
  * normal Auth gate and cached-session restore.
  */
 
+import { Button } from "../shared/ui/Button";
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 import { DEFAULT_ATLAS_STORAGE_KEY, clearStoredOffsets } from "./atlas/atlasOffsets";
@@ -74,12 +75,12 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             {origin === "" ? null : <p className="error-boundary-origin mono">Hub origin: {origin}</p>}
           </div>
           <div className="dialog-footer">
-            <button type="button" className="button" onClick={this.resetView}>
+            <Button onClick={this.resetView}>
               Reset view
-            </button>
-            <button type="button" className="button button-primary" onClick={this.reload}>
+            </Button>
+            <Button variant="primary" onClick={this.reload}>
               Reload
-            </button>
+            </Button>
           </div>
         </section>
       </div>

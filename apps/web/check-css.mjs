@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import ts from "typescript";
 
 const files = ts.sys.readDirectory("src", [".css"], undefined, undefined);

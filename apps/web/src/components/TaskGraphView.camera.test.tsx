@@ -20,10 +20,10 @@ vi.mock("./atlas/AtlasCardLayer", async () => {
   );
   const React = await import("react");
   const Tracked = React.memo(function TrackedCardLayer(
-    props: Parameters<typeof actual.AtlasCardLayerView>[0],
+    props: Parameters<typeof actual.AtlasCardLayer>[0],
   ) {
     layerRenders.cards += 1;
-    return React.createElement(actual.AtlasCardLayerView, props);
+    return React.createElement(actual.AtlasCardLayer, props);
   });
   return { ...actual, AtlasCardLayer: Tracked };
 });
@@ -34,10 +34,10 @@ vi.mock("./atlas/AtlasEdges", async () => {
   );
   const React = await import("react");
   const Tracked = React.memo(function TrackedEdgeLayer(
-    props: Parameters<typeof actual.AtlasEdgeLayerView>[0],
+    props: Parameters<typeof actual.AtlasEdgeLayer>[0],
   ) {
     layerRenders.edges += 1;
-    return React.createElement(actual.AtlasEdgeLayerView, props);
+    return React.createElement(actual.AtlasEdgeLayer, props);
   });
   return { ...actual, AtlasEdgeLayer: Tracked };
 });

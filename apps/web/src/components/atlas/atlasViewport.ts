@@ -60,7 +60,7 @@ const MOBILE_ROOT_TOP = 56;
 export const INITIAL_ATLAS_VIEW: AtlasView = { panX: 48, panY: 48, scale: 1 };
 
 /** Safe-area bottom inset for centering `+`/`-` zoom controls inside the stage. */
-export const ZOOM_SAFE_BOTTOM_INSET = 56;
+const ZOOM_SAFE_BOTTOM_INSET = 56;
 
 /** Compute the center of the usable canvas safe-area for button/keyboard zoom. */
 export function safeAreaCenter(viewport: AtlasViewportSize): AtlasPosition {
@@ -86,7 +86,7 @@ const clampScale = (scale: number, currentScale: number): number => {
   return Math.min(MAX_SCALE, Math.max(floor, scale));
 };
 
-export const snapToStep = (value: number): number =>
+const snapToStep = (value: number): number =>
   Math.round(value / SNAP_STEP) * SNAP_STEP;
 
 /**
