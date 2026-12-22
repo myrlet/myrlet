@@ -841,3 +841,139 @@ async fn mcp_batch_cancellation_cancels_an_active_standalone_watch() {
     let (status, stderr) = mcp.finish().await;
     assert!(status.success(), "{stderr}");
 }
+
+#[tokio::test]
+async fn mcp_rejects_invalid_request_shapes_and_recovers_after_oversized_frame() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    for (label, id) in [
+        ("null", Value::Null),
+        ("fractional", json!(1.5)),
+        ("boolean", json!(true)),
+    ] {
+        mcp.send(&json!({"jsonrpc": "2.0", "id": id, "method": "ping"}))
+            .await;
+        let response = mcp.recv().await;
+        assert_eq!(response["error"]["code"], -32600, "{label}: {response}");
+        assert!(response["id"].is_null(), "{label}: {response}");
+    }
+    for id in [json!("string-id"), json!(42)] {
+        let pong = mcp.request(id.clone(), "ping", None).await;
+        assert_eq!(pong["id"], id);
+    }
+
+    mcp.send(&json!({"jsonrpc": "1.0", "id": 7, "method": "ping"}))
+        .await;
+    let wrong_version = mcp.recv().await;
+    assert_eq!(wrong_version["error"]["code"], -32600);
+    assert_eq!(wrong_version["id"], 7);
+
+    let unknown = mcp.request(json!(8), "unknown/method", None).await;
+    assert_eq!(unknown["error"]["code"], -32601);
+
+    let bad_initialize = mcp
+        .request(json!(9), "initialize", Some(json!("not-an-object")))
+        .await;
+    assert_eq!(bad_initialize["error"]["code"], -32602);
+
+    let bad_call = mcp
+        .request(
+            json!(10),
+            "tools/call",
+            Some(json!({"name": "myrlet_stats", "arguments": []})),
+        )
+        .await;
+    assert_eq!(bad_call["error"]["code"], -32602);
+
+    mcp.send(&json!([])).await;
+    let empty_batch = mcp.recv().await;
+    assert_eq!(empty_batch["error"]["code"], -32600);
+
+    let padding = "x".repeat(protocol::MAX_REQUEST_BODY_BYTES);
+    let oversized = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\",\"params\":{{\"pad\":\"{padding}\"}}}}\n"
+    );
+    mcp.send_raw(&oversized).await;
+    let too_large = mcp.recv().await;
+    assert_eq!(too_large["error"]["code"], -32600, "{too_large}");
+    assert!(too_large["id"].is_null(), "{too_large}");
+    assert!(
+        too_large["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("2 MiB"),
+        "{too_large}"
+    );
+
+    let pong = mcp.request(json!(12), "ping", None).await;
+    assert_eq!(pong["id"], 12);
+    assert!(
+        hub.all().is_empty(),
+        "rejected frames must not reach the Hub: {:?}",
+        hub.all()
+    );
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_surfaces_an_uncertain_control_outcome_without_retrying() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let _ = mcp.initialize().await;
+
+    let response = mcp
+        .call(
+            json!(2),
+            "myrlet_append_task",
+            json!({"task_id": TASK_ID, "message": "UNCERTAIN"}),
+        )
+        .await;
+    let error = assert_tool_error(&response);
+    assert!(error.contains("\"outcome\":\"uncertain\""), "{error}");
+    assert!(error.contains("\"reason\":\"replyTimeout\""), "{error}");
+    let controls: Vec<_> = hub
+        .all()
+        .into_iter()
+        .filter(|request| request.path.ends_with("/control"))
+        .collect();
+    assert_eq!(controls.len(), 1, "an uncertain reply must not be retried");
+    assert_eq!(controls[0].body["operation"], "append");
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
+
+#[tokio::test]
+async fn mcp_worker_mode_uses_the_worker_credential_for_successful_calls() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let mut mcp = McpSession::start_with_env(
+        &url,
+        &[
+            ("MYRLET_CREDENTIAL_MODE", "worker"),
+            ("MYRLET_HOME", home.path().to_str().unwrap()),
+        ],
+    )
+    .await;
+    let _ = mcp.initialize().await;
+
+    let page = assert_tool_ok(&mcp.call(json!(2), "myrlet_list_tasks", json!({})).await);
+    assert!(page["tasks"].is_array(), "{page}");
+    let requests = hub.all();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+    assert!(requests[0].path.starts_with("/v1/tasks"), "{requests:?}");
+    assert_eq!(
+        requests[0].authorization.as_deref(),
+        Some("Bearer worker-bearer"),
+        "worker mode must not fall back to the Admin token"
+    );
+
+    let (status, stderr) = mcp.finish().await;
+    assert!(status.success(), "{stderr}");
+}
