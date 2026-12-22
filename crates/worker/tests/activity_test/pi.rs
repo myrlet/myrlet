@@ -776,3 +776,132 @@ fn pi_completion_only_without_duration_does_not_fabricate_zero() {
         .expect("completion-only tool");
     assert_eq!(data.duration_ms, None);
 }
+
+#[test]
+fn pi_oversized_content_index_is_skipped_and_later_records_still_process() {
+    let stream = [
+        json!({"type":"session","id":"s-bounds"}),
+        json!({"type":"agent_start"}),
+        json!({"type":"turn_start"}),
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        // The minimal malformed record from the audit: an oversized text block index must not
+        // grow the block vector or abort the message.
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":1_000_000_000u64}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":u64::MAX,"delta":"discarded delta"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":9_999_999_999u64,"content":"discarded end"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_start","contentIndex":1_000_000_000u64}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","contentIndex":1_000_000_000u64,"delta":"discarded thinking"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"thinking_end","contentIndex":1_000_000_000u64,"content":"discarded thinking"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","contentIndex":1_000_000_000u64,"toolCall":{"type":"toolCall","id":"bad-tool","name":"bash","arguments":{"command":"echo bad"}}}}),
+        json!({"type":"message_update","message":{"role":"assistant","contentIndex":1_000_000_000u64,"delta":"discarded message delta"}}),
+        json!({"type":"message_update","contentIndex":1_000_000_000u64,"delta":"discarded top-level delta"}),
+        // Valid records after the malformed ones still project and complete normally.
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":0}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Still "}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"processed"}}),
+        json!({"type":"message_update","message":{"role":"assistant","contentIndex":0,"delta":" appended"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":0,"content":"Still processed appended"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Still processed appended"}],"stopReason":"stop"}}),
+        json!({"type":"agent_settled","aborted":false}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, facts) = parse(execution::HarnessKind::Pi, &stream);
+
+    assert!(
+        events.iter().all(|event| !matches!(
+            &event.data,
+            p::ActivityData::Message(data) if data.text.contains("discarded")
+        )),
+        "oversized indices must not project message text"
+    );
+    assert!(events
+        .iter()
+        .all(|event| !matches!(event.data, p::ActivityData::Reasoning(_))));
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event.data, p::ActivityData::ToolCall(_))),
+        "an oversized tool-call block index is skipped, not projected"
+    );
+    let completed = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(!completed.is_empty());
+    assert!(
+        completed
+            .iter()
+            .all(|text| *text == "Still processed appended"),
+        "{completed:?}"
+    );
+    assert!(events.iter().any(|event| matches!(
+        event.data,
+        p::ActivityData::Lifecycle(ref data)
+            if data.scope == p::LifecycleScope::Agent && data.phase == p::LifecyclePhase::Settled
+    )));
+    assert_eq!(facts.end_outcome, Some(p::RunEndOutcome::Completed));
+}
+
+#[test]
+fn pi_malformed_content_index_values_are_skipped_and_later_records_still_process() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":-1,"delta":"negative index"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":"0"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_end","contentIndex":null,"content":"null index"}}),
+        json!({"type":"message_update","message":{"role":"assistant","contentIndex":-1,"delta":"negative message delta"}}),
+        json!({"type":"message_update","contentIndex":"0","delta":"string top-level delta"}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"valid"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"valid"}],"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+
+    let messages = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(!messages.is_empty());
+    assert!(messages.iter().all(|text| *text == "valid"), "{messages:?}");
+}
+
+#[test]
+fn pi_message_delta_content_indexes_select_their_valid_block() {
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","message":{"role":"assistant","contentIndex":0,"delta":"first"}}),
+        json!({"type":"message_update","message":{"role":"assistant","contentIndex":1,"delta":"second"}}),
+        json!({"type":"message_update","contentIndex":0,"delta":"+"}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"first+"},{"type":"text","text":"second"}],"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+
+    let completed = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) if data.status == p::ActivityStatus::Completed => {
+                Some(data.text.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(completed, vec!["first+", "second"]);
+}

@@ -8,6 +8,47 @@ use crate::activity::{
     string_field, ActivityEvent, ActivityStatus, RunFacts,
 };
 
+/// Maximum native content blocks retained for one message. Pi `contentIndex` values are dense
+/// positions in the native content array; a larger or non-integer index is malformed and must
+/// not grow the block vector.
+const MAX_CONTENT_BLOCKS: usize = 1024;
+
+/// Validate a native `contentIndex` before it can index or grow the block vector. An absent
+/// index means the default first block; an invalid or out-of-range index is logged and ignored.
+fn content_index(obj: &Map<String, Value>) -> Option<usize> {
+    let Some(value) = obj.get("contentIndex") else {
+        return Some(0);
+    };
+    match value.as_u64() {
+        Some(index) if index < MAX_CONTENT_BLOCKS as u64 => Some(index as usize),
+        Some(index) => {
+            tracing::warn!(
+                content_index = index,
+                limit = MAX_CONTENT_BLOCKS,
+                "skipping Pi content block with an out-of-range contentIndex"
+            );
+            None
+        }
+        None => {
+            tracing::warn!("skipping Pi content block with a non-integer contentIndex");
+            None
+        }
+    }
+}
+
+impl MessageState {
+    /// Bounded block slot: grow the sparse vector only while the index is within the bound.
+    fn block_slot(&mut self, index: usize) -> Option<&mut BlockState> {
+        if index >= MAX_CONTENT_BLOCKS {
+            return None;
+        }
+        while self.blocks.len() <= index {
+            self.blocks.push(BlockState::Other);
+        }
+        Some(&mut self.blocks[index])
+    }
+}
+
 impl PiParser {
     pub(super) fn start_message(&mut self, obj: &Map<String, Value>) {
         let message = obj.get("message").and_then(Value::as_object);
@@ -53,26 +94,51 @@ impl PiParser {
         }
         let Some(msg) = obj.get("message").and_then(Value::as_object) else {
             if let Some(delta) = obj.get("delta") {
-                self.apply_delta(None, delta, out);
+                if let Some(index) = content_index(obj) {
+                    self.apply_delta(index, delta, out);
+                }
             }
             return;
         };
         if let Some(blocks) = msg.get("content").and_then(Value::as_array) {
-            for (index, block) in blocks.iter().enumerate() {
-                if let Some(block) = block.as_object() {
-                    self.apply_block(index, block, false, out);
-                }
-            }
+            self.apply_content_blocks(blocks, false, out);
         } else if let Some(delta) = msg.get("delta") {
-            self.apply_delta(msg.get("contentIndex").and_then(Value::as_u64), delta, out);
+            if let Some(index) = content_index(msg) {
+                self.apply_delta(index, delta, out);
+            }
         } else if let Some(delta) = obj.get("delta") {
-            self.apply_delta(obj.get("contentIndex").and_then(Value::as_u64), delta, out);
+            if let Some(index) = content_index(obj) {
+                self.apply_delta(index, delta, out);
+            }
+        }
+    }
+
+    /// Apply the bounded prefix of a native `message.content` snapshot.
+    fn apply_content_blocks(
+        &mut self,
+        blocks: &[Value],
+        final_block: bool,
+        out: &mut Vec<ActivityEvent>,
+    ) {
+        if blocks.len() > MAX_CONTENT_BLOCKS {
+            tracing::warn!(
+                blocks = blocks.len(),
+                limit = MAX_CONTENT_BLOCKS,
+                "ignoring Pi message content blocks past the bound"
+            );
+        }
+        for (index, block) in blocks.iter().take(MAX_CONTENT_BLOCKS).enumerate() {
+            if let Some(block) = block.as_object() {
+                self.apply_block(index, block, final_block, out);
+            }
         }
     }
 
     /// The native RPC `assistantMessageEvent`: text/thinking/tool-call start, delta and end.
     fn apply_assistant_event(&mut self, event: &Map<String, Value>, out: &mut Vec<ActivityEvent>) {
-        let index = event.get("contentIndex").and_then(Value::as_u64);
+        let Some(index) = content_index(event) else {
+            return;
+        };
         match string_field(event, "type") {
             Some("text_delta") => {
                 if let Some(delta) = string_field(event, "delta") {
@@ -84,7 +150,6 @@ impl PiParser {
             }
             Some("text_end") => {
                 if let Some(text) = string_field(event, "content") {
-                    let index = index.unwrap_or(0) as usize;
                     self.replace_text_block(index, text, out);
                 }
             }
@@ -95,7 +160,7 @@ impl PiParser {
             }
             Some("toolcall_end") => {
                 if let Some(call) = event.get("toolCall").and_then(Value::as_object) {
-                    self.apply_block(index.unwrap_or(0) as usize, call, true, out);
+                    self.apply_block(index, call, true, out);
                 }
             }
             Some("toolcall_start") | Some("toolcall_delta") => {}
@@ -107,13 +172,12 @@ impl PiParser {
         }
     }
 
-    fn ensure_text_block(&mut self, index: Option<u64>) {
-        let index = index.unwrap_or(0) as usize;
+    fn ensure_text_block(&mut self, index: usize) {
         let Some(message) = self.message.as_mut() else {
             return;
         };
-        while message.blocks.len() <= index {
-            message.blocks.push(BlockState::Other);
+        if message.block_slot(index).is_none() {
+            return;
         }
         if matches!(message.blocks[index], BlockState::Other) {
             message.blocks[index] = BlockState::Text {
@@ -123,8 +187,7 @@ impl PiParser {
         }
     }
 
-    fn ensure_thinking_block(&mut self, index: Option<u64>) {
-        let index = index.unwrap_or(0) as usize;
+    fn ensure_thinking_block(&mut self, index: usize) {
         let Some((suppressed, role)) = self
             .message
             .as_ref()
@@ -136,8 +199,8 @@ impl PiParser {
             return;
         }
         let message = self.message.as_mut().expect("message");
-        while message.blocks.len() <= index {
-            message.blocks.push(BlockState::Other);
+        if message.block_slot(index).is_none() {
+            return;
         }
         if matches!(message.blocks[index], BlockState::Other) {
             message.blocks[index] = BlockState::Thinking {
@@ -167,8 +230,8 @@ impl PiParser {
         }
         let text = {
             let message = self.message.as_mut().expect("message");
-            while message.blocks.len() <= index {
-                message.blocks.push(BlockState::Other);
+            if message.block_slot(index).is_none() {
+                return;
             }
             if !matches!(message.blocks[index], BlockState::Text { .. }) {
                 message.blocks[index] = BlockState::Text {
@@ -204,7 +267,7 @@ impl PiParser {
         );
     }
 
-    fn apply_delta(&mut self, index: Option<u64>, delta: &Value, out: &mut Vec<ActivityEvent>) {
+    fn apply_delta(&mut self, index: usize, delta: &Value, out: &mut Vec<ActivityEvent>) {
         let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
             self.message.as_ref().map(|message| {
                 (
@@ -218,7 +281,6 @@ impl PiParser {
         else {
             return;
         };
-        let index = index.unwrap_or(0) as usize;
         let (kind, text) = match delta {
             Value::String(text) => (None, text.clone()),
             Value::Object(obj) => (
@@ -236,8 +298,8 @@ impl PiParser {
         let mut snapshot = None;
         {
             let message = self.message.as_mut().expect("message");
-            while message.blocks.len() <= index {
-                message.blocks.push(BlockState::Other);
+            if message.block_slot(index).is_none() {
+                return;
             }
             match &mut message.blocks[index] {
                 BlockState::Text {
@@ -303,8 +365,8 @@ impl PiParser {
         };
         {
             let message = self.message.as_mut().expect("message");
-            while message.blocks.len() <= index {
-                message.blocks.push(BlockState::Other);
+            if message.block_slot(index).is_none() {
+                return;
             }
         }
         match string_field(block, "type").unwrap_or("unknown") {
@@ -475,11 +537,7 @@ impl PiParser {
         }
         if !suppressed {
             if let Some(blocks) = msg.get("content").and_then(Value::as_array) {
-                for (index, block) in blocks.iter().enumerate() {
-                    if let Some(block) = block.as_object() {
-                        self.apply_block(index, block, true, out);
-                    }
-                }
+                self.apply_content_blocks(blocks, true, out);
             }
             self.complete_open_blocks(out);
         }
