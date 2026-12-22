@@ -64,6 +64,17 @@ pub fn initialize_result(
     instructions: &str,
     params: Option<&Value>,
 ) -> Result<Value, (i64, String)> {
+    initialize_result_with_events(server_name, instructions, params, false)
+}
+
+/// Shared MCP `initialize` result, optionally advertising the Remote MCP `events`
+/// capability. The local stdio server keeps the default without Events.
+pub fn initialize_result_with_events(
+    server_name: &str,
+    instructions: &str,
+    params: Option<&Value>,
+    advertise_events: bool,
+) -> Result<Value, (i64, String)> {
     let protocol_version = match params {
         None | Some(Value::Null) => MCP_LATEST_PROTOCOL_VERSION,
         Some(Value::Object(params)) => params
@@ -73,9 +84,13 @@ pub fn initialize_result(
             .unwrap_or(MCP_LATEST_PROTOCOL_VERSION),
         Some(_) => return Err((-32602, "initialize params must be an object".to_owned())),
     };
+    let mut capabilities = serde_json::json!({ "tools": { "listChanged": false } });
+    if advertise_events {
+        capabilities["events"] = serde_json::json!({});
+    }
     Ok(serde_json::json!({
         "protocolVersion": protocol_version,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": capabilities,
         "serverInfo": { "name": server_name, "version": env!("CARGO_PKG_VERSION") },
         "instructions": instructions,
     }))
@@ -117,6 +132,19 @@ pub fn error_response(id: Value, code: i64, message: impl Into<String>) -> Value
         "jsonrpc": "2.0",
         "id": id,
         "error": { "code": code, "message": message.into() },
+    })
+}
+
+pub fn error_response_with_data(
+    id: Value,
+    code: i64,
+    message: impl Into<String>,
+    data: Value,
+) -> Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message.into(), "data": data },
     })
 }
 

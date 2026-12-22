@@ -121,7 +121,11 @@ pub fn create_backup(
             created_at_ms: now_ms,
             hub_version: env!("CARGO_PKG_VERSION").to_string(),
             files,
-            excluded: vec!["admin.sock".to_string(), "hub.lock".to_string()],
+            excluded: vec![
+                "admin.sock".to_string(),
+                "hub.lock".to_string(),
+                "mcp-events.key".to_string(),
+            ],
         };
         let manifest_bytes =
             serde_json::to_vec_pretty(&manifest).map_err(|_| BackupError::Archive)?;
