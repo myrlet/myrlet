@@ -339,6 +339,144 @@ fn claude_tracks_only_explicit_agent_subagent_identity() {
 }
 
 #[test]
+fn claude_foreground_agent_moved_to_background_gates_until_terminal() {
+    let mut codec = Codec::default();
+    // Foreground local_agent start is excluded from the child gate while foreground.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_started","task_id":"a-fg","is_backgrounded":false,"task_type":"local_agent"}"#
+    )
+    .events
+    .is_empty());
+    // Claude Code 2.1.352 reports a later move to background as task_updated, not a
+    // second task_started.
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"task_updated","task_id":"a-fg","patch":{"is_backgrounded":true}}"#
+        )
+        .events,
+        vec![Native::ChildAgentsChanged { active: 1 }]
+    );
+    // The authoritative live set now retains the moved child instead of filtering it out.
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a-fg","task_type":"local_agent"}]}"#
+    )
+    .events
+    .is_empty());
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"PARENT"}"#
+        )
+        .events,
+        vec![
+            Native::Note {
+                text: Some("PARENT".to_owned()),
+                usage: None,
+            },
+            Native::Settled { interrupted: false },
+        ]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+        )
+        .events,
+        vec![Native::ChildAgentsChanged { active: 0 }]
+    );
+}
+
+#[test]
+fn claude_foreground_bash_moved_to_background_does_not_gate_settlement() {
+    let mut codec = Codec::default();
+    for raw in [
+        r#"{"type":"system","subtype":"task_started","task_id":"fg-bash","is_backgrounded":false,"task_type":"local_bash"}"#,
+        r#"{"type":"system","subtype":"task_updated","task_id":"fg-bash","patch":{"is_backgrounded":true}}"#,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"fg-bash","task_type":"local_bash"}]}"#,
+    ] {
+        assert!(
+            decode(&mut codec, raw).events.is_empty(),
+            "ordinary shell work cannot enter the child gate: {raw}"
+        );
+    }
+}
+
+#[test]
+fn claude_post_snapshot_background_transition_waits_for_the_authoritative_live_set() {
+    let mut codec = Codec::default();
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#
+    )
+    .events
+    .is_empty());
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_started","task_id":"a2","is_backgrounded":false,"task_type":"local_agent"}"#
+    )
+    .events
+    .is_empty());
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_updated","task_id":"a2","patch":{"is_backgrounded":true}}"#
+    )
+    .events
+    .is_empty());
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a2","task_type":"local_agent"}]}"#
+        )
+        .events,
+        vec![Native::ChildAgentsChanged { active: 1 }]
+    );
+}
+
+#[test]
+fn claude_task_updated_only_backgrounds_a_tracked_foreground_agent() {
+    let mut codec = Codec::default();
+    for raw in [
+        r#"{"type":"system","subtype":"task_updated","task_id":"unknown","patch":{"is_backgrounded":true}}"#,
+        r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"status":"running"}}"#,
+        r#"{"type":"system","subtype":"task_started","task_id":"a1","is_backgrounded":false,"task_type":"local_agent"}"#,
+        r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"status":"running"}}"#,
+    ] {
+        assert!(decode(&mut codec, raw).events.is_empty(), "{raw}");
+    }
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"is_backgrounded":true}}"#
+        )
+        .events,
+        vec![Native::ChildAgentsChanged { active: 1 }]
+    );
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"is_backgrounded":true}}"#
+    )
+    .events
+    .is_empty());
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}"#
+        )
+        .events,
+        vec![Native::ChildAgentsChanged { active: 0 }]
+    );
+    assert!(decode(
+        &mut codec,
+        r#"{"type":"system","subtype":"task_updated","task_id":"a1","patch":{"is_backgrounded":true}}"#
+    )
+    .events
+    .is_empty());
+}
+
+#[test]
 fn claude_pre_snapshot_agent_fallback_ignores_generic_notifications() {
     let mut codec = Codec::default();
     assert_eq!(

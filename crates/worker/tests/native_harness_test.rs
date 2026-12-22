@@ -924,6 +924,53 @@ async fn claude_agent_child_keeps_round_open_until_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_foreground_agent_moved_to_background_keeps_round_open_until_terminal() {
+    let Some((mut fixture, submitted)) = launch_with(
+        HarnessKind::Claude,
+        "AGENT_MOVED_TO_BACKGROUND task",
+        protocol::CompletionPolicy::Manual,
+    )
+    .await
+    else {
+        return;
+    };
+    let execution_ref = submitted.expect("submit");
+    let task_dir = fixture.task_dir.clone();
+    wait_for("the moved agent task_updated and parent result", || {
+        events_contain(&task_dir, "task_updated") && events_contain(&task_dir, "STARTED")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        *fixture.idle.borrow(),
+        0,
+        "the parent result cannot expose Idle while the moved child agent runs"
+    );
+    assert!(fixture.exited.try_recv().is_err());
+    wait_for(
+        "the moved child terminal snapshot to settle Round 1",
+        || *fixture.idle.borrow() == 1,
+    )
+    .await;
+    let close = TaskControlPayload {
+        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
+        request_id: "close-moved-agent".into(),
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    assert_eq!(
+        fixture
+            .adapter
+            .control(&execution_ref, &close)
+            .await
+            .outcome,
+        ControlOutcome::Accepted
+    );
+    ended(&mut fixture).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_long_lived_local_bash_does_not_block_idle_close() {
     let Some((mut fixture, submitted)) = launch_with(
         HarnessKind::Claude,

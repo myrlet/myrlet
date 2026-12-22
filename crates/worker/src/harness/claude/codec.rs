@@ -29,8 +29,8 @@ pub struct Codec {
 }
 
 /// Claude Code reports task activity through an authoritative live-set snapshot plus
-/// per-task start/notification events. Only explicit `local_agent` tasks are child agents;
-/// ordinary `local_bash` shells, servers and monitoring tasks never gate settlement.
+/// per-task start/update/notification events. Only explicit `local_agent` tasks are child
+/// agents; ordinary `local_bash` shells, servers and monitoring tasks never gate settlement.
 #[derive(Debug, Default)]
 struct ChildAgents {
     /// Last `background_tasks_changed` snapshot of active child-agent ids, authoritative
@@ -38,7 +38,7 @@ struct ChildAgents {
     snapshot: Option<BTreeSet<String>>,
     /// Child agents active before any snapshot, used only as pre-snapshot fallback.
     active: BTreeSet<String>,
-    /// Task ids observed as foreground; their events never gate settlement.
+    /// Local-agent task ids observed as foreground; their events never gate settlement.
     foreground: HashSet<String>,
 }
 
@@ -85,10 +85,29 @@ impl ChildAgents {
                     self.active.insert(id.to_owned());
                 }
             }
-            Some(false) => {
+            Some(false) if Self::is_agent_task(record) => {
                 self.foreground.insert(id.to_owned());
             }
-            None => {}
+            _ => {}
+        }
+        self.changed(before)
+    }
+
+    fn task_updated(&mut self, record: &Value) -> Option<usize> {
+        let before = self.pending();
+        let id = text(record, "task_id")?;
+        let backgrounded = record
+            .get("patch")
+            .and_then(|patch| patch.get("is_backgrounded"))
+            .and_then(Value::as_bool)?;
+        if !backgrounded || !self.foreground.remove(id) {
+            return None;
+        }
+        // Pre-snapshot fallback only: an authoritative live set, once received, owns
+        // membership. The next snapshot includes the moved child because it is no longer
+        // filtered out as foreground.
+        if self.snapshot.is_none() {
+            self.active.insert(id.to_owned());
         }
         self.changed(before)
     }
@@ -168,6 +187,11 @@ impl Codec {
                 }
                 Some("task_started") => {
                     if let Some(active) = self.children.task_started(record) {
+                        decoded.events.push(Native::ChildAgentsChanged { active });
+                    }
+                }
+                Some("task_updated") => {
+                    if let Some(active) = self.children.task_updated(record) {
                         decoded.events.push(Native::ChildAgentsChanged { active });
                     }
                 }
