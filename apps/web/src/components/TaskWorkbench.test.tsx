@@ -425,3 +425,10 @@ it("shows non-default claim priority in the Task context", () => {
   const dialog = open(makeTaskRecord("urgent", { task: { priority: "high" } }));
   expect(dialog.querySelector(".bench-context .task-priority")?.textContent).toBe("↑ High");
 });
+
+it("opens the All filter directly from the execution record", () => {
+  open(makeTaskRecord("all-events", { status: "finished", activityCount: 2 }));
+  fireEvent.click(screen.getByRole("button", { name: "All activity" }));
+  expect(screen.getByRole("tab", { name: /Activity/, selected: true })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "All 0", pressed: true })).toBeTruthy();
+});

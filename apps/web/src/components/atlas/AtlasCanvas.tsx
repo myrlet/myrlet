@@ -112,7 +112,6 @@ export function AtlasCanvas({
       data-panning={compact ? undefined : panning}
       data-tiled={!!cardMetrics || undefined}
       data-low-zoom={summaryOnly || undefined}
-      data-readable={view.scale >= 0.69 || undefined}
       data-dense={view.scale < 0.62 || undefined}
       onFocus={compact ? undefined : event => {
         const control = event.target;

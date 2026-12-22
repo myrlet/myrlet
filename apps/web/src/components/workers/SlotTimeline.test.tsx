@@ -1,4 +1,5 @@
 import { concurrency, runningAt } from "../../model/concurrency";
+import { useState } from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptyRoundStats, makeSnapshot, makeWorker } from "../../test/fixtures";
@@ -23,16 +24,21 @@ function timeline(tasks: SnapshotTaskSummary[]) {
 const sample = { clock: 100, connected: true };
 vi.mock("../../state/TaskClockContext", () => ({ useTaskClock: () => sample.clock }));
 vi.mock("../../state/DispatchContext", () => ({
-  useDispatchFacts: () => ({ connected: sample.connected, hours: 2, setHours: vi.fn(), byId: new Map(),
-    observations: new Map<string, { rounds: readonly SampleRound[] }>([
-      ...claims.map(({ id }) => [id, { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 80 }] }] as const),
-      ["earlier", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30 }] }],
-      ["blink", { rounds: [{ number: 1, startedAtMs: 60, endedAtMs: 97 }] }],
-      ["interrupted", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30, reason: "interrupted" }] }],
-      ["live", { rounds: [{ number: 1, startedAtMs: 3000000, endedAtMs: null }] }],
-      ["offline-old", { rounds: [{ number: 1, startedAtMs: 1000000, endedAtMs: null }] }],
-      ["idle", { rounds: [{ number: 1, startedAtMs: 100, endedAtMs: 200, reason: "idle" }] }],
-    ]) }),
+  useDispatchFacts: () => {
+    const [timelineWindow, setTimelineWindow] = useState("auto");
+    return { connected: sample.connected, timelineWindow, setTimelineWindow, byId: new Map(),
+      observations: new Map<string, { rounds: readonly SampleRound[] }>([
+        ...claims.map(({ id }) => [id, { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 80 }] }] as const),
+        ["earlier", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30 }] }],
+        ["blink", { rounds: [{ number: 1, startedAtMs: 60, endedAtMs: 97 }] }],
+        ["interrupted", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30, reason: "interrupted" }] }],
+        ["live", { rounds: [{ number: 1, startedAtMs: 3000000, endedAtMs: null }] }],
+        ["past-long", { rounds: [{ number: 1, startedAtMs: 1000000, endedAtMs: 2200000 }] }],
+        ["offline-old", { rounds: [{ number: 1, startedAtMs: 1000000, endedAtMs: null }] }],
+        ["idle", { rounds: [{ number: 1, startedAtMs: 100, endedAtMs: 200, reason: "idle" }] }],
+      ]),
+    };
+  },
 }));
 
 afterEach(() => { cleanup(); sample.clock = 100; sample.connected = true; });
@@ -119,7 +125,7 @@ it("shows the last recorded boundary for an offline claim outside the fitted win
 });
 
 it("keeps an all-offline Timeline on its last observed evidence instead of an empty live window", () => {
-  sample.clock = 3600000;
+  sample.clock = 86_400_000;
   const offline = makeSnapshot("offline-old", { status: "running", workerOnline: false, claimedWorkerId: "a", slotId: "slot-1",
     rounds: emptyRoundStats({ observed: 1, current: 1 }) });
   const view = render(timeline([offline]));
@@ -135,4 +141,17 @@ it("shows occupied idle time after interruption without extending the execution"
   const view = render(timeline([task]));
   expect(view.getByRole("button", { name: /Round 1 · Idle .*70ms/ })).toBeTruthy();
   expect(view.getByRole("button", { name: /Round 1 · Running .*29ms/ })).toBeTruthy();
+});
+
+
+it("fits the latest settled round when no live interval is available", () => {
+  sample.clock = 86_400_000;
+  const past = makeSnapshot("past-long", { status: "finished", claimedWorkerId: "a", slotId: "slot-1", claimReleasedAtMs: 2200000 });
+  const view = render(<SlotTimeline tasks={[past]} groups={[{ worker: makeWorker("a"), claims: [] }]} />);
+  const bar = view.container.querySelector<HTMLElement>('[data-state="Running"]')!;
+  expect(bar.style.left).toBe("20%");
+  expect(bar.style.width).toBe("80%");
+  expect(view.getByText(/^Last observed /)).toBeTruthy();
+  fireEvent.click(view.getByText("12h"));
+  expect(view.container.querySelector(".slot-history")).toBeNull();
 });

@@ -7,11 +7,10 @@ import type { SearchSession } from "../../state/useHubSearch";
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
 import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStore";
-import type { TaskStatus } from "../../api/types";
-import type { SnapshotTaskSummary } from "../../api/types";
+import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
 import { TASK_STATUS_META } from "../../format";
 import { statusSetIncludes } from "../../model/taskFilters";
-import { partitionTopologyTasks } from "../../model/topologyPartition";
+import type { TopologyPartition } from "../../model/topologyPartition";
 import { TaskGraphView } from "../TaskGraphView";
 import type { CameraBookmark } from "../atlas/useAtlasViewport";
 import type { TaskGraphControls } from "../TaskGraphView";
@@ -22,7 +21,7 @@ import type { FinderPosition } from "./TaskListPanel";
 const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ default: module.TaskListPanel })));
 
 export function WorkspaceViewStack({
-  model, historyOpen, onHistoryOpenChange,
+  model, history, historyOpen, onHistoryOpenChange: setHistoryOpen,
   previewTask,
   nav,
   workspaceRef,
@@ -31,6 +30,7 @@ export function WorkspaceViewStack({
   relationTasks,
   searchSession,
 }: {
+  readonly history: TopologyPartition;
   readonly historyOpen: boolean;
   readonly onHistoryOpenChange: (open: boolean) => void;
   readonly previewTask?: string | null;
@@ -74,11 +74,6 @@ export function WorkspaceViewStack({
   const activeStatusLabel =
     tasksStatuses.length === 0 ? null : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
-  const setHistoryOpen = onHistoryOpenChange;
-  const history = useMemo(
-    () => (projection === "workers" ? partitionTopologyTasks(scopedTasks, "workers") : topology),
-    [projection, scopedTasks, topology],
-  );
   const matchingCards = useMemo(
     () => topology.canvasTasks.filter((task) => !statuses.size || statusSetIncludes(statuses, task)),
     [topology, statuses],
@@ -89,9 +84,9 @@ export function WorkspaceViewStack({
   const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
 
   useEffect(() => {
-    if (!historyOpen || !surface || surface === "task" || (historyOnly && surface !== "inbox" && surface !== "chat")) return;
-    setHistoryOpen(false);
-  }, [surface, historyOpen, historyOnly, setHistoryOpen]);
+    // Modal readers (including the finder) should return to the same History row.
+    if (historyOpen && (surface === "inbox" || surface === "chat" || surface === "documents")) setHistoryOpen(false);
+  }, [surface, historyOpen, setHistoryOpen]);
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const located = useWorkspaceStore(s => s.locatedTaskId);
   useEffect(() => {
@@ -101,6 +96,7 @@ export function WorkspaceViewStack({
     }
   }, [located, projection, setHistoryOpen]);
   const focusTaskOnCanvas = (id: string) => {
+    setHistoryOpen(false);
     locateTask(id);
     setFlyToTaskId(id);
   };
@@ -124,14 +120,13 @@ export function WorkspaceViewStack({
     <div className="workspace-split" inert={surface === "documents" || undefined} data-view="board" data-projection={projection}>
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
-          <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
+          <div className="workspace-view-layer" inert={!boardMode && !historyOpen ? true : undefined}>
             <div className="topology-column" data-history-only={historyOnly || undefined}>
               <div className="topology-canvas-pane" inert={historyOpen || undefined}>
                 {projection === "topology" ? (
                   <TaskGraphView
                     camera={camera}
                     previewTask={previewTask}
-                    storageKey="myrlet.atlas.positions.unified"
                     tasks={matchingCards}
                     allTasks={topology.canvasTasks}
                     relationIndex={model.graph}

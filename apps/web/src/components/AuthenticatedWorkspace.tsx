@@ -232,7 +232,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ Keyboard ----------------------------- */
 
-  useWorkspaceShortcuts({ atlasRef, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
+  useWorkspaceShortcuts({ atlasRef, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
 
   /* ------------------------------ Render ------------------------------- */
 
@@ -369,6 +369,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           </div>
           <div className="workspace-stage">
             <WorkspaceViewStack
+              history={history}
               historyOpen={historyOpen}
               onHistoryOpenChange={setHistoryOpen}
               previewTask={surface === "inbox" ? previewTask : null}

@@ -167,7 +167,41 @@
 .inbox-bench[data-read-only] :is(.inbox-custom,.inbox-decision-actions,.inbox-choice-btn .kbd) { display: none; }
 .inbox-bench[data-read-only] .inbox-choice-btn { min-height: var(--control-default); padding-block: var(--space-1); color: var(--text-secondary); }
 .inbox-bench[data-read-only] .inbox-decision-form { gap: var(--space-1); margin-top: var(--space-1); padding-top: var(--space-2); }
-.dock-machine { display: block; max-width: 128px; }
+/* Keep the Slot visible even if a long Worker name needs to elide. */
+.dock-machine { display: flex; justify-content: end; gap: .3em; min-width: 0; }
+.dock-machine > :nth-child(2) { flex: none; }
+.inbox-decision-pill .decision-icon { display: none; }
+/* Compensate for the world transform at overview zoom. At 50% a Running
+   card has 60 screen pixels for status, two title lines and the reference. */
+.atlas-stage[data-low-zoom]:not([data-tiled]) .atlas-node {
+  --overview-meta: min(22px, var(--type-meta) / var(--atlas-zoom));
+  & .triage-head, & .triage-footer, & .triage-footer .card-reference,
+  & .triage-swap, & .triage-blockers .triage-line, & .triage-current-step {
+    font-size: var(--overview-meta); line-height: 1.15;
+  }
+  & .triage-head { min-height: 1.15em; height: auto; gap: var(--space-1); }
+  & .task-card-status { padding-inline: 0; }
+  & .triage-body { font-size: var(--overview-meta); }
+  & .triage-title { font-size: min(24px, var(--type-body) / var(--atlas-zoom)); line-height: 1.12; }
+  & .triage[data-compact-run] .triage-swap { width: auto; height: auto; min-width: 0; }
+  & .triage-blockers .triage-line > :last-child { flex: none; }
+  & .inbox-decision-pill { font-size: var(--overview-meta); padding-inline: var(--space-1); }
+  & .triage-blockers .triage-condition { flex: none; }
+  & .triage-blockers .triage-line { gap: var(--space-1); }
+  & .triage-head:has(.inbox-decision-pill) .inbox-unread-pill { display: none; }
+}
+.atlas-stage[data-dense]:not([data-tiled]) .atlas-node {
+  padding-block: var(--space-1);
+  & .triage-title { margin-top: 2px; }
+  & .triage-head:has(.inbox-unread-pill) .inbox-unread-pill { padding-inline: var(--space-1); }
+  & .triage-footer { padding-top: 0; margin-block: auto 0; }
+  & .triage-body { padding-top: 0; margin-top: 2px; }
+  & .triage-blockers { gap: 1px; }
+}
+.atlas-stage[data-low-zoom]:not([data-tiled]) .triage-head:has([data-stale]) {
+  & .inbox-decision-pill .decision-text { display: none; }
+  & .inbox-decision-pill .decision-icon { display: block; width: 1.15em; height: 1.15em; }
+}
 .dock-extra-tools { gap: 2px; }
 @media (max-width: 1039px) {
   .dock-extra-tools { position: absolute; bottom: calc(100% + var(--space-2)); left: 0; background: var(--bg-raised); padding: var(--space-1); border-radius: var(--radius-xl); border: 1px solid var(--border-default); box-shadow: var(--dock-shadow); }
@@ -191,7 +225,6 @@
 .dock-history-head h2 { font-size: var(--type-panel-title); margin: 0; font-weight: 600; }
 .history-ledger .history-ledger-tools { flex-shrink: 0; }
 .history-ledger .history-ledger-body { scrollbar-gutter: stable; }
-.atlas-stage[data-low-zoom][data-readable] .triage[data-status="held"] .triage-blockers .triage-line:nth-child(3) { display: flex; }
 .workspace-root:has(.history-ledger[data-open=true]) .workspace-quick { display: none; }
 @container (max-width: 519px) {
   .history-ledger .history-ledger-tools { position: static; justify-content: flex-start; padding: 0 var(--space-3); height: auto; flex-wrap: wrap; padding-bottom: var(--space-2); }

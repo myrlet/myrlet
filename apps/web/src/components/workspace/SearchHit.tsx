@@ -2,13 +2,17 @@ import { BookOpen, ListChecks, MessageSquare } from "lucide-react";
 import type { SearchResult } from "../../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../../format";
 
-export function SearchHit({ hit }: { hit: SearchResult }) {
+export function SearchHit({ hit, archive }: { hit: SearchResult; archive?: boolean }) {
   const Icon = hit.kind === "task" ? ListChecks : hit.kind === "message" ? MessageSquare : BookOpen;
   const kind = hit.kind === "task" ? "Task" : hit.kind === "message" ? "Space Chat"
     : hit.id === "hub:memory" ? "Hub memory" : hit.id.endsWith(":board") ? "Board" : "Memory";
+  const label = hit.kind !== "task" ? null : archive == null ? "Archive status unknown" : archive ? "Archived" : null;
   return <>
     <span className="finder-source"><Icon size={14} aria-hidden />{kind}</span>
-    <SearchExcerpt snippet={hit.snippet} />
+    <span className="finder-match">
+      <SearchExcerpt snippet={hit.snippet} />
+      {label && <small className="text-muted">{label}</small>}
+    </span>
     <span className="finder-origin truncate" title={hit.id}>{hit.spaceId ?? "Hub"}{hit.kind === "task" && ` · ${hit.id.slice(-6)}`}</span>
     <time title={formatTimestamp(hit.timestampMs)}>{formatCompactDateTime(hit.timestampMs)}</time>
   </>;

@@ -440,7 +440,7 @@
 .finder-excerpt mark { background: var(--bg-selected); color: var(--accent); font-weight: 650; }
 @media (max-width: 760px) {
   .finder-hit { grid-template-columns: auto minmax(0,1fr) auto; }
-  .finder-excerpt { grid-row: 2; grid-column: 1 / -1; }
+  .finder-match { grid-row: 2; grid-column: 1 / -1; }
   .workspace-list-panel { --surface-inline-inset: var(--space-3); }
   .list-panel-head { flex-wrap: wrap; }
   .finder-kinds { gap: 0; justify-content: space-between; }

@@ -87,13 +87,14 @@ interface TimelineProps {
 }
 
 export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, relation }: TimelineProps) {
-  const [auto, setAuto] = useState(true);
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  const { connected, observations, hours, setHours, byId, messages = [] } = useDispatchFacts();
+  const { connected, observations, timelineWindow, setTimelineWindow, byId, messages = [] } = useDispatchFacts();
   const { factsById, workerById, workers = [], inboxSummaryByTask, onOpenInboxForTask, observeCard } = useTaskCardFacts();
   const inspectWorker = useWorkspaceStore(s => s.openWorkersWorkbench);
   const clock = useTaskClock();
+  const auto = timelineWindow === "auto";
+  const hours = auto ? 12 : timelineWindow;
   const cutoff = clock - hours * 3600000;
   // Claims own the rows. Observed rounds only populate the time column.
   const lanes = new Map<string, { key: string; id: string; slotId: string | null; claim?: SnapshotTaskSummary; intervals: Interval[] }>();
@@ -140,7 +141,8 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   // letting wall time stretch or empty the chart. The axis shows that timestamp.
   const historical = auto && loaded.length > 0 && latest < clock && live.length === 0;
   const now = historical ? latest : clock;
-  const focus = live.length ? live : loaded.filter(row => row.state === "Running" && !row.settled);
+  const focus = live.length ? live : loaded.filter(row => row.state === "Running" &&
+    (row.end === latest || (historical && !row.settled)));
   const first = focus.reduce((start, row) => Math.min(start, row.start), now);
   const windowStart = auto && historical ? now - hours * 3600000 : cutoff;
   const since = auto ? Math.max(windowStart, now - Math.max(300000, (now - first) * 1.25)) : cutoff;
@@ -172,10 +174,11 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   }
   return <section className="slot-timeline" aria-label="Slot timeline" data-timed={!!hours || undefined}>
     <div className="timeline-tools">
-      <button aria-pressed={!hours} onClick={() => setHours(0)}>Slots</button>
-      <button aria-pressed={!!hours} aria-expanded={!!hours} onClick={() => { setAuto(true); setHours(12); }}>Timeline</button>
-      {!!hours && <><button aria-pressed={auto} title="Fit current rounds or the latest recorded activity within 12 hours" onClick={() => { setAuto(true); setHours(12); }}>Auto-fit</button>
-        {[2, 12].map(h => <button key={h} aria-pressed={!auto && hours === h} onClick={() => { setAuto(false); setHours(h); }}>{h}h</button>)}
+      <button aria-pressed={!hours} onClick={() => setTimelineWindow(0)}>Slots</button>
+      <button aria-pressed={!!hours} aria-expanded={!!hours} onClick={() => { if (!hours) setTimelineWindow("auto"); }}>Timeline</button>
+      {!!hours && <><button aria-pressed={auto} title="Fit current rounds or the latest recorded activity within 12 hours" onClick={() => setTimelineWindow("auto")}>Auto-fit</button>
+        {([2, 12] as const).map(h => <button key={h} aria-pressed={timelineWindow === h} onClick={() => setTimelineWindow(h)}>{h}h</button>)}
+        {historical && <span className="timeline-stale">Last observed {formatCompactDateTime(now)}</span>}
         {hasPoints && <span className="timeline-stale">○ Start only · end unknown</span>}
         <span className="timeline-key">{["Running", "Idle", "Failed"].map(state =>
           intervals.some(row => !row.point && row.state === state) && <i key={state} data-key={state}>{state}</i>)}</span></>}
