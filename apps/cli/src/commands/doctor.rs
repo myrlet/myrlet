@@ -236,7 +236,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
     if probe.status == 404 {
         return DoctorCheck::remote_mcp_oauth(
             CheckStatus::Skipped,
-            "Remote MCP disabled",
+            "Remote MCP OAuth metadata unavailable (Remote MCP or OAuth disabled)",
             RemoteMcpOAuthCheck {
                 protected_resource_status: Some(probe.status),
                 issuer: None,
@@ -323,7 +323,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
             },
         );
     }
-    let jwks_uri = match oidc_jwks_uri(&discovery.body) {
+    let jwks_uri = match oidc_jwks_uri(&discovery.body, &issuer) {
         Ok(jwks_uri) => jwks_uri,
         Err(reason) => {
             return DoctorCheck::remote_mcp_oauth(
@@ -373,16 +373,25 @@ fn authorization_server(body: &[u8]) -> Result<String, &'static str> {
         let raw = server
             .as_str()
             .ok_or("authorization_servers must contain only URL strings")?;
-        let normalized = normalize_http_url(raw)
+        normalize_http_url(raw)
             .map_err(|_| "authorization_servers contains an invalid HTTP(S) URL")?;
-        first.get_or_insert(normalized);
+        if first.is_none() {
+            first = Some(raw.to_string());
+        }
     }
     first.ok_or("authorization_servers must be a non-empty array")
 }
 
-fn oidc_jwks_uri(body: &[u8]) -> Result<String, &'static str> {
+fn oidc_jwks_uri(body: &[u8], expected_issuer: &str) -> Result<String, &'static str> {
     let document: Value = serde_json::from_slice(body)
         .map_err(|_| "the OIDC discovery document is not valid JSON")?;
+    let issuer = document
+        .get("issuer")
+        .and_then(Value::as_str)
+        .ok_or("issuer is missing")?;
+    if issuer != expected_issuer {
+        return Err("issuer does not match authorization_servers");
+    }
     let raw = document
         .get("jwks_uri")
         .and_then(Value::as_str)
@@ -1277,12 +1286,12 @@ mod tests {
     }
 
     #[test]
-    fn protected_resource_metadata_must_name_valid_authorization_servers() {
+    fn protected_resource_metadata_preserves_the_declared_issuer() {
         assert_eq!(
             authorization_server(
                 br#"{"authorization_servers":["https://id.example.test/tenant/","https://backup.example.test"]}"#
             ),
-            Ok("https://id.example.test/tenant".to_string())
+            Ok("https://id.example.test/tenant/".to_string())
         );
         for invalid in [
             b"not json".as_slice(),
@@ -1299,24 +1308,62 @@ mod tests {
     }
 
     #[test]
-    fn oidc_discovery_requires_a_valid_jwks_uri() {
+    fn oidc_discovery_requires_a_matching_issuer_and_valid_jwks_uri() {
         assert_eq!(
-            oidc_jwks_uri(br#"{"issuer":"https://id.example.test","jwks_uri":"https://id.example.test/keys.json"}"#),
+            oidc_jwks_uri(
+                br#"{"issuer":"https://id.example.test","jwks_uri":"https://id.example.test/keys.json"}"#,
+                "https://id.example.test",
+            ),
             Ok("https://id.example.test/keys.json".to_string())
         );
         assert_eq!(
-            oidc_jwks_uri(br#"{"jwks_uri":"https://id.example.test/keys.json?version=1"}"#),
+            oidc_jwks_uri(
+                br#"{"issuer":"https://id.example.test","jwks_uri":"https://id.example.test/keys.json?version=1"}"#,
+                "https://id.example.test",
+            ),
             Ok("https://id.example.test/keys.json?version=1".to_string())
+        );
+        assert_eq!(
+            oidc_jwks_uri(
+                br#"{"jwks_uri":"https://id.example.test/keys.json"}"#,
+                "https://id.example.test",
+            ),
+            Err("issuer is missing")
+        );
+        assert_eq!(
+            oidc_jwks_uri(
+                br#"{"issuer":42,"jwks_uri":"https://id.example.test/keys.json"}"#,
+                "https://id.example.test",
+            ),
+            Err("issuer is missing")
+        );
+        assert_eq!(
+            oidc_jwks_uri(
+                br#"{"issuer":"https://other.example.test","jwks_uri":"https://id.example.test/keys.json"}"#,
+                "https://id.example.test",
+            ),
+            Err("issuer does not match authorization_servers")
+        );
+        assert_eq!(
+            oidc_jwks_uri(
+                br#"{"issuer":"https://id.example.test/","jwks_uri":"https://id.example.test/keys.json"}"#,
+                "https://id.example.test",
+            ),
+            Err("issuer does not match authorization_servers")
         );
         for invalid in [
             b"not json".as_slice(),
-            br#"{}"#.as_slice(),
-            br#"{"jwks_uri":""}"#.as_slice(),
-            br#"{"jwks_uri":42}"#.as_slice(),
-            br#"{"jwks_uri":"/keys.json"}"#.as_slice(),
-            br#"{"jwks_uri":"ftp://id.example.test/keys.json"}"#.as_slice(),
+            br#"{"issuer":"https://id.example.test"}"#.as_slice(),
+            br#"{"issuer":"https://id.example.test","jwks_uri":""}"#.as_slice(),
+            br#"{"issuer":"https://id.example.test","jwks_uri":42}"#.as_slice(),
+            br#"{"issuer":"https://id.example.test","jwks_uri":"/keys.json"}"#.as_slice(),
+            br#"{"issuer":"https://id.example.test","jwks_uri":"ftp://id.example.test/keys.json"}"#
+                .as_slice(),
         ] {
-            assert!(oidc_jwks_uri(invalid).is_err(), "{invalid:?}");
+            assert!(
+                oidc_jwks_uri(invalid, "https://id.example.test").is_err(),
+                "{invalid:?}"
+            );
         }
     }
 
