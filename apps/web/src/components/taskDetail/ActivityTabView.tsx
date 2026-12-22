@@ -62,7 +62,7 @@ export interface ActivityTabViewProps {
   /** Existing clipboard feedback: label and the complete text to copy. */
   readonly onCopyText: (label: string, text: string) => void;
   readonly onOpenWide?: (seq: number | null) => void;
-  readonly initialErrors?: boolean;
+  readonly initialFilter?: ActivityFilter;
   readonly focusSeq?: number | null;
   /** When set, the timeline is one Round's page and never claims a Task-wide total. */
   readonly round?: number | null;
@@ -85,12 +85,15 @@ function ActivityTimeline({
   onCopyText,
   onOpenWide,
   focusSeq = null,
-  initialErrors = false,
+  initialFilter,
   round = null,
   groupNative = false,
 }: ActivityTabViewProps) {
-  const hasTimeline = task.activityCount > 0 || activity.items.length > 0;
   const roundScoped = round !== null;
+  // Pages and cursors are Task-wide. Scope before grouping, searching or counting.
+  const items = useMemo(() => round == null ? activity.items : activity.items.filter(item => item.roundNumber === round),
+    [activity.items, round]);
+  const hasTimeline = items.length > 0 || (!roundScoped && task.activityCount > 0);
   /*
    * A captured timeline that is not read yet is pending on the first paint too:
    * `activityCount` already proves items exist, so an opened tab states that it
@@ -98,8 +101,8 @@ function ActivityTimeline({
    */
   const pending = activity.loading || (activity.items.length === 0 && activity.awaitingFirstPage);
   const visibleItems = useMemo(
-    () => activity.items.filter((item) => !isMessagePlaceholder(item)),
-    [activity.items],
+    () => items.filter((item) => !isMessagePlaceholder(item)),
+    [items],
   );
   const displayActivity = useMemo(
     () => ({ ...activity, items: visibleItems }),
@@ -111,10 +114,10 @@ function ActivityTimeline({
   const cachedUi = uiCache.read(viewKey);
   const openBySeq = useRef(cachedUi?.openBySeq ?? new Map<number, boolean>());
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
-  const [filter, setFilter] = useState<ActivityFilter>(initialErrors ? "errors" : focusSeq != null ? "all" : (cachedUi?.filter ?? (roundScoped ? "all" : "key")));
-  const [query, setQuery] = useState(initialErrors ? "" : (cachedUi?.query ?? ""));
+  const [filter, setFilter] = useState<ActivityFilter>(initialFilter ?? (focusSeq != null ? "all" : cachedUi?.filter ?? (roundScoped ? "all" : "key")));
+  const [query, setQuery] = useState(initialFilter ? "" : (cachedUi?.query ?? ""));
   // The compact toolbar shows a search icon; the full-width field opens on demand.
-  const [searchOpen, setSearchOpen] = useState(() => (initialErrors ? "" : (cachedUi?.query ?? "")).trim() !== "");
+  const [searchOpen, setSearchOpen] = useState(() => query.trim() !== "");
   const searchField = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
   const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -211,7 +214,7 @@ function ActivityTimeline({
     const visible = new Set(shownItems.map((item) => item.seq));
     let start: ActivityItem | null = null;
     let entries: number[] = [];
-    for (const item of activity.items) {
+    for (const item of items) {
       if (item.parentSeq != null && item.parentSeq < item.seq && visible.has(item.parentSeq)) children.add(item.seq);
       if (item.kind === "lifecycle" && item.data.scope === "turn") {
         if (item.data.phase === "start") {
@@ -227,7 +230,7 @@ function ActivityTimeline({
       } else if (start !== null) entries.push(item.seq);
     }
     return children;
-  }, [activity.items, groupNative, shownItems]);
+  }, [items, groupNative, shownItems]);
 
   const revealRow = useCallback((seq: number) => {
     const row = listRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
@@ -423,7 +426,7 @@ function ActivityTimeline({
   }
   const complete = !activity.hasMore && (roundScoped || activity.items.length === task.activityCount);
   const displayTotal = complete ? visibleItems.length : task.activityCount;
-  const onlyPlaceholdersLoaded = activity.items.length > 0 && visibleItems.length === 0;
+  const onlyPlaceholdersLoaded = items.length > 0 && visibleItems.length === 0;
   const showTotal = !roundScoped && complete && filter === "all" && !trimmedQuery;
   return (
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
@@ -567,18 +570,17 @@ function ActivityTimeline({
         </div>
       ) : null}
 
-      {activity.items.length === 0 ? (
+      {items.length === 0 ? (
         activity.error ? null : (
           <div className="activity-empty" role="status">
             <Activity size={20} aria-hidden="true" />
             <p>
-              {pending
+              {pending || activity.loadingMore
                 ? "Loading Activity…"
-                : hasTimeline
-                  ? "Activity is not loaded yet."
-                  : roundScoped
-                    ? <>No activity captured.<span className="visually-hidden"> Round {round}</span></>
-                    : isTaskTerminal(task) ? "No Activity captured." : "No Activity captured yet."}
+                : roundScoped
+                  ? activity.hasMore ? `No activity for Round ${round} in loaded records.` : `No activity attributed to Round ${round}.`
+                  : hasTimeline ? "Activity is not loaded yet."
+                  : isTaskTerminal(task) ? "No Activity captured." : "No Activity captured yet."}
             </p>
           </div>
         )

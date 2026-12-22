@@ -22,15 +22,46 @@ import {
   WHEEL_ZOOM_FACTOR,
   centerOnWorldPoint,
   clampViewToBounds,
-  fitWholeAtlas,
-  initialAtlasView,
+  fitWholeAtlas as fitBounds,
+  initialAtlasView as initialBounds,
   panBy,
   safeAreaCenter,
   scaleAroundPoint,
 } from "./atlasViewport";
 import type { AtlasViewportSize } from "./atlasViewport";
 
+// Scope the clearance to the two automatic camera actions. Neither table
+// layout nor card metrics should change when the operator opens a reader.
+function dockFrame<T extends unknown[]>(
+  frame: (width: number, height: number, ...rest: T) => AtlasView,
+) {
+  return (width: number, height: number, ...rest: T) => {
+    const top = 56;
+    const bottom = width < 860 ? (width <= 720 ? 36 : 58) : 12;
+    const view = frame(width, Math.max(1, height - top - bottom), ...rest);
+    return { ...view, panY: view.panY + top };
+  };
+}
+const fitWholeAtlas = dockFrame(fitBounds);
+const initialAtlasView = dockFrame((...args: Parameters<typeof initialBounds>) => {
+  const [width, height, bounds] = args;
+  const view = initialBounds(...args);
+  // A near-fit graph should clear both docks. Keep a readable first frame
+  // instead of fitting arbitrarily large graphs to tiny scales; those keep the
+  // focused reading view and leave the explicit Fit action for the full board.
+  const fit = fitBounds(width, height, bounds);
+  const MIN_READABLE_INITIAL_SCALE = 0.5;
+  if (view.scale <= 0.85 && view.scale > fit.scale && fit.scale >= MIN_READABLE_INITIAL_SCALE) return fit;
+  return view;
+});
+
+export interface CameraBookmark extends AtlasViewportSize {
+  scope: string;
+  view: AtlasView;
+}
+
 interface UseAtlasViewportArgs {
+  readonly camera?: RefObject<CameraBookmark | null>;
   readonly viewport: AtlasViewportSize;
   readonly layoutReady: boolean;
   readonly stageRef: RefObject<HTMLElement | null>;
@@ -94,6 +125,7 @@ export function useStageSize(stageRef: RefObject<HTMLElement | null>) {
 }
 
 export function useAtlasViewport({
+  camera,
   viewport,
   layoutReady,
   stageRef,
@@ -314,7 +346,11 @@ export function useAtlasViewport({
     framedTileCount.current = positions.size;
     if (previous?.width === width && previous.height === height && (!countChanged || framing.current === "manual")) return;
     framedSizeRef.current = { width, height };
-    if (previous && framing.current === "manual") {
+    const last = camera?.current;
+    if (!previous && last?.scope === scopeKey && last.width === width && last.height === height) {
+      framing.current = "manual";
+      setViewState(clampViewToBounds(last.view, bounds, { width, height }));
+    } else if (previous && framing.current === "manual") {
       setViewState(view => clampViewToBounds(view, bounds, { width, height }, ATLAS_EDGE_CLEARANCE));
     } else if (framing.current === "fit") {
       setViewState(fitWholeAtlas(width, height, bounds));
@@ -322,6 +358,13 @@ export function useAtlasViewport({
       setViewState(initialAtlasView(width, height, bounds, anchors, positions, focusPosition));
     }
   }, [anchors, bounds, focusPosition, metrics, positions, layoutReady, stageRef, viewport]);
+
+  // Keep just the previous Topology camera, never the tasks or a browser preference.
+  useLayoutEffect(() => {
+    if (camera && layoutReady && bounds && viewport.width && viewport.height) {
+      camera.current = { ...viewport, view, scope: scopeKey };
+    }
+  }, [bounds, camera, layoutReady, scopeKey, view, viewport]);
 
   const zoomPercent = Math.round(view.scale * 100);
 

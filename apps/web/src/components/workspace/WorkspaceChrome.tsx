@@ -59,6 +59,7 @@ export interface WorkspaceChromeProps {
   readonly chatTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly docsTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly hasUnread?: boolean;
+  readonly pendingCount?: number;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
   readonly perspective: TaskPerspective;
   readonly activeCount: number;
@@ -79,6 +80,7 @@ export interface WorkspaceChromeProps {
   readonly totalTaskCount: number;
   readonly onSelectSpace: (space: string) => void;
   readonly spacesError: string | null;
+  readonly historyOpen?: boolean;
   readonly onSelectProjection: (projection: WorkspaceProjection) => void;
 }
 
@@ -101,6 +103,7 @@ export function WorkspaceChrome({
   chatTriggerRef,
   docsTriggerRef,
   hasUnread,
+  pendingCount = 0,
   perspective,
   activeCount,
   onSelectPerspective,
@@ -120,7 +123,7 @@ export function WorkspaceChrome({
   tasksTruncated,
   onSelectSpace,
   spacesError,
-  onSelectProjection,
+  onSelectProjection, historyOpen = false,
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
   const listOpen = panel === "list";
@@ -136,6 +139,7 @@ export function WorkspaceChrome({
   const mix = slotMix(workers, tasks);
   const onlineWorkerCount = workers.filter(isWorkerOnline).length;
   const workerTotalLabel = `${onlineWorkerCount}/${workers.length}`;
+  const offlineCount = workers.filter(w => w.approval === "approved" && !w.online && !w.revoked).length;
   const pendingWorkerCount = workers.filter((w) => !w.revoked && w.approval === "pending").length;
   const slotLabel = mix.slots ? `${mix.occupied}/${mix.slots} slots occupied` : "Slot capacity unavailable";
   const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
@@ -171,6 +175,7 @@ export function WorkspaceChrome({
   return (
     <header className="workspace-chrome" aria-label="Workspace navigation">
       <div className="workspace-bar">
+        <div className="dock-scope">
         <div className="workspace-bar-left">
           <LeftIsland />
           <span className="workspace-nav-slash" aria-hidden="true">
@@ -186,51 +191,6 @@ export function WorkspaceChrome({
               onSelectSpace={onSelectSpace}
             />
           </div>
-        </div>
-        <div
-          className="projection-switch"
-          role="tablist"
-          aria-label="Workspace projection"
-          data-active-projection={documentsOpen ? undefined : projection}
-          onKeyDown={onProjectionKeyDown}
-        >
-          <button
-            ref={(element) => {
-              if (element === null) projectionRefs.current.delete("topology");
-              else projectionRefs.current.set("topology", element);
-            }}
-            type="button"
-            role="tab"
-            aria-label="Topology"
-            aria-selected={!documentsOpen && projection === "topology"}
-            tabIndex={projection === "topology" ? 0 : -1}
-            className="projection-switch-btn"
-            title="Topology"
-            data-active={!documentsOpen && projection === "topology"}
-            onClick={() => onSelectProjection("topology")}
-          >
-            <GitBranch size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Topology</span>
-          </button>
-          <button
-            ref={(element) => {
-              if (element === null) projectionRefs.current.delete("workers");
-              else projectionRefs.current.set("workers", element);
-            }}
-            type="button"
-            role="tab"
-            aria-label="By Worker"
-            aria-selected={!documentsOpen && projection === "workers"}
-            tabIndex={projection === "workers" ? 0 : -1}
-            className="projection-switch-btn"
-            title={workerTooltip}
-            aria-description={workerTooltip}
-            data-active={!documentsOpen && projection === "workers"}
-            onClick={() => onSelectProjection("workers")}
-          >
-            <Layers size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>By Worker</span>
-          </button>
         </div>
         {!workerSlotsActive && !documentsOpen && (
           <div className="workspace-quick" role="group" aria-label="Canvas filters">
@@ -263,6 +223,52 @@ export function WorkspaceChrome({
             />
           </div>
         )}
+        </div>
+        <div
+          className="projection-switch"
+          role="tablist"
+          aria-label="Workspace projection"
+          data-active-projection={documentsOpen || historyOpen ? undefined : projection}
+          onKeyDown={onProjectionKeyDown}
+        >
+          <button
+            ref={(element) => {
+              if (element === null) projectionRefs.current.delete("topology");
+              else projectionRefs.current.set("topology", element);
+            }}
+            type="button"
+            role="tab"
+            aria-label="Topology"
+            aria-selected={!documentsOpen && !historyOpen && projection === "topology"}
+            tabIndex={projection === "topology" ? 0 : -1}
+            className="projection-switch-btn"
+            title="Topology"
+            data-active={!documentsOpen && !historyOpen && projection === "topology"}
+            onClick={() => onSelectProjection("topology")}
+          >
+            <GitBranch size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>Topology</span>
+          </button>
+          <button
+            ref={(element) => {
+              if (element === null) projectionRefs.current.delete("workers");
+              else projectionRefs.current.set("workers", element);
+            }}
+            type="button"
+            role="tab"
+            aria-label="By Worker"
+            aria-selected={!documentsOpen && !historyOpen && projection === "workers"}
+            tabIndex={projection === "workers" ? 0 : -1}
+            className="projection-switch-btn"
+            title={workerTooltip}
+            aria-description={workerTooltip}
+            data-active={!documentsOpen && !historyOpen && projection === "workers"}
+            onClick={() => onSelectProjection("workers")}
+          >
+            <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
+            <span>By Worker</span>
+          </button>
+        </div>
         <div className="workspace-bar-right">
           <button
             type="button"
@@ -274,7 +280,7 @@ export function WorkspaceChrome({
           >
             <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
             <Server className="fleet-trigger-icon" size={13} aria-hidden />
-            <span>Workers</span> {workerTotalLabel}
+            {offlineCount && !nonHealthy ? <>{offlineCount} <span>{offlineCount === 1 ? "worker" : "workers"}</span> offline</> : <><span>Workers</span> {workerTotalLabel}</>}
           </button>
           <TelemetryRibbon
             mix={mix}
@@ -296,7 +302,7 @@ export function WorkspaceChrome({
               onClick={() => listOpen ? closeSurface() : openOverlay("list")}
             >
               <Search size={14} strokeWidth={1.9} aria-hidden="true" />
-              <span>Search Hub</span>
+              <span>Search</span>
               <Kbd decorative>{FINDER_SHORTCUT}</Kbd>
             </button>
           </div>
@@ -326,10 +332,11 @@ export function WorkspaceChrome({
           )}
           {inboxTriggerRef && (
             <IconButton ref={inboxTriggerRef} className="inbox-trigger"
-              title={hasUnread ? "Inbox · Unread messages" : "Inbox"} label="Inbox"
-              aria-description={hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
-              data-unread={hasUnread || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlay("inbox")}>
+              title={pendingCount ? `Inbox · ${pendingCount} pending` : hasUnread ? "Inbox · Unread messages" : "Inbox"} label="Inbox"
+              aria-description={pendingCount ? `${pendingCount} pending decisions` : hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
+              data-unread={(!pendingCount && hasUnread) || undefined} data-pending={pendingCount || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlay("inbox")}>
               <Inbox size={16} strokeWidth={1.8} aria-hidden />
+              {!!pendingCount && <><span className="dock-inbox-label">Inbox</span><strong className="dock-badge">{formatCount(pendingCount)}</strong></>}
             </IconButton>
           )}
           <RightIsland

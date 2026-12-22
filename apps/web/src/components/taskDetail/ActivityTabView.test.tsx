@@ -16,7 +16,7 @@ import { ActivityTabView as Timeline, type ActivityTabViewProps } from "./Activi
 function ActivityTabView(props: ActivityTabViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!props.initialErrors) ref.current?.querySelector<HTMLButtonElement>('[data-filter="all"]')?.click();
+    if (!props.initialFilter) ref.current?.querySelector<HTMLButtonElement>('[data-filter="all"]')?.click();
   }, []);
   return <div ref={ref}><Timeline {...props} /></div>;
 }
@@ -1433,7 +1433,7 @@ it("defaults to milestones, jumps to errors and folds successful repeated tools 
 
 it("keeps a Round's embedded log independent of the live reader's filter and following position", () => {
   const task = makeTaskRecord("separate", { status: "running", activityCount: 2 });
-  const activity = makeActivityState(allKinds.slice(0, 2));
+  const activity = makeActivityState(allKinds.slice(0, 2).map(item => ({ ...item, roundNumber: 1 })));
   const show = (round?: number) => <ActivityUiCacheProvider>
     <Timeline task={task} activity={activity} onCopyText={vi.fn()} round={round} />
   </ActivityUiCacheProvider>;
@@ -1460,7 +1460,7 @@ it("splits long exploration into bounded milestones while keeping every event ex
 
 it("returns from surrounding records to the same filtered error and search", () => {
   const view = render(<Timeline task={makeTaskRecord("context", { activityCount: 3 })}
-    activity={makeActivityState(allKinds.slice(0, 3))} initialErrors onCopyText={vi.fn()} />);
+    activity={makeActivityState(allKinds.slice(0, 3))} initialFilter="errors" onCopyText={vi.fn()} />);
   fireEvent.click(view.getByRole("button", { name: "Search Activity" }));
   fireEvent.change(view.getByRole("searchbox"), { target: { value: "cargo" } });
   const row = () => view.container.querySelector('[data-seq="1"] > .log-line')!;
@@ -1569,4 +1569,30 @@ it("shows five slowest measured calls first and can open every other timed call"
   fireEvent.click(toggle);
   expect(tools()).toHaveLength(5);
   expect(view.container.querySelector('.timing-calls button[tabindex="0"]')?.getAttribute("data-tool")).toBe("2");
+});
+
+it("scopes rows, errors, search and parent indentation to explicit round provenance across pages", () => {
+  const task = makeTaskRecord("rounds", { activityCount: 4 });
+  const before = [{ ...allKinds[0], roundNumber: 1 }, { ...allKinds[1], roundNumber: null }];
+  const partial = { ...makeActivityState(before), hasMore: true };
+  const show = (activity: TaskActivityState, round?: number) =>
+    <Timeline task={task} activity={activity} round={round} groupNative onCopyText={vi.fn()} />;
+  const view = render(show(partial, 2));
+  expect(screen.getByText(/No activity for Round 2 in loaded records/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Load more records" }));
+  expect(partial.loadMore).toHaveBeenCalledOnce();
+  const activity = makeActivityState([...before, { ...allKinds[2], roundNumber: 2, parentSeq: 0 },
+    { ...allKinds[3], roundNumber: 2, parentSeq: 2 }]);
+  view.rerender(show(activity, 2));
+  expect(screen.getByRole("button", { name: "All 2" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Errors 1" })).toBeTruthy();
+  expect(view.container.querySelector('[data-seq="2"][data-native-child]')).toBeNull();
+  expect(view.container.querySelector('[data-seq="4"][data-native-child]')).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "cargo test" } });
+  expect(screen.getByText("No match in 2 entries.")).toBeTruthy();
+  view.rerender(show(activity, 3));
+  expect(screen.getByText("No activity attributed to Round 3.")).toBeTruthy();
+  view.rerender(show(activity));
+  expect(screen.getByRole("button", { name: "All 4" })).toBeTruthy();
 });

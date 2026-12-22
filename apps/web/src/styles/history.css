@@ -252,3 +252,5 @@
 }
 .topology-column .history-ledger-drawer[data-open="false"] { transition: none; }
 .topology-column[data-history-only] .atlas-quiet {gap:6px;}
+
+.history-ledger-row[data-returned] { background: var(--bg-selected); }

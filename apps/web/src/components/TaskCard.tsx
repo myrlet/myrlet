@@ -2,7 +2,7 @@ import { CardReadout } from "./CardReadout";
 import { WorkerMark } from "./workers/WorkerMark";
 import { ModelGlyph, modelFamily } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
-import { Activity, ArrowUpRight, CalendarClock, CornerDownRight, FileText, Layers, Lock, Mail, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Activity, ArrowUpRight, CalendarClock, CornerDownRight, FileText, Inbox, Layers, Lock, Mail, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { TileSize } from "./atlas/tiledLayout";
 import type { AtlasDensity } from "./atlas/atlasViewport";
@@ -293,7 +293,9 @@ export function CardCopy({ id, handle }: { id: string; handle?: string | null })
   );
 }
 
-function TriageBody({ model: m, density, suppressResult }: { model: TaskPresentation; density?: TaskCardDensity; suppressResult?: boolean }) {
+function TriageBody({ model: m, density, suppressResult, summaryOnly }: {
+  model: TaskPresentation; density?: TaskCardDensity; suppressResult?: boolean; summaryOnly?: boolean;
+}) {
   const expanded = density === "expanded";
   const forecast = useDispatchFacts().estimates.get(m.id);
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;
@@ -315,7 +317,8 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
     const limit = expanded ? 4 : 2;
     const single = blockers.length === 1;
     const shared = blockers.every(row => row.condition === blockers[0].condition) ? blockers[0]?.condition : null;
-    const waiting = shared === "finished" ? "Waiting for completion" : shared === "idle" ? "Waiting for idle or completion" : null;
+    const waiting = shared === "finished" ? (summaryOnly ? "Requires finish" : "Waiting for completion")
+      : shared === "idle" ? (summaryOnly ? "Idle or finish" : "Waiting for idle or completion") : null;
     if (expanded && m.blockerDetail && !forecast?.unlock) {
       return <BlockingTask task={blockers[0]} detail={m.blockerDetail} nowMs={m.nowMs} />;
     }
@@ -331,8 +334,10 @@ function TriageBody({ model: m, density, suppressResult }: { model: TaskPresenta
         </div>
         {blockers.slice(0, limit).map(task => (
           <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
-            <span className={single && !expanded ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
-            {!shared && <span className="triage-condition">{DEPENDENCY_LABELS[task.condition]}</span>}
+            <span className={single && !expanded && !summaryOnly ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
+            {!shared && <span className="triage-condition">
+              {summaryOnly && task.condition === "idle" ? "Idle or finish" : DEPENDENCY_LABELS[task.condition]}
+            </span>}
             {expanded && !!task.rounds?.knownSteps && (
               <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
                 {formatRoundStepCounts(task.rounds)}
@@ -403,6 +408,7 @@ export const TaskCard = memo(function TaskCard({
 }: TaskCardProps) {
   const { worker, downstreamTasks } = m;
   const ZoomIcon = zoomed ? ZoomOut : ZoomIn;
+  const machineSlot = compactRun ? slotLabel(worker.slotId) : null;
   const expanded = density === "expanded";
   const detailed = expanded || density === "detail";
   const status = m.kind === "execution" ? m.status : null;
@@ -434,6 +440,10 @@ export const TaskCard = memo(function TaskCard({
   const inboxSummary = inboxSummaryByTask.get(m.id);
   const pendingDecisions = inboxSummary?.pendingDecisionCount ?? 0;
   const unreadNotices = inboxSummary?.unreadNoticeCount ?? 0;
+  const decisionLabel = pendingDecisions > 0 && <>
+    <span className="decision-text">{pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}</span>
+    <Inbox className="decision-icon" size={16} aria-hidden />
+  </>;
   const openInbox = onOpenInboxForTask
     ? (event: React.MouseEvent) => {
         event.stopPropagation();
@@ -464,7 +474,7 @@ export const TaskCard = memo(function TaskCard({
               aria-label={`Open ${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
               onClick={openInbox}
             >
-              {pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}
+              {decisionLabel}
             </button>
           ) : (
             <span
@@ -472,7 +482,7 @@ export const TaskCard = memo(function TaskCard({
               data-state="pending"
               title={`${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
             >
-              {pendingDecisions === 1 ? "Decision" : `${pendingDecisions} decisions`}
+              {decisionLabel}
             </span>
           )
         )}
@@ -519,7 +529,7 @@ export const TaskCard = memo(function TaskCard({
         )}
         {readout ? <CardReadout model={m} /> : planShown
           ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} roomy={roomy} />
-          : <TriageBody model={m} density={density} suppressResult={suppressResult} />}
+          : <TriageBody model={m} density={density} suppressResult={suppressResult} summaryOnly={summaryOnly} />}
         {!readout && expanded && m.stateFacts && !!downstreamTasks.length && (
           <span className="triage-downstream-title truncate" title={downstreamTasks[0].title}>
             <CornerDownRight size={13} aria-hidden /> Blocks {downstreamTasks[0].title}
@@ -552,7 +562,9 @@ export const TaskCard = memo(function TaskCard({
           {facts}
         </span>}
         <span className="triage-swap">
-          {compactRun ? <span /> : activity ? (
+          {compactRun ? <span className="dock-machine" title={worker.title}>{worker.kind === "assigned" && <>
+            <span className="truncate">{worker.label}</span>{machineSlot && <span> · {machineSlot}</span>}
+          </>}</span> : activity ? (
             <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>
               <span className="age-long">{activity.text}</span>
               <span className="age-short">{activity.tone === "active" ? activity.elapsed : `${activity.tone} ${activity.elapsed}`}</span>

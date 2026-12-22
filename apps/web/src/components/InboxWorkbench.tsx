@@ -22,6 +22,8 @@ interface Props {
   tasks: readonly SnapshotTaskSummary[];
   connected: boolean;
   readOnly?: boolean;
+  pendingFirst?: boolean;
+  onPreview?: (id: string | null) => void;
   focusMessageId?: string;
   focusTaskId?: string | null;
   fallbackRef: RefObject<HTMLButtonElement | null>;
@@ -48,9 +50,10 @@ function messageRow(message: InboxMessage) {
   return { message, state, markdown, preview: compactInboxPreview(markdown) || markdown.slice(0, 240) };
 }
 
-export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onClose, children }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onClose, children }: Props) {
   const { messages: loaded, marker, loading, error, hasMore, load, toggleRead, decisionAction, answerMessage } = inbox;
-  const [filter, setFilter] = useState<Filter>("All");
+  const initialFilter = useRef<Filter>(pendingFirst ? "Pending" : "All");
+  const [filter, setFilter] = useState<Filter>(initialFilter.current);
   const [taskOnly, setTaskOnly] = useState(false);
   const taskFilter = taskOnly ? focusTaskId : null;
   const [selected, setSelected] = useState<string | null>(focusMessageId ?? null);
@@ -78,14 +81,20 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
   const target = targetTask ? rows.find(row => row.message.taskId === targetTask) : null;
   const waitingForPending = targetTask && !!inbox.summaryByTask?.get(targetTask)?.pendingDecisionCount && target?.state !== "Pending";
   const findOlder = hasMore && !error && ((filter === "Unread" && !current && inbox.olderMatch) ||
+    (filter === "Pending" && !current && !!inbox.hasPendingDecisions) ||
     (targetTask && (!target || waitingForPending)));
   const busy = !!((marker && !marker.error) || (decisionAction && !decisionAction.error));
   const canWrite = !readOnly && connected && !busy;
 
+  const activeId = open && current?.message.id === open ? current.message.taskId : null;
+  useLayoutEffect(() => {
+    onPreview?.(activeId);
+    return () => onPreview?.(null);
+  }, [activeId, onPreview]);
   useLayoutEffect(() => {
     setTaskOnly(false);
     setTargetTask(focusTaskId);
-    setFilter("All");
+    setFilter(focusTaskId || focusMessageId ? "All" : initialFilter.current);
     setSelected(focusMessageId ?? null);
     setOpen(focusMessageId ?? null);
   }, [focusTaskId, focusMessageId]);
@@ -158,7 +167,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
     }
   }
 
-  return <WorkspaceDrawer label="Inbox" className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
+  return <WorkspaceDrawer label="Inbox" reader={{task: activeId, readOnly}} className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
     onKeyDown={event => {
       if (children || event.defaultPrevented || event.nativeEvent.isComposing) return;
       const target = event.target as HTMLElement;
@@ -240,7 +249,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, foc
             <MarkdownText compactGitHubLinks markdown={markdown} />
             <div className="inbox-source">
               <button type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={() => onOpenTask(taskId)}>
-                <span>{title} <ArrowUpRight size={13} aria-hidden /></span>
+                <span><b>#{taskId.slice(-6)}</b> {title} <ArrowUpRight size={13} aria-hidden /></span>
               </button>
               <Popover label="Message details" className="inbox-details" trigger={
                 <button type="button" className="icon-button" aria-label="Message details"><Info size={14} /></button>

@@ -1,5 +1,6 @@
 /** Task cards retain their footprint during selection and detail reads. */
 
+import { mixedPreview } from "./blockerSample";
 import { memo, useMemo } from "react";
 
 import { CircleCheck, CircleX, ZoomIn, ZoomOut } from "lucide-react";
@@ -65,7 +66,8 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
   const cardHeight = cardHeightProp ?? nodeHeightFor(task);
-  const presentation = useTaskPresentation(task, worker);
+  const base = useTaskPresentation(task, worker);
+  const presentation = mixedPreview(base, density === "expanded" ? 4 : 2);
   const { observeCard, factsById } = useTaskCardFacts();
   // Crossing the reading threshold changes demand even without an intersection change.
   const expanded = density === "expanded" && !filteredOut;

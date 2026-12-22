@@ -4,11 +4,13 @@ import { useWorkspaceStore } from "./useWorkspaceStore";
 /** Base UI owns keys in overlays. The finder shortcut also toggles the open finder. */
 export function useWorkspaceShortcuts({
   atlasRef,
+  historyOpen,
   filterApplied,
   clearFilter,
   clearWorkspace,
 }: {
   atlasRef: React.RefObject<{ resetZoom(): void; fit(): void; focusSelected(): void } | null>;
+  historyOpen: boolean;
   filterApplied: boolean;
   clearFilter: () => void;
   clearWorkspace: () => void;
@@ -30,6 +32,7 @@ export function useWorkspaceShortcuts({
         state.openOverlay("list");
         return;
       }
+      if (historyOpen && event.key !== "?") return;
       if (event.key === "Escape") {
         if (filterApplied) clearFilter();
         else if (state.locatedTaskId) clearWorkspace();
@@ -61,5 +64,5 @@ export function useWorkspaceShortcuts({
     };
     document.addEventListener("keydown", handle);
     return () => document.removeEventListener("keydown", handle);
-  }, [atlasRef, clearFilter, clearWorkspace, filterApplied]);
+  }, [atlasRef, clearFilter, clearWorkspace, filterApplied, historyOpen]);
 }

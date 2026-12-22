@@ -44,6 +44,7 @@ function Harness({
   refreshSnapshot,
   lastSyncedAtMs,
   tasks = [TARGET, OTHER, ENDED],
+  workers = [WORKER],
   settings = { requireWorkerApproval: false },
   settingsError = null,
   adminAuthorization = "confirmed",
@@ -56,6 +57,7 @@ function Harness({
   readonly refreshSnapshot?: () => Promise<void>;
   readonly lastSyncedAtMs?: number;
   readonly tasks?: readonly SnapshotTaskSummary[];
+  readonly workers?: readonly WorkerRecord[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
   readonly adminAuthorization?: "unknown" | "confirmed" | "denied";
@@ -82,7 +84,7 @@ function Harness({
     accessRevision: 0,
     snapshot: null,
     tasks,
-    workers: [WORKER] as readonly WorkerRecord[],
+    workers,
     spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
     selectedTask: selectedTaskId ? makeTaskRecord(selectedTaskId, selection && {
       ...taskStateOf(selection),
@@ -239,6 +241,36 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     }
   });
 
+  it("returns from History to the same projection using the dock", () => {
+    render(<Harness calls={[]} tasks={[TARGET, ENDED]} />);
+    const toggle = screen.getByRole("button", {name: /^History/});
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", {name: "Topology"}));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps History, its query, and the reading row behind Task detail", async () => {
+    render(<Harness calls={[]} tasks={[TARGET, OTHER, ENDED]} />);
+    const ledger = within(screen.getByRole("region", { name: "History ledger" }));
+    fireEvent.click(ledger.getByRole("button", { name: /^History/ }));
+    fireEvent.click(ledger.getByRole("button", { name: "Search history" }));
+    const search = ledger.getByRole("searchbox", { name: "Search history" });
+    fireEvent.change(search, { target: { value: "Ended" } });
+    const row = ledger.getByText("Ended visible").closest<HTMLButtonElement>(".history-ledger-row")!;
+    fireEvent.click(row);
+    expect(await screen.findByRole("dialog", { name: "Task workbench" })).toBeTruthy();
+    expect(ledger.getByRole("button", { name: /^History/, hidden: true }).getAttribute("aria-expanded")).toBe("true");
+    expect((ledger.getByRole("searchbox", { name: "Search history", hidden: true }) as HTMLInputElement).value).toBe("Ended");
+    expect(row.dataset.reading).toBe("true");
+
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Task workbench" }), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(row.dataset.returned).toBe("true");
+    expect(ledger.getByRole("button", { name: /^History/, hidden: true }).getAttribute("aria-expanded")).toBe("true");
+    expect((ledger.getByRole("searchbox", { name: "Search history", hidden: true }) as HTMLInputElement).value).toBe("Ended");
+  });
+
   it("keeps the canvas in its normal state when History opens an archived Task", async () => {
     render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
@@ -384,6 +416,14 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.click(workers);
     expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
     expect(screen.queryByRole("group", { name: "Canvas filters" })).toBeNull();
+  });
+
+  it("states an all-offline fleet once in the Workers entry", () => {
+    const offline = ["a", "b", "c"].map(id => makeWorker(id, { name: id, online: false }));
+    render(<Harness calls={[]} tasks={[OTHER]} workers={offline} />);
+    const workers = screen.getByRole("button", { name: /Workers 0\/3/ });
+    expect(workers.textContent).toContain("3 workers offline");
+    expect((document.body.textContent?.match(/offline/gi) ?? [])).toHaveLength(1);
   });
 
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {
@@ -941,4 +981,129 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   expect(view.container.querySelector(".workspace-split")).toBe(canvas);
   expect(canvas.hasAttribute("inert")).toBe(false);
   expect(canvas.getAttribute("data-projection")).toBe("workers");
+});
+
+it("returns from the finder to the same History search, row, scroll and archive scope", async () => {
+  const archived = makeSnapshot("older", { status: "finished", title: "Ended earlier", archivedAtMs: 10 });
+  render(<Harness calls={[]} tasks={[TARGET, ENDED, archived]} />);
+  const toggle = screen.getByRole("button", { name: /^History/ });
+  fireEvent.click(toggle);
+  const include = screen.getByRole("button", { name: "Include archived (1)" });
+  fireEvent.click(include);
+  fireEvent.click(screen.getByRole("button", { name: "Search history" }));
+  const search = screen.getByRole("searchbox") as HTMLInputElement;
+  fireEvent.change(search, { target: { value: "Ended" } });
+  fireEvent.keyDown(search, { key: "j" });
+  expect(document.activeElement).toBe(search);
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  const rows = document.querySelectorAll<HTMLButtonElement>(".history-ledger-row");
+  expect(document.activeElement).toBe(rows[0]);
+  fireEvent.keyDown(rows[0], { key: "j" });
+  expect(document.activeElement).toBe(rows[1]);
+  const body = document.querySelector(".history-ledger-body")!;
+  body.scrollTop = 120;
+  fireEvent.keyDown(rows[1], { key: "k", metaKey: true });
+  const finder = await screen.findByRole("combobox");
+  fireEvent.keyDown(finder, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(rows[1]));
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(include.getAttribute("aria-pressed")).toBe("true");
+  expect(search.value).toBe("Ended");
+  expect(body.scrollTop).toBe(120);
+  fireEvent.keyDown(rows[1], { key: "k" });
+  expect(document.activeElement).toBe(rows[0]);
+});
+
+it("keeps a fixed Timeline range across projection changes, including fixed 12h", () => {
+  render(<Harness calls={[]} />);
+  const workers = screen.getByRole("tab", { name: "By Worker" });
+  fireEvent.click(workers);
+  expect(screen.getByRole("button", { name: "Slots", pressed: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Timeline" }));
+  for (const name of ["2h", "12h", "Auto-fit"]) {
+    fireEvent.click(screen.getByRole("button", { name }));
+    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+    fireEvent.click(workers);
+    expect(screen.getByRole("button", { name, pressed: true })).toBeTruthy();
+  }
+});
+
+it("excludes archived Hub task hits from both search scopes while retaining other sources", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listSpaceMessages").mockResolvedValue({ messages: [], nextCursor: null });
+  const archived = { ...ENDED, archivedAtMs: 10, title: "Markdown report" };
+  const hit = { kind: "task" as const, id: archived.id, spaceId: "general", timestampMs: 3, snippet: "Markdown report" };
+  vi.spyOn(client, "search").mockImplementation(async (_query, _signal, kind) => ({ results: kind === "task"
+    ? [hit, { ...hit, id: "outside" }] : [hit, { ...hit, kind: "doc", id: "hub:memory" }] }));
+  render(<Harness calls={[]} client={client} tasks={[OTHER, archived]} adminAuthorization="denied" />);
+  fireEvent.click(screen.getByRole("button", { name: "Search Hub" }));
+  const input = await screen.findByRole("combobox");
+  fireEvent.change(input, { target: { value: "Markdown" } });
+  await screen.findByText("Hub memory");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Tasks & results" }));
+  await screen.findByText("Archive status unknown");
+  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Include archived (1)" }));
+  expect(screen.getAllByRole("treeitem")).toHaveLength(2);
+  expect(screen.getByText("Archived")).toBeTruthy();
+});
+
+it("reads the existing Board offsets and keeps the operator's camera across projection changes", () => {
+  const key = "myrlet.atlas.positions";
+  const saved = JSON.stringify({ [TARGET.id]: { x: 48, y: 24 } });
+  const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1440);
+  const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(900);
+  try {
+    localStorage.setItem(key, saved);
+    const view = render(<Harness calls={[]} tasks={[TARGET]} />);
+    const node = () => view.container.querySelector<HTMLElement>(".atlas-node")!;
+    const camera = () => view.container.querySelector<HTMLElement>(".atlas-world")!.style.transform;
+    const offset = node().style.transform;
+    const before = camera();
+    fireEvent.wheel(view.container.querySelector(".atlas-stage")!, { deltaY: 80 });
+    const moved = camera();
+    expect(moved).not.toBe(before);
+    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
+    expect(camera()).toBe(moved);
+    expect(node().style.transform).toBe(offset);
+    fireEvent.click(screen.getByRole("button", { name: "More canvas tools" }));
+    expect(screen.getByRole("button", { name: "Arrange tasks" }).title).toContain("reset manual positions");
+    expect(localStorage.getItem(key)).toBe(saved);
+  } finally {
+    localStorage.removeItem(key);
+    width.mockRestore();
+    height.mockRestore();
+  }
+});
+
+it("distinguishes parallel handoffs on the same PR and preserves untagged messages in task order", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const tasks = ["builder", "author", "reviewer"].map(handle => makeSnapshot(handle, {
+    status: "running", spaceId: "busy", handle,
+  }));
+  const messages = ["[review-requested] #43 UI pass", "Unrelated note", "[approved] #43 API pass"].map((markdown, i) => ({
+    id: `msg_${i}`, senderKind: "task" as const, spaceId: "busy", createdAtMs: 100 + i,
+    visibility: "space" as const, inInbox: false, taskId: i === 2 ? "author" : "builder", markdown,
+    mentions: [], deliveries: i === 1 ? [] : [{ target: "reviewer", outcome: "appended" as const, requestId: `chat_msg_${i}_reviewer` }],
+  }));
+  vi.spyOn(client, "listSpaceMessages").mockResolvedValue({ nextCursor: null, messages });
+  render(<Harness calls={[]} client={client} tasks={tasks} adminAuthorization="denied" />);
+  fireEvent.click(screen.getByRole("button", { name: "Space Chat" }));
+  fireEvent.click(await screen.findByRole("button", { name: /Recent handoffs 2/ }));
+  const handoffs = within(screen.getByRole("navigation", { name: "Recent handoffs" }));
+  expect(handoffs.getAllByText("PR #43")).toHaveLength(2);
+  const log = within(screen.getByRole("log"));
+  await log.findByText("Unrelated note");
+  expect(log.getAllByRole("article")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Handoffs" }));
+  expect(log.queryByText("Unrelated note")).toBeNull();
+  fireEvent.click(log.getByRole("button", { name: "@builder" }));
+  fireEvent.click(screen.getByRole("button", { name: "Selected task" }));
+  await log.findByText("Unrelated note");
+  const rows = log.getAllByRole("article");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain("UI pass");
+  expect(rows[1].textContent).toContain("Unrelated note");
 });

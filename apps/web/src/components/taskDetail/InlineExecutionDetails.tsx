@@ -15,6 +15,7 @@ export interface InlineExecutionDetailsProps {
   readonly fallback?: { label: string; text: string; open: () => void };
   readonly activityHint?: ActivityHint | null;
   readonly round?: number;
+  readonly initialFilter?: "all";
   readonly groupNative?: boolean;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -26,6 +27,7 @@ export function InlineExecutionDetails({
   activityHint = null,
   fallback,
   round,
+  initialFilter,
   groupNative = false,
   onCopyText,
 }: InlineExecutionDetailsProps) {
@@ -56,6 +58,7 @@ export function InlineExecutionDetails({
         activity={activity}
         rounds={rounds}
         round={round}
+        initialFilter={initialFilter}
         groupNative={groupNative}
         onCopyText={onCopyText}
       />}

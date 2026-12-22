@@ -1,11 +1,13 @@
-import { useEffect, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
+import { PanelLeft, PanelRight, Minus, ChevronDown } from "lucide-react";
+import { useEffect, useLayoutEffect, useState, useRef, type KeyboardEventHandler, type ReactNode, type RefObject } from "react";
 import { PanelHeader } from "../../shared/ui/PanelLayout";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
 /** Shared focus and dismissal for non-modal drawers and the full-stage document reader. */
-export function WorkspaceDrawer({ label, header, actions, children, onClose, fallbackRef, onStep, onKeyDown, page = false, className = "" }: {
+export function WorkspaceDrawer({ label, header, reader, actions, children, onClose, fallbackRef, onStep, onKeyDown, page = false, className = "" }: {
   label: string;
   header: ReactNode;
+  reader?: { task: string | null; readOnly?: boolean };
   actions?: ReactNode;
   children: ReactNode;
   onClose: () => void;
@@ -16,6 +18,9 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
   page?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const [left, setLeft] = useState(false);
+  const [folded, setFolded] = useState(false);
+  useLayoutEffect(() => { if (reader?.task) setFolded(false); }, [reader?.task]);
   const fallback = useRef(fallbackRef);
   fallback.current = fallbackRef;
   const close = useRef(onClose);
@@ -41,9 +46,11 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
   }, []);
   const Panel = page ? "section" : "aside";
   return <Panel ref={panel} role={page ? "region" : "dialog"} tabIndex={-1} aria-label={label}
+    data-left={left || undefined} data-folded={folded || undefined} data-read-only={reader?.readOnly || undefined}
     className={`bench ${page ? "workspace-page" : "workspace-drawer"} ${className}`}
     onKeyDown={event => {
       if (!event.currentTarget.contains(event.target as Node)) return;
+      if (folded) return;
       onKeyDown?.(event);
       if (!onStep || !isPlainKey(event) || (event.target as HTMLElement).closest('input,textarea,[contenteditable=true],[role=menu]')) return;
       const key = event.key.toLowerCase();
@@ -53,7 +60,15 @@ export function WorkspaceDrawer({ label, header, actions, children, onClose, fal
         onStep(key === "j" || key === "arrowdown" ? 1 : -1);
       }
     }}>
-    <PanelHeader actions={actions} onClose={onClose}>{header}</PanelHeader>
+    <PanelHeader actions={<>{actions}{reader && !folded && <button className="bench-close dock-side" type="button"
+      aria-label={left ? "Move Inbox right" : "Move Inbox left"} title={left ? "Move Inbox right" : "Move Inbox left"}
+      onClick={() => setLeft(!left)}>{left ? <PanelRight size={15} /> : <PanelLeft size={15} />}</button>}{reader && <button type="button" className="bench-close" onClick={() => setFolded(!folded)}
+      aria-label={folded ? "Restore Inbox" : "Minimize Inbox"} title={folded ? "Restore Inbox" : "Minimize Inbox"} aria-expanded={!folded}>
+      {folded ? <ChevronDown size={16} /> : <Minus size={16} />}</button>}</>} onClose={onClose}>
+      {reader ? <div className="dock-reader-title">
+        {folded ? <button type="button" className="dock-resume" onClick={() => setFolded(false)}>Inbox{reader.task && ` · #${reader.task.slice(-6)}`}</button> : header}
+      </div> : header}
+    </PanelHeader>
     {children}
   </Panel>;
 }

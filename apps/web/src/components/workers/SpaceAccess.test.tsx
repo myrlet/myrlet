@@ -96,4 +96,21 @@ describe("SpaceAccess", () => {
     expect(screen.queryByRole("button", { name: /Change Ops access/i })).toBeNull();
     expect(screen.getByText("No grant")).toBeTruthy();
   });
+
+  it("stops at an explicit retry when a grant response belongs to another Space", () => {
+    render(
+      <SpaceAccess
+        worker={makeWorker("w_ops", { name: "ops-runner" })}
+        access={{
+          spaces: SPACES,
+          space: SPACES[1],
+          onChange: vi.fn(),
+          grants: { value: { spaceId: "other", grants: [] }, retry: vi.fn() },
+        }}
+      />,
+    );
+    expect(screen.queryByText("Checking…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Space grants unavailable.");
+  });
 });

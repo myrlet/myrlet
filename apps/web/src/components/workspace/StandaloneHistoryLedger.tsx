@@ -1,18 +1,19 @@
 /**
- * Collapsible Bottom History Ledger (outside canvas transform).
+ * Full-stage History reader with a persistent dock trigger.
  *
  * Shared by both layouts. Terminal rows are newest first, with cancelled
  * tasks grouped in their own disclosure. Archive-only spaces start expanded.
  */
 
 import { TaskStatusIcon } from "../StatusBadge";
+import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { IconButton } from "../../shared/ui/Button";
 import { WorkerMark } from "../workers/WorkerMark";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { ArchiveToggle } from "./ArchiveToggle";
 import { isTaskArchived } from "../../model/taskFilters";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, ChevronRight, Clock3, ListChecks, Search, X } from "lucide-react";
+import { Archive, ChevronRight, Clock3, History, ListChecks, Search, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { CANCEL_STATE_LABELS, formatCount, taskStateMeta } from "../../format";
@@ -22,6 +23,7 @@ import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 
 export interface StandaloneHistoryLedgerProps {
+  readonly readingId?: string;
   readonly workers?: readonly WorkerRecord[];
   readonly archiveOnly?: boolean;
   readonly finished: readonly SnapshotTaskSummary[];
@@ -36,6 +38,7 @@ export interface StandaloneHistoryLedgerProps {
 export function StandaloneHistoryLedger({
   finished,
   cancelled,
+  readingId,
   workers = [],
   archiveOnly = false,
   selectedTaskId,
@@ -54,6 +57,7 @@ export function StandaloneHistoryLedger({
   const cancelledOpen = cancelledChoice ?? onlyArchived;
 
   const open = controlledOpen ?? internalOpen;
+  const trigger = useRef<HTMLButtonElement>(null);
   const toggleOpen = (): void => {
     const next = !open;
     if (!next) savedScroll.current = scrollRef.current?.scrollTop ?? null;
@@ -84,19 +88,20 @@ export function StandaloneHistoryLedger({
   const displayed = term || cancelledOpen ? [...finishedRows, ...cancelledRows] : finishedRows;
   const openTask = (id: string) => {
     savedScroll.current = scrollRef.current?.scrollTop ?? null;
+    setHighlighted(undefined);
     onSelectTask(id, displayed.map(row => row.id));
   };
-  function navigate(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.nativeEvent.isComposing) return;
+  function navigate(event: KeyboardEvent<HTMLElement>) {
+    if (!open || !isPlainKey(event)) return;
     const target = event.target as HTMLElement;
     const searching = target === searchField.current;
-    if (!searching && !target.matches(".history-ledger-row")) return;
+    if (!searching && target !== trigger.current && !target.matches(".history-ledger-row")) return;
     if (searching && event.key === "Enter" && displayed.length) {
       event.preventDefault();
       openTask(displayed[0].id);
       return;
     }
-    if (!searching && event.key === "Escape" && searchOpen) {
+    if (target.matches(".history-ledger-row") && event.key === "Escape" && searchOpen) {
       event.preventDefault();
       event.stopPropagation();
       searchField.current?.focus({ preventScroll: true });
@@ -107,7 +112,9 @@ export function StandaloneHistoryLedger({
     if (!rows?.length) return;
     const index = displayed.findIndex(task => task.id === target.dataset.taskId);
     const next = {
-      Home: 0, End: rows.length - 1, ArrowUp: searching ? rows.length - 1 : index - 1, ArrowDown: index + 1,
+      Home: 0, End: rows.length - 1,
+      ArrowUp: index < 0 ? rows.length - 1 : index - 1, ArrowDown: index + 1,
+      k: index < 0 ? rows.length - 1 : Math.max(0, index - 1), j: index + 1,
     }[event.key];
     if (next === undefined) return;
     event.preventDefault();
@@ -122,6 +129,35 @@ export function StandaloneHistoryLedger({
     scrollRef.current.scrollTop = savedScroll.current;
     savedScroll.current = null;
   }, [open, selectedTaskId]);
+  const lastRead = useRef<string | undefined>(undefined);
+  const [highlighted, setHighlighted] = useState<string>();
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (readingId) { lastRead.current = readingId; return; }
+    if (!lastRead.current) return;
+    const id = lastRead.current;
+    lastRead.current = undefined;
+    setHighlighted(id);
+    const row = Array.from(scrollRef.current?.querySelectorAll<HTMLButtonElement>(".history-ledger-row") ?? []).find(r => r.dataset.taskId === id);
+    const frame = requestAnimationFrame(() => {
+      if (!row?.isConnected || document.querySelector('[aria-modal="true"]')) return;
+      row.scrollIntoView?.({block:"nearest"});
+      row.focus({preventScroll:true});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [readingId, open]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const escape = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+        document.querySelector('[role="dialog"], [role="menu"], [aria-modal="true"]')) return;
+      event.preventDefault();
+      toggleOpen();
+      trigger.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [open, toggleOpen]);
   if (totalCount === 0) {
     return null;
   }
@@ -134,8 +170,9 @@ export function StandaloneHistoryLedger({
       ? `${formatCount(model.progress.completedSteps)}/${formatCount(model.progress.knownSteps)}`
       : "—";
     return <li key={task.id}>
-      <button type="button" className="history-ledger-row" data-task-id={task.id} data-selected={task.id === selectedTaskId || undefined}
-        onClick={() => openTask(task.id)}>
+      <button type="button" className="history-ledger-row" data-task-id={task.id} aria-current={task.id === readingId ? "true" : undefined}
+        data-reading={task.id === readingId || undefined} data-returned={task.id === highlighted || undefined} data-selected={task.id === selectedTaskId || undefined}
+        onFocus={() => setHighlighted(task.id)} onClick={() => openTask(task.id)}>
         <span className="history-ledger-icon" data-tone={task.status} title={model.statusLabel}>
           <TaskStatusIcon size={15} status={model.statusTone} />
           {task.status !== "failed" && <span className="visually-hidden">{model.statusLabel}</span>}
@@ -173,13 +210,16 @@ export function StandaloneHistoryLedger({
       className="history-ledger"
       data-open={open}
       aria-label="History ledger"
+      onKeyDown={navigate}
     >
       <button
         type="button"
+        ref={trigger}
         className="history-ledger-toggle"
         aria-expanded={open}
         onClick={toggleOpen}
       >
+        <History size={16} aria-hidden />
         <ChevronRight
           size={13}
           strokeWidth={2}
@@ -188,6 +228,7 @@ export function StandaloneHistoryLedger({
           aria-hidden="true"
         />
         <span className="history-ledger-title">History</span>
+        <span aria-hidden className="dock-history-total">{formatCount(totalCount)}</span>
         <span className="history-ledger-counts tabular">
           {open && (term || (!included && archivedCount > 0))
             ? `${matchesCount} of ${totalCount} ${term ? "matching" : "included"}`
@@ -197,9 +238,12 @@ export function StandaloneHistoryLedger({
       </button>
 
       <div className="history-ledger-drawer" data-open={open} aria-hidden={!open} inert={!open}>
-        <div className="history-ledger-drawer-inner" onKeyDown={navigate}>
+        <div className="history-ledger-drawer-inner">
           {open ? (
             <>
+              <div className="dock-history-head">
+                <h2>History</h2><span>{matchesCount} of {totalCount}</span>
+              </div>
               <div className="history-ledger-tools">
                 <ArchiveToggle count={archivedCount} included={included} onChange={setIncluded} />
                 {searchOpen && <input ref={searchField} autoFocus type="search" aria-label="Search history" placeholder="Task or worker…"
@@ -216,6 +260,7 @@ export function StandaloneHistoryLedger({
                   }} />}
                 <IconButton ref={searchTrigger}  label={searchOpen ? "Close history search" : "Search history"} aria-expanded={searchOpen}
                   onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>{searchOpen ? <X size={14} /> : <Search size={14} />}</IconButton>
+                <IconButton label="Close history" onClick={() => { toggleOpen(); trigger.current?.focus({preventScroll:true}); }}><X size={16} /></IconButton>
               </div>
               <div className="history-ledger-body" ref={scrollRef}>
                 <div className="history-ledger-columns" aria-hidden="true">

@@ -23,6 +23,7 @@ import { Tooltip } from "../shared/ui/Tooltip";
 import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
+import { ExecutionRecord } from "./taskDetail/ExecutionRecord";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
 import { useRoundDetail, useTaskRoundHistory } from "../state/useRoundHistory";
 import { QueueDiagnostic } from "./taskDetail/QueueDiagnostic";
@@ -73,6 +74,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     outgoing.client === clientRef.current && outgoing.access === hub.accessRevision ? outgoing : null;
   const task = selected ?? previous?.task;
   const switching = !!previous;
+  const inline = task?.kind === "execution" && isTaskTerminal(task) && task.status !== "cancelled" &&
+    (task.rounds.observed > 0 || task.activityCount > 0);
   useLayoutEffect(() => {
     if (outgoing && !switching) setOutgoing(null);
   }, [outgoing, switching]);
@@ -93,6 +96,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     id: string;
     mode: Mode;
     round?: number;
+    activityFilter?: "all";
     report?: ReturnType<typeof reportPosition>;
     roundPosition?: { number: number; position: ReturnType<typeof reportPosition> };
     expanded?: boolean;
@@ -187,7 +191,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     if (body) body.scrollTop = position.readerTop;
     pane.scrollTop = position.sharedTop;
   }, [switching, mode, task?.id, roundRead.detail, roundRead.error, showBlockers, readerSelector]);
-  const changeMode = (next: Mode, round = choice?.round) => {
+  const changeMode = (next: Mode, round = choice?.round, activityFilter?: "all") => {
     restoring.current = null;
     const pane = split.current;
     const reader = readingReport && next !== mode ? pane?.querySelector<HTMLElement>(readerSelector) : null;
@@ -200,11 +204,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     if (split.current && (next !== "Activity" || showBlockers) && (next !== mode || (round != null && round !== selectedRound))) {
       split.current.scrollTop = 0;
     }
-    if (id) setChoice({ id, mode: next, round, report, roundPosition });
+    if (id) setChoice({ id, mode: next, round, report, roundPosition, activityFilter });
   };
   const currentRound = task?.rounds.current;
-  function openView(next: Mode, round?: number) {
-    changeMode(next, round);
+  function openView(next: Mode, round?: number, activityFilter?: "all") {
+    changeMode(next, round, activityFilter);
     tabs.current?.querySelectorAll("button")[modes.indexOf(next)]?.focus({ preventScroll: true });
   }
   function openPlan() {
@@ -226,7 +230,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         },
       } : fallbackRef}
       actions={task && (
-        <div inert={switching}>
+        <div inert={switching} className="flex items-center">
           <TaskActions key={task.id} archiveRevision={hub.archiveRevision} task={task} clientRef={clientRef} onCopyText={onCopyText} />
         </div>
       )}
@@ -408,7 +412,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                             )}
                           </div>
                         </section>
-                      ) : <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+                      ) : inline && !hasOutput ? <p className="reading-empty-record" role="status">No deliverables recorded.</p>
+                        : <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+                      {inline && <ExecutionRecord task={task} history={history} clientRef={clientRef} onCopyText={onCopyText}
+                        hint={hub.activityHint} openRound={number => openView("Round history", number)} openActivity={() => openView("Activity", undefined, "all")} />}
                     </div>
                   </section>
                 </Activity>
@@ -432,6 +439,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                       <TaskInstructions task={task} onCopyText={onCopyText} />
                     ) : (
                       <InlineExecutionDetails
+                        initialFilter={choice?.activityFilter}
                         rounds={history.rounds}
                         task={task}
                         clientRef={clientRef}

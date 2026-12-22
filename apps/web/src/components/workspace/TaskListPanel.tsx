@@ -18,6 +18,7 @@ import { useTaskClock } from "../../state/TaskClockContext";
 import { liveActiveMs } from "../../model/dispatch";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { formatCount, formatDuration, taskStateMeta } from "../../format";
+import { isTaskArchived } from "../../model/taskFilters";
 import { shortId } from "../../model/shortId";
 import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
@@ -103,9 +104,14 @@ export function TaskListPanel({
 
   const facts = useTaskCardFacts();
   const nowMs = useTaskClock();
-  const { observations } = useDispatchFacts();
+  const { observations, byId } = useDispatchFacts();
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
+  // A query searches the whole Hub, including matches outside this Space's tree.
+  const archivedCount = useMemo(
+    () => searching && byId.size ? Array.from(byId.values()).filter(isTaskArchived).length : archiveToggle?.count ?? 0,
+    [searching, byId, archiveToggle?.count],
+  );
   const searchRows = useMemo(
     () => searching && getSearchRows ? getSearchRows() : rows,
     [searching, getSearchRows, rows],
@@ -138,6 +144,8 @@ export function TaskListPanel({
     const seen = new Set<string>();
     const results = hits.filter(hit => {
       if (hit.kind !== "task") return true;
+      const task = byId.get(hit.id);
+      if (archiveToggle?.included === false && task && isTaskArchived(task)) return false;
       if (seen.has(hit.id)) return false;
       seen.add(hit.id);
       const title = local.get(hit.id);
@@ -147,7 +155,7 @@ export function TaskListPanel({
       return false;
     });
     return { results, excerpts };
-  }, [hits, visibleRows]);
+  }, [hits, visibleRows, byId, archiveToggle?.included]);
   const ids = [...visibleRows.map(row => row.id), ...results.map(hit => `${hit.kind}:${hit.id}`)];
   const focused = focusedTaskId ?? selectedTaskId;
   const activeTaskId = (focused && ids.includes(focused) ? focused : undefined) ??
@@ -269,7 +277,7 @@ export function TaskListPanel({
             : undefined}>{searching ? ids.length : matches}</span>
         </div>
         <div className="list-panel-actions">
-          {!kind && archiveToggle && <ArchiveToggle {...archiveToggle} />}
+          {(!kind || kind === "task") && archiveToggle && <ArchiveToggle {...archiveToggle} count={archivedCount} />}
           {hasTreeRows && !searching && !filterActive ? (
             <IconButton
               title={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
@@ -400,7 +408,7 @@ export function TaskListPanel({
                   ? `Pref ${model.worker.label}`
                   : model.worker.label;
               const indent = searching ? 0 : Math.min(row.depth, 5) * 14;
-              const isArchived = row.task.archivedAtMs != null && Number.isFinite(row.task.archivedAtMs);
+              const isArchived = isTaskArchived(row.task);
               const focusRow = (): void => {
                 setFocusedTaskId(row.id);
                 activateTask(row.id, true);
@@ -514,11 +522,12 @@ export function TaskListPanel({
             {hits.length === 20 && <li role="none" className="finder-section">Showing matches from the top 20 Hub results</li>}
             {results.map(hit => {
               const key = `${hit.kind}:${hit.id}`;
+              const task = hit.kind === "task" ? byId.get(hit.id) : undefined;
               return <li key={key} role="none">
                 <div id={`${treeId}-row-${key}`} role="treeitem" aria-selected={activeTaskId === key}
                   className="finder-hit" tabIndex={activeTaskId === key ? 0 : -1}
                   onFocus={() => setFocusedTaskId(key)} onClick={() => activateTask(key, true)}>
-                  <SearchHit hit={hit} />
+                  <SearchHit hit={hit} archive={task ? isTaskArchived(task) : undefined} />
                 </div>
               </li>;
             })}

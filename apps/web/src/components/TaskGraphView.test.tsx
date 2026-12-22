@@ -81,11 +81,17 @@ describe("TaskGraphView relation framing", () => {
     const view = renderGraph(TASKS, { current: null }, { selectedTaskId: null });
     const toolbar = view.getByRole("toolbar", { name: "Dependency graph controls" });
     const map = view.getByRole("button", { name: "Minimap" });
+    expect(toolbar.querySelectorAll("button")).toHaveLength(6);
+    fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
     expect(view.getByRole("button", { name: "Arrange tasks" }).hasAttribute("aria-disabled")).toBe(false);
     expect(view.getByRole("button", { name: "Related nodes" }).getAttribute("aria-disabled")).toBe("true");
-    expect(toolbar.querySelectorAll("button")).toHaveLength(9);
+    expect(toolbar.querySelectorAll("button")).toHaveLength(10);
     fireEvent.keyDown(map, { key: "Home" });
     expect(document.activeElement).toBe(view.getByRole("button", { name: "Zoom out" }));
+    fireEvent.keyDown(view.getByRole("group", { name: "More canvas tools" }), { key: "Escape" });
+    expect(view.queryByRole("group", { name: "More canvas tools" })).toBeNull();
+    expect(document.activeElement).toBe(view.getByRole("button", { name: "More canvas tools" }));
+    fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
     fireEvent.click(map);
     expect(map.getAttribute("aria-pressed")).toBe("true");
     fireEvent.keyDown(view.getByRole("button", { name: "Dependency graph map" }), { key: "Escape" });
@@ -109,6 +115,7 @@ describe("TaskGraphView relation framing", () => {
       fireEvent.click(view.getByRole("button", { name: /^Collapse/ }));
       const parent = view.container.querySelector<HTMLElement>('[data-task-id="task-root"]')!;
       const position = parent.style.transform;
+      fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
       const toggle = view.getByRole("button", { name: "Tile tasks" });
       fireEvent.click(toggle);
       expect(toggle.getAttribute("aria-pressed")).toBe("true");
@@ -373,6 +380,7 @@ describe("TaskGraphView relation groups", () => {
     expect(before.map(([id]) => id)).toEqual(["b", "a"]);
     view.rerender(renderGraphElement([makeSnapshot("a", { status: "running" }), makeSnapshot("b", { status: "idle" })], controls));
     expect(cards()).toEqual(before);
+    fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
     fireEvent.click(view.getByRole("button", { name: "Arrange tasks" }));
     expect(cards().map(([id]) => id)).toEqual(["a", "b"]);
   });
@@ -385,6 +393,7 @@ describe("TaskGraphView relation groups", () => {
       const view = render(<TaskGraphView tasks={TASKS} allTasks={TASKS} filterActive={false} workers={[]}
         activeStatusLabel={null} scopeKey="all" storageKey={storageKey} onClearFilter={NOOP} onSelectTask={NOOP}
         onClearSelection={NOOP} controlsRef={{ current: null }} />);
+      fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
       fireEvent.click(view.getByRole("button", { name: "Arrange tasks" }));
       expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual({ elsewhere });
     } finally {
@@ -477,6 +486,28 @@ describe("TaskGraphView narrow stage", () => {
     expect(view.container.querySelector('.atlas-compact-row[data-status="running"] .atlas-compact-meta')).toBeTruthy();
   });
 
+  it("surfaces a blocked dependency state in compact Held rows", () => {
+    const waiting = makeSnapshot("waiting", {
+      status: "held",
+      title: "Waiting for review",
+      dependencies: [
+        { taskId: "first", condition: "finished" },
+        { taskId: "second", condition: "finished" },
+        { taskId: "third", condition: "finished" },
+      ],
+      blockedBy: [
+        { taskId: "first", condition: "finished", status: "running" },
+        { taskId: "second", condition: "finished", status: "running" },
+        { taskId: "third", condition: "finished", status: "held" },
+      ],
+    });
+    const view = renderNarrow([waiting], 390, 720);
+    const row = view.container.querySelector<HTMLElement>('.atlas-compact-row[data-task-id="waiting"]');
+    const blockers = row?.querySelector(".compact-blockers")?.textContent ?? "";
+    expect(blockers).toContain("Running");
+    expect(blockers).toContain("Held");
+  });
+
   it("keeps keyboard selection on a row and opens its relations in place", async () => {
     const view = renderNarrow(linked, 390, 720);
     await settle(30);
@@ -509,6 +540,15 @@ describe("TaskGraphView narrow stage", () => {
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(false);
     expect(view.container.querySelector(".atlas-world")).not.toBeNull();
     expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(0);
+  });
+
+  it("switches to the compact list when the stage reaches the narrow breakpoint", async () => {
+    const view = renderNarrow(linked, 760, 720);
+    await settle(30);
+    const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
+    expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
+    expect(view.container.querySelector(".atlas-world")).toBeNull();
+    expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(linked.length);
   });
 });
 

@@ -17,3 +17,4 @@
 @import "./history.css" layer(legacy);
 @import "./ant-trail.css" layer(legacy);
 @import "./reduced-motion.css" layer(legacy);
+@import "./canvas-dock.css";
