@@ -187,7 +187,8 @@
   & .triage-blockers .triage-line > :last-child { flex: none; }
   & .inbox-decision-pill { font-size: var(--overview-meta); padding-inline: var(--space-1); }
   & .triage-blockers .triage-condition { flex: none; }
-  & .triage-blockers .triage-line { gap: var(--space-1); }
+  & .triage-blockers .triage-line { gap: var(--space-2); }
+  & .triage-blockers .triage-line:first-child .triage-condition { margin-left: auto; }
   & .triage-head:has(.inbox-decision-pill) .inbox-unread-pill { display: none; }
 }
 .atlas-stage[data-dense]:not([data-tiled]) .atlas-node {

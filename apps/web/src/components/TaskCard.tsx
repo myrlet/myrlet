@@ -334,7 +334,7 @@ function TriageBody({ model: m, density, suppressResult, summaryOnly }: {
         </div>
         {blockers.slice(0, limit).map(task => (
           <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
-            <span className={single && !expanded ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
+            <span className={single && !expanded && !summaryOnly ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
             {!shared && <span className="triage-condition">
               {summaryOnly && task.condition === "idle" ? "Idle or finish" : DEPENDENCY_LABELS[task.condition]}
             </span>}
