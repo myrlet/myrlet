@@ -34,7 +34,7 @@ import { useAtlasFocus } from "./atlas/useAtlasFocus";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
 import { tileBounds, tileDensity } from "./atlas/tiledLayout";
-import { useAtlasViewport, useStageSize } from "./atlas/useAtlasViewport";
+import { useAtlasViewport, useStageSize, type CameraBookmark } from "./atlas/useAtlasViewport";
 import { useRelationFocus } from "./atlas/useRelationFocus";
 import { useSpatialModel } from "./atlas/useSpatialModel";
 import { canvasSelection, useWorkspaceStore } from "../state/useWorkspaceStore";
@@ -80,6 +80,8 @@ export interface TaskGraphViewProps {
   /** Every loaded Task, so card highlighting and arrows follow global relations. */
   readonly relationIndex?: TaskRelationIndex;
 
+  readonly camera?: MutableRefObject<CameraBookmark | null>;
+  readonly previewTask?: string | null;
   readonly activeStatusLabel: string | null;
   /** Everything that should re-frame the camera: scope, mode, and narrowing. */
   readonly scopeKey: string;
@@ -118,7 +120,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     standaloneHistoryCount = 0,
     onOpenHistory,
   } = props;
-  const selected = useWorkspaceStore(canvasSelection);
+  const selection = useWorkspaceStore(canvasSelection);
+  const selected = props.previewTask ?? selection;
   const selectedTaskId = selected && allTasks.some(t => t.id === selected) ? selected : null;
   const setIsolated = useWorkspaceStore(s => s.setIsolated);
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
@@ -249,6 +252,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     zoomTo,
     flyTo,
   } = useAtlasViewport({
+    camera: tiled ? undefined : props.camera,
     viewport,
     metrics,
     stageRef,
@@ -497,7 +501,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     media.addEventListener?.("change", update);
     return () => media.removeEventListener?.("change", update);
   }, []);
-  const narrow = shortTouch || (viewport.width > 0 && viewport.width < NARROW_STAGE_WIDTH);
+  const narrow = shortTouch || (viewport.width > 0 && viewport.width <= NARROW_STAGE_WIDTH);
   const compactTasks = useMemo(() => narrow ? [
     ...spatial.groups.filter(group => !group.ended).flatMap(group => group.tasks),
     ...spatial.standalone,

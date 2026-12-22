@@ -1,0 +1,200 @@
+/* A viewport layer with transparent gaps. All camera geometry stays in the atlas. */
+.workspace-root {
+  --dock-edge: var(--space-4);
+  --dock-top: calc(var(--dock-edge) + env(safe-area-inset-top));
+  --dock-bottom: calc(var(--dock-edge) + env(safe-area-inset-bottom));
+  --dock-height: 44px;
+  --dock-clear: calc(var(--dock-top) + var(--dock-height) + var(--space-2));
+  --dock-foot: calc(var(--dock-bottom) + var(--dock-height) + var(--space-3));
+  --dock-shadow: var(--shadow-card), 0 4px 14px -7px color-mix(in srgb, var(--text-primary) 24%, transparent);
+  position: relative;
+}
+.workspace-chrome { position: absolute; inset: 0; background: transparent; pointer-events: none; }
+.workspace-bar { display: contents; }
+.dock-scope, .workspace-bar-right, .workspace-bar .projection-switch, .atlas-cluster-row.atlas-pill,
+.history-ledger-toggle, .signal-strip.attention, .workspace-notices, .digest {
+  position: absolute;
+  pointer-events: auto;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--dock-shadow);
+  height: var(--dock-height);
+  padding: var(--space-1);
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.dock-scope, .workspace-bar-right { top: var(--dock-top); gap: var(--space-1); }
+.dock-scope { left: var(--dock-edge); padding-left: var(--space-3); }
+.workspace-bar-left { gap: var(--space-2); }
+.workspace-bar-right { right: var(--dock-edge); }
+.workspace-quick { padding: 0; gap: 2px; }
+.workspace-quick::before, .workspace-bar-right .mode-switch::before {
+  content: ""; display: block; flex: none; width: 1px; height: 18px;
+  margin-inline: 2px var(--space-1); background: var(--border-subtle);
+}
+.workspace-bar-right .mode-switch { align-items: center; }
+.workspace-bar .mode-switch-list { background: transparent; border: none; }
+.workspace-bar .mode-switch-list .kbd { background: var(--bg-well); border-color: transparent; }
+.workspace-bar .telemetry-trigger { padding-inline: var(--space-1); width: var(--control-default); justify-content: center; }
+.workspace-bar .telemetry-trigger span { display: none; }
+.workspace-bar .fleet-trigger { padding-inline: var(--space-2); gap: var(--space-1); color: var(--text-muted); font-weight: 450; }
+.fleet-trigger .connection-dot[data-state="offline"] { background: transparent; border: 1.5px solid currentColor; width: 8px; height: 8px; }
+.workspace-bar .inbox-trigger[data-pending] { width: auto; gap: 6px; font-size: var(--text-sm); font-weight: 550; padding: 0 var(--space-2); color: var(--accent); }
+.dock-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding-inline: var(--space-1); border-radius: var(--radius-md); background: var(--accent); color: var(--accent-fg); font-size: var(--text-xs); }
+.workspace-bar .projection-switch { inset: auto auto var(--dock-bottom) 50%; transform: translateX(-50%); gap: var(--space-1); }
+.workspace-bar .projection-switch-btn { height: 34px; width: auto; padding-inline: var(--space-4); gap: var(--space-2); border-radius: var(--radius-lg); }
+.workspace-bar .projection-switch-btn[data-active="true"] { background: var(--control-primary-bg); color: var(--control-primary-fg); }
+.workspace-bar .projection-switch-btn[data-active="true"]::after { content: none; }
+.workspace-bar .projection-switch-btn:hover:not([data-active="true"]) { background: var(--bg-hover); }
+.atlas-cluster-left { left: var(--dock-edge); bottom: var(--dock-bottom); }
+.atlas-cluster-row.atlas-pill { position: relative; gap: 2px; }
+.atlas-pill-btn { width: var(--control-default); height: var(--control-default); }
+.atlas-board:has(.atlas-minimap) .atlas-stage { margin: 0; width: 100%; }
+.atlas-minimap { border-color: var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--dock-shadow); }
+.workspace-notices, .signal-strip.attention, .digest { top: var(--dock-clear); left: 50%; transform: translateX(-50%); z-index: var(--z-chrome); width: fit-content; max-width: 90vw; height: auto; min-height: 32px; }
+.digest { top: auto; bottom: var(--dock-foot); }
+.digest .signal-strip { border: none; }
+.digest-body { bottom: 100%; }
+/* The two lightweight readers share the right-hand anchor. */
+.workspace-stage > .workspace-drawer, .workspace-stage > .workspace-drawer.inbox-bench {
+  display: flex; position: absolute; inset: var(--dock-clear) var(--dock-edge) auto auto;
+  z-index: var(--z-workbench); width: min(432px, calc(100% - 2 * var(--dock-edge)));
+  max-height: calc(100% - var(--dock-clear) - var(--dock-foot));
+  height: min(640px, calc(100% - var(--dock-clear) - var(--dock-foot)));
+  border: 1px solid var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--shadow-overlay);
+}
+.workspace-stage > .workspace-drawer.inbox-bench { height: auto; }
+.inbox-bench .inbox-list { flex: 0 1 auto; scrollbar-gutter: auto; }
+.inbox-bench .inbox-task b { font: 500 var(--text-xs) var(--font-mono); color: var(--text-muted); margin-right: var(--space-1); }
+.inbox-bench .inbox-item:last-child { border-bottom: 0; }
+.workspace-stage:has(.workspace-drawer) > .workspace-split:not([inert]) { visibility: visible; }
+.workspace-stage > .workspace-page { inset: var(--dock-clear) var(--dock-edge) var(--dock-foot); border-radius: var(--radius-xl); border: 1px solid var(--border-default); }
+/* History uses the full reading surface. Keep the camera mounted behind it. */
+.topology-column .history-ledger, .topology-column .history-ledger[data-open="true"] {
+  position: absolute; inset: auto var(--dock-edge) var(--dock-bottom) auto;
+  height: var(--dock-height); width: max-content; background: transparent; border: 0; box-shadow: none;
+  display: block; container-type: normal;
+}
+.history-ledger-toggle { position: relative; width: max-content; padding-inline: var(--space-3); gap: var(--space-2); }
+.history-ledger-toggle[aria-expanded="true"] { background: var(--bg-selected); border-color: var(--selection-ring); }
+.history-ledger-toggle:hover { background: var(--bg-hover); }
+.history-ledger-toggle .history-ledger-chevron { order: 4; transform: rotate(-90deg); }
+.history-ledger-toggle[aria-expanded="true"] .history-ledger-chevron { transform: rotate(90deg); }
+.history-ledger-counts { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.dock-history-total { font: 500 var(--text-sm) var(--font-mono); color: var(--text-muted); }
+.history-ledger-drawer[data-open="false"] { display: none; }
+.history-ledger[data-open="true"] .history-ledger-drawer {
+  position: fixed; inset: var(--dock-clear) var(--dock-edge) var(--dock-foot); display: flex;
+  container-type: inline-size; overflow: hidden; border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl); background: var(--bg-surface); box-shadow: var(--shadow-card);
+}
+.history-ledger-drawer-inner { width: 100%; min-width: 0; }
+.dock-history-head { display: flex; align-items: center; gap: var(--space-2); min-height: 44px; padding-inline: var(--space-4); }
+.dock-history-head span { font-size: var(--type-fact); color: var(--text-muted); }
+.history-ledger-tools { height: 44px; }
+.worker-sections-inner { background: var(--bg-surface); padding-inline: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); }
+.worker-sections .timeline-tools { background: var(--bg-surface); top: 0; }
+.worker-slots-view { padding-block: var(--dock-clear) var(--dock-foot); background: var(--workspace-dots) 0 0 / 24px 24px; }
+.worker-slots-view .worker-sections { padding-block: 0; scroll-padding-block: var(--space-3); background: none; }
+.atlas-stage.atlas-stage-compact { padding-block: var(--dock-clear) var(--dock-foot); scroll-padding-block: var(--dock-clear) var(--dock-foot); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-stage > .workspace-drawer, .history-ledger-drawer[data-open="true"] { transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-base) var(--ease-settle); }
+  @starting-style {
+    .workspace-stage > .workspace-drawer { opacity: 0; transform: translateY(-4px); }
+    .history-ledger-drawer[data-open="true"] { opacity: 0; transform: translateY(4px); }
+  }
+}
+@media (max-width: 1119px) {
+  .workspace-bar .mode-switch-list { padding-inline: var(--space-2); }
+  .workspace-bar .mode-switch-list > span, .dock-inbox-label { display: none; }
+  .workspace-bar .brand-name { display: none; }
+  .workspace-bar .workspace-nav-slash { display: none; }
+  .workspace-bar .quick-status { padding-inline: var(--space-1); }
+}
+@media (max-width: 940px) {
+  .workspace-root { --dock-edge: var(--space-3); }
+  .workspace-quick .quick-status { display: none; }
+  .workspace-bar .projection-switch-btn > span { display: inline; }
+  .workspace-bar-right { gap: 0; }
+}
+/* Move the switch just far enough for the whole camera toolbar to remain accessible. */
+@media (min-width: 860px) and (max-width: 1023px) {
+  .workspace-bar .projection-switch { left: max(50%, 496px); }
+}
+@media (max-width: 859px) {
+  .atlas-cluster-left { bottom: var(--dock-foot); }
+  .workspace-bar .projection-switch { left: var(--dock-edge); transform: none; }
+  .workspace-bar .projection-switch-btn { padding-inline: var(--space-3); }
+  .workspace-root:has(.atlas-cluster) .workspace-drawer { max-height: calc(100% - var(--dock-clear) - var(--dock-foot) - 52px); }
+}
+@media (max-width: 760px) {
+  .workspace-bar .fleet-trigger .fleet-trigger-icon { display: none; }
+  .workspace-bar .fleet-trigger { display: inline-flex; }
+}
+@media (max-width: 639px) {
+  .workspace-root { --dock-edge: var(--space-2); --dock-height: 42px; }
+  .workspace-bar .workspace-quick { width: auto; gap: 0; }
+  .workspace-bar .workspace-quick:before, .workspace-bar-right .mode-switch:before, .workspace-bar .telemetry-trigger { display: none; }
+  .workspace-bar .fleet-trigger { padding-inline: var(--space-1); font-size: var(--text-xs); }
+  .workspace-bar .space-picker-value { max-width: 68px; }
+  .workspace-bar .space-picker-trigger { width: auto; max-width: 92px; }
+  .workspace-bar .inbox-trigger[data-pending] { width: auto; gap: 3px; padding-inline: var(--space-1); }
+  .workspace-bar .projection-switch-btn { width: auto; height: var(--control-default); padding-inline: var(--space-2); gap: var(--space-1); }
+  .workspace-bar .projection-switch { height: var(--dock-height); }
+  .history-ledger-toggle { padding-inline: var(--space-2); gap: var(--space-1); }
+  .history-ledger-toggle .history-ledger-chevron, .dock-history-total { display: none; }
+  .dock-scope { padding-inline: var(--space-1); gap: 0; }
+  .worker-sections { padding-inline: var(--dock-edge); }
+  .worker-sections-inner { padding-inline: var(--space-2); }
+}
+@media (max-width: 380px) {
+  .workspace-bar .fleet-trigger { width: var(--control-default); padding: 0; justify-content: center; }
+  .workspace-bar .fleet-trigger > :not(.connection-dot) { display: none; }
+  .workspace-bar .projection-switch-btn svg { display: none; }
+  .workspace-bar .space-picker-value { max-width: 54px; }
+}
+
+/* The user owns the Inbox anchor. Selection never moves the camera or the panel. */
+.dock-reader-title, .dock-extra-tools { display: flex; align-items: center; min-width: 0; gap: var(--space-2); }
+.workspace-stage > .workspace-drawer.inbox-bench[data-left] { left: var(--dock-edge); right: auto; }
+@media (max-width: 639px) { .bench.inbox-bench .bench-bar .dock-side { display: none; } }
+.workspace-stage > .workspace-drawer.inbox-bench[data-folded] { width: 232px; container-type: normal; max-width: calc(100% - 2 * var(--dock-edge)); }
+.inbox-bench[data-folded] > :not(.bench-bar) { display: none; }
+.inbox-bench[data-folded] .bench-bar { border-bottom: 0; }
+.bench.inbox-bench .bench-bar .dock-resume { width: auto; font-weight: 550; }
+.inbox-bench[data-read-only] :is(.inbox-custom,.inbox-decision-actions,.inbox-choice-btn .kbd) { display: none; }
+.inbox-bench[data-read-only] .inbox-choice-btn { min-height: var(--control-default); padding-block: var(--space-1); color: var(--text-secondary); }
+.inbox-bench[data-read-only] .inbox-decision-form { gap: var(--space-1); margin-top: var(--space-1); padding-top: var(--space-2); }
+.dock-machine { display: block; max-width: 128px; }
+.dock-extra-tools { gap: 2px; }
+@media (max-width: 1039px) {
+  .dock-extra-tools { position: absolute; bottom: calc(100% + var(--space-2)); left: 0; background: var(--bg-raised); padding: var(--space-1); border-radius: var(--radius-xl); border: 1px solid var(--border-default); box-shadow: var(--dock-shadow); }
+}
+.slot-timeline:not([data-timed]) .timeline-axis { grid-template-columns: 1fr auto; }
+.dock-identity, .dock-updated { color: var(--text-muted); font-size: var(--type-meta); font-variant-numeric: tabular-nums; }
+.dock-identity { width: 11ch; font-family: var(--font-mono); }
+.dock-updated { min-width: 112px; text-align: end; }
+@container lanes (max-width: 830px) {
+  .dock-identity, .dock-updated { display: none; }
+}
+@container lanes (min-width: 831px) {
+  .slot-timeline:not([data-timed]):has(.slot-decision) .timeline-label { display: grid; grid-template-columns: minmax(0, 1fr) 90px; }
+  .slot-timeline:not([data-timed]):has(.slot-decision) .timeline-axis { padding-right: 102px; }
+  .slot-timeline:not([data-timed]) .slot-open .task-card-status { min-width: 86px; }
+}
+@container (min-width: 520px) and (max-width: 680px) {
+  .history-ledger-drawer-inner .history-ledger-tools { position: absolute; padding-inline: 0; }
+  .history-ledger-tools input { width: 115px; }
+}
+.dock-history-head h2 { font-size: var(--type-panel-title); margin: 0; font-weight: 600; }
+.history-ledger .history-ledger-tools { flex-shrink: 0; }
+.history-ledger .history-ledger-body { scrollbar-gutter: stable; }
+.atlas-stage[data-low-zoom][data-readable] .triage[data-status="held"] .triage-blockers .triage-line:nth-child(3) { display: flex; }
+.workspace-root:has(.history-ledger[data-open=true]) .workspace-quick { display: none; }
+@container (max-width: 519px) {
+  .history-ledger .history-ledger-tools { position: static; justify-content: flex-start; padding: 0 var(--space-3); height: auto; flex-wrap: wrap; padding-bottom: var(--space-2); }
+  .history-ledger .history-ledger-tools input { order: 3; min-width: 100%; }
+  .history-ledger .history-ledger-tools button:first-of-type { margin-right: auto; }
+}

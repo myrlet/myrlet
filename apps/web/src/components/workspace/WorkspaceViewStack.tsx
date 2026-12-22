@@ -13,6 +13,7 @@ import { TASK_STATUS_META } from "../../format";
 import { statusSetIncludes } from "../../model/taskFilters";
 import { partitionTopologyTasks } from "../../model/topologyPartition";
 import { TaskGraphView } from "../TaskGraphView";
+import type { CameraBookmark } from "../atlas/useAtlasViewport";
 import type { TaskGraphControls } from "../TaskGraphView";
 import { ByWorkerCanvas } from "../workers/ByWorkerCanvas";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
@@ -21,7 +22,8 @@ import type { FinderPosition } from "./TaskListPanel";
 const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ default: module.TaskListPanel })));
 
 export function WorkspaceViewStack({
-  model,
+  model, historyOpen, onHistoryOpenChange,
+  previewTask,
   nav,
   workspaceRef,
   atlasRef,
@@ -29,6 +31,9 @@ export function WorkspaceViewStack({
   relationTasks,
   searchSession,
 }: {
+  readonly historyOpen: boolean;
+  readonly onHistoryOpenChange: (open: boolean) => void;
+  readonly previewTask?: string | null;
   readonly model: ReturnType<typeof useWorkspaceModel>;
   readonly nav: ReturnType<typeof useWorkspaceNavigation>;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
@@ -42,6 +47,7 @@ export function WorkspaceViewStack({
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const surface = useWorkspaceStore((s) => s.surface?.kind);
   const boardMode = surface !== "list";
+  const camera = useRef<CameraBookmark | null>(null);
   const finderPosition = useRef<FinderPosition | null>(null);
   useEffect(() => {
     if (boardMode && nav.reading?.origin !== "List") finderPosition.current = null;
@@ -68,8 +74,7 @@ export function WorkspaceViewStack({
   const activeStatusLabel =
     tasksStatuses.length === 0 ? null : tasksStatuses.map((status) => TASK_STATUS_META[status].label).join(", ");
 
-  const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
-  const setHistoryOpen = (open: boolean) => setHistoryChoice({ space: currentSpace, open });
+  const setHistoryOpen = onHistoryOpenChange;
   const history = useMemo(
     () => (projection === "workers" ? partitionTopologyTasks(scopedTasks, "workers") : topology),
     [projection, scopedTasks, topology],
@@ -82,16 +87,19 @@ export function WorkspaceViewStack({
   const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
 
   const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
-  const historyOpen = standaloneHistoryCount > 0 && (historyChoice?.space === currentSpace ? historyChoice.open : historyOnly);
 
+  useEffect(() => {
+    if (!historyOpen || !surface || surface === "task" || (historyOnly && surface !== "inbox" && surface !== "chat")) return;
+    setHistoryOpen(false);
+  }, [surface, historyOpen, historyOnly, setHistoryOpen]);
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const located = useWorkspaceStore(s => s.locatedTaskId);
   useEffect(() => {
     if (located && projection === "topology") {
-      setHistoryChoice({ space: currentSpace, open: false });
+      setHistoryOpen(false);
       setFlyToTaskId(located);
     }
-  }, [located, projection, currentSpace]);
+  }, [located, projection, setHistoryOpen]);
   const focusTaskOnCanvas = (id: string) => {
     locateTask(id);
     setFlyToTaskId(id);
@@ -121,6 +129,9 @@ export function WorkspaceViewStack({
               <div className="topology-canvas-pane" inert={historyOpen || undefined}>
                 {projection === "topology" ? (
                   <TaskGraphView
+                    camera={camera}
+                    previewTask={previewTask}
+                    storageKey="myrlet.atlas.positions.unified"
                     tasks={matchingCards}
                     allTasks={topology.canvasTasks}
                     relationIndex={model.graph}
@@ -151,13 +162,14 @@ export function WorkspaceViewStack({
                     tasks={scopedTasks}
                     workers={workers}
                     relationTasks={relationTasks}
-                    selectedTaskId={located}
+                    selectedTaskId={previewTask ?? located}
                     onSelectTask={(id, order) => nav.open(id, "By Worker", order)}
                   />
                 )}
               </div>
               <StandaloneHistoryLedger
                 key={currentSpace}
+                readingId={nav.reading?.origin === "History" ? nav.reading.id : undefined}
                 archiveOnly={model.archiveOnly}
                 workers={workers}
                 finished={history.standaloneFinished}
@@ -165,7 +177,10 @@ export function WorkspaceViewStack({
                 selectedTaskId={selectedTaskId}
                 onSelectTask={(id, order) => nav.open(id, "History", order)}
                 open={historyOpen}
-                onToggleOpen={setHistoryOpen}
+                onToggleOpen={open => {
+                  if (open && (surface === "inbox" || surface === "chat")) onCloseListPanel();
+                  setHistoryOpen(open);
+                }}
               />
             </div>
           </div>

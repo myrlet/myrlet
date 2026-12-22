@@ -52,8 +52,8 @@ const READING_SCALE = 0.85;
 export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
-/** Below this stage width the default frame shows one root card instead of the atlas. */
-export const NARROW_STAGE_WIDTH = 640;
+/** Below this stage width a scrollable list replaces an unreadably small atlas. */
+export const NARROW_STAGE_WIDTH = 800;
 const MOBILE_ROOT_SCALE = 1;
 const MOBILE_ROOT_TOP = 56;
 
@@ -202,7 +202,7 @@ export function initialAtlasView(
   positions: ReadonlyMap<string, AtlasPosition>,
   focus?: AtlasPosition,
 ): AtlasView {
-  if (width < NARROW_STAGE_WIDTH) {
+  if (width <= NARROW_STAGE_WIDTH) {
     const first = [...anchors].sort((a, b) => a.y - b.y || a.x - b.x)[0];
     /* A flat board has no group anchor, so fall back to its top-left card. */
     const root =

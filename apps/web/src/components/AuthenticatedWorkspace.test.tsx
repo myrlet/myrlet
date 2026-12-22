@@ -44,6 +44,7 @@ function Harness({
   refreshSnapshot,
   lastSyncedAtMs,
   tasks = [TARGET, OTHER, ENDED],
+  workers = [WORKER],
   settings = { requireWorkerApproval: false },
   settingsError = null,
   adminAuthorization = "confirmed",
@@ -56,6 +57,7 @@ function Harness({
   readonly refreshSnapshot?: () => Promise<void>;
   readonly lastSyncedAtMs?: number;
   readonly tasks?: readonly SnapshotTaskSummary[];
+  readonly workers?: readonly WorkerRecord[];
   readonly settings?: { requireWorkerApproval: boolean } | null;
   readonly settingsError?: string | null;
   readonly adminAuthorization?: "unknown" | "confirmed" | "denied";
@@ -82,7 +84,7 @@ function Harness({
     accessRevision: 0,
     snapshot: null,
     tasks,
-    workers: [WORKER] as readonly WorkerRecord[],
+    workers,
     spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
     selectedTask: selectedTaskId ? makeTaskRecord(selectedTaskId, selection && {
       ...taskStateOf(selection),
@@ -239,6 +241,36 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     }
   });
 
+  it("returns from History to the same projection using the dock", () => {
+    render(<Harness calls={[]} tasks={[TARGET, ENDED]} />);
+    const toggle = screen.getByRole("button", {name: /^History/});
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", {name: "Topology"}));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps History, its query, and the reading row behind Task detail", async () => {
+    render(<Harness calls={[]} tasks={[TARGET, OTHER, ENDED]} />);
+    const ledger = within(screen.getByRole("region", { name: "History ledger" }));
+    fireEvent.click(ledger.getByRole("button", { name: /^History/ }));
+    fireEvent.click(ledger.getByRole("button", { name: "Search history" }));
+    const search = ledger.getByRole("searchbox", { name: "Search history" });
+    fireEvent.change(search, { target: { value: "Ended" } });
+    const row = ledger.getByText("Ended visible").closest<HTMLButtonElement>(".history-ledger-row")!;
+    fireEvent.click(row);
+    expect(await screen.findByRole("dialog", { name: "Task workbench" })).toBeTruthy();
+    expect(ledger.getByRole("button", { name: /^History/, hidden: true }).getAttribute("aria-expanded")).toBe("true");
+    expect((ledger.getByRole("searchbox", { name: "Search history", hidden: true }) as HTMLInputElement).value).toBe("Ended");
+    expect(row.dataset.reading).toBe("true");
+
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Task workbench" }), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    expect(row.dataset.returned).toBe("true");
+    expect(ledger.getByRole("button", { name: /^History/, hidden: true }).getAttribute("aria-expanded")).toBe("true");
+    expect((ledger.getByRole("searchbox", { name: "Search history", hidden: true }) as HTMLInputElement).value).toBe("Ended");
+  });
+
   it("keeps the canvas in its normal state when History opens an archived Task", async () => {
     render(<Harness calls={[]} tasks={[TARGET, OTHER, { ...ENDED, archivedAtMs: 10 }]} />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
@@ -384,6 +416,14 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.click(workers);
     expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
     expect(screen.queryByRole("group", { name: "Canvas filters" })).toBeNull();
+  });
+
+  it("states an all-offline fleet once in the Workers entry", () => {
+    const offline = ["a", "b", "c"].map(id => makeWorker(id, { name: id, online: false }));
+    render(<Harness calls={[]} tasks={[OTHER]} workers={offline} />);
+    const workers = screen.getByRole("button", { name: /Workers 0\/3/ });
+    expect(workers.textContent).toContain("3 workers offline");
+    expect((document.body.textContent?.match(/offline/gi) ?? [])).toHaveLength(1);
   });
 
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {

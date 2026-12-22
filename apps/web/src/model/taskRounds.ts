@@ -123,6 +123,6 @@ export function roundOutcomeLabel(
   endedAtMs: number | null,
 ): string {
   if (endedAtMs === null) return "Open";
-  return reason === null ? "Settled" : `Settled · ${ROUND_END_REASON_LABELS[reason]}`;
+  return !reason || !ROUND_END_REASON_LABELS[reason] ? "Settled" : `Settled · ${ROUND_END_REASON_LABELS[reason]}`;
 }
 

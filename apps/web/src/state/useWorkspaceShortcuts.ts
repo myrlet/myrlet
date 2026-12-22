@@ -31,6 +31,7 @@ export function useWorkspaceShortcuts({
         return;
       }
       if (event.key === "Escape") {
+        if (document.querySelector('.history-ledger[data-open="true"]')) return;
         if (filterApplied) clearFilter();
         else if (state.locatedTaskId) clearWorkspace();
         return;

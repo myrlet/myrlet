@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Ref } from "react";
-import { GitFork, Grid2X2, ListRestart, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
+import { Ellipsis, GitFork, Grid2X2, ListRestart, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { MAX_SCALE, MIN_FIT_SCALE, MIN_SCALE } from "./atlasViewport";
@@ -68,8 +68,11 @@ export function AtlasToolbar({
   hasManualPositions,
   onArrange,
 }: AtlasToolbarProps) {
+  const [more, setMore] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const mapTrigger = useRef<HTMLButtonElement>(null);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const moreTools = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(
     () => typeof document !== "undefined" && document.fullscreenElement !== null,
   );
@@ -81,6 +84,26 @@ export function AtlasToolbar({
     document.addEventListener("fullscreenchange", onFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
+  useEffect(() => {
+    if (!more) return;
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target;
+      if (target instanceof Node && (moreTools.current?.contains(target) || moreTrigger.current?.contains(target))) return;
+      setMore(false);
+    };
+    const dismissKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setMore(false);
+      moreTrigger.current?.focus({ preventScroll: true });
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", dismissKey);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", dismissKey);
+    };
+  }, [more]);
 
   const toggleFullscreen = (): void => {
     if (document.fullscreenElement !== null) {
@@ -96,9 +119,19 @@ export function AtlasToolbar({
     setMapOpen(false);
     mapTrigger.current?.focus({ preventScroll: true });
   }
+  function closeMore() {
+    setMore(false);
+    moreTrigger.current?.focus({ preventScroll: true });
+  }
   return (
     <div className="atlas-cluster atlas-cluster-left" onKeyDown={event => {
-      if (event.key !== "Escape" || !mapOpen || !isPlainKey(event)) return;
+      if (event.key !== "Escape" || !isPlainKey(event)) return;
+      if (more) {
+        event.preventDefault();
+        closeMore();
+        return;
+      }
+      if (!mapOpen) return;
       event.preventDefault();
       closeMap();
     }}>
@@ -120,10 +153,14 @@ export function AtlasToolbar({
         <Tool label="Zoom in" glyph={Plus} hint="Zoom in (+)" shortcut="+" onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label="Fit view" glyph={Scan} hint="Fit view (F)" shortcut="f" onClick={onFit} />
+        <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
+          hint={mapOpen ? "Toggle minimap (M) · Hide minimap" : "Toggle minimap (M) · Show minimap"} shortcut="m"
+          onClick={() => { if (!mapOpen) setMore(false); setMapOpen(open => !open); }} />
+        <button ref={moreTrigger} type="button" className="atlas-pill-btn" title="More canvas tools" aria-label="More canvas tools"
+          aria-expanded={more} onClick={() => { if (!more) setMapOpen(false); setMore(!more); }}><Ellipsis size={16} /></button>
+        {more && <div ref={moreTools} className="dock-extra-tools" role="group" aria-label="More canvas tools">
         <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
           hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
-        <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
-          hint={mapOpen ? "Toggle minimap (M) · Hide minimap" : "Toggle minimap (M) · Show minimap"} shortcut="m" onClick={() => setMapOpen(open => !open)} />
         <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
           hint={!selectedTaskId ? "Toggle related nodes · Locate a task in List first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
           onClick={onIsolateSelected} />
@@ -132,6 +169,7 @@ export function AtlasToolbar({
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label={fullscreenLabel} hint={`${fullscreenLabel} (⌘⇧F)`} glyph={fullscreen ? Minimize2 : Maximize2} shortcut="ControlOrMeta+Shift+f" onClick={toggleFullscreen}
           unavailable={!document.fullscreenEnabled} />
+        </div>}
       </div>
       {mapOpen && bounds !== null && (
         <AtlasMinimap tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}

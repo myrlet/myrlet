@@ -1,5 +1,5 @@
 import { Button } from "../shared/ui/Button";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
 import { useSpaceFeed } from "../state/useSpaceFeed";
@@ -12,6 +12,7 @@ import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceModel } from "../state/useWorkspaceModel";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
+import { partitionTopologyTasks } from "../model/topologyPartition";
 import { useInbox } from "../state/useInbox";
 import { ShortcutsModal } from "./ShortcutsModal";
 
@@ -68,6 +69,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const inboxOpen = surface === "inbox" || fromInbox;
   const chatOpen = surface === "chat";
   const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession, inboxMessageId);
+  const [previewTask, setPreviewTask] = useState<string | null>(null);
+  const pendingCount = Array.from(inbox.summaryByTask.values()).reduce((n, t) => n + t.pendingDecisionCount, 0) ||
+    inbox.messages.filter(m => m.decision && !m.answer && !m.withdrawnAtMs).length;
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
   const docsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -110,18 +114,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const selectProjection = useCallback(
-    (next: WorkspaceProjection) => {
-      const { layoutMode: current, surface } = useWorkspaceStore.getState();
-      if (surface?.kind === "documents") {
-        closeSurface();
-        if (current !== next) setProjection(next);
-        return;
-      }
-      switchCanvasLayout(workspaceRef.current, next === current ? undefined : () => setProjection(next));
-    },
-    [closeSurface, setProjection],
-  );
   /** Chrome joins the inert background while the workbench is modal. */
   const atlasRef = useRef<TaskGraphControls | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -150,6 +142,37 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     focusWorkerName,
   } = model;
 
+  const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
+  const history = useMemo(
+    () => (projection === "workers" ? partitionTopologyTasks(model.scopedTasks, "workers") : model.topology),
+    [projection, model.scopedTasks, model.topology],
+  );
+  const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
+  const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
+  const historyOpen = standaloneHistoryCount > 0 &&
+    (historyChoice?.space === currentSpace ? historyChoice.open : historyOnly);
+  const historyChosenOpen = historyChoice?.space === currentSpace && historyChoice.open;
+  const setHistoryOpen = useCallback(
+    (open: boolean) => setHistoryChoice({ space: currentSpace, open }),
+    [currentSpace],
+  );
+  const selectProjection = useCallback(
+    (next: WorkspaceProjection) => {
+      const { layoutMode: current, surface } = useWorkspaceStore.getState();
+      if (historyChosenOpen) {
+        setHistoryChoice({space:currentSpace, open:false});
+        if (current !== next) setProjection(next);
+        return;
+      }
+      if (surface?.kind === "documents") {
+        closeSurface();
+        if (current !== next) setProjection(next);
+        return;
+      }
+      switchCanvasLayout(workspaceRef.current, next === current ? undefined : () => setProjection(next));
+    },
+    [closeSurface, setProjection, currentSpace, historyChosenOpen],
+  );
   const activeSpace = tasks.find(t => t.kind === "execution" && t.status === "running")?.spaceId
     ?? tasks.find(t => t.kind === "execution" && !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
   const [scope, setScope] = useState<string>();
@@ -284,6 +307,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
           {/* Drafts can only be left through the document's guarded close action. */}
           <div className="contents" inert={editingDocument || undefined}>
             <WorkspaceChrome
+              historyOpen={historyOpen}
               client={hub.clientRef.current}
               canInspectWebhooks={hub.adminAuthorization === "confirmed" && !!hub.clientRef.current}
               connection={hub.connection}
@@ -302,6 +326,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               chatTriggerRef={chatTriggerRef}
               docsTriggerRef={docsTriggerRef}
               hasUnread={inbox.hasUnread}
+              pendingCount={pendingCount}
               perspective={perspective}
               activeCount={activeCount}
               onSelectPerspective={setPerspective}
@@ -340,10 +365,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               </div>
             )}
 
-            <DispatchNotices inbox={inbox} connected={connection === "connected"} />
+            <DispatchNotices connected={connection === "connected"} />
           </div>
           <div className="workspace-stage">
             <WorkspaceViewStack
+              historyOpen={historyOpen}
+              onHistoryOpenChange={setHistoryOpen}
+              previewTask={surface === "inbox" ? previewTask : null}
               model={model}
               nav={navigation}
               workspaceRef={workspaceRef}
@@ -367,6 +395,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               {inboxEnabled && inboxOpen && (
                 <InboxWorkbench
                   inbox={inbox}
+                  onPreview={setPreviewTask}
+                  pendingFirst={!!pendingCount && !inboxTarget?.taskId && !inboxMessageId}
                   workers={workers}
                   tasks={tasks}
                   connected={hub.connection === "connected"}

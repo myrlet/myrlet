@@ -38,6 +38,7 @@ export function SpaceAccess({ worker, access }: { worker: WorkerRecord; access: 
   const currentGrant = grants.value?.spaceId === space.id
     ? grants.value.grants.find((row) => row.workerId === worker.workerId)?.level ?? "none"
     : null;
+  const unavailable = grants.value !== undefined && grants.value?.spaceId !== space.id;
   const editable = Boolean(
     onSetGrant &&
     !implicit &&
@@ -98,9 +99,9 @@ export function SpaceAccess({ worker, access }: { worker: WorkerRecord; access: 
               ))}
             </MenuRadioGroup>
           </DropdownMenu>
-        ) : level ? <span>{level}</span> : grants.value === null
-          ? <button className="bench-copy" type="button" onClick={grants.retry}>Retry</button>
-          : <span role="status">Checking…</span>}
+        ) : level ? <span>{level}</span> : grants.value === undefined
+          ? <span role="status">Checking…</span>
+          : <button className="bench-copy" type="button" onClick={grants.retry}>Retry</button>}
       </div>
       {general && <div className="worker-grant text-muted" title="Default Space access">
         <span className="truncate">{general.name} · Default</span><span>{spaceAccess(worker, general.id)}</span>
@@ -115,7 +116,7 @@ export function SpaceAccess({ worker, access }: { worker: WorkerRecord; access: 
         {!implicit && !worker.revoked && worker.approval === "pending" && " Approval is required to claim tasks."}
         {worker.permissionTier === "owner" && !worker.revoked && " Owners can read tasks across Spaces."}
       </p>}
-      {!level && grants.value === null && <p className="worker-section-note" role="alert">Space grants unavailable.</p>}
+      {!level && unavailable && <p className="worker-section-note" role="alert">Space grants unavailable.</p>}
     </section>
   );
 }

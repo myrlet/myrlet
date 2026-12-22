@@ -204,6 +204,17 @@ it("finds the first older unread message without moving an existing selection", 
   expect(load).toHaveBeenCalledTimes(1);
 });
 
+it("continues paging when Pending is the initial view but the decision is older", () => {
+  const load = vi.fn();
+  render(<InboxWorkbench workers={[worker]} tasks={[]} connected pendingFirst fallbackRef={{ current: null }}
+    onOpenTask={vi.fn()} onClose={vi.fn()}
+    inbox={{ messages: [first], hasUnread: true, hasPendingDecisions: true, olderMatch: false, loading: false, marker: null,
+      error: null, load, hasMore: true, toggleRead: vi.fn() }} />);
+  expect(screen.getByRole("button", { name: "Pending" }).getAttribute("aria-pressed")).toBe("true");
+  expect(load).toHaveBeenCalledWith(true, false);
+  expect(screen.getByText("Finding messages…")).toBeTruthy();
+});
+
 it("scopes choice shortcuts to an actionable decision and keeps the custom draft", () => {
   const message = { ...first, decision: { choices: [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }] } };
   const answerMessage = vi.fn().mockResolvedValue(false);
@@ -329,4 +340,20 @@ it("renders every supplied choice, without giving the third or later choice a nu
   expect(radios[15].checked).toBe(true);
   fireEvent.keyDown(radios[15], { key: "Enter", metaKey: true, isComposing: true });
   expect(answerMessage).not.toHaveBeenCalled();
+});
+
+it("opens Pending first, previews the expanded task, and exposes the folded state", () => {
+  const onPreview = vi.fn();
+  render(<InboxWorkbench workers={[worker]} tasks={[]} connected pendingFirst onPreview={onPreview}
+    fallbackRef={{ current: null }} onOpenTask={vi.fn()} onClose={vi.fn()}
+    inbox={{ messages: [first, pending], hasUnread: true, olderMatch: false, loading: false, marker: null, error: null,
+      load: vi.fn(), hasMore: false, toggleRead: vi.fn(), answerMessage: vi.fn() }} />);
+  expect(screen.getByRole("button", { name: "Pending" }).getAttribute("aria-pressed")).toBe("true");
+  expect(messageButtons()).toHaveLength(1);
+  const minimize = screen.getByRole("button", { name: "Minimize Inbox" });
+  expect(minimize.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(messageButtons()[0]);
+  expect(onPreview).toHaveBeenLastCalledWith(pending.taskId);
+  fireEvent.click(minimize);
+  expect(screen.getByRole("button", { name: "Restore Inbox" }).getAttribute("aria-expanded")).toBe("false");
 });

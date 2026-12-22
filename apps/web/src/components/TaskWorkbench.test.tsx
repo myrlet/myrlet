@@ -101,6 +101,24 @@ describe("Floating workbench", () => {
     expect(screen.getByText("Duration").nextElementSibling?.textContent).toBe("1m 30s");
   });
 
+  it("adds an inline execution record only for terminal non-cancelled work", () => {
+    const failed = makeTaskRecord("failed-record", {
+      status: "failed",
+      rounds: emptyRoundStats({ observed: 1, settled: 1 }),
+      activityCount: 2,
+    });
+    const cancelled = makeTaskRecord("cancelled-record", {
+      status: "cancelled",
+      rounds: emptyRoundStats({ observed: 1, settled: 1 }),
+      activityCount: 2,
+    });
+    const dialog = open(failed, cancelled);
+    expect(screen.getByText("No deliverables recorded.")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Execution record" })).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: "j" });
+    expect(screen.queryByRole("region", { name: "Execution record" })).toBeNull();
+  });
+
   it("opens an Idle claim on Activity and keeps the selected view when it finishes", async () => {
     const idle = makeTaskRecord("live", {
       status: "idle", claimedWorkerId: "online", slotId: "slot-2", claimedAtMs: Date.now() - 600000,

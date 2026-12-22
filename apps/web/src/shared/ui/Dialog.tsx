@@ -64,6 +64,10 @@ export function Dialog({
             // A shortcut can originate anywhere on the canvas. A dismissed
             // menu item or replaced task card needs its stable fallback instead.
             const source = opener.current;
+            if (workbench) {
+              const current = document.querySelector<HTMLButtonElement>('.history-ledger-row[data-reading]');
+              if (current) return current;
+            }
             if (source?.isConnected && !source.closest('[role="menu"]') && !source.matches(":disabled")) {
               return source;
             }

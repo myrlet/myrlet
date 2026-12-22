@@ -30,6 +30,7 @@ vi.mock("../../state/DispatchContext", () => ({
       ["blink", { rounds: [{ number: 1, startedAtMs: 60, endedAtMs: 97 }] }],
       ["interrupted", { rounds: [{ number: 1, startedAtMs: 1, endedAtMs: 30, reason: "interrupted" }] }],
       ["live", { rounds: [{ number: 1, startedAtMs: 3000000, endedAtMs: null }] }],
+      ["offline-old", { rounds: [{ number: 1, startedAtMs: 1000000, endedAtMs: null }] }],
       ["idle", { rounds: [{ number: 1, startedAtMs: 100, endedAtMs: 200, reason: "idle" }] }],
     ]) }),
 }));
@@ -115,6 +116,17 @@ it("shows the last recorded boundary for an offline claim outside the fitted win
   const view = render(timeline([live, idle]));
   expect(view.getByText(/Round 1 ended at .*Before window/)).toBeTruthy();
   expect(view.container.querySelector('[data-state="Idle"]')).toBeNull();
+});
+
+it("keeps an all-offline Timeline on its last observed evidence instead of an empty live window", () => {
+  sample.clock = 3600000;
+  const offline = makeSnapshot("offline-old", { status: "running", workerOnline: false, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const view = render(timeline([offline]));
+  const axis = view.container.querySelector(".timeline-axis")!;
+  expect(axis.textContent).not.toContain("now");
+  expect(view.getByRole("button", { name: /Last observed Running.*End unknown/ })).toBeTruthy();
+  expect(view.queryByText(/Before window/)).toBeNull();
 });
 
 it("shows occupied idle time after interruption without extending the execution", () => {

@@ -115,16 +115,14 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
       const end = r.endedAtMs ?? (current ? online ? clock : r.startedAtMs : null);
       if (end == null || end < r.startedAtMs || r.startedAtMs > clock) continue;
       const facts = factsById.get(t.id);
-      if (end >= cutoff) {
-        const failed = r.number === t.rounds.observed && facts?.failed && facts.updatedAtMs >= t.updatedAtMs;
-        intervals.push({ start: r.startedAtMs, end, state: "Running", settled: r.endedAtMs != null,
-          point: r.endedAtMs == null && !online, task, round: r.number });
-        if (failed && r.endedAtMs != null) intervals.push({ start: r.startedAtMs, end, state: "Failed", task, round: r.number });
-      }
+      const failed = r.number === t.rounds.observed && facts?.failed && facts.updatedAtMs >= t.updatedAtMs;
+      intervals.push({ start: r.startedAtMs, end, state: "Running", settled: r.endedAtMs != null,
+        point: r.endedAtMs == null && !online, task, round: r.number });
+      if (failed && r.endedAtMs != null) intervals.push({ start: r.startedAtMs, end, state: "Failed", task, round: r.number });
       const following = rows[i + 1];
       const idle = t.status === "idle" && t.rounds.observed === r.number;
       const next = following?.number === r.number + 1 ? following.startedAtMs : idle ? online ? clock : end : null;
-      if ((r.reason === "idle" || r.reason === "interrupted") && next != null && next >= end && next >= cutoff && end <= clock) {
+      if ((r.reason === "idle" || r.reason === "interrupted") && next != null && next >= end && end <= clock) {
         intervals.push({ start: end, end: next, state: "Idle", point: idle && !online, task, round: r.number });
       }
     }
@@ -135,12 +133,17 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   }
   const loaded = [...lanes.values()].flatMap(lane => lane.intervals);
   const live = loaded.filter(row => row.state === "Running" && !row.settled && !row.point);
-  const latest = loaded.reduce((time, row) => Math.max(time, Math.min(clock, row.end)), cutoff);
-  const historical = auto && loaded.length > 0 && latest < clock && latest > cutoff;
+  const latest = loaded.length
+    ? loaded.reduce((time, row) => Math.max(time, Math.min(clock, row.end)), Number.NEGATIVE_INFINITY)
+    : clock;
+  // With no trustworthy live endpoint, keep the last observation instead of
+  // letting wall time stretch or empty the chart. The axis shows that timestamp.
+  const historical = auto && loaded.length > 0 && latest < clock && live.length === 0;
   const now = historical ? latest : clock;
-  const focus = live.length ? live : loaded.filter(row => row.state === "Running" && row.end === latest);
+  const focus = live.length ? live : loaded.filter(row => row.state === "Running" && !row.settled);
   const first = focus.reduce((start, row) => Math.min(start, row.start), now);
-  const since = auto ? Math.max(cutoff, now - Math.max(300000, (now - first) * 1.25)) : cutoff;
+  const windowStart = auto && historical ? now - hours * 3600000 : cutoff;
+  const since = auto ? Math.max(windowStart, now - Math.max(300000, (now - first) * 1.25)) : cutoff;
   const duration = now - since;
   const seconds = duration <= 600000;
   // Snapshot order changes with activity. Keep each machine's Slots together.
@@ -169,7 +172,8 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   }
   return <section className="slot-timeline" aria-label="Slot timeline" data-timed={!!hours || undefined}>
     <div className="timeline-tools">
-      <button aria-expanded={!!hours} onClick={() => { setAuto(true); setHours(hours ? 0 : 12); }}>{hours ? "▾" : "▸"} Timeline</button>
+      <button aria-pressed={!hours} onClick={() => setHours(0)}>Slots</button>
+      <button aria-pressed={!!hours} aria-expanded={!!hours} onClick={() => { setAuto(true); setHours(12); }}>Timeline</button>
       {!!hours && <><button aria-pressed={auto} title="Fit current rounds or the latest recorded activity within 12 hours" onClick={() => { setAuto(true); setHours(12); }}>Auto-fit</button>
         {[2, 12].map(h => <button key={h} aria-pressed={!auto && hours === h} onClick={() => { setAuto(false); setHours(h); }}>{h}h</button>)}
         {hasPoints && <span className="timeline-stale">○ Start only · end unknown</span>}
@@ -178,7 +182,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
     </div>
     <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={slotMix(workers, tasks).slots} since={since} now={now}>
       <div className="timeline-axis">
-        <span>Slot · Task</span>
+        <span>Slot · Task</span>{!hours && <span className="dock-updated">Last update</span>}
         {!!hours && <div ref={axis}>{ticks.map(tick => <time key={tick} style={{ left: `${tick}%` }}>
           {tick === 100 && !historical ? "now" : formatCompactDateTime(since + duration * tick / 100, seconds ? "second" : "minute").slice(seconds ? -8 : -5)}
         </time>)}</div>}
@@ -219,8 +223,10 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
                 {claim ? <button type="button" className="slot-open" aria-pressed={claim.id === selectedTaskId}
                   onFocus={() => onHover?.(claim.id)} onBlur={() => onHover?.(null)} onClick={() => onOpen?.(claim.id)}>
                   <span className="slot-number">{label}</span>
+                  {!hours && <span className="dock-identity truncate" aria-hidden="true">{claim.handle ? `@${claim.handle}` : `#${claim.id.slice(-6)}`}</span>}
                   <span className="slot-title" title={claim.title}>{claim.title || claim.id}</span>
-                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim} />}
+                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim} stale={worker.online && (!connected || !claim.workerOnline)} />}
+                  {!hours && <time className="dock-updated" dateTime={new Date(claim.updatedAtMs).toISOString()}>{formatCompactDateTime(claim.updatedAtMs)}</time>}
                 </button> : <SlotHistory label={label} intervals={intervals} onOpen={onOpen} />}
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"
                   onClick={() => onOpenInboxForTask(claim.id)}>{pending === 1 ? "Decision" : `${pending} decisions`}</button>}

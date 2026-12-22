@@ -552,7 +552,8 @@ export const TaskCard = memo(function TaskCard({
           {facts}
         </span>}
         <span className="triage-swap">
-          {compactRun ? <span /> : activity ? (
+          {compactRun ? <span className="dock-machine truncate">{worker.kind === "assigned" &&
+            [worker.label, slotLabel(task?.slotId ?? null)].filter(Boolean).join(" · ")}</span> : activity ? (
             <span className="activity-age truncate" data-tone={activity.tone} title={activity.text}>
               <span className="age-long">{activity.text}</span>
               <span className="age-short">{activity.tone === "active" ? activity.elapsed : `${activity.tone} ${activity.elapsed}`}</span>

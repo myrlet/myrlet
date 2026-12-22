@@ -23,6 +23,7 @@ import { Tooltip } from "../shared/ui/Tooltip";
 import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
+import { ExecutionRecord } from "./taskDetail/ExecutionRecord";
 import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
 import { useRoundDetail, useTaskRoundHistory } from "../state/useRoundHistory";
 import { QueueDiagnostic } from "./taskDetail/QueueDiagnostic";
@@ -73,6 +74,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     outgoing.client === clientRef.current && outgoing.access === hub.accessRevision ? outgoing : null;
   const task = selected ?? previous?.task;
   const switching = !!previous;
+  const inline = task?.kind === "execution" && isTaskTerminal(task) && task.status !== "cancelled" &&
+    (task.rounds.observed > 0 || task.activityCount > 0);
   useLayoutEffect(() => {
     if (outgoing && !switching) setOutgoing(null);
   }, [outgoing, switching]);
@@ -226,7 +229,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         },
       } : fallbackRef}
       actions={task && (
-        <div inert={switching}>
+        <div inert={switching} className="flex items-center">
           <TaskActions key={task.id} archiveRevision={hub.archiveRevision} task={task} clientRef={clientRef} onCopyText={onCopyText} />
         </div>
       )}
@@ -408,7 +411,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                             )}
                           </div>
                         </section>
-                      ) : <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+                      ) : inline && !hasOutput ? <p className="reading-empty-record" role="status">No deliverables recorded.</p>
+                        : <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />}
+                      {inline && <ExecutionRecord task={task} history={history} clientRef={clientRef} onCopyText={onCopyText}
+                        hint={hub.activityHint} openRound={number => openView("Round history", number)} openActivity={() => openView("Activity")} />}
                     </div>
                   </section>
                 </Activity>

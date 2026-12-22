@@ -35,7 +35,7 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
 }) {
   const { factsById, workers } = useTaskCardFacts();
   const nowMs = useTaskClock();
-  const [hours, setHours] = useState(12);
+  const [hours, setHours] = useState(0);
   const observations = useObservations(client, tasks, byWorker ? hours : 0, connected);
   const forecast = useMemo(() => estimates(tasks, observations, nowMs), [tasks, observations, nowMs]);
   const resolved = useMemo(() => tasks.map(t => {
