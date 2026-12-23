@@ -23,6 +23,7 @@ use tokio::sync::oneshot;
 use super::Env;
 use crate::CliError;
 
+mod events;
 mod tools;
 
 const MAX_MESSAGE_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
@@ -34,11 +35,12 @@ enum LineRead {
     TooLarge,
 }
 
-type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Vec<String>, Option<Value>)> + 'a>>;
+type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Vec<String>, Option<Value>, bool)> + 'a>>;
 
 enum Action {
     None,
     Response(Value),
+    Initialize(Value),
     Cancel(Option<String>),
     ToolCall {
         id: Value,
@@ -121,19 +123,27 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
     let mut reader = LineReader::new(reader);
     let mut pending: FuturesUnordered<PendingFuture<'_>> = FuturesUnordered::new();
     let mut cancellations: HashMap<String, oneshot::Sender<()>> = HashMap::new();
+    let mut event_feed = events::EventFeed::new();
+    let mut initialized = false;
     let mut eof = false;
     loop {
         if eof && pending.is_empty() {
+            event_feed.close();
             return Ok(());
         }
+        let events_active = event_feed.is_active();
         tokio::select! {
             biased;
-            Some((keys, response)) = pending.next(), if !pending.is_empty() => {
+            Some((keys, response, initialized_now)) = pending.next(), if !pending.is_empty() => {
                 for key in keys {
                     cancellations.remove(&key);
                 }
                 if let Some(response) = response {
                     emit(stdout, &response)?;
+                }
+                if initialized_now && !initialized {
+                    initialized = true;
+                    event_feed.start(env);
                 }
             }
             line = reader.next_line(), if !eof => {
@@ -181,10 +191,15 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                         let mut keys = Vec::new();
                         let mut steps = Vec::new();
                         let mut cancels = Vec::new();
+                        let mut initialize_in_batch = false;
                         for action in actions {
                             match action {
                                 Action::None => {}
                                 Action::Response(response) => {
+                                    steps.push(BatchStep::Response(response));
+                                }
+                                Action::Initialize(response) => {
+                                    initialize_in_batch = true;
                                     steps.push(BatchStep::Response(response));
                                 }
                                 Action::Cancel(key) => cancels.push(key),
@@ -224,13 +239,24 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                                     }
                                 }
                             }
-                            (keys, (!responses.is_empty()).then_some(Value::Array(responses)))
+                            (
+                                keys,
+                                (!responses.is_empty()).then_some(Value::Array(responses)),
+                                initialize_in_batch,
+                            )
                         });
                         pending.push(future);
                     }
                     message => match action_for_message(message, stderr) {
                         Action::None => {}
                         Action::Response(response) => emit(stdout, &response)?,
+                        Action::Initialize(response) => {
+                            emit(stdout, &response)?;
+                            if !initialized {
+                                initialized = true;
+                                event_feed.start(env);
+                            }
+                        }
                         Action::Cancel(key) => dispatch_cancel(&mut cancellations, key),
                         Action::ToolCall { id, name, arguments } => {
                             let (key, cancel) = register_call(&mut cancellations, &id);
@@ -238,11 +264,17 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                             let future: PendingFuture<'_> = Box::pin(async move {
                                 let reply =
                                     cancelable_tool(env, &name, arguments, cancel).await;
-                                (future_keys, Some(tool_response(id, reply)))
+                                (future_keys, Some(tool_response(id, reply)), false)
                             });
                             pending.push(future);
                         }
                     },
+                }
+            }
+            notification = event_feed.next(), if events_active => {
+                match notification {
+                    Some(frame) => emit(stdout, &frame)?,
+                    None => event_feed.close(),
                 }
             }
         }
@@ -328,7 +360,7 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
     };
     match method {
         "initialize" => match initialize(params) {
-            Ok(result) => Action::Response(success_response(id, result)),
+            Ok(result) => Action::Initialize(success_response(id, result)),
             Err((code, message)) => Action::Response(error_response(id, code, message)),
         },
         "ping" => Action::Response(success_response(id, json!({}))),
