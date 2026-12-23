@@ -408,6 +408,7 @@ async fn run_hub<W: Write, E: Write>(
             space,
             inbox_after,
             after_event,
+            epoch,
             round,
             timeout_seconds,
         } => {
@@ -424,6 +425,7 @@ async fn run_hub<W: Write, E: Write>(
                     space,
                     inbox_after,
                     after_event,
+                    epoch,
                     round,
                     timeout_seconds,
                 },

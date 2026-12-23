@@ -155,6 +155,19 @@ impl Impossible {
     }
 }
 
+/// Optional resumable Hub event-stream position carried by `watch`.
+#[derive(Debug, Clone, Default)]
+pub(super) struct EventCursor {
+    pub after_event: Option<u64>,
+    pub epoch: Option<String>,
+}
+
+impl EventCursor {
+    pub(super) fn new(after_event: Option<u64>, epoch: Option<String>) -> Self {
+        Self { after_event, epoch }
+    }
+}
+
 /// One parsed `watch`: either the global stream or a blocking wait.
 pub(super) struct Request {
     pub limit: Option<usize>,
@@ -175,6 +188,8 @@ pub(super) struct Request {
     pub inbox_after: Option<protocol::InboxCursor>,
     /// Resume the Hub event stream after this previously observed eventSeq.
     pub after_event: Option<u64>,
+    /// Previously observed event-stream epochId paired with `after_event`.
+    pub epoch: Option<String>,
     /// Wait for this Round to be durably settled.
     pub round: Option<u32>,
     pub timeout_seconds: Option<u64>,
@@ -224,7 +239,7 @@ pub(super) async fn watch<W: Write, E: Write>(
             return attention::watch_attention(
                 client,
                 request.space,
-                request.after_event,
+                EventCursor::new(request.after_event, request.epoch),
                 request.timeout_seconds,
                 json,
                 stdout,
@@ -237,7 +252,7 @@ pub(super) async fn watch<W: Write, E: Write>(
             return fleet::watch_fleet(
                 client,
                 target,
-                request.after_event,
+                EventCursor::new(request.after_event, request.epoch),
                 request.timeout_seconds,
                 json,
                 stdout,
@@ -259,7 +274,7 @@ pub(super) async fn watch<W: Write, E: Write>(
             return combined::watch_any(
                 client,
                 request.inbox_after,
-                request.after_event,
+                EventCursor::new(request.after_event, request.epoch),
                 request.timeout_seconds,
                 json,
                 stdout,
@@ -267,7 +282,15 @@ pub(super) async fn watch<W: Write, E: Write>(
             )
             .await;
         }
-        return stream(client, request.limit, request.after_event, json, stdout).await;
+        return stream(
+            client,
+            request.limit,
+            request.after_event,
+            request.epoch,
+            json,
+            stdout,
+        )
+        .await;
     }
     let target = Target::from_request(&request);
     targeted::watch(
@@ -286,6 +309,7 @@ async fn stream<W: Write>(
     client: &NativeClient,
     limit: Option<usize>,
     after_event: Option<u64>,
+    epoch: Option<String>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
@@ -298,7 +322,7 @@ async fn stream<W: Write>(
     }
     let mut emitted = 0usize;
     let mut backoff = Backoff::new();
-    let mut cursor: Option<(u64, Option<String>)> = after_event.map(|seq| (seq, None));
+    let mut cursor: Option<(u64, Option<String>)> = after_event.map(|seq| (seq, epoch));
     loop {
         let (after, epoch) = match &cursor {
             Some((seq, epoch)) => (Some(*seq), epoch.clone()),

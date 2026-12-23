@@ -533,6 +533,9 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "VDEF9MW1430B91M0", "--after-event", "1"],
         vec!["watch", "--after-event", "-1"],
         vec!["watch", "--after-event", "abc"],
+        vec!["watch", "--epoch", "epoch-old"],
+        vec!["watch", "--epoch", "epoch-old", "--until", "attention"],
+        vec!["watch", "--after-event", "1", "--epoch", ""],
         vec![
             "watch",
             "VDEF9MW1430B91M0",
@@ -2730,6 +2733,267 @@ async fn attention_watch_resumes_after_event_and_wakes_on_a_replayed_failure() {
         .expect("attention resume opens the event stream")
         .path;
     assert_eq!(event_path, "/v1/events?after_event=4");
+}
+
+#[tokio::test]
+async fn global_watch_epoch_round_trips_and_reports_epoch_mismatch() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "resyncRequired",
+            "createdAtMs": 70,
+            "payload": {
+                "resyncRequired": true,
+                "reason": "epochMismatch",
+                "requestedAfterEvent": 4,
+                "requestedEpoch": "epoch-old",
+                "currentEventSeq": 90,
+            },
+            "eventSeq": 90,
+            "epochId": "epoch-new",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "4",
+            "--epoch",
+            "epoch-old",
+            "--limit",
+            "1",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let lines = json_lines(&out);
+    assert_eq!(lines.len(), 2, "{out}");
+    assert_eq!(lines[1]["type"], "event");
+    assert_eq!(lines[1]["event"]["kind"], "resyncRequired");
+    assert_eq!(lines[1]["event"]["payload"]["reason"], "epochMismatch");
+    assert_eq!(lines[1]["event"]["eventSeq"], 90);
+    assert_eq!(lines[1]["event"]["epochId"], "epoch-new");
+    let event_path = hub
+        .all()
+        .into_iter()
+        .find(|request| request.path.starts_with("/v1/events"))
+        .expect("global watch opens the event stream")
+        .path;
+    assert_eq!(event_path, "/v1/events?after_event=4&epoch=epoch-old");
+}
+
+#[tokio::test]
+async fn attention_watch_epoch_mismatch_sets_resync_required_and_new_cursor() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "resyncRequired",
+            "createdAtMs": 70,
+            "payload": {
+                "resyncRequired": true,
+                "reason": "epochMismatch",
+                "requestedAfterEvent": 4,
+                "requestedEpoch": "epoch-old",
+                "currentEventSeq": 90,
+            },
+            "eventSeq": 90,
+            "epochId": "epoch-new",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            "4",
+            "--epoch",
+            "epoch-old",
+            "--until",
+            "attention",
+            "--timeout",
+            "1",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 90);
+    assert_eq!(decision["epochId"], "epoch-new");
+    let event_path = hub
+        .all()
+        .into_iter()
+        .find(|request| request.path.starts_with("/v1/events"))
+        .expect("attention resume opens the event stream")
+        .path;
+    assert_eq!(event_path, "/v1/events?after_event=4&epoch=epoch-old");
+}
+
+#[tokio::test]
+async fn attention_watch_defaults_to_stream_wake_and_confirms_authoritative_chat() {
+    let hub = Hub::default();
+    let baseline = "msg_00000000000000000000000000000041";
+    let mention = "msg_00000000000000000000000000000042";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, vec![chat_message(baseline, "myrlet", 100, &[])]);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "chat.owner_mentioned",
+            "createdAtMs": 300,
+            "payload": {
+                "eventId": "evt_chat",
+                "name": "chat.owner_mentioned",
+                "timestamp": "1970-01-01T00:00:00Z",
+                "data": {
+                    "message_id": mention,
+                    "space_id": "myrlet",
+                    "task_id": null,
+                    "mentions": ["owner"]
+                },
+                "cursor": null
+            },
+            "eventSeq": 7,
+            "epochId": "epoch-stream",
+        })],
+    );
+    set_event_delay(&hub, Duration::from_millis(250));
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "3",
+    ];
+    let (result, _) = tokio::join!(ok(&args, &url), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while chat_reads(&hub, "myrlet") == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        set_chat_messages(
+            &hub,
+            vec![
+                chat_message(mention, "myrlet", 300, &["owner"]),
+                chat_message(baseline, "myrlet", 100, &[]),
+            ],
+        );
+    });
+    assert_eq!(result.1, "");
+    let decision = parse_decision(&result.0);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["eventSeq"], 7);
+    assert_eq!(decision["epochId"], "epoch-stream");
+    let event_path = hub
+        .all()
+        .into_iter()
+        .find(|request| request.path.starts_with("/v1/events"))
+        .expect("attention attaches the event stream by default")
+        .path;
+    assert_eq!(event_path, "/v1/events");
+}
+
+#[tokio::test]
+async fn attention_watch_falls_back_to_polling_when_the_event_stream_is_unavailable() {
+    let hub = Hub::default();
+    let baseline = "msg_00000000000000000000000000000051";
+    let mention = "msg_00000000000000000000000000000052";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, vec![chat_message(baseline, "myrlet", 100, &[])]);
+    hub.scripted_server_errors
+        .lock()
+        .unwrap()
+        .insert("GET /v1/events".to_string(), 1);
+    let url = start(hub.clone()).await;
+    let args = [
+        "--json",
+        "watch",
+        "--until",
+        "attention",
+        "--space",
+        "myrlet",
+        "--timeout",
+        "3",
+    ];
+    let (result, _) = tokio::join!(run(&args, Some(&url), Some("admin-token")), async {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while chat_reads(&hub, "myrlet") == 0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        set_chat_messages(
+            &hub,
+            vec![
+                chat_message(mention, "myrlet", 300, &["owner"]),
+                chat_message(baseline, "myrlet", 100, &[]),
+            ],
+        );
+    });
+    let (code, out, err) = result;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["resyncRequired"], true);
+    assert!(chat_reads(&hub, "myrlet") >= 2);
+    assert!(event_requests(&hub) >= 1);
+}
+
+#[tokio::test]
+async fn attention_watch_keeps_resync_required_from_its_default_event_stream() {
+    let hub = Hub::default();
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "resyncRequired",
+            "createdAtMs": 70,
+            "payload": {
+                "resyncRequired": true,
+                "reason": "evicted",
+                "currentEventSeq": 44,
+            },
+            "eventSeq": 44,
+            "epochId": "epoch-restart",
+        })],
+    );
+    let url = start(hub.clone()).await;
+    let (code, out, err) = run(
+        &["--json", "watch", "--until", "attention", "--timeout", "1"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    let decision = parse_decision(&out);
+    assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["resyncRequired"], true);
+    assert_eq!(decision["eventSeq"], 44);
+    assert_eq!(decision["epochId"], "epoch-restart");
 }
 
 #[tokio::test]

@@ -545,8 +545,11 @@ enum Verb {
     /// --space scopes --until attention Space Chat mention polling; --after supplies the Inbox
     /// cursor for inbox/any (Admin and Owner-tier Worker credentials share Inbox visibility).
     /// --after-event resumes the Hub event stream from a previously observed eventSeq for the
-    /// global stream and --until attention, settled, or any; --json events include eventSeq and
-    /// epochId. --timeout bounds the whole wait and reaching it exits 8.
+    /// global stream and --until attention, settled, or any; optional --epoch carries the saved
+    /// epochId so a restarted Hub can report resyncRequired. --until attention attaches the live
+    /// high-signal event stream as an immediate wake hint and falls back to polling when it is
+    /// unavailable. --json events include eventSeq and epochId. --timeout bounds the whole wait
+    /// and reaching it exits 8.
     ///
     /// Credential: Owner or Admin.
     Watch {
@@ -575,6 +578,9 @@ enum Verb {
         /// --until attention, settled, or any)
         #[arg(long, value_name = "SEQ", value_parser = clap::value_parser!(u64))]
         after_event: Option<u64>,
+        /// Previously observed event-stream epochId to pair with --after-event
+        #[arg(long, value_name = "ID")]
+        epoch: Option<String>,
         /// Whole-wait bound in seconds (targeted, fleet, or Inbox wait only)
         #[arg(long, value_name = "SECONDS",
               value_parser = clap::value_parser!(u64).range(1..=86_400))]

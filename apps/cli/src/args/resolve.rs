@@ -354,6 +354,7 @@ impl Verb {
                 round,
                 after,
                 after_event,
+                epoch,
                 timeout,
             } => {
                 task::distinct(&task_ids)?;
@@ -374,6 +375,16 @@ impl Verb {
                     return Err(usage(
                         "--after applies only to --until inbox or --until any",
                     ));
+                }
+                if epoch.is_some() && after_event.is_none() {
+                    return Err(usage("--epoch requires --after-event"));
+                }
+                if let Some(epoch) = &epoch {
+                    if epoch.is_empty() || epoch.len() > 128 {
+                        return Err(usage(
+                            "--epoch must be the 1-128 character event stream epoch identifier",
+                        ));
+                    }
                 }
                 if after_event.is_some() {
                     let resume_wait =
@@ -408,6 +419,7 @@ impl Verb {
                     space,
                     inbox_after,
                     after_event,
+                    epoch,
                     round,
                     timeout_seconds: timeout,
                 })
