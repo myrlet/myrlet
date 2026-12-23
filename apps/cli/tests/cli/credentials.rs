@@ -293,6 +293,72 @@ async fn worker_mode_whoami_reports_the_worker_identity_without_sending_it() {
 }
 
 #[tokio::test]
+async fn normal_whoami_reports_the_worker_identity_without_sending_it() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+
+    let (code, out, err) = run_with_home(&["--json", "whoami"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialSource"], "worker/credentials.json");
+    assert!(status["credentialId"].is_null(), "{out}");
+    assert_eq!(status["workerId"], "0000000000000000");
+    assert_eq!(status["hubOrigin"], url);
+    assert!(!out.contains("worker-bearer"));
+
+    let (code, out, err) = run_with_home(&["whoami"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("Worker ID:     0000000000000000"), "{out}");
+    assert!(!out.contains("Credential ID:"), "{out}");
+    assert!(!out.contains("worker-bearer"));
+    assert!(hub.all().is_empty(), "whoami never sends the credential");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn normal_whoami_falls_back_to_worker_when_admin_file_is_unreadable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let path = home.path().join("credentials.json");
+    std::fs::write(&path, b"{}").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    let (code, out, err) = run_with_home(&["--json", "whoami"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialSource"], "worker/credentials.json");
+    assert!(status["credentialId"].is_null(), "{out}");
+    assert_eq!(status["workerId"], "0000000000000000");
+    assert_eq!(status["hubOrigin"], url);
+    assert!(hub.all().is_empty(), "whoami never sends the credential");
+}
+
+#[tokio::test]
+async fn normal_whoami_does_not_downgrade_a_malformed_admin_credential() {
+    let url = start(Hub::default()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let path = home.path().join("credentials.json");
+    std::fs::write(&path, b"{}").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let (code, out, err) = run_with_home(&["--json", "whoami"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialSource"], "none");
+    assert!(status["credentialId"].is_null(), "{out}");
+    assert!(status["workerId"].is_null(), "{out}");
+    assert_eq!(status["hubOrigin"], url);
+}
+
+#[tokio::test]
 async fn worker_only_installation_works_with_and_without_worker_mode() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

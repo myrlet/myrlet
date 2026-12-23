@@ -135,27 +135,36 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
             json,
         );
     }
+    let origin = configured_origin(env.hub_url)?;
     if let Some(home) = env.home {
         let home = resolve_home(home)?;
-        if let Ok(admin) = load_admin_credentials(&home.admin_credentials()) {
-            return render_status(
-                stdout,
-                &admin.hub_origin,
-                "credentials.json",
-                Some(&admin.credential_id),
-                None,
-                json,
-            );
+        match load_admin_credentials(&home.admin_credentials()) {
+            Ok(admin) => {
+                return render_status(
+                    stdout,
+                    &admin.hub_origin,
+                    "credentials.json",
+                    Some(&admin.credential_id),
+                    None,
+                    json,
+                );
+            }
+            Err(error) if error.may_fall_back() => {
+                if let Ok(worker) = load_worker_credentials(&home.worker_credentials(), &origin) {
+                    return render_status(
+                        stdout,
+                        &origin,
+                        "worker/credentials.json",
+                        None,
+                        Some(worker.worker_id.as_str()),
+                        json,
+                    );
+                }
+            }
+            Err(_) => {}
         }
     }
-    render_status(
-        stdout,
-        &configured_origin(env.hub_url)?,
-        "none",
-        None,
-        None,
-        json,
-    )
+    render_status(stdout, &origin, "none", None, None, json)
 }
 
 /// `logout`: clear the local Admin credential; server-side revocation is separate.
