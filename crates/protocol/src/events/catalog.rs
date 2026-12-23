@@ -6,8 +6,7 @@ use serde_json::{json, Value};
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::inbox::InboxDecision;
 
-/// One catalog event name. `worker.offline` stays recognized but unsupported until the Hub
-/// can persist a connection-end transition without a loss window.
+/// One catalog event name shared by every notification surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventName {
     InboxAttentionRequired,
@@ -19,7 +18,7 @@ pub enum EventName {
 }
 
 impl EventName {
-    /// Every name in the approved catalog, including a deferred one.
+    /// Every name in the approved catalog.
     pub const ALL: [Self; 6] = [
         Self::InboxAttentionRequired,
         Self::ChatOwnerMentioned,
@@ -46,9 +45,10 @@ impl EventName {
         Self::ALL.into_iter().find(|name| name.as_str() == raw)
     }
 
-    /// Whether this first release can durably produce and deliver the event.
+    /// Whether this release can produce and deliver the event. All catalog events are
+    /// supported.
     pub fn is_supported(self) -> bool {
-        !matches!(self, Self::WorkerOffline)
+        true
     }
 
     /// Fixed delivery modes the event supports.
@@ -70,9 +70,7 @@ impl EventName {
                 "A Task reached terminal finished through its authoritative Finish transition."
             }
             Self::WorkerPendingApproval => "A newly paired Worker is waiting for Admin approval.",
-            Self::WorkerOffline => {
-                "A Worker current connection ended without a replacement (deferred)."
-            }
+            Self::WorkerOffline => "A Worker current connection ended without a replacement.",
         }
     }
 
@@ -220,7 +218,7 @@ impl EventDefinition {
         }
     }
 
-    /// The discoverable first-release catalog (deferred events are omitted).
+    /// The discoverable catalog of supported events.
     pub fn catalog() -> Vec<Self> {
         EventName::ALL
             .into_iter()

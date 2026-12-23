@@ -14,7 +14,7 @@ mod tools;
 use axum::http::HeaderMap;
 use protocol::{
     error_response, initialize_result_with_events, message_id, success_response,
-    tool_call_parameters, tool_result, McpMode,
+    tool_call_parameters, tool_result, McpMode, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 
@@ -240,12 +240,10 @@ async fn handle_single(
 }
 
 fn initialize(params: Option<&Value>, advertise_events: bool) -> Result<Value, (i64, String)> {
-    initialize_result_with_events(
-        "myrlet-hub",
-        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
-        params,
-        advertise_events,
-    )
+    let instructions = format!(
+        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state). {MCP_NOTIFICATION_DISCLOSURE}"
+    );
+    initialize_result_with_events("myrlet-hub", &instructions, params, advertise_events)
 }
 
 async fn tool_call(

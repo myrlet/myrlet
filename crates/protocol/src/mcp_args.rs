@@ -59,6 +59,10 @@ pub fn cancelled_request_key(params: Option<&Value>) -> Option<String> {
     request_key(request_id)
 }
 
+/// Mandatory best-effort notification disclosure for every MCP transport's `initialize`
+/// instructions.
+pub const MCP_NOTIFICATION_DISCLOSURE: &str = "All notifications (MCP notifications/message, webhooks, and watch wakes) are best-effort hints: delivery and current state are not guaranteed, so before taking action call authoritative read-only tools such as myrlet_owner_brief, myrlet_show_task, or myrlet_list_tasks to confirm state.";
+
 /// Shared MCP `initialize` result with server-specific name/instructions.
 pub fn initialize_result(
     server_name: &str,

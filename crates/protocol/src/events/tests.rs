@@ -62,6 +62,7 @@ fn catalog_lists_only_supported_events_with_webhook_delivery() {
             "task.failed",
             "task.finished",
             "worker.pending_approval",
+            "worker.offline",
         ]
     );
     for event in &catalog {
@@ -74,7 +75,7 @@ fn catalog_lists_only_supported_events_with_webhook_delivery() {
         EventName::parse("worker.offline"),
         Some(EventName::WorkerOffline)
     );
-    assert!(!EventName::WorkerOffline.is_supported());
+    assert!(EventName::WorkerOffline.is_supported());
     assert_eq!(EventName::parse("task.updated"), None);
 }
 
@@ -241,6 +242,40 @@ fn chat_occurrence_keeps_null_task_for_standalone_mentions() {
     let body: Value = serde_json::from_slice(&occurrence.encode_webhook_body().unwrap()).unwrap();
     assert_eq!(body["data"]["task_id"], Value::Null);
     assert_eq!(body["data"]["mentions"], json!(["admin"]));
+}
+
+#[test]
+fn worker_offline_occurrence_carries_worker_and_authoritative_timestamp() {
+    let worker_id = WorkerId::new("0000000000000000").unwrap();
+    let occurrence = EventOccurrence::worker_offline(worker_id.clone(), 1_797_843_350_303);
+    assert_eq!(occurrence.data.event_name(), EventName::WorkerOffline);
+    let body: Value = serde_json::from_slice(&occurrence.encode_webhook_body().unwrap()).unwrap();
+    assert_eq!(body["name"], "worker.offline");
+    assert_eq!(body["data"]["worker_id"], worker_id.as_str());
+    assert_eq!(body["data"]["offline_at"], "2026-12-21T08:55:50Z");
+    let (name, scope) =
+        event_scope_from_webhook_body(&occurrence.encode_webhook_body().unwrap()).unwrap();
+    assert_eq!(name, EventName::WorkerOffline);
+    assert_eq!(
+        scope.worker_id.as_ref().map(WorkerId::as_str),
+        Some(worker_id.as_str())
+    );
+    assert!(occurrence.data.matches(
+        &EventFilter::parse(
+            EventName::WorkerOffline,
+            &json!({"worker_id": worker_id.as_str()})
+        )
+        .unwrap()
+    ));
+    assert!(!occurrence.data.matches(
+        &EventFilter::parse(
+            EventName::WorkerOffline,
+            &json!({"worker_id": "0000000000000001"})
+        )
+        .unwrap()
+    ));
+    let later = EventOccurrence::worker_offline(worker_id, 1_797_843_350_304);
+    assert_ne!(occurrence.event_id, later.event_id);
 }
 
 #[test]

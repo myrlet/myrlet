@@ -186,6 +186,13 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
         .expect("initialize instructions string");
     assert!(instructions.contains("doc:space:<space>:memory"));
     assert!(instructions.contains("doc:space:<space>:board"));
+    assert!(instructions.contains("notifications/message"));
+    assert!(instructions.contains("webhooks"));
+    assert!(instructions.contains("watch"));
+    assert!(instructions.contains("best-effort"));
+    assert!(instructions.contains("myrlet_owner_brief"));
+    assert!(instructions.contains("myrlet_show_task"));
+    assert!(instructions.contains("myrlet_list_tasks"));
 
     // The initialized notification emitted no response; ping answers with its own id.
     let pong = mcp.request(json!("ping-2"), "ping", None).await;

@@ -564,6 +564,7 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
             "task.failed",
             "task.finished",
             "worker.pending_approval",
+            "worker.offline",
         ]
     );
     for event in events {
@@ -639,10 +640,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         (
             subscribe_params("not.an.event", json!({}), mock.url(), &secret),
             EVENT_ERROR_NOT_FOUND,
-        ),
-        (
-            subscribe_params("worker.offline", json!({}), mock.url(), &secret),
-            EVENT_ERROR_UNSUPPORTED,
         ),
         (
             subscribe_params("inbox.attention_required", json!({}), mock.url(), &secret),
