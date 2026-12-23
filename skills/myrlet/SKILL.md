@@ -105,6 +105,15 @@ work in the current turn and follow the user's escalation rules.
 Submission authorizes execution; there is no separate dispatch step. Readiness and `blockedBy`
 are owned by [Task model — Submission and readiness](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#submission-and-readiness).
 
+Before `submit` or `import`, check the Role's completion policy for each Task.
+
+- Default to `auto` for one-time audits, reports, and checks. Override a `manual` Role with
+  `--completion-policy auto` or set `execution.completionPolicy` to `"auto"` on the bundle entry.
+  Review the saved Task Result after closure. `finished` can unblock dependents before review.
+- Use `manual` only if the same Session needs more input, such as a standing reviewer or
+  a developer awaiting feedback. Decide who will `close` it and when. Ordinary `idle` holds
+  the Slot and does not wake `--until attention` or satisfy a `finished` dependency.
+
 ```bash
 myrlet --json submit \
   --idempotency-key issue-42-fix-1 \
