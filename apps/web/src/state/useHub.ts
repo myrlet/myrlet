@@ -340,18 +340,22 @@ export function useHub() {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       void runEventLoop({
         client, signal, isLive,
-        onOpen: () => {
+        onOpen: (resumed) => {
           streamOpenRef.current = true;
           if (!opened) {
             opened = true;
             resolve();
           } else if (restoreRef.current) {
             refreshIntentRef.current = { selected: "full", settings: true, snapshot: true };
-          } else {
-            // Short disconnects resume with after_event and replay missed frames;
-            // do not pay for a full refresh/catalog reload unless the Hub asks for resync.
+          } else if (resumed) {
+            // A cursor-bearing reconnect replays missed frames; reconcile visible
+            // reads without the full settings/catalog refresh unless resyncRequired arrives.
             noteActivityReconnect();
             void refreshAll({ selected: "detail", snapshot: true });
+          } else {
+            // No cursor was established before disconnect, so the Hub could not replay
+            // a gap and will not emit resyncRequired; reconcile with the full refresh.
+            void refresh();
           }
         },
         onEvent: (event) => {

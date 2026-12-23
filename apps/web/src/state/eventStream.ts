@@ -34,7 +34,8 @@ export interface EventLoopOptions {
   readonly client: HubClient;
   readonly signal: AbortSignal;
   readonly isLive: () => boolean;
-  readonly onOpen: () => void;
+  /** `resumed` is true when this connection attempt sent `after_event` + `epoch`. */
+  readonly onOpen: (resumed: boolean) => void;
   readonly onEvent: (event: HubStreamEvent) => void;
   /** The stream stopped; the caller may clear its "open" ref. */
   readonly onClosed?: () => void;
@@ -57,13 +58,14 @@ export async function runEventLoop({
   let cursor: EventStreamCursor | undefined;
 
   while (!signal.aborted && isLive()) {
+    const resumeCursor = cursor;
     const outcome = await client.openEvents(
       signal,
       {
         onOpen: () => {
           attempt = 0;
           if (!signal.aborted && isLive()) {
-            onOpen();
+            onOpen(resumeCursor !== undefined);
           }
         },
         onEvent: (event) => {
@@ -75,7 +77,7 @@ export async function runEventLoop({
           }
         },
       },
-      cursor,
+      resumeCursor,
     );
 
     onClosed?.();

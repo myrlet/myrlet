@@ -224,6 +224,9 @@ describe("useHub Snapshot refresh recovery", () => {
       ],
     });
     control.snapshot.mockResolvedValue(snapshot(2));
+    act(() => {
+      streamHandlers?.onEvent({ ...envelope(1, "inbox.changed"), payload: {} });
+    });
     await act(async () => {
       resolveOpenOutcome("disconnected");
       await Promise.resolve();
@@ -340,6 +343,36 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(control.settings).not.toHaveBeenCalled();
     expect(control.spaces).not.toHaveBeenCalled();
     expect(result.current.connection).toBe("connected");
+  });
+
+  it("performs a full refresh when reconnecting without a resume cursor", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const previousRevision = result.current.refreshRevision;
+    control.openEvents.mockClear();
+    control.snapshot.mockClear();
+    control.settings.mockClear();
+    control.spaces.mockClear();
+    control.snapshot.mockResolvedValue(snapshot(4));
+    control.settings.mockResolvedValue({ requireWorkerApproval: true });
+    control.spaces.mockResolvedValue({ spaces: [space("general", "General"), space("ops", "Ops")] });
+
+    await act(async () => {
+      resolveOpenOutcome("disconnected");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+
+    expect(control.openEvents).toHaveBeenCalledTimes(1);
+    expect(control.openEvents.mock.calls[0][3]).toBeUndefined();
+    expect(result.current.refreshRevision).toBe(previousRevision + 1);
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).toHaveBeenCalledTimes(1);
+    expect(result.current.settings?.requireWorkerApproval).toBe(true);
+    expect(control.spaces).toHaveBeenCalledTimes(1);
+    expect(result.current.spaces?.map((entry) => entry.id)).toContain("ops");
   });
 
   it("upgrades a resyncRequired hint to a full refresh", async () => {
