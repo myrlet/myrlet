@@ -60,7 +60,7 @@ impl CreateScheduleRequest {
     pub fn validate(&self) -> Result<(), ScheduleValidationError> {
         validate_name(&self.name)?;
         self.definition
-            .validate()
+            .validate_schedule()
             .map_err(|error| ScheduleValidationError::Definition(error.to_string()))?;
         if self.next_trigger_at_ms < 0 {
             return Err(ScheduleValidationError::InvalidNextTrigger);
@@ -123,7 +123,7 @@ impl UpdateScheduleRequest {
         }
         if let Some(definition) = &self.definition {
             definition
-                .validate()
+                .validate_schedule()
                 .map_err(|error| ScheduleValidationError::Definition(error.to_string()))?;
         }
         if let Some(Some(at)) = self.next_trigger_at_ms {

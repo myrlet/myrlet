@@ -77,6 +77,12 @@ fn require_space_and_capabilities(
     Ok(())
 }
 
+fn validate_schedule_template(definition: &TaskDefinition) -> Result<(), StoreError> {
+    definition
+        .validate_schedule()
+        .map_err(|error| StoreError::invalid(error.to_string()))
+}
+
 fn load_schedule(conn: &Connection, id: &ScheduleId) -> Result<Schedule, StoreError> {
     let sql = format!("SELECT {COLUMNS} FROM schedules WHERE id = ?1");
     conn.query_row(&sql, params![id.as_str()], parse_schedule)
@@ -138,7 +144,7 @@ pub fn create_schedule(
         ));
     }
     require_space_and_capabilities(&tx, &request.definition)?;
-    crate::tasks::validate_definition(&request.definition)?;
+    validate_schedule_template(&request.definition)?;
     crate::tasks::validate_source_task(&tx, &request.definition)?;
     crate::tasks::place_new_task(&tx, &request.definition, &protocol::TaskId::generate())?;
     let schedule = insert_schedule(&tx, request, caller.owner(), now_ms)?;
@@ -228,7 +234,7 @@ pub fn update_schedule(
                 "role applies only to Task submission, not Schedule capture",
             ));
         }
-        crate::tasks::validate_definition(&definition)?;
+        validate_schedule_template(&definition)?;
         require_space_and_capabilities(&tx, &definition)?;
         crate::tasks::validate_source_task(&tx, &definition)?;
         crate::tasks::place_new_task(&tx, &definition, &protocol::TaskId::generate())?;
@@ -390,6 +396,29 @@ pub fn due_schedule_ids(
     Ok(page)
 }
 
+/// The next trigger after an occurrence: a one-shot clears it, while a repeat interval
+/// advances from the scheduled occurrence instant to the first whole interval strictly
+/// after `now_ms`, coalescing downtime into one release.
+fn next_trigger_after(
+    schedule: &Schedule,
+    occurrence: i64,
+    now_ms: i64,
+) -> Result<Option<i64>, StoreError> {
+    let Some(seconds) = schedule.repeat_every_seconds else {
+        return Ok(None);
+    };
+    let period = seconds.saturating_mul(1_000);
+    if period <= 0 {
+        return Ok(None);
+    }
+    let floor = now_ms.max(occurrence);
+    let delta = period - (floor - occurrence) % period;
+    floor
+        .checked_add(delta)
+        .map(Some)
+        .ok_or_else(|| StoreError::invalid("repeat instant overflow"))
+}
+
 /// Fire one Schedule if it is still enabled and due, creating one normal Task.
 ///
 /// The occurrence identity `(schedule_id, next_trigger_at_ms)` is the primary key of
@@ -422,10 +451,19 @@ pub fn fire_schedule(
         |row| row.get(0),
     )?;
     if already > 0 {
+        // Stale or replayed due state for an already recorded occurrence: create nothing,
+        // but still advance or clear the next trigger so the due scan cannot spin forever
+        // on the same recorded occurrence.
+        let next = next_trigger_after(&schedule, occurrence, now_ms)?;
+        tx.execute(
+            "UPDATE schedules SET next_trigger_at_ms = ?1, updated_at_ms = ?2 WHERE id = ?3",
+            params![next, now_ms, schedule_id.as_str()],
+        )?;
+        tx.commit()?;
         return Ok(Vec::new());
     }
     let definition = &schedule.definition;
-    crate::tasks::validate_definition(definition)?;
+    validate_schedule_template(definition)?;
     crate::capability::validate_required_capabilities(&tx, definition)?;
     crate::space::require_space(&tx, definition)?;
     validate_source_task(&tx, definition)?;
@@ -450,23 +488,7 @@ pub fn fire_schedule(
          VALUES (?1, ?2, ?3, ?4)",
         params![schedule_id.as_str(), occurrence, id.as_str(), now_ms],
     )?;
-    let next = match schedule.repeat_every_seconds {
-        Some(seconds) => {
-            let period = seconds.saturating_mul(1_000);
-            if period <= 0 {
-                None
-            } else {
-                let floor = now_ms.max(occurrence);
-                let delta = period - (floor - occurrence) % period;
-                Some(
-                    floor
-                        .checked_add(delta)
-                        .ok_or_else(|| StoreError::invalid("repeat instant overflow"))?,
-                )
-            }
-        }
-        None => None,
-    };
+    let next = next_trigger_after(&schedule, occurrence, now_ms)?;
     tx.execute(
         "UPDATE schedules SET next_trigger_at_ms = ?1, updated_at_ms = ?2 WHERE id = ?3",
         params![next, now_ms, schedule_id.as_str()],

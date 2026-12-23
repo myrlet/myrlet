@@ -2,7 +2,9 @@
 //! advance, pause/resume, and removal of task-embedded scheduling.
 
 use crate::support::*;
-use protocol::{CreateScheduleRequest, ScheduleId, ScheduleListResponse, UpdateScheduleRequest};
+use protocol::{
+    CreateScheduleRequest, ScheduleId, ScheduleListResponse, TaskKind, UpdateScheduleRequest,
+};
 
 fn schedule_request(name: &str, at: i64, repeat: Option<i64>) -> CreateScheduleRequest {
     serde_json::from_value(serde_json::json!({
@@ -110,7 +112,8 @@ async fn duplicate_trigger_recovery_never_creates_a_second_task_for_one_occurren
         .await
         .unwrap();
     assert!(replay.is_empty());
-    // Even if a stale caller forces the same occurrence instant, the identity blocks it.
+    // Even if stale state forces the same occurrence instant due again, the identity blocks
+    // a second Task and recovery advances the trigger instead of looping on that occurrence.
     store
         .execute_test_sql(format!(
             "UPDATE schedules SET next_trigger_at_ms = {occurrence} WHERE id = '{}'",
@@ -122,10 +125,164 @@ async fn duplicate_trigger_recovery_never_creates_a_second_task_for_one_occurren
         .fire_schedule(schedule.id.clone(), occurrence)
         .await
         .unwrap();
-    assert!(forced.is_empty(), "one occurrence creates at most one Task");
+    assert!(
+        forced.is_empty(),
+        "duplicate recovery creates no Task and emits no duplicate event"
+    );
+    let recovered = store
+        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .await
+        .unwrap();
+    assert_eq!(recovered.next_trigger_at_ms, Some(occurrence + 60_000));
+    assert!(store
+        .due_schedule_ids(occurrence, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
     assert_eq!(
         store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
         1
+    );
+    // Recovery from a later firing time still advances to the first whole interval after now.
+    store
+        .execute_test_sql(format!(
+            "UPDATE schedules SET next_trigger_at_ms = {occurrence} WHERE id = '{}'",
+            schedule.id
+        ))
+        .await
+        .unwrap();
+    let late = occurrence + 60_000 * 2 + 500;
+    let forced_late = store
+        .fire_schedule(schedule.id.clone(), late)
+        .await
+        .unwrap();
+    assert!(forced_late.is_empty());
+    let recovered_late = store
+        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        recovered_late.next_trigger_at_ms,
+        Some(occurrence + 60_000 * 3)
+    );
+    assert!(store
+        .due_schedule_ids(late, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        1
+    );
+}
+
+#[tokio::test]
+async fn duplicate_one_shot_occurrence_recovery_clears_the_next_trigger() {
+    let store = HubStore::open_in_memory().unwrap();
+    let occurrence = T0 + 5_000;
+    let schedule = create(&store, schedule_request("one-shot-dup", occurrence, None)).await;
+    store
+        .fire_schedule(schedule.id.clone(), occurrence)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        1
+    );
+    store
+        .execute_test_sql(format!(
+            "UPDATE schedules SET next_trigger_at_ms = {occurrence} WHERE id = '{}'",
+            schedule.id
+        ))
+        .await
+        .unwrap();
+    let forced = store
+        .fire_schedule(schedule.id.clone(), occurrence + 1_000)
+        .await
+        .unwrap();
+    assert!(forced.is_empty());
+    let recovered = store
+        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .await
+        .unwrap();
+    assert_eq!(recovered.next_trigger_at_ms, None);
+    assert!(store
+        .due_schedule_ids(occurrence + 1_000, None)
+        .await
+        .unwrap()
+        .ids
+        .is_empty());
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        1
+    );
+}
+
+#[tokio::test]
+async fn coordination_templates_are_rejected_for_schedules_and_cannot_fire() {
+    let store = HubStore::open_in_memory().unwrap();
+    let mut coordination = schedule_request("coord", T0 + 1_000, None);
+    coordination.definition.kind = TaskKind::Coordination;
+    let rejected = store
+        .create_schedule(
+            "coord-create".into(),
+            coordination.clone(),
+            Coordinator::Admin,
+            T0,
+        )
+        .await;
+    assert!(
+        matches!(rejected, Err(StoreError::InvalidInput(_))),
+        "{rejected:?}"
+    );
+    assert!(store
+        .list_schedules(Coordinator::Admin)
+        .await
+        .unwrap()
+        .schedules
+        .is_empty());
+
+    let execution = create(&store, schedule_request("execution", T0 + 1_000, None)).await;
+    let update = UpdateScheduleRequest {
+        definition: Some(coordination.definition.clone()),
+        ..Default::default()
+    };
+    let rejected_update = store
+        .update_schedule(
+            "coord-update".into(),
+            execution.id.clone(),
+            update,
+            Coordinator::Admin,
+            T0 + 1,
+        )
+        .await;
+    assert!(
+        matches!(rejected_update, Err(StoreError::InvalidInput(_))),
+        "{rejected_update:?}"
+    );
+
+    // A legacy or corrupt row with a coordination template can never release a Task.
+    let definition_json = serde_json::to_string(&coordination.definition)
+        .unwrap()
+        .replace('\'', "''");
+    store
+        .execute_test_sql(format!(
+            "UPDATE schedules SET definition_json = '{definition_json}' WHERE id = '{}'",
+            execution.id
+        ))
+        .await
+        .unwrap();
+    let fired = store.fire_schedule(execution.id.clone(), T0 + 1_000).await;
+    assert!(
+        matches!(fired, Err(StoreError::InvalidInput(_))),
+        "{fired:?}"
+    );
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        0,
+        "a coordination Schedule template creates no Task"
     );
 }
 
