@@ -69,7 +69,7 @@ myrlet --json watch --until any --timeout 600
 
 提交**即授权执行**。提交 Task 或导入 bundle 前，先判断本轮结束后是否还需要向同一会话追加输入。
 
-- 一次性审计、报告或验证用 `auto`。Worker 释放 Slot 后，仍可读取并评估已保存的 Task Result。即使报告尚未验收，前置任务都进入 `finished` 后，依赖它们的 `--depends-on` 任务就可以继续执行。
+- 一次性审计、报告或验证用 `auto`。Worker 释放 Slot 后，仍可读取并评估已保存的 Task Result。通过 `--depends-on` 指定的前置任务全部进入 `finished` 后，下游任务即可执行，无需等人验收报告。
 - 只有原会话还需要接收输入时才用 `manual`，例如常驻审查任务继续接单，或开发任务根据反馈修改代码。事先明确谁在何时执行 `close`。任务进入 `idle` 后仍占用 Slot，等待它 `finished` 的下游任务会继续阻塞。
 
 提交前检查 Role 的默认值。如果 Role 默认使用 `manual`，一次性审查可用 `--completion-policy auto` 覆盖，或在 bundle 对应条目中把 `execution.completionPolicy` 设为 `"auto"`。只有在 Worker 领取任务前才能修改[结束策略](../../architecture/task-model.md#execution-completion-policy)。
@@ -432,7 +432,7 @@ myrlet show doc:space:<id>:board
 5. 仅在状态变化时重写 Space Board 快照，列出当前工作、阻塞和下一步。不要追加日志。
    长期决策写入 Memory。用刚读到的文档版本作为 `expectedRevision`，冲突时重读并核对。
 
-等 `manual` 任务就绪以便追加输入时，用 `myrlet --json watch <task-id> --until idle --timeout 300`。
+等待 `manual` 任务可接收下一轮输入时，用 `myrlet --json watch <task-id> --until idle --timeout 300`。
 等待升级事件时，用 `myrlet --json watch --until attention --space <space-id> --timeout 300`。
 普通 `idle` 不会唤醒 `--until attention`。同行交接留在 Space Chat。
 

@@ -69,7 +69,7 @@ On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet
 
 Submission **authorizes execution**. Before submitting a Task or importing a bundle, decide whether anyone needs to send more input to the same Session after the Round ends.
 
-- Use `auto` for a one-time audit, report, or verification. Review the saved Task Result after the Worker releases the Slot. A downstream `--depends-on` can proceed once its prerequisites are `finished`, even if nobody has reviewed their output yet.
+- Use `auto` for a one-time audit, report, or verification. Review the saved Task Result after the Worker releases the Slot. A Task submitted with `--depends-on` can run once all its prerequisites are `finished`, even if nobody has reviewed their output yet.
 - Use `manual` only when the Session needs further input, such as a standing reviewer taking new requests or a developer addressing feedback. Name who will `close` the Task and when. An `idle` Task still holds its Slot and leaves `finished` dependencies waiting.
 
 Check the Role before submission. If it defaults to `manual`, override it for a one-time review with `--completion-policy auto` or set `execution.completionPolicy` to `"auto"` on that bundle entry. You can change the [completion policy](../architecture/task-model.md#execution-completion-policy) only before a Worker claims the Task.
@@ -437,7 +437,7 @@ Act in this order and keep decisions in your own session:
 5. On meaningful changes, replace the Space Board snapshot of work, blockers and next steps. Never append a log.
    Keep lasting decisions in Memory. Use the revision read as `expectedRevision` and reconcile conflicts.
 
-For manual Tasks awaiting your input, use `myrlet --json watch <task-id> --until idle --timeout 300`.
+To wait until a `manual` Task can accept new input, use `myrlet --json watch <task-id> --until idle --timeout 300`.
 For escalations, use `myrlet --json watch --until attention --space <space-id> --timeout 300`.
 Ordinary `idle` does not wake `--until attention`. Keep peer handoffs in Space Chat.
 
