@@ -21,7 +21,13 @@ pub const EVENT_CANCEL_REPORTED: &str = "task.cancel_reported";
 /// already stores is recorded (the Worker may clear its pending acknowledgement) but emits
 /// no duplicate event. Conflating the two would make a lost acknowledgement replay forever,
 /// because every replay would answer "not recorded" while the state is already present.
-/// This is never proof that the Harness process terminated.
+///
+/// `Ok((false, None))` is an **authoritative** refusal: the Task is missing or is not
+/// cancelled (including an already terminal `finished`/`failed` Task from a Cancel race),
+/// and no later replay can change that outcome. Authorization failures are likewise
+/// authoritative at the frame layer; other Store errors stay `Err` and send no ACK so the
+/// Worker retries after a transient failure. This is never proof that the Harness process
+/// terminated.
 pub fn record_cancellation_report(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -47,7 +53,9 @@ pub fn record_cancellation_report(
     }
     // An answer is only meaningful for a Task the Hub already holds as `cancelled`. Accepting
     // one for any other status would pollute `cancel_state`, and a later real cancel would then
-    // replay the stale answer instead of signalling the Harness.
+    // replay the stale answer instead of signalling the Harness. `finished` and `failed` are
+    // authoritative already-terminal outcomes: the answer is declined without mutation and
+    // acknowledged as not recorded so the Worker retires it instead of retrying forever.
     if task.status != Some(TaskStatus::Cancelled) {
         return Ok((false, None));
     }

@@ -508,7 +508,7 @@ async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retrie
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_unacknowledged_cancel_retries_on_the_current_session() {
+async fn an_unacknowledged_cancel_retries_until_acked_and_retires() {
     // The Hub fails every lifecycle Finish, so only the cancellation acknowledgement can release
     // the pinned adapter.
     let mut hub = support::start_with_failing_finish().await;
@@ -532,25 +532,14 @@ async fn an_unacknowledged_cancel_retries_on_the_current_session() {
     assert_eq!(cancelled["payload"]["state"], "confirmed", "{cancelled}");
     assert_eq!(cancelled["payload"]["taskId"], "DKHV42K6B86VYZFV");
 
-    // Keep the ACK back until the Worker has actually processed a failed Finish and
-    // retried. A temporary HTTP failure does not supersede the live control socket.
-    for attempt in 1..=2 {
-        let posted = wait_for_report(&mut hub, Duration::from_secs(4), |report| {
-            matches!(report, Report::Lifecycle { event:protocol::LifecycleEvent::Finish,task_id,connection_id,.. } if task_id == "DKHV42K6B86VYZFV" && connection_id.as_deref() == Some(support::CONNECTION_ID))
-        }).await;
-        assert!(
-            posted.is_some(),
-            "missing Finish attempt {attempt} on the live connection"
-        );
-    }
-    hub.send_frame(support::cancelled_ack("DKHV42K6B86VYZFV", false));
+    // No ACK reached the Worker: the same immutable answer retries on the live session.
     let retry = wait_for_frame(&mut hub, "task.cancelled", Duration::from_secs(5))
         .await
         .expect("pending answer retried without reconnect");
     assert_eq!(cancelled["payload"], retry["payload"]);
+
+    // An accepted ACK retires the pending answer; no further retry follows.
     hub.send_frame(support::cancelled_ack("DKHV42K6B86VYZFV", true));
-    // The unacknowledged/acknowledged adapter-pinning distinction is internal; the
-    // externally observable outcome is that the Task settles after the ACK.
     let settled = eventually(
         || {
             support::stored_record(&home, "DKHV42K6B86VYZFV")
@@ -560,6 +549,59 @@ async fn an_unacknowledged_cancel_retries_on_the_current_session() {
     )
     .await;
     assert!(settled, "an acknowledged cancellation is recorded");
+    assert!(
+        wait_for_frame(&mut hub, "task.cancelled", Duration::from_millis(2_500))
+            .await
+            .is_none(),
+        "an acknowledged cancellation is not retried"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_authoritatively_declined_cancel_retires_without_retrying() {
+    // Cancel racing Finish/Failed makes the Hub authoritatively decline the answer
+    // (`recorded: false`). The pending answer must retire instead of looping every two seconds.
+    let mut hub = support::start_with_failing_finish().await;
+    let (_directory, home) = temp_home();
+    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame("DKHV42K6B86VYZFV"));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    wait_for_task(&home, "DKHV42K6B86VYZFV").await;
+
+    hub.send_frame(hub.cancel_frame("DKHV42K6B86VYZFV"));
+    let cancelled = wait_for_frame(&mut hub, "task.cancelled", Duration::from_secs(20))
+        .await
+        .expect("the Worker reports the cancellation answer");
+    assert_eq!(cancelled["payload"]["state"], "confirmed", "{cancelled}");
+
+    hub.send_frame(support::cancelled_ack("DKHV42K6B86VYZFV", false));
+    let retired = eventually(
+        || {
+            support::stored_record(&home, "DKHV42K6B86VYZFV")
+                .is_some_and(|record| record.cancel.is_some_and(|cancel| cancel.acked))
+        },
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(
+        retired,
+        "an authoritative decline retires the pending cancellation answer"
+    );
+    assert!(
+        wait_for_frame(&mut hub, "task.cancelled", Duration::from_millis(2_500))
+            .await
+            .is_none(),
+        "an authoritatively declined answer must not retry forever"
+    );
 
     support::stop_worker(worker, shutdown).await;
 }

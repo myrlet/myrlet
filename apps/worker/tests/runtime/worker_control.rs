@@ -170,6 +170,14 @@ async fn a_slow_append_never_delays_cancellation() {
         .expect("cancellation is answered while the control is pending");
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(cancelled["payload"]["taskId"], TASK);
+    assert_eq!(adapter.cancels(), 1, "the first cancel runs once");
+    // A duplicate task.cancel replays the recorded answer and never cancels twice.
+    hub.send_frame(hub.cancel_frame(TASK));
+    let duplicate = frame_of(&mut hub, "task.cancelled", Duration::from_secs(5))
+        .await
+        .expect("the duplicate cancel is answered from the immutable recorded answer");
+    assert_eq!(duplicate["payload"], cancelled["payload"]);
+    assert_eq!(adapter.cancels(), 1, "no duplicate cancel side effect");
     let reply = frame_of(&mut hub, "task.control_result", Duration::from_secs(10))
         .await
         .expect("the slow control still answers");
