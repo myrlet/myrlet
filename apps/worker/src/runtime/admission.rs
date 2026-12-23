@@ -85,10 +85,15 @@ impl RuntimeCore {
         let on_spawn = {
             let store = Arc::clone(&self.store);
             let task_id = task_id.clone();
+            let entry = Arc::clone(&entry);
             SpawnCallback::new(move |execution_ref| {
                 let store = Arc::clone(&store);
                 let task_id = task_id.clone();
+                let entry = Arc::clone(&entry);
                 async move {
+                    // Publish Runner ownership before the execution reference becomes visible
+                    // to the Slot probe; a failed submission clears it below.
+                    entry.set_runner_managed();
                     let started_at_ms = crate::now_ms();
                     match blocking::update_record(store, task_id.clone(), move |record| {
                         persist_spawn(record, execution_ref, started_at_ms, begin);
@@ -128,8 +133,9 @@ impl RuntimeCore {
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
-                // The managed Runner owns this live execution's exit classification; the Slot
-                // probe must not race its callback with an unknown status.
+                // Spawn hooks publish Runner ownership before persisting the identity; this
+                // also covers adapters that do not call the hook before the post-submit write.
+                // The Slot probe must not race the Runner callback with an unknown status.
                 entry.set_runner_managed();
                 let started_at_ms = crate::now_ms();
                 if let Some(harness) = harness {
@@ -193,6 +199,9 @@ impl RuntimeCore {
                         .await;
                     }
                 }
+                // No managed Runner exit callback was handed off on this failure path; release
+                // probe deferral so an observed-gone group is still reconciled.
+                entry.clear_runner_managed();
             }
         }
     }

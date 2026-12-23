@@ -330,6 +330,70 @@ impl ExecutorAdapter for HoldingExitHarness {
     }
 }
 
+/// A fake adapter that persists its execution reference through the spawn hook while its
+/// `submit` future is still pending, then later hands ownership to the managed exit callback.
+struct SpawnAndHoldHarness {
+    execution_ref: ExecutionRef,
+    spawned: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+    exits: std::sync::Mutex<Option<Sender<HandlingEnded>>>,
+}
+
+impl SpawnAndHoldHarness {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            execution_ref: ExecutionRef::new(far_past_gone_ref()),
+            spawned: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+            exits: std::sync::Mutex::new(None),
+        })
+    }
+
+    async fn finish(
+        &self,
+        task_id: TaskId,
+        reason: protocol::RoundEndReason,
+        exit_success: Option<bool>,
+    ) {
+        let sender = self
+            .exits
+            .lock()
+            .unwrap()
+            .take()
+            .expect("submission stored the exit channel");
+        sender
+            .send(HandlingEnded {
+                reason,
+                exit_success,
+                task_id,
+                execution_ref: self.execution_ref.clone(),
+            })
+            .await
+            .expect("end of handling sent");
+    }
+}
+
+#[async_trait]
+impl ExecutorAdapter for SpawnAndHoldHarness {
+    async fn submit(
+        &self,
+        req: SubmitRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        *self.exits.lock().unwrap() = Some(on_exit);
+        if let Some(on_spawn) = &req.on_spawn {
+            on_spawn.record(&self.execution_ref).await;
+        }
+        self.spawned.notify_one();
+        self.release.notified().await;
+        Ok(self.execution_ref.clone())
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+}
+
 /// Restore the exact private Task directory mode even when the test fails early.
 struct RestorePrivateDir(std::path::PathBuf);
 
@@ -1486,6 +1550,92 @@ async fn slot_probe_waits_for_the_authoritative_runner_exit_classification() {
         }
         running.stop().await;
     }
+}
+
+/// The spawn hook persists `execution_ref` before `adapter.submit` returns Ok. While submit
+/// is still pending the execution is already Runner-managed: a Slot probe must not preempt
+/// the eventual exit callback with `Terminated`/`None`, even if the group already probes gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn slot_probe_does_not_preempt_a_persisted_spawn_before_submit_returns() {
+    const TASK: &str = "S4T5V6W7X8Y9Z2A3";
+    let mut hub = support::start_with_claude_executor().await;
+    let adapter = SpawnAndHoldHarness::new();
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/true"),
+        ExecutorKind::Claude,
+        adapter.clone(),
+    );
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    tokio::time::timeout(Duration::from_secs(5), adapter.spawned.notified())
+        .await
+        .expect("the adapter reached the spawn hook");
+    assert!(
+        support::stored_record(&running.home, TASK)
+            .is_some_and(|record| record.execution_ref.is_some()),
+        "the execution reference is durable before submit returns"
+    );
+
+    // Hold across more than two Slot-probe intervals. The recorded reference already probes
+    // Gone, so without Runner ownership the probe would record Terminated/None and Finish.
+    let quiet_until = tokio::time::Instant::now() + Duration::from_millis(1700);
+    loop {
+        let remaining = quiet_until.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Lifecycle { task_id, event, .. }) if task_id == TASK => {
+                panic!("the Slot probe preempted the pending managed Runner: {event:?}")
+            }
+            Ok(_) => continue,
+            Err(_) => break,
+        }
+    }
+    let record = support::stored_record(&running.home, TASK).expect("task record");
+    assert!(
+        !record.group_observed_gone && !record.finish_pending(),
+        "the probe must not settle the execution while submit still owns it: {record:?}"
+    );
+
+    adapter.release.notify_one();
+    adapter
+        .finish(
+            TaskId::new(TASK).unwrap(),
+            protocol::RoundEndReason::Terminated,
+            Some(false),
+        )
+        .await;
+    let terminated = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Terminated { .. },
+                ..
+            } if task_id == TASK
+        )
+    })
+    .await;
+    assert!(
+        terminated.is_some(),
+        "the authoritative runner failure classification is reported"
+    );
+    let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } if task_id == TASK
+        )
+    })
+    .await;
+    assert!(finish.is_some(), "the authoritative exit converges Finish");
+    running.stop().await;
 }
 
 /// Recovery of a zero-round Harness whose group disappeared has no exit classification; it

@@ -83,8 +83,17 @@ impl TaskEntry {
     }
 
     /// This process's managed Runner owns the execution's authoritative exit callback.
+    ///
+    /// Set before a spawned execution reference becomes durable, so the Slot probe can never
+    /// observe the identity while Runner ownership is still unrecorded.
     pub(super) fn set_runner_managed(&self) {
         self.runner_managed.store(true, Ordering::SeqCst);
+    }
+
+    /// Give up Runner ownership when submission failed without handing the execution's exit
+    /// callback to the managed Runner, so the Slot probe can still reconcile the group.
+    pub(super) fn clear_runner_managed(&self) {
+        self.runner_managed.store(false, Ordering::SeqCst);
     }
 
     /// Whether the Slot probe must defer to the managed Runner exit callback.
