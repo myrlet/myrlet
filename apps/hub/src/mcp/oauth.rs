@@ -179,3 +179,6 @@ impl OAuthVerifier {
         serde_json::from_slice(&bytes).map_err(|_| format!("{label} response is not valid JSON"))
     }
 }
+
+#[cfg(test)]
+mod tests;

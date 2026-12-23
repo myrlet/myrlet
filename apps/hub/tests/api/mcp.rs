@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -202,10 +203,63 @@ fn rpc(id: u64, method: &str, params: Option<Value>) -> Value {
     value
 }
 
+async fn send_bytes(hub: &Hub, path: &str, bearer: Option<&str>, body: Vec<u8>) -> Reply {
+    let mut request = reqwest::Client::new()
+        .post(format!("{}{path}", hub.base))
+        .header("Content-Type", "application/json")
+        .body(body);
+    if let Some(bearer) = bearer {
+        request = request.bearer_auth(bearer);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let body = response.json().await.unwrap_or(Value::Null);
+    Reply {
+        status,
+        headers,
+        body,
+    }
+}
+
 async fn start_mcp_with_idp(idp: &MockIdp, mode: McpMode) -> Hub {
     let mut config = oauth_config(&idp.base, None, vec!["alice"], vec![]);
     config.mode = mode;
     start_mcp(config).await
+}
+
+async fn create_web_cookie(hub: &Hub) -> String {
+    let (reply, events) = hub
+        .store()
+        .run_local_admin(
+            protocol::LocalAdminCommand::WebTokenCreate,
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    hub.state().publish_events(events);
+    let token = reply.web_admin_token.expect("the created Web token");
+    let response = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header("Origin", &hub.base)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("password={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 303);
+    let prefix = format!("{}=", protocol::WEB_ADMIN_COOKIE);
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with(&prefix))
+        .map(|value| value.split(';').next().unwrap().to_owned())
+        .expect("the Web Admin cookie")
 }
 
 #[tokio::test]
@@ -407,6 +461,60 @@ async fn oauth_jwt_validation_against_mock_jwks() {
         .status,
         401
     );
+
+    // Not yet valid token.
+    let not_yet_valid = sign(
+        &idp,
+        json!({"alg": "ES256", "kid": "test-key"}),
+        json!({
+            "iss": idp.base,
+            "exp": now_secs() + 300,
+            "nbf": now_secs() + 300,
+            "aud": "myrlet-mcp",
+            "sub": "alice",
+        }),
+    );
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&not_yet_valid),
+            Some(rpc(41, "ping", None))
+        )
+        .await
+        .status,
+        401
+    );
+
+    // Malformed compact JWS forms and unsupported algorithms.
+    let none_header = b64(br#"{"alg":"none","kid":"test-key"}"#);
+    let none_claims = b64(&serde_json::to_vec(&json!({
+        "iss": idp.base,
+        "exp": now_secs() + 300,
+        "aud": "myrlet-mcp",
+        "sub": "alice",
+    }))
+    .unwrap());
+    for malformed in [
+        format!("{none_header}.{none_claims}."),
+        "only-two.parts".to_owned(),
+        "not-base64.payload.signature".to_owned(),
+    ] {
+        assert_eq!(
+            send(
+                &hub,
+                "POST",
+                "/mcp",
+                Some(&malformed),
+                Some(rpc(42, "ping", None))
+            )
+            .await
+            .status,
+            401,
+            "malformed token {malformed:?} must be rejected"
+        );
+    }
 
     // Wrong issuer.
     let wrong_issuer = sign(
@@ -1085,128 +1193,6 @@ async fn watch_attention_ends_promptly_when_the_hub_shuts_down() {
 }
 
 #[tokio::test]
-async fn oauth_concurrent_invalid_tokens_reuse_a_newer_cached_jwks() {
-    let old_idp = mock_idp().await;
-    let new_idp = mock_idp().await;
-    let calls = Arc::new(AtomicUsize::new(0));
-    let second_started = Arc::new(tokio::sync::Notify::new());
-    let release_second = Arc::new(tokio::sync::Notify::new());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let app = Router::new()
-        .route(
-            "/.well-known/openid-configuration",
-            get({
-                let base = base.clone();
-                move || {
-                    let base = base.clone();
-                    async move {
-                        Json(json!({
-                            "issuer": base,
-                            "jwks_uri": format!("{base}/jwks.json"),
-                        }))
-                    }
-                }
-            }),
-        )
-        .route(
-            "/jwks.json",
-            get({
-                let old_jwks = old_idp.jwks.clone();
-                let new_jwks = new_idp.jwks.clone();
-                let calls = Arc::clone(&calls);
-                let second_started = Arc::clone(&second_started);
-                let release_second = Arc::clone(&release_second);
-                move || {
-                    let old_jwks = old_jwks.clone();
-                    let new_jwks = new_jwks.clone();
-                    let calls = Arc::clone(&calls);
-                    let second_started = Arc::clone(&second_started);
-                    let release_second = Arc::clone(&release_second);
-                    async move {
-                        let call = calls.fetch_add(1, Ordering::SeqCst);
-                        if call == 0 {
-                            Json(old_jwks)
-                        } else {
-                            if call == 1 {
-                                second_started.notify_one();
-                                release_second.notified().await;
-                            }
-                            Json(new_jwks)
-                        }
-                    }
-                }
-            }),
-        );
-    tokio::spawn(async move {
-        axum::serve(listener, app).await.unwrap();
-    });
-    let hub = start_mcp(oauth_config(&base, None, vec!["alice"], vec![])).await;
-    let header = json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"});
-    let claims = || {
-        json!({
-            "iss": base.clone(),
-            "exp": now_secs() + 300,
-            "aud": "myrlet-mcp",
-            "sub": "alice",
-        })
-    };
-    let old_token = sign(&old_idp, header.clone(), claims());
-    let new_token = sign(&new_idp, header, claims());
-
-    assert_eq!(
-        send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(&old_token),
-            Some(rpc(1, "ping", None))
-        )
-        .await
-        .status,
-        200
-    );
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    tokio::time::sleep(Duration::from_millis(1_100)).await;
-
-    let (reply_a, reply_b) = tokio::time::timeout(Duration::from_secs(5), async {
-        let request_a = send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(&new_token),
-            Some(rpc(2, "ping", None)),
-        );
-        let control = async {
-            second_started.notified().await;
-            let request_b = send(
-                &hub,
-                "POST",
-                "/mcp",
-                Some(&new_token),
-                Some(rpc(3, "ping", None)),
-            );
-            let release = async {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                release_second.notify_one();
-            };
-            let (reply_b, ()) = tokio::join!(request_b, release);
-            reply_b
-        };
-        tokio::join!(request_a, control)
-    })
-    .await
-    .expect("concurrent refresh completes");
-    assert_eq!(reply_a.status, 200, "{}", reply_a.body);
-    assert_eq!(reply_b.status, 200, "{}", reply_b.body);
-    assert_eq!(
-        calls.load(Ordering::SeqCst),
-        2,
-        "both requests share one outbound JWKS refresh"
-    );
-}
-
-#[tokio::test]
 async fn owner_brief_tool_is_available_in_every_mode_and_returns_the_cross_space_snapshot() {
     for mode in [McpMode::ReadOnly, McpMode::LightActions, McpMode::Full] {
         let idp = mock_idp().await;
@@ -1855,4 +1841,501 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
         "{}",
         bad_unsubscribe.body
     );
+}
+
+#[tokio::test]
+async fn remote_mcp_rejects_web_cookie_and_malformed_authorization() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let cookie = create_web_cookie(&hub).await;
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        200,
+        "the browser session authenticates ordinary Admin API routes"
+    );
+
+    // Without a same-origin Origin the cookie-write guard refuses it; with a matching
+    // Origin it reaches MCP authentication, which never accepts the Web cookie.
+    let without_origin = reqwest::Client::new()
+        .post(format!("{}/mcp", hub.base))
+        .header("Cookie", &cookie)
+        .json(&rpc(1, "ping", None))
+        .send()
+        .await
+        .unwrap();
+    let without_origin_status = without_origin.status().as_u16();
+    let without_origin_body: Value = without_origin.json().await.unwrap_or(Value::Null);
+    assert_eq!(without_origin_status, 403, "{without_origin_body}");
+    assert_eq!(without_origin_body["error"], "Forbidden");
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/mcp", hub.base))
+        .header("Cookie", &cookie)
+        .header("Origin", &hub.base)
+        .json(&rpc(1, "ping", None))
+        .send()
+        .await
+        .unwrap();
+    let status = response.status().as_u16();
+    let challenge = response
+        .headers()
+        .get("www-authenticate")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    assert_eq!(status, 401, "{body}");
+    assert_eq!(challenge.as_deref(), Some("Bearer"));
+    assert_eq!(body["error"], "Unauthorized");
+
+    for value in ["Basic abc", "Bearer", "Bearer ", "Bearer two words"] {
+        let reply = reqwest::Client::new()
+            .post(format!("{}/mcp", hub.base))
+            .header("Authorization", value)
+            .json(&rpc(2, "ping", None))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(reply.status().as_u16(), 401, "{value}");
+        assert!(
+            reply.headers().contains_key("www-authenticate"),
+            "{value} must carry the discovery challenge"
+        );
+    }
+
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(3, "ping", None))
+        )
+        .await
+        .status,
+        200
+    );
+}
+
+#[tokio::test]
+async fn oauth_discovery_and_jwks_failures_fail_closed() {
+    let idp = mock_idp().await;
+    let jwks_hits = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/missing-issuer/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move { Json(json!({"jwks_uri": format!("{base}/jwks-good")})) }
+                }
+            }),
+        )
+        .route(
+            "/missing-jwks/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move { Json(json!({"issuer": format!("{base}/missing-jwks")})) }
+                }
+            }),
+        )
+        .route(
+            "/bad-scheme/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": format!("{base}/bad-scheme"),
+                            "jwks_uri": "ftp://idp.example.test/jwks.json",
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks-500/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": format!("{base}/jwks-500"),
+                            "jwks_uri": format!("{base}/jwks-500.json"),
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks-bad-json/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": format!("{base}/jwks-bad-json"),
+                            "jwks_uri": format!("{base}/jwks-bad-json.json"),
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks-too-large/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": format!("{base}/jwks-too-large"),
+                            "jwks_uri": format!("{base}/jwks-too-large.json"),
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks-good",
+            get({
+                let jwks = idp.jwks.clone();
+                let hits = Arc::clone(&jwks_hits);
+                move || {
+                    let jwks = jwks.clone();
+                    let hits = Arc::clone(&hits);
+                    async move {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        Json(jwks)
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks-500.json",
+            get(|| async {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": "upstream failure"})),
+                )
+            }),
+        )
+        .route(
+            "/jwks-bad-json.json",
+            get(|| async { (StatusCode::OK, "not json") }),
+        )
+        .route(
+            "/jwks-too-large.json",
+            get(|| async { (StatusCode::OK, "x".repeat(1024 * 1024 + 1)) }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let header = json!({"alg": "ES256", "kid": "test-key", "typ": "JWT"});
+
+    for case in [
+        "missing-issuer",
+        "missing-jwks",
+        "bad-scheme",
+        "jwks-500",
+        "jwks-bad-json",
+        "jwks-too-large",
+    ] {
+        let issuer = format!("{base}/{case}");
+        let hub = start_mcp(oauth_config(&issuer, None, vec!["alice"], vec![])).await;
+        let bearer = sign(
+            &idp,
+            header.clone(),
+            json!({
+                "iss": issuer,
+                "exp": now_secs() + 300,
+                "aud": "myrlet-mcp",
+                "sub": "alice",
+            }),
+        );
+        let reply = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(1, "ping", None)),
+        )
+        .await;
+        assert_eq!(reply.status, 401, "{case}: {}", reply.body);
+    }
+    assert_eq!(
+        jwks_hits.load(Ordering::SeqCst),
+        0,
+        "failed discovery must not fetch JWKS"
+    );
+
+    for path in ["jwks-500.json", "jwks-bad-json.json", "jwks-too-large.json"] {
+        let hub = start_mcp(oauth_config(
+            &base,
+            Some(format!("{base}/{path}")),
+            vec!["alice"],
+            vec![],
+        ))
+        .await;
+        let bearer = sign(
+            &idp,
+            header.clone(),
+            json!({
+                "iss": base,
+                "exp": now_secs() + 300,
+                "aud": "myrlet-mcp",
+                "sub": "alice",
+            }),
+        );
+        let reply = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&bearer),
+            Some(rpc(1, "ping", None)),
+        )
+        .await;
+        assert_eq!(reply.status, 401, "{path}: {}", reply.body);
+    }
+}
+
+#[tokio::test]
+async fn remote_mcp_rejects_invalid_jsonrpc_requests_and_oversized_bodies() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+
+    let malformed = send_bytes(&hub, "/mcp", Some(ADMIN), b"{not json".to_vec()).await;
+    assert_eq!(malformed.status, 400, "{}", malformed.body);
+    assert_eq!(malformed.body["error"], "BadRequest");
+    assert_eq!(
+        send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(1, "ping", None))
+        )
+        .await
+        .status,
+        200,
+        "the Hub remains usable after malformed JSON"
+    );
+
+    let too_large = send_bytes(
+        &hub,
+        "/mcp",
+        Some(ADMIN),
+        vec![b'x'; protocol::MAX_REQUEST_BODY_BYTES + 1],
+    )
+    .await;
+    assert_eq!(too_large.status, 413, "{}", too_large.body);
+    assert_eq!(too_large.body["error"], "PayloadTooLarge");
+
+    let empty_batch = send(&hub, "POST", "/mcp", Some(ADMIN), Some(json!([]))).await;
+    assert_eq!(empty_batch.status, 200, "{}", empty_batch.body);
+    assert_eq!(empty_batch.body["error"]["code"], -32600);
+    assert!(empty_batch.body["id"].is_null());
+
+    let mixed_batch = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(json!([
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            rpc(2, "ping", None),
+        ])),
+    )
+    .await;
+    assert_eq!(mixed_batch.status, 200, "{}", mixed_batch.body);
+    let responses = mixed_batch.body.as_array().expect("batch response array");
+    assert_eq!(responses.len(), 1, "{}", mixed_batch.body);
+    assert_eq!(responses[0]["id"], 2);
+    assert_eq!(responses[0]["result"], json!({}));
+
+    for (label, id) in [
+        ("null", Value::Null),
+        ("fractional", json!(1.5)),
+        ("boolean", json!(true)),
+        ("object", json!({"id": 1})),
+    ] {
+        let reply = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(json!({"jsonrpc": "2.0", "id": id, "method": "ping"})),
+        )
+        .await;
+        assert_eq!(reply.status, 200, "{label}: {}", reply.body);
+        assert_eq!(
+            reply.body["error"]["code"], -32600,
+            "{label}: {}",
+            reply.body
+        );
+        assert!(reply.body["id"].is_null(), "{label}: {}", reply.body);
+    }
+    for id in [json!("string-id"), json!(42)] {
+        let reply = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(json!({"jsonrpc": "2.0", "id": id, "method": "ping"})),
+        )
+        .await;
+        assert_eq!(reply.status, 200, "{id}: {}", reply.body);
+        assert_eq!(reply.body["id"], id);
+        assert_eq!(reply.body["result"], json!({}));
+    }
+
+    let unknown = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(10, "unknown/method", None)),
+    )
+    .await;
+    assert_eq!(unknown.body["error"]["code"], -32601, "{}", unknown.body);
+
+    let missing_method = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(json!({"jsonrpc": "2.0", "id": 11})),
+    )
+    .await;
+    assert_eq!(missing_method.body["error"]["code"], -32600);
+    assert_eq!(missing_method.body["id"], 11);
+
+    let wrong_version = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(json!({"jsonrpc": "1.0", "id": 12, "method": "ping"})),
+    )
+    .await;
+    assert_eq!(wrong_version.body["error"]["code"], -32600);
+    assert_eq!(wrong_version.body["id"], 12);
+
+    let bad_initialize = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(13, "initialize", Some(json!("not-an-object")))),
+    )
+    .await;
+    assert_eq!(bad_initialize.body["error"]["code"], -32602);
+
+    for params in [
+        json!("not-an-object"),
+        json!({"arguments": {}}),
+        json!({"name": "myrlet_stats", "arguments": []}),
+    ] {
+        let reply = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(14, "tools/call", Some(params.clone()))),
+        )
+        .await;
+        assert_eq!(
+            reply.body["error"]["code"], -32602,
+            "{params}: {}",
+            reply.body
+        );
+    }
+
+    hub.state().begin_shutdown();
+    let shutting_down = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(15, "ping", None)),
+    )
+    .await;
+    assert_eq!(shutting_down.status, 503, "{}", shutting_down.body);
+}
+
+#[tokio::test]
+async fn worker_mcp_rejects_revoked_credential_and_pending_worker_claim() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::Full,
+        allow_admin_token: false,
+        oauth: None,
+    })
+    .await;
+    let (worker_id, credential) = hub.pair().await;
+    let task_id = queued_task(&hub, "pending-mcp", "Pending MCP").await;
+
+    let listed = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(1, "tools/list", None)),
+    )
+    .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+
+    let claim = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_claim_task", "arguments": {}})),
+        )),
+    )
+    .await;
+    assert_eq!(claim.status, 200, "{}", claim.body);
+    assert_eq!(claim.body["result"]["isError"], true, "{}", claim.body);
+    let shown = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(shown.1["task"]["status"], "queued");
+
+    hub.approve(&worker_id).await;
+    assert_eq!(
+        hub.post_admin(&format!("/v1/workers/{worker_id}/revoke"), None, None)
+            .await
+            .0,
+        204
+    );
+    let revoked = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(3, "tools/list", None)),
+    )
+    .await;
+    assert_eq!(revoked.status, 401, "{}", revoked.body);
+    assert!(revoked.headers.contains_key("www-authenticate"));
 }
