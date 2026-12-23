@@ -1,11 +1,9 @@
-//! Remote MCP Events methods, callback verification, and durable delivery (`mcp-events.md`).
+//! Remote MCP Events methods and callback verification (`mcp-events.md`).
 //!
-//! The Store owns subscription rows, occurrence emission, and delivery leases. This module
-//! owns the authenticated Remote MCP surface, problem-details error mapping, callback
-//! verification cache, and the background delivery loop.
+//! The Store owns durable subscription rows and their sealed signing keys. Delivery uses the
+//! Hub's one shared in-memory Standard Webhooks dispatcher in `crate::webhooks`.
 
-mod callback;
-mod dispatcher;
+pub(crate) mod callback;
 #[cfg(test)]
 mod tests;
 mod verification;
@@ -29,52 +27,14 @@ use crate::state::HubState;
 use callback::{CallbackError, CallbackSender};
 use verification::{verification_cache_key, verify_callback, VerificationCache};
 
-/// Four total delivery attempts: the initial attempt plus delays of 1 s, 5 s, and 15 s.
-pub(crate) const EVENT_RETRY_DELAYS_MS: [u64; 3] = [1_000, 5_000, 15_000];
-/// Per-attempt callback bound, matching the existing outbound webhook policy.
+/// Per-attempt callback verification bound, matching the outbound delivery policy.
 pub(crate) const EVENT_ATTEMPT_TIMEOUT_MS: u64 = 10_000;
-/// Delivery lease must outlast one attempt so a live dispatcher is never double-claimed.
-pub(crate) const EVENT_LEASE_MS: i64 = 30_000;
-/// Periodic recovery scan interval; startup scan runs immediately.
-pub(crate) const EVENT_POLL_INTERVAL_MS: u64 = 500;
-/// Maximum due deliveries leased per scan.
-pub(crate) const EVENT_BATCH_LIMIT: usize = 16;
-/// Maximum concurrent delivery attempts in one dispatcher.
-const EVENT_MAX_IN_FLIGHT: usize = 8;
 
-/// Delivery timing. Production uses the fixed constants; unit tests shrink them.
-#[derive(Clone)]
-pub(crate) struct EventTiming {
-    pub(crate) attempt_timeout: Duration,
-    pub(crate) retry_delays_ms: Vec<u64>,
-    pub(crate) lease_ms: i64,
-    pub(crate) poll_interval: Duration,
-    pub(crate) batch_limit: usize,
-}
-
-impl Default for EventTiming {
-    fn default() -> Self {
-        Self {
-            attempt_timeout: Duration::from_millis(EVENT_ATTEMPT_TIMEOUT_MS),
-            retry_delays_ms: EVENT_RETRY_DELAYS_MS.to_vec(),
-            lease_ms: EVENT_LEASE_MS,
-            poll_interval: Duration::from_millis(EVENT_POLL_INTERVAL_MS),
-            batch_limit: EVENT_BATCH_LIMIT,
-        }
-    }
-}
-
-/// Shared MCP Events runtime held by [`HubState`]: verification cache, callback transport,
-/// and delivery timing.
+/// Shared MCP Events runtime held by [`HubState`]: verification cache and callback transport.
 pub(crate) struct McpEvents {
     callback: CallbackSender,
     verification: VerificationCache,
-    timing: EventTiming,
-}
-
-/// Spawn the single background delivery dispatcher for one Hub state.
-pub(crate) fn spawn_loop(state: &HubState) -> tokio::task::JoinHandle<()> {
-    McpEvents::spawn_loop(state)
+    attempt_timeout: Duration,
 }
 
 impl McpEvents {
@@ -82,16 +42,16 @@ impl McpEvents {
         Self {
             callback: CallbackSender::production(),
             verification: VerificationCache::new(),
-            timing: EventTiming::default(),
+            attempt_timeout: Duration::from_millis(EVENT_ATTEMPT_TIMEOUT_MS),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(timing: EventTiming) -> Self {
+    pub(crate) fn for_test(attempt_timeout: Duration) -> Self {
         Self {
             callback: CallbackSender::local_http(),
             verification: VerificationCache::new(),
-            timing,
+            attempt_timeout,
         }
     }
 }

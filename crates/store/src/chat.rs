@@ -342,19 +342,6 @@ pub(crate) fn record(
         visibility: MessageVisibility::Space,
     };
     let owner_attention = protocol::mentions_owner_or_admin(&message);
-    if owner_attention {
-        let occurrence = protocol::EventOccurrence::chat_owner_mentioned(&message, now_ms);
-        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
-    }
-    if message.in_inbox
-        && protocol::is_inbox_attention_state(None, message.decision.as_ref(), false, None)
-    {
-        if let Some(occurrence) =
-            protocol::EventOccurrence::inbox_attention_from_space_message(&message, now_ms)
-        {
-            crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
-        }
-    }
     record_idempotency(
         &tx,
         scope,

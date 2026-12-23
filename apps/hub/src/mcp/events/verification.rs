@@ -108,13 +108,7 @@ pub(super) async fn verify_callback(
     };
     let response = events
         .callback
-        .post(
-            callback_url,
-            &headers,
-            &body,
-            true,
-            events.timing.attempt_timeout,
-        )
+        .post(callback_url, &headers, &body, true, events.attempt_timeout)
         .await?;
     if (300..400).contains(&response.status) {
         return Err(CallbackError::Redirect);

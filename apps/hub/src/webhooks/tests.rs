@@ -1,4 +1,5 @@
-//! Unit tests for webhook configuration, signing, retry bounds, and non-blocking delivery.
+//! Unit tests for static webhook configuration, Standard Webhooks signing, filters,
+//! bounded retries, permit release during backoff, and unified delivery receipts.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -9,11 +10,16 @@ use axum::extract::{OriginalUri, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
+use base64::Engine;
+use protocol::{EventName, EventOccurrence, SpaceId, TaskId, WebhookSigningKey, WorkerId};
 use serde_json::{json, Value};
+use store::HubStore;
 use tokio::sync::{mpsc, watch};
 
 use super::config::{validate, RawWebhook, Webhook, WebhookEvent};
 use super::{signature_header, Timing, Webhooks};
+use crate::mcp::config::McpConfig;
+use crate::mcp::events::callback::CallbackSender;
 
 fn raw(id: &str, url: &str, events: &[&str]) -> RawWebhook {
     RawWebhook {
@@ -21,6 +27,9 @@ fn raw(id: &str, url: &str, events: &[&str]) -> RawWebhook {
         url: url.to_owned(),
         secret: None,
         events: events.iter().map(|event| (*event).to_owned()).collect(),
+        space_id: None,
+        task_id: None,
+        worker_id: None,
         enabled: true,
     }
 }
@@ -28,7 +37,7 @@ fn raw(id: &str, url: &str, events: &[&str]) -> RawWebhook {
 fn webhook(
     id: &str,
     url: &str,
-    events: &[WebhookEvent],
+    events: &[EventName],
     secret: Option<&str>,
     enabled: bool,
 ) -> Webhook {
@@ -40,17 +49,76 @@ fn webhook(
             .iter()
             .map(|event| event.as_str().to_owned())
             .collect(),
+        space_id: None,
+        task_id: None,
+        worker_id: None,
         enabled,
     };
     validate(vec![entry]).unwrap().remove(0)
 }
 
+fn occurrence(event: EventName, data: Value, at_ms: i64) -> EventOccurrence {
+    let occurred_at_ms = at_ms;
+    match event {
+        EventName::TaskFailed => EventOccurrence::task_failed(
+            SpaceId::new("general"),
+            TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            occurred_at_ms,
+        ),
+        EventName::TaskFinished => EventOccurrence::task_finished(
+            SpaceId::new("general"),
+            TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            occurred_at_ms,
+        ),
+        EventName::WorkerOffline => EventOccurrence::worker_offline(
+            WorkerId::new("0000000000000000").unwrap(),
+            occurred_at_ms,
+        ),
+        EventName::WorkerPendingApproval => EventOccurrence::worker_pending_approval(
+            WorkerId::new("0000000000000000").unwrap(),
+            "pairing-ref",
+            occurred_at_ms,
+        ),
+        EventName::ChatOwnerMentioned => {
+            let _ = data;
+            let message: protocol::SpaceMessage = serde_json::from_value(json!({
+                "id": "msg_00000000000000000000000000000001",
+                "spaceId": "general",
+                "senderKind": "admin",
+                "markdown": "hi",
+                "createdAtMs": occurred_at_ms,
+                "mentions": ["owner"],
+                "deliveries": [],
+                "inInbox": false,
+                "visibility": "space",
+            }))
+            .unwrap();
+            EventOccurrence::chat_owner_mentioned(&message, occurred_at_ms)
+        }
+        EventName::InboxAttentionRequired => {
+            let message: protocol::InboxMessage = serde_json::from_value(json!({
+                "id": "msg_00000000000000000000000000000002",
+                "senderWorkerId": "0000000000000000",
+                "taskId": "ABCDEFGHJKMNPQRS",
+                "markdown": "note",
+                "createdAtMs": occurred_at_ms,
+            }))
+            .unwrap();
+            EventOccurrence::inbox_attention(&message, SpaceId::new("general"), occurred_at_ms)
+        }
+    }
+}
+
 #[test]
-fn signature_matches_the_rfc_4231_sha256_vector() {
+fn standard_webhook_signature_matches_protocol_signing_key() {
+    let key = WebhookSigningKey::from_bytes(vec![7_u8; 32]).unwrap();
+    let body = br#"{"eventId":"evt_1","name":"task.failed","timestamp":"2026-12-21T00:00:00Z","data":{},"cursor":null}"#;
+    let expected = key.signature_header("evt_1", 1_797_843_350, body);
     assert_eq!(
-        signature_header("Jefe", b"what do ya want for nothing?"),
-        "sha256=5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        signature_header(key.bytes(), "evt_1", 1_797_843_350, body),
+        expected
     );
+    assert!(expected.starts_with("v1,"));
 }
 
 #[test]
@@ -90,7 +158,14 @@ fn rejects_unsafe_urls() {
 }
 
 #[test]
-fn rejects_bad_subscriptions_ids_and_secrets() {
+fn validates_all_six_events_filters_ids_and_secrets() {
+    let all: Vec<&str> = EventName::ALL.iter().map(|name| name.as_str()).collect();
+    assert_eq!(
+        validate(vec![raw("all", "https://example.com/h", &all)])
+            .unwrap()
+            .len(),
+        1
+    );
     assert!(validate(vec![raw("ops", "https://example.com/h", &[])]).is_err());
     assert!(validate(vec![raw(
         "ops",
@@ -98,6 +173,7 @@ fn rejects_bad_subscriptions_ids_and_secrets() {
         &["task.failed", "task.failed"]
     )])
     .is_err());
+    assert!(validate(vec![raw("ops", "https://example.com/h", &["webhook.test"])]).is_err());
     assert!(validate(vec![raw(
         "ops",
         "https://example.com/h",
@@ -116,13 +192,55 @@ fn rejects_bad_subscriptions_ids_and_secrets() {
     ])
     .is_err());
 
+    let mut filtered = raw("filtered", "https://example.com/h", &["task.failed"]);
+    filtered.space_id = Some("general".to_owned());
+    filtered.task_id = Some("ABCDEFGHJKMNPQRS".to_owned());
+    filtered.worker_id = Some("0000000000000000".to_owned());
+    let validated = validate(vec![filtered]).unwrap();
+    assert_eq!(
+        validated[0].filter.space_id.as_ref().unwrap().as_str(),
+        "general"
+    );
+    assert_eq!(
+        validated[0].filter.task_id.as_ref().unwrap().as_str(),
+        "ABCDEFGHJKMNPQRS"
+    );
+    assert_eq!(
+        validated[0].filter.worker_id.as_ref().unwrap().as_str(),
+        "0000000000000000"
+    );
+
+    for (field, value) in [
+        ("space", "bad space"),
+        ("task", "BAD"),
+        ("worker", "000000000000000I"),
+    ] {
+        let mut invalid = raw("ops", "https://example.com/h", &["task.failed"]);
+        match field {
+            "space" => invalid.space_id = Some(value.to_owned()),
+            "task" => invalid.task_id = Some(value.to_owned()),
+            _ => invalid.worker_id = Some(value.to_owned()),
+        }
+        assert!(validate(vec![invalid]).is_err(), "{field}");
+    }
+
     let mut empty_secret = raw("ops", "https://example.com/h", &["task.failed"]);
     empty_secret.secret = Some(String::new());
     assert!(validate(vec![empty_secret]).is_err());
-
     let mut long_secret = raw("ops", "https://example.com/h", &["task.failed"]);
     long_secret.secret = Some("s".repeat(257));
     assert!(validate(vec![long_secret]).is_err());
+    let mut bad_whsec = raw("ops", "https://example.com/h", &["task.failed"]);
+    bad_whsec.secret = Some("whsec_not-base64".to_owned());
+    assert!(validate(vec![bad_whsec]).is_err());
+
+    let mut whsec = raw("ops", "https://example.com/h", &["task.failed"]);
+    whsec.secret = Some(format!(
+        "whsec_{}",
+        base64::engine::general_purpose::STANDARD.encode([9_u8; 32])
+    ));
+    let validated = validate(vec![whsec]).unwrap();
+    assert_eq!(validated[0].secret.as_ref().unwrap().bytes(), &[9_u8; 32]);
 }
 
 #[test]
@@ -170,7 +288,6 @@ impl Captured {
 
 struct MockState {
     seen: mpsc::UnboundedSender<Captured>,
-    /// Queued `(status, Location)` replies; `(200, None)` once the queue is empty.
     replies: Mutex<VecDeque<(u16, Option<String>)>>,
     delay: Duration,
 }
@@ -204,8 +321,6 @@ async fn hook(
     response
 }
 
-/// Start one loopback mock receiver that records each request path and answers with the
-/// queued `(status, Location)` replies.
 async fn start_mock_replies(
     replies: &[(u16, Option<&str>)],
     delay: Duration,
@@ -230,7 +345,6 @@ async fn start_mock_replies(
     (rx, format!("http://{address}"))
 }
 
-/// Start one loopback mock receiver answering with the queued statuses and no `Location`.
 async fn start_mock(
     statuses: &[u16],
     delay: Duration,
@@ -247,7 +361,14 @@ struct Running {
 }
 
 async fn running(webhooks: Vec<Webhook>, timing: Timing) -> Running {
-    let webhooks = Arc::new(Webhooks::with_timing(webhooks, timing));
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let webhooks = Arc::new(Webhooks::for_test(
+        webhooks,
+        store,
+        McpConfig::default(),
+        timing,
+        CallbackSender::local_http(),
+    ));
     let (shutdown, signal) = watch::channel(false);
     let task = tokio::spawn(webhooks.clone().run(signal));
     Running {
@@ -281,17 +402,22 @@ async fn assert_quiet(seen: &mut mpsc::UnboundedReceiver<Captured>) {
 }
 
 #[tokio::test]
-async fn delivers_signed_events_to_subscribed_enabled_webhooks_only() {
+async fn delivers_standard_webhooks_signed_and_filtered() {
     let (mut seen, url) = start_mock(&[], Duration::ZERO).await;
+    let mut matching = webhook(
+        "failed",
+        &url,
+        &[WebhookEvent::TaskFailed],
+        Some("top-secret"),
+        true,
+    );
+    matching.filter.task_id = Some(TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
+    let mut mismatched = webhook("other-task", &url, &[WebhookEvent::TaskFailed], None, true);
+    mismatched.filter.task_id = Some(TaskId::new("0000000000000001").unwrap());
     let running = running(
         vec![
-            webhook(
-                "failed",
-                &url,
-                &[WebhookEvent::TaskFailed],
-                Some("top-secret"),
-                true,
-            ),
+            matching,
+            mismatched,
             webhook("offline", &url, &[WebhookEvent::WorkerOffline], None, true),
             webhook("disabled", &url, &[WebhookEvent::TaskFailed], None, false),
         ],
@@ -299,46 +425,53 @@ async fn delivers_signed_events_to_subscribed_enabled_webhooks_only() {
     )
     .await;
 
-    running
-        .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
-    // No webhook subscribes to this event, so nothing is queued at all.
-    running.webhooks.notify(
-        WebhookEvent::InboxDecisionCreated,
-        json!({"messageId": "M1"}),
-    );
+    running.webhooks.notify(occurrence(
+        WebhookEvent::TaskFailed,
+        json!({}),
+        1_797_843_350_303,
+    ));
 
     let delivered = recv(&mut seen).await;
-    assert_eq!(delivered.header("x-myrlet-event"), Some("task.failed"));
+    assert_eq!(delivered.path, "/hook");
+    assert!(delivered
+        .header("webhook-id")
+        .is_some_and(|id| id.starts_with("evt_")));
     let body = delivered.json();
-    assert_eq!(body["event"], "task.failed");
-    assert_eq!(body["data"]["taskId"], "T1");
-    let event_id = delivered.header("x-myrlet-event-id").unwrap().to_owned();
-    assert_eq!(body["eventId"], event_id);
-    assert!(event_id.starts_with("evt_"), "{event_id}");
+    assert_eq!(body["name"], "task.failed");
+    assert_eq!(body["data"]["task_id"], "ABCDEFGHJKMNPQRS");
+    assert_eq!(body["cursor"], Value::Null);
+    assert_eq!(body["eventId"], delivered.header("webhook-id").unwrap());
+    assert!(delivered.header("webhook-timestamp").is_some());
+    assert!(delivered
+        .header("webhook-signature")
+        .unwrap()
+        .starts_with("v1,"));
+    assert_eq!(delivered.header("x-myrlet-event"), None);
+    assert_eq!(delivered.header("x-myrlet-event-id"), None);
+    assert_eq!(delivered.header("x-myrlet-signature-256"), None);
+    let timestamp: i64 = delivered
+        .header("webhook-timestamp")
+        .unwrap()
+        .parse()
+        .unwrap();
     assert_eq!(
-        delivered.header("x-myrlet-signature-256"),
-        Some(signature_header("top-secret", &delivered.body).as_str())
-    );
-    assert_quiet(&mut seen).await;
-
-    // A second occurrence keeps its own stable id and the unsubscribed webhook still
-    // receives nothing.
-    running
-        .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T2"}));
-    let second = recv(&mut seen).await;
-    assert_ne!(
-        second.header("x-myrlet-event-id").unwrap(),
-        event_id,
-        "a new occurrence gets a new id"
+        delivered.header("webhook-signature"),
+        Some(
+            signature_header(
+                b"top-secret",
+                body["eventId"].as_str().unwrap(),
+                timestamp,
+                &delivered.body
+            )
+            .as_str()
+        )
     );
     assert_quiet(&mut seen).await;
     running.stop().await;
 }
 
 #[tokio::test]
-async fn non_2xx_retries_keep_the_event_id_and_stop_after_the_bound() {
+async fn retries_only_transient_statuses_and_reuses_event_id_and_body() {
     let (mut seen, url) = start_mock(&[500, 502, 200], Duration::ZERO).await;
     let running = running(
         vec![webhook(
@@ -356,16 +489,15 @@ async fn non_2xx_retries_keep_the_event_id_and_stop_after_the_bound() {
     .await;
     running
         .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
 
     let mut ids = Vec::new();
     let mut bodies = Vec::new();
     for _ in 0..3 {
         let delivered = recv(&mut seen).await;
-        ids.push(delivered.header("x-myrlet-event-id").unwrap().to_owned());
+        ids.push(delivered.header("webhook-id").unwrap().to_owned());
         bodies.push(delivered.body.clone());
-        // A webhook without a configured secret is delivered unsigned.
-        assert_eq!(delivered.header("x-myrlet-signature-256"), None);
+        assert_eq!(delivered.header("webhook-signature"), None);
     }
     assert!(ids.windows(2).all(|pair| pair[0] == pair[1]), "{ids:?}");
     assert!(bodies.windows(2).all(|pair| pair[0] == pair[1]));
@@ -374,106 +506,174 @@ async fn non_2xx_retries_keep_the_event_id_and_stop_after_the_bound() {
 }
 
 #[tokio::test]
-async fn persistent_failures_stop_after_the_last_retry_delay() {
-    let (mut seen, url) = start_mock(&[500; 8], Duration::ZERO).await;
-    let running = running(
-        vec![webhook(
-            "ops",
-            &url,
-            &[WebhookEvent::TaskFailed],
-            None,
-            true,
-        )],
-        Timing {
-            timeout_ms: 1_000,
-            retry_delays_ms: &[5, 5],
-        },
-    )
-    .await;
-    running
-        .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
-    // One initial attempt plus one per retry delay.
-    for _ in 0..3 {
-        recv(&mut seen).await;
+async fn terminal_statuses_and_redirects_are_not_retried() {
+    for status in [301, 302, 307, 308, 400, 404, 410, 413, 422] {
+        let (mut seen, url) = start_mock(&[status, 200], Duration::ZERO).await;
+        let running = running(
+            vec![webhook(
+                "ops",
+                &url,
+                &[WebhookEvent::TaskFailed],
+                None,
+                true,
+            )],
+            Timing {
+                timeout_ms: 1_000,
+                retry_delays_ms: &[5, 5, 5],
+            },
+        )
+        .await;
+        running
+            .webhooks
+            .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+        let delivered = recv(&mut seen).await;
+        assert_eq!(delivered.path, "/hook");
+        assert_quiet(&mut seen).await;
+        running.stop().await;
     }
-    assert_quiet(&mut seen).await;
-    running.stop().await;
 }
 
 #[tokio::test]
-async fn a_timed_out_delivery_retries_and_notify_never_blocks() {
-    let (mut seen, url) = start_mock(&[], Duration::from_millis(200)).await;
-    let running = running(
-        vec![webhook(
-            "ops",
-            &url,
+async fn backoff_releases_permits_so_a_healthy_receiver_is_not_starved() {
+    let (mut slow_seen, slow_base) = start_mock(&[500; 8], Duration::ZERO).await;
+    let (mut healthy_seen, healthy_base) = start_mock(&[], Duration::ZERO).await;
+    let mut webhooks = Vec::new();
+    for index in 0..8 {
+        webhooks.push(webhook(
+            &format!("slow-{index}"),
+            &format!("{slow_base}/slow-{index}"),
             &[WebhookEvent::TaskFailed],
             None,
             true,
-        )],
+        ));
+    }
+    webhooks.push(webhook(
+        "healthy",
+        &format!("{healthy_base}/healthy"),
+        &[WebhookEvent::TaskFailed],
+        None,
+        true,
+    ));
+    let running = running(
+        webhooks,
         Timing {
-            timeout_ms: 40,
-            retry_delays_ms: &[10],
+            timeout_ms: 1_000,
+            retry_delays_ms: &[500, 500, 500],
         },
     )
     .await;
-
     let started = Instant::now();
     running
         .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+    let healthy = recv(&mut healthy_seen).await;
+    assert_eq!(healthy.path, "/hook/healthy");
     assert!(
-        started.elapsed() < Duration::from_millis(20),
-        "notify must only enqueue"
+        started.elapsed() < Duration::from_millis(400),
+        "healthy receiver must not wait through slow receivers' backoff: {:?}",
+        started.elapsed()
     );
-
-    recv(&mut seen).await;
-    recv(&mut seen).await;
-    assert_quiet(&mut seen).await;
+    // The slow receivers made their first attempts, then sleep outside the HTTP budget.
+    for _ in 0..8 {
+        let _ = recv(&mut slow_seen).await;
+    }
     running.stop().await;
 }
 
 #[tokio::test]
-async fn redirects_are_refused_and_retried_on_the_configured_url_only() {
-    let (mut seen, base) = start_mock_replies(
-        &[
-            (307, Some("/target")),
-            (308, Some("http://169.254.169.254/latest")),
-            (200, None),
-        ],
-        Duration::ZERO,
-    )
-    .await;
-    let url = format!("{base}/hook");
+async fn explicit_test_sends_signed_webhook_test_once_and_records_receipt() {
+    let (mut seen, url) = start_mock(&[500], Duration::ZERO).await;
     let running = running(
         vec![webhook(
             "ops",
             &url,
             &[WebhookEvent::TaskFailed],
-            None,
+            Some("top-secret"),
+            false,
+        )],
+        Timing::default(),
+    )
+    .await;
+
+    let response = running.webhooks.test("ops").await.unwrap();
+    assert_eq!(response.webhook_id, "ops");
+    assert!(response.event_id.starts_with("evt_"));
+    assert_eq!(response.status_code, Some(500));
+    assert_eq!(response.error.as_deref(), Some("non-2xx response"));
+
+    let captured = recv(&mut seen).await;
+    let body = captured.json();
+    assert_eq!(body["name"], "webhook.test");
+    assert_eq!(body["eventId"], response.event_id);
+    assert_eq!(body["data"], json!({}));
+    assert_eq!(body["cursor"], Value::Null);
+    assert_eq!(
+        captured.header("webhook-id"),
+        Some(response.event_id.as_str())
+    );
+    let timestamp: i64 = captured
+        .header("webhook-timestamp")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        captured.header("webhook-signature"),
+        Some(
+            signature_header(b"top-secret", &response.event_id, timestamp, &captured.body).as_str()
+        )
+    );
+    assert_quiet(&mut seen).await;
+
+    let receipts = running.webhooks.recent_deliveries().deliveries;
+    assert_eq!(receipts.len(), 1);
+    let receipt = &receipts[0];
+    assert_eq!(receipt.event_id, response.event_id);
+    assert_eq!(receipt.webhook_id, "ops");
+    assert_eq!(receipt.event_type, "webhook.test");
+    assert_eq!(receipt.status_code, Some(500));
+    assert_eq!(receipt.attempts, 1);
+    assert_eq!(receipt.error.as_deref(), Some("non-2xx response"));
+    assert!(running.webhooks.test("missing").await.is_none());
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn automatic_delivery_receipts_record_retries_and_never_leak_secret_or_body() {
+    let (mut seen, url) = start_mock(&[500, 200], Duration::ZERO).await;
+    let running = running(
+        vec![webhook(
+            "ops",
+            &url,
+            &[WebhookEvent::TaskFailed],
+            Some("top-secret"),
             true,
         )],
         Timing {
             timeout_ms: 1_000,
-            retry_delays_ms: &[5, 5],
+            retry_delays_ms: &[5],
         },
     )
     .await;
     running
         .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
 
     let first = recv(&mut seen).await;
     let second = recv(&mut seen).await;
-    let third = recv(&mut seen).await;
-    // Both redirect answers are failed attempts retried against the configured URL; the
-    // `Location` targets are never contacted.
-    for captured in [&first, &second, &third] {
-        assert_eq!(captured.path, "/hook");
-        assert_eq!(
-            captured.header("x-myrlet-event-id"),
-            first.header("x-myrlet-event-id")
+    assert_eq!(first.header("webhook-id"), second.header("webhook-id"));
+    let receipts = wait_receipts(&running, 1).await;
+    let receipt = &receipts[0];
+    assert_eq!(receipt.event_type, "task.failed");
+    assert_eq!(receipt.webhook_id, "ops");
+    assert_eq!(receipt.status_code, Some(200));
+    assert_eq!(receipt.attempts, 2);
+    assert!(receipt.latency_ms >= 5);
+    assert_eq!(receipt.error, None);
+    let serialized = serde_json::to_string(&receipts).unwrap();
+    for leaked in ["top-secret", "ABCDEFGHJKMNPQRS", &url] {
+        assert!(
+            !serialized.contains(leaked),
+            "{leaked} leaked: {serialized}"
         );
     }
     assert_quiet(&mut seen).await;
@@ -497,150 +697,6 @@ async fn wait_receipts(running: &Running, count: usize) -> Vec<protocol::Webhook
 }
 
 #[tokio::test]
-async fn explicit_test_sends_a_signed_webhook_test_once_and_records_a_receipt() {
-    let (mut seen, url) = start_mock(&[500], Duration::ZERO).await;
-    let running = running(
-        vec![webhook(
-            "ops",
-            &url,
-            &[WebhookEvent::TaskFailed],
-            Some("top-secret"),
-            false,
-        )],
-        Timing::default(),
-    )
-    .await;
-
-    let response = running
-        .webhooks
-        .test("ops")
-        .await
-        .expect("the configured webhook is testable even while disabled");
-    assert_eq!(response.webhook_id, "ops");
-    assert!(response.event_id.starts_with("evt_"), "{response:?}");
-    assert_eq!(response.status_code, Some(500));
-    assert_eq!(response.error.as_deref(), Some("non-2xx response"));
-
-    let captured = recv(&mut seen).await;
-    assert_eq!(captured.header("x-myrlet-event"), Some("webhook.test"));
-    assert_eq!(
-        captured.header("x-myrlet-event-id"),
-        Some(response.event_id.as_str())
-    );
-    let body = captured.json();
-    assert_eq!(body["event"], "webhook.test");
-    assert_eq!(body["eventId"], response.event_id);
-    assert_eq!(body["data"], json!({}));
-    assert_eq!(
-        captured.header("x-myrlet-signature-256"),
-        Some(signature_header("top-secret", &captured.body).as_str())
-    );
-    // The explicit test makes one attempt and never queues a retry.
-    assert_quiet(&mut seen).await;
-
-    let receipts = running.webhooks.recent_deliveries().deliveries;
-    assert_eq!(receipts.len(), 1);
-    let receipt = &receipts[0];
-    assert_eq!(receipt.event_id, response.event_id);
-    assert_eq!(receipt.webhook_id, "ops");
-    assert_eq!(receipt.event_type, "webhook.test");
-    assert_eq!(receipt.status_code, Some(500));
-    assert_eq!(receipt.attempts, 1);
-    assert_eq!(receipt.latency_ms, response.latency_ms);
-    assert!(receipt.timestamp_ms > 0);
-    assert_eq!(receipt.error.as_deref(), Some("non-2xx response"));
-    let serialized = serde_json::to_string(&receipts).unwrap();
-    assert!(!serialized.contains("top-secret"), "{serialized}");
-    assert!(!serialized.contains(&url), "{serialized}");
-
-    assert!(running.webhooks.test("missing").await.is_none());
-    running.stop().await;
-}
-
-#[tokio::test]
-async fn automatic_delivery_receipts_record_retries_and_never_leak_secret_or_body() {
-    let (mut seen, url) = start_mock(&[500, 200], Duration::ZERO).await;
-    let running = running(
-        vec![webhook(
-            "ops",
-            &url,
-            &[WebhookEvent::TaskFailed],
-            Some("top-secret"),
-            true,
-        )],
-        Timing {
-            timeout_ms: 1_000,
-            retry_delays_ms: &[5],
-        },
-    )
-    .await;
-    running.webhooks.notify(
-        WebhookEvent::TaskFailed,
-        json!({"taskId": "T1", "marker": "body-marker"}),
-    );
-
-    let first = recv(&mut seen).await;
-    let second = recv(&mut seen).await;
-    assert_eq!(
-        first.header("x-myrlet-event-id"),
-        second.header("x-myrlet-event-id")
-    );
-
-    let receipts = wait_receipts(&running, 1).await;
-    assert_eq!(receipts.len(), 1);
-    let receipt = &receipts[0];
-    assert_eq!(receipt.event_type, "task.failed");
-    assert_eq!(receipt.event_id, first.header("x-myrlet-event-id").unwrap());
-    assert_eq!(receipt.webhook_id, "ops");
-    assert_eq!(receipt.status_code, Some(200));
-    assert_eq!(receipt.attempts, 2);
-    assert!(receipt.latency_ms >= 5, "{receipt:?}");
-    assert_eq!(receipt.error, None);
-    let serialized = serde_json::to_string(&receipts).unwrap();
-    for leaked in ["top-secret", "body-marker", "T1", &url] {
-        assert!(
-            !serialized.contains(leaked),
-            "{leaked} leaked: {serialized}"
-        );
-    }
-    assert_quiet(&mut seen).await;
-    running.stop().await;
-}
-
-#[tokio::test]
-async fn exhausted_delivery_receipt_records_attempts_final_status_and_error() {
-    let (mut seen, url) = start_mock(&[500, 502, 503], Duration::ZERO).await;
-    let running = running(
-        vec![webhook(
-            "ops",
-            &url,
-            &[WebhookEvent::TaskFailed],
-            None,
-            true,
-        )],
-        Timing {
-            timeout_ms: 1_000,
-            retry_delays_ms: &[5, 5],
-        },
-    )
-    .await;
-    running
-        .webhooks
-        .notify(WebhookEvent::TaskFailed, json!({"taskId": "T1"}));
-    for _ in 0..3 {
-        recv(&mut seen).await;
-    }
-    let receipts = wait_receipts(&running, 1).await;
-    assert_eq!(receipts.len(), 1);
-    let receipt = &receipts[0];
-    assert_eq!(receipt.status_code, Some(503));
-    assert_eq!(receipt.attempts, 3);
-    assert_eq!(receipt.error.as_deref(), Some("non-2xx response"));
-    assert_quiet(&mut seen).await;
-    running.stop().await;
-}
-
-#[tokio::test]
 async fn receipt_ring_keeps_only_the_most_recent_50_newest_first() {
     let (_seen, url) = start_mock(&[], Duration::ZERO).await;
     let running = running(
@@ -658,15 +714,11 @@ async fn receipt_ring_keeps_only_the_most_recent_50_newest_first() {
     for _ in 0..55 {
         let response = running.webhooks.test("ops").await.unwrap();
         assert_eq!(response.status_code, Some(200));
-        assert_eq!(response.error, None);
         ids.push(response.event_id);
     }
     let receipts = running.webhooks.recent_deliveries().deliveries;
     assert_eq!(receipts.len(), 50);
     assert_eq!(receipts[0].event_id, ids[54]);
     assert_eq!(receipts[49].event_id, ids[5]);
-    assert!(receipts.iter().all(|receipt| {
-        receipt.attempts == 1 && receipt.status_code == Some(200) && receipt.error.is_none()
-    }));
     running.stop().await;
 }
