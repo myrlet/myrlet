@@ -458,24 +458,32 @@ impl HubState {
     /// inside the same fence, so inventory and current connection always come from one
     /// session and a rotate/revoke that committed first is observed before admission.
     pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) {
-        let replaced = {
-            let mut guard = self
-                .connections
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.insert(worker_id.clone(), live)
-        };
-        let registered = replaced.is_none();
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let registered = !guard.contains_key(&worker_id);
+        let replaced = guard.insert(worker_id.clone(), live);
         if let Some(replaced) = replaced {
-            self.control
-                .connection_ended(&worker_id, &replaced.connection_id);
-            self.set_live_presence(&worker_id, &replaced.connection_id, None);
-            self.metrics.forget(&worker_id);
+            self.cleanup_connection(&worker_id, &replaced, false);
         }
         // Presence changed only when this Worker went from offline to online; a replacement
         // keeps it online, so it does not flood a presence invalidation.
         if registered {
             self.publish_presence(&worker_id, true);
+        }
+    }
+
+    /// Finish one already-removed connection's cleanup while the caller holds the connections
+    /// write lock. That serializes this old session's cleanup with any replacement install, so
+    /// its presence/metrics cleanup can never touch a newer connection.
+    fn cleanup_connection(&self, worker_id: &WorkerId, removed: &LiveWorker, offline: bool) {
+        self.control
+            .connection_ended(worker_id, &removed.connection_id);
+        self.set_live_presence(worker_id, &removed.connection_id, None);
+        self.metrics.forget(worker_id);
+        if offline {
+            self.publish_presence(worker_id, false);
         }
     }
 
@@ -529,44 +537,32 @@ impl HubState {
     ///
     /// Live control requests queued on that session settle either way: the session ended.
     pub fn unregister_connection(&self, worker_id: &WorkerId, connection_id: &str) {
-        let removed = {
-            let mut guard = self
-                .connections
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            if guard
-                .get(worker_id)
-                .is_some_and(|live| live.connection_id == connection_id)
-            {
-                guard.remove(worker_id)
-            } else {
-                // A replacement owns the Worker now; dropping this departed session's
-                // presence must never publish an offline hint for the live one.
-                return;
-            }
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !guard
+            .get(worker_id)
+            .is_some_and(|live| live.connection_id == connection_id)
+        {
+            // A replacement owns the Worker now; dropping this departed session must never
+            // publish an offline hint or clear a replacement's presence or metrics.
+            return;
+        }
+        let Some(removed) = guard.remove(worker_id) else {
+            return;
         };
-        drop(removed);
-        self.control.connection_ended(worker_id, connection_id);
-        self.set_live_presence(worker_id, connection_id, None);
-        self.metrics.forget(worker_id);
-        self.publish_presence(worker_id, false);
+        self.cleanup_connection(worker_id, &removed, true);
     }
 
     /// Drop a Worker's session so its WSS loop closes cleanly.
     pub fn disconnect_worker(&self, worker_id: &WorkerId) {
-        let removed = {
-            let mut guard = self
-                .connections
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            guard.remove(worker_id)
-        };
-        if let Some(removed) = removed {
-            self.control
-                .connection_ended(worker_id, &removed.connection_id);
-            self.set_live_presence(worker_id, &removed.connection_id, None);
-            self.metrics.forget(worker_id);
-            self.publish_presence(worker_id, false);
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(removed) = guard.remove(worker_id) {
+            self.cleanup_connection(worker_id, &removed, true);
         }
     }
 
@@ -592,25 +588,18 @@ impl HubState {
     /// represented. `false` means the frame was not queued: the Worker is offline or its
     /// connection was just forced to reconnect.
     pub fn send_or_reconnect(&self, worker_id: &WorkerId, frame: String) -> bool {
-        let removed = {
-            let mut guard = self
-                .connections
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let Some(live) = guard.get(worker_id) else {
-                return false;
-            };
-            if live.tx.try_send(frame.into()).is_ok() {
-                return true;
-            }
-            guard.remove(worker_id)
+        let mut guard = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(live) = guard.get(worker_id) else {
+            return false;
         };
-        if let Some(removed) = removed {
-            self.control
-                .connection_ended(worker_id, &removed.connection_id);
-            self.set_live_presence(worker_id, &removed.connection_id, None);
-            self.metrics.forget(worker_id);
-            self.publish_presence(worker_id, false);
+        if live.tx.try_send(frame.into()).is_ok() {
+            return true;
+        }
+        if let Some(removed) = guard.remove(worker_id) {
+            self.cleanup_connection(worker_id, &removed, true);
         }
         false
     }
@@ -708,6 +697,70 @@ mod tests {
             !state.proves_live_control(&worker, &task),
             "a departed connection proves no live control"
         );
+    }
+
+    /// Old unregister cleanup after a replacement is installed must leave the replacement
+    /// online, keep its presence and metrics, and publish no stale offline invalidation.
+    #[test]
+    fn old_unregister_cleanup_cannot_touch_the_replacement_connection() {
+        let (_home, state) = state();
+        let worker = WorkerId::new("0000000000000000").unwrap();
+        let task = TaskId::new("0000000000000001").unwrap();
+        let sample = |seq: u64| -> protocol::WorkerMetricSample {
+            serde_json::from_value(serde_json::json!({
+                "sampleSeq": seq,
+                "sampledAtMs": 1_000,
+                "intervalMs": 10_000,
+                "scope": "container",
+                "cpu": {"usageCores": 1.0, "capacityCores": 2.0},
+                "memory": {"usedBytes": 1, "capacityBytes": 2},
+                "disk": {
+                    "totalBytes": 10,
+                    "availableBytes": 5,
+                    "readBytesPerSecond": 1.0,
+                    "writeBytesPerSecond": 2.0
+                }
+            }))
+            .unwrap()
+        };
+        let (old_tx, _old_rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "old".into(),
+                tx: old_tx,
+            },
+        );
+        state.set_live_presence(&worker, "old", Some(vec![task.clone()]));
+        state.metrics.record(worker.clone(), sample(1), 1);
+
+        let mut events = state.events.subscribe();
+        let (new_tx, _new_rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "new".into(),
+                tx: new_tx,
+            },
+        );
+        state.set_live_presence(&worker, "new", Some(vec![task.clone()]));
+        state.metrics.record(worker.clone(), sample(2), 2);
+
+        state.unregister_connection(&worker, "old");
+        assert!(state.is_online(&worker), "the replacement stays online");
+        assert!(
+            state.proves_live_control(&worker, &task),
+            "the replacement keeps its live-presence sample"
+        );
+        assert_eq!(
+            state.metrics.latest(&worker).unwrap().sample.sample_seq,
+            2,
+            "the replacement keeps its metric sample"
+        );
+        assert!(matches!(
+            events.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
     }
 
     /// A live Task ID is paired with the Worker that reported it: a foreign Worker's live ID

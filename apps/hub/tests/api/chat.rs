@@ -351,6 +351,88 @@ async fn task_mentions_route_append_with_deterministic_request_id_and_provenance
 }
 
 #[tokio::test]
+async fn timed_out_chat_retry_reuses_one_message_and_request_id_with_one_append() {
+    let hub = start().await;
+    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+        hub.enrolled().await;
+    let (target_worker, target_credential, mut target_socket, target_connection) =
+        hub.enrolled().await;
+    let sender_task = claimed_task(
+        &hub,
+        &mut sender_socket,
+        &sender_credential,
+        &sender_connection,
+        "chat-retry-sender",
+        json!({"title": "Sender", "prompt": "p"}),
+    )
+    .await;
+    let target_task = claimed_task(
+        &hub,
+        &mut target_socket,
+        &target_credential,
+        &target_connection,
+        "chat-retry-target",
+        json!({"title": "Target", "prompt": "p"}),
+    )
+    .await;
+
+    let body = json!({
+        "markdown": format!("retry this @task:{target_task}"),
+        "fromTaskId": sender_task,
+    })
+    .to_string();
+    let request = spawn_chat_post(
+        &hub,
+        "general",
+        sender_credential.clone(),
+        "chat-timeout-retry".into(),
+        body.clone(),
+    );
+    let frame = next_control(&mut target_socket).await;
+    let first_request_id = frame["payload"]["requestId"].as_str().unwrap().to_owned();
+
+    // The HTTP request times out / disappears after the Append frame was dispatched.
+    request.abort();
+    let _ = request.await;
+    // The detached Chat task still completes the relay and commits the message.
+    reply_control(&mut target_socket, &target_worker, &frame, "accepted").await;
+
+    let (status, replay) = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            Some("chat-timeout-retry"),
+            Some(&body),
+        )
+        .await;
+    assert_eq!(status, 201, "{replay}");
+    let message_id = replay["id"].as_str().unwrap();
+    assert_eq!(
+        first_request_id,
+        format!("chat_{message_id}_{target_task}"),
+        "the retry reuses the timed-out attempt's messageId and requestId"
+    );
+    assert_eq!(replay["deliveries"][0]["requestId"], first_request_id);
+    assert_eq!(replay["deliveries"][0]["outcome"], "appended");
+
+    // No second Append frame is sent, and the timeline contains one message.
+    assert_no_control_frame(&mut target_socket).await;
+    let page = hub
+        .request(
+            "GET",
+            "/v1/spaces/general/messages",
+            Some(&sender_credential),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(page.0, 200, "{}", page.1);
+    assert_eq!(page.1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(page.1["messages"][0]["id"], message_id);
+}
+
+#[tokio::test]
 async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_private() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
