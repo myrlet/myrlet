@@ -467,7 +467,7 @@
 .atlas-compact-meta .truncate { max-width: 100%; }
 
 .atlas-compact-select:has(.task-card-status[data-stale]) {
-  & .task-card-status { grid-area: 1 / 1 / 2 / -1; }
+  & .task-card-status { grid-area: 1 / 1 / 2 / -1; white-space: normal; line-height: 1.25; }
   & .atlas-compact-title { grid-area: 2 / 1 / 3 / -1; }
 }
 .compact-blockers {

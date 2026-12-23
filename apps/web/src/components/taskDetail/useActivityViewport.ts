@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
+// A wrapped toolbar on a short reader must leave room to inspect events.
+// Once it scrolls away, the scrollport itself defines the visible top.
+export function activityEdge(port: Element, controls: HTMLElement) {
+  return Math.max(port.getBoundingClientRect().top, controls.getBoundingClientRect().bottom);
+}
+
 // The list is ordered, so only measure the rows on either side of the viewport.
 // A collapsed group represents its full sequence range.
 export function boundaryRow(rows: HTMLCollection, y: number, first: boolean): Element | null {
@@ -46,9 +52,9 @@ export function useActivityViewport(listRef: RefObject<HTMLUListElement | null>,
       frame = 0;
       if (!list || !ruler || !bar || !reader) return;
       const port = split && getComputedStyle(reader).overflowY === "visible" ? split : reader;
-      const height = `${bar.offsetHeight}px`;
+      const height = bar.hasAttribute("data-flow") ? "0px" : `${bar.offsetHeight}px`;
       if (list.style.getPropertyValue("--activity-top") !== height) list.style.setProperty("--activity-top", height);
-      const top = bar.getBoundingClientRect().bottom;
+      const top = activityEdge(port, bar);
       const bottom = port.getBoundingClientRect().bottom;
       if (top >= bottom) return;
       const first = indices.get(boundary(list.children, top, true) ?? -1) ?? 0;

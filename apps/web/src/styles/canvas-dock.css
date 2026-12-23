@@ -100,10 +100,8 @@
   border-radius: var(--radius-xl); background: var(--bg-surface); box-shadow: var(--shadow-card);
 }
 .history-ledger-drawer-inner { width: 100%; min-width: 0; }
-.dock-history-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--workbench-row-min); padding-inline: var(--surface-inline-inset); }
+.dock-history-head { display: flex; align-items: center; gap: var(--space-2); min-height: var(--workbench-row-min); }
 .dock-history-head span { font-size: var(--type-fact); color: var(--text-muted); }
-.history-ledger-tools { height: auto; }
-.history-ledger-tools :is(button, input) { min-width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
 .worker-sections-inner { background: var(--bg-surface); padding-inline: var(--space-4); border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); }
 .worker-sections .timeline-tools { background: var(--bg-surface); top: 0; }
 .worker-slots-view { padding-block: var(--dock-clear) var(--dock-foot); background: var(--workspace-dots) 0 0 / 24px 24px; }
@@ -181,10 +179,10 @@
 .dock-reader-title, .dock-extra-tools { display: flex; align-items: center; min-width: 0; gap: var(--space-2); }
 .workspace-stage > .workspace-drawer.inbox-bench[data-left] { left: var(--dock-left); right: auto; }
 @media (max-width: 639px) { .bench.inbox-bench .bench-bar .dock-side { display: none; } }
-.workspace-stage > .workspace-drawer.inbox-bench[data-folded] { width: 232px; container-type: normal; max-width: calc(100% - var(--dock-left) - var(--dock-right)); }
+.workspace-stage > .workspace-drawer.inbox-bench[data-folded] { width: max-content; container-type: normal; max-width: calc(100% - var(--dock-left) - var(--dock-right)); }
 .inbox-bench[data-folded] > :not(.bench-bar) { display: none; }
 .inbox-bench[data-folded] .bench-bar { border-bottom: 0; }
-.bench.inbox-bench .bench-bar .dock-resume { width: auto; font-weight: 550; }
+.bench.inbox-bench .bench-bar .dock-resume { width: auto; white-space: normal; overflow-wrap: anywhere; font-weight: 550; }
 .inbox-bench[data-read-only] :is(.inbox-custom,.inbox-decision-actions,.inbox-choice-btn .kbd) { display: none; }
 .inbox-bench[data-read-only] .inbox-choice-btn { min-height: var(--control-default); padding-block: var(--space-1); color: var(--text-secondary); }
 
@@ -218,7 +216,9 @@
   & .triage-head:has(.inbox-unread-pill) .inbox-unread-pill { padding-inline: var(--space-1); }
   & .triage-footer { padding-top: 0; margin-block: auto 0; }
   & .triage-body { padding-top: 0; margin-top: 2px; }
-  & .triage-blockers { gap: var(--space-1); }
+  /* Leave all three blocker lines and the task reference inside the card. */
+  & .triage-blockers { gap: 2px; }
+  & .triage-blockers .triage-line { font-size: min(var(--overview-meta), var(--text-xl)); }
 }
 .atlas-stage[data-low-zoom]:not([data-tiled]) .triage-head:has([data-stale]) {
   & .inbox-decision-pill .decision-text { display: none; }
@@ -244,20 +244,9 @@
 }
 @container lanes (min-width: 831px) {
   .slot-timeline:not([data-timed]) .timeline-label { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .slot-timeline:not([data-timed]):has(.slot-decision) :is(.timeline-axis, .timeline-label) { grid-template-columns: minmax(0, 1fr) 90px; }
+  .slot-timeline:not([data-timed]):has(.slot-decision) :is(.timeline-axis, .timeline-label) { grid-template-columns: minmax(0, 1fr) max(90px, 6rem); }
   .slot-timeline:not([data-timed]) .slot-open .task-card-status { min-width: 86px; }
 }
-@container (min-width: 520px) and (max-width: 680px) {
-  .history-ledger-drawer-inner .history-ledger-tools { position: absolute; padding-inline: 0; }
-  .history-ledger-tools input { width: 115px; }
-}
 .dock-history-head h2 { font-size: var(--type-panel-title); margin: 0; font-weight: 600; }
-.history-ledger .history-ledger-tools { flex-shrink: 0; }
 .history-ledger .history-ledger-body { scrollbar-gutter: stable; }
 .workspace-root:has(.history-ledger[data-open=true]) .workspace-quick { display: none; }
-@container (max-width: 519px) {
-  .history-ledger .history-ledger-tools { position: static; justify-content: flex-start; padding: 0 var(--surface-inline-inset); height: auto; flex-wrap: wrap; padding-bottom: var(--space-2); }
-  .history-ledger .history-ledger-tools input { order: 3; min-width: 100%; }
-  .history-ledger .history-ledger-tools .bench-copy { max-width: 100%; white-space: normal; }
-  .history-ledger .history-ledger-tools button:first-of-type { margin-right: auto; }
-}

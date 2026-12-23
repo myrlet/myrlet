@@ -78,6 +78,7 @@
 }
 .inbox-byline .worker-mark { width: 17px; height: 17px; flex: none; }
 .inbox-byline time { white-space: nowrap; margin-inline-start: auto; }
+.inbox-byline > .truncate { flex: 1 1 6ch; min-width: 0; }
 .inbox-byline > svg { flex: none; }
 .inbox-state { font-weight: 550; }
 .inbox-item[data-state="Pending"] .inbox-state { color: var(--accent); }
@@ -234,5 +235,6 @@
 }
 @container reader (max-width: 380px) {
   .inbox-triage { gap: var(--space-3); }
+  .inbox-byline { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 }
 }

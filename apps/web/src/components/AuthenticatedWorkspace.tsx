@@ -245,14 +245,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   // Keep the originating reader mounted underneath the inspector so its tab,
   // relation trail, scroll position and focus target survive a round trip.
-  const taskPanel = (decisionQuestion?: string) => reading && (
+  const taskPanel = (returnTo = listTriggerRef, decisionQuestion?: string) => reading && (
     <Suspense fallback={loading}>
       <TaskWorkbench
         hub={hub}
         nav={navigation}
         decisionQuestion={decisionQuestion}
         onCopyText={copyText}
-        fallbackRef={listTriggerRef}
+        fallbackRef={returnTo}
         onInspectWorkers={() => fromWorkers ? clearSelection() : setInspection(reading)}
       />
     </Suspense>
@@ -417,7 +417,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                   onOpenTask={id => navigation.open(id, "Inbox")}
                   onClose={closeSurface}
                 >
-                  {fromInbox && !fromWorkers ? question => taskPanel(question) : undefined}
+                  {fromInbox && !fromWorkers ? taskPanel : undefined}
                 </InboxWorkbench>
               )}
             </Suspense>

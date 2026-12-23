@@ -78,14 +78,14 @@
 .slot-past { white-space: nowrap; font-size: var(--type-fact); }
 .slot-history .slot-title { font-weight: 400; color: var(--text-secondary); }
 .lane-identity .connection-dot[data-state="offline"] { background: transparent; border: 1px solid var(--text-muted); }
-.slot-decision { color: var(--accent); font-weight: 550; min-height: var(--workbench-row-min); }
+.slot-decision { overflow-wrap: anywhere; color: var(--accent); font-weight: 550; min-height: var(--workbench-row-min); }
 .slot-decision:hover { text-decoration: underline; }
 .slot-no-time { display: block; font-size: var(--type-meta); color: var(--text-muted); }
 .slot-timeline:not([data-timed]) .timeline-lane { grid-template-columns: 1fr; }
 @container lanes (max-width: 830px) {
   .timeline-plot { --lane-name: 52%; }
   .slot-open { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1); }
-  .slot-open .task-card-status, .slot-past { grid-column: 2; }
+  .slot-open .task-card-status, .slot-past { grid-column: 2; white-space: normal; line-height: 1.25; overflow-wrap: anywhere; }
   .timeline-label { flex-wrap: wrap; gap: 0; }
   .slot-decision { padding-inline: var(--space-1); }
 }
@@ -94,10 +94,19 @@
   .timeline-lane, .timeline-axis, .timeline-wave { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .timeline-lane { padding-bottom: var(--space-2); }
   .timeline-axis > span { display: none; }
+  .slot-number { width: auto; }
+  .slot-open { flex-basis: 16em; }
+  .slot-decision { margin-inline-start: auto; }
   .timeline-axis time:nth-child(even) { display: none; }
   .timeline-readout { display: flex; }
 }
 
+@container lanes (max-width: 360px) {
+  .slot-open { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); }
+  .slot-open .slot-number { grid-area: 1 / 1; }
+  .slot-open .task-card-status, .slot-past { grid-area: 1 / 2; }
+  .slot-title { grid-column: 1 / -1; }
+}
 .timeline-stale { color: var(--text-muted); }
 .timeline-anchor { color: var(--text-secondary); }
 .timeline-window-note { font-size: var(--type-meta); color: var(--text-muted); padding-block: var(--space-1); }

@@ -413,7 +413,6 @@
     order: 3;
     margin: 0;
     align-items: flex-start;
-    padding-inline: var(--space-1);
     gap: var(--space-2);
     min-width: 0;
     font-size: var(--type-fact);
@@ -440,7 +439,8 @@
   .bench-context .bench-facts { margin-top: var(--space-1); }
 }
 @media (max-width: 420px) {
-  .bench-modes .tabular { display: none; }
+  .bench-modes .tabular, .bench-nav > button[aria-label^="Back to "]:first-child span { display: none; }
+  .task-workbench .bench-bar { column-gap: var(--space-2); }
   .task-workbench .bench-bar .bench-modes { justify-content: space-around; column-gap: var(--space-2); }
 }
 @media (max-width: 760px) and (max-height: 500px) {

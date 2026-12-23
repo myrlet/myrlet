@@ -294,14 +294,14 @@
     padding: var(--space-1) 0 0;
   }
   .round-history-head { position: static; padding: 0; }
-  .round-list {
+  .round-history-list:not([data-single]) .round-list {
     display: flex;
     overflow-x: auto;
     scrollbar-width: thin;
     scroll-snap-type: x proximity;
     padding-bottom: var(--space-1);
   }
-  .round-list li { display: flex; flex: 1 0 auto; scroll-snap-align: start; }
+  .round-history-list:not([data-single]) .round-list li { display: flex; flex: 1 0 auto; scroll-snap-align: start; }
   .round-history-list:not([data-single]) :is(.round-row-time svg, .round-row-duration) { display: none; }
   .round-history-list:not([data-single]) .round-row {
     grid-template-columns: auto;

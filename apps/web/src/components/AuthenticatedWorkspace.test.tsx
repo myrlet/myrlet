@@ -985,7 +985,10 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
 
 it.each(["Topology", "By Worker"])("keeps %s History in place across Inbox and returns focus to the original row", async projection => {
   const client = new HubClient({ baseUrl: "" });
-  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [{
+    id: "message", taskId: TARGET.id, senderWorkerId: WORKER.workerId, markdown: "Review handoff",
+    createdAtMs: 1, readAtMs: null,
+  }], nextCursor: null });
   vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
   render(<Harness calls={[]} client={client} tasks={[TARGET, ENDED]} />);
   fireEvent.click(screen.getByRole("tab", { name: projection }));
@@ -1002,8 +1005,15 @@ it.each(["Topology", "By Worker"])("keeps %s History in place across Inbox and r
   fireEvent.click(within(inbox).getByRole("button", {name: "Minimize Inbox"}));
   expect(document.activeElement).toBe(row);
   fireEvent.click(within(inbox).getByRole("button", {name: "Restore Inbox"}));
-  act(() => inbox.focus());
-  fireEvent.keyDown(inbox, { key: "Escape" });
+  fireEvent.click(await within(inbox).findByRole("button", { name: /Review handoff/ }));
+  const source = within(inbox).getByRole("button", { name: "Open task Filtered target" });
+  // A lazy inspector can mount after the inert list has already dropped focus.
+  act(() => (document.activeElement as HTMLElement)?.blur());
+  fireEvent.click(source);
+  const inspector = await screen.findByRole("dialog", { name: "Task workbench" });
+  fireEvent.keyDown(inspector, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(source));
+  fireEvent.keyDown(source, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull());
   expect(document.activeElement).toBe(row);
   expect(screen.getByRole("searchbox")).toBe(search);

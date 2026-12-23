@@ -15,6 +15,7 @@
   padding-block: var(--space-1) var(--space-2);
   border: 0;
 }
+.activity-controls-unified[data-flow] { position: static; }
 .bench .log-stream .activity-controls-unified[hidden] { display: none; }
 .log-controls,
 .log-filters,
@@ -518,10 +519,14 @@
 }
 @container reader (max-width:500px) {
   .log-stream .activity-list { --activity-inline-inset: var(--space-2); }
+  /* Let timing wrap before it can squeeze the command down to an icon. */
   .log-line {
+    flex-wrap: wrap;
     gap: var(--space-1);
     font-size: var(--type-fact);
   }
+  .log-line .log-summary { flex-basis: 9ch; }
+  .log-line .activity-trailing-group { margin-inline-start: auto; }
   .log-tool {
     max-width: 20%;
   }

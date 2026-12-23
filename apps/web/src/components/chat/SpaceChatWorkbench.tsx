@@ -195,7 +195,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
               {task && !isTaskTerminal(task)
                 ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
                 : <strong className="chat-sender truncate" title={sender}>{sender}</strong>}
-              {destination && recipient && <> → <button className="chat-link" aria-label={`Locate recipient ${recipient.label}`} onClick={() => onOpenTask(destination.id)}>{recipient.label}</button></>}
+              {destination && recipient && <> → <button className="chat-link truncate" title={destination.title} aria-label={`Locate recipient ${recipient.label}`} onClick={() => onOpenTask(destination.id)}>{recipient.label}</button></>}
               <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
             </header>
             {label && <div className="chat-verdict">

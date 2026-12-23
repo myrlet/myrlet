@@ -13,7 +13,7 @@ import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { ArchiveToggle } from "./ArchiveToggle";
 import { isTaskArchived } from "../../model/taskFilters";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, ChevronRight, Clock3, History, ListChecks, Search, X } from "lucide-react";
+import { Archive, ChevronRight, Clock3, History, ListChecks, Search, SearchX, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { CANCEL_STATE_LABELS, formatCount, taskStateMeta } from "../../format";
@@ -241,27 +241,29 @@ export function StandaloneHistoryLedger({
         <div className="history-ledger-drawer-inner">
           {open ? (
             <>
-              <div className="dock-history-head">
-                <h2>History</h2><span>{matchesCount} of {totalCount}</span>
-              </div>
-              <div className="history-ledger-tools">
-                <ArchiveToggle count={archivedCount} included={included} onChange={setIncluded} />
-                {searchOpen && <input ref={searchField} autoFocus type="search" aria-label="Search history" placeholder="Task or worker…"
-                  value={query} onChange={e => setQuery(e.target.value)}
-                  onKeyDown={event => {
-                    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (query) setQuery("");
-                    else {
-                      setSearchOpen(false);
-                      searchTrigger.current?.focus({ preventScroll: true });
-                    }
-                  }} />}
-                <IconButton ref={searchTrigger}  label={searchOpen ? "Close history search" : "Search history"} aria-expanded={searchOpen}
-                  onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>{searchOpen ? <X size={14} /> : <Search size={14} />}</IconButton>
-                <IconButton label="Close history" onClick={() => { toggleOpen(); trigger.current?.focus({preventScroll:true}); }}><X size={16} /></IconButton>
-              </div>
+              <header className="history-ledger-header">
+                <div className="dock-history-head">
+                  <h2>History</h2><span>{matchesCount} of {totalCount}</span>
+                </div>
+                <div className="history-ledger-tools">
+                  <ArchiveToggle count={archivedCount} included={included} onChange={setIncluded} />
+                  {searchOpen && <input ref={searchField} autoFocus type="search" aria-label="Search history" placeholder="Task or worker…"
+                    value={query} onChange={e => setQuery(e.target.value)}
+                    onKeyDown={event => {
+                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (query) setQuery("");
+                      else {
+                        setSearchOpen(false);
+                        searchTrigger.current?.focus({ preventScroll: true });
+                      }
+                    }} />}
+                  <IconButton ref={searchTrigger} label={searchOpen ? "Close history search" : "Search history"} aria-expanded={searchOpen}
+                    onClick={() => { setSearchOpen(!searchOpen); setQuery(""); }}>{searchOpen ? <SearchX size={14} /> : <Search size={14} />}</IconButton>
+                  <IconButton label="Close history" onClick={() => { toggleOpen(); trigger.current?.focus({preventScroll:true}); }}><X size={16} /></IconButton>
+                </div>
+              </header>
               <div className="history-ledger-body" ref={scrollRef}>
                 <div className="history-ledger-columns" aria-hidden="true">
                   <span/><span>Task</span><span>Worker</span><span>Steps</span><span>Duration</span><span>Updated</span>
