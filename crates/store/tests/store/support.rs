@@ -8,11 +8,10 @@ pub(crate) use std::sync::Arc;
 
 pub(crate) use protocol::{
     ActivityData, ActivityItem, ActivityStatus, ActivityUploadRequest, CancelTaskRequest,
-    ClaimTaskRequest, LifecycleEvent, LifecycleReport, MessageData, MessageRole, PairWorkerRequest,
-    PendingTaskUpdate, PermissionTier, ProgressReportRequest, ResultReportRequest, RoundEndReason,
-    RunRecord, TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId,
-    TaskOwnerChangedPayload, TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, WorkerId,
-    WorkerInventory,
+    ClaimTaskRequest, LifecycleEvent, LifecycleReport, MessageData, MessageRole, PendingTaskUpdate,
+    PermissionTier, ProgressReportRequest, ResultReportRequest, RoundEndReason, RunRecord,
+    TaskBundleImportRequest, TaskCancelledPayload, TaskDefinition, TaskId, TaskOwnerChangedPayload,
+    TaskRecord, TaskStatus, TaskTreeDirection, ToolCallData, WorkerId, WorkerInventory,
 };
 pub(crate) use store::access::Coordinator;
 pub(crate) use store::{HubStore, StoreError};
@@ -28,13 +27,14 @@ pub(crate) fn list_limit(limit: usize) -> protocol::TaskListQuery {
 pub(crate) const SLOT: &str = "slot-1";
 
 // Canonical Task/Worker fixtures are shared with the standalone store test binaries.
-pub(crate) use crate::common::task::{child, definition, manual_definition};
-pub(crate) use crate::common::worker::{other, pair_as, worker, OTHER, WORKER};
+pub(crate) use crate::common::rounds::{
+    begin_first, cancel_request, progress, report, result, settle_idle,
+};
+pub(crate) use crate::common::task::{child, claim, claim_slot, definition, manual_definition};
+pub(crate) use crate::common::worker::{
+    other, pair, pair_as, pair_request_for, worker, OTHER, WORKER,
+};
 pub(crate) use crate::common::T0;
-
-pub(crate) fn cancel_request() -> CancelTaskRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
-}
 
 pub(crate) async fn execute(store: &HubStore, id: &TaskId) {
     store.claim_task(worker(), claim(id), T0).await.unwrap();
@@ -77,58 +77,6 @@ pub(crate) fn update_request(dependencies: Vec<TaskId>) -> PendingTaskUpdate {
     serde_json::from_value(serde_json::json!({ "dependencies": dependencies })).unwrap()
 }
 
-/// One Round-local step snapshot: `text` is the single step title.
-pub(crate) fn progress_for(
-    observed_at_ms: i64,
-    round_number: u32,
-    text: &str,
-) -> ProgressReportRequest {
-    serde_json::from_value(serde_json::json!({
-        "observedAtMs": observed_at_ms,
-        "roundNumber": round_number,
-        "progress": [{ "index": 1, "title": text, "status": "running", "estimateMin": 1 }],
-    }))
-    .unwrap()
-}
-
-/// Round-local Progress for Round 1, the common single-Round test case.
-pub(crate) fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
-    progress_for(observed_at_ms, 1, text)
-}
-
-/// A contiguous lifecycle report at `seq`.
-pub(crate) fn report(seq: u64, now_ms: i64, event: LifecycleEvent) -> LifecycleReport {
-    LifecycleReport {
-        seq,
-        observed_at_ms: now_ms,
-        event,
-    }
-}
-
-/// Begin Round 1 for a Task claimed `starting`.
-pub(crate) fn begin_first(now_ms: i64) -> LifecycleReport {
-    report(
-        1,
-        now_ms,
-        LifecycleEvent::Begin {
-            round_number: 1,
-            request_id: None,
-        },
-    )
-}
-
-/// Settle the named open Round as idle at `seq`.
-pub(crate) fn settle_idle(seq: u64, round_number: u32, now_ms: i64) -> LifecycleReport {
-    report(
-        seq,
-        now_ms,
-        LifecycleEvent::Settle {
-            round_number,
-            reason: RoundEndReason::Idle,
-        },
-    )
-}
-
 /// A proven Finish at `seq`.
 pub(crate) fn finish_at(seq: u64, now_ms: i64) -> LifecycleReport {
     report(seq, now_ms, LifecycleEvent::Finish)
@@ -149,11 +97,6 @@ pub(crate) fn output(seq: u64, text: &str) -> ActivityItem {
     output_for(seq, 1, text)
 }
 
-pub(crate) fn result(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
-    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
-        .unwrap()
-}
-
 pub(crate) fn inventory(capabilities: &[&str], slots: u16) -> WorkerInventory {
     serde_json::from_value(serde_json::json!({
         "slots": slots,
@@ -165,56 +108,12 @@ pub(crate) fn inventory(capabilities: &[&str], slots: u16) -> WorkerInventory {
 
 /// Pair a Worker, report an inventory, and approve it so ordinary claim tests can proceed.
 pub(crate) async fn enrolled(store: &HubStore) -> (WorkerId, String) {
-    enrolled_capabilities(store, &["shell"]).await
-}
-
-pub(crate) async fn enrolled_capabilities(
-    store: &HubStore,
-    capabilities: &[&str],
-) -> (WorkerId, String) {
-    for name in capabilities {
-        let request: protocol::CreateCapabilityRequest = serde_json::from_value(
-            serde_json::json!({ "name": name, "description": "test capability" }),
-        )
-        .unwrap();
-        match store.add_capability(request, T0).await {
-            Ok(_) | Err(StoreError::CapabilityExists) => {}
-            Err(error) => panic!("register capability {name}: {error}"),
-        }
-    }
-    let paired = pair(store).await;
-    store
-        .record_inventory(worker(), inventory(capabilities, 1), T0)
-        .await
-        .unwrap();
-    store.approve_worker(worker(), T0).await.unwrap();
-    paired
-}
-
-pub(crate) async fn pair(store: &HubStore) -> (WorkerId, String) {
-    let issued = store
-        .create_enrollment_code(Some(600), None, T0)
-        .await
-        .unwrap();
-    let request = pair_request_for(issued.enrollment_code, WORKER);
-    let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
-    (paired.worker_id, paired.credential)
-}
-
-pub(crate) fn pair_request_for(enrollment_code: String, worker_id: &str) -> PairWorkerRequest {
-    let body = serde_json::json!({ "enrollmentCode": enrollment_code, "workerId": worker_id });
-    serde_json::from_value(body).unwrap()
+    crate::common::worker::enrolled_with(store, &["shell"]).await
 }
 
 /// Pair a second Worker so a test can exercise two distinct coordination callers.
 pub(crate) async fn enrolled_other(store: &HubStore) -> (WorkerId, String) {
-    let issued = store
-        .create_enrollment_code(Some(600), None, T0)
-        .await
-        .unwrap();
-    let request = pair_request_for(issued.enrollment_code, OTHER);
-    let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
-    (paired.worker_id, paired.credential)
+    pair_as(store, OTHER).await
 }
 
 /// Promote a Worker to the `owner` tier Task coordination requires.
@@ -247,24 +146,6 @@ pub(crate) async fn submit_as(
         .await
         .unwrap();
     store.get_task(record.id).await.unwrap()
-}
-
-pub(crate) fn claim(task_id: &TaskId) -> ClaimTaskRequest {
-    ClaimTaskRequest {
-        task_id: task_id.clone(),
-        slot_id: SLOT.into(),
-        executor_kind: None,
-        capabilities: Vec::new(),
-    }
-}
-
-pub(crate) fn claim_slot(task_id: &TaskId, slot_id: &str) -> ClaimTaskRequest {
-    ClaimTaskRequest {
-        task_id: task_id.clone(),
-        slot_id: slot_id.into(),
-        executor_kind: None,
-        capabilities: Vec::new(),
-    }
 }
 
 /// Submit one Task, claim it, and begin Round 1, returning the running record.

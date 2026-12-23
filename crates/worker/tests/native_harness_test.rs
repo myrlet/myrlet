@@ -19,6 +19,8 @@ use tokio::sync::mpsc;
 
 mod support;
 
+use support::{append, ended, interrupt, stdin_records, wait_for};
+
 const FAKE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/native/fake_harness.py"
@@ -152,52 +154,6 @@ async fn launch_with_timeout(
     Some((fixture, submitted))
 }
 
-fn append(id: &str, message: &str) -> TaskControlPayload {
-    TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
-        request_id: id.to_owned(),
-        operation: ControlOperation::Append,
-        message: Some(message.to_owned()),
-        after_round: None,
-    }
-}
-
-fn interrupt(id: &str) -> TaskControlPayload {
-    TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
-        request_id: id.to_owned(),
-        operation: ControlOperation::Interrupt,
-        message: None,
-        after_round: None,
-    }
-}
-
-/// Every stdin record the fake received, in order.
-fn stdin_records(task_dir: &Path) -> Vec<Value> {
-    std::fs::read_to_string(task_dir.join("stdin.log"))
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-    for _ in 0..500 {
-        if ready() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("timed out waiting for {what}");
-}
-
-async fn ended(fixture: &mut Fixture) -> HandlingEnded {
-    tokio::time::timeout(Duration::from_secs(20), fixture.exited.recv())
-        .await
-        .expect("handling ends")
-        .expect("end event")
-}
-
 /// The prompt reaches the Harness over stdin, the launch is the native one in the Task
 /// directory, and stdout lands unchanged in `events.jsonl`.
 async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -> Option<String>) {
@@ -205,7 +161,7 @@ async fn assert_native_launch(kind: HarnessKind, prompt_field: impl Fn(&Value) -
         return;
     };
     let execution_ref = submitted.expect("submit");
-    let end = ended(&mut fixture).await;
+    let end = ended(&mut fixture.exited).await;
     assert_eq!(end.execution_ref, execution_ref, "{kind:?}");
     let dir = &fixture.task_dir;
     let argv: Vec<String> =
@@ -302,7 +258,7 @@ async fn pi_steers_over_rpc() {
     })
     .await;
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
     let records = stdin_records(&fixture.task_dir);
     let dismissed = records
         .iter()
@@ -393,7 +349,7 @@ async fn pi_withdraws_its_queue_then_aborts_without_ending_the_execution() {
     })
     .await;
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -491,7 +447,7 @@ async fn claude_steers_active_turn_and_interrupts_with_receipt() {
     })
     .await;
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -533,7 +489,7 @@ async fn claude_rejects_steer_and_interrupt_without_capabilities() {
         fixture.adapter.cancel(&execution_ref).await,
         CancelState::Confirmed
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -606,7 +562,7 @@ async fn codex_steers_active_turn_and_interrupts_with_expected_turn() {
     );
     assert!(fixture.exited.try_recv().is_err(), "the Session stays live");
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
     let records = stdin_records(&task_dir);
     let methods: Vec<&str> = records
         .iter()
@@ -643,7 +599,10 @@ async fn cancel_still_confirms_termination_of_a_live_native_execution() {
         fixture.adapter.cancel(&execution_ref).await,
         CancelState::Confirmed
     );
-    assert_eq!(ended(&mut fixture).await.execution_ref, execution_ref);
+    assert_eq!(
+        ended(&mut fixture.exited).await.execution_ref,
+        execution_ref
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -652,7 +611,7 @@ async fn pi_queries_its_state_first_so_the_run_records_the_session() {
         return;
     };
     submitted.expect("submit");
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
     let records = stdin_records(&fixture.task_dir);
     assert_eq!(records[0]["type"], "get_state", "queried before the prompt");
     assert_eq!(records[1]["type"], "prompt");
@@ -769,7 +728,7 @@ async fn assert_idle_append_then_close(
         ControlOutcome::Accepted,
         "{kind:?}: {closed:?}"
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
     // A settled-and-closed execution accepts no further Append.
     let late = fixture
         .adapter
@@ -868,7 +827,7 @@ async fn claude_local_bash_settles_immediately_and_late_completion_cannot_reopen
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -920,7 +879,7 @@ async fn claude_agent_child_keeps_round_open_until_terminal() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -967,7 +926,7 @@ async fn claude_foreground_agent_moved_to_background_keeps_round_open_until_term
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1005,7 +964,7 @@ async fn claude_long_lived_local_bash_does_not_block_idle_close() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
     assert_eq!(
         *fixture.idle.borrow(),
         1,
@@ -1057,7 +1016,7 @@ async fn codex_managed_child_completion_drains_same_round_without_parent_wake() 
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1092,7 +1051,7 @@ async fn claude_terminal_local_bash_update_needs_no_closing_turn() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1120,7 +1079,7 @@ async fn timeout_still_ends_an_active_child_execution() {
     )
     .await;
     assert_eq!(*fixture.idle.borrow(), 0);
-    let end = ended(&mut fixture).await;
+    let end = ended(&mut fixture.exited).await;
     assert_eq!(end.execution_ref, execution_ref);
     assert_eq!(end.reason, RoundEndReason::Timeout);
     assert_eq!(

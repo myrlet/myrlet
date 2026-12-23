@@ -5,45 +5,18 @@
 
 #![cfg(unix)]
 
-use std::path::Path;
 use std::time::Duration;
 
 use protocol::{ExecutorInventory, ExecutorKind, MyrletHome, WorkerInventory};
 use serde_json::Value;
 
-use crate::support::{self, Report, StubHub};
+use crate::support::{self, control_reply, turns_received, write_fake_claude, Report, StubHub};
 
 static RELOAD_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const TASK_ONE: &str = "E9G7K3M1P5Q8R2T4";
 const TASK_TWO: &str = "F3H6J9K2N5P8Q1S4";
 const TASK_THREE: &str = "G4J7M2P9Q1R5T8V3";
-
-fn write_fake_claude(path: &Path) {
-    std::fs::write(
-        path,
-        "#!/bin/sh\n\
-turns=0\n\
-while IFS= read -r line; do\n\
-  printf '%s\\n' \"$line\" >> stdin.log\n\
-  turns=$((turns + 1))\n\
-  printf '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"turn %d\"}]}}\\n' \"$turns\"\n\
-  printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
-done\n\
-printf 'exited after %d turns\\n' \"$turns\" > turns.txt\n",
-    )
-    .expect("write fake claude");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-}
-
-fn turns_received(dir: &Path) -> usize {
-    std::fs::read_to_string(dir.join("stdin.log"))
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| line.contains("\"type\":\"user\""))
-        .count()
-}
 
 fn expected_inventory(
     slots: u16,
@@ -183,18 +156,6 @@ fn control_frame(task_id: &str, request_id: &str, operation: &str, message: Opti
         payload["message"] = serde_json::json!(message);
     }
     support::hub_frame("task.control", payload)
-}
-
-async fn control_reply(hub: &mut StubHub, request_id: &str, limit: Duration) -> Value {
-    let deadline = tokio::time::Instant::now() + limit;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        assert!(!left.is_zero(), "no control reply for {request_id}");
-        let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
-        if frame["kind"] == "task.control_result" && frame["payload"]["requestId"] == request_id {
-            return frame["payload"].clone();
-        }
-    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

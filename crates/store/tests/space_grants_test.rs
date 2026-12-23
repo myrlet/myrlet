@@ -1,36 +1,22 @@
 //! Space-scoped Worker grants, claim admission, and revocation safety.
 
 use protocol::{
-    CreateSpaceRequest, Dependency, LifecycleEvent, LifecycleReport, PendingTaskUpdate,
-    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskBundleImportRequest, TaskId, TaskStatus,
-    WorkerId,
+    Dependency, LifecycleEvent, PendingTaskUpdate, PutSpaceGrantRequest, SpaceAccessLevel, SpaceId,
+    TaskBundleImportRequest, TaskId, TaskStatus, WorkerId,
 };
 use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
 
+use common::rounds::report;
+use common::space::request as space_request;
 use common::task::{child, claim, definition, submit};
 use common::worker::{connect, enrolled, pair_as, OTHER};
 use common::T0;
 
-fn space_request(id: &str, name: &str) -> CreateSpaceRequest {
-    CreateSpaceRequest {
-        id: SpaceId::new(id),
-        name: name.into(),
-    }
-}
-
 fn grant(level: SpaceAccessLevel) -> PutSpaceGrantRequest {
     PutSpaceGrantRequest { level }
-}
-
-fn report(seq: u64, event: LifecycleEvent, now_ms: i64) -> LifecycleReport {
-    LifecycleReport {
-        seq,
-        observed_at_ms: now_ms,
-        event,
-    }
 }
 
 #[tokio::test]
@@ -312,11 +298,11 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
             task_id.clone(),
             report(
                 1,
+                T0 + 3,
                 LifecycleEvent::Begin {
                     round_number: 1,
                     request_id: None,
                 },
-                T0 + 3,
             ),
             T0 + 3,
         )
@@ -328,11 +314,11 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
             task_id.clone(),
             report(
                 2,
+                T0 + 4,
                 LifecycleEvent::Settle {
                     round_number: 1,
                     reason: protocol::RoundEndReason::Closed,
                 },
-                T0 + 4,
             ),
             T0 + 4,
         )
@@ -342,7 +328,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         .report_lifecycle(
             worker.clone(),
             task_id.clone(),
-            report(3, LifecycleEvent::Finish, T0 + 5),
+            report(3, T0 + 5, LifecycleEvent::Finish),
             T0 + 5,
         )
         .await

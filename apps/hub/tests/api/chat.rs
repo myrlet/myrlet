@@ -29,15 +29,6 @@ async fn claimed_task(
     task_id
 }
 
-async fn next_control(socket: &mut Socket) -> Value {
-    loop {
-        let frame = read_frame(socket).await;
-        if frame["kind"] == "task.control" {
-            return frame;
-        }
-    }
-}
-
 fn control_reply(worker_id: &str, frame: &Value, outcome: &str) -> Value {
     let payload = frame["payload"].clone();
     json!({
@@ -61,13 +52,6 @@ async fn reply_control(socket: &mut Socket, worker_id: &str, frame: &Value, outc
     send_json(socket, control_reply(worker_id, frame, outcome)).await;
 }
 
-fn rand_suffix() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
-}
-
 fn spawn_chat_post(
     hub: &Hub,
     space: &str,
@@ -88,23 +72,6 @@ fn spawn_chat_post(
         let status = response.status().as_u16();
         (status, response.json().await.unwrap_or(Value::Null))
     })
-}
-
-async fn assert_no_control_frame(socket: &mut Socket) {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return;
-        }
-        match tokio::time::timeout(remaining, read_frame(socket)).await {
-            Err(_) => return,
-            Ok(frame) => assert_ne!(
-                frame["kind"], "task.control",
-                "unexpected task.control frame: {frame}"
-            ),
-        }
-    }
 }
 
 #[tokio::test]

@@ -3,37 +3,16 @@
 
 use std::collections::HashSet;
 
-use protocol::{LifecycleEvent, RoundEndReason, WorkerUpdateRequest};
+use protocol::WorkerUpdateRequest;
 use store::HubStore;
 
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
 };
 
+use crate::common::rounds::{begin_first, settle_idle};
 use crate::common::task::manual_definition;
 use crate::common::worker::{other, pair_as, OTHER};
-
-fn begin(now_ms: i64) -> protocol::LifecycleReport {
-    protocol::LifecycleReport {
-        seq: 1,
-        observed_at_ms: now_ms,
-        event: LifecycleEvent::Begin {
-            round_number: 1,
-            request_id: None,
-        },
-    }
-}
-
-fn settle_idle(now_ms: i64) -> protocol::LifecycleReport {
-    protocol::LifecycleReport {
-        seq: 2,
-        observed_at_ms: now_ms,
-        event: LifecycleEvent::Settle {
-            round_number: 1,
-            reason: RoundEndReason::Idle,
-        },
-    }
-}
 
 fn set_draining(still: bool) -> WorkerUpdateRequest {
     WorkerUpdateRequest {
@@ -163,11 +142,16 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
 
     // The existing claim keeps reporting while the Worker drains.
     store
-        .report_lifecycle(worker(), active.id.clone(), begin(T0 + 1), T0 + 1)
+        .report_lifecycle(worker(), active.id.clone(), begin_first(T0 + 1), T0 + 1)
         .await
         .unwrap();
     store
-        .report_lifecycle(worker(), active.id.clone(), settle_idle(T0 + 2), T0 + 2)
+        .report_lifecycle(
+            worker(),
+            active.id.clone(),
+            settle_idle(2, 1, T0 + 2),
+            T0 + 2,
+        )
         .await
         .unwrap();
     let settled = store.get_task(active.id.clone()).await.unwrap();

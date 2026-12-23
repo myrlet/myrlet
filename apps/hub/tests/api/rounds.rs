@@ -827,16 +827,6 @@ fn spawn_control(
     })
 }
 
-/// Read Hub frames until the next `task.control`, skipping wakeup hints.
-async fn next_control(socket: &mut Socket) -> Value {
-    loop {
-        let frame = read_frame(socket).await;
-        if frame["kind"] == "task.control" {
-            return frame;
-        }
-    }
-}
-
 /// A genuine Round settled with reason `idle` promotes an `idle`-condition dependent and
 /// requests normal Worker wakeup; a held dependent is not promoted by a status-only idle.
 #[tokio::test]

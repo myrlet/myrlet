@@ -47,13 +47,18 @@ pub async fn pair_as(store: &HubStore, worker_id: &str) -> (WorkerId, String) {
         .create_enrollment_code(Some(600), None, T0)
         .await
         .unwrap();
-    let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
-        "enrollmentCode": issued.enrollment_code,
-        "workerId": worker_id,
-    }))
-    .unwrap();
+    let request = pair_request_for(issued.enrollment_code, worker_id);
     let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
     (paired.worker_id, paired.credential)
+}
+
+/// The pairing request for one issued code and chosen Worker id.
+pub fn pair_request_for(enrollment_code: String, worker_id: &str) -> PairWorkerRequest {
+    serde_json::from_value(serde_json::json!({
+        "enrollmentCode": enrollment_code,
+        "workerId": worker_id,
+    }))
+    .unwrap()
 }
 
 /// Report an inventory and approve the Worker, making it schedulable.
@@ -77,5 +82,24 @@ pub async fn enrolled_with(store: &HubStore, capabilities: &[&str]) -> (WorkerId
     }
     let (worker_id, credential) = pair(store).await;
     connect(store, &worker_id, capabilities).await;
+    (worker_id, credential)
+}
+
+/// A freshly paired, connected, approved Owner-tier Worker and its credential.
+pub async fn owner(store: &HubStore) -> (WorkerId, String) {
+    let unique = WorkerId::generate();
+    let (worker_id, credential) = pair_as(store, unique.as_str()).await;
+    connect(store, &worker_id, &[]).await;
+    store
+        .update_worker_attributes(
+            worker_id.clone(),
+            protocol::WorkerUpdateRequest {
+                permission_tier: Some(protocol::PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
     (worker_id, credential)
 }

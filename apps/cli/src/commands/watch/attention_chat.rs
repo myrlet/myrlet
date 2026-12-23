@@ -473,15 +473,4 @@ mod tests {
         assert_eq!(state.scan_messages.len(), 1);
         assert!(watch.has_pending_resume());
     }
-
-    #[test]
-    fn recognizes_only_owner_or_admin_mentions() {
-        assert!(mentions_owner_or_admin(&message(&["owner"])));
-        assert!(mentions_owner_or_admin(&message(&[
-            "task:ABCDEFGHJKMNPQRS",
-            "admin"
-        ])));
-        assert!(!mentions_owner_or_admin(&message(&["review-a", "dev"])));
-        assert!(!mentions_owner_or_admin(&message(&[])));
-    }
 }

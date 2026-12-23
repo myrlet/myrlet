@@ -380,3 +380,21 @@ pub(crate) fn control_reply_running_round(task_id: &str, request_id: &str, round
         "startsRound": false,
     })
 }
+
+/// Write an Admin credential file at the root of `home`, bound to `hub_origin`.
+pub(crate) fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id: &str) {
+    let credentials = protocol::AdminCredentials {
+        hub_origin: hub_origin.to_string(),
+        credential_id: credential_id.to_string(),
+        token: "stored-admin-token".to_string(),
+    };
+    protocol::save_admin_credentials(&home.join("credentials.json"), &credentials).unwrap();
+}
+
+/// Parse each output line as one JSON document.
+pub(crate) fn json_lines(output: &str) -> Vec<Value> {
+    output
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("output line is JSON"))
+        .collect()
+}

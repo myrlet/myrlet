@@ -15,7 +15,7 @@ use store::{HubStore, StoreError};
 mod common;
 
 use common::task::{claim, claim_slot, definition, submit};
-use common::worker::{enrolled, inventory, pair_as};
+use common::worker::{enrolled, inventory, owner, pair_as};
 use common::T0;
 
 const KEY: &str = "inbox-key";
@@ -68,24 +68,6 @@ fn append_reply(task_id: TaskId, message_id: &str, outcome: ControlOutcome) -> T
         round_number: None,
         starts_round: false,
     }
-}
-
-async fn owner(store: &HubStore) -> (WorkerId, String) {
-    let unique = WorkerId::generate();
-    let (worker_id, credential) = pair_as(store, unique.as_str()).await;
-    common::worker::connect(store, &worker_id, &[]).await;
-    store
-        .update_worker_attributes(
-            worker_id.clone(),
-            protocol::WorkerUpdateRequest {
-                permission_tier: Some(PermissionTier::Owner),
-                ..Default::default()
-            },
-            T0,
-        )
-        .await
-        .unwrap();
-    (worker_id, credential)
 }
 
 async fn claimed_task(store: &HubStore, worker_id: &WorkerId) -> protocol::TaskId {

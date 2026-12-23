@@ -7,6 +7,9 @@
 //! fixture framework here.
 #![allow(dead_code)]
 
+pub mod archive;
+pub mod rounds;
+pub mod space;
 pub mod task;
 pub mod worker;
 

@@ -3,51 +3,17 @@
 use std::sync::Arc;
 
 use protocol::{
-    CancelTaskRequest, Dependency, DependencyCondition, LifecycleEvent, LifecycleReport,
-    RoundEndReason, TaskStatus, WorkerId,
+    Dependency, DependencyCondition, LifecycleEvent, RoundEndReason, TaskStatus, WorkerId,
 };
 use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;
 
+use common::rounds::{begin_first, cancel_request, report, settle_idle};
 use common::task::{claim, definition, manual_definition, submit};
 use common::worker::{connect, enrolled, other, pair_as, OTHER};
 use common::T0;
-
-fn report(seq: u64, event: LifecycleEvent, now_ms: i64) -> LifecycleReport {
-    LifecycleReport {
-        seq,
-        observed_at_ms: now_ms,
-        event,
-    }
-}
-
-fn begin_first(now_ms: i64) -> LifecycleReport {
-    report(
-        1,
-        LifecycleEvent::Begin {
-            round_number: 1,
-            request_id: None,
-        },
-        now_ms,
-    )
-}
-
-fn settle_idle(seq: u64, round_number: u32, now_ms: i64) -> LifecycleReport {
-    report(
-        seq,
-        LifecycleEvent::Settle {
-            round_number,
-            reason: RoundEndReason::Idle,
-        },
-        now_ms,
-    )
-}
-
-fn cancel_request() -> CancelTaskRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
-}
 
 async fn claim_as(store: &HubStore, worker: WorkerId, task_id: &protocol::TaskId) {
     store
@@ -82,7 +48,7 @@ async fn status_only_idle_does_not_satisfy_but_a_durable_idle_round_does() {
         .report_lifecycle(
             worker.clone(),
             rejected_prereq.clone(),
-            report(1, LifecycleEvent::Rejected { request_id: None }, T0 + 1),
+            report(1, T0 + 1, LifecycleEvent::Rejected { request_id: None }),
             T0 + 1,
         )
         .await
@@ -109,7 +75,7 @@ async fn status_only_idle_does_not_satisfy_but_a_durable_idle_round_does() {
         .report_lifecycle(
             worker.clone(),
             rejected_prereq,
-            report(2, LifecycleEvent::Finish, T0 + 1),
+            report(2, T0 + 1, LifecycleEvent::Finish),
             T0 + 1,
         )
         .await
@@ -197,11 +163,11 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
             prereq.clone(),
             report(
                 3,
+                T0 + 3,
                 LifecycleEvent::Begin {
                     round_number: 2,
                     request_id: Some("req_2".into()),
                 },
-                T0 + 3,
             ),
             T0 + 3,
         )
@@ -260,7 +226,7 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
         .report_lifecycle(
             worker.clone(),
             prereq,
-            report(5, LifecycleEvent::Finish, T0 + 6),
+            report(5, T0 + 6, LifecycleEvent::Finish),
             T0 + 6,
         )
         .await
@@ -293,7 +259,7 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
         .report_lifecycle(
             worker,
             finished.clone(),
-            report(1, LifecycleEvent::Finish, T0 + 7),
+            report(1, T0 + 7, LifecycleEvent::Finish),
             T0 + 7,
         )
         .await
@@ -379,7 +345,7 @@ async fn cancelled_or_idle_prerequisites_do_not_satisfy_finished_condition() {
         .report_lifecycle(
             worker,
             idle,
-            report(3, LifecycleEvent::Finish, T0 + 4),
+            report(3, T0 + 4, LifecycleEvent::Finish),
             T0 + 4,
         )
         .await
@@ -472,7 +438,7 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
         .report_lifecycle(
             worker,
             prereq.clone(),
-            report(3, LifecycleEvent::Finish, T0 + 4),
+            report(3, T0 + 4, LifecycleEvent::Finish),
             T0 + 4,
         )
         .await
@@ -523,7 +489,7 @@ async fn a_late_idle_settlement_drains_a_cancelled_non_manual_task() {
         .report_lifecycle(
             worker,
             prereq.clone(),
-            report(3, LifecycleEvent::Finish, T0 + 4),
+            report(3, T0 + 4, LifecycleEvent::Finish),
             T0 + 4,
         )
         .await

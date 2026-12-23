@@ -475,6 +475,47 @@ pub async fn read_frame(socket: &mut Socket) -> Value {
     }
 }
 
+/// A unique-enough suffix for generated Worker frame IDs.
+pub fn rand_suffix() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+/// Read Hub frames until the next `task.control`, skipping wakeup hints.
+pub async fn next_control(socket: &mut Socket) -> Value {
+    loop {
+        let frame = read_frame(socket).await;
+        if frame["kind"] == "task.control" {
+            return frame;
+        }
+    }
+}
+
+/// Assert no `task.control` frame arrives within the quiet window.
+pub async fn assert_no_control_frame(socket: &mut Socket) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    loop {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match tokio::time::timeout(remaining, read_frame(socket)).await {
+            Err(_) => return,
+            Ok(frame) => assert_ne!(
+                frame["kind"], "task.control",
+                "unexpected task.control frame: {frame}"
+            ),
+        }
+    }
+}
+
+/// Send one authenticated `DELETE` and return the status and JSON body.
+pub async fn delete(hub: &Hub, path: &str, token: &str) -> (u16, Value) {
+    hub.request("DELETE", path, Some(token), None, None).await
+}
+
 /// Wait for the Hub to close the session.
 pub async fn is_closed(socket: &mut Socket) -> bool {
     let closed = async {

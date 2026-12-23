@@ -12,13 +12,14 @@ use execution::{
     SubmitRequest,
 };
 use protocol::{
-    CancelState, ControlOperation, ControlOutcome, ControlReason, ExecutionRef, LifecycleEvent,
-    RoundEndReason, TaskControlPayload, TaskDefinition, TaskId,
+    CancelState, ControlOutcome, ControlReason, ExecutionRef, LifecycleEvent, RoundEndReason,
+    TaskDefinition, TaskId,
 };
-use serde_json::Value;
 use tokio::sync::mpsc;
 
 mod support;
+
+use support::{append, close, ended, interrupt, stdin_records, wait_for};
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -151,66 +152,11 @@ async fn launch_with_args(
     Some((fixture, submitted))
 }
 
-fn append(id: &str, message: &str) -> TaskControlPayload {
-    TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
-        request_id: id.to_owned(),
-        operation: ControlOperation::Append,
-        message: Some(message.to_owned()),
-        after_round: None,
-    }
-}
-
-fn interrupt(id: &str) -> TaskControlPayload {
-    TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
-        request_id: id.to_owned(),
-        operation: ControlOperation::Interrupt,
-        message: None,
-        after_round: None,
-    }
-}
-
-fn close(id: &str) -> TaskControlPayload {
-    TaskControlPayload {
-        task_id: TaskId::new("N4B7A84A56W85H5E").unwrap(),
-        request_id: id.to_owned(),
-        operation: ControlOperation::Close,
-        message: None,
-        after_round: None,
-    }
-}
-
-fn stdin_records(task_dir: &Path) -> Vec<Value> {
-    std::fs::read_to_string(task_dir.join("stdin.log"))
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
 fn methods(task_dir: &Path) -> Vec<String> {
     stdin_records(task_dir)
         .into_iter()
         .filter_map(|record| record["method"].as_str().map(str::to_owned))
         .collect()
-}
-
-async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
-    for _ in 0..500 {
-        if ready() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("timed out waiting for {what}");
-}
-
-async fn ended(fixture: &mut Fixture) -> HandlingEnded {
-    tokio::time::timeout(Duration::from_secs(20), fixture.exited.recv())
-        .await
-        .expect("handling ends")
-        .expect("end event")
 }
 
 async fn wait_idle(fixture: &mut Fixture, round: u32) {
@@ -304,7 +250,7 @@ async fn acp_initializes_opens_a_session_streams_activity_and_settles() {
         return;
     };
     let execution_ref = submitted.expect("submit");
-    let end = ended(&mut fixture).await;
+    let end = ended(&mut fixture.exited).await;
     assert_eq!(end.execution_ref, execution_ref);
 
     let argv: Vec<String> =
@@ -423,7 +369,7 @@ async fn acp_idle_append_loads_the_saved_session_then_closes() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
     let late = fixture
         .adapter
         .control(&execution_ref, &append("late", "x"))
@@ -522,7 +468,7 @@ async fn acp_pause_cancels_the_prompt_and_keeps_the_session_live() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -533,7 +479,7 @@ async fn acp_abnormal_exit_terminates_the_execution() {
         return;
     };
     let execution_ref = submitted.expect("submit");
-    let end = ended(&mut fixture).await;
+    let end = ended(&mut fixture.exited).await;
     assert_eq!(end.execution_ref, execution_ref);
     assert_eq!(end.reason, RoundEndReason::Terminated);
     assert!(
@@ -616,7 +562,7 @@ async fn acp_metadata_updates_before_prompt_rejection_create_no_round() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -645,7 +591,7 @@ async fn acp_missing_stop_reason_never_reports_completed() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -705,7 +651,7 @@ async fn acp_load_rejection_rejects_idle_append_without_sending_prompt() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -764,7 +710,7 @@ async fn acp_slow_load_within_the_dedicated_bound_completes_the_idle_append() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -810,7 +756,7 @@ async fn acp_load_timeout_makes_idle_append_uncertain() {
     );
     assert_eq!(*fixture.idle.borrow(), 1);
     let _ = fixture.adapter.cancel(&execution_ref).await;
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -862,7 +808,7 @@ async fn acp_agent_without_load_session_uses_direct_prompt() {
             .outcome,
         ControlOutcome::Accepted
     );
-    ended(&mut fixture).await;
+    ended(&mut fixture.exited).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

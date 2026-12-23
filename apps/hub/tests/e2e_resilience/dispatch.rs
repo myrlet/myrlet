@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use crate::fixtures::{
     bare_yaml, claimed, clear_trust_gates, create_task, finished, finished_with_progress,
-    gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, show, show_status, status,
-    submit_task_preferring,
+    gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, shell_quote as shell_quote_path,
+    show, show_status, status, submit_task_preferring,
 };
 /// Negative wait: an incompatible or absent Worker must not claim in this window. It never
 /// decides ordering; a positive event is observed before the subsequent assertion.
@@ -246,11 +246,6 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
 
     shutdown(&mut worker_guard.0, "worker");
     shutdown(&mut hub_guard.0, "hub");
-}
-
-/// Quote a path for a single-quoted shell word.
-fn shell_quote_path(path: &std::path::Path) -> String {
-    path.display().to_string().replace('\'', r"'\''")
 }
 
 /// A one-Slot Worker whose `process` Executor logs the Task ID it starts and then waits for a

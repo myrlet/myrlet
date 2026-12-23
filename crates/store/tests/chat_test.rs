@@ -2,9 +2,9 @@
 //! mention resolution, Inbox projection, authorization, idempotency, and the two views.
 
 use protocol::{
-    CancelTaskRequest, CreateSpaceMessageRequest, CreateSpaceRequest, InboxChoice, InboxDecision,
-    MessageDeliveryOutcome, MessageSenderKind, MessageVisibility, PermissionTier, PutRoleRequest,
-    PutSpaceGrantRequest, RoleName, SpaceAccessLevel, SpaceId, TaskHandle, WorkerUpdateRequest,
+    CancelTaskRequest, CreateSpaceMessageRequest, InboxChoice, InboxDecision,
+    MessageDeliveryOutcome, MessageSenderKind, MessageVisibility, PutRoleRequest,
+    PutSpaceGrantRequest, RoleName, SpaceAccessLevel, SpaceId, TaskHandle,
 };
 use store::access::Coordinator;
 use store::chat::{MentionResolution, SpaceMessagePreparation};
@@ -14,8 +14,9 @@ use store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
+use common::space::create_named;
 use common::task::{claim, claim_slot, definition, submit};
-use common::worker::{enrolled, inventory, pair_as};
+use common::worker::{enrolled, inventory, owner, pair_as};
 use common::T0;
 
 fn space(id: &str) -> SpaceId {
@@ -32,19 +33,6 @@ fn request(markdown: &str, from_task: Option<protocol::TaskId>) -> CreateSpaceMe
 
 fn owner_request(markdown: &str) -> CreateSpaceMessageRequest {
     request(markdown, None)
-}
-
-async fn create_space(store: &HubStore, id: &str) {
-    store
-        .create_space(
-            CreateSpaceRequest {
-                id: space(id),
-                name: "Ops".into(),
-            },
-            T0,
-        )
-        .await
-        .unwrap();
 }
 
 async fn create_role(store: &HubStore, name: &str, space_id: &str) {
@@ -71,24 +59,6 @@ async fn grant(store: &HubStore, space_id: &str, worker_id: &protocol::WorkerId)
         )
         .await
         .unwrap();
-}
-
-async fn owner(store: &HubStore) -> (protocol::WorkerId, String) {
-    let unique = protocol::WorkerId::generate();
-    let (worker_id, credential) = pair_as(store, unique.as_str()).await;
-    common::worker::connect(store, &worker_id, &[]).await;
-    store
-        .update_worker_attributes(
-            worker_id.clone(),
-            WorkerUpdateRequest {
-                permission_tier: Some(PermissionTier::Owner),
-                ..Default::default()
-            },
-            T0,
-        )
-        .await
-        .unwrap();
-    (worker_id, credential)
 }
 
 async fn enable_second_slot(store: &HubStore, worker_id: &protocol::WorkerId) {
@@ -308,7 +278,7 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
 #[tokio::test]
 async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_duplicates() {
     let store = HubStore::open_in_memory().unwrap();
-    create_space(&store, "ops").await;
+    create_named(&store, "ops", "Ops").await;
     let (worker_id, credential) = pair_as(&store, "0000000000000000").await;
     enable_second_slot(&store, &worker_id).await;
     store.approve_worker(worker_id.clone(), T0).await.unwrap();
@@ -424,8 +394,8 @@ async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_dupl
 #[tokio::test]
 async fn role_mentions_route_to_the_most_recent_live_task_in_the_same_space() {
     let store = HubStore::open_in_memory().unwrap();
-    create_space(&store, "ops").await;
-    create_space(&store, "other").await;
+    create_named(&store, "ops", "Ops").await;
+    create_named(&store, "other", "Ops").await;
     let (worker_id, credential) = pair_as(&store, "0000000000000000").await;
     enable_second_slot(&store, &worker_id).await;
     store.approve_worker(worker_id.clone(), T0).await.unwrap();
@@ -563,7 +533,7 @@ async fn role_mentions_route_to_the_most_recent_live_task_in_the_same_space() {
 #[tokio::test]
 async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_lists() {
     let store = HubStore::open_in_memory().unwrap();
-    create_space(&store, "ops").await;
+    create_named(&store, "ops", "Ops").await;
     let (worker_id, credential) = enrolled(&store).await;
     enable_second_slot(&store, &worker_id).await;
     let (owner_id, owner_credential) = owner(&store).await;
@@ -737,7 +707,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
 #[tokio::test]
 async fn idempotency_replays_the_exact_message_and_conflicts_on_body_or_space_change() {
     let store = HubStore::open_in_memory().unwrap();
-    create_space(&store, "ops").await;
+    create_named(&store, "ops", "Ops").await;
     let caller = Coordinator::Admin;
     let request = owner_request("idempotent note");
 

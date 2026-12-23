@@ -2,12 +2,9 @@
 //! space reclamation.
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use protocol::{
     sha256_hex, ArchiveMetadata, CancelTaskRequest, CreateSpaceRequest, Dependency, LifecycleEvent,
     LifecycleReport, LocalAdminCommand, PruneSummary, PutDocumentRequest, PutPromptRequest,
@@ -21,6 +18,7 @@ use store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
+use common::archive::gzip;
 use common::task::{claim_slot, definition, manual_definition, submit, submit_at};
 use common::worker::enrolled;
 use common::T0;
@@ -28,12 +26,6 @@ use common::T0;
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 const OLDER_THAN_MS: i64 = 30 * DAY_MS;
 const PRUNE_NOW: i64 = T0 + 31 * DAY_MS;
-
-fn gzip(bytes: &[u8]) -> Vec<u8> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(bytes).unwrap();
-    encoder.finish().unwrap()
-}
 
 fn file_store() -> (tempfile::TempDir, PathBuf, PathBuf, HubStore) {
     let dir = tempfile::tempdir().unwrap();

@@ -1,11 +1,8 @@
 //! Disk-backed Task archives: private atomic files, legacy BLOB cutover, and retention.
 
-use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use protocol::{sha256_hex, ArchiveMetadata, TaskId};
 use rusqlite::Connection;
 use store::HubStore;
@@ -13,15 +10,10 @@ use store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
+use common::archive::gzip;
 use common::task::{claim, definition, submit};
 use common::worker::enrolled;
 use common::T0;
-
-fn gzip(bytes: &[u8]) -> Vec<u8> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(bytes).unwrap();
-    encoder.finish().unwrap()
-}
 
 fn pseudo_random(len: usize) -> Vec<u8> {
     let mut state = 0x9e37_79b9_u32;

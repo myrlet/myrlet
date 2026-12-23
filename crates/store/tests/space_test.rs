@@ -1,27 +1,16 @@
 //! Space catalog and Task reference tests over an in-memory Hub.
 
-use protocol::{
-    CreateSpaceRequest, PendingTaskUpdate, SpaceId, TaskBundleImportRequest, UpdateSpaceRequest,
-};
+use protocol::{PendingTaskUpdate, SpaceId, TaskBundleImportRequest, UpdateSpaceRequest};
 use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
 
+use common::rounds::cancel_request;
+use common::space::request as space_request;
 use common::task::{claim, definition, submit};
 use common::worker::enrolled;
 use common::T0;
-
-fn space_request(id: &str, name: &str) -> CreateSpaceRequest {
-    CreateSpaceRequest {
-        id: SpaceId::new(id),
-        name: name.into(),
-    }
-}
-
-fn cancel_request() -> protocol::CancelTaskRequest {
-    serde_json::from_value(serde_json::json!({})).unwrap()
-}
 
 #[tokio::test]
 async fn direct_store_calls_cannot_bypass_space_validation() {

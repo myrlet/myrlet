@@ -68,23 +68,6 @@ async fn worker_with_two_claimed_tasks(
     (worker_id, credential, socket, connection, first, second)
 }
 
-fn rand_suffix() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
-}
-
-/// Read Hub frames until the next `task.control`, skipping wakeup hints.
-async fn next_control(socket: &mut Socket) -> Value {
-    loop {
-        let frame = read_frame(socket).await;
-        if frame["kind"] == "task.control" {
-            return frame;
-        }
-    }
-}
-
 /// Answer one `task.control` frame with an accepted Worker result.
 async fn accept_control(socket: &mut Socket, worker_id: &str, frame: &Value) {
     let payload = frame["payload"].clone();
@@ -209,23 +192,6 @@ async fn create_decision(
         ),
     )
     .await
-}
-
-async fn assert_no_control_frame(socket: &mut Socket) {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
-            return;
-        }
-        match tokio::time::timeout(remaining, read_frame(socket)).await {
-            Err(_) => return,
-            Ok(frame) => assert_ne!(
-                frame["kind"], "task.control",
-                "unexpected task.control frame: {frame}"
-            ),
-        }
-    }
 }
 
 #[tokio::test]

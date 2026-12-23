@@ -1,15 +1,15 @@
 //! Scoped Prompt management, the claim snapshot, and the fixed Context budget.
 
 use protocol::{
-    ClaimContextSnapshot, CreateSpaceRequest, DeletePromptResponse, PutPromptRequest,
-    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskStatus, DEFAULT_HUB_PROMPT,
-    MAX_CONTEXT_BYTES,
+    ClaimContextSnapshot, DeletePromptResponse, PutPromptRequest, PutSpaceGrantRequest,
+    SpaceAccessLevel, SpaceId, TaskStatus, DEFAULT_HUB_PROMPT, MAX_CONTEXT_BYTES,
 };
 use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
 mod common;
 
+use common::space::create_space;
 use common::task::{claim, definition, submit};
 use common::worker::enrolled;
 use common::T0;
@@ -31,19 +31,6 @@ async fn put_prompt(store: &HubStore, id: &str, text: &str) -> protocol::Prompt 
         .put_prompt(id.into(), PutPromptRequest { text: text.into() }, T0)
         .await
         .unwrap()
-}
-
-async fn create_space(store: &HubStore, id: &str) {
-    store
-        .create_space(
-            CreateSpaceRequest {
-                id: SpaceId::new(id),
-                name: format!("Space {id}"),
-            },
-            T0,
-        )
-        .await
-        .unwrap();
 }
 
 #[tokio::test]

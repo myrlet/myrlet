@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::fixtures::line_count;
 use crate::harness::{
     binaries, cli, enroll_and_pair, start_hub_on_port, start_hub_retrying, ChildGuard, Cli,
     ADMIN_TOKEN, SHARED_BOUNDARY,
@@ -353,10 +354,6 @@ pub(crate) fn group_of(record: &serde_json::Value) -> Option<libc::pid_t> {
 pub(crate) fn group_alive(group: libc::pid_t) -> bool {
     // SAFETY: signal 0 only checks existence and permission.
     unsafe { libc::killpg(group, 0) == 0 }
-}
-
-pub(crate) fn line_count(path: &Path) -> usize {
-    std::fs::read_to_string(path).map_or(0, |text| text.lines().count())
 }
 
 /// `outcome`/`reason` (or the CLI error) of one reply, for evidence lines.
