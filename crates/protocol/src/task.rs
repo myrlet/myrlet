@@ -999,6 +999,15 @@ impl TaskDefinition<TaskId> {
         }
         self.validate_common(false)
     }
+
+    /// Validate a standalone Schedule template: a Schedule releases ordinary execution
+    /// Tasks, so coordination definitions are not valid fireable templates.
+    pub fn validate_schedule(&self) -> Result<(), TaskValidationError> {
+        if self.kind != TaskKind::Execution {
+            return Err(TaskValidationError::ScheduleRequiresExecution);
+        }
+        self.validate()
+    }
 }
 
 impl TaskDefinition<TaskReference> {
@@ -1035,6 +1044,8 @@ pub fn default_space_id() -> SpaceId {
 pub enum TaskValidationError {
     #[error("coordination tasks cannot specify dependencies, routing, or execution")]
     InvalidCoordination,
+    #[error("schedules require an execution task definition")]
+    ScheduleRequiresExecution,
     #[error("title must not be empty")]
     EmptyTitle,
     #[error("title exceeds the maximum length")]
@@ -1273,6 +1284,19 @@ mod tests {
             ..decoded
         };
         assert_eq!(blank.validate_draft(), Err(TaskValidationError::EmptyTitle));
+    }
+
+    #[test]
+    fn schedule_templates_require_an_execution_definition() {
+        let execution = definition();
+        assert_eq!(execution.validate_schedule(), Ok(()));
+        let coordination: TaskDefinition =
+            serde_json::from_str(r#"{"kind":"coordination","title":"Group"}"#).unwrap();
+        assert_eq!(coordination.validate(), Ok(()));
+        assert_eq!(
+            coordination.validate_schedule(),
+            Err(TaskValidationError::ScheduleRequiresExecution)
+        );
     }
 
     #[test]
