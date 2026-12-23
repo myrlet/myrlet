@@ -8,10 +8,10 @@ export function CommandBlock({ title, label, command, onCopy }: {
   onCopy: () => void;
 }) {
   return (
-    <div className="rounded-control border border-subtle bg-canvas p-3">
+    <div className="flex flex-col gap-2 rounded-control border border-subtle bg-canvas p-3">
       <span className="text-secondary">{title}</span>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <pre>{command}</pre>
+      <div className="flex items-center justify-between gap-2">
+        <pre className="min-w-0 overflow-x-auto">{command}</pre>
         <IconButton label={label} onClick={onCopy}><Copy size={14} aria-hidden /></IconButton>
       </div>
     </div>

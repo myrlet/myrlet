@@ -57,6 +57,17 @@
   }
   .ui-popup [role^="menuitem"] {
     cursor: pointer;
+    min-height: calc(2 * var(--space-6));
+  }
+  .button,
+  .icon-button,
+  .input {
+    height: auto;
+    min-height: calc(2 * var(--space-6));
+  }
+  .button,
+  .icon-button {
+    min-width: calc(2 * var(--space-6));
   }
   .ui-popup [data-highlighted] {
     background: var(--bg-hover);

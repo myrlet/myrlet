@@ -14,7 +14,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--space-1);
   flex: none;
   height: 21px;
   padding: 0 var(--space-2);
@@ -139,10 +139,10 @@
 .connection-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
   flex: none;
   height: 22px;
-  padding: 0 9px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
@@ -188,7 +188,7 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: .3em;
+  gap: var(--space-1);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -305,7 +305,8 @@
 .claim-model { min-width: 0; max-width: 100%; }
 .inbox-decision-pill {
   flex: none;
-  padding: 1px 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
   font-size: 10px;
   font-weight: 600;
@@ -342,9 +343,10 @@
 .inbox-unread-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 20px;
-  padding: 0 7px;
+  gap: var(--space-1);
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
+  padding: 0 var(--space-2);
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   background: var(--bg-selected);

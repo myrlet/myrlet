@@ -53,7 +53,7 @@ export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
 const STANDALONE_GAP_PX = 12;
 /** Below this stage width a scrollable list replaces an unreadably small atlas. */
-export const NARROW_STAGE_WIDTH = 800;
+const NARROW_STAGE_WIDTH = 800;
 const MOBILE_ROOT_SCALE = 1;
 const MOBILE_ROOT_TOP = 56;
 

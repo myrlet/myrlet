@@ -534,7 +534,7 @@ describe("TaskGraphView narrow stage", () => {
   });
 
   it("keeps the full canvas above the narrow breakpoint", async () => {
-    const view = renderNarrow(linked, 900, 720);
+    const view = renderNarrow(linked, 1280, 900);
     await settle(30);
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(false);
@@ -543,13 +543,36 @@ describe("TaskGraphView narrow stage", () => {
   });
 
   it("switches to the compact list when the stage reaches the narrow breakpoint", async () => {
-    const view = renderNarrow(linked, 760, 720);
+    const view = renderNarrow(linked, 1024, 900);
     await settle(30);
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
     expect(view.container.querySelector(".atlas-world")).toBeNull();
     expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(linked.length);
   });
+});
+
+it("uses readable rows for enlarged text and restores the original canvas when text shrinks", async () => {
+  const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+  const held = makeSnapshot("held", { status: "held", dependencies: [{ taskId: "task-a", condition: "finished" }],
+    blockedBy: [{ taskId: "task-a", condition: "finished", status: "running" }] });
+  const view = renderGraph([TASKS[0], held], controls, { selectedTaskId: null });
+  const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+  const probe = stage.querySelector<HTMLElement>(".atlas-text-probe")!;
+  stageSize(stage);
+  probe.style.setProperty("--type-body", "13px");
+  const resize = (width: number) => {
+    Object.defineProperty(probe, "offsetWidth", { configurable: true, value: width });
+    fireEvent.resize(window);
+  };
+  resize(13);
+  await settle(30);
+  const original = transformOf(view.container);
+  resize(26);
+  expect(stage.querySelector(".atlas-world")).toBeNull();
+  expect(stage.querySelector(".compact-blockers")?.textContent).toContain("Running");
+  resize(13);
+  expect(transformOf(view.container)).toBe(original);
 });
 
 describe("TaskGraphView standalone columns", () => {

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { ArrowDownToLine, ArrowUpToLine, ArrowLeft, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, File, Search, Terminal, X } from "lucide-react";
 
 import type { ActivityItem, RoundSummary, TaskRecord } from "../../api/types";
+import { formatDurationMs } from "../../format";
+import { activityDurationMs, activityDurationReferences } from "../../model/activityTiming";
 import { isTaskTerminal } from "../../model/taskState";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { SearchTrail } from "../TrailAnt";
@@ -13,7 +15,7 @@ import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
 import { ActivityRounds, type TimelineEntry } from "./activity/ActivityRounds";
-import { ActivityIcon, ActivityStamp } from "./activity/rowParts";
+import { ActivityDuration, ActivityIcon, ActivityStamp } from "./activity/rowParts";
 import { ActivityRow, isExpandable } from "./ActivityRow";
 import { ActivitySpark } from "./ActivitySpark";
 import {
@@ -28,9 +30,21 @@ import {
   reportedError,
 } from "./activityFacts";
 
-function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read" | "shell" }) {
+function completeDuration(items: readonly ActivityItem[]): number | null {
+  const durations = items.map(activityDurationMs);
+  return durations.every((value): value is number => value != null)
+    ? durations.reduce((sum, value) => sum + value, 0)
+    : null;
+}
+
+function ToolGroupSummary({ items, name, durationReferenceMs }: {
+  items: ActivityItem[];
+  name: "read" | "shell";
+  durationReferenceMs?: number;
+}) {
   const first = items[0];
   const summary = batchPreview(items, name);
+  const durationMs = completeDuration(items);
   return <summary className="log-line tool-batch">
     <ActivityStamp timestampMs={first.timestampMs} receivedAtMs={first.receivedAtMs} seq={first.seq} round={first.roundNumber} />
     <ActivityIcon kind="toolCall" label={name === "read" ? "Read" : "Shell"} glyph={name === "read" ? File : Terminal} />
@@ -38,14 +52,36 @@ function ToolGroupSummary({ items, name }: { items: ActivityItem[]; name: "read"
       <span className="batch-count">{name === "read" ? `Read ${items.length} files` : `Ran ${items.length} commands`}</span>
       {summary && <span className="batch-preview" title={summary}>{summary}</span>}
     </span>
+    <ActivityDuration ms={durationMs} referenceMs={durationReferenceMs} />
     <ChevronRight size={13} className="log-chevron" aria-hidden />
   </summary>;
 }
 
 function reasoningGroupSummary(items: readonly ActivityItem[]): string {
-  const meta = reasoningGroupMeta(items);
+  const duration = completeDuration(items);
+  const durationText = formatDurationMs(duration);
+  const meta = reasoningGroupMeta(items).filter(part => part !== durationText);
   const summary = `${items.length} reasoning steps · no summary supplied`;
   return meta.length > 0 ? `${summary} · ${meta.join(" · ")}` : summary;
+}
+
+function ReasoningGroupSummary({ items, durationReferenceMs }: {
+  items: readonly ActivityItem[];
+  durationReferenceMs?: number;
+}) {
+  const durationMs = completeDuration(items);
+  return <summary className="log-line">
+    <ActivityStamp
+      timestampMs={items[0].timestampMs}
+      receivedAtMs={items[0].receivedAtMs}
+      seq={items[0].seq}
+      round={items[0].roundNumber}
+    />
+    <ActivityIcon kind="reasoning" label="Reasoning" />
+    <span className="log-summary">{reasoningGroupSummary(items)}</span>
+    <ActivityDuration ms={durationMs} referenceMs={durationReferenceMs} />
+    <ChevronRight size={13} className="log-chevron" aria-hidden />
+  </summary>;
 }
 
 // A native turn is not a Myrlet Round. Fold only plain, adjacent markers
@@ -103,6 +139,10 @@ function ActivityTimeline({
   const visibleItems = useMemo(
     () => items.filter((item) => !isMessagePlaceholder(item)),
     [items],
+  );
+  const durationReferences = useMemo(
+    () => activityDurationReferences(visibleItems, rounds),
+    [visibleItems, rounds],
   );
   const displayActivity = useMemo(
     () => ({ ...activity, items: visibleItems }),
@@ -457,6 +497,10 @@ function ActivityTimeline({
               </button>
             ))}
           </div>
+          <span className="activity-scope text-muted tabular">
+            {roundScoped ? `Round ${round}` : "All rounds"}
+            {!complete && ` · ${visibleItems.length} loaded`}
+          </span>
           <span
             className="activity-count tabular"
             data-redundant={(!roundScoped && complete) || undefined}
@@ -633,6 +677,7 @@ function ActivityTimeline({
                     onCopyText={onCopyText}
                     onShowContext={filter === "errors" ? showContext : undefined}
                     onOpenWide={onOpenWide}
+                    durationReferenceMs={durationReferences.get(entry.item.seq)}
                   />
                 ) : (
                   <li
@@ -650,18 +695,10 @@ function ActivityTimeline({
                           <ChevronRight size={12} className="log-chevron" aria-hidden />
                         </summary>
                       ) : entry.kind === "read" || entry.kind === "shell" ? (
-                        <ToolGroupSummary items={entry.items} name={entry.kind} />
-                      ) : <summary className="log-line">
-                        <ActivityStamp
-                          timestampMs={entry.items[0].timestampMs}
-                          receivedAtMs={entry.items[0].receivedAtMs}
-                          seq={entry.items[0].seq}
-                          round={entry.items[0].roundNumber}
-                        />
-                        <ActivityIcon kind="reasoning" label="Reasoning" />
-                        <span className="log-summary">{reasoningGroupSummary(entry.items)}</span>
-                        <ChevronRight size={13} className="log-chevron" aria-hidden />
-                      </summary>}
+                        <ToolGroupSummary items={entry.items} name={entry.kind}
+                          durationReferenceMs={durationReferences.get(entry.items[0].seq)} />
+                      ) : <ReasoningGroupSummary items={entry.items}
+                        durationReferenceMs={durationReferences.get(entry.items[0].seq)} />}
                       <ul className="activity-children">
                         {entry.items.map((item) => (
                           <ActivityRow
@@ -674,6 +711,7 @@ function ActivityTimeline({
                             onCopyText={onCopyText}
                             onShowContext={filter === "errors" ? showContext : undefined}
                             onOpenWide={onOpenWide}
+                            durationReferenceMs={durationReferences.get(item.seq)}
                           />
                         ))}
                       </ul>

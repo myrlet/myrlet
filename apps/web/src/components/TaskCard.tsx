@@ -1,5 +1,7 @@
 import { CardReadout } from "./CardReadout";
 import { WorkerMark } from "./workers/WorkerMark";
+import { hiddenPendingBlockerAria, hiddenPendingBlockerCount } from "./atlas/blockerSample";
+import type { InboxTaskSummary } from "../api/types";
 import { ModelGlyph, modelFamily } from "./workers/ModelGlyph";
 import { Tooltip } from "../shared/ui/Tooltip";
 import { Activity, ArrowUpRight, CalendarClock, CornerDownRight, FileText, Inbox, Layers, Lock, Mail, Timer, X, ZoomIn, ZoomOut } from "lucide-react";
@@ -293,8 +295,9 @@ export function CardCopy({ id, handle }: { id: string; handle?: string | null })
   );
 }
 
-function TriageBody({ model: m, density, suppressResult, summaryOnly }: {
+function TriageBody({ model: m, density, suppressResult, summaryOnly, inboxSummaryByTask }: {
   model: TaskPresentation; density?: TaskCardDensity; suppressResult?: boolean; summaryOnly?: boolean;
+  inboxSummaryByTask?: ReadonlyMap<string, InboxTaskSummary>;
 }) {
   const expanded = density === "expanded";
   const forecast = useDispatchFacts().estimates.get(m.id);
@@ -322,12 +325,18 @@ function TriageBody({ model: m, density, suppressResult, summaryOnly }: {
     if (expanded && m.blockerDetail && !forecast?.unlock) {
       return <BlockingTask task={blockers[0]} detail={m.blockerDetail} nowMs={m.nowMs} />;
     }
+    const hiddenPending = hiddenPendingBlockerCount(blockers, limit, inboxSummaryByTask);
+    const hiddenPendingAria = hiddenPending > 0 ? hiddenPendingBlockerAria(hiddenPending) : null;
     return (
       <div className="triage-plan triage-blockers" title={signal.ariaText}>
         <div className="triage-line">
           <Lock size={12} aria-hidden />
           <span className="truncate">{waiting ?? (blockers.length > limit ? "Blocked" : signal.text)}</span>
-          {blockers.length > limit && <span className="triage-condition">{limit} of {blockers.length} shown</span>}
+          {blockers.length > limit && (
+            <span className="triage-condition" title={hiddenPendingAria ?? undefined}>
+              {hiddenPending ? `${limit}/${blockers.length} · ${hiddenPending} hidden pending` : `${limit} of ${blockers.length} shown`}
+            </span>
+          )}
           {!!forecast?.unlock && <span className="card-eta" title="Estimated time to unblock">
             {forecast.hops > 1 && `${forecast.hops} hops · `}~{minutes(forecast.unlock)}
           </span>}
@@ -529,7 +538,7 @@ export const TaskCard = memo(function TaskCard({
         )}
         {readout ? <CardReadout model={m} /> : planShown
           ? <CardPlan model={m} slotShown={!!slot} expanded={expanded} roomy={roomy} />
-          : <TriageBody model={m} density={density} suppressResult={suppressResult} summaryOnly={summaryOnly} />}
+          : <TriageBody model={m} density={density} suppressResult={suppressResult} summaryOnly={summaryOnly} inboxSummaryByTask={inboxSummaryByTask} />}
         {!readout && expanded && m.stateFacts && !!downstreamTasks.length && (
           <span className="triage-downstream-title truncate" title={downstreamTasks[0].title}>
             <CornerDownRight size={13} aria-hidden /> Blocks {downstreamTasks[0].title}

@@ -1,6 +1,6 @@
 @layer panels {
 .fleet-telemetry {
-  padding-block: 6px 10px;
+  padding-block: var(--space-2) var(--space-3);
   color: var(--text-muted);
   font-size: var(--type-meta);
 }
@@ -22,7 +22,6 @@
   height: 3px;
   background: var(--border-subtle);
   overflow: hidden;
-  margin-top: var(--space-1);
 }
 .worker-metric-bar-fill { height: 100%; background: var(--accent); }
 .worker-metric-bar-fill[data-warn] { background: var(--status-queued-fg); }
@@ -35,7 +34,7 @@
   .worker-metric-bar { grid-column: 1 / -1; margin: 0; }
 }
 
-.resource-reading { padding-block: 6px; }
+.resource-reading { padding-block: var(--space-2); }
 .metrics-sparkline { grid-column: 1 / -1; width: 100%; height: 20px; stroke: var(--level-color, var(--status-running-fg)); stroke-width: 1.4; fill: none; }
 .resource-reading[data-level] h4, .fleet-water [data-level] { color: var(--level-color); }
 .resource-reading[data-level] .worker-metric-bar-fill { background: var(--level-color); }

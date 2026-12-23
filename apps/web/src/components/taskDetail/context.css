@@ -17,7 +17,7 @@
 }
 .bench-context .dep-card {
   grid-template-columns: minmax(0, 1fr) auto;
-  row-gap: 2px;
+  row-gap: var(--space-1);
   padding-block: var(--space-1);
 }
 .bench-context .dep-card-title { grid-column: 1; }
@@ -32,7 +32,7 @@
   padding-block: 0;
 }
 .bench-context .bench-facts {
-  gap: var(--space-1) var(--space-2);
+  gap: var(--space-2);
 }
 .context-state {
   margin-top: var(--space-2);
@@ -46,7 +46,7 @@
   min-width: 0;
 }
 .context-identity { margin-top: var(--space-3); align-items: flex-start; color: var(--text-secondary); }
-.context-identity > svg { margin-top: 4px; }
+.context-identity > svg { margin-top: var(--space-1); }
 .context-identity > svg, .context-harness { flex: none; }
 .context-harness { display: grid; place-items: center; width: 14px; height: 14px; }
 .context-harness > :first-child { width: 100%; height: 100%; }
@@ -81,12 +81,25 @@
   background: var(--text-muted);
 }
 .bench-facts button.hub-pill { min-height: var(--space-6); }
-.context-id { margin-left: auto; padding-inline: 0; color: var(--text-muted); font-size: var(--type-meta); }
+.bench-context .bench-copy {
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.context-id {
+  margin-left: auto;
+  padding-inline: 0;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
 .context-times {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-bottom: 0;
-  gap: var(--space-3);
+  gap: var(--space-4);
   font-variant-numeric: tabular-nums;
 }
 .context-times > :only-child {
@@ -100,11 +113,12 @@
 .context-times dd { margin: var(--space-1) 0 0; font-weight: 550; font-size: var(--type-item-title); }
 .context-plan {
   display: grid;
+  align-content: center;
   gap: var(--space-1);
   margin: var(--space-3) 0 0;
   padding: var(--space-1) 0;
   width: 100%;
-  min-height: var(--control-compact);
+  min-height: calc(2 * var(--space-6));
   text-align: start;
   font-size: var(--type-fact);
   border: 0;
@@ -125,7 +139,7 @@
   overflow: hidden;
 }
 .context-plan:is(:hover, :focus-visible) { background: var(--bg-hover); box-shadow: 0 0 0 4px var(--bg-hover); }
-.context-state + .context-row { margin-top: var(--space-1); }
+.context-state + .context-row { margin-top: var(--space-2); }
 .context-toggle { flex: none; }
 @media (max-width: 420px) {
   .context-toggle { font-size: var(--type-meta); gap: var(--space-1); padding-inline: 0; }

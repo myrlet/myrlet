@@ -21,7 +21,6 @@ import { switchCanvasLayout } from "./workspace/switchCanvasLayout";
 import { AtlasToolbar } from "./atlas/AtlasToolbar";
 import {
   MAX_SCALE,
-  NARROW_STAGE_WIDTH,
   ZOOM_FACTOR,
   centerOnWorldPoint,
   densityFor,
@@ -45,6 +44,7 @@ import { dependencyPeersOf } from "../model/taskDependencyHighlight";
 import { buildTaskRelationIndex, relatedTaskIds, type TaskRelationIndex } from "../model/taskRelations";
 
 const DEFAULT_METRICS = { width: NODE_WIDTH, compactHeight: NODE_HEIGHT_COMPACT, standardHeight: NODE_HEIGHT };
+const COMPACT_STAGE_WIDTH = 1200;
 const NO_EDGES: readonly AtlasEdge[] = [];
 const NO_TASKS: readonly SnapshotTaskSummary[] = [];
 
@@ -127,7 +127,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
   const stageRef = useRef<HTMLElement | null>(null);
-  const viewport = useStageSize(stageRef);
+  const textProbeRef = useRef<HTMLSpanElement | null>(null);
+  const { viewport, enlargedText } = useStageSize(stageRef, textProbeRef);
   const [tiled, setTiled] = useState(false);
   const graphOffsets = useAtlasOffsets(storageKey);
   const tileOffsets = useAtlasOffsets(null);
@@ -501,7 +502,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     media.addEventListener?.("change", update);
     return () => media.removeEventListener?.("change", update);
   }, []);
-  const narrow = shortTouch || (viewport.width > 0 && viewport.width <= NARROW_STAGE_WIDTH);
+  const narrow = shortTouch || enlargedText ||
+    (viewport.width > 0 && viewport.width < COMPACT_STAGE_WIDTH);
   const compactTasks = useMemo(() => narrow ? [
     ...spatial.groups.filter(group => !group.ended).flatMap(group => group.tasks),
     ...spatial.standalone,
@@ -605,7 +607,9 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             />
           ) : undefined
         }
-      />
+      >
+        <span ref={textProbeRef} className="atlas-text-probe" aria-hidden="true" />
+      </AtlasCanvas>
         {empty || narrow ? null : (
           <>
             <AtlasToolbar

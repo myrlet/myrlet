@@ -67,8 +67,8 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
   const cardHeight = cardHeightProp ?? nodeHeightFor(task);
   const base = useTaskPresentation(task, worker);
-  const presentation = mixedPreview(base, density === "expanded" ? 4 : 2);
-  const { observeCard, factsById } = useTaskCardFacts();
+  const { observeCard, factsById, inboxSummaryByTask } = useTaskCardFacts();
+  const presentation = mixedPreview(base, density === "expanded" ? 4 : 2, inboxSummaryByTask);
   // Crossing the reading threshold changes demand even without an intersection change.
   const expanded = density === "expanded" && !filteredOut;
   const observe = useMemo(() => expanded ? (node: HTMLElement | null) => observeCard?.(node) : observeCard,

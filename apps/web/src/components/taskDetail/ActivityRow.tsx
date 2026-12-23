@@ -10,6 +10,7 @@
 import { memo, useCallback } from "react";
 
 import type { ActivityItem } from "../../api/types";
+import { activityDurationMs } from "../../model/activityTiming";
 import {
   activityLabel,
   activityPreview,
@@ -21,7 +22,7 @@ import {
 } from "./activityFacts";
 import { formatDurationMs } from "../../format";
 import { ActivityBody } from "./activity/ActivityBody";
-import { RowHeader } from "./activity/rowParts";
+import { ActivityDuration, RowHeader } from "./activity/rowParts";
 
 interface ActivityRowProps {
   readonly item: ActivityItem;
@@ -33,6 +34,8 @@ interface ActivityRowProps {
   readonly onOpenWide?: (seq: number) => void;
   /** The reported native parent is visible above this row. Indentation only. */
   readonly nativeChild?: boolean;
+  /** One shared reported-duration scale for the row's Round. */
+  readonly durationReferenceMs?: number;
 }
 
 /** Whether this kind has anything behind a toggle. */
@@ -64,6 +67,7 @@ export const ActivityRow = memo(function ActivityRow({
   onShowContext,
   onOpenWide,
   nativeChild = false,
+  durationReferenceMs,
 }: ActivityRowProps) {
   const status = itemStatus(item);
   const statusLabel = activityStatusLabel(item);
@@ -80,18 +84,11 @@ export const ActivityRow = memo(function ActivityRow({
   const bodyId = `activity-item-${item.seq}`;
   const preview = activityPreview(item);
   const toggle = useCallback(() => onToggle(item.seq), [item.seq, onToggle]);
-
-  let trailing = null;
-  if (!expanded && (item.kind === "toolCall" || item.kind === "backgroundTask")) {
-    const durationLabel = formatDurationMs(item.data.durationMs);
-    if (durationLabel !== null) {
-      trailing = (
-        <span className="activity-trailing-group mono tabular" data-instant={item.data.durationMs === 0 || undefined}>
-          <span className="activity-duration-badge">{durationLabel}</span>
-        </span>
-      );
-    }
-  }
+  const durationMs = activityDurationMs(item);
+  const durationLabel = formatDurationMs(durationMs);
+  const trailing = durationLabel == null ? null : (
+    <ActivityDuration ms={durationMs} referenceMs={durationReferenceMs} />
+  );
 
   return (
     <li
@@ -114,6 +111,7 @@ export const ActivityRow = memo(function ActivityRow({
         statusLabel={statusLabel}
         status={status}
         errorKind={errorKind}
+        durationLabel={durationLabel}
         expandable={expandable}
         expanded={expanded}
         bodyId={bodyId}
@@ -124,7 +122,7 @@ export const ActivityRow = memo(function ActivityRow({
         onToggle={toggle}
       />
 
-      {isError && onShowContext && (
+      {expanded && isError && onShowContext && (
         <button type="button" className="activity-context-button" onClick={() => onShowContext(item.seq)}>
           View surrounding records
         </button>

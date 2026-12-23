@@ -106,11 +106,12 @@ export function SchedulesModal({
                   <li key={s.id}>
                     <button
                       type="button"
+                      className="flex flex-col gap-1"
                       aria-pressed={active}
                       onClick={() => setSelectedId(s.id)}
                     >
                       <span className="font-semibold">{s.name}</span>
-                      <span className="mt-1 flex flex-wrap gap-1">
+                      <span className="flex flex-wrap gap-1">
                         <span className={s.enabled ? "hub-pill hub-pill-accent" : "hub-pill"}>
                           {s.enabled ? "Enabled" : "Paused"}
                         </span>
@@ -126,9 +127,9 @@ export function SchedulesModal({
 
         <section className="settings-detail">
           {selected && <>
-            <header className="border-b border-subtle pb-3">
+            <header className="flex flex-col gap-1 border-b border-subtle pb-3">
               <h3>{selected.name}</h3>
-              <p className="mono mt-1 text-secondary">{selected.id}</p>
+              <p className="mono text-secondary">{selected.id}</p>
             </header>
             <PropertyList items={[
               ["Status", selected.enabled ? "Enabled" : "Paused"],

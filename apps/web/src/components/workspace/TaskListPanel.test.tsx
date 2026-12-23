@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildTaskTreeRows } from "../../model/taskTree";
-import { emptyRoundStats, makeSnapshot } from "../../test/fixtures";
+import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../../test/fixtures";
 import { TaskListPanel } from "./TaskListPanel";
 
 const rows = buildTaskTreeRows([makeSnapshot("a"), makeSnapshot("b")], new Set());
@@ -203,4 +203,126 @@ it("merges matching Hub excerpts into local tasks and steps through each task on
   fireEvent.keyDown(input, { key: "ArrowDown" });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(inspect.mock.calls).toEqual([["local", ["local", "remote"]], ["remote", ["local", "remote"]]]);
+});
+
+it("keeps one enriched task row when switching from All to Tasks & results", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const inspect = vi.fn();
+  const select = vi.fn();
+  const task = makeSnapshot("mo-010", {
+    title: "Wire", status: "running", spaceId: "demo", claimedWorkerId: "relay",
+    rounds: emptyRoundStats({ knownSteps: 5, completedSteps: 2 }),
+  });
+  const local = buildTaskTreeRows([task], new Set());
+  const hit = { kind: "task" as const, id: "mo-010", spaceId: "demo", timestampMs: 123,
+    snippet: "Found <mark>wire</mark> <img src=x> in output" };
+  let finish!: (page: { results: typeof hit[] }) => void;
+  const search = vi.spyOn(client, "search").mockImplementation((_query, _signal, kind) =>
+    kind === "task"
+      ? new Promise(resolve => { finish = resolve; })
+      : Promise.resolve({ results: [hit] }));
+  render(<TaskListPanel rows={local} workers={[makeWorker("relay", { name: "Relay" })]} selectedTaskId={null} allExpanded={false}
+    searchSession={{ clientRef: { current: client }, failSession: vi.fn() }}
+    canvasTaskIds={new Set(["mo-010"])}
+    hasTreeRows={false} filterActive={false} onSelectTask={select} onOpenDetail={inspect}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "wire" } });
+  await waitFor(() => expect(document.querySelectorAll("mark")).toHaveLength(1));
+  const allRow = screen.getByRole("treeitem");
+  expect(allRow.textContent).toContain("Wire");
+  expect(allRow.textContent).toContain("Running");
+  expect(allRow.textContent).toContain("Relay");
+  expect(allRow.textContent).toContain("2/5");
+  expect(allRow.querySelector("img")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Tasks & results" }));
+  await waitFor(() => expect(search).toHaveBeenLastCalledWith("wire", expect.any(AbortSignal), "task"));
+  expect(screen.queryAllByRole("treeitem")).toHaveLength(0);
+  await act(async () => finish({ results: [hit] }));
+  const row = await screen.findByRole("treeitem");
+  expect(row.getAttribute("aria-selected")).toBe("true");
+  expect(row.textContent).toContain("Wire");
+  expect(row.textContent).toContain("mo-010");
+  expect(row.textContent).toContain("demo");
+  expect(row.textContent).toContain("Running");
+  expect(row.textContent).toContain("Relay");
+  expect(row.textContent).toContain("2/5");
+  expect(row.querySelector("mark")?.textContent).toBe("wire");
+  expect(row.querySelector("img")).toBeNull();
+  expect(screen.getByRole("button", { name: "Open detail for Wire" })).toBeTruthy();
+  expect(document.querySelector(".list-panel-keyboard")?.textContent).toContain("Locate on canvas");
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  expect(select).toHaveBeenCalledWith("mo-010");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(inspect).toHaveBeenCalledWith("mo-010", ["mo-010"]);
+});
+
+it("keeps task results off-canvas unlocatable while unknown tasks and sources stay openable", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const select = vi.fn();
+  const inspect = vi.fn();
+  const local = buildTaskTreeRows([makeSnapshot("local", { title: "Wire" })], new Set());
+  const hits = [
+    { kind: "task" as const, id: "local", spaceId: "general", timestampMs: 1, snippet: "Local <mark>wire</mark>" },
+    { kind: "task" as const, id: "remote", spaceId: "other", timestampMs: 2, snippet: "Remote <mark>wire</mark>" },
+    { kind: "doc" as const, id: "space:other:memory", spaceId: "other", timestampMs: 3, snippet: "Doc <mark>wire</mark>" },
+  ];
+  vi.spyOn(client, "search").mockResolvedValue({ results: hits });
+  render(<TaskListPanel rows={local} workers={[]} selectedTaskId={null} allExpanded={false}
+    searchSession={{ clientRef: { current: client }, failSession: vi.fn() }}
+    canvasTaskIds={new Set()}
+    hasTreeRows={false} filterActive={false} onSelectTask={select} onOpenDetail={inspect}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  const input = screen.getByRole("combobox");
+  fireEvent.change(input, { target: { value: "wire" } });
+  await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(3));
+  fireEvent.click(screen.getByRole("button", { name: "Tasks & results" }));
+  await waitFor(() => expect(screen.getAllByRole("treeitem")).toHaveLength(2));
+  const [known, unknown] = screen.getAllByRole("treeitem");
+  expect(known.getAttribute("aria-selected")).toBe("true");
+  expect(known.textContent).toContain("Local wire");
+  expect(document.querySelector(".list-panel-keyboard")?.textContent).not.toContain("Locate on canvas");
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(inspect).toHaveBeenLastCalledWith("local", ["local", "remote"]);
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  expect(unknown.getAttribute("aria-selected")).toBe("true");
+  expect(unknown.textContent).toContain("Archive status unknown");
+  expect(unknown.querySelector("mark")?.textContent).toBe("wire");
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  expect(select).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(inspect).toHaveBeenLastCalledWith("remote", ["local", "remote"]);
+});
+
+it("drops the PR column and header when no rendered row has a GitHub PR", () => {
+  render(<TaskListPanel rows={rows} workers={[]} selectedTaskId={null} allExpanded={false}
+    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onToggleExpand={vi.fn()}
+    onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  expect(document.querySelector(".list-panel-col-head .list-panel-pr")).toBeNull();
+  expect(document.querySelectorAll(".list-panel-row .list-panel-pr")).toHaveLength(0);
+  expect(document.querySelector(".list-panel-rows")?.getAttribute("data-pr")).toBe("false");
+});
+
+it("keeps the PR column and aligned placeholders when rendering a mixed PR result set", () => {
+  const withPr = makeTaskRecord("with-pr", {
+    createdAtMs: 1,
+    task: {title: "Ship change"},
+    deliverable: makeDeliverable({
+      links: [{ id: "pr", title: null, url: "https://github.com/acme/demo/pull/42" }],
+    }),
+  });
+  const withoutPr = makeSnapshot("without-pr", { createdAtMs: 2, title: "Plain task" });
+  render(<TaskListPanel rows={buildTaskTreeRows([withPr, withoutPr], new Set())} workers={[]}
+    selectedTaskId={null} allExpanded={false} hasTreeRows={false} filterActive={false}
+    onSelectTask={vi.fn()} onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()}
+    onClearFilters={vi.fn()} onClose={vi.fn()} />);
+  expect(document.querySelector(".list-panel-col-head .list-panel-pr")?.textContent).toBe("PR");
+  expect(document.querySelector(".list-panel-rows")?.getAttribute("data-pr")).toBe("true");
+  const prRow = document.querySelector('[data-task-id="with-pr"]')!;
+  expect(prRow.querySelector(".list-panel-pr a")?.getAttribute("href")).toBe("https://github.com/acme/demo/pull/42");
+  const plainRow = document.querySelector('[data-task-id="without-pr"]')!;
+  expect(plainRow.querySelector(".list-panel-pr")?.textContent).toBe("—");
+  expect(plainRow.querySelector(".list-panel-pr")?.getAttribute("data-empty")).toBe("true");
 });

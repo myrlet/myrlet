@@ -9,7 +9,7 @@
 .result-markdown h2,
 .result-markdown h3,
 .result-markdown h4 {
-  margin: 14px 0 6px;
+  margin: var(--space-3) 0 var(--space-1);
   font-size: var(--text-md);
   font-weight: 650;
 }
@@ -17,7 +17,7 @@
 .result-markdown ul,
 .result-markdown ol,
 .result-markdown blockquote {
-  margin: 6px 0;
+  margin: var(--space-2) 0;
 }
 .result-markdown ul,
 .result-markdown ol { padding-left: var(--space-5); }
@@ -28,7 +28,7 @@
 }
 .result-markdown a:hover { text-decoration: underline; }
 .result-markdown code {
-  padding: 1px var(--space-1);
+  padding: 2px var(--space-1);
   border-radius: var(--radius-xs);
   background: var(--bg-well);
   font-family: var(--font-mono);
@@ -36,7 +36,7 @@
 }
 .result-markdown pre {
   margin: var(--space-2) 0;
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-well);
@@ -66,20 +66,20 @@
 .result-markdown th,
 .result-markdown td {
   min-width: 88px;
-  padding: var(--space-1) 10px;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--border-subtle);
   text-align: left;
   white-space: normal;
   overflow-wrap: break-word;
   vertical-align: top;
 }
-.result-markdown a svg { display: inline-block; margin-inline-start: 3px; }
+.result-markdown a svg { display: inline-block; margin-inline-start: var(--space-1); }
 .result-markdown :not(pre) > code[data-short] {
   white-space: nowrap;
 }
 .result-markdown th { background: var(--bg-well); font-weight: 600; }
 .result-markdown blockquote {
-  padding-left: 10px;
+  padding-left: var(--space-2);
   border-left: 2px solid var(--border-default);
   color: var(--text-secondary);
 }
@@ -118,14 +118,14 @@
   & pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; line-height: 1.5; }
   & pre code { white-space: inherit; }
   & .result-code { position: relative; margin-block: var(--space-3); }
-  & .result-code pre { margin: 0; padding-inline-end: 44px; }
+  & .result-code pre { margin: 0; padding-inline-end: calc(2 * var(--space-6)); }
   & .result-code button {
     position: absolute;
     inset: 6px 6px auto auto;
   }
   & :is(th, td) {
     min-width: 4.5em;
-    padding: 7px 8px;
+    padding: var(--space-2);
     border-width: 0 0 1px;
     overflow-wrap: break-word;
     font-variant-numeric: tabular-nums;
@@ -146,7 +146,7 @@
 @container reader (max-width: 500px) {
   :is(.bench-result, .round-result) .result-markdown :is(th, td) {
     min-width: 4.5em;
-    padding-inline: 4px;
+    padding-inline: var(--space-1);
     font-size: var(--type-fact);
     line-height: 1.5;
   }
@@ -194,4 +194,8 @@
   }
   & tbody tr:hover td:first-child { background-color: var(--bg-hover); }
 }
+}
+
+@media (pointer: coarse) {
+  :is(.bench-result, .round-result) .result-code .icon-button { width: calc(2 * var(--space-6)); height: calc(2 * var(--space-6)); }
 }

@@ -56,11 +56,12 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
                   <li key={role.name}>
                     <button
                       type="button"
+                      className="flex flex-col gap-1"
                       aria-pressed={active}
                       onClick={() => selectRole(role.name)}
                     >
                       <span className="font-semibold mono">{role.name}</span>
-                      <span className="mt-1 flex flex-wrap gap-1">
+                      <span className="flex flex-wrap gap-1">
                         {role.spaceId && <span className="hub-pill">{role.spaceId}</span>}
                         {role.promptKey && <span className="hub-pill hub-pill-accent">{role.promptKey}</span>}
                       </span>
@@ -74,9 +75,9 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
 
         <section className="settings-detail">
           {selectedRole && <>
-            <header className="border-b border-subtle pb-3">
+            <header className="flex flex-col gap-1 border-b border-subtle pb-3">
               <h3 className="mono">{selectedRole.name}</h3>
-              {selectedRole.description && <p className="mt-1 text-secondary">{selectedRole.description}</p>}
+              {selectedRole.description && <p className="text-secondary">{selectedRole.description}</p>}
             </header>
             <PropertyList items={[
               ["Default Space", selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>],

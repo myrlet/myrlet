@@ -96,7 +96,7 @@
 .triage-executor {
   gap: 0;
 }
-.triage-preference { margin-right: 4px; }
+.triage-preference { margin-right: var(--space-1); }
 .triage-harness-name {
   display: grid;
   grid-template-columns: 0fr;
@@ -107,7 +107,7 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  text-indent: 4px;
+  text-indent: var(--space-1);
 }
 .triage-open:focus-visible + .triage .triage-agent > .triage-executor .triage-harness-name {
   grid-template-columns: 1fr;
@@ -137,7 +137,7 @@
   margin-top: 6px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
   justify-items: start;
 }
 .triage-body > * {
@@ -155,7 +155,7 @@
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
+  gap: var(--space-1);
   font-variant-numeric: tabular-nums;
 }
 .triage-progress {
@@ -166,7 +166,7 @@
 .triage-downstream {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .triage-downstream {
   margin-left: 6px;
@@ -271,7 +271,7 @@
   color: var(--text-muted);
   font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .triage-executor > :is(.worker-brand-mark, .worker-harness-mark),
 .card-runtime .model-glyph {
@@ -562,12 +562,12 @@
   & .card-reference { min-height: var(--space-6); }
   & .triage-body { margin-top: var(--space-2); padding: 0; }
   & .triage-metrics { margin-top: 0; padding-top: var(--space-2); }
-  & .triage-footer { margin-top: auto; padding-top: var(--space-1); min-height: var(--space-6); }
+  & .triage-footer { margin-top: auto; padding-top: 0; min-height: var(--space-6); }
 }
 .atlas-node[data-density="regular"] .triage-metrics { margin-top: 0; }
 .atlas-node[data-density="regular"] .triage-metrics + .triage-footer {
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 .triage-metrics {
   display: flex;
@@ -613,8 +613,8 @@
   height: calc(16px / var(--atlas-zoom));
 }
 
-.atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-progress { gap: 4px; }
-.atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-title { margin-top: 4px; }
+.atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-progress { gap: var(--space-1); }
+.atlas-stage[data-tiled] .atlas-node[data-density="regular"] .triage-title { margin-top: var(--space-1); }
 
 /* A plan and a report share the same status baseline in a tiled row. */
 .atlas-stage[data-tiled] .atlas-node[data-density="expanded"] {
@@ -753,9 +753,9 @@
    zoom, and enlarge the hit area without pushing the progress row upward. */
 @media (hover: none) {
   .atlas-node {
-    --tap-size: min(60px, calc(24px / var(--atlas-zoom)));
+    --tap-size: max(calc(2 * var(--space-6)), min(60px, calc(48px / var(--atlas-zoom))));
   }
-  .atlas-node .triage-actions .open-label { display: none; }
+  .atlas-node .triage-footer .triage-actions { display: none; }
   .atlas-node .triage-zoom { position: relative; }
   .atlas-node :is(.card-prs a, .card-more-links, .triage-actions .triage-zoom) {
     min-width: var(--tap-size);
@@ -990,6 +990,28 @@
   border: none; padding: 0; cursor: pointer; white-space: nowrap;
 }
 .card-reference:hover { text-decoration: underline; }
+/* Fine-pointer overview cards stay compact on screen, but their document
+   actions still expose a full-size target. The pseudo-element is clipped by
+   the card, so anchor it inward rather than widening the visible card. */
+@media (hover: hover) and (pointer: fine) {
+  .atlas-node .card-reference::after,
+  .atlas-node .card-usage::after,
+  .atlas-node .inbox-decision-pill.inbox-card-action::after {
+    content: "";
+    position: absolute;
+    width: max(100%, calc((2 * var(--space-6) + var(--space-2)) / var(--atlas-zoom, 1)));
+    height: max(100%, calc((2 * var(--space-6) + var(--space-2)) / var(--atlas-zoom, 1)));
+  }
+  .atlas-node .card-reference::after {
+    left: 0;
+    bottom: calc(-1 * var(--space-3));
+  }
+  .atlas-node :is(.card-usage, .inbox-decision-pill.inbox-card-action)::after {
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+  }
+}
 .atlas-stage[data-low-zoom] .triage-footer .card-reference { font-size: clamp(13px, calc(10px / var(--atlas-zoom)), 18px); }
 .atlas-stage[data-low-zoom] .triage-footer .card-prs { font-size: clamp(12px, calc(10px / var(--atlas-zoom)), 16px); }
 .atlas-stage[data-low-zoom] .triage-footer .triage-swap:last-child { min-width: var(--action-size, 36px); }
@@ -1023,7 +1045,7 @@
   flex: 1; max-width: none; min-width: 0; line-height: 1.15; white-space: normal; overflow-wrap: anywhere;
 }
 .atlas-group-head .atlas-rollup {
-  display: inline-flex; align-items: center; gap: 12px; margin-left: auto; flex: none; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: var(--space-3); margin-left: auto; flex: none; white-space: nowrap;
   font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 16px);
 }
 .chain-dots { display: inline-flex; align-items: center; max-width: 106px; padding: 2px; }
@@ -1141,4 +1163,15 @@
   font-size: clamp(var(--type-fact), 12px / var(--atlas-zoom, 1), 16px);
   line-height: 1.35;
   color: var(--text-secondary);
+}
+
+@media (pointer: coarse) {
+  /* The card-wide open control owns the touch action. Keep nested commands
+     clickable by keyboard/assistive technology, but do not expose overlapping
+     sub-44px targets to a finger. Pending counts stay visible above the card. */
+  .atlas-node :is(.triage-actions, .triage-actions *, .card-reference, .triage-swap button.open-label) { pointer-events: none; }
+  .atlas-node .triage-footer .triage-actions { display: none; }
+  .atlas-node .triage-open { pointer-events: auto; z-index: 1; }
+  .atlas-node .inbox-card-action { pointer-events: none; }
+  .atlas-node .triage-open { z-index: 2; }
 }

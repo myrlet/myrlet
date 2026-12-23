@@ -4,13 +4,14 @@ import { PanelHeader } from "../../shared/ui/PanelLayout";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
 /** Shared focus and dismissal for non-modal drawers and the full-stage document reader. */
-export function WorkspaceDrawer({ label, header, reader, actions, children, onClose, fallbackRef, onStep, onKeyDown, page = false, className = "" }: {
+export function WorkspaceDrawer({ label, header, reader, actions, children, onClose, fallbackRef, onReturn, onStep, onKeyDown, page = false, className = "" }: {
   label: string;
   header: ReactNode;
   reader?: { task: string | null; readOnly?: boolean };
   actions?: ReactNode;
   children: ReactNode;
   onClose: () => void;
+  onReturn?: () => void;
   fallbackRef?: RefObject<HTMLElement | null>;
   onKeyDown?: KeyboardEventHandler<HTMLElement>;
   onStep?: (delta: number) => void;
@@ -23,6 +24,8 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
   useLayoutEffect(() => { if (reader?.task) setFolded(false); }, [reader?.task]);
   const fallback = useRef(fallbackRef);
   fallback.current = fallbackRef;
+  const returnFocus = useRef(onReturn);
+  returnFocus.current = onReturn;
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -38,6 +41,7 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
     return () => {
       document.removeEventListener("keydown", escape);
       if (document.activeElement === document.body) {
+        if (returnFocus.current) { returnFocus.current(); return; }
         const target = fallback.current?.current;
         const available = target?.isConnected && !target.closest("[inert]") && getComputedStyle(target).visibility !== "hidden";
         (available ? target : document.querySelector<HTMLElement>(".workspace-settings-trigger"))?.focus({ preventScroll: true });
@@ -62,7 +66,7 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
     }}>
     <PanelHeader actions={<>{actions}{reader && !folded && <button className="bench-close dock-side" type="button"
       aria-label={left ? "Move Inbox right" : "Move Inbox left"} title={left ? "Move Inbox right" : "Move Inbox left"}
-      onClick={() => setLeft(!left)}>{left ? <PanelRight size={15} /> : <PanelLeft size={15} />}</button>}{reader && <button type="button" className="bench-close" onClick={() => setFolded(!folded)}
+      onClick={() => setLeft(!left)}>{left ? <PanelRight size={15} /> : <PanelLeft size={15} />}</button>}{reader && <button type="button" className="bench-close" onClick={() => { setFolded(!folded); if (!folded) onReturn?.(); }}
       aria-label={folded ? "Restore Inbox" : "Minimize Inbox"} title={folded ? "Restore Inbox" : "Minimize Inbox"} aria-expanded={!folded}>
       {folded ? <ChevronDown size={16} /> : <Minus size={16} />}</button>}</>} onClose={onClose}>
       {reader ? <div className="dock-reader-title">

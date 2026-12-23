@@ -28,8 +28,9 @@ interface Props {
   focusTaskId?: string | null;
   fallbackRef: RefObject<HTMLButtonElement | null>;
   onOpenTask: (id: string) => void;
+  onReturnToHistory?: () => void;
   onClose: () => void;
-  children?: ReactNode;
+  children?: (question?: string) => ReactNode;
 }
 
 const filters = ["All", "Unread", "Pending", "Failed", "Merged"] as const;
@@ -50,7 +51,7 @@ function messageRow(message: InboxMessage) {
   return { message, state, markdown, preview: compactInboxPreview(markdown) || markdown.slice(0, 240) };
 }
 
-export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onClose, children }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onReturnToHistory, onClose, children }: Props) {
   const { messages: loaded, marker, loading, error, hasMore, load, toggleRead, decisionAction, answerMessage } = inbox;
   const initialFilter = useRef<Filter>(pendingFirst ? "Pending" : "All");
   const [filter, setFilter] = useState<Filter>(initialFilter.current);
@@ -167,7 +168,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     }
   }
 
-  return <WorkspaceDrawer label="Inbox" reader={{task: activeId, readOnly}} className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose}
+  return <WorkspaceDrawer label="Inbox" reader={{task: activeId, readOnly}} className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose} onReturn={onReturnToHistory}
     onKeyDown={event => {
       if (children || event.defaultPrevented || event.nativeEvent.isComposing) return;
       const target = event.target as HTMLElement;
@@ -201,17 +202,19 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     header={<div className="bench-nav">
       <h2>Inbox</h2>
       <span className="text-muted inbox-shared">{readOnly ? "Read only" : connected ? "Shared" : "Reconnecting…"}</span>
-      {focusTaskId && <button type="button" className="inbox-task-filter-chip" aria-pressed={taskOnly}
-        title={titles.get(focusTaskId) || focusTaskId} onClick={() => {
-          setTaskOnly(!taskOnly);
-          setFilter("All");
-          if (!taskOnly && current?.message.taskId !== focusTaskId) {
-            setOpen(null);
-            setSelected(null);
-            setTargetTask(focusTaskId);
-          }
-        }}>This task only</button>}
     </div>}>
+    {focusTaskId && <div className="inbox-task-scope" role="group" aria-label="Task scope">
+      <button type="button" aria-pressed={!taskOnly} onClick={() => setTaskOnly(false)}>All tasks</button>
+      <button type="button" aria-pressed={taskOnly} title={titles.get(focusTaskId) || focusTaskId} onClick={() => {
+        setTaskOnly(true);
+        setFilter("All");
+        if (current?.message.taskId !== focusTaskId) {
+          setOpen(null);
+          setSelected(null);
+          setTargetTask(focusTaskId);
+        }
+      }}>Only #{focusTaskId.slice(-6)}</button>
+    </div>}
     {error === "refresh" && <div className="alert alert-error" role="alert">Could not refresh Inbox.
       <button type="button" className="bench-copy" disabled={loading} onClick={() => void load()}>Retry</button>
     </div>}
@@ -243,7 +246,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
               <time className="tabular" title={formatTimestamp(createdAtMs)}>{formatCompactDateTime(createdAtMs)}</time>
               {expanded && <ChevronUp size={14} aria-hidden />}
             </span>
-            {!expanded && <span className="inbox-preview">{preview}</span>}
+            {!expanded && <span className="inbox-preview"><span className="inbox-task-short">#{taskId.slice(-6)}</span> {preview}</span>}
           </button>
           {expanded && <article className="inbox-content" aria-label="Message content">
             <MarkdownText compactGitHubLinks markdown={markdown} />
@@ -289,6 +292,6 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           void load(true);
         }}>{loading ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>}
     </nav>
-    {children}
+    {children?.(current?.state === "Pending" && current.message.id === open ? current.preview : undefined)}
   </WorkspaceDrawer>;
 }

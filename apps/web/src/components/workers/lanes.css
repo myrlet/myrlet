@@ -12,7 +12,7 @@
 .lane-claims {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   color: var(--text-secondary);
   font-size: var(--type-fact);
   white-space: nowrap;
@@ -20,7 +20,7 @@
 .lane-claim-stat {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1);
 }
 .lane-claim-stat[data-status="running"] {
   color: var(--status-running-fg);
@@ -59,8 +59,8 @@
   justify-content: space-between;
   gap: var(--space-3);
   width: 100%;
-  min-height: 36px;
-  padding: 6px 0;
+  min-height: calc(2 * var(--space-6));
+  padding: var(--space-2) 0;
   background: transparent;
   border: 0;
   color: var(--text-secondary);
@@ -75,7 +75,7 @@
 .worker-staging-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .worker-staging-title strong {
@@ -109,7 +109,7 @@
   }
 }
 .worker-staging-grid {
-  padding-block: var(--space-3) 14px;
+  padding-block: var(--space-3) var(--space-4);
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
 }
@@ -123,7 +123,7 @@
   align-items: center;
   gap: var(--space-2) var(--space-4);
   width: 100%;
-  min-height: 44px;
+  min-height: calc(2 * var(--space-6));
   padding: var(--space-3) 0;
   background: transparent;
   border: 0;
@@ -149,11 +149,11 @@
 .lane-scope {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .lane-identity {
-  gap: 7px;
+  gap: var(--space-2);
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -182,15 +182,15 @@
 .lane-ready-harnesses {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .lane-count,
 .lane-scope {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border-radius: 6px;
   font-size: 11px;
   background: var(--bg-well);
@@ -264,8 +264,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
-  padding: 8px 12px;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
@@ -275,7 +275,7 @@
 .worker-outside-copy {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .worker-outside-copy svg {
@@ -285,8 +285,8 @@
 .worker-outside-action {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
   border-radius: 6px;
   border: 1px solid var(--border-default);
   background: var(--bg-surface);
@@ -304,7 +304,7 @@
 .worker-fleet-empty {
   margin: 0;
   font-size: var(--type-fact);
-  padding: 20px 16px;
+  padding: var(--space-5) var(--space-4);
   color: var(--text-secondary);
   border: 1px dashed var(--border-default);
   border-radius: var(--radius-xl);
@@ -359,7 +359,7 @@
 
 .worker-card .triage-note { display: none; }
 .worker-card .triage-title { max-width: 100%; }
-.worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+.worker-card .triage-footer { border-top: 1px solid var(--border-subtle); padding-top: var(--space-2); }
 .worker-staging-title .lane-count, .worker-lane-header :is(.lane-count, .lane-scope) { padding: 0; background: transparent; border: 0; }
 .worker-slots-view .slot-task-card:is([data-status="idle"], [data-status="held"], [data-status="queued"]) { background: var(--task-surface); box-shadow: none; }
 

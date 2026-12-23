@@ -1,6 +1,6 @@
 import { concurrency, runningAt } from "../../model/concurrency";
 import { useState } from "react";
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { emptyRoundStats, makeSnapshot, makeWorker } from "../../test/fixtures";
 import type { RoundSummary, SnapshotTaskSummary } from "../../api/types";
@@ -54,8 +54,10 @@ it("fits the current round independently of old idle slots and honors a fixed wi
   expect(bar().style.left).toBe("20%");
   expect(bar().style.width).toBe("80%");
   expect(view.container.querySelector<HTMLElement>('[data-state="Idle"]')?.style.width).toBe("100%");
+  expect(view.getByText(/^Now /)).toBeTruthy();
   fireEvent.click(view.getByText("2h"));
   expect(parseFloat(bar().style.width)).toBeCloseTo(8.33, 1);
+  expect(view.getByText(/^Through now · .+ → /)).toBeTruthy();
 });
 
 it.each([[false, true], [true, false]])("does not time an open round with Worker online %s and Hub connected %s", (workerOnline, connected) => {
@@ -135,12 +137,52 @@ it("keeps an all-offline Timeline on its last observed evidence instead of an em
   expect(view.queryByText(/Before window/)).toBeNull();
 });
 
-it("shows occupied idle time after interruption without extending the execution", () => {
+it("restores offline claims and points after switching Auto-fit to 12h and back", () => {
+  sample.clock = 86_400_000;
+  const offline = makeSnapshot("offline-old", { status: "running", workerOnline: false, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const view = render(timeline([offline]));
+  const toolbar = within(view.container.querySelector<HTMLElement>(".timeline-tools")!);
+  const laneIds = () => Array.from(view.container.querySelectorAll(".timeline-lane[data-task-id]"), n => n.getAttribute("data-task-id"));
+  expect(laneIds()).toEqual(["offline-old"]);
+  expect(toolbar.getByText(/^Last observed /)).toBeTruthy();
+  expect(view.getByRole("button", { name: /Last observed Running.*End unknown/ })).toBeTruthy();
+  const fittedAxis = view.container.querySelector(".timeline-axis")!.textContent;
+  fireEvent.click(view.getByText("12h"));
+  expect(laneIds()).toEqual(["offline-old"]);
+  expect(toolbar.queryByText(/^Last observed /)).toBeNull();
+  expect(view.getByText(/^Through now · .+ → /)).toBeTruthy();
+  expect(view.getByText(/1 occupied slot retained · before this 12h window/)).toBeTruthy();
+  expect(view.getByText(/Round 1 started at /)).toBeTruthy();
+  expect(view.container.querySelector(".timeline-point")).toBeNull();
+  fireEvent.click(view.getByText("Auto-fit"));
+  expect(laneIds()).toEqual(["offline-old"]);
+  expect(toolbar.getByText(/^Last observed /)).toBeTruthy();
+  expect(view.getByRole("button", { name: /Last observed Running.*End unknown/ })).toBeTruthy();
+  expect(view.container.querySelector(".timeline-point")).toBeTruthy();
+  expect(view.container.querySelector(".timeline-axis")!.textContent).toBe(fittedAxis);
+});
+
+it("keeps earlier tasks reachable through a claimed slot row and its event menu", async () => {
+  const past = ["earlier", "blink"].map(id => makeSnapshot(id, { status: "finished", claimedWorkerId: "a",
+    slotId: "slot-1", claimReleasedAtMs: 98 }));
+  const onOpen = vi.fn();
+  const view = render(<SlotTimeline tasks={past} groups={[{ worker: makeWorker("a"), claims: [past[1]] }]} onOpen={onOpen} />);
+  fireEvent.click(view.getByRole("button", { name: /Slot 1 Task blink/ }));
+  expect(onOpen).toHaveBeenCalledWith("blink", ["blink", "earlier"]);
+  expect(view.container.querySelector("button.timeline-event")).toBeNull();
+  fireEvent.click(view.getByRole("button", {name: /Slot 1 · 2 events/}));
+  fireEvent.click(await view.findByRole("menuitem", {name: /Task earlier/}));
+  expect(onOpen).toHaveBeenLastCalledWith("earlier");
+});
+
+it("lets the same lane expose occupied idle time and its shorter execution separately", async () => {
   const task = makeSnapshot("interrupted", { status: "idle", workerOnline: true, claimedWorkerId: "a", slotId: "slot-1",
     rounds: emptyRoundStats({ observed: 1 }) });
   const view = render(timeline([task]));
-  expect(view.getByRole("button", { name: /Round 1 · Idle .*70ms/ })).toBeTruthy();
-  expect(view.getByRole("button", { name: /Round 1 · Running .*29ms/ })).toBeTruthy();
+  fireEvent.click(view.getByRole("button", { name: /Slot 1 · 2 events/ }));
+  expect(await view.findByRole("menuitem", { name: /Round 1 · Idle .*70ms/ })).toBeTruthy();
+  expect(view.getByRole("menuitem", { name: /Round 1 · Running .*29ms/ })).toBeTruthy();
 });
 
 

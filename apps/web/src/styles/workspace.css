@@ -50,7 +50,7 @@
 }
 
 .workspace-bar-left {
-  gap: 10px;
+  gap: var(--space-2);
   flex: 0 1 auto;
 }
 
@@ -64,7 +64,7 @@
 
 .workspace-brand {
   flex: none;
-  gap: 7px;
+  gap: var(--space-2);
 }
 
 .workspace-nav-slash {
@@ -79,7 +79,7 @@
 .workspace-filter-scope {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   flex: 0 1 auto;
   min-width: 0;
 }
@@ -140,8 +140,8 @@ body:has(.bench) .workspace-view-layer * {
   display: inline-flex;
   align-items: center;
   flex: none;
-  gap: 6px;
-  padding-inline: 10px;
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
   font-size: var(--type-fact);
   font-weight: 550;
   white-space: nowrap;
@@ -174,14 +174,14 @@ body:has(.bench) .workspace-view-layer * {
 .workspace-filter-popover {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-2);
   width: 300px;
 }
 
 .workspace-filter-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .workspace-filter-label {
@@ -236,7 +236,7 @@ body:has(.bench) .workspace-view-layer * {
     right: -3px;
     height: 14px;
     min-width: 14px;
-    padding-inline: 3px;
+    padding-inline: var(--space-1);
     border-radius: 9px;
     pointer-events: none;
   }
@@ -281,7 +281,7 @@ body:has(.bench) .workspace-view-layer * {
 @media (max-width: 1024px) {
   .workspace-chrome .space-picker-trigger { max-width: 150px; }
   .workspace-chrome .space-picker-value { max-width: 94px; }
-  .workspace-bar-left { gap: 6px; }
+  .workspace-bar-left { gap: var(--space-2); }
   .workspace-bar-action, .workspace-chrome .projection-switch-btn { padding-inline: var(--space-2); }
 }
 @media (max-width: 768px) {
@@ -418,9 +418,9 @@ body:has(.bench) .workspace-view-layer * {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
   height: 26px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
   border: none;
   border-radius: var(--radius-lg);
   background: transparent;
@@ -483,7 +483,7 @@ body:has(.bench) .workspace-view-layer * {
 }
 
 .reading-empty { margin: auto; max-width: 260px; text-align: center; color: var(--text-muted); font-size: var(--type-body); }
-.workspace-bar .space-picker-trigger {min-width:0;width:auto;background:transparent;border-color:transparent;gap:6px;}
+.workspace-bar .space-picker-trigger {min-width:0;width:auto;background:transparent;border-color:transparent;gap:var(--space-2);}
 .workspace-bar .space-picker-trigger:hover {background:var(--bg-hover);}
 .workspace-bar-action,
 .atlas-cluster-row.atlas-pill,
@@ -543,7 +543,7 @@ body:has(.bench) .workspace-view-layer * {
 .workspace-bar .fleet-trigger {
   font-size: var(--text-xs);
   padding-inline: var(--space-2);
-  gap: 5px;
+  gap: var(--space-1);
   white-space: nowrap;
 }
 .fleet-trigger-icon { display: none; }
@@ -579,15 +579,21 @@ body:has(.bench) .workspace-view-layer * {
 }
 /* Keep the Space picker flexible. Settings doubles as overflow on phones. */
 @media (width < 640px) {
-  .workspace-bar { grid-template-columns: minmax(0,1fr) auto auto; column-gap: 4px; padding-inline: 6px; }
+  .workspace-bar { grid-template-columns: minmax(0,1fr) auto auto; column-gap: 4px; padding-inline: var(--space-2); }
   .workspace-bar :is(.brand-name, .drawer-trigger, .fleet-trigger, .workspace-nav-slash, .space-picker-count) { display: none; }
   .workspace-bar .workspace-bar-right, .workspace-bar .workspace-bar-left { gap: 2px; }
   .workspace-bar .mode-switch, .workspace-bar .projection-switch { padding: 0; height: var(--control-default); }
   .workspace-bar :is(.projection-switch-btn, .mode-switch-btn, .icon-button:not(.drawer-trigger), .workspace-filter-trigger) {
     box-sizing: border-box; display: inline-flex; justify-content: center; align-items: center;
-    width: 32px; min-width: 32px; height: 32px; min-height: 32px; padding: 0; flex: none;
+    width: auto; min-width: calc(2 * var(--space-6)); height: auto; min-height: calc(2 * var(--space-6)); padding: 0; flex: none;
   }
-  .workspace-bar .space-picker-trigger { max-width: 100%; gap: var(--space-1); padding: 0 3px; min-width: 0; height: 32px; }
+  .workspace-bar .space-picker-trigger { max-width: 100%; gap: var(--space-1); padding: 0 var(--space-1); min-width: calc(2 * var(--space-6)); height: auto; min-height: calc(2 * var(--space-6)); }
   .workspace-bar .space-picker-value { min-width: 0; max-width: none; }
   .settings-popover { --menu-max-height: calc(100dvh - 60px); }
+}
+
+@media (pointer: coarse) {
+  .workspace-filter-popover .perspective-btn, .digest-body button, .digest button { height: auto; min-height: calc(2 * var(--space-6)); }
+  .icon-button { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
+  .workspace-chrome .projection-switch-btn { height: auto; min-height: calc(2 * var(--space-6)); }
 }

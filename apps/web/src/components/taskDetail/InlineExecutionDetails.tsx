@@ -16,6 +16,7 @@ export interface InlineExecutionDetailsProps {
   readonly activityHint?: ActivityHint | null;
   readonly round?: number;
   readonly initialFilter?: "all";
+  readonly focusSeq?: number;
   readonly groupNative?: boolean;
   readonly onCopyText: (label: string, text: string) => void;
 }
@@ -28,6 +29,7 @@ export function InlineExecutionDetails({
   fallback,
   round,
   initialFilter,
+  focusSeq,
   groupNative = false,
   onCopyText,
 }: InlineExecutionDetailsProps) {
@@ -59,6 +61,7 @@ export function InlineExecutionDetails({
         rounds={rounds}
         round={round}
         initialFilter={initialFilter}
+        focusSeq={focusSeq}
         groupNative={groupNative}
         onCopyText={onCopyText}
       />}

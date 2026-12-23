@@ -2,7 +2,7 @@
 /* One scrollport, one baseline per event. Keep source evidence selectable on expansion. */
 .log-stream {
   min-width: 0;
-  gap: 8px;
+  gap: var(--space-2);
 }
 /* Anchoring to the first visible row would move the live end on expansion. */
 .log-stream[data-pinned] { overflow-anchor: none; }
@@ -21,11 +21,12 @@
 .log-controls .activity-toolbar-utilities {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
+.activity-scope { font-size: var(--type-meta); }
 .log-controls {
   flex-wrap: wrap;
-  gap: 6px 14px;
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
 }
 .log-filters {
@@ -36,18 +37,19 @@
   border: 0;
   background: none;
   color: var(--text-muted);
-  font: 500 12px/26px var(--font-sans);
+  font: 500 12px/1.35 var(--font-sans);
   padding: 0;
   cursor: pointer;
   white-space: nowrap;
 }
 .log-controls :is(.log-filters, .activity-toolbar-utilities) button {
-  height: var(--control-compact);
-  min-height: var(--control-compact);
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
+  height: auto;
+  justify-content: center;
   padding-block: 0;
   font-variant-numeric: tabular-nums;
 }
-.log-controls .activity-toolbar-utilities button { min-width: var(--control-compact); justify-content: center; }
 .log-filters .tabular { font-size: var(--type-meta); }
 .log-filters .activity-search-total { display: none; }
 .log-filters [data-filter="errors"] .tabular:not([data-zero]) { color: var(--status-cancelled-fg); }
@@ -61,12 +63,14 @@
 }
 .log-controls .activity-toolbar-utilities {
   min-height: var(--control-compact);
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .log-controls [data-following] { color: var(--accent); }
-.activity-expand-action { margin-inline-start: var(--space-1); }
 .log-controls .bench-copy { min-height: var(--control-compact); }
 .log-controls .activity-count {
   font: 11px var(--font-mono);
@@ -82,7 +86,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: var(--space-6);
+  height: calc(2 * var(--space-6));
   cursor: crosshair;
   touch-action: none;
   user-select: none;
@@ -128,7 +132,7 @@
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-popover);
   background: var(--bench-raised);
-  padding: 6px 9px;
+  padding: var(--space-2) var(--space-3);
   font: 11px/1.5 var(--font-mono);
   color: var(--text-secondary);
 }
@@ -150,8 +154,8 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 38px;
-  padding: 4px var(--activity-inline-inset);
+  min-height: calc(2 * var(--space-6));
+  padding: var(--space-1) var(--activity-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-muted);
   font: 500 var(--type-fact)/1.4 var(--font-sans);
@@ -174,18 +178,17 @@
 .activity-round-time { color: var(--text-primary); font-weight: 600; }
 .activity-round-preview { color: var(--text-secondary); font-weight: 400; flex: 1; }
 .activity-round[open] .activity-round-preview { visibility: hidden; }
-@media (pointer: coarse) { .activity-round > summary { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) {
   .activity-round > summary, .activity-round > summary > svg { transition: none; }
 }
-.activity-round-errors { display: inline-flex; align-items: center; gap: 3px; color: var(--status-cancelled-fg); }
+.activity-round-errors { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--status-cancelled-fg); }
 .activity-round-events .log-line { scroll-margin-top: calc(var(--activity-top, 0px) + 40px); }
 .turn-boundary {
   display: flex;
   align-items: center;
   height: 16px;
   padding-inline: var(--activity-inline-inset);
-  gap: 4px;
+  gap: var(--space-1);
   color: var(--text-muted);
   cursor: pointer;
   &::before { content: ""; width: 36px; border-top: 1px solid var(--border-default); }
@@ -200,19 +203,19 @@
 :is(.activity-list, .activity-round-events) > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 260px;
-  &:not([data-expanded]) { block-size: 36px; }
+  &:not([data-expanded]) { block-size: calc(2 * var(--space-6)); }
 }
 .log-line {
   width: 100%;
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 10px;
-  min-height: 36px;
+  gap: var(--space-2);
+  min-height: calc(2 * var(--space-6));
   border: none;
   background: transparent;
   border-bottom: 1px solid var(--border-subtle);
-  padding: 6px var(--activity-inline-inset, var(--space-3));
+  padding: var(--space-2) var(--activity-inline-inset, var(--space-3));
   text-align: left;
   font: var(--type-body)/1.5 var(--font-sans);
   transition: background-color var(--duration-fast) var(--ease-out);
@@ -301,7 +304,7 @@
 .log-stream [data-kind="message"] > .log-line {
   color: var(--text-primary);
   font-weight: 500;
-  min-height: 42px;
+  min-height: calc(2 * var(--space-6));
   margin-block: 0;
   background-color: color-mix(in srgb, var(--accent) 4%, transparent);
 }
@@ -338,7 +341,7 @@
 }
 .activity-trailing-group {
   display: inline-flex;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .log-stream .activity-row-body {
   margin: var(--space-1) 0 var(--space-3) var(--activity-inline-inset);
@@ -346,7 +349,7 @@
   border-left: 2px solid var(--border-strong);
   padding: var(--space-1) var(--space-3);
   overflow-wrap: anywhere;
-  gap: 6px;
+  gap: var(--space-2);
   font: 12px/1.6 var(--font-mono);
   color: var(--text-secondary);
   animation: reveal-entry 140ms var(--ease-out);
@@ -377,11 +380,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: var(--space-1);
 }
-.activity-io { margin-block: var(--space-2); min-width: 0; }
+.activity-io { margin: 0; min-width: 0; }
 .activity-io-label { font-weight: 550; }
 .activity-io-more, .activity-full-input > summary {
+  min-height: calc(2 * var(--space-6));
   cursor: pointer;
   color: var(--text-secondary);
   font: 500 var(--type-fact)/var(--control-compact) var(--font-sans);
@@ -402,15 +407,26 @@
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   font-size: 11px;
-  height: 22px;
+  height: auto;
+  min-height: calc(2 * var(--space-6));
 }
 .activity-io-head, .activity-io-label, .activity-meta-line {
   color: var(--text-muted);
   font: 11px/1.55 var(--font-sans);
 }
-.activity-context-button,
+.activity-context-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: calc(2 * var(--space-6));
+  margin-inline-start: var(--activity-inline-inset, var(--space-3));
+  padding-inline: var(--space-1);
+  color: var(--accent);
+  font: 550 var(--type-fact)/1.4 var(--font-sans);
+  cursor: pointer;
+}
+.activity-context-button:is(:hover, :focus-visible) { text-decoration: underline; }
 .activity-safe-link {
   color: var(--accent);
   font-size: 11px;
@@ -451,7 +467,7 @@
   position: sticky;
   bottom: var(--space-4);
   height: 0;
-  margin-top: -8px;
+  margin-top: calc(-1 * var(--space-2));
   z-index: var(--z-chrome);
 }
 .jump-live {
@@ -462,7 +478,7 @@
   gap: var(--space-1);
   font-variant-numeric: tabular-nums;
   border-radius: var(--radius-pill);
-  padding: 7px 12px;
+  padding: var(--space-2) var(--space-3);
   background: var(--bench-raised);
   border: 1px solid var(--border-default);
   box-shadow: var(--shadow-card);
@@ -490,13 +506,11 @@
   .log-controls .bench-copy span {
     display: none;
   }
-  .log-controls .activity-toolbar-utilities {
-    gap: 1px;
-  }
+
 }
 @container reader (max-width: 410px) {
   .log-controls { gap: var(--space-1); }
-  .log-filters { width: 100%; gap: var(--space-1); padding-inline-end: 1px; justify-content: space-between; }
+  .log-filters { width: 100%; gap: var(--space-2); justify-content: space-between; }
   .bench .log-controls .activity-count { display: inline; font: 400 var(--type-meta) var(--font-sans); }
   .log-controls .activity-toolbar-utilities { gap: var(--space-1); }
   .activity-controls-unified:has(.activity-search-full) .inspector-timing { display: none; }
@@ -506,7 +520,7 @@
 @container reader (max-width:500px) {
   .log-stream .activity-list { --activity-inline-inset: var(--space-2); }
   .log-line {
-    gap: 6px;
+    gap: var(--space-1);
     font-size: var(--type-fact);
   }
   .log-tool {
@@ -528,7 +542,7 @@
     display: none;
   }
   .log-line {
-    gap: 4px;
+    gap: var(--space-1);
   }
 }
 
@@ -557,7 +571,7 @@
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: var(--control-default);
+  min-height: calc(2 * var(--space-6));
   gap: var(--space-2);
   font-weight: 550;
   color: var(--text-primary);
@@ -577,13 +591,17 @@
 .timing-calls { max-height: min(24dvh, calc(5 * var(--control-default))); overflow-y: auto; overscroll-behavior: contain; margin-top: var(--space-2); }
 .timing-calls button {
   width: 100%; display: grid; grid-template-columns: 7ch minmax(0, 1fr) auto; align-items: center;
-  text-align: left; gap: var(--space-2); min-height: var(--control-default); padding-inline: var(--space-2);
+  text-align: left; gap: var(--space-2); min-height: calc(2 * var(--space-6)); padding-inline: var(--space-2);
 }
 .timing-calls button[data-error] { color: var(--status-cancelled-fg); }
 .timing-calls button:is(:hover, :focus-visible, [data-selected]) { background: var(--bg-selected); outline-offset: -2px; }
 .log-stream .activity-row[aria-current="true"] > .log-line { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
 @container (max-width: 620px) {
-  .inspector-time { gap: 3px 10px; }
+  .inspector-time { gap: var(--space-1) var(--space-2); }
   .inspector-time small { flex-basis: 100%; }
 }
+}
+
+@media (pointer: coarse) {
+  .timing-range button, .activity-util-btn { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
 }

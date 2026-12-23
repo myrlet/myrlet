@@ -983,6 +983,34 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   expect(canvas.getAttribute("data-projection")).toBe("workers");
 });
 
+it.each(["Topology", "By Worker"])("keeps %s History in place across Inbox and returns focus to the original row", async projection => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  render(<Harness calls={[]} client={client} tasks={[TARGET, ENDED]} />);
+  fireEvent.click(screen.getByRole("tab", { name: projection }));
+  fireEvent.click(screen.getByRole("button", { name: /^History/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Search history" }));
+  const search = screen.getByRole("searchbox") as HTMLInputElement;
+  fireEvent.change(search, { target: { value: "Ended" } });
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  const row = document.querySelector(".history-ledger-row")!;
+  const body = document.querySelector(".history-ledger-body")!;
+  body.scrollTop = 56;
+  fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+  const inbox = await screen.findByRole("dialog", { name: "Inbox" });
+  fireEvent.click(within(inbox).getByRole("button", {name: "Minimize Inbox"}));
+  expect(document.activeElement).toBe(row);
+  fireEvent.click(within(inbox).getByRole("button", {name: "Restore Inbox"}));
+  act(() => inbox.focus());
+  fireEvent.keyDown(inbox, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull());
+  expect(document.activeElement).toBe(row);
+  expect(screen.getByRole("searchbox")).toBe(search);
+  expect(search.value).toBe("Ended");
+  expect(body.scrollTop).toBe(56);
+});
+
 it("returns from the finder to the same History search, row, scroll and archive scope", async () => {
   const archived = makeSnapshot("older", { status: "finished", title: "Ended earlier", archivedAtMs: 10 });
   render(<Harness calls={[]} tasks={[TARGET, ENDED, archived]} />);

@@ -9,13 +9,13 @@
 .space-picker-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
+  gap: var(--space-2);
+  min-height: calc(2 * var(--space-6));
   /* The menu mirrors the trigger's measured width, so this shared minimum is
      what keeps full Space names visible in both the trigger and the menu. */
   min-width: 220px;
   max-width: 260px;
-  padding: 0 7px 0 9px;
+  padding: 0 var(--space-2) 0 var(--space-3);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
@@ -72,14 +72,14 @@
   transform: rotate(180deg);
 }
 
-.space-picker-menu { gap: 1px; }
+.space-picker-menu { gap: var(--space-1); }
 
 /* Every option reserves the leading check and aligns its count on the right. */
 .space-picker-option {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   min-height: var(--control-default);
   /* 1px border + 5px menu padding + 4px here = the trigger's 1px border +
      9px padding, so names start on the trigger's content edge. */
