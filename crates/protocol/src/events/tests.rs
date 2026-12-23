@@ -62,6 +62,7 @@ fn catalog_lists_only_supported_events_with_webhook_delivery() {
             "task.failed",
             "task.finished",
             "worker.pending_approval",
+            "worker.offline",
         ]
     );
     for event in &catalog {
@@ -74,7 +75,7 @@ fn catalog_lists_only_supported_events_with_webhook_delivery() {
         EventName::parse("worker.offline"),
         Some(EventName::WorkerOffline)
     );
-    assert!(!EventName::WorkerOffline.is_supported());
+    assert!(EventName::WorkerOffline.is_supported());
     assert_eq!(EventName::parse("task.updated"), None);
 }
 
@@ -244,6 +245,40 @@ fn chat_occurrence_keeps_null_task_for_standalone_mentions() {
 }
 
 #[test]
+fn worker_offline_occurrence_carries_worker_and_authoritative_timestamp() {
+    let worker_id = WorkerId::new("0000000000000000").unwrap();
+    let occurrence = EventOccurrence::worker_offline(worker_id.clone(), 1_797_843_350_303);
+    assert_eq!(occurrence.data.event_name(), EventName::WorkerOffline);
+    let body: Value = serde_json::from_slice(&occurrence.encode_webhook_body().unwrap()).unwrap();
+    assert_eq!(body["name"], "worker.offline");
+    assert_eq!(body["data"]["worker_id"], worker_id.as_str());
+    assert_eq!(body["data"]["offline_at"], "2026-12-21T08:55:50Z");
+    let (name, scope) =
+        event_scope_from_webhook_body(&occurrence.encode_webhook_body().unwrap()).unwrap();
+    assert_eq!(name, EventName::WorkerOffline);
+    assert_eq!(
+        scope.worker_id.as_ref().map(WorkerId::as_str),
+        Some(worker_id.as_str())
+    );
+    assert!(occurrence.data.matches(
+        &EventFilter::parse(
+            EventName::WorkerOffline,
+            &json!({"worker_id": worker_id.as_str()})
+        )
+        .unwrap()
+    ));
+    assert!(!occurrence.data.matches(
+        &EventFilter::parse(
+            EventName::WorkerOffline,
+            &json!({"worker_id": "0000000000000001"})
+        )
+        .unwrap()
+    ));
+    let later = EventOccurrence::worker_offline(worker_id, 1_797_843_350_304);
+    assert_ne!(occurrence.event_id, later.event_id);
+}
+
+#[test]
 fn webhook_body_scope_round_trips_for_delivery_rechecks() {
     let occurrence = EventOccurrence::task_failed(
         SpaceId::new("general"),
@@ -401,6 +436,26 @@ fn chat_mention_parity_matches_watch_and_occurrence_scope() {
     message.mentions = vec!["review-a".to_owned()];
     assert!(!mentions_owner_or_admin(&message));
     assert!(!mentions_include_owner_or_admin(&message.mentions));
+}
+
+#[test]
+fn mcp_initialize_instructions_disclose_best_effort_notifications() {
+    let instructions = crate::mcp_initialize_instructions("Transport detail.");
+    for expected in [
+        "Transport detail.",
+        "doc:space:<space>:memory",
+        "doc:space:<space>:board",
+        "notifications/message",
+        "webhooks",
+        "watch",
+        "best-effort",
+        "not guaranteed",
+        "myrlet_owner_brief",
+        "myrlet_show_task",
+        "myrlet_list_tasks",
+    ] {
+        assert!(instructions.contains(expected), "missing {expected:?}");
+    }
 }
 
 #[test]

@@ -42,6 +42,9 @@ pub enum EventData {
     WorkerPendingApproval {
         worker_id: WorkerId,
     },
+    WorkerOffline {
+        worker_id: WorkerId,
+    },
 }
 
 impl EventData {
@@ -53,6 +56,7 @@ impl EventData {
             Self::TaskFailed { .. } => EventName::TaskFailed,
             Self::TaskFinished { .. } => EventName::TaskFinished,
             Self::WorkerPendingApproval { .. } => EventName::WorkerPendingApproval,
+            Self::WorkerOffline { .. } => EventName::WorkerOffline,
         }
     }
 
@@ -81,11 +85,13 @@ impl EventData {
                 task_id: Some(task_id.clone()),
                 worker_id: None,
             },
-            Self::WorkerPendingApproval { worker_id } => EventScope {
-                space_id: None,
-                task_id: None,
-                worker_id: Some(worker_id.clone()),
-            },
+            Self::WorkerPendingApproval { worker_id } | Self::WorkerOffline { worker_id } => {
+                EventScope {
+                    space_id: None,
+                    task_id: None,
+                    worker_id: Some(worker_id.clone()),
+                }
+            }
         }
     }
 
@@ -188,6 +194,20 @@ impl EventOccurrence {
         }
     }
 
+    /// Build one `worker.offline` occurrence for a Worker connection that ended without
+    /// a replacement connection.
+    pub fn worker_offline(worker_id: WorkerId, now_ms: i64) -> Self {
+        let offline_at = now_ms.to_string();
+        Self {
+            event_id: occurrence_id(
+                EventName::WorkerOffline,
+                &[worker_id.as_str(), offline_at.as_str()],
+            ),
+            occurred_at_ms: now_ms,
+            data: EventData::WorkerOffline { worker_id },
+        }
+    }
+
     /// Serialize the exact OpenAI webhook body bytes for this occurrence.
     pub fn encode_webhook_body(&self) -> Result<Vec<u8>, String> {
         let body = EventWebhookBody::from_occurrence(self);
@@ -256,6 +276,10 @@ pub enum EventWebhookData {
     WorkerPendingApproval {
         worker_id: WorkerId,
     },
+    WorkerOffline {
+        worker_id: WorkerId,
+        offline_at: String,
+    },
 }
 
 impl EventWebhookData {
@@ -300,6 +324,10 @@ impl EventWebhookData {
             },
             EventData::WorkerPendingApproval { worker_id } => Self::WorkerPendingApproval {
                 worker_id: worker_id.clone(),
+            },
+            EventData::WorkerOffline { worker_id } => Self::WorkerOffline {
+                worker_id: worker_id.clone(),
+                offline_at: timestamp.to_owned(),
             },
         }
     }

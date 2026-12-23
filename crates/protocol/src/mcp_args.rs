@@ -59,6 +59,18 @@ pub fn cancelled_request_key(params: Option<&Value>) -> Option<String> {
     request_key(request_id)
 }
 
+/// Mandatory best-effort notification disclosure appended to every MCP
+/// `initialize` instructions string.
+const NOTIFICATION_DISCLOSURE: &str = "All notifications (MCP notifications/message, webhooks, and watch wakes) are best-effort hints: delivery and current state are not guaranteed, so before taking action call authoritative read-only tools such as myrlet_owner_brief, myrlet_show_task, or myrlet_list_tasks to confirm state.";
+
+/// Shared MCP `initialize` instructions for both transports. `transport` is the
+/// transport-specific sentence describing how tools execute.
+pub fn mcp_initialize_instructions(transport: &str) -> String {
+    format!(
+        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. {transport} Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state). {NOTIFICATION_DISCLOSURE}"
+    )
+}
+
 /// Shared MCP `initialize` result with server-specific name/instructions.
 pub fn initialize_result(
     server_name: &str,

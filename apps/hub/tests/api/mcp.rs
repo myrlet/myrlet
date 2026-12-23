@@ -382,6 +382,13 @@ async fn oauth_jwt_validation_against_mock_jwks() {
         .expect("initialize instructions string");
     assert!(instructions.contains("doc:space:<space>:memory"));
     assert!(instructions.contains("doc:space:<space>:board"));
+    assert!(instructions.contains("notifications/message"));
+    assert!(instructions.contains("webhooks"));
+    assert!(instructions.contains("watch"));
+    assert!(instructions.contains("best-effort"));
+    assert!(instructions.contains("myrlet_owner_brief"));
+    assert!(instructions.contains("myrlet_show_task"));
+    assert!(instructions.contains("myrlet_list_tasks"));
 
     let notification = send(
         &hub,
@@ -1532,9 +1539,9 @@ async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
             "task.failed",
             "task.finished",
             "worker.pending_approval",
+            "worker.offline",
         ]
     );
-    assert!(!names.contains(&"worker.offline"));
 
     let admin_hub = start_mcp(McpConfig {
         enabled: true,
@@ -1570,7 +1577,7 @@ async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
             .as_array()
             .unwrap()
             .len(),
-        5
+        6
     );
 
     let (worker_id, credential) = admin_hub.pair().await;
@@ -1630,25 +1637,6 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
             "delivery": { "mode": "webhook", "url": url, "secret": secret },
         })
     };
-
-    let unsupported = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            1,
-            "events/subscribe",
-            Some(subscribe("worker.offline", json!({}), callback, &secret)),
-        )),
-    )
-    .await;
-    assert_eq!(
-        unsupported.body["error"]["code"],
-        protocol::EVENT_ERROR_UNSUPPORTED,
-        "{}",
-        unsupported.body
-    );
 
     let valid = subscribe(
         "inbox.attention_required",

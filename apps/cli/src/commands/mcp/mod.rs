@@ -13,8 +13,8 @@ use std::pin::Pin;
 
 use futures::stream::{FuturesUnordered, StreamExt};
 use protocol::{
-    cancelled_request_key, error_response, initialize_result, message_id, request_key,
-    success_response, tool_call_parameters, tool_result,
+    cancelled_request_key, error_response, initialize_result, mcp_initialize_instructions,
+    message_id, request_key, success_response, tool_call_parameters, tool_result,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -352,11 +352,10 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
 }
 
 fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
-    initialize_result(
-        "myrlet",
-        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state).",
-        params,
-    )
+    let instructions = mcp_initialize_instructions(
+        "They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization.",
+    );
+    initialize_result("myrlet", &instructions, params)
 }
 
 fn tool_call(params: Option<&Value>) -> Result<(String, Option<Value>), (i64, String)> {
