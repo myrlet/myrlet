@@ -339,12 +339,15 @@ async fn protected_resource_metadata_and_401_challenge() {
     assert_eq!(invalid.status, 401);
     assert!(invalid.headers.contains_key("www-authenticate"));
 
-    let get = send(&hub, "GET", "/mcp", None, None).await;
-    assert_eq!(get.status, 405);
-    assert_eq!(get.headers.get("allow").unwrap(), "POST");
+    let get_missing = send(&hub, "GET", "/mcp", None, None).await;
+    assert_eq!(get_missing.status, 401);
+    assert!(get_missing.headers.contains_key("www-authenticate"));
+    let get_invalid = send(&hub, "GET", "/mcp", Some("not-a-jwt"), None).await;
+    assert_eq!(get_invalid.status, 401);
+    assert!(get_invalid.headers.contains_key("www-authenticate"));
     let delete = send(&hub, "DELETE", "/mcp", None, None).await;
     assert_eq!(delete.status, 405);
-    assert_eq!(delete.headers.get("allow").unwrap(), "POST");
+    assert_eq!(delete.headers.get("allow").unwrap(), "GET, POST");
 }
 
 #[tokio::test]
@@ -676,6 +679,16 @@ async fn admin_bearer_is_opt_in_only() {
         .status,
         401
     );
+
+    let denied_stream = reqwest::Client::new()
+        .get(format!("{}/mcp", hub.base))
+        .bearer_auth(ADMIN)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied_stream.status().as_u16(), 401);
+    assert!(denied_stream.headers().contains_key("www-authenticate"));
 
     let allowed = McpConfig {
         enabled: true,
@@ -2326,4 +2339,275 @@ async fn worker_mcp_rejects_revoked_credential_and_pending_worker_claim() {
     .await;
     assert_eq!(revoked.status, 401, "{}", revoked.body);
     assert!(revoked.headers.contains_key("www-authenticate"));
+}
+
+async fn open_mcp_sse(hub: &Hub, bearer: &str) -> common::SseStream {
+    let response = reqwest::Client::new()
+        .get(format!("{}/mcp", hub.base))
+        .bearer_auth(bearer)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200, "MCP SSE open rejected");
+    common::SseStream::from_response(response)
+}
+
+#[tokio::test]
+async fn get_mcp_authorizes_oauth_and_opted_in_admin_only() {
+    let idp = mock_idp().await;
+    let mut config = oauth_config(&idp.base, None, vec!["alice"], vec![]);
+    config.allow_admin_token = true;
+    let hub = start_mcp(config).await;
+    let good = token(&idp, "alice", None);
+
+    for bearer in [&good, &ADMIN.to_owned()] {
+        let response = reqwest::Client::new()
+            .get(format!("{}/mcp", hub.base))
+            .bearer_auth(bearer)
+            .header("Accept", "text/event-stream")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            content_type.starts_with("text/event-stream"),
+            "{content_type}"
+        );
+    }
+
+    let (worker_id, credential) = hub.pair().await;
+    let denied = reqwest::Client::new()
+        .get(format!("{}/mcp", hub.base))
+        .bearer_auth(&credential)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status().as_u16(), 403);
+
+    // A Worker bearer is rejected with 403 even while it owns a live WSS connection.
+    let (_socket, _connection) = hub.connect(&worker_id, &credential).await;
+    let denied_with_connection = reqwest::Client::new()
+        .get(format!("{}/mcp", hub.base))
+        .bearer_auth(&credential)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied_with_connection.status().as_u16(), 403);
+}
+
+#[tokio::test]
+async fn get_mcp_streams_standard_notification_frames() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let mut stream = open_mcp_sse(&hub, ADMIN).await;
+    let (worker_id, _credential) = hub.pair().await;
+    let frame = stream
+        .next(Duration::from_secs(5))
+        .await
+        .expect("a live notification frame")
+        .expect("the stream stays open");
+    assert_eq!(frame["jsonrpc"], "2.0");
+    assert_eq!(frame["method"], "notifications/message");
+    assert_eq!(frame["params"]["level"], "info");
+    assert_eq!(frame["params"]["logger"], "myrlet");
+    let data = &frame["params"]["data"];
+    assert_eq!(data["name"], "worker.pending_approval");
+    assert!(data["eventId"].as_str().unwrap().starts_with("evt_"));
+    assert!(data["timestamp"].is_string());
+    assert_eq!(data["data"]["worker_id"], worker_id);
+    assert!(data.get("resyncRequired").is_none());
+}
+
+#[tokio::test]
+async fn revoking_admin_credential_closes_mcp_stream() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let (reply, _) = hub
+        .store()
+        .run_local_admin(
+            protocol::LocalAdminCommand::CredentialIssue,
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    let issued = reply.admin_credential.expect("issued credential");
+    let mut stream = open_mcp_sse(&hub, &issued.credential).await;
+
+    // Prove the stream is delivering before revoking its credential.
+    let (worker_id, _credential) = hub.pair().await;
+    let frame = stream
+        .next(Duration::from_secs(5))
+        .await
+        .expect("a live frame before revocation")
+        .expect("the stream stays open");
+    assert_eq!(frame["params"]["data"]["data"]["worker_id"], worker_id);
+
+    let revoked = hub
+        .delete_admin(&format!("/v1/admin/credentials/{}", issued.credential_id))
+        .await;
+    assert_eq!(revoked.0, 204, "{}", revoked.1);
+    let frames = common::collect_until_end(&mut stream, Duration::from_secs(5)).await;
+    assert!(
+        frames.is_empty(),
+        "a revoked stream must close without delivering later frames: {frames:?}"
+    );
+}
+
+#[tokio::test]
+async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "attention-burst")
+        .await;
+
+    let call_watch = |space: Option<&'static str>| {
+        let base = hub.base.clone();
+        async move {
+            let mut arguments = json!({"timeout_seconds": 20});
+            if let Some(space) = space {
+                arguments["space_id"] = json!(space);
+            }
+            reqwest::Client::new()
+                .post(format!("{base}/mcp"))
+                .bearer_auth(ADMIN)
+                .json(&rpc(
+                    1,
+                    "tools/call",
+                    Some(json!({"name": "myrlet_watch_attention", "arguments": arguments})),
+                ))
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+
+    // Inbox burst beyond one 50-message page.
+    let watch = call_watch(None);
+    let burst = async {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let mut ids = Vec::new();
+        for index in 0..60 {
+            let (status, body) = hub
+                .request(
+                    "POST",
+                    "/v1/inbox",
+                    Some(&credential),
+                    Some(&format!("burst-inbox-{index}")),
+                    Some(
+                        &json!({
+                            "markdown": format!("Inbox burst {index}"),
+                            "taskId": task_id
+                        })
+                        .to_string(),
+                    ),
+                )
+                .await;
+            assert_eq!(status, 201, "{body}");
+            ids.push(body["id"].as_str().unwrap().to_owned());
+        }
+        ids
+    };
+    let (reply, expected_ids) = tokio::join!(watch, burst);
+    assert_eq!(reply.status().as_u16(), 200);
+    let body: Value = reply.json().await.unwrap();
+    assert!(body["result"].get("isError").is_none(), "{body}");
+    let decision: Value = serde_json::from_str(
+        body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("decision JSON"),
+    )
+    .unwrap();
+    assert_eq!(decision["outcome"], "attention");
+    let messages = decision["messages"].as_array().expect("messages array");
+    assert_eq!(
+        messages.len(),
+        expected_ids.len(),
+        "missing inbox burst: {decision}"
+    );
+    let received: std::collections::HashSet<&str> = messages
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    for id in &expected_ids {
+        assert!(received.contains(id.as_str()), "missing inbox message {id}");
+    }
+
+    // Space Chat mention burst beyond one 50-message page.
+    let watch = call_watch(Some("general"));
+    let burst = async {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let mut ids = Vec::new();
+        for index in 0..60 {
+            let (status, body) = hub
+                .request(
+                    "POST",
+                    "/v1/spaces/general/messages",
+                    Some(&credential),
+                    Some(&format!("burst-chat-{index}")),
+                    Some(
+                        &json!({
+                            "markdown": format!("Chat burst @owner {index}"),
+                            "fromTaskId": task_id
+                        })
+                        .to_string(),
+                    ),
+                )
+                .await;
+            assert_eq!(status, 201, "{body}");
+            ids.push(body["id"].as_str().unwrap().to_owned());
+        }
+        ids
+    };
+    let (reply, expected_ids) = tokio::join!(watch, burst);
+    assert_eq!(reply.status().as_u16(), 200);
+    let body: Value = reply.json().await.unwrap();
+    assert!(body["result"].get("isError").is_none(), "{body}");
+    let decision: Value = serde_json::from_str(
+        body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("decision JSON"),
+    )
+    .unwrap();
+    assert_eq!(decision["outcome"], "attention");
+    let mentions = decision["chatMentions"]
+        .as_array()
+        .expect("chatMentions array");
+    assert_eq!(
+        mentions.len(),
+        expected_ids.len(),
+        "missing chat burst: {decision}"
+    );
+    let received: std::collections::HashSet<&str> = mentions
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    for id in &expected_ids {
+        assert!(received.contains(id.as_str()), "missing chat message {id}");
+    }
 }
