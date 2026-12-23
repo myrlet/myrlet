@@ -53,6 +53,22 @@ pub const EXIT_CHANNEL_CAPACITY: usize = 2 * protocol::MAX_SLOTS as usize;
 /// never blocks on a slow disk while it owns native control.
 pub type LifecycleSender = tokio::sync::mpsc::UnboundedSender<RoundSignal>;
 
+/// Per-Task shim metadata recorded alongside the Harness process identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShimInfo {
+    /// `worker/tasks/<taskId>/shim.sock`.
+    pub socket: PathBuf,
+    /// PID of the thin shim process holding the Harness stdin.
+    pub pid: u32,
+}
+
+/// The durable identity facts captured immediately after spawn.
+#[derive(Debug, Clone)]
+pub struct SpawnInfo {
+    pub execution_ref: ExecutionRef,
+    pub shim: Option<ShimInfo>,
+}
+
 /// Durable hook invoked with the process identity after `ProcessRunner::spawn` creates the
 /// execution and before the Adapter waits on a slow native Session open.
 ///
@@ -63,21 +79,27 @@ pub type LifecycleSender = tokio::sync::mpsc::UnboundedSender<RoundSignal>;
 pub type SpawnFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 #[derive(Clone)]
-pub struct SpawnCallback(Arc<dyn Fn(ExecutionRef) -> SpawnFuture + Send + Sync>);
+pub struct SpawnCallback(Arc<dyn Fn(SpawnInfo) -> SpawnFuture + Send + Sync>);
 
 impl SpawnCallback {
     pub fn new<F, Fut>(callback: F) -> Self
     where
-        F: Fn(ExecutionRef) -> Fut + Send + Sync + 'static,
+        F: Fn(SpawnInfo) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        Self(Arc::new(move |execution_ref| {
-            Box::pin(callback(execution_ref))
-        }))
+        Self(Arc::new(move |info| Box::pin(callback(info))))
     }
 
     pub async fn record(&self, execution_ref: &ExecutionRef) {
-        (self.0)(execution_ref.clone()).await;
+        self.record_with_shim(execution_ref, None).await;
+    }
+
+    pub async fn record_with_shim(&self, execution_ref: &ExecutionRef, shim: Option<ShimInfo>) {
+        (self.0)(SpawnInfo {
+            execution_ref: execution_ref.clone(),
+            shim,
+        })
+        .await;
     }
 }
 
@@ -168,8 +190,8 @@ pub enum StdinMode<'a> {
     Null,
     /// The startup prompt is written once and stdin is closed (plain Process Executor).
     Prompt(&'a str),
-    /// A pipe returned to the caller as the native control channel
-    /// ([`runner::Spawned::control_stdin`]); closing it requests an orderly Harness exit.
+    /// A native control channel returned to the caller; closing it requests an orderly
+    /// Harness exit (or through the Task shim when configured).
     Control,
 }
 
@@ -236,7 +258,12 @@ pub fn build_adapters(
             let path = executor.path.clone();
             let args = executor.args.clone().unwrap_or_default();
             let adapter: Arc<dyn ExecutorAdapter> = match HarnessKind::for_kind(executor.kind) {
-                Some(kind) => Arc::new(HarnessCliAdapter::with_args(kind, path, args)),
+                Some(kind) => Arc::new(HarnessCliAdapter::with_args_and_shim(
+                    kind,
+                    path,
+                    args,
+                    crate::shim::worker_program(),
+                )),
                 None => Arc::new(ProcessAdapter::new(path, args)),
             };
             (executor.key(), adapter)

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use execution::{
     build_startup_prompt, ActivityCheckpoint, ActivityTailer, AdapterError, ExecutorAdapter,
-    HarnessKind, LocalTaskRecord, SpawnCallback, SubmitRequest,
+    HarnessKind, LocalTaskRecord, SpawnCallback, SpawnInfo, SubmitRequest,
 };
 use protocol::{ExecutionRef, ExecutorKind, TaskDefinition, TaskId};
 
@@ -86,7 +86,7 @@ impl RuntimeCore {
             let store = Arc::clone(&self.store);
             let task_id = task_id.clone();
             let entry = Arc::clone(&entry);
-            SpawnCallback::new(move |execution_ref| {
+            SpawnCallback::new(move |spawned: SpawnInfo| {
                 let store = Arc::clone(&store);
                 let task_id = task_id.clone();
                 let entry = Arc::clone(&entry);
@@ -96,7 +96,13 @@ impl RuntimeCore {
                     entry.set_runner_managed();
                     let started_at_ms = crate::now_ms();
                     match blocking::update_record(store, task_id.clone(), move |record| {
-                        persist_spawn(record, execution_ref, started_at_ms, begin);
+                        persist_spawn(
+                            record,
+                            spawned.execution_ref,
+                            spawned.shim,
+                            started_at_ms,
+                            begin,
+                        );
                     })
                     .await
                     {
@@ -150,7 +156,7 @@ impl RuntimeCore {
                     Arc::clone(&self.store),
                     task_id.clone(),
                     move |record| {
-                        persist_spawn(record, execution_ref, started_at_ms, begin);
+                        persist_spawn(record, execution_ref, None, started_at_ms, begin);
                     },
                 )
                 .await
@@ -213,11 +219,16 @@ impl RuntimeCore {
 fn persist_spawn(
     record: &mut LocalTaskRecord,
     execution_ref: ExecutionRef,
+    shim: Option<execution::ShimInfo>,
     started_at_ms: i64,
     begin: bool,
 ) {
     if record.execution_ref.is_none() {
         record.execution_ref = Some(execution_ref);
+    }
+    if let Some(shim) = shim {
+        record.shim_socket.get_or_insert(shim.socket);
+        record.shim_pid.get_or_insert(shim.pid);
     }
     record.started_at_ms.get_or_insert(started_at_ms);
     if begin && !record.rounds.iter().any(|round| round.number == 1) {

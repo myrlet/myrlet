@@ -11,8 +11,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use protocol::{ControlAnswer, ExecutionRef, LifecycleEvent, TaskId};
-use tokio::io::AsyncWriteExt;
-use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -24,6 +22,7 @@ use crate::activity::tail::RoundBoundaryStore;
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
 use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
+use crate::shim::ControlInput;
 
 /// A lost checkpoint confirmation ends native control without acknowledging the caller.
 const PERSIST_BOUND: Duration = Duration::from_secs(5);
@@ -48,7 +47,7 @@ pub(crate) struct Driver {
     pub(super) task_id: TaskId,
     pub(super) execution_ref: ExecutionRef,
     pub(super) codec: Codec,
-    pub(super) stdin: Option<ChildStdin>,
+    pub(super) stdin: Option<ControlInput>,
     pub(super) lines: mpsc::Receiver<Record>,
     pub(super) phase: watch::Receiver<ExecutionPhase>,
     pub(super) runner: ProcessRunner,
@@ -317,8 +316,10 @@ impl Driver {
                     queue.extend(self.machine.written(op, result));
                 }
                 Action::CloseStdin => {
-                    // Dropping the pipe is EOF: the Harness's orderly shutdown request.
-                    self.stdin = None;
+                    // Closing stdin is EOF: the Harness's orderly shutdown request.
+                    if let Some(input) = self.stdin.take() {
+                        input.close().await;
+                    }
                 }
                 Action::Terminate => self.terminate(),
                 Action::Reply { call, answer } => {
@@ -411,11 +412,7 @@ impl Driver {
         let Some(stdin) = self.stdin.as_mut() else {
             return false;
         };
-        let written = tokio::time::timeout(self.write_bound, async {
-            stdin.write_all(bytes).await?;
-            stdin.flush().await
-        })
-        .await;
+        let written = tokio::time::timeout(self.write_bound, stdin.write(bytes)).await;
         let ok = matches!(written, Ok(Ok(())));
         if !ok {
             tracing::warn!(task = %self.task_id, "native control write failed; closing the control channel");
@@ -487,7 +484,7 @@ mod tests {
             hub_ca_file: None,
         };
         let task_id = TaskId::new("BBBB000000000001").unwrap();
-        let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
+        let spawned = runner.spawn("sh", &task_id, spec, on_exit).await.unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
         let registry = Arc::new(Registry::default());
         // The follower cannot open its file, so no native record will ever arrive.
@@ -545,7 +542,7 @@ mod tests {
             hub_ca_file: None,
         };
         let task_id = TaskId::new("BBBB000000000002").unwrap();
-        let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
+        let spawned = runner.spawn("sh", &task_id, spec, on_exit).await.unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
         let (control_tx, published) = watch::channel(Some(true));
         let (_records_tx, lines) = mpsc::channel(1);
@@ -651,7 +648,7 @@ mod tests {
             hub_ca_file: None,
         };
         let task_id = TaskId::new("BBBB000000000003").unwrap();
-        let spawned = runner.spawn("sh", &task_id, spec, on_exit).unwrap();
+        let spawned = runner.spawn("sh", &task_id, spec, on_exit).await.unwrap();
         let (control_tx, _published) = watch::channel(Some(true));
         let (_records_tx, lines) = mpsc::channel(1);
         let (lifecycle_tx, mut lifecycle) = mpsc::unbounded_channel::<RoundSignal>();

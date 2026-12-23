@@ -63,7 +63,10 @@ impl ExecutorAdapter for ProcessAdapter {
         };
         // A plain process has no native control boundary. The runtime opens its first Round
         // at this successful spawn and settles it when the group is observed gone.
-        let spawned = self.runner.spawn("process", &req.task_id, spec, on_exit)?;
+        let spawned = self
+            .runner
+            .spawn("process", &req.task_id, spec, on_exit)
+            .await?;
         if let Some(on_spawn) = &req.on_spawn {
             on_spawn.record(&spawned.execution_ref).await;
         }

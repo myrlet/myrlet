@@ -11,13 +11,13 @@ use protocol::{
     CompletionPolicy, ControlAnswer, ControlOutcome, ControlReason, ExecutionRef,
     TaskControlPayload, TaskId, NATIVE_CONTROL_BOUND_MS,
 };
-use tokio::process::ChildStdin;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use super::driver;
 use super::{Harness, RoundSignal};
 use crate::activity::tail::RoundBoundaryStore;
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
+use crate::shim::ControlInput;
 
 /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
 const ENDED_REMEMBERED: usize = 2 * protocol::MAX_SLOTS as usize;
@@ -31,7 +31,7 @@ pub struct NativeLaunch {
     pub harness: Harness,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
-    pub stdin: ChildStdin,
+    pub stdin: ControlInput,
     pub phase: watch::Receiver<ExecutionPhase>,
     pub events_path: PathBuf,
     /// Length of `events.jsonl` before the child started.

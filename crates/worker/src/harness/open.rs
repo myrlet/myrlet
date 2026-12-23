@@ -155,7 +155,9 @@ async fn request(
 /// gone, so `submit` may report the start failure.
 pub async fn end_unopened(driver: &mut Driver, failure: &OpenFailure) -> bool {
     tracing::warn!(task = %driver.task_id, diagnostic = %failure.diagnostic(), "native Session did not open");
-    driver.stdin = None;
+    if let Some(input) = driver.stdin.take() {
+        input.close().await;
+    }
     if matches!(failure, OpenFailure::Exited) {
         let settled = tokio::time::timeout(
             CANCEL_ACK_BOUND,

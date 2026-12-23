@@ -16,6 +16,7 @@ mod private_file;
 mod process_group;
 mod progress_watch;
 mod result_watch;
+pub mod shim;
 mod task_store;
 
 pub mod config;
@@ -31,7 +32,8 @@ pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
 pub use adapter::{
     build_adapters, build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded,
-    LifecycleSender, SpawnCallback, SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
+    LifecycleSender, ShimInfo, SpawnCallback, SpawnInfo, SpawnSpec, StdinMode, SubmitRequest,
+    EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{compress_events, CompressedArchive};
 pub use config::{ExecutorKey, WorkerConfig};

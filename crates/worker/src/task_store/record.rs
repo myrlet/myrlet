@@ -343,6 +343,12 @@ pub struct LocalTaskRecord {
     pub task_dir: PathBuf,
     /// Durable identity of the submitted Harness process group.
     pub execution_ref: Option<ExecutionRef>,
+    /// Per-Task shim socket path when an interactive Harness runs through the shim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shim_socket: Option<PathBuf>,
+    /// PID of the thin shim process holding the interactive Harness stdin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shim_pid: Option<u32>,
     /// `None` until local handling ends; then either owed (`Pending`) or accepted (`Acked`).
     pub finish: Option<FinishState>,
     /// The Worker itself observed the original process group disappear, so its Slot may be
@@ -409,6 +415,8 @@ impl LocalTaskRecord {
             executor_name: None,
             task_dir,
             execution_ref: None,
+            shim_socket: None,
+            shim_pid: None,
             finish: None,
             group_observed_gone: false,
             lifecycle: LifecycleQueue::default(),

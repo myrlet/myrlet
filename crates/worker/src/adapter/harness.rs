@@ -58,6 +58,22 @@ impl HarnessCliAdapter {
         }
     }
 
+    /// Interactive Harness adapter whose native stdin is owned by the per-Task shim.
+    pub fn with_args_and_shim(
+        kind: HarnessKind,
+        program: Option<PathBuf>,
+        args: Vec<String>,
+        shim_program: PathBuf,
+    ) -> Self {
+        Self {
+            kind,
+            program: program.unwrap_or_else(|| PathBuf::from(kind.program())),
+            args,
+            runner: ProcessRunner::with_shim(shim_program),
+            sessions: Arc::default(),
+        }
+    }
+
     fn start_error(
         &self,
         diagnostic: impl Into<String>,
@@ -120,11 +136,15 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let (exit_tx, mut exit_rx) = tokio::sync::mpsc::channel(1);
         let spawned = self
             .runner
-            .spawn(self.kind.program(), &req.task_id, spec, exit_tx)?;
+            .spawn(self.kind.program(), &req.task_id, spec, exit_tx)
+            .await?;
         let execution_ref = spawned.execution_ref.clone();
+        let spawned_shim = spawned.shim.clone();
         let Some(stdin) = spawned.control_stdin else {
             if let Some(on_spawn) = &on_spawn {
-                on_spawn.record(&execution_ref).await;
+                on_spawn
+                    .record_with_shim(&execution_ref, spawned_shim)
+                    .await;
             }
             if self.runner.cancel(&execution_ref).await == CancelState::Confirmed {
                 return Err(self.start_error(
@@ -162,7 +182,9 @@ impl ExecutorAdapter for HarnessCliAdapter {
         // The driver is already running the native open concurrently; record the identity
         // before we await its result so a slow Session open can never drop it.
         if let Some(on_spawn) = &on_spawn {
-            on_spawn.record(&execution_ref).await;
+            on_spawn
+                .record_with_shim(&execution_ref, spawned_shim)
+                .await;
         }
         // Only the process watcher can prove termination. On a normal open its notification
         // is delayed until the driver has consumed and checkpointed the final native records.
