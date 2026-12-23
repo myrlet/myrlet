@@ -13,7 +13,7 @@ use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskState};
 use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
 use super::resume::{self, Check, ResumeDriver, ResumeInterest};
 use super::{
-    finish_wait, is_not_found, pause, runtime, Backoff, Target, TARGET_POLL_INTERVAL,
+    finish_wait, is_not_found, pause, runtime, Backoff, EventCursor, Target, TARGET_POLL_INTERVAL,
     TARGET_READ_CONCURRENCY,
 };
 use crate::output::{WatchDecision, WatchTerminal};
@@ -146,14 +146,19 @@ pub(super) async fn verify_pending_baseline(
 pub(super) async fn watch_fleet<W: Write, E: Write>(
     client: &Client,
     target: Target,
-    after_event: Option<u64>,
+    cursor: EventCursor,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let mut resume = ResumeDriver::spawn(client, after_event, ResumeInterest::Settled);
+    let mut resume = ResumeDriver::spawn(
+        client,
+        cursor.after_event,
+        cursor.epoch,
+        ResumeInterest::Settled,
+    );
     let result = match wait_fleet(client, target, deadline, &mut resume, stderr).await {
         Ok(decision) => Ok(decision),
         Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),

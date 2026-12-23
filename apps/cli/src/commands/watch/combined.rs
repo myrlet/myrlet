@@ -17,7 +17,7 @@ use super::inbox_wait::{InboxStep, InboxWatch};
 use super::resume::{
     self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
 };
-use super::{finish_wait, Backoff, TARGET_POLL_INTERVAL};
+use super::{finish_wait, Backoff, EventCursor, TARGET_POLL_INTERVAL};
 use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
 use crate::CliError;
 
@@ -197,14 +197,19 @@ fn deadline_any_decision(
 pub(super) async fn watch_any<W: Write, E: Write>(
     client: &Client,
     after: Option<InboxCursor>,
-    after_event: Option<u64>,
+    cursor: EventCursor,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let mut resume = ResumeDriver::spawn(client, after_event, ResumeInterest::Any);
+    let mut resume = ResumeDriver::spawn(
+        client,
+        cursor.after_event,
+        cursor.epoch,
+        ResumeInterest::Any,
+    );
     let resume_after = after.clone();
     let result = match wait_any(client, after, deadline, &mut resume, &resume_after, stderr).await {
         Ok(decision) => Ok(decision),

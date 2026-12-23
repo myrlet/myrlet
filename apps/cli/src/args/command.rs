@@ -127,6 +127,8 @@ pub enum Command {
         inbox_after: Option<protocol::InboxCursor>,
         /// Resume the event stream after this previously observed eventSeq.
         after_event: Option<u64>,
+        /// Previously observed event-stream epochId paired with `after_event`.
+        epoch: Option<String>,
         /// A Round number that must be durably settled for the observed Task(s).
         round: Option<u32>,
         /// Whole-command bound in seconds for a targeted or fleet wait.

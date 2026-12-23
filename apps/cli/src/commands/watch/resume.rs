@@ -46,9 +46,14 @@ impl ResumeInterest {
             Self::Any => is_settlement(event) || event.kind == "inbox.changed",
             Self::Attention => {
                 is_failed_entry(event)
+                    || event.kind == "task.failed"
                     || event.kind == "inbox.changed"
+                    || event.kind == "inbox.attention_required"
+                    || event.kind == "chat.owner_mentioned"
                     || is_worker_offline(event)
+                    || event.kind == "worker.offline"
                     || is_worker_pending(event)
+                    || event.kind == "worker.pending_approval"
             }
         }
     }
@@ -84,10 +89,10 @@ fn is_worker_pending(event: &HubStreamEvent) -> bool {
 
 struct ResumeState {
     /// Transport position used only to reconnect the pump.
-    transport_after: u64,
+    transport_after: Option<u64>,
     transport_epoch: Option<String>,
     /// Last contiguous position whose event checks completed and whose matches are included.
-    decision_after: u64,
+    decision_after: Option<u64>,
     decision_epoch: Option<String>,
     /// Sticky warning recorded as soon as the pump receives any resync hint.
     resync_required: bool,
@@ -95,6 +100,9 @@ struct ResumeState {
     received_resync: Option<(u64, String)>,
     /// Safe diagnostic recorded when the pump cannot resume this stream again.
     permanent_error: Option<String>,
+    /// Explicit `--after-event` resume failures are surfaced; an optional live wake falls back
+    /// silently to authoritative polling while preserving `resyncRequired`.
+    explicit_resume: bool,
 }
 
 /// Background event-stream reader with separate transport and decision cursors.
@@ -110,16 +118,28 @@ pub(super) struct EventResume {
 }
 
 impl EventResume {
-    /// Open a resumable subscription starting after `after_event`.
-    pub(super) fn spawn(client: Client, after_event: u64, interest: ResumeInterest) -> Self {
+    /// Open a resumable subscription, live-only when no initial cursor is supplied.
+    pub(super) fn spawn(
+        client: Client,
+        after_event: Option<u64>,
+        epoch: Option<String>,
+        interest: ResumeInterest,
+    ) -> Self {
+        let explicit_resume = after_event.is_some();
+        let (transport_epoch, decision_epoch) = if explicit_resume {
+            (epoch.clone(), epoch)
+        } else {
+            (None, None)
+        };
         let state = Arc::new(Mutex::new(ResumeState {
             transport_after: after_event,
-            transport_epoch: None,
+            transport_epoch,
             decision_after: after_event,
-            decision_epoch: None,
+            decision_epoch,
             resync_required: false,
             received_resync: None,
             permanent_error: None,
+            explicit_resume,
         }));
         let (tx, rx) = mpsc::channel(256);
         let task = tokio::spawn(pump(client, tx, state.clone()));
@@ -184,7 +204,7 @@ impl EventResume {
             state.received_resync = None;
             self.resync_acknowledged = true;
         }
-        state.decision_after = event.event_seq;
+        state.decision_after = Some(event.event_seq);
         state.decision_epoch = Some(event.epoch_id.clone());
     }
 
@@ -222,12 +242,12 @@ impl EventResume {
         (self.take_resync_acknowledged(), saw_ordinary)
     }
 
-    fn decision_position(&self) -> (u64, Option<String>) {
+    fn decision_position(&self) -> (Option<u64>, Option<String>) {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         (state.decision_after, state.decision_epoch.clone())
     }
 
-    fn decision_cursor(&self) -> (u64, Option<String>, bool) {
+    fn decision_cursor(&self) -> (Option<u64>, Option<String>, bool) {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         (
             state.decision_after,
@@ -238,7 +258,10 @@ impl EventResume {
 
     fn received_position(&self) -> (u64, Option<String>) {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        (state.transport_after, state.transport_epoch.clone())
+        (
+            state.transport_after.unwrap_or(0),
+            state.transport_epoch.clone(),
+        )
     }
 
     fn take_diagnostic(&mut self) -> Option<String> {
@@ -253,7 +276,7 @@ impl EventResume {
             return false;
         };
         state.resync_required = true;
-        state.decision_after = event_seq;
+        state.decision_after = Some(event_seq);
         state.decision_epoch = Some(epoch_id);
         true
     }
@@ -319,17 +342,38 @@ pub(super) struct ResumeDriver {
     pending: Option<HubStreamEvent>,
     /// Safe decision position held while acknowledged work (for example a slow Chat scan)
     /// is still unfinished; decoration reports this instead of advancing across the gap.
-    held: Option<(u64, Option<String>)>,
+    held: Option<(Option<u64>, Option<String>)>,
 }
 
 impl ResumeDriver {
     pub(super) fn spawn(
         client: &Client,
         after_event: Option<u64>,
+        epoch: Option<String>,
         interest: ResumeInterest,
     ) -> Self {
         Self {
-            resume: after_event.map(|seq| EventResume::spawn(client.clone(), seq, interest)),
+            resume: after_event
+                .map(|seq| EventResume::spawn(client.clone(), Some(seq), epoch, interest)),
+            pending: None,
+            held: None,
+        }
+    }
+
+    /// Always attach a live wake stream; `--until attention` uses this even without a cursor
+    /// so unified high-signal notifications wake the authoritative poll immediately.
+    pub(super) fn spawn_attention(
+        client: &Client,
+        after_event: Option<u64>,
+        epoch: Option<String>,
+    ) -> Self {
+        Self {
+            resume: Some(EventResume::spawn(
+                client.clone(),
+                after_event,
+                epoch,
+                ResumeInterest::Attention,
+            )),
             pending: None,
             held: None,
         }
@@ -438,10 +482,10 @@ impl ResumeDriver {
         if let Some(resume) = &self.resume {
             let (event_seq, epoch_id, resync_required) = resume.decision_cursor();
             if let Some((held_seq, held_epoch)) = self.held.clone() {
-                decision.event_seq = Some(held_seq);
+                decision.event_seq = held_seq;
                 decision.epoch_id = held_epoch;
             } else {
-                decision.event_seq = Some(event_seq);
+                decision.event_seq = event_seq;
                 decision.epoch_id = epoch_id;
             }
             decision.resync_required = resync_required;
@@ -469,10 +513,15 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
             let state = state.lock().unwrap_or_else(|error| error.into_inner());
             (state.transport_after, state.transport_epoch.clone())
         };
-        let mut stream = match client
-            .open_events(Some(after_event), epoch.as_deref())
-            .await
-        {
+        let opened = match after_event {
+            Some(after_event) => {
+                client
+                    .open_events(Some(after_event), epoch.as_deref())
+                    .await
+            }
+            None => client.open_events(None, None).await,
+        };
+        let mut stream = match opened {
             Ok(stream) => stream,
             Err(error) if error.is_retryable() => {
                 tokio::time::sleep(backoff.take()).await;
@@ -490,7 +539,7 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
                     let resync = event.kind == EVENT_RESYNC_REQUIRED;
                     {
                         let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
-                        state.transport_after = event.event_seq;
+                        state.transport_after = Some(event.event_seq);
                         state.transport_epoch = Some(event.epoch_id.clone());
                         if resync {
                             state.resync_required = true;
@@ -535,9 +584,13 @@ fn stop_permanently(state: &Arc<Mutex<ResumeState>>, error: &ClientError) {
     };
     let mut state = state.lock().unwrap_or_else(|error| error.into_inner());
     state.resync_required = true;
-    state.permanent_error.get_or_insert_with(|| {
-        format!("{reason}; continuing authoritative polling and full reconciliation is required")
-    });
+    if state.explicit_resume {
+        state.permanent_error.get_or_insert_with(|| {
+            format!(
+                "{reason}; continuing authoritative polling and full reconciliation is required"
+            )
+        });
+    }
 }
 
 /// Result of one authoritative check; transient failure leaves the event unresolved.
@@ -580,6 +633,64 @@ pub(super) fn is_failed_entry(event: &HubStreamEvent) -> bool {
                 != Some("finish")
         }
     }
+}
+
+/// Extract the Task ID from a failed Task hint, accepting both the legacy lifecycle
+/// invalidation payload and the unified `task.failed` notification body.
+pub(super) fn failed_event_task_id(event: &HubStreamEvent) -> Option<TaskId> {
+    if event.kind == "task.failed" {
+        return notification_field(event, "task_id", "taskId")
+            .and_then(|raw| TaskId::new(raw).ok());
+    }
+    if !is_failed_entry(event) {
+        return None;
+    }
+    event
+        .payload
+        .get("taskId")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| TaskId::new(raw).ok())
+}
+
+/// Extract the Worker ID from a Worker-offline hint, accepting either event shape.
+pub(super) fn worker_offline_id(event: &HubStreamEvent) -> Option<WorkerId> {
+    if event.kind == "worker.offline" {
+        return notification_field(event, "worker_id", "workerId")
+            .and_then(|raw| WorkerId::new(raw).ok());
+    }
+    if !is_worker_offline(event) {
+        return None;
+    }
+    event
+        .payload
+        .get("workerId")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| WorkerId::new(raw).ok())
+}
+
+/// Extract the Worker ID from a pending-approval hint, accepting either event shape.
+pub(super) fn worker_pending_id(event: &HubStreamEvent) -> Option<WorkerId> {
+    if event.kind == "worker.pending_approval" {
+        return notification_field(event, "worker_id", "workerId")
+            .and_then(|raw| WorkerId::new(raw).ok());
+    }
+    if !is_worker_pending(event) {
+        return None;
+    }
+    event
+        .payload
+        .get("workerId")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| WorkerId::new(raw).ok())
+}
+
+/// Read one unified notification data field, tolerating tests that flatten `data` and the
+/// legacy camelCase spelling.
+fn notification_field<'a>(event: &'a HubStreamEvent, snake: &str, camel: &str) -> Option<&'a str> {
+    let data = event.payload.get("data").unwrap_or(&event.payload);
+    data.get(snake)
+        .or_else(|| data.get(camel))
+        .and_then(serde_json::Value::as_str)
 }
 
 /// Confirm a replayed failed-Task signal through the full Task read.
@@ -890,4 +1001,72 @@ pub(super) fn push_unique_round(terminals: &mut Vec<WatchTerminal>, terminal: Wa
 /// Convert matched Inbox messages into the compact decision shape.
 pub(super) fn watch_inbox_messages(messages: Vec<InboxMessage>) -> Vec<WatchInboxMessage> {
     messages.into_iter().map(WatchInboxMessage::from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use protocol::HubEventEnvelope;
+
+    fn event(kind: &str, payload: serde_json::Value) -> HubStreamEvent {
+        HubStreamEvent::new(
+            HubEventEnvelope {
+                kind: kind.to_owned(),
+                created_at_ms: 100,
+                payload,
+            },
+            1,
+            "epoch-1".to_owned(),
+        )
+    }
+
+    #[test]
+    fn attention_interest_accepts_the_unified_high_signal_notifications() {
+        for kind in [
+            "inbox.attention_required",
+            "chat.owner_mentioned",
+            "task.failed",
+            "worker.offline",
+            "worker.pending_approval",
+        ] {
+            assert!(
+                ResumeInterest::Attention.accepts(&event(kind, serde_json::json!({}))),
+                "attention must wake on {kind}"
+            );
+        }
+        assert!(!ResumeInterest::Attention.accepts(&event("task.finished", serde_json::json!({}))));
+    }
+
+    #[test]
+    fn unified_notification_ids_are_read_from_the_webhook_body_data() {
+        let task_id = "ABCDEFGHJKMNPQRS";
+        let worker_id = "0000000000000000";
+        assert_eq!(
+            failed_event_task_id(&event(
+                "task.failed",
+                serde_json::json!({"data": {"task_id": task_id}})
+            ))
+            .unwrap()
+            .as_str(),
+            task_id
+        );
+        assert_eq!(
+            worker_offline_id(&event(
+                "worker.offline",
+                serde_json::json!({"data": {"worker_id": worker_id}})
+            ))
+            .unwrap()
+            .as_str(),
+            worker_id
+        );
+        assert_eq!(
+            worker_pending_id(&event(
+                "worker.pending_approval",
+                serde_json::json!({"data": {"worker_id": worker_id}})
+            ))
+            .unwrap()
+            .as_str(),
+            worker_id
+        );
+    }
 }

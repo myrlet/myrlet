@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::{
     is_inbox_attention, InboxMessage, SnapshotTaskSummary, SpaceId, TaskId, TaskReadResponse,
-    TaskState, TaskStatus, WorkerId,
+    TaskState, TaskStatus,
 };
 
 use super::attention_chat::{ChatPoll, ChatWatch};
@@ -24,10 +24,11 @@ use super::attention_workers::{WorkerStep, WorkerWatch};
 use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
 use super::resume::{
-    self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
+    self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver,
 };
 use super::{
-    finish_wait, is_not_found, runtime, Backoff, TARGET_POLL_INTERVAL, TARGET_READ_CONCURRENCY,
+    finish_wait, is_not_found, runtime, Backoff, EventCursor, TARGET_POLL_INTERVAL,
+    TARGET_READ_CONCURRENCY,
 };
 use crate::output::{
     WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
@@ -66,17 +67,17 @@ pub(crate) async fn decision(
 ) -> Result<WatchDecision, CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
     let mut sink = std::io::sink();
-    run_attention(client, space, None, deadline, &mut sink).await
+    run_attention(client, space, EventCursor::default(), deadline, &mut sink).await
 }
 
 async fn run_attention(
     client: &Client,
     space: Option<SpaceId>,
-    after_event: Option<u64>,
+    cursor: EventCursor,
     deadline: Option<Instant>,
     stderr: &mut dyn Write,
 ) -> Result<WatchDecision, CliError> {
-    let mut resume = ResumeDriver::spawn(client, after_event, ResumeInterest::Attention);
+    let mut resume = ResumeDriver::spawn_attention(client, cursor.after_event, cursor.epoch);
     let result = match wait_attention(client, space, deadline, &mut resume, stderr).await {
         Ok(decision) => Ok(decision),
         Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
@@ -90,14 +91,14 @@ async fn run_attention(
 pub(super) async fn watch_attention<W: Write, E: Write>(
     client: &Client,
     space: Option<SpaceId>,
-    after_event: Option<u64>,
+    cursor: EventCursor,
     timeout_seconds: Option<u64>,
     json: bool,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
     let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let result = run_attention(client, space, after_event, deadline, stderr).await;
+    let result = run_attention(client, space, cursor, deadline, stderr).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
 
@@ -591,13 +592,10 @@ async fn resume_attention_step(
         };
         state.for_event(event.event_seq, &event.epoch_id);
         match event.kind.as_str() {
-            "task.lifecycle" | "task.finished" if resume::is_failed_entry(&event) => {
-                let Some(task_id) = event
-                    .payload
-                    .get("taskId")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|raw| TaskId::new(raw).ok())
-                else {
+            "task.lifecycle" | "task.finished" | "task.failed"
+                if resume::failed_event_task_id(&event).is_some() =>
+            {
+                let Some(task_id) = resume::failed_event_task_id(&event) else {
                     resume.resolve();
                     continue;
                 };
@@ -617,11 +615,29 @@ async fn resume_attention_step(
                     }
                 }
             }
-            "task.lifecycle" | "task.finished" => {
+            "task.lifecycle" | "task.finished" | "task.failed" => {
                 resume.resolve();
                 continue;
             }
-            "inbox.changed" => {
+            "chat.owner_mentioned" => {
+                let space_id = event
+                    .payload
+                    .get("data")
+                    .and_then(|data| data.get("space_id"))
+                    .and_then(serde_json::Value::as_str);
+                if space_id.is_some_and(|id| !chats.tracks_space(id)) {
+                    resume.resolve();
+                    continue;
+                }
+                if !state.chat_armed {
+                    chats.resume_from_ms(event.created_at_ms);
+                    state.arm_chat();
+                }
+                resume.hold_cursor();
+                resume.resolve();
+                continue;
+            }
+            "inbox.changed" | "inbox.attention_required" => {
                 if state.inbox_scan.is_none() {
                     if state
                         .completed_scan
@@ -689,19 +705,8 @@ async fn resume_attention_step(
                     }
                 }
             }
-            "worker.presence"
-                if event
-                    .payload
-                    .get("online")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(false) =>
-            {
-                let Some(worker_id) = event
-                    .payload
-                    .get("workerId")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|raw| WorkerId::new(raw).ok())
-                else {
+            "worker.presence" | "worker.offline" if resume::worker_offline_id(&event).is_some() => {
+                let Some(worker_id) = resume::worker_offline_id(&event) else {
                     resume.resolve();
                     continue;
                 };
@@ -719,19 +724,14 @@ async fn resume_attention_step(
                     }
                 }
             }
-            "worker.paired"
-                if event
-                    .payload
-                    .get("approval")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("pending") =>
+            "worker.presence" | "worker.offline" => {
+                resume.resolve();
+                continue;
+            }
+            "worker.paired" | "worker.pending_approval"
+                if resume::worker_pending_id(&event).is_some() =>
             {
-                let Some(worker_id) = event
-                    .payload
-                    .get("workerId")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|raw| WorkerId::new(raw).ok())
-                else {
+                let Some(worker_id) = resume::worker_pending_id(&event) else {
                     resume.resolve();
                     continue;
                 };
@@ -748,6 +748,10 @@ async fn resume_attention_step(
                         continue;
                     }
                 }
+            }
+            "worker.paired" | "worker.pending_approval" => {
+                resume.resolve();
+                continue;
             }
             _ => {
                 resume.resolve();

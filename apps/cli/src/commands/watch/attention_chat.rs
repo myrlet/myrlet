@@ -109,6 +109,13 @@ impl ChatWatch {
         }
     }
 
+    /// Whether this watch tracks Space Chat attention for `space_id`.
+    pub(super) fn tracks_space(&self, space_id: &str) -> bool {
+        self.fixed_space
+            .as_ref()
+            .is_none_or(|fixed| fixed.as_str() == space_id)
+    }
+
     /// Whether any Space still has an unfinished resumed scan.
     pub(super) fn has_pending_resume(&self) -> bool {
         self.pending_resume_since_ms.is_some()
