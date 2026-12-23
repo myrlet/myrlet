@@ -3,7 +3,7 @@
 use crate::commands::Env;
 use protocol::{
     AppendTaskArgs, CancelTaskArgs, CloseTaskArgs, ControlOutcome, ListTasksArgs, RetryTaskArgs,
-    ShowTaskArgs, SubmitTaskArgs, TaskControlReply, TaskKind, TaskReadResponse,
+    ShowTaskArgs, SubmitTaskArgs, TaskControlReply, TaskDefinition, TaskReadResponse,
 };
 
 use super::{connect, hub, hub_idempotent, new_key_text, text};
@@ -90,14 +90,8 @@ pub(super) async fn retry_task(
                     .to_owned(),
             ),
         };
-    if source.task.kind == TaskKind::Coordination {
-        return Err("retry requires an execution task".to_owned());
-    }
-    let mut definition = source.task;
-    definition.client_ref = None;
-    definition.source_task_id = Some(args.task_id);
-    definition.role = None;
-    definition.handle = None;
+    let definition =
+        TaskDefinition::retry_from(source.task, args.task_id).map_err(str::to_owned)?;
     let key = args.idempotency_key.unwrap_or_else(new_key_text);
     let receipt = hub_idempotent(client.create_task(&key, &definition).await, &key)?;
     text(&receipt)

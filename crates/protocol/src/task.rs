@@ -408,9 +408,9 @@ where
 {
     match Option::<String>::deserialize(deserializer)? {
         None => Ok(None),
-        Some(raw) => WorkerId::new(raw).map(Some).map_err(|error| {
-            serde::de::Error::custom(format!("invalid `preferredWorkerId`: {error}"))
-        }),
+        Some(raw) => crate::api::parse_preferred_worker_id(raw)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
     }
 }
 
@@ -986,6 +986,22 @@ impl<R: AsRef<str>> TaskDefinition<R> {
 }
 
 impl TaskDefinition<TaskId> {
+    /// The definition for a business retry: a brand-new Task repeating `source` without its
+    /// submission-only `clientRef`, `role`, or `handle`, linked back through `sourceTaskId`.
+    /// A Coordination Task is never retryable.
+    pub fn retry_from(source: Self, source_task_id: TaskId) -> Result<Self, &'static str> {
+        if source.kind == TaskKind::Coordination {
+            return Err("retry requires an execution task");
+        }
+        Ok(Self {
+            client_ref: None,
+            source_task_id: Some(source_task_id),
+            role: None,
+            handle: None,
+            ..source
+        })
+    }
+
     /// Validate an executable definition before the Hub authorizes execution.
     pub fn validate(&self) -> Result<(), TaskValidationError> {
         self.validate_executable()
@@ -1296,6 +1312,30 @@ mod tests {
         assert_eq!(
             coordination.validate_schedule(),
             Err(TaskValidationError::ScheduleRequiresExecution)
+        );
+    }
+
+    #[test]
+    fn a_retry_clears_submission_identity_and_links_its_source() {
+        let mut source = definition();
+        source.client_ref = Some("client-ref".into());
+        source.role = Some(crate::role::RoleName::new("dev").unwrap());
+        source.handle = Some(TaskHandle::new("repo-fix").unwrap());
+        let source_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let retry = TaskDefinition::retry_from(source, source_id.clone()).unwrap();
+        assert_eq!(retry.source_task_id, Some(source_id));
+        assert_eq!(retry.client_ref, None);
+        assert_eq!(retry.role, None);
+        assert_eq!(retry.handle, None);
+        assert_eq!(retry.title, "Verify the build");
+        assert_eq!(retry.prompt, "Run the test suite.");
+
+        let coordination: TaskDefinition =
+            serde_json::from_str(r#"{"title":"group","kind":"coordination"}"#).unwrap();
+        let other = TaskId::new("ABCDEFGHJKMNPQRT").unwrap();
+        assert_eq!(
+            TaskDefinition::retry_from(coordination, other).unwrap_err(),
+            "retry requires an execution task"
         );
     }
 

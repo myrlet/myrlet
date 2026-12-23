@@ -21,6 +21,7 @@ use crate::task::{
 use crate::worker_api::ClaimRequest;
 use crate::{
     CancelTaskRequest, RoleName, SlotId, TaskArchiveFilter, TaskControlRequest, TaskListQuery,
+    MAX_TASK_LIST_LIMIT,
 };
 
 /// One generated MCP idempotency/request prefix using 128 random bits.
@@ -214,7 +215,7 @@ pub struct ListTasksArgs {
 
 impl ListTasksArgs {
     pub fn into_query(self, default_limit: Option<usize>) -> Result<TaskListQuery, String> {
-        bounded_limit(self.limit, 1, 2_000, "limit")?;
+        bounded_limit(self.limit, 1, MAX_TASK_LIST_LIMIT, "limit")?;
         let archived = match self.archived.as_deref() {
             None => TaskArchiveFilter::Include,
             Some(raw) => TaskArchiveFilter::parse(raw)
@@ -399,20 +400,13 @@ pub struct RetryTaskArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
-pub struct ChatChoice {
-    pub id: String,
-    pub label: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct ChatPostArgs {
     pub space_id: String,
     pub message: String,
     pub from_task_id: Option<TaskId>,
     pub intent: Option<String>,
     #[serde(default)]
-    pub choices: Vec<ChatChoice>,
+    pub choices: Vec<InboxChoice>,
     pub idempotency_key: Option<String>,
 }
 
@@ -429,17 +423,14 @@ impl ChatPostArgs {
                 None
             }
             "decision" => {
-                let mut choices = Vec::with_capacity(self.choices.len());
-                for choice in self.choices {
+                for choice in &self.choices {
                     if choice.id.trim().is_empty() || choice.label.trim().is_empty() {
                         return Err("a choice requires a nonblank id and label".to_owned());
                     }
-                    choices.push(InboxChoice {
-                        id: choice.id,
-                        label: choice.label,
-                    });
                 }
-                Some(InboxDecision { choices })
+                Some(InboxDecision {
+                    choices: self.choices,
+                })
             }
             _ => return Err("intent must be notice or decision".to_owned()),
         };
@@ -463,7 +454,12 @@ pub struct ChatListArgs {
 impl ChatListArgs {
     pub fn into_parts(self) -> Result<(SpaceId, Option<u8>, Option<SpaceMessageCursor>), String> {
         let space_id = parse_space(&self.space_id)?;
-        bounded_limit(self.limit.map(usize::from), 1, 50, "limit")?;
+        bounded_limit(
+            self.limit.map(usize::from),
+            1,
+            crate::chat::MAX_SPACE_MESSAGE_LIMIT,
+            "limit",
+        )?;
         let before = self
             .before
             .map(|raw| {
@@ -484,7 +480,12 @@ pub struct ListMessagesArgs {
 
 impl ListMessagesArgs {
     pub fn into_parts(self) -> Result<(Option<u8>, Option<InboxCursor>), String> {
-        bounded_limit(self.limit.map(usize::from), 1, 50, "limit")?;
+        bounded_limit(
+            self.limit.map(usize::from),
+            1,
+            crate::inbox::MAX_INBOX_LIMIT,
+            "limit",
+        )?;
         let cursor = self
             .cursor
             .map(|raw| {
@@ -698,4 +699,96 @@ pub struct SettleTaskArgs {
     pub outcome: String,
     pub diagnostic: Option<String>,
     pub round_number: Option<u32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox::InboxDecision;
+
+    #[test]
+    fn list_task_limit_uses_the_shared_http_bound() {
+        let args = |limit| ListTasksArgs {
+            limit,
+            status: None,
+            parent_task_id: None,
+            space_id: None,
+            claimed_worker_id: None,
+            owner_worker_id: None,
+            archived: None,
+            cursor: None,
+        };
+        assert_eq!(
+            args(Some(MAX_TASK_LIST_LIMIT))
+                .into_query(None)
+                .unwrap()
+                .limit,
+            Some(MAX_TASK_LIST_LIMIT)
+        );
+        assert_eq!(
+            args(Some(MAX_TASK_LIST_LIMIT + 1))
+                .into_query(None)
+                .unwrap_err(),
+            format!("limit must be between 1 and {MAX_TASK_LIST_LIMIT}, got 2001")
+        );
+        assert_eq!(
+            args(Some(10))
+                .into_query(Some(crate::DEFAULT_TASK_LIST_LIMIT))
+                .unwrap()
+                .limit,
+            Some(10)
+        );
+        assert_eq!(
+            args(None)
+                .into_query(Some(crate::DEFAULT_TASK_LIST_LIMIT))
+                .unwrap()
+                .limit,
+            Some(crate::DEFAULT_TASK_LIST_LIMIT)
+        );
+    }
+
+    #[test]
+    fn chat_decision_choices_use_the_shared_inbox_choice_shape() {
+        let (_, request, _) = ChatPostArgs {
+            space_id: "general".into(),
+            message: "pick one".into(),
+            from_task_id: None,
+            intent: Some("decision".into()),
+            choices: vec![InboxChoice {
+                id: "a".into(),
+                label: "Option A".into(),
+            }],
+            idempotency_key: None,
+        }
+        .into_request()
+        .unwrap();
+        assert_eq!(
+            request.decision,
+            Some(InboxDecision {
+                choices: vec![InboxChoice {
+                    id: "a".into(),
+                    label: "Option A".into(),
+                }],
+            })
+        );
+        let rejected = serde_json::from_str::<ChatPostArgs>(
+            r#"{"space_id":"general","message":"m","intent":"decision","choices":[{"id":"a","label":"A","extra":1}]}"#,
+        );
+        assert!(rejected.is_err(), "choices reject unknown fields");
+        let notice = ChatPostArgs {
+            space_id: "general".into(),
+            message: "m".into(),
+            from_task_id: None,
+            intent: Some("notice".into()),
+            choices: vec![InboxChoice {
+                id: "a".into(),
+                label: "A".into(),
+            }],
+            idempotency_key: None,
+        };
+        assert_eq!(
+            notice.into_request().unwrap_err(),
+            "choices requires intent decision"
+        );
+    }
 }

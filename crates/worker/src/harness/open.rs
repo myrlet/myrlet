@@ -69,37 +69,38 @@ pub async fn codex(
     }
     let (method, params) = CodexCodec::open_params(cwd, model);
     let result = request(driver, method, params).await?;
-    let Codec::Codex(codec) = &mut driver.codec else {
-        return Err(OpenFailure::Rejected("not a Codex execution".to_owned()));
-    };
-    codec
+    codex_codec(driver)?
         .opened(&result)
         .map(|_| ())
         .ok_or_else(|| OpenFailure::Rejected(format!("{method} returned no thread id")))
+}
+
+fn codex_codec(driver: &mut Driver) -> Result<&mut CodexCodec, OpenFailure> {
+    match &mut driver.codec {
+        Codec::Codex(codec) => Ok(codec),
+        _ => Err(OpenFailure::Rejected("not a Codex execution".to_owned())),
+    }
+}
+
+fn acp_codec(driver: &mut Driver) -> Result<&mut AcpCodec, OpenFailure> {
+    match &mut driver.codec {
+        Codec::Acp(codec) => Ok(codec),
+        _ => Err(OpenFailure::Rejected("not an ACP execution".to_owned())),
+    }
 }
 
 /// ACP `initialize` → `session/new` in the Task directory, then the requested model on
 /// the opened Session when one was given.
 pub async fn acp(driver: &mut Driver, cwd: &Path, model: Option<&str>) -> Result<(), OpenFailure> {
     let initialized = request(driver, "initialize", AcpCodec::initialize_params()).await?;
-    {
-        let Codec::Acp(codec) = &mut driver.codec else {
-            return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
-        };
-        codec
-            .negotiated(&initialized)
-            .map_err(OpenFailure::Rejected)?;
-    }
+    acp_codec(driver)?
+        .negotiated(&initialized)
+        .map_err(OpenFailure::Rejected)?;
     let result = request(driver, "session/new", AcpCodec::new_session_params(cwd)).await?;
-    let session = {
-        let Codec::Acp(codec) = &mut driver.codec else {
-            return Err(OpenFailure::Rejected("not an ACP execution".to_owned()));
-        };
-        codec
-            .opened(&result, cwd)
-            .map(str::to_owned)
-            .ok_or_else(|| OpenFailure::Rejected("session/new returned no sessionId".to_owned()))?
-    };
+    let session = acp_codec(driver)?
+        .opened(&result, cwd)
+        .map(str::to_owned)
+        .ok_or_else(|| OpenFailure::Rejected("session/new returned no sessionId".to_owned()))?;
     if let Some(model) = model {
         request(
             driver,
@@ -117,14 +118,10 @@ async fn request(
     method: &'static str,
     params: Value,
 ) -> Result<Value, OpenFailure> {
-    let (id, bytes) = match &mut driver.codec {
-        Codec::Codex(codec) => codec.request(method, params),
-        Codec::Acp(codec) => codec.request(method, params),
-        _ => {
-            return Err(OpenFailure::Rejected(
-                "not a JSON-RPC handshake execution".to_owned(),
-            ));
-        }
+    let Some((id, bytes)) = driver.codec.request(method, params) else {
+        return Err(OpenFailure::Rejected(
+            "not a JSON-RPC handshake execution".to_owned(),
+        ));
     };
     if !driver.write(&bytes).await {
         return Err(OpenFailure::Exited);

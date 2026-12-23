@@ -14,7 +14,9 @@ use serde_json::{json, Value};
 
 use super::TextAccum;
 use crate::activity::u64_field;
-use crate::harness::codec::{line, text, Decoded};
+use crate::harness::codec::{
+    line, round_note, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc,
+};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
 /// The only `session/update` kinds that prove actual agent execution. Metadata updates
@@ -98,10 +100,7 @@ enum Pending {
 impl Codec {
     /// A JSON-RPC request not owned by an [`Op`] (the initialize/session-open handshake).
     pub fn request(&mut self, method: &str, params: Value) -> (i64, Vec<u8>) {
-        self.next_id += 1;
-        let id = self.next_id;
-        let record = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        (id, line(&record))
+        rpc_request(&mut self.next_id, method, params)
     }
 
     pub fn initialize_params() -> Value {
@@ -206,40 +205,32 @@ impl Codec {
 
     pub fn decode(&mut self, record: &Value) -> Decoded {
         let mut decoded = Decoded::default();
-        let id = record.get("id").filter(|id| !id.is_null());
-        match (text(record, "method"), id) {
-            (Some(method), Some(id)) => decoded.replies.push(decline(method, id)),
-            (Some(method), None) => self.notification(method, record, &mut decoded),
-            (None, Some(id)) => {
-                let result = match record.get("error") {
-                    Some(error) => Err(text(error, "message").unwrap_or("error").to_owned()),
-                    None => Ok(record.get("result").cloned().unwrap_or(Value::Null)),
-                };
-                let Some(id) = id.as_i64() else {
-                    return decoded;
-                };
-                match self.pending.remove(&id) {
-                    Some(Pending::Load { op, message }) => match result {
-                        Ok(_) => {
-                            if let Some(session) = self.session_id.clone() {
-                                let bytes = self.prompt_request(op, &session, &message);
-                                decoded.followups.push((op, bytes));
-                            }
-                        }
-                        Err(error) => {
-                            decoded.events.push(Native::Response {
-                                op,
-                                result: Err(error),
-                            });
-                        }
-                    },
-                    Some(Pending::Prompt(op)) => {
-                        self.prompt_finished(op, result, &mut decoded);
-                    }
-                    None => decoded.rpc.push((id, result)),
-                }
+        match rpc(record) {
+            Rpc::Request { method, id } => decoded.replies.push(decline(method, id)),
+            Rpc::Notification { method } => {
+                self.notification(method, record, &mut decoded);
             }
-            (None, None) => {}
+            Rpc::Response { id, result } => match self.pending.remove(&id) {
+                Some(Pending::Load { op, message }) => match result {
+                    Ok(_) => {
+                        if let Some(session) = self.session_id.clone() {
+                            let bytes = self.prompt_request(op, &session, &message);
+                            decoded.followups.push((op, bytes));
+                        }
+                    }
+                    Err(error) => {
+                        decoded.events.push(Native::Response {
+                            op,
+                            result: Err(error),
+                        });
+                    }
+                },
+                Some(Pending::Prompt(op)) => {
+                    self.prompt_finished(op, result, &mut decoded);
+                }
+                None => decoded.rpc.push((id, result)),
+            },
+            Rpc::Ignored => {}
         }
         decoded
     }
@@ -425,8 +416,8 @@ impl Codec {
 }
 
 fn push_round_note(text: Option<String>, usage: Option<protocol::Usage>, decoded: &mut Decoded) {
-    if text.is_some() || usage.is_some() {
-        decoded.events.push(Native::Note { text, usage });
+    if let Some(note) = round_note(text, usage) {
+        decoded.events.push(note);
     }
 }
 
@@ -448,19 +439,11 @@ fn acp_usage(result: &Value) -> Option<protocol::Usage> {
 /// Refuse an Agent-initiated request the Worker cannot honour. Permission prompts are
 /// cancelled because there is no interactive user; filesystem/terminal requests are refused.
 fn decline(method: &str, id: &Value) -> Vec<u8> {
-    let record = if method == "session/request_permission" {
-        json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": {"outcome": "cancelled"}}})
+    if method == "session/request_permission" {
+        rpc_result(id, json!({"outcome": {"outcome": "cancelled"}}))
     } else {
-        json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": {
-                "code": -32601,
-                "message": "Myrlet does not answer this request",
-            },
-        })
-    };
-    line(&record)
+        rpc_error(id)
+    }
 }
 
 /// Assistant text from a content block, used by tests.

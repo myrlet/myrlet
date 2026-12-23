@@ -83,131 +83,85 @@ pub enum McpTool {
     SettleTask,
 }
 
+/// One MCP tool's single definition: its catalog name, Hub mode, and caller class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ToolDef {
+    tool: McpTool,
+    name: &'static str,
+    mode: McpMode,
+    worker_only: bool,
+}
+
+/// The one ordered tool table: `TOOLS_JSON` mirrors this list for wire schemas and
+/// annotations, and every Rust classification derives from it.
+macro_rules! tool_defs {
+    ($(($tool:ident, $name:literal, $mode:ident, $worker:literal)),* $(,)?) => {
+        &[$(ToolDef {
+            tool: McpTool::$tool,
+            name: $name,
+            mode: McpMode::$mode,
+            worker_only: $worker,
+        }),*]
+    };
+}
+
+const TOOL_DEFS: &[ToolDef] = tool_defs![
+    (ListTasks, "myrlet_list_tasks", ReadOnly, false),
+    (ShowTask, "myrlet_show_task", ReadOnly, false),
+    (SubmitTask, "myrlet_submit_task", Full, false),
+    (AppendTask, "myrlet_append_task", LightActions, false),
+    (CloseTask, "myrlet_close_task", Full, false),
+    (CancelTask, "myrlet_cancel_task", Full, false),
+    (RetryTask, "myrlet_retry_task", Full, false),
+    (ChatPost, "myrlet_chat_post", LightActions, false),
+    (ChatList, "myrlet_chat_list", ReadOnly, false),
+    (ListMessages, "myrlet_list_messages", ReadOnly, false),
+    (AnswerMessage, "myrlet_answer_message", LightActions, false),
+    (ShowDoc, "myrlet_show_doc", ReadOnly, false),
+    (UpdateDoc, "myrlet_update_doc", LightActions, false),
+    (Search, "myrlet_search", ReadOnly, false),
+    (WatchAttention, "myrlet_watch_attention", ReadOnly, false),
+    (Stats, "myrlet_stats", ReadOnly, false),
+    (ListWorkers, "myrlet_list_workers", ReadOnly, false),
+    (ListRoles, "myrlet_list_roles", ReadOnly, false),
+    (OwnerBrief, "myrlet_owner_brief", ReadOnly, false),
+    (ClaimTask, "myrlet_claim_task", Full, true),
+    (ReportProgress, "myrlet_report_progress", LightActions, true),
+    (ReportResult, "myrlet_report_result", LightActions, true),
+    (RegisterLink, "myrlet_register_link", LightActions, true),
+    (SettleTask, "myrlet_settle_task", Full, true),
+];
+
 impl McpTool {
-    pub const ALL: &'static [Self] = &[
-        Self::ListTasks,
-        Self::ShowTask,
-        Self::SubmitTask,
-        Self::AppendTask,
-        Self::CloseTask,
-        Self::CancelTask,
-        Self::RetryTask,
-        Self::ChatPost,
-        Self::ChatList,
-        Self::ListMessages,
-        Self::AnswerMessage,
-        Self::ShowDoc,
-        Self::UpdateDoc,
-        Self::Search,
-        Self::WatchAttention,
-        Self::Stats,
-        Self::ListWorkers,
-        Self::ListRoles,
-        Self::OwnerBrief,
-        Self::ClaimTask,
-        Self::ReportProgress,
-        Self::ReportResult,
-        Self::RegisterLink,
-        Self::SettleTask,
-    ];
+    /// Every tool in catalog order.
+    pub fn all() -> impl Iterator<Item = Self> {
+        TOOL_DEFS.iter().map(|def| def.tool)
+    }
+
+    fn definition(self) -> &'static ToolDef {
+        TOOL_DEFS
+            .iter()
+            .find(|def| def.tool == self)
+            .expect("every McpTool has one ToolDef")
+    }
 
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "myrlet_list_tasks" => Self::ListTasks,
-            "myrlet_show_task" => Self::ShowTask,
-            "myrlet_submit_task" => Self::SubmitTask,
-            "myrlet_append_task" => Self::AppendTask,
-            "myrlet_close_task" => Self::CloseTask,
-            "myrlet_cancel_task" => Self::CancelTask,
-            "myrlet_retry_task" => Self::RetryTask,
-            "myrlet_chat_post" => Self::ChatPost,
-            "myrlet_chat_list" => Self::ChatList,
-            "myrlet_list_messages" => Self::ListMessages,
-            "myrlet_answer_message" => Self::AnswerMessage,
-            "myrlet_show_doc" => Self::ShowDoc,
-            "myrlet_update_doc" => Self::UpdateDoc,
-            "myrlet_search" => Self::Search,
-            "myrlet_watch_attention" => Self::WatchAttention,
-            "myrlet_stats" => Self::Stats,
-            "myrlet_list_workers" => Self::ListWorkers,
-            "myrlet_list_roles" => Self::ListRoles,
-            "myrlet_owner_brief" => Self::OwnerBrief,
-            "myrlet_claim_task" => Self::ClaimTask,
-            "myrlet_report_progress" => Self::ReportProgress,
-            "myrlet_report_result" => Self::ReportResult,
-            "myrlet_register_link" => Self::RegisterLink,
-            "myrlet_settle_task" => Self::SettleTask,
-            _ => return None,
-        })
+        TOOL_DEFS
+            .iter()
+            .find(|def| def.name == name)
+            .map(|def| def.tool)
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            Self::ListTasks => "myrlet_list_tasks",
-            Self::ShowTask => "myrlet_show_task",
-            Self::SubmitTask => "myrlet_submit_task",
-            Self::AppendTask => "myrlet_append_task",
-            Self::CloseTask => "myrlet_close_task",
-            Self::CancelTask => "myrlet_cancel_task",
-            Self::RetryTask => "myrlet_retry_task",
-            Self::ChatPost => "myrlet_chat_post",
-            Self::ChatList => "myrlet_chat_list",
-            Self::ListMessages => "myrlet_list_messages",
-            Self::AnswerMessage => "myrlet_answer_message",
-            Self::ShowDoc => "myrlet_show_doc",
-            Self::UpdateDoc => "myrlet_update_doc",
-            Self::Search => "myrlet_search",
-            Self::WatchAttention => "myrlet_watch_attention",
-            Self::Stats => "myrlet_stats",
-            Self::ListWorkers => "myrlet_list_workers",
-            Self::ListRoles => "myrlet_list_roles",
-            Self::OwnerBrief => "myrlet_owner_brief",
-            Self::ClaimTask => "myrlet_claim_task",
-            Self::ReportProgress => "myrlet_report_progress",
-            Self::ReportResult => "myrlet_report_result",
-            Self::RegisterLink => "myrlet_register_link",
-            Self::SettleTask => "myrlet_settle_task",
-        }
+        self.definition().name
     }
 
     pub fn mode(self) -> McpMode {
-        match self {
-            Self::ListTasks
-            | Self::ShowTask
-            | Self::ChatList
-            | Self::ListMessages
-            | Self::ShowDoc
-            | Self::WatchAttention
-            | Self::Stats
-            | Self::ListWorkers
-            | Self::ListRoles
-            | Self::OwnerBrief
-            | Self::Search => McpMode::ReadOnly,
-            Self::AnswerMessage
-            | Self::AppendTask
-            | Self::ChatPost
-            | Self::UpdateDoc
-            | Self::ReportProgress
-            | Self::ReportResult
-            | Self::RegisterLink => McpMode::LightActions,
-            Self::SubmitTask
-            | Self::CloseTask
-            | Self::CancelTask
-            | Self::RetryTask
-            | Self::ClaimTask
-            | Self::SettleTask => McpMode::Full,
-        }
+        self.definition().mode
     }
 
     pub fn worker_only(self) -> bool {
-        matches!(
-            self,
-            Self::ClaimTask
-                | Self::ReportProgress
-                | Self::ReportResult
-                | Self::RegisterLink
-                | Self::SettleTask
-        )
+        self.definition().worker_only
     }
 }
 
@@ -222,9 +176,6 @@ pub fn mcp_tools() -> &'static [Value] {
 /// Whether the catalog exposes `name`.
 pub fn mcp_tool_exists(name: &str) -> bool {
     McpTool::parse(name).is_some()
-        && mcp_tools()
-            .iter()
-            .any(|tool| tool.get("name").and_then(Value::as_str) == Some(name))
 }
 
 /// The minimum Hub mode needed to expose `name`, or `None` for an unknown tool.
@@ -245,19 +196,11 @@ pub fn mcp_tools_for_caller(mode: McpMode, worker: bool) -> Vec<&'static Value> 
         .filter(|tool| {
             tool.get("name")
                 .and_then(Value::as_str)
-                .is_some_and(|name| mcp_worker_tool(name) == worker && mode.allows(name))
-        })
-        .collect()
-}
-
-/// The subset of tools visible in `mode`.
-pub fn mcp_tools_for_mode(mode: McpMode) -> Vec<&'static Value> {
-    mcp_tools()
-        .iter()
-        .filter(|tool| {
-            tool.get("name")
-                .and_then(Value::as_str)
-                .is_some_and(|name| mode.allows(name))
+                .and_then(McpTool::parse)
+                .is_some_and(|tool| {
+                    let def = tool.definition();
+                    def.worker_only == worker && def.mode <= mode
+                })
         })
         .collect()
 }
@@ -652,10 +595,10 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        let enum_names: Vec<_> = McpTool::ALL.iter().map(|tool| tool.name()).collect();
+        let enum_names: Vec<_> = McpTool::all().map(McpTool::name).collect();
         assert_eq!(catalog, enum_names);
-        for tool in McpTool::ALL {
-            assert_eq!(McpTool::parse(tool.name()), Some(*tool));
+        for tool in McpTool::all() {
+            assert_eq!(McpTool::parse(tool.name()), Some(tool));
         }
     }
 
@@ -696,7 +639,7 @@ mod tests {
             assert!(mcp_tool_mode(name).is_some(), "{name} has no mode");
         }
         assert_eq!(
-            mcp_tools_for_mode(McpMode::ReadOnly)
+            mcp_tools_for_caller(McpMode::ReadOnly, false)
                 .iter()
                 .filter(|tool| tool["annotations"]["readOnlyHint"] != Value::Bool(true))
                 .count(),
@@ -727,7 +670,7 @@ mod tests {
 
     #[test]
     fn read_only_mode_matches_the_documented_admin_catalog() {
-        let names: Vec<_> = mcp_tools_for_mode(McpMode::ReadOnly)
+        let names: Vec<_> = mcp_tools_for_caller(McpMode::ReadOnly, false)
             .into_iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();

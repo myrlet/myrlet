@@ -189,23 +189,52 @@ fn round_number(row: &rusqlite::Row<'_>) -> rusqlite::Result<u32> {
     })
 }
 
+/// The typed summary columns shared by the full Round row and the Task-wide aggregate
+/// projection. Reading them here keeps both projections on one decode.
+struct RoundCommon {
+    task_id: TaskId,
+    number: u32,
+    started_at_ms: i64,
+    ended_at_ms: Option<i64>,
+    settled_received_at_ms: Option<i64>,
+    completed_steps: u64,
+    known_steps: u64,
+    usage: Option<Usage>,
+}
+
+impl RoundCommon {
+    fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            task_id: stored_id("task_rounds.task_id", row.get::<_, String>("task_id")?)?,
+            number: round_number(row)?,
+            started_at_ms: row.get("started_at_ms")?,
+            ended_at_ms: row.get("ended_at_ms")?,
+            settled_received_at_ms: row.get("settled_received_at_ms")?,
+            completed_steps: nonnegative_column(row, "progress_completed_steps")?,
+            known_steps: nonnegative_column(row, "progress_known_steps")?,
+            usage: read_usage(row)?,
+        })
+    }
+}
+
 fn round_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundRow> {
+    let common = RoundCommon::read(row)?;
     let result_text: Option<String> = row.get("result_text")?;
     let progress_observed_at_ms: Option<i64> = row.get("progress_observed_at_ms")?;
     Ok(RoundRow {
-        task_id: stored_id("task_rounds.task_id", row.get::<_, String>("task_id")?)?,
-        number: round_number(row)?,
-        started_at_ms: row.get("started_at_ms")?,
-        ended_at_ms: row.get("ended_at_ms")?,
-        settled_received_at_ms: row.get("settled_received_at_ms")?,
+        task_id: common.task_id,
+        number: common.number,
+        started_at_ms: common.started_at_ms,
+        ended_at_ms: common.ended_at_ms,
+        settled_received_at_ms: common.settled_received_at_ms,
         reason: parse_reason(row.get("reason")?)?,
         request_id: row.get("request_id")?,
-        usage: read_usage(row)?,
+        usage: common.usage,
         tool_duration_ms: read_optional_nonnegative(row, "tool_duration_ms")?,
         tool_call_count: read_optional_nonnegative(row, "tool_call_count")?,
         tool_error_count: read_optional_nonnegative(row, "tool_error_count")?,
-        completed_steps: nonnegative_column(row, "progress_completed_steps")?,
-        known_steps: nonnegative_column(row, "progress_known_steps")?,
+        completed_steps: common.completed_steps,
+        known_steps: common.known_steps,
         has_result: row.get("has_result")?,
         progress_json: row.get("progress_json")?,
         has_progress_stamps: progress_observed_at_ms.is_some(),
@@ -593,10 +622,7 @@ pub fn read_rounds(
         }
         rounds.push(row?);
     }
-    let mut summaries = Vec::with_capacity(rounds.len());
-    for round in &rounds {
-        summaries.push(round.summary());
-    }
+    let summaries = rounds.iter().map(RoundRow::summary).collect();
     let next_after = more
         .then(|| rounds.last().map(|round| round.number))
         .flatten();
@@ -680,31 +706,6 @@ const ROUND_STATS_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, 
      usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
      usage_cache_write_tokens, usage_reasoning_tokens";
 
-/// One compact Round row for the derived Task-wide aggregate read.
-struct RoundStatsRow {
-    task_id: TaskId,
-    number: u32,
-    started_at_ms: i64,
-    ended_at_ms: Option<i64>,
-    settled_received_at_ms: Option<i64>,
-    completed_steps: u64,
-    known_steps: u64,
-    usage: Option<Usage>,
-}
-
-fn round_stats_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RoundStatsRow> {
-    Ok(RoundStatsRow {
-        task_id: stored_id("task_rounds.task_id", row.get::<_, String>("task_id")?)?,
-        number: round_number(row)?,
-        started_at_ms: row.get("started_at_ms")?,
-        ended_at_ms: row.get("ended_at_ms")?,
-        settled_received_at_ms: row.get("settled_received_at_ms")?,
-        completed_steps: nonnegative_column(row, "progress_completed_steps")?,
-        known_steps: nonnegative_column(row, "progress_known_steps")?,
-        usage: read_usage(row)?,
-    })
-}
-
 /// The derived [`RoundStats`] for each requested Task.
 ///
 /// Reads only the persisted typed summary columns, never Progress JSON or Result text, so a
@@ -723,7 +724,7 @@ pub(crate) fn load_round_stats(
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(
             params_from_iter(chunk.iter().map(TaskId::as_str)),
-            round_stats_row,
+            RoundCommon::read,
         )?;
         for row in rows {
             let row = row?;
@@ -733,7 +734,7 @@ pub(crate) fn load_round_stats(
     Ok(map)
 }
 
-fn accumulate_round_stats(stats: &mut RoundStats, row: &RoundStatsRow) {
+fn accumulate_round_stats(stats: &mut RoundStats, row: &RoundCommon) {
     stats.observed = stats.observed.saturating_add(1);
     stats.completed_steps = stats.completed_steps.saturating_add(row.completed_steps);
     stats.known_steps = stats.known_steps.saturating_add(row.known_steps);
@@ -895,6 +896,75 @@ mod tests {
         assert_eq!(total.cache_read_tokens, Some(0));
         assert_eq!(total.cache_write_tokens, None);
         assert_eq!(total.reasoning_tokens, Some(14));
+    }
+
+    #[test]
+    fn aggregate_projection_matches_the_round_summaries() {
+        let (conn, id) = task_connection();
+        let usage = Usage {
+            input_tokens: Some(40),
+            output_tokens: Some(7),
+            ..Usage::default()
+        };
+        insert_open_round(&conn, &id, 1, Some("round_1"), 100).unwrap();
+        write_progress(&conn, &id, 1, r#"{"progress":[]}"#, summary(4, 3), 110, 120).unwrap();
+        record_round_result(&conn, &id, 1, &report(150, Some("first"), Some(usage))).unwrap();
+        close_round(&conn, &id, 1, RoundEndReason::Idle, 260, 270).unwrap();
+
+        insert_open_round(&conn, &id, 2, None, 300).unwrap();
+        close_round(&conn, &id, 2, RoundEndReason::Closed, 700, 710).unwrap();
+
+        insert_open_round(&conn, &id, 3, None, 800).unwrap();
+        write_progress(&conn, &id, 3, r#"{"progress":[]}"#, summary(2, 1), 810, 820).unwrap();
+
+        let rounds = read_rounds(&conn, &id, None, 20).unwrap().rounds;
+        let mut expected = RoundStats::default();
+        for round in &rounds {
+            expected.observed = expected.observed.saturating_add(1);
+            expected.completed_steps = expected
+                .completed_steps
+                .saturating_add(round.completed_steps);
+            expected.known_steps = expected.known_steps.saturating_add(round.known_steps);
+            if let Some(ended) = round.ended_at_ms {
+                expected.settled = expected.settled.saturating_add(1);
+                expected.settled_received_at_ms = expected
+                    .settled_received_at_ms
+                    .max(round.settled_received_at_ms);
+                expected.active_ms = expected.active_ms.saturating_add(
+                    u64::try_from(ended.saturating_sub(round.started_at_ms)).unwrap_or(0),
+                );
+            } else {
+                expected.current = Some(round.number);
+            }
+            if let Some(usage) = round.usage.as_ref() {
+                expected
+                    .usage
+                    .get_or_insert_with(Usage::default)
+                    .accumulate(usage);
+            }
+        }
+        let stats = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        assert_eq!(stats.get(&id), Some(&expected));
+    }
+
+    #[test]
+    fn aggregate_projection_reads_only_typed_summary_columns() {
+        let (conn, id) = task_connection();
+        insert_open_round(&conn, &id, 1, None, 100).unwrap();
+        write_progress(&conn, &id, 1, r#"{"progress":[]}"#, summary(2, 1), 110, 120).unwrap();
+        record_round_result(&conn, &id, 1, &report(150, Some("final"), None)).unwrap();
+        conn.execute(
+            "UPDATE task_rounds SET progress_json = 'not-json' WHERE task_id = ?1",
+            params![id.as_str()],
+        )
+        .unwrap();
+        let stats = load_round_stats(&conn, std::slice::from_ref(&id)).unwrap();
+        assert_eq!(stats.get(&id).unwrap().known_steps, 2);
+        assert_eq!(stats.get(&id).unwrap().completed_steps, 1);
+        assert!(
+            read_round_detail(&conn, &id, 1).is_err(),
+            "the full projection still decodes the stored Progress document"
+        );
     }
 
     #[test]
