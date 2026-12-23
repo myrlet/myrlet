@@ -18,6 +18,7 @@ async fn execution_local_commands_require_a_worker_socket() {
         vec!["link", "R1DX502S605EFK24", "https://example.test"],
         vec!["unlink", "R1DX502S605EFK24", "link_1"],
         vec!["done", "R1DX502S605EFK24"],
+        vec!["done", "R1DX502S605EFK24", "--close"],
     ] {
         let (code, _, err) = run(&args, Some(url), Some("admin-token")).await;
         assert_eq!(code, ExitCode::from(2u8), "result {args:?}");
@@ -193,6 +194,39 @@ async fn progress_uses_only_the_local_control_socket() {
     assert_eq!(reply["operation"], "progress");
     assert_eq!(reply["localReceipt"], true);
     assert_eq!(reply["hubConfirmed"], true);
+}
+
+#[tokio::test]
+async fn done_close_passes_the_flag_and_renders_the_close_receipt() {
+    let home = short_worker_home("worker-bearer", "http://localhost");
+    let (server, _socket) = serve_one_local_request(
+        home.path(),
+        json!({
+            "operation": "done",
+            "taskId": "R1DX502S605EFK24",
+            "localReceipt": true,
+            "hubConfirmed": true,
+            "closeAccepted": true,
+            "outcome": "the Hub holds the current result; close accepted",
+        }),
+    );
+    let (code, out, err) = run_with_home(
+        &["done", "R1DX502S605EFK24", "--close"],
+        "http://127.0.0.1:1",
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let request: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+    assert_eq!(request["operation"], "done");
+    assert_eq!(request["taskId"], "R1DX502S605EFK24");
+    assert_eq!(request["close"], true);
+    assert!(out.contains("CloseAccepted: true"), "{out}");
+    assert!(
+        out.contains("Outcome: the Hub holds the current result; close accepted"),
+        "{out}"
+    );
 }
 
 #[tokio::test]

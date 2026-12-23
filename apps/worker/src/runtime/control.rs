@@ -65,12 +65,24 @@ impl RuntimeCore {
     }
 
     async fn answer_control(self: &Arc<Self>, request: &TaskControlPayload) -> ControlAnswer {
-        let entry = self.registry.get(&request.task_id);
+        self.apply_control(&request.task_id, request).await
+    }
+
+    /// Apply one live control request to this Worker's claimed execution for `task_id`.
+    ///
+    /// Hub-relayed requests and execution-local `done --close` share this one path, so the
+    /// serialized driver's Close latch, drain, and settlement rules are identical.
+    pub(super) async fn apply_control(
+        &self,
+        task_id: &protocol::TaskId,
+        request: &TaskControlPayload,
+    ) -> ControlAnswer {
+        let entry = self.registry.get(task_id);
         let _guard = match &entry {
             Some(entry) => Some(entry.control.lock().await),
             None => None,
         };
-        let Some(record) = self.store.get(&request.task_id) else {
+        let Some(record) = self.store.get(task_id) else {
             return unavailable(ControlReason::NoLiveExecution);
         };
         if handling_ended(&record) {

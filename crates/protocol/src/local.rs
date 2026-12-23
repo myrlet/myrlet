@@ -32,8 +32,13 @@ pub enum LocalCommand {
     Context { task_id: TaskId },
     /// The Harness globally rewrote its Progress file: request one reconciliation.
     Progress { task_id: TaskId },
-    /// The Harness finished its own work: request Result reconciliation, never termination.
-    Done { task_id: TaskId },
+    /// The Harness finished its own work: request Result reconciliation, and with `close`
+    /// also latch graceful Close for this Worker's claimed execution.
+    Done {
+        task_id: TaskId,
+        #[serde(default)]
+        close: bool,
+    },
     /// Advisory Markdown/format feedback; never blocks sync or Finish.
     ResultCheck { task_id: TaskId },
     /// Request one reconciliation and report its outcome.
@@ -63,7 +68,7 @@ impl LocalCommand {
         match self {
             Self::Context { task_id }
             | Self::Progress { task_id }
-            | Self::Done { task_id }
+            | Self::Done { task_id, .. }
             | Self::ResultCheck { task_id }
             | Self::ResultSync { task_id }
             | Self::ResultStatus { task_id }
@@ -137,6 +142,9 @@ pub struct LocalReply {
     /// The complete claim-captured Context, present only for `context`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<Box<TaskContext>>,
+    /// Whether `done --close` accepted or already satisfied graceful Close; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_accepted: Option<bool>,
 }
 
 impl LocalReply {
@@ -154,6 +162,7 @@ impl LocalReply {
             artifact_id: None,
             link_id: None,
             context: None,
+            close_accepted: None,
         }
     }
 
@@ -179,6 +188,7 @@ impl LocalReply {
             artifact_id: None,
             link_id: None,
             context: None,
+            close_accepted: None,
         }
     }
 }
@@ -310,6 +320,11 @@ mod tests {
                 .expect("task-scoped request");
         assert_eq!(command.task_id(), &TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
         assert_eq!(command.kind(), "done");
+        assert!(matches!(command, LocalCommand::Done { close: false, .. }));
+        let closing: LocalCommand =
+            parse_request(r#"{"operation":"done","taskId":"ABCDEFGHJKMNPQRS","close":true}"#)
+                .expect("done --close request");
+        assert!(matches!(closing, LocalCommand::Done { close: true, .. }));
         for operation in [
             "context",
             "progress",
@@ -328,10 +343,15 @@ mod tests {
         assert_eq!(attach.kind(), "attach");
         assert_eq!(
             serde_json::to_value(LocalCommand::Done {
-                task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap()
+                task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+                close: false,
             })
             .unwrap(),
-            serde_json::json!({ "operation": "done", "taskId": "ABCDEFGHJKMNPQRS" })
+            serde_json::json!({
+                "operation": "done",
+                "taskId": "ABCDEFGHJKMNPQRS",
+                "close": false
+            })
         );
         assert!(parse_request(r#"{"operation":"done","unknownField":true}"#).is_err());
         for removed in ["context_show", "context_prompts_read", "progress_sync"] {
@@ -361,6 +381,7 @@ mod tests {
     fn encode_reply_rejects_an_oversized_complete_reply() {
         let command = LocalCommand::Done {
             task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            close: false,
         };
         let reply = LocalReply {
             outcome: "x".repeat(MAX_LOCAL_REPLY_BYTES),
@@ -395,6 +416,7 @@ mod tests {
             &socket,
             &LocalCommand::Done {
                 task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+                close: false,
             },
             Duration::from_millis(25),
             MAX_LOCAL_REPLY_BYTES,
@@ -430,6 +452,7 @@ mod tests {
             &socket,
             &LocalCommand::Done {
                 task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+                close: false,
             },
             Duration::from_secs(1),
             32,
