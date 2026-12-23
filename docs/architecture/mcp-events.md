@@ -1,199 +1,111 @@
-# MCP Events and Shared Attention
+# Unified Notifications, MCP Events, and Shared Attention
 
-> **Accepted `0.1.0` contract.** Issue #494 established this MCP Events shape. The first
-> implementation is shipped for five event names. `worker.offline` remains a recognized,
-> explicitly deferred event until the Hub has a lossless durable connection-end source.
+Myrlet exposes one unified, **best-effort notification model** across all four client
+surfaces: **Web UI**, **CLI Watch**, **MCP** (Remote Streamable HTTP and local stdio), and
+**Outbound Webhooks**.
 
-Myrlet has one Owner-attention semantic surface. CLI `watch --until attention` and the Remote
-MCP `myrlet_watch_attention` tool already share the DTOs and signal rules in
-`crates/protocol/src/attention.rs`. MCP Events must consume the same attention substrate. It
-must not create a second definition of unread Inbox messages, pending decisions, Owner mentions,
-failed Tasks, or Worker attention.
+> **Core notification principle:** Every notification is a lightweight wake-up hint ("something
+> changed") carrying minimal pointer metadata (IDs, timestamps, event name). Delivery is
+> **not guaranteed** and payloads are **not guaranteed** to match the latest authoritative
+> state when received. Consumers decide whether to call the Hub API, CLI, or MCP read tools to
+> fetch authoritative state before acting.
 
-## Boundary and goals
+Myrlet intentionally avoids a durable delivery outbox, lease state machine, replay log, or
+general message bus. Keeping notifications lightweight and best-effort prevents over-engineering
+and preserves the single authoritative read boundary defined in
+[Myrlet Architecture](README.md).
 
-MCP Events adds durable, authenticated webhook subscriptions to the existing Remote MCP
-endpoint. It does not add a generic event bus, a new Task lifecycle, a scheduler, or an event
-driven Myrlet mutation path. The shipped first release supports
-`inbox.attention_required`, `chat.owner_mentioned`, `task.failed`, `task.finished`, and
-`worker.pending_approval`. `worker.offline` is catalogued for the shared contract but is not
-advertised or subscribable yet.
+## Boundary and layers
 
-The boundary has three layers:
+All four surfaces consume one shared notification catalog and one shared in-memory signal
+stream:
 
 ```text
-authoritative Store/Hub transition
-        -> shared AttentionOccurrence or lifecycle occurrence
-        -> Watch adapter                 -> WatchDecision
-        -> MCP Events adapter            -> subscription match and webhook delivery
+Authoritative Store post-commit / Hub connection presence transition
+        -> Unified EventBroadcaster (in-memory ring 2,000 + broadcast, seq + epoch)
+            ├── Web UI        (GET /v1/events SSE resume + cache refresh + lightweight alerts)
+            ├── CLI Watch     (GET /v1/events SSE wake + authoritative paginated reads)
+            ├── MCP Live      (GET /mcp SSE & stdio `myrlet mcp` -> standard `notifications/message`)
+            └── Push Webhooks (single in-memory Standard Webhooks dispatcher)
+                    ├── Static `hub.yaml` entries (operator-managed)
+                    └── Dynamic Remote MCP `events/*` subscriptions (1 SQLite table)
 ```
 
-`WatchDecision` remains the output of a blocking or resumable Watch. MCP Events uses stable
-event names and payload schemas. It never sends `WatchDecision` as a webhook body because
-timeouts, remaining targets, and Watch cursors are Watch-specific concepts.
+`WatchDecision` remains the output of a blocking `watch` or `myrlet_watch_attention` call.
+Push deliveries and live MCP notifications use the unified notification schema below and never
+emit Watch-only fields such as timeouts, remaining targets, or Watch cursors.
 
-The first release supports Remote MCP over Streamable HTTP only. The local stdio MCP server
-does not advertise or implement Events because it has no authenticated callback lifecycle.
+## Shared notification catalog
 
-## Shared attention substrate
+All six high-signal notifications are shared across Web UI, CLI Watch, MCP, and Outbound
+Webhooks. High-frequency Activity, Progress, and Result updates are never part of this catalog.
 
-The shared substrate owns signal classification and occurrence identity. Transport adapters own
-waiting, subscription matching, serialization, and delivery.
+| Notification | Source boundary (post-commit / presence) | Filters | Minimal `data` |
+| --- | --- | --- | --- |
+| `inbox.attention_required` | Inbox or Space Chat commit when `is_inbox_attention` is true. At most one notification per message, even when it carries a decision. | `space_id` and/or `task_id` | `message_id`, `space_id`, `task_id`, `attention_kind` (`unread_message` \| `decision_request`) |
+| `chat.owner_mentioned` | Space Chat commit when `mentions_owner_or_admin` is true. A Task-sender mention that also enters the Inbox may emit both `chat.owner_mentioned` and `inbox.attention_required`. | `space_id`, optional `task_id` | `message_id`, `space_id`, nullable `task_id`, `mentions` |
+| `task.failed` | Task lifecycle commit on the first transition into terminal `failed`. Duplicate reports emit nothing. | `space_id` and/or `task_id` | `space_id`, `task_id`, `failed_at`, `failure_category` |
+| `task.finished` | Task lifecycle commit on the authoritative `Finish` transition into terminal `finished`. | `space_id` and/or `task_id` | `space_id`, `task_id`, `finished_at` |
+| `worker.pending_approval` | Worker pairing commit for a non-revoked Worker with `pending` approval. Replays emit nothing. | optional `worker_id` | `worker_id` |
+| `worker.offline` | Hub WSS connection close after confirming no replacement connection owns the Worker. Graceful Hub shutdown suppresses it. | optional `worker_id` | `worker_id`, `offline_at` |
 
-### Existing Watch rules
+`task.*` notifications always carry a non-null `task_id`. Payloads never contain Markdown
+bodies, prompts, logs, failure diagnostics, credentials, or synthetic URLs.
 
-The following rules are authoritative for both Watch and MCP Events:
+Because `worker.offline` is a best-effort connection-layer hint, it is emitted directly from
+the Hub's current-connection close path without requiring a separate SQLite presence table. If
+the Hub crashes abruptly, no synthetic offline notification is fabricated on restart; callers
+reconcile via authoritative Worker reads.
 
-- `is_inbox_attention` matches a new unread Inbox message or a pending decision request.
-- `mentions_owner_or_admin` matches a Space Chat message that explicitly mentions `@owner` or
-  `@admin`.
-- Failed Tasks match the first observed transition into terminal `failed`.
-- Worker attention includes a transition to `offline` and a transition into
-  `pending_approval`.
+## Live MCP notifications (`notifications/message`)
 
-The Watch adapter may use its existing baseline and resume machinery to wait for these signals.
-The MCP Events adapter must receive durable occurrences from the Hub-owned source boundaries
-listed below. It must not instantiate a second semantic classifier.
+To maximize compatibility with standard MCP clients, both Remote MCP and local stdio MCP
+deliver live notifications using the standard MCP **`notifications/message`** JSON-RPC
+notification rather than a custom protocol method:
 
-### Occurrence sources
+- **Remote MCP (`GET /mcp`)**: When `mcp.enabled` is true, an authenticated OAuth or opted-in
+  Admin caller may open `GET /mcp` (Streamable HTTP SSE) to receive live `notifications/message`
+  frames mapped from the shared `EventBroadcaster`. Stream authorization is revalidated on the
+  60-second tick and before authority-affecting signals; a failed check closes the stream.
+- **Local stdio (`myrlet mcp`)**: An online stdio MCP session with Owner/Admin read access may
+  subscribe to the Hub's `/v1/events` stream and emit matching high-signal hints as standard
+  `notifications/message` frames on `stdout` without blocking concurrent tool calls.
+- **Frame shape**: Standard `notifications/message` params carry `level: "info"`,
+  `logger: "myrlet"`, and `data` containing `{ eventId, name, timestamp, data }` (plus
+  `resyncRequired: true` when an underlying stream gap occurred).
+- **Tool fallback (`myrlet_watch_attention`)**: Clients that do not consume live notifications
+  can call `myrlet_watch_attention`. Both local stdio and Remote MCP share the same paginated
+  authoritative attention query and wake immediately on matching `EventBroadcaster` hints, so
+  bursts beyond a single page are never silently skipped.
 
-| Signal | Authoritative source | First-release rule |
-| --- | --- | --- |
-| `inbox.attention_required` | Inbox message creation in the same Store transaction | Emit when `is_inbox_attention` is true. A message creates at most one occurrence of this event, even when it also carries a decision. |
-| `chat.owner_mentioned` | Space Chat message creation in the same Store transaction | Emit when `mentions_owner_or_admin` is true. A Task-sender mention that also enters the Inbox may create one Chat occurrence and one Inbox occurrence because Watch exposes those as two distinct attention views. Each event name remains individually deduplicated. |
-| `task.failed` | Task lifecycle transaction | Emit only when the Task changes from a non-failed status to terminal `failed`. Duplicate lifecycle reports emit nothing. |
-| `worker.pending_approval` | Worker pairing transaction | Emit when pairing commits a non-revoked Worker with `pending` approval. Replays emit nothing. |
-| `worker.offline` | Hub current-connection transition after replacement checking | **Deferred in the first release.** The WSS close path still needs one Store-backed occurrence writer after it proves that no replacement connection owns the Worker. Graceful Hub shutdown is suppressed. |
-| `task.finished` | Task lifecycle transaction | Optional non-attention event. Emit only for the one unambiguous transition into terminal `finished`. |
+## Remote MCP Events subscriptions (`events/*`)
 
-`worker.offline` cannot use the in-memory `WatchWorkerTracker` as its durable source. The
-tracker remains a Watch baseline helper. The Hub connection close path must provide the
-authoritative transition and write the occurrence through the single Store writer so a
-subscription delivery cannot depend on a process-local baseline.
+For stateless cloud bots that cannot hold an open SSE/stdio connection, Remote MCP `POST /mcp`
+exposes webhook subscriptions through `events/list`, `events/subscribe`, and
+`events/unsubscribe`:
 
-The first release leaves `worker.offline` Watch-only because the Hub cannot yet provide that
-Store-backed presence transition without a loss window. It must not be approximated by scanning
-snapshots from the MCP Events dispatcher.
+- **Principals**: Available to OAuth subjects and opted-in Admin bearers only. Worker bearers
+  retain only the Worker-execution tool catalog.
+- **Deterministic identity & TTL**: Subscription identity is derived from principal, callback
+  URL, event name, and canonical filter arguments (secret and expiry excluded). Default TTL is
+  24 hours (clamped 60 s to 7 days), returned as `refreshBefore`. No automatic renewal.
+- **Single persistence table**: Only active/recent dynamic subscription metadata lives in
+  SQLite (`mcp_event_subscriptions`) so Hub restarts do not force cloud bots to re-subscribe.
+  Delivery attempts are **not** persisted to SQLite; there is no `mcp_event_deliveries` table,
+  no delivery lease state machine, and no replay cursor (`cursor: null`, `truncated: false`).
+- **Signing key storage**: Dynamic `whsec_` signing secrets are sealed with AES-256-GCM under
+  `$MYRLET_HOME/hub/mcp-events.key` (`0600`), excluded from CLI output, exports, and backups
+  ([Storage](storage.md#backup-archive-and-space-export)).
 
-### Occurrence shape
+## Unified Standard Webhooks push dispatcher
 
-The internal occurrence is a typed domain value and is separate from the OpenAI webhook JSON.
-It contains:
+Static `hub.yaml` entries ([Hub Outbound Webhooks](webhooks.md)) and dynamic Remote MCP
+`events/*` subscriptions share **one in-memory Standard Webhooks dispatcher**:
 
-- `event_name`
-- stable `event_id`
-- Hub commit time
-- `space_id` when the signal is Space-scoped
-- `task_id` when the signal is Task-scoped
-- `message_id` for Inbox and Chat signals
-- `worker_id` for Worker signals
-- a small typed reason or subtype
-
-An occurrence is created once per event name at the authoritative boundary. One committed
-message may produce two different event names when it appears in both the Inbox and Chat
-attention views. A retry never creates another occurrence of either event name.
-
-## Event catalog
-
-The MCP catalog uses component events instead of one overloaded `task.attention_required`
-event. Attention is a Watch aggregate, and a webhook event must have one clear scope and
-payload schema.
-
-| Event | Filters | Minimal `data` |
-| --- | --- | --- |
-| `inbox.attention_required` | `space_id` and/or `task_id`, with at least one required | `message_id`, `space_id`, `task_id`, `attention_kind` |
-| `chat.owner_mentioned` | `space_id` and optional `task_id` | `message_id`, `space_id`, nullable `task_id`, `mentions` |
-| `task.failed` | `space_id` and/or `task_id`, with at least one required | `space_id`, `task_id`, `failed_at`, `failure_category` |
-| `worker.pending_approval` | optional `worker_id` | `worker_id` |
-| `worker.offline` | optional `worker_id` | `worker_id`, `offline_at` |
-| `task.finished` | `space_id` and/or `task_id`, with at least one required | `space_id`, `task_id`, `finished_at` |
-
-`task.*` events always carry a non-null `task_id`. A Space Chat mention without a Task is
-represented by `chat.owner_mentioned`, never by a `task.*` event with a nullable Task ID.
-
-Payloads do not contain Markdown, prompts, logs, failure diagnostics, credentials, or synthetic
-URLs. ChatGPT can use existing read-only tools with the safe message or Task ID after receiving
-an event. The acceptance suite must prove that this read-back path works for each message event.
-
-## Remote MCP protocol
-
-When Remote MCP is enabled, `initialize` advertises the `events` capability. The same
-authenticated `POST /mcp` endpoint implements:
-
-- `events/list`
-- `events/subscribe`
-- `events/unsubscribe`
-
-These are MCP methods, not entries in `tools/list`. They obey the existing `mcp.enabled` and
-authentication boundaries. The first release exposes Events only to OAuth subjects and the
-opted-in Admin bearer. Worker bearer callers continue to receive only the Worker-execution
-catalog. Worker-scoped subscriptions require a separate approved authorization design.
-
-`events/list` returns only event definitions that the authenticated principal may discover.
-Definitions use stable names, specific descriptions, `delivery: ["webhook"]`, an
-`inputSchema`, and a `payloadSchema`. The small first catalog does not need pagination.
-
-`events/subscribe` validates the event name, canonicalizes filter arguments, checks current
-authorization, validates the callback and signing secret, verifies the callback challenge, and
-creates or refreshes an idempotent subscription. The deterministic subscription identity is
-derived from principal, callback URL, event name, and canonical arguments. Secret and expiry
-are excluded from identity.
-
-`events/unsubscribe` uses the original event name, arguments, and callback URL, authorizes
-against the owning principal, and is idempotent. It does not reveal whether an inaccessible
-Space or Task exists.
-
-All non-replayable events return `cursor: null` and `truncated: false`. The server does not
-claim to recover events missed while a subscription was inactive.
-
-## Durable state and transaction boundaries
-
-The first release uses two focused SQLite tables:
-
-- `mcp_event_subscriptions` stores the principal identity, event name, canonical filters,
-  callback URL, encrypted signing-secret reference, creation/update times, expiry, and
-  revocation state.
-- `mcp_event_deliveries` stores one immutable delivery body per `(subscription_id, event_id)`,
-  delivery status, attempt count, lease, next-attempt time, and terminal reason.
-
-No generic event bus, three-table polling outbox, or replay occurrence table is introduced.
-Because the first release has no replay, an event with no matching active subscription does not
-need a historical occurrence row. Delivery rows retain the exact body bytes used for retries.
-
-For Inbox, Chat, and Task lifecycle signals, the owning Store transaction performs these steps:
-
-1. commit the authoritative state change,
-2. construct the one typed occurrence,
-3. match active subscriptions under current authorization,
-4. insert one pending delivery per matching subscription using
-   `(subscription_id, event_id)` idempotency,
-5. commit the state change and pending deliveries together.
-
-The Hub may wake a dispatcher after commit, but the wakeup is only an optimization. Startup and
-periodic scans of pending delivery rows are the recovery source.
-
-Callback network requests never run while a SQLite write transaction is held. Callback
-verification happens before activation, outside the Store transaction. A successful
-verification cache is bounded and includes the principal, callback URL, and secret version.
-
-## Callback security and delivery
-
-The callback contract follows the OpenAI MCP Events guide:
-
-- absolute HTTPS URL
-- no embedded credentials or fragment
-- resolve and validate public destination addresses at connection time
-- preserve the original hostname for TLS verification
-- refuse redirects and environment proxies
-- require a single-use signed challenge before activation
-- require `whsec_` followed by Base64 that decodes to 24–64 bytes
-- send one event object per request
-- cap the encoded body at 256 KiB
-- preserve `eventId` and body bytes across retries
-- refresh the signing timestamp and signature on every attempt
-- do not retry `410` or `413`
-
-The webhook body is:
+- **Wire format**: Every push delivery uses the Standard Webhooks headers (`webhook-id`,
+  `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256("<eventId>.<timestamp>.<body>")>`
+  when a signing secret is configured, plus `X-MCP-Subscription-Id` for dynamic MCP
+  subscriptions) and the unified JSON body:
 
 ```json
 {
@@ -210,44 +122,39 @@ The webhook body is:
 }
 ```
 
-The signature uses the exact body bytes and the standard
-`<eventId>.<timestamp>.<body>` input. Required headers are `webhook-id`,
-`webhook-timestamp`, `webhook-signature`, and `X-MCP-Subscription-Id`.
+- **Trust profiles**:
+  - *Dynamic MCP subscriptions (`remote_mcp`)*: Require absolute `https://` URLs with no
+    embedded credentials or fragments, DNS resolution rejecting non-public addresses with IP
+    pinning, no redirects or environment proxies, a single-use signed verification challenge
+    before activation, and a `whsec_` Base64 secret (24–64 decoded bytes).
+  - *Static `hub.yaml` entries (`static_operator`)*: Operator-managed configuration allowing
+    `https://` or loopback `http://`, no challenge handshake, and optional signing secret.
+- **Lightweight dispatch & non-starving retries**:
+  - Notifications enqueue into a bounded in-memory queue (256 occurrences) and fan out across
+    a shared in-flight HTTP budget (8 concurrent requests), 10 s per-attempt timeout, and up to
+    4 total attempts with retry delays of 1 s, 5 s, and 15 s.
+  - **Concurrency slot release**: The dispatcher releases its in-flight permit immediately
+    after each HTTP attempt completes and schedules retries on a background timer, so a slow or
+    failing receiver never starves healthy receivers.
+  - `2xx` succeeds; `408`, `425`, `429`, `5xx`, timeouts, and transport errors retry; `3xx`,
+    `410`, `413`, and other `4xx` fail immediately without retrying.
+  - Before sending a dynamic subscription delivery, the Hub checks only that the subscription
+    is still active/unexpired and the owning principal remains authorized; it does not
+    re-parse bodies or run extra per-attempt resource-visibility SQL queries.
+  - Delivery is best-effort and in-memory: queued or retrying deliveries are dropped on Hub
+    restart. The Hub retains the most recent 50 completed delivery receipts in memory
+    ([Delivery receipts](webhooks.md#delivery-receipts)).
 
-The proposed first-release delivery defaults reuse the existing bounded webhook schedule:
-four total attempts with delays of 1 second, 5 seconds, and 15 seconds after the first
-attempt. `2xx` is accepted. Timeouts, transport errors, `408`, `425`, `429`, and `5xx` are
-transient. `3xx`, other `4xx`, `410`, and `413` are terminal. These values remain subject to
-Maintainer approval in Issue #494.
+## Mandatory caller & prompt disclosure
 
-Signing keys are usable secrets and cannot be stored as hashes. The Hub must encrypt them at
-rest with a Hub-local master key, exclude them from CLI output, exports, and unencrypted
-backups, and redact them from diagnostics. A plain `0600` SQLite file is not sufficient by
-itself. Secret rotation is deferred until this storage policy is approved.
+Because notifications are explicitly best-effort and may be dropped, delayed, duplicated, or
+superseded by newer state, every Agent-facing entrypoint MUST disclose this contract to callers:
 
-Before every delivery attempt, the dispatcher rechecks subscription status, expiry, principal
-authorization, resource visibility, and filter match. A revoked or no-longer-readable
-subscription is marked suppressed without calling the callback.
-
-## Watch parity and verification
-
-The implementation verification covers these parity requirements:
-
-1. A new unread Inbox message or pending decision produces the same semantic match for Watch
-   and `inbox.attention_required`.
-2. A Space Chat `@owner` or `@admin` mention produces the same semantic match for Watch and
-   `chat.owner_mentioned`.
-3. A first transition into Task `failed` produces the same semantic match for Watch and
-   `task.failed`.
-4. Pending-approval uses the same meaning in Watch and MCP Events. Worker offline remains
-   Watch-only until its durable Hub connection transition is implemented.
-5. Watch output remains `WatchDecision`; MCP Events output remains the OpenAI webhook schema.
-6. Replays, duplicate lifecycle reports, duplicate subscription requests, duplicate deliveries,
-   authorization revocation, expiry, unsubscribe, restart recovery, callback verification,
-   payload bounds, and retry classification all have deterministic tests.
-7. The first end-to-end test proves one supported attention occurrence travels from the authoritative
-   Store/Hub transition to a local mock receiver without a duplicate occurrence.
-
-The implementation, schema migration, callback transport, delivery worker, and focused
-end-to-end tests are present in `main`. Any future change to the supported event set or
-callback contract requires a new Architecture Change decision.
+- **MCP `initialize` `instructions`** (both Remote MCP and local `myrlet mcp`) MUST state that
+  notifications, webhooks, and `watch` wakes are best-effort hints and that callers must read
+  authoritative state (such as `myrlet_owner_brief`, `myrlet_show_task`, or `myrlet_list_tasks`)
+  before taking action.
+- **Agent Skills and Owner prompts** (`skills/myrlet/SKILL.md` and
+  [Agent Integration](../guides/agent-integration.md)) MUST instruct Owner Agents never to
+  treat a notification payload as guaranteed or current state, and to pair stateless webhook
+  wake-ups with periodic authoritative reconciliation.

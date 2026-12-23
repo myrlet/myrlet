@@ -75,26 +75,22 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ## 出站 Webhook
 
-Hub 可以把少量高信噪比事件以 HTTP POST 投递到 `$MYRLET_HOME/hub/hub.yaml` 中静态声明的外部端点。该列表只在启动时读取：修改后需要重启 Hub。事件集合、签名、重试边界与 URL 安全规则由[Hub 出站 Webhook](../../architecture/webhooks.md) 定义；签名密钥只保存在该私有文件中，绝不会被记录到日志或通过 API 返回。
+Hub 可以把 Myrlet 统一的六类高信噪比通知以 Standard Webhooks HTTP POST 投递到 `$MYRLET_HOME/hub/hub.yaml` 中静态声明的外部端点，并与动态 Remote MCP `events/*` 订阅共用同一套格式与内存投递器。静态列表只在启动时读取：修改后需要重启 Hub。事件集合、签名、重试边界与 URL 安全规则由[Hub 出站 Webhook](../../architecture/webhooks.md) 定义；签名密钥只保存在该私有文件中，绝不会被记录到日志或通过 API 返回。
 
 ```yaml
 webhooks:
   - id: ops-alerts
     url: https://hooks.example.com/myrlet
-    secret: replace-with-a-long-random-value
-    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+    secret: whsec_replace_with_base64_key
+    events: [task.failed, task.finished, inbox.attention_required, chat.owner_mentioned, worker.offline, worker.pending_approval]
   - id: local-test
     url: http://127.0.0.1:9000/hook
-    events: [inbox.message_created]
+    events: [inbox.attention_required]
 ```
 
-每次投递都是 JSON `POST`，携带 `X-Myrlet-Event`、`X-Myrlet-Event-Id`；配置了 `secret` 时还会携带 `X-Myrlet-Signature-256: sha256=<hex>`。请对原始请求体精确校验签名后再信任内容，并按 `eventId` 去重——同一次事件的重试会复用同一个 `eventId`：
+每次投递都是 Standard Webhooks JSON `POST`（`{"eventId","name","timestamp","data","cursor":null}`），携带 `webhook-id`、`webhook-timestamp`；配置了 `secret` 时还会携带 `webhook-signature: v1,<base64>`（对 `"<eventId>.<timestamp>.<原始请求体>"` 计算 HMAC-SHA256）。请先校验签名再信任内容，并按 `webhook-id`（`eventId`）去重——同一次事件的重试会复用同一个 `eventId`。
 
-```bash
-printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
-```
-
-接收端在 10 秒内返回 2xx 即完成；否则 Hub 会分别在 1 秒、5 秒、15 秒后重试，之后丢弃该事件并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向：3xx 响应会在同一配置 URL 上按失败重试，而不会请求其 `Location` 目标。投递是异步、尽力而为且无序的：响应慢或失败的接收端不会阻塞 Hub 请求，Hub 重启也不会保留待投递事件。请以 Hub API（`show`、`list` 或 `watch`）作为状态的权威来源。
+接收端在 10 秒内返回 2xx 即完成；否则 Hub 会对临时错误（`408`/`425`/`429`/`5xx`/超时/传输失败）分别在 1 秒、5 秒、15 秒后重试（退避期间释放并发槽位，慢接收端不会饿死健康端点），之后丢弃该通知并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向。投递是异步、**尽力而为**且无序的：通知只是轻量更新提示（“有变化了”），不保证送达，也不保证与当前最新状态严格一致，Hub 重启亦不保留在途投递。行动前请务必调用 Hub API（`show`、`list` 或 `owner brief`）读取权威状态。
 
 需要按需检查单个端点并查看最近投递（Admin 凭据）：
 
