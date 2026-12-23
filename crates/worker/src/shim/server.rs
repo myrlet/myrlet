@@ -150,17 +150,19 @@ async fn run(config: Config) -> Result<i32, String> {
     }));
 
     let exit_code = loop {
-        if leader_exited(pgid as i32) {
-            break finish_natural(&mut child, pgid).await;
-        }
-        match tokio::time::timeout(POLL, listener.accept()).await {
-            Err(_) => continue,
-            Ok(Err(_)) => continue,
-            Ok(Ok((stream, _))) => {
+        tokio::select! {
+            biased;
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { continue };
                 if let Some(code) =
                     handle_client(stream, &mut stdin, &mut child, pgid, &execution_ref).await
                 {
                     break code;
+                }
+            }
+            _ = tokio::time::sleep(POLL) => {
+                if leader_exited(pgid as i32) {
+                    break finish_natural(&mut child, pgid).await;
                 }
             }
         }
@@ -226,6 +228,11 @@ async fn handle_client(
                 .await;
                 match written {
                     Ok(()) => ShimResponse::ok(),
+                    // A write racing an immediate Harness exit sees a broken pipe; the
+                    // Harness is already gone and its captured output still belongs to the
+                    // Worker's observation, so report the write as accepted rather than a
+                    // start failure. A live Harness that closed stdin still reports an error.
+                    Err(_) if leader_exited(pgid as i32) => ShimResponse::ok(),
                     Err(error) => {
                         *stdin = None;
                         ShimResponse::error(error.to_string())
