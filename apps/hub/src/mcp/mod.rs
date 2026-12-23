@@ -107,15 +107,10 @@ pub(crate) async fn authenticate(
         }
     }
     // Worker credentials authenticate Worker-execution tools only; this path never grants
-    // the Admin/OAuth tool catalog.
+    // the Admin/OAuth tool catalog. The caller-specific live-connection fence is enforced
+    // by the POST handler, so `GET /mcp` still rejects every Worker bearer with `403`.
     match state.store.authenticate_worker(token.to_string()).await {
         Ok(worker) => {
-            // Worker-execution MCP tools are direct-HTTP mode only. A Worker that already
-            // holds a live WSS connection must use that serialized driver and its
-            // connection-fenced HTTP routes, never this unfenced bearer path.
-            if state.current_connection(&worker.worker_id).is_some() {
-                return Err(worker_live_connection_error());
-            }
             return Ok(McpCaller::Worker {
                 worker_id: worker.worker_id,
                 credential: token.to_owned(),
