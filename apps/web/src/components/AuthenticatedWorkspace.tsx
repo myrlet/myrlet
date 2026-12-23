@@ -17,6 +17,8 @@ import { useInbox } from "../state/useInbox";
 import { ShortcutsModal } from "./ShortcutsModal";
 
 import type { TaskGraphControls } from "./TaskGraphView";
+import type { HubNotificationAlert } from "../model/hubNotifications";
+import type { ToastAction } from "../state/useToasts";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../model/workspaceMode";
 import { switchCanvasLayout } from "./workspace/switchCanvasLayout";
@@ -44,7 +46,7 @@ interface AuthenticatedWorkspaceProps {
   readonly baseUrl: string;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
-  readonly notify: (message: string, tone?: "neutral" | "error") => void;
+  readonly notify: (message: string, tone?: "neutral" | "error", action?: ToastAction) => void;
 }
 
 export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, notify }: AuthenticatedWorkspaceProps) {
@@ -105,6 +107,56 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const openInbox = useWorkspaceStore((s) => s.openInbox);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
+
+  // Stream notifications are lightweight hints only: show an actionable Toast and
+  // navigate to the owning panel, where the authoritative read remains the source of truth.
+  const openTask = navigation.open;
+  const notificationAction = useCallback(
+    (alert: HubNotificationAlert): ToastAction | undefined => {
+      const target = alert.target;
+      switch (target.kind) {
+        case "task":
+          return {
+            label: "Open Task",
+            onAction: () => openTask(target.taskId, "Topology"),
+          };
+        case "inbox":
+          if (!inboxEnabled) return undefined;
+          return {
+            label: "Open Inbox",
+            onAction: () => openInbox(target.taskId, target.messageId),
+          };
+        case "chat":
+          return {
+            label: "Open Space Chat",
+            onAction: () => useWorkspaceStore.getState().openSource(
+              "chat", target.messageId, target.spaceId, "",
+            ),
+          };
+        case "workers":
+          return {
+            label: "Open Workers",
+            onAction: () => useWorkspaceStore.getState().openWorkersWorkbench(target.workerId),
+          };
+      }
+    },
+    [inboxEnabled, openInbox, openTask],
+  );
+  const announcedNotifications = useRef(new Set<string>());
+  const notificationAlerts = hub.notificationAlerts ?? [];
+  useEffect(() => {
+    const known = announcedNotifications.current;
+    const currentIds = new Set(notificationAlerts.map((alert) => alert.id));
+    for (const id of known) {
+      if (!currentIds.has(id)) known.delete(id);
+    }
+    for (const alert of notificationAlerts) {
+      if (known.has(alert.id)) continue;
+      known.add(alert.id);
+      notify(alert.message, alert.tone, notificationAction(alert));
+    }
+  }, [notify, notificationAction, notificationAlerts]);
+
   useEffect(() => {
     if (!inboxEnabled && (inboxOpen || surface === "webhooks")) {
       closeSurface();

@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HubApiError } from "../api/http";
 import type {
   GlobalSnapshot,
-  HubEventEnvelope,
+  HubEventKind,
+  HubStreamEvent,
   SecurityTrustSettings,
   Space,
   TaskReadResponse,
@@ -34,8 +35,8 @@ const control = vi.hoisted(() => ({
 }));
 
 interface StreamHandlers {
-  onOpen?: (reconnected?: boolean) => void;
-  onEvent: (event: HubEventEnvelope) => void;
+  onOpen?: () => void;
+  onEvent: (event: HubStreamEvent) => void;
 }
 
 let streamHandlers: StreamHandlers | null = null;
@@ -80,11 +81,11 @@ vi.mock("../api/client", async (importOriginal) => {
     }
 
     openEvents(
-
       signal: AbortSignal,
       handlers: StreamHandlers,
+      cursor?: { eventSeq: number; epochId: string },
     ): Promise<string> {
-      return control.openEvents(this, signal, handlers);
+      return control.openEvents(this, signal, handlers, cursor);
     }
   }
 
@@ -148,7 +149,7 @@ beforeEach(() => {
       new Promise<string>((resolve) => {
         streamHandlers = handlers;
         resolveOpenOutcome = resolve;
-        handlers.onOpen?.(false);
+        handlers.onOpen?.();
         if (signal.aborted) {
           resolve("aborted");
           return;
@@ -222,13 +223,27 @@ describe("useHub Snapshot refresh recovery", () => {
         space("ops", "Operations"),
       ],
     });
-    control.snapshot.mockResolvedValueOnce(snapshot(2));
+    control.snapshot.mockResolvedValue(snapshot(2));
+    act(() => {
+      streamHandlers?.onEvent({ ...envelope(1, "inbox.changed"), payload: {} });
+    });
     await act(async () => {
       resolveOpenOutcome("disconnected");
       await Promise.resolve();
     });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+    // A short reconnect reconciles the Snapshot but keeps the catalog until resyncRequired.
+    expect(control.spaces).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      streamHandlers?.onEvent({
+        ...envelope(99, "resyncRequired"),
+        payload: { resyncRequired: true, reason: "evicted" },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
     expect(control.spaces).toHaveBeenCalledTimes(2);
@@ -293,6 +308,101 @@ describe("useHub Snapshot refresh recovery", () => {
     // The reconnect is not "connected" with stale data: it re-reads the Snapshot.
     expect(result.current.snapshot?.generatedAtMs).toBe(2);
     expect(result.current.connection).toBe("connected");
+  });
+
+  it("resumes reconnects from the last eventSeq and epoch without a full refresh", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    control.openEvents.mockClear();
+    control.snapshot.mockClear();
+    control.settings.mockClear();
+    control.spaces.mockClear();
+    control.snapshot.mockResolvedValue(snapshot(2));
+
+    act(() => {
+      streamHandlers?.onEvent({
+        ...envelope(7, "inbox.changed"),
+        eventSeq: 7,
+        epochId: "epoch-a",
+        payload: {},
+      });
+    });
+    await act(async () => {
+      resolveOpenOutcome("disconnected");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+
+    expect(control.openEvents).toHaveBeenCalledTimes(1);
+    expect(control.openEvents.mock.calls[0][3]).toEqual({ eventSeq: 7, epochId: "epoch-a" });
+    // The hub-api contract still reconciles visible Snapshot/detail reads on open,
+    // but a short disconnect does not reload settings or catalogs.
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).not.toHaveBeenCalled();
+    expect(control.spaces).not.toHaveBeenCalled();
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("performs a full refresh when reconnecting without a resume cursor", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const previousRevision = result.current.refreshRevision;
+    control.openEvents.mockClear();
+    control.snapshot.mockClear();
+    control.settings.mockClear();
+    control.spaces.mockClear();
+    control.snapshot.mockResolvedValue(snapshot(4));
+    control.settings.mockResolvedValue({ requireWorkerApproval: true });
+    control.spaces.mockResolvedValue({ spaces: [space("general", "General"), space("ops", "Ops")] });
+
+    await act(async () => {
+      resolveOpenOutcome("disconnected");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS);
+    });
+
+    expect(control.openEvents).toHaveBeenCalledTimes(1);
+    expect(control.openEvents.mock.calls[0][3]).toBeUndefined();
+    expect(result.current.refreshRevision).toBe(previousRevision + 1);
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).toHaveBeenCalledTimes(1);
+    expect(result.current.settings?.requireWorkerApproval).toBe(true);
+    expect(control.spaces).toHaveBeenCalledTimes(1);
+    expect(result.current.spaces?.map((entry) => entry.id)).toContain("ops");
+  });
+
+  it("upgrades a resyncRequired hint to a full refresh", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const previousRevision = result.current.refreshRevision;
+    control.snapshot.mockClear();
+    control.settings.mockClear();
+    control.spaces.mockClear();
+    control.snapshot.mockResolvedValue(snapshot(3));
+    control.settings.mockResolvedValue({ requireWorkerApproval: true });
+    control.spaces.mockResolvedValue({ spaces: [space("general", "General"), space("ops", "Ops")] });
+
+    await act(async () => {
+      streamHandlers?.onEvent({
+        ...envelope(12, "resyncRequired"),
+        eventSeq: 12,
+        epochId: "epoch-b",
+        payload: { resyncRequired: true, reason: "epochMismatch" },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.refreshRevision).toBe(previousRevision + 1);
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).toHaveBeenCalledTimes(1);
+    expect(result.current.settings?.requireWorkerApproval).toBe(true);
+    expect(control.spaces).toHaveBeenCalledTimes(1);
+    expect(result.current.spaces?.map((entry) => entry.id)).toContain("ops");
   });
 
   it("keeps a rejected token terminal and never retries it", async () => {
@@ -435,11 +545,11 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
-function envelope(seq: number, kind: HubEventEnvelope["kind"]): HubEventEnvelope {
-  return { kind, createdAtMs: seq, payload: { taskId: "task-1" } };
+function envelope(seq: number, kind: HubEventKind): HubStreamEvent {
+  return { kind, createdAtMs: seq, payload: { taskId: "task-1" }, eventSeq: seq, epochId: "epoch-1" };
 }
 
-async function emitEvent(event: HubEventEnvelope): Promise<void> {
+async function emitEvent(event: HubStreamEvent): Promise<void> {
   act(() => {
     streamHandlers?.onEvent(event);
   });
@@ -525,7 +635,7 @@ describe("useHub SSE invalidation scope", () => {
     control.task.mockClear();
     control.tree.mockClear();
     control.settings.mockClear();
-    await emitEvent({ kind: "inbox.changed", createdAtMs: 42, payload: {} });
+    await emitEvent({ ...envelope(42, "inbox.changed"), payload: {} });
     expect(result.current.inboxRevision).toBe(previous + 1);
     expect(control.snapshot).not.toHaveBeenCalled();
     expect(control.task).not.toHaveBeenCalled();

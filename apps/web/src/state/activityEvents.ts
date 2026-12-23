@@ -23,7 +23,16 @@ export function eventTaskId(envelope: HubEventEnvelope): string | null {
     return null;
   }
   const taskId = (payload as { taskId?: unknown }).taskId;
-  return typeof taskId === "string" && taskId !== "" ? taskId : null;
+  if (typeof taskId === "string" && taskId !== "") {
+    return taskId;
+  }
+  // Unified notification payloads carry only the pointer in `data.task_id`.
+  const data = (payload as { data?: unknown }).data;
+  if (typeof data !== "object" || data === null) {
+    return null;
+  }
+  const nested = (data as { task_id?: unknown }).task_id;
+  return typeof nested === "string" && nested !== "" ? nested : null;
 }
 
 /**

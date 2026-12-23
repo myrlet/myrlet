@@ -1,5 +1,5 @@
 /** A same-origin fetch stream exposes session rejection and supports cancellation. */
-import type { HubEventEnvelope } from "./types";
+import type { HubStreamEvent } from "./types";
 import {
   buildUrl,
   credentialedRequest,
@@ -17,43 +17,59 @@ export type EventStreamOutcome =
 export interface EventStreamHandlers {
   /** The stream is open and authenticated. */
   onOpen?: () => void;
-  /** One parsed invalidation hint. */
-  onEvent: (event: HubEventEnvelope) => void;
+  /** One parsed positioned event hint. */
+  onEvent: (event: HubStreamEvent) => void;
+}
+
+/** Last positioned event observed, sent as `after_event` + `epoch` on reconnect. */
+export interface EventStreamCursor {
+  readonly eventSeq: number;
+  readonly epochId: string;
 }
 
 export interface EventStreamOptions {
   readonly baseUrl: string;
   readonly signal: AbortSignal;
   readonly handlers: EventStreamHandlers;
+  readonly cursor?: EventStreamCursor;
 }
 
 /** Only data lines carry the envelope. Comments and other SSE fields are framing. */
-function parseEventFrame(frame: string): HubEventEnvelope | null {
+function parseEventFrame(frame: string): HubStreamEvent | null {
   const data = frame.split("\n")
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice(5).trimStart())
     .join("\n");
   const value = parseJson(data);
-  if (!value || typeof value !== "object" || !("kind" in value) || typeof value.kind !== "string" ||
-      !("createdAtMs" in value) || typeof value.createdAtMs !== "number" || !("payload" in value)) {
+  if (!value || typeof value !== "object" ||
+      !("kind" in value) || typeof value.kind !== "string" ||
+      !("createdAtMs" in value) || typeof value.createdAtMs !== "number" ||
+      !("payload" in value) ||
+      !("eventSeq" in value) || typeof value.eventSeq !== "number" ||
+      !Number.isSafeInteger(value.eventSeq) || value.eventSeq < 0 ||
+      !("epochId" in value) || typeof value.epochId !== "string" || value.epochId === "") {
     return null;
   }
-  return value as HubEventEnvelope;
+  return value as HubStreamEvent;
 }
 
-/** Subscribe without a replay position. Each open starts a fresh observation. */
+/** Subscribe from `cursor` when provided; otherwise start at live events only. */
 export async function openEventStream({
   baseUrl,
   signal,
   handlers,
+  cursor,
 }: EventStreamOptions): Promise<EventStreamOutcome> {
   const headers: Record<string, string> = {
     Accept: "text/event-stream",
     "Cache-Control": "no-cache",
   };
+  const query = cursor
+    ? { after_event: cursor.eventSeq, epoch: cursor.epochId }
+    : undefined;
   let response: Response;
   try {
-    response = await fetch(buildUrl(baseUrl, "/v1/events"), {
+    response = await fetch(buildUrl(baseUrl, "/v1/events", query), {
       method: "GET",
       headers,
       signal,

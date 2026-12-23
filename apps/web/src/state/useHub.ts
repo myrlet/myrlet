@@ -22,11 +22,15 @@ import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type {
   GlobalSnapshot,
-  HubEventEnvelope,
+  HubStreamEvent,
   SnapshotTaskSummary,
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
+import {
+  notificationAlertFromEvent,
+  type HubNotificationAlert,
+} from "../model/hubNotifications";
 import { eventTaskId } from "./activityEvents";
 import { useCapabilities } from "./useCapabilities";
 import { useSpaces } from "./useSpaces";
@@ -69,6 +73,8 @@ async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, cont
 
 const EMPTY_TASKS: readonly SnapshotTaskSummary[] = [];
 const EMPTY_WORKERS: readonly WorkerRecord[] = [];
+/** Bound the in-memory transient alert queue; consumed alerts are never re-read. */
+const MAX_NOTIFICATION_ALERTS = 20;
 
 /**
  * Owns the authenticated Hub session, Snapshot, SSE loop, and Worker commands.
@@ -100,6 +106,8 @@ export function useHub() {
   /** Bumped when a `space.changed` hint asks for a fresh catalog read. */
   const [spaceRevision, setSpaceRevision] = useState(0);
   const [inboxRevision, setInboxRevision] = useState(0);
+  /** Recent high-signal stream alerts for the workspace Toast presenter. */
+  const [notificationAlerts, setNotificationAlerts] = useState<readonly HubNotificationAlert[]>([]);
 
   const clientRef = useRef<HubClient | null>(null);
   const restoreRef = useRef<AbortController | null>(null);
@@ -139,6 +147,8 @@ export function useHub() {
     clearSettingsRef.current();
     setCapabilityRevision(0);
     setSpaceRevision(0);
+    setInboxRevision(0);
+    setNotificationAlerts([]);
     resetActivityHintsRef.current();
     // Worker commands watch this to drop a stale enrollment code and its owner.
     setViewGeneration((generation) => generation + 1);
@@ -250,14 +260,25 @@ export function useHub() {
   }, [refreshAll]);
 
   const handleEvent = useCallback(
-    (envelope: HubEventEnvelope) => {
+    (envelope: HubStreamEvent) => {
+      const alert = notificationAlertFromEvent(envelope);
+      if (alert) {
+        setNotificationAlerts((current) => [
+          ...current.slice(-(MAX_NOTIFICATION_ALERTS - 1)),
+          alert,
+        ]);
+      }
       if (envelope.kind.startsWith("worker.")) {
         setWorkerRevision((value) => value + 1);
       }
       if (envelope.kind === "admin.credential_issued" || envelope.kind === "admin.credential_revoked") {
         setAccessRevision((value) => value + 1);
       }
-      if (envelope.kind === "inbox.changed") {
+      if (
+        envelope.kind === "inbox.changed" ||
+        envelope.kind === "inbox.attention_required" ||
+        envelope.kind === "chat.owner_mentioned"
+      ) {
         setInboxRevision(value => value + 1);
         return;
       }
@@ -306,8 +327,9 @@ export function useHub() {
     return () => document.removeEventListener("visibilitychange", visible);
   }, [refresh]);
 
-  /** Keep the subscription open while loading the initial view. Reconnects always
-   * invalidate every visible resource, even if no frame arrives afterwards. */
+  /** Keep the subscription open while loading the initial view. A resumed
+   * reconnect reconciles the visible Snapshot/detail/Activity reads; a stream
+   * gap (`resyncRequired`) upgrades to the full refresh, settings, and catalog reads. */
   const subscribe = useCallback((client: HubClient, controller: AbortController) => {
     streamRef.current?.abort();
     streamRef.current = controller;
@@ -318,18 +340,31 @@ export function useHub() {
       signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       void runEventLoop({
         client, signal, isLive,
-        onOpen: () => {
+        onOpen: (resumed) => {
           streamOpenRef.current = true;
           if (!opened) {
             opened = true;
             resolve();
           } else if (restoreRef.current) {
             refreshIntentRef.current = { selected: "full", settings: true, snapshot: true };
+          } else if (resumed) {
+            // A cursor-bearing reconnect replays missed frames; reconcile visible
+            // reads without the full settings/catalog refresh unless resyncRequired arrives.
+            noteActivityReconnect();
+            void refreshAll({ selected: "detail", snapshot: true });
           } else {
+            // No cursor was established before disconnect, so the Hub could not replay
+            // a gap and will not emit resyncRequired; reconcile with the full refresh.
             void refresh();
           }
         },
-        onEvent: handleEvent,
+        onEvent: (event) => {
+          if (event.kind === "resyncRequired") {
+            if (isLive()) void refresh();
+            return;
+          }
+          handleEvent(event);
+        },
         onClosed: () => {
           if (streamRef.current === controller) streamOpenRef.current = false;
         },
@@ -340,7 +375,7 @@ export function useHub() {
         setConnection,
       }).catch(reject);
     });
-  }, [failSession, handleEvent, refresh]);
+  }, [failSession, handleEvent, noteActivityReconnect, refresh, refreshAll]);
 
   const disconnect = useCallback(() => {
     clientRef.current = null;
@@ -611,6 +646,8 @@ export function useHub() {
     failSession,
     refresh,
     refreshSnapshot,
+    /** Recent high-signal stream alerts for lightweight, actionable Toasts. */
+    notificationAlerts,
     /** Latest Activity invalidation hint; `null` until the first one arrives. */
     activityHint,
 

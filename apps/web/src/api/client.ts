@@ -62,7 +62,7 @@ import type {
   WorkerUpdateResponse,
 } from "./types";
 import { openEventStream } from "./events";
-import type { EventStreamHandlers, EventStreamOutcome } from "./events";
+import type { EventStreamCursor, EventStreamHandlers, EventStreamOutcome } from "./events";
 import {
   HubApiError,
   buildUrl,
@@ -578,11 +578,13 @@ export class HubClient {
   async openEvents(
     signal: AbortSignal,
     handlers: EventStreamHandlers,
+    cursor?: EventStreamCursor,
   ): Promise<EventStreamOutcome> {
     return openEventStream({
       baseUrl: this.baseUrl,
       signal,
       handlers,
+      cursor,
     });
   }
 

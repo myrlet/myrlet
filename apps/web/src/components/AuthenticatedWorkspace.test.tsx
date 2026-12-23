@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
+import type { HubNotificationAlert } from "../model/hubNotifications";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
 import { taskStateOf } from "../model/taskState";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
@@ -51,6 +52,8 @@ function Harness({
   logoutError = null,
   logoutPending = false,
   logout = () => undefined,
+  notificationAlerts = [],
+  notify = () => undefined,
 }: {
   readonly calls: (string | null)[];
   readonly client?: HubClient | null;
@@ -64,6 +67,8 @@ function Harness({
   readonly logoutError?: string | null;
   readonly logoutPending?: boolean;
   readonly logout?: () => void;
+  readonly notificationAlerts?: readonly HubNotificationAlert[];
+  readonly notify?: (message: string, tone?: "neutral" | "error", action?: { readonly label: string; readonly onAction: () => void }) => void;
 }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectTask = useCallback(
@@ -122,6 +127,7 @@ function Harness({
     adminAuthorization,
     updateSecurityTrust: async () => undefined,
     clientRef: { current: client },
+    notificationAlerts,
     activityHint: null,
   } as unknown as WorkspaceHub;
 
@@ -131,7 +137,7 @@ function Harness({
       baseUrl=""
       theme="system"
       onChangeTheme={() => undefined}
-      notify={() => undefined}
+      notify={notify}
     />
   );
 }
@@ -1144,4 +1150,60 @@ it("distinguishes parallel handoffs on the same PR and preserves untagged messag
   expect(rows).toHaveLength(2);
   expect(rows[0].textContent).toContain("UI pass");
   expect(rows[1].textContent).toContain("Unrelated note");
+});
+
+it("turns high-signal stream alerts into actionable navigation Toasts without overwriting state", async () => {
+  const calls: (string | null)[] = [];
+  const alerts: HubNotificationAlert[] = [
+    {
+      id: "1", kind: "task.finished", message: "Task finished · task-target", tone: "neutral",
+      target: { kind: "task", taskId: TARGET.id },
+    },
+    {
+      id: "2", kind: "task.failed", message: "Task failed · task-other", tone: "error",
+      target: { kind: "task", taskId: OTHER.id },
+    },
+    {
+      id: "3", kind: "inbox.attention_required", message: "Decision requested · task-target", tone: "neutral",
+      target: { kind: "inbox", taskId: TARGET.id, messageId: "msg-1" },
+    },
+    {
+      id: "4", kind: "chat.owner_mentioned", message: "Owner mentioned · general", tone: "neutral",
+      target: { kind: "chat", spaceId: "general", messageId: "msg-2" },
+    },
+    {
+      id: "5", kind: "worker.pending_approval", message: "Worker pending approval · builder", tone: "neutral",
+      target: { kind: "workers", workerId: WORKER.workerId },
+    },
+    {
+      id: "6", kind: "worker.offline", message: "Worker offline · builder", tone: "error",
+      target: { kind: "workers", workerId: WORKER.workerId },
+    },
+  ];
+  const notify = vi.fn();
+  render(<Harness calls={calls} notificationAlerts={alerts} notify={notify} />);
+  await waitFor(() => expect(notify).toHaveBeenCalledTimes(6));
+  const labels = notify.mock.calls.map((call) => call[2]?.label);
+  expect(labels).toEqual([
+    "Open Task", "Open Task", "Open Inbox", "Open Space Chat", "Open Workers", "Open Workers",
+  ]);
+  expect(notify.mock.calls[1][1]).toBe("error");
+
+  act(() => notify.mock.calls[0][2]?.onAction());
+  expect(calls).toContain(TARGET.id);
+
+  act(() => notify.mock.calls[2][2]?.onAction());
+  expect(useWorkspaceStore.getState().surface).toMatchObject({
+    kind: "inbox", taskId: TARGET.id, messageId: "msg-1",
+  });
+
+  act(() => notify.mock.calls[3][2]?.onAction());
+  expect(useWorkspaceStore.getState().surface).toMatchObject({
+    kind: "chat", source: { id: "msg-2", spaceId: "general" },
+  });
+
+  act(() => notify.mock.calls[4][2]?.onAction());
+  expect(useWorkspaceStore.getState().surface).toMatchObject({
+    kind: "workers", workerId: WORKER.workerId,
+  });
 });
