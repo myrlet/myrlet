@@ -16,7 +16,9 @@
 //! **Stale discard.** The queued frame carries a [`ControlGuard`]; the socket loop asks it
 //! before writing. A frame whose entry is already gone (timed out, cancelled, or preempted)
 //! is discarded, so it is never delivered late. A waiting entry has no frame queued until it
-//! becomes active.
+//! becomes active. A timeout before the frame is written answers `unavailable`
+//! (`workerOffline`), while a timeout after it was written answers `uncertain`
+//! (`replyTimeout`).
 //!
 //! **Connection fencing.** A reply is accepted only from the connection the request was
 //! queued on, matching `replyTo`, `requestId` and `operation`. When that connection ends or
@@ -123,7 +125,7 @@ pub struct ControlRelay {
 enum Abandoned {
     Absent,
     Waiting,
-    Active,
+    Active { written: bool },
 }
 
 impl ControlRelay {
@@ -511,7 +513,7 @@ impl ControlRelay {
             }
             drop(state);
             cleanup(&mut self.lock(), worker_id);
-            return Abandoned::Active;
+            return Abandoned::Active { written };
         }
         Abandoned::Absent
     }
@@ -655,8 +657,13 @@ impl ControlWaiter {
                 Abandoned::Waiting => {
                     ControlAnswer::bare(ControlOutcome::Rejected, ControlReason::ControlBusy)
                 }
-                Abandoned::Active => {
+                Abandoned::Active { written: true } => {
                     ControlAnswer::bare(ControlOutcome::Uncertain, ControlReason::ReplyTimeout)
+                }
+                // The frame was queued but the socket never marked it written; dropping the
+                // entry makes the stale frame discard, so nothing was delivered.
+                Abandoned::Active { written: false } => {
+                    ControlAnswer::bare(ControlOutcome::Unavailable, ControlReason::WorkerOffline)
                 }
                 // Settled concurrently with the timeout: the answer is already in the channel.
                 Abandoned::Absent => receiver.try_recv().unwrap_or_else(|_| lost()),

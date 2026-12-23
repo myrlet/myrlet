@@ -2,7 +2,7 @@
 //! (`hub-api.md#live-task-control`, `worker-protocol.md#live-harness-control`).
 //!
 //! Only an explicit `controlBusy` rejection, an explicit `workerOffline`/unavailable with
-//! proof no frame was queued, and a Hub HTTP 503 `ServiceUnavailable` that guarantees no
+//! proof no frame was written, and a Hub HTTP 503 `ServiceUnavailable` that guarantees no
 //! acceptance or relay are retried. Every attempt reuses the exact same `requestId` and
 //! request body. `uncertain`, `replyTimeout`, `connectionChanged`,
 //! `nativeDeliveryUnknown`, `requestInFlight`, and all permanent outcomes — including

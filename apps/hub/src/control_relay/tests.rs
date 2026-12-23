@@ -244,7 +244,15 @@ async fn a_timed_out_active_frame_is_never_written_and_promotes_the_next() {
     let w1 = submit(&relay, &worker, "conn_a", &tx, &first, "msg_1").unwrap();
     let w2 = submit(&relay, &worker, "conn_a", &tx, &second, "msg_2").unwrap();
     let outbound = rx.try_recv().unwrap();
-    assert_eq!(w1.wait().await.reason, Some(ControlReason::ReplyTimeout));
+    let answer = w1.wait().await;
+    assert_eq!(
+        (answer.outcome, answer.reason),
+        (
+            ControlOutcome::Unavailable,
+            Some(ControlReason::WorkerOffline)
+        ),
+        "a timeout before the frame was written proves non-delivery"
+    );
     assert!(
         !outbound.writable(),
         "the stale frame is discarded at the socket"
@@ -295,7 +303,12 @@ async fn an_abandoned_written_active_request_does_not_promote_a_waiter() {
     let w3 = submit(&timed_relay, &worker, "conn_a", &tx, &third, "msg_3").unwrap();
     let w4 = submit(&timed_relay, &worker, "conn_a", &tx, &fourth, "msg_4").unwrap();
     next_written(&mut rx);
-    assert_eq!(w3.wait().await.reason, Some(ControlReason::ReplyTimeout));
+    let answer = w3.wait().await;
+    assert_eq!(
+        (answer.outcome, answer.reason),
+        (ControlOutcome::Uncertain, Some(ControlReason::ReplyTimeout)),
+        "a timeout after the frame was written stays uncertain"
+    );
     let rejected = w4.wait().await;
     assert_eq!(
         (rejected.outcome, rejected.reason),
@@ -598,6 +611,43 @@ async fn an_interrupt_preempts_an_active_unwritten_append_frame() {
         reply(&paused, ControlOutcome::Accepted)
     ));
     assert_eq!(wp.wait().await.outcome, ControlOutcome::Accepted);
+}
+
+#[tokio::test]
+async fn an_unwritten_interrupt_timeout_is_unavailable_and_fails_its_barrier() {
+    let relay = relay(20);
+    let worker = WorkerId::new(WORKER).unwrap();
+    let (tx, mut rx) = mpsc::channel(8);
+    let paused = interrupt("task_1", "req_pause");
+    let later = request("task_1", "req_after");
+    let wp = submit(&relay, &worker, "conn_a", &tx, &paused, "msg_p").unwrap();
+    let outbound = rx.try_recv().expect("the interrupt frame is queued");
+    // Never marked written before the timeout.
+    let wl = submit(&relay, &worker, "conn_a", &tx, &later, "msg_after").unwrap();
+    let timed_out = wp.wait().await;
+    assert_eq!(
+        (timed_out.outcome, timed_out.reason),
+        (
+            ControlOutcome::Unavailable,
+            Some(ControlReason::WorkerOffline)
+        ),
+        "an unwritten interrupt that timed out was never delivered"
+    );
+    assert!(
+        !outbound.writable(),
+        "the preempted stale frame is discarded"
+    );
+    let failed = wl.wait().await;
+    assert_eq!(
+        (failed.outcome, failed.reason),
+        (
+            ControlOutcome::Rejected,
+            Some(ControlReason::InterruptFailed)
+        ),
+        "the unconfirmed interrupt still fails its barrier"
+    );
+    assert!(rx.try_recv().is_err(), "a barrier Append is never queued");
+    assert_eq!(relay.pending_for(&worker), 0);
 }
 
 #[tokio::test]
