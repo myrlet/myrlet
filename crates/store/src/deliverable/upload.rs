@@ -56,7 +56,7 @@ pub(crate) fn publish(
         confirmed: true,
     };
     let tx = conn.transaction()?;
-    crate::access::require_upload(&tx, worker_id, task_id)?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
     validate_source_round(&tx, task_id, request.source_round_number)?;
     let dir = ensure_task_dir(root, task_id)?;
     let published = final_path(root, task_id, artifact_id)?;

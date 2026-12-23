@@ -3,7 +3,7 @@
 use rusqlite::Connection;
 use subtle::ConstantTimeEq;
 
-use protocol::{PermissionTier, TaskId, WorkerId};
+use protocol::{PermissionTier, TaskId, WorkerApprovalStatus, WorkerId};
 
 use crate::error::StoreError;
 use crate::workers::{load_worker, WorkerRow};
@@ -26,6 +26,19 @@ pub fn require_active_worker(
     Ok(worker)
 }
 
+/// Whether an active Worker is approved and recorded as this Task's claimant.
+///
+/// A re-paired identity starts a fresh pending trust decision: its old claims grant no
+/// authority until an Admin approves the Worker again.
+pub(crate) fn approved_claimant(
+    conn: &Connection,
+    worker: &WorkerRow,
+    task_id: &TaskId,
+) -> Result<bool, StoreError> {
+    Ok(worker.approval == WorkerApprovalStatus::Approved
+        && crate::scoped::worker_claimed(conn, &worker.worker_id, task_id)?)
+}
+
 /// Require the authenticated Worker to be unrevoked and the Task's claimant.
 ///
 /// The claim check does not load the Task, so a missing Task and a Task claimed by another
@@ -36,12 +49,7 @@ pub fn require_claimant(
     task_id: &TaskId,
 ) -> Result<(), StoreError> {
     let worker = require_active_worker(conn, worker_id)?;
-    // A re-paired identity starts a fresh pending trust decision: its old claims grant no
-    // authority until an Admin approves the Worker again.
-    if worker.approval != protocol::WorkerApprovalStatus::Approved {
-        return Err(StoreError::Unauthorized);
-    }
-    if !crate::scoped::worker_claimed(conn, worker_id, task_id)? {
+    if !approved_claimant(conn, &worker, task_id)? {
         return Err(StoreError::Unauthorized);
     }
     Ok(())
@@ -89,11 +97,6 @@ impl WorkerProof {
         }
         Ok(worker)
     }
-}
-
-/// Recheck a Worker bearer proof for a direct-HTTP/Remote-MCP mutation boundary.
-pub fn verify_worker_proof(conn: &Connection, proof: &WorkerProof) -> Result<(), StoreError> {
-    proof.verify(conn).map(|_| ())
 }
 
 impl Coordinator {
@@ -148,13 +151,4 @@ impl Coordinator {
 pub enum WorkerView {
     Admin,
     Owner,
-}
-
-/// Cheap claimant check for streaming ingress, repeated at publication.
-pub(crate) fn require_upload(
-    conn: &Connection,
-    worker: &WorkerId,
-    id: &TaskId,
-) -> Result<(), StoreError> {
-    require_claimant(conn, worker, id)
 }

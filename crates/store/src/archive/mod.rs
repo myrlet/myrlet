@@ -201,7 +201,7 @@ pub(crate) fn publish(
     use rusqlite::{params, OptionalExtension};
 
     let tx = conn.transaction()?;
-    crate::access::require_upload(&tx, worker, id)?;
+    crate::access::require_claimant(&tx, worker, id)?;
     let existing: Option<(i64, String, i64, Option<i64>)> = tx
         .query_row(
             "SELECT raw_length, raw_sha256, compressed_length, pruned_at_ms \

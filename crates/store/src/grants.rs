@@ -42,38 +42,33 @@ fn load_explicit_level(
         .transpose()
 }
 
-/// The Worker's effective access level on one Space.
+/// Whether the Worker has at least `required` access on the Space.
 ///
 /// A revoked Worker has no access. An approved Worker receives `collaborate` on
 /// `general`; every other Space requires an explicit grant row. A pending Worker may hold
 /// an explicit grant but receives no implicit `general` access.
-pub fn effective_level(
-    conn: &Connection,
-    worker_id: &WorkerId,
-    space_id: &SpaceId,
-) -> Result<Option<SpaceAccessLevel>, StoreError> {
-    let worker = match load_worker(conn, worker_id) {
-        Ok(worker) => worker,
-        Err(StoreError::NotFound) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    if worker.revoked {
-        return Ok(None);
-    }
-    if space_id.as_str() == GENERAL_SPACE_ID && worker.approval == WorkerApprovalStatus::Approved {
-        return Ok(Some(SpaceAccessLevel::Collaborate));
-    }
-    Ok(load_explicit_level(conn, space_id, worker_id)?.map(|(level, _, _)| level))
-}
-
-/// Whether the Worker has at least `required` access on the Space.
 pub fn has_access(
     conn: &Connection,
     worker_id: &WorkerId,
     space_id: &SpaceId,
     required: SpaceAccessLevel,
 ) -> Result<bool, StoreError> {
-    Ok(effective_level(conn, worker_id, space_id)?.is_some_and(|level| level.covers(required)))
+    let worker = match load_worker(conn, worker_id) {
+        Ok(worker) => worker,
+        Err(StoreError::NotFound) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if worker.revoked {
+        return Ok(false);
+    }
+    let level = if space_id.as_str() == GENERAL_SPACE_ID
+        && worker.approval == WorkerApprovalStatus::Approved
+    {
+        Some(SpaceAccessLevel::Collaborate)
+    } else {
+        load_explicit_level(conn, space_id, worker_id)?.map(|(level, _, _)| level)
+    };
+    Ok(level.is_some_and(|level| level.covers(required)))
 }
 
 /// Whether the Worker is approved for the implicit `general` grant.
@@ -91,11 +86,23 @@ pub fn is_approved(conn: &Connection, worker_id: &WorkerId) -> Result<bool, Stor
 /// access and the Worker ID. Callers append those values in the same order as the
 /// surrounding query's filters.
 pub fn readable_clause(space_expr: &str) -> String {
+    readable_clause_with(space_expr, "?", "?")
+}
+
+/// The same readable-Space predicate with caller-chosen SQL parameter placeholders.
+///
+/// Broader queries that already number their own parameters use this to keep one predicate
+/// implementation without renumbering the surrounding statement.
+pub(crate) fn readable_clause_with(
+    space_expr: &str,
+    approved_param: &str,
+    worker_param: &str,
+) -> String {
     format!(
-        "((? = 1 AND {space_expr} = '{GENERAL_SPACE_ID}') OR EXISTS ( \
+        "(({approved_param} = 1 AND {space_expr} = '{GENERAL_SPACE_ID}') OR EXISTS ( \
              SELECT 1 FROM space_worker_grants g \
              JOIN workers w ON w.worker_id = g.worker_id AND w.revoked = 0 \
-             WHERE g.worker_id = ? AND g.space_id = {space_expr} \
+             WHERE g.worker_id = {worker_param} AND g.space_id = {space_expr} \
          ))"
     )
 }
@@ -106,21 +113,11 @@ pub fn list_spaces_for_worker(
     worker_id: &WorkerId,
 ) -> Result<Vec<SpaceId>, StoreError> {
     let approved = is_approved(conn, worker_id)?;
-    let worker_revoked = match load_worker(conn, worker_id) {
-        Ok(worker) => worker.revoked,
-        Err(StoreError::NotFound) => true,
-        Err(error) => return Err(error),
-    };
-    if worker_revoked {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT s.id FROM spaces s \
-         WHERE ((?1 = 1 AND s.id = 'general') \
-                OR EXISTS (SELECT 1 FROM space_worker_grants g \
-                           WHERE g.worker_id = ?2 AND g.space_id = s.id)) \
-         ORDER BY s.id ASC",
-    )?;
+    let sql = format!(
+        "SELECT s.id FROM spaces s WHERE {} ORDER BY s.id ASC",
+        readable_clause("s.id")
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![approved, worker_id.as_str()], |row| {
         row.get::<_, String>(0)
     })?;
