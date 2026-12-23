@@ -203,7 +203,7 @@
 :is(.activity-list, .activity-round-events) > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 260px;
-  &:not([data-expanded]) { block-size: calc(2 * var(--space-6)); }
+  &:not([data-expanded]) { contain-intrinsic-block-size: calc(2 * var(--space-6)); }
 }
 .log-line {
   width: 100%;

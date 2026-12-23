@@ -13,7 +13,6 @@ import {
   structuredInput,
   toolCategory,
 } from "../activityFacts";
-import { formatDurationMs } from "../../../format";
 import { safeHttpUrl } from "../../../model/triage";
 import { IoBlock, MetaLine } from "./rowParts";
 
@@ -92,7 +91,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
       const text = reasoningText(data);
       return (
         <div className="activity-row-body">
-          <MetaLine parts={[activeStatusLabel(item), ...reasoningMeta(data).filter(part => part !== formatDurationMs(data.durationMs))]} />
+          <MetaLine parts={[activeStatusLabel(item), ...reasoningMeta(data, { omitDuration: true })]} />
           {summary !== null ? (
             <div className="activity-reasoning-block">
               <span className="activity-io-label">Provider display summary</span>

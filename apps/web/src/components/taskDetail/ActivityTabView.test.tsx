@@ -468,7 +468,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(supplied?.textContent).not.toContain("No summary supplied");
 
     const metadataOnly = container.querySelector<HTMLElement>('li[data-seq="1"]');
-    expect(metadataOnly?.textContent).toContain("No summary supplied · 1.2s · ~40 tokens");
+    expect(metadataOnly?.textContent).toContain("No summary supplied · ~40 tokens");
 
     const rawOnly = container.querySelector<HTMLElement>('li[data-seq="2"]');
     expect(rawOnly?.textContent).toContain("No summary supplied");
@@ -1214,12 +1214,16 @@ describe("ActivityTabView issue 355 presentation", () => {
       "2 reasoning steps · no summary supplied · ~50 tokens",
     );
     expect(groupSummary?.querySelector(".activity-duration-badge")?.textContent).toBe("2.0s");
-    expect(container.querySelector<HTMLElement>('li[data-seq="1"]')?.textContent).toContain(
-      "No summary supplied · 1.2s · ~40 tokens",
-    );
-    expect(container.querySelector<HTMLElement>('li[data-seq="2"]')?.textContent).toContain(
-      "No summary supplied · 800ms · ~10 tokens",
-    );
+    const firstMetadataRow = container.querySelector<HTMLElement>('li[data-seq="1"]');
+    expect(firstMetadataRow?.textContent).toContain("No summary supplied · ~40 tokens");
+    expect(firstMetadataRow?.textContent?.match(/1\.2s/g)).toHaveLength(1);
+    expect(firstMetadataRow?.querySelector(".activity-duration-badge")?.textContent).toBe("1.2s");
+    expect(firstMetadataRow?.querySelector(".activity-toggle")?.getAttribute("aria-label")?.match(/1\.2s/g)).toHaveLength(1);
+    const secondMetadataRow = container.querySelector<HTMLElement>('li[data-seq="2"]');
+    expect(secondMetadataRow?.textContent).toContain("No summary supplied · ~10 tokens");
+    expect(secondMetadataRow?.textContent?.match(/800ms/g)).toHaveLength(1);
+    expect(secondMetadataRow?.querySelector(".activity-duration-badge")?.textContent).toBe("800ms");
+    expect(secondMetadataRow?.querySelector(".activity-toggle")?.getAttribute("aria-label")?.match(/800ms/g)).toHaveLength(1);
     const summaryRow = container.querySelector<HTMLElement>('li[data-seq="3"]');
     expect(summaryRow?.closest(".activity-reasoning-group")).toBeNull();
     expect(summaryRow?.textContent).toContain("Provider summary");

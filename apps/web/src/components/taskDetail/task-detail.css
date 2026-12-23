@@ -357,8 +357,11 @@
 }
 
 .activity-duration-badge {
+  min-inline-size: 7ch;
   font-size: var(--text-2xs);
   color: var(--text-muted);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

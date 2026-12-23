@@ -42,6 +42,21 @@ it("only reads calls on demand and never assigns unscoped or unrelated events to
   expect(openActivity).toHaveBeenCalledOnce();
 });
 
+it("scales each call duration against every loaded call in the round", async () => {
+  const task = makeTaskRecord("duration", {status: "finished", rounds: emptyRoundStats({observed: 1, settled: 1}), activityCount: 5});
+  const durations = [100, 40, 20, 20, 20];
+  const items: ActivityItem[] = durations.map((durationMs, i) => ({seq: i + 1, roundNumber: 1, kind: "toolCall", data: {
+    name: "Bash", category: "shell", status: "completed", input: {command: `run ${i + 1}`}, output: "ok", durationMs}}));
+  const getTaskActivity = vi.fn(async () => ({items, nextSeq: null, truncated: false}));
+  render(<ExecutionRecord task={task} clientRef={{current: {getTaskActivity} as unknown as HubClient}} onCopyText={vi.fn()}
+    openRound={vi.fn()} openActivity={vi.fn()} history={{...idleHistory, rounds: [round(task.id, 1, 5)]}} />);
+  fireEvent.click(screen.getByRole("button", {name: /^Round 1/}));
+  await screen.findByRole("button", {name: "Show all 5 loaded calls"});
+  // Round span is 90ms; loaded total is 200ms, including hidden calls. 20ms is 10%, not 33% or 22%.
+  const bar = document.querySelector('[data-seq="3"] .activity-duration-track i') as HTMLElement | null;
+  expect(bar?.style.width).toBe("10%");
+});
+
 it("distinguishes missing telemetry from a measured zero", () => {
   setup(undefined);
   expect(screen.getByText("Calls unreported")).toBeTruthy();
