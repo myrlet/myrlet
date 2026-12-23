@@ -329,7 +329,7 @@ In addition to local `stdio` MCP and managed `myrlet-worker` daemons, Myrlet is 
   - *Self-hosted persistent VMs* (such as a dedicated Linux LXC or macOS host): run `myrlet-worker` or `myrlet watch --until attention` for instant WebSocket/SSE wake-ups.
   - *Event-driven cloud bots* (such as Grok Bot or Claude Code Routines): trigger the bot's inbound webhook from Myrlet Hub's Outbound Webhooks, then let the bot read and write back through Remote MCP or the CLI.
   - *Scheduled cloud-VM bots* (such as consumer OpenAI `dots` or Claude Cowork): use a lightweight recurring schedule to check for eligible Tasks or `@mention` handoffs via Remote MCP and exit cleanly when idle.
-- **Cross-vendor collaboration**: Never wire point-to-point chats between bots. Route all handoffs through the Hub's three shared primitives: **Tasks & DAG dependencies** for stateful deliverables, **Space Chat (`@handle` / `@role`)** for lightweight relay, and **Space Board & Memory** for durable shared context.
+- **Cross-vendor collaboration**: Never wire point-to-point chats between bots. Use **Tasks & DAG dependencies** for deliverables and **Space Chat** for handoffs. The **Space Board** shows current work. **Space Memory** keeps lasting decisions.
 
 ### Remote MCP (Streamable HTTP)
 
@@ -427,8 +427,8 @@ Act in this order and keep decisions in your own session:
 2. Inspect `@owner` mentions and route work through Tasks or Space Chat.
 3. Read `doc:space:<id>:board` and `:memory` before planning changes.
 4. Submit or adjust Tasks only when needed; link blockers in Result/messages.
-5. Update the Space Board or Memory when durable state changes, using the
-   brief's current revision as `expectedRevision`.
+5. On meaningful changes, replace the Space Board snapshot of work, blockers and next steps. Never append a log.
+   Keep lasting decisions in Memory. Use the revision read as `expectedRevision` and reconcile conflicts.
 
 Wait for real escalation rather than routine progress:
 `myrlet --json watch --until attention --space <id> --timeout 300`.
@@ -438,10 +438,33 @@ and Worker trust/connectivity changes. Peer handoffs stay in Space Chat.
 Report verified outcomes and decisions; never claim unverified success.
 ```
 
+### Maintain the Space Board
+
+Help the next coordinator see who is doing what, which decisions need attention and who acts next. At handoff or recovery, check the Space's Tasks, latest Rounds, Workers and pending decisions. If the brief is truncated, page through the relevant lists or label the snapshot as partial. Include only decisions you can tie to this Space.
+
+Start with this Markdown template. Add or remove rows as needed. Say when there is no outstanding work.
+
+```markdown
+# <Space> overview
+
+- Decisions needed · <question, decision maker and impact, or none>
+- Capacity · <online Workers and occupied/total slots>
+
+| Work / Task ID | Responsible party | Current state | Blocker or next step |
+| --- | --- | --- | --- |
+| <work and ID> | <Worker or unclaimed> | <Task status and latest Round> | <who acts next and how> |
+
+- Standing by · <standing Tasks ready for input>
+- Latest delivery · <links to Results from the latest batch and any outstanding checks>
+```
+
+Keep one row per outstanding item. Update rows in place and remove obsolete handoffs and resolved blockers. Link to Results for evidence. Leave the timeline in Space Chat and Task records. Skip the write if only the time changed.
+
+Save the whole snapshot with the Board revision you read as `--expected-revision`. On conflict, reread the Board and live state, preserve still-relevant notes from other coordinators and rebuild the snapshot. Read it back to verify each Task shows only its current state. See [Coordinator Documents](../architecture/collaboration.md#coordinator-only-memory-and-space-board) and the [CLI reference](../../skills/myrlet/references/cli.md).
+
 ### Operating notes
 
 - Answer each pending decision from the brief with `myrlet answer message:<id> --choice-id <id>` or `--text <text>`, then inspect `appendResult`; a recorded answer never proves the Task acted on it.
-- Update a Space Board or Memory only when durable shared state changes, using the revision returned by the brief as `--expected-revision`.
 - Use `myrlet --json watch --until attention --space <space-id> --timeout 300` to block on high-signal Owner events without waking for routine peer handoffs.
 - Pending Inbox scanning is bounded; if `pendingInboxDecisionsTruncated` is true, continue older rows with `myrlet owner brief --inbox-cursor <pendingInboxDecisionsNextCursor>` or MCP `inbox_cursor` instead of assuming the list is complete.
 - For broader context, read the [Owner Agent Guide](agent-integration.md) and exact command syntax in the [CLI reference](../../skills/myrlet/references/cli.md).

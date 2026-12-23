@@ -56,6 +56,12 @@ configured. Check live Tasks and Workers before routing. Require capabilities fo
 tools. A preferred Worker is a soft preference. Ordinary Workers rely on their Task Context
 and ask the coordinator for missing instructions.
 
+When maintaining the [Space Board](https://github.com/myrlet/myrlet/blob/main/docs/guides/agent-integration.md#maintain-the-space-board),
+replace the snapshot only when the work changes. Keep one row per open item with its Task ID,
+responsible Worker, current state and next action. Keep history in Chat and Task records and
+lasting decisions in Space Memory. Use the revision you read as `--expected-revision`.
+On conflict, reread and reconcile before writing.
+
 Before posting, check the entire message, including pasted text.
 
 - **Log only.** Omit mentions. Use a bare Task ID. A passive entry stays on the timeline.
