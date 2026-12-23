@@ -174,13 +174,22 @@ pub(crate) fn changed_event(now_ms: i64) -> HubEventEnvelope {
     invalidation(EVENT_INBOX_CHANGED, serde_json::json!({}), now_ms)
 }
 
+/// One Inbox create commit: the message, invalidation, replay flag, and the post-commit
+/// high-signal notification occurrence when this was a fresh attention-creating commit.
+pub(crate) struct InboxCreateOutcome {
+    pub message: InboxMessage,
+    pub event: Option<HubEventEnvelope>,
+    pub replay: bool,
+    pub notification: Option<protocol::EventOccurrence>,
+}
+
 pub(crate) fn create_message(
     conn: &mut Connection,
     key: &str,
     caller: &Coordinator,
     request: &CreateMessageRequest,
     now_ms: i64,
-) -> Result<InboxMutation, StoreError> {
+) -> Result<InboxCreateOutcome, StoreError> {
     request
         .validate()
         .map_err(|e| StoreError::invalid(e.to_string()))?;
@@ -193,7 +202,12 @@ pub(crate) fn create_message(
     }
     let scope = IdempotencyScope::new("inbox.create", Some(sender), key);
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
-        return Ok((serde_json::from_str(&hit.response_json)?, None, true));
+        return Ok(InboxCreateOutcome {
+            message: serde_json::from_str(&hit.response_json)?,
+            event: None,
+            replay: true,
+            notification: None,
+        });
     }
     let space_id = crate::task_row::load_task(&tx, &request.task_id)?.space_id;
     let decision_json = request
@@ -226,10 +240,8 @@ pub(crate) fn create_message(
             now_ms
         ],
     )?;
-    if protocol::is_inbox_attention(&message) {
-        let occurrence = protocol::EventOccurrence::inbox_attention(&message, space_id, now_ms);
-        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
-    }
+    let notification = protocol::is_inbox_attention(&message)
+        .then(|| protocol::EventOccurrence::inbox_attention(&message, space_id, now_ms));
     record_idempotency(
         &tx,
         scope,
@@ -238,7 +250,12 @@ pub(crate) fn create_message(
         now_ms,
     )?;
     tx.commit()?;
-    Ok((message, Some(changed_event(now_ms)), false))
+    Ok(InboxCreateOutcome {
+        message,
+        event: Some(changed_event(now_ms)),
+        replay: false,
+        notification,
+    })
 }
 
 pub(crate) fn update_message(

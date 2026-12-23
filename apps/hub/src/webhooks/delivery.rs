@@ -1,0 +1,281 @@
+//! Per-target delivery attempts, retry backoff, dynamic subscription checks, and receipts.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use protocol::{
+    EventOccurrence, EventPrincipalKind, WebhookDeliveryReceipt, WEBHOOK_ID_HEADER,
+    WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER,
+};
+use store::StoredSubscription;
+
+use super::{elapsed_ms, signature_header, AttemptOutcome, Webhook, Webhooks};
+use crate::mcp::events::callback::{CallbackError, SignedCallbackHeaders};
+
+impl Webhooks {
+    pub(super) async fn deliver_static(
+        self: &Arc<Self>,
+        webhook: &Webhook,
+        occurrence: &EventOccurrence,
+        body: &[u8],
+    ) {
+        let event_name = occurrence.data.event_name();
+        let attempts_total = self.timing.retry_delays_ms.len() + 1;
+        let mut made = 0u32;
+        let mut started: Option<Instant> = None;
+        let mut outcome = AttemptOutcome::transport();
+        for attempt in 0..attempts_total {
+            let Ok(permit) = self.in_flight.clone().acquire_owned().await else {
+                return;
+            };
+            if started.is_none() {
+                started = Some(Instant::now());
+            }
+            made += 1;
+            let timestamp_secs = protocol::now_ms().max(0) / 1_000;
+            outcome = self
+                .attempt_static(webhook, &occurrence.event_id, body, timestamp_secs)
+                .await;
+            drop(permit);
+            if outcome.error.is_none() || !outcome.retryable {
+                break;
+            }
+            let Some(delay_ms) = self.timing.retry_delays_ms.get(attempt) else {
+                break;
+            };
+            if *delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+            }
+        }
+        let latency_ms = started.map(elapsed_ms).unwrap_or(0);
+        self.record_receipt(
+            occurrence.event_id.clone(),
+            webhook.id.clone(),
+            event_name.as_str().to_owned(),
+            made,
+            outcome,
+            latency_ms,
+        );
+        if let Some(reason) = outcome.error {
+            tracing::warn!(
+                webhook = %webhook.id,
+                event = event_name.as_str(),
+                event_id = %occurrence.event_id,
+                attempts = made,
+                reason,
+                "outbound webhook delivery failed"
+            );
+        }
+    }
+
+    pub(super) async fn attempt_static(
+        &self,
+        webhook: &Webhook,
+        event_id: &str,
+        body: &[u8],
+        timestamp_secs: i64,
+    ) -> AttemptOutcome {
+        let mut request = self
+            .client
+            .post(&webhook.url)
+            .timeout(Duration::from_millis(self.timing.timeout_ms))
+            .header("Content-Type", "application/json")
+            .header(WEBHOOK_ID_HEADER, event_id)
+            .header(WEBHOOK_TIMESTAMP_HEADER, timestamp_secs.to_string())
+            .body(body.to_vec());
+        if let Some(secret) = &webhook.secret {
+            request = request.header(
+                WEBHOOK_SIGNATURE_HEADER,
+                signature_header(secret.bytes(), event_id, timestamp_secs, body),
+            );
+        }
+        match request.send().await {
+            Ok(response) => AttemptOutcome::status(response.status().as_u16()),
+            Err(error) if error.is_timeout() => AttemptOutcome::timeout(),
+            Err(_) => AttemptOutcome::transport(),
+        }
+    }
+
+    pub(super) async fn deliver_dynamic(
+        self: &Arc<Self>,
+        subscription_id: &str,
+        occurrence: &EventOccurrence,
+        body: &[u8],
+    ) {
+        let event_name = occurrence.data.event_name();
+        let attempts_total = self.timing.retry_delays_ms.len() + 1;
+        let mut made = 0u32;
+        let mut started: Option<Instant> = None;
+        let mut outcome = AttemptOutcome::transport();
+        for attempt in 0..attempts_total {
+            let now_ms = protocol::now_ms();
+            let loaded = match self
+                .store
+                .mcp_event_subscription_with_key(subscription_id.to_owned())
+                .await
+            {
+                Ok(loaded) => loaded,
+                Err(error) => {
+                    tracing::warn!(%error, "MCP Events subscription load failed");
+                    return;
+                }
+            };
+            let Some((subscription, signing_key)) = loaded else {
+                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
+                return;
+            };
+            if !subscription.is_active(now_ms) {
+                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
+                return;
+            }
+            if !self.principal_authorized(&subscription).await {
+                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
+                return;
+            }
+            let Some(signing_key) = signing_key else {
+                tracing::warn!(
+                    subscription = %subscription.id,
+                    event = event_name.as_str(),
+                    "MCP Events signing key is unavailable; delivery dropped"
+                );
+                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
+                return;
+            };
+            let Ok(permit) = self.in_flight.clone().acquire_owned().await else {
+                return;
+            };
+            if started.is_none() {
+                started = Some(Instant::now());
+            }
+            made += 1;
+            let timestamp_secs = now_ms.max(0) / 1_000;
+            let headers = SignedCallbackHeaders {
+                webhook_id: occurrence.event_id.clone(),
+                webhook_timestamp: timestamp_secs.to_string(),
+                webhook_signature: signing_key.signature_header(
+                    &occurrence.event_id,
+                    timestamp_secs,
+                    body,
+                ),
+                subscription_id: subscription.id.clone(),
+            };
+            let attempt_outcome = match self
+                .callback
+                .post(
+                    &subscription.callback_url,
+                    &headers,
+                    body,
+                    false,
+                    Duration::from_millis(self.timing.timeout_ms),
+                )
+                .await
+            {
+                Ok(response) => AttemptOutcome::status(response.status),
+                Err(error) => classify_callback_error(error),
+            };
+            drop(permit);
+            outcome = attempt_outcome;
+            if outcome.error.is_none() || !outcome.retryable {
+                break;
+            }
+            let Some(delay_ms) = self.timing.retry_delays_ms.get(attempt) else {
+                break;
+            };
+            if *delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+            }
+        }
+        self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
+    }
+
+    async fn principal_authorized(&self, subscription: &StoredSubscription) -> bool {
+        if !self.mcp.enabled {
+            return false;
+        }
+        match subscription.principal_kind {
+            EventPrincipalKind::Admin => {
+                if !self.mcp.allow_admin_token {
+                    return false;
+                }
+                self.store
+                    .admin_credential_exists(subscription.principal_id.clone())
+                    .await
+                    .unwrap_or(false)
+            }
+            EventPrincipalKind::OAuth => self
+                .mcp
+                .oauth
+                .as_ref()
+                .is_some_and(|oauth| oauth.allows_principal(&subscription.principal_id)),
+        }
+    }
+
+    fn finish_suppressed(
+        &self,
+        occurrence: &EventOccurrence,
+        subscription_id: &str,
+        made: u32,
+        started: Option<Instant>,
+        outcome: AttemptOutcome,
+    ) {
+        if made == 0 {
+            return;
+        }
+        let latency_ms = started.map(elapsed_ms).unwrap_or(0);
+        self.record_receipt(
+            occurrence.event_id.clone(),
+            subscription_id.to_owned(),
+            occurrence.data.event_name().as_str().to_owned(),
+            made,
+            outcome,
+            latency_ms,
+        );
+        if let Some(reason) = outcome.error {
+            tracing::warn!(
+                subscription = %subscription_id,
+                event = occurrence.data.event_name().as_str(),
+                event_id = %occurrence.event_id,
+                attempts = made,
+                reason,
+                "MCP Events delivery failed"
+            );
+        }
+    }
+
+    pub(super) fn record_receipt(
+        &self,
+        event_id: String,
+        webhook_id: String,
+        event_type: String,
+        attempts: u32,
+        outcome: AttemptOutcome,
+        latency_ms: u64,
+    ) {
+        self.receipts.record(WebhookDeliveryReceipt {
+            event_id,
+            webhook_id,
+            event_type,
+            status_code: outcome.status_code,
+            attempts,
+            latency_ms,
+            timestamp_ms: protocol::now_ms(),
+            error: outcome.error.map(str::to_owned),
+        });
+    }
+}
+
+fn classify_callback_error(error: CallbackError) -> AttemptOutcome {
+    match error {
+        CallbackError::Timeout => AttemptOutcome::timeout(),
+        CallbackError::Dns | CallbackError::Transport => AttemptOutcome::transport(),
+        CallbackError::Redirect => AttemptOutcome {
+            status_code: None,
+            error: Some("redirect refused"),
+            retryable: false,
+        },
+        CallbackError::BlockedAddress
+        | CallbackError::ChallengeFailed
+        | CallbackError::InvalidUrl(_)
+        | CallbackError::HttpStatus(_) => AttemptOutcome::terminal_transport(),
+    }
+}

@@ -1301,9 +1301,8 @@ CREATE INDEX IF NOT EXISTS idx_task_artifacts_receiving ON task_artifacts(create
     WHERE confirmed_at_ms IS NULL;
 "#;
 
-/// Remote MCP Events subscriptions and deliveries (`mcp-events.md`). The subscription row
-/// owns the encrypted Standard Webhooks signing key; the delivery row keeps one immutable
-/// external webhook body per `(subscription_id, event_id)`.
+/// Remote MCP Events subscriptions (`mcp-events.md`). The subscription row owns the
+/// encrypted Standard Webhooks signing key; delivery attempts stay in memory.
 const MCP_EVENTS_SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS mcp_event_subscriptions (
     id                TEXT PRIMARY KEY NOT NULL,
@@ -1326,40 +1325,16 @@ CREATE INDEX IF NOT EXISTS idx_mcp_event_subscriptions_event
     WHERE revoked_at_ms IS NULL;
 CREATE INDEX IF NOT EXISTS idx_mcp_event_subscriptions_principal
     ON mcp_event_subscriptions(principal_kind, principal_id);
-
--- One immutable external body per subscription and logical occurrence, plus bounded
--- attempt state. `status` is pending, delivered, failed, or suppressed; a suppressed or
--- terminal delivery never calls the callback again.
-CREATE TABLE IF NOT EXISTS mcp_event_deliveries (
-    subscription_id    TEXT NOT NULL REFERENCES mcp_event_subscriptions(id) ON DELETE CASCADE,
-    event_id           TEXT NOT NULL,
-    body               BLOB NOT NULL,
-    status             TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed', 'suppressed')),
-    attempts           INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
-    next_attempt_at_ms INTEGER NOT NULL,
-    lease_until_ms     INTEGER,
-    last_attempt_at_ms INTEGER,
-    terminal_reason    TEXT,
-    created_at_ms      INTEGER NOT NULL,
-    updated_at_ms      INTEGER NOT NULL,
-    PRIMARY KEY (subscription_id, event_id)
-);
-CREATE INDEX IF NOT EXISTS idx_mcp_event_deliveries_due
-    ON mcp_event_deliveries(next_attempt_at_ms)
-    WHERE status = 'pending';
 "#;
 
-/// Create the MCP Events tables for an existing recognized Myrlet database that predates
-/// them. A foreign or unsupported database is left untouched.
+/// Create the MCP Events subscription table and drop the superseded delivery outbox for an
+/// existing recognized Myrlet database. A foreign or unsupported database is left untouched.
 fn migrate_mcp_events_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
     if !is_myrlet_database(conn)? {
         return Ok(());
     }
-    if table_exists(conn, "mcp_event_subscriptions")? && table_exists(conn, "mcp_event_deliveries")?
-    {
-        return Ok(());
-    }
     let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("DROP TABLE IF EXISTS mcp_event_deliveries;")?;
     tx.execute_batch(MCP_EVENTS_SCHEMA)?;
     tx.commit()
 }
@@ -1454,7 +1429,7 @@ mod tests {
 
         initialize(&conn, false).unwrap();
         assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
-        assert!(table_exists(&conn, "mcp_event_deliveries").unwrap());
+        assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
         let kept: String = conn
             .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
                 row.get(0)
@@ -1465,7 +1440,47 @@ mod tests {
         initialize(&conn, false).unwrap();
         let names = table_names(&conn);
         assert!(names.contains(&"mcp_event_subscriptions".to_string()));
-        assert!(names.contains(&"mcp_event_deliveries".to_string()));
+        assert!(!names.contains(&"mcp_event_deliveries".to_string()));
+    }
+
+    #[test]
+    fn a_preceding_mcp_events_database_drops_the_delivery_outbox_and_keeps_subscriptions() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(&task_archives_ddl("task_archives"))
+            .unwrap();
+        conn.execute_batch(&messages_schema_sql()).unwrap();
+        conn.execute_batch(SEARCH_SCHEMA).unwrap();
+        conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE mcp_event_deliveries ( \
+                subscription_id TEXT NOT NULL, event_id TEXT NOT NULL, body BLOB NOT NULL, \
+                PRIMARY KEY (subscription_id, event_id)); \
+             INSERT INTO mcp_event_subscriptions \
+                (id, principal_kind, principal_id, event_name, filter_json, callback_url, \
+                 secret_nonce, secret_ciphertext, secret_version, created_at_ms, \
+                 updated_at_ms, expires_at_ms, revoked_at_ms) \
+                VALUES ('sub_kept', 'admin', 'adm_1', 'task.failed', '{}', \
+                        'https://example.test/hook', X'01', X'02', 1, 1, 1, 9999999999999, NULL); \
+             INSERT INTO mcp_event_deliveries VALUES ('sub_kept', 'evt_old', X'7b7d');",
+        )
+        .unwrap();
+        assert!(is_myrlet_database(&conn).unwrap());
+        initialize(&conn, false).unwrap();
+        assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
+        assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
+        let kept: String = conn
+            .query_row(
+                "SELECT id FROM mcp_event_subscriptions WHERE id = 'sub_kept'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, "sub_kept");
+        // Reopening is idempotent.
+        initialize(&conn, false).unwrap();
+        assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
+        assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
     }
 
     #[test]
@@ -1528,14 +1543,17 @@ mod tests {
             "inbox_answers",
             "admin_credentials",
             "mcp_event_subscriptions",
-            "mcp_event_deliveries",
         ] {
             assert!(
                 names.contains(&expected.to_string()),
                 "missing {expected}: {names:?}"
             );
         }
-        for removed in ["admin_device_requests", "worker_metric_samples"] {
+        for removed in [
+            "admin_device_requests",
+            "worker_metric_samples",
+            "mcp_event_deliveries",
+        ] {
             assert!(
                 !names.contains(&removed.to_string()),
                 "removed table {removed} remains: {names:?}"

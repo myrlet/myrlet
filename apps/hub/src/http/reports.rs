@@ -82,6 +82,9 @@ pub(super) async fn authorized_write(
     }
 }
 
+/// Output DTO, committed invalidations, and post-commit notification occurrences.
+pub(crate) type WorkerCommit<T> = (T, Vec<HubEventEnvelope>, Vec<protocol::EventOccurrence>);
+
 /// Read, authorize, fence, and commit one Worker HTTP write.
 ///
 /// The operation receives the Store handle, the authenticated Worker, the decoded request,
@@ -97,7 +100,7 @@ where
     Req: DeserializeOwned,
     Out: Serialize,
     F: FnOnce(Arc<HubStore>, WorkerId, Req, i64) -> Fut,
-    Fut: Future<Output = Result<(Out, Vec<HubEventEnvelope>), ApiError>>,
+    Fut: Future<Output = Result<WorkerCommit<Out>, ApiError>>,
 {
     let authorized = authorized_write(&state, &headers).await?;
     run_bounded(state.clone(), async move {
@@ -105,17 +108,21 @@ where
         let worker_id = authorized.worker_id;
         let presented = authorized.presented;
         let proof = authorized.proof;
-        let (output, events) = fenced_write(&state, &worker_id, presented.as_deref(), || {
-            let store = state.store.clone();
-            let worker_id = worker_id.clone();
-            let proof = proof.clone();
-            async move {
-                store.verify_worker_credential(proof).await?;
-                op(store, worker_id, request, now_ms()).await
-            }
-        })
-        .await?;
+        let (output, events, notifications) =
+            fenced_write(&state, &worker_id, presented.as_deref(), || {
+                let store = state.store.clone();
+                let worker_id = worker_id.clone();
+                let proof = proof.clone();
+                async move {
+                    store.verify_worker_credential(proof).await?;
+                    op(store, worker_id, request, now_ms()).await
+                }
+            })
+            .await?;
         state.publish_events(events);
+        for occurrence in notifications {
+            state.notify(occurrence);
+        }
         Ok(Json(output).into_response())
     })
     .await
@@ -128,11 +135,11 @@ pub(crate) async fn record_progress_op(
     task_id: protocol::TaskId,
     request: ProgressReportRequest,
     now_ms: i64,
-) -> Result<(ProgressReceipt, Vec<HubEventEnvelope>), ApiError> {
+) -> Result<WorkerCommit<ProgressReceipt>, ApiError> {
     Ok(store
         .record_progress(worker_id, task_id, request, now_ms)
         .await
-        .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
+        .map(|(receipt, event)| (receipt, event.into_iter().collect(), Vec::new()))?)
 }
 
 /// Shared ordered lifecycle mutation used by HTTP and Remote MCP.
@@ -143,15 +150,15 @@ pub(crate) async fn report_lifecycle_op(
     task_id: protocol::TaskId,
     request: LifecycleReport,
     now_ms: i64,
-) -> Result<(LifecycleReceipt, Vec<HubEventEnvelope>), ApiError> {
+) -> Result<WorkerCommit<LifecycleReceipt>, ApiError> {
     let finish = matches!(request.event, LifecycleEvent::Finish);
-    let (receipt, events) = store
-        .report_lifecycle(worker_id.clone(), task_id, request, now_ms)
+    let (receipt, events, notifications) = store
+        .report_lifecycle_notified(worker_id.clone(), task_id, request, now_ms)
         .await?;
     if finish && !receipt.duplicate {
         crate::wakeup::slot_released(state, &worker_id);
     }
-    Ok((receipt, events))
+    Ok((receipt, events, notifications))
 }
 
 /// Shared Round Result / Usage mutation used by HTTP and Remote MCP.
@@ -162,10 +169,11 @@ pub(crate) async fn record_round_result_op(
     number: u32,
     request: RoundResultReport,
     now_ms: i64,
-) -> Result<(RoundResultReceipt, Vec<HubEventEnvelope>), ApiError> {
+) -> Result<WorkerCommit<RoundResultReceipt>, ApiError> {
     Ok(store
         .record_round_result(worker_id, task_id, number, request, now_ms)
-        .await?)
+        .await
+        .map(|(receipt, events)| (receipt, events, Vec::new()))?)
 }
 
 /// Shared Task Result reconciliation used by HTTP and Remote MCP.
@@ -175,11 +183,11 @@ pub(crate) async fn record_result_op(
     task_id: protocol::TaskId,
     request: ResultReportRequest,
     now_ms: i64,
-) -> Result<(ResultReceipt, Vec<HubEventEnvelope>), ApiError> {
+) -> Result<WorkerCommit<ResultReceipt>, ApiError> {
     Ok(store
         .record_result(worker_id, task_id, request, now_ms)
         .await
-        .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
+        .map(|(receipt, event)| (receipt, event.into_iter().collect(), Vec::new()))?)
 }
 
 /// Shared Activity upload used by the Worker HTTP report route.
@@ -189,11 +197,11 @@ pub(crate) async fn record_activity_op(
     task_id: protocol::TaskId,
     request: ActivityUploadRequest,
     now_ms: i64,
-) -> Result<(ActivityUploadReceipt, Vec<HubEventEnvelope>), ApiError> {
+) -> Result<WorkerCommit<ActivityUploadReceipt>, ApiError> {
     Ok(store
         .record_activity(worker_id, task_id, request, now_ms)
         .await
-        .map(|(receipt, event)| (receipt, event.into_iter().collect()))?)
+        .map(|(receipt, event)| (receipt, event.into_iter().collect(), Vec::new()))?)
 }
 
 /// Shared Link registration used by HTTP and Remote MCP.
@@ -204,10 +212,11 @@ pub(crate) async fn register_link_op(
     link_id: String,
     request: LinkRegistrationRequest,
     now_ms: i64,
-) -> Result<(LinkRegistrationReceipt, Vec<HubEventEnvelope>), ApiError> {
+) -> Result<WorkerCommit<LinkRegistrationReceipt>, ApiError> {
     Ok(store
         .register_link(worker_id, task_id, link_id, request, now_ms)
-        .await?)
+        .await
+        .map(|(receipt, events)| (receipt, events, Vec::new()))?)
 }
 
 /// `POST /v1/worker/tasks/{taskId}/progress`: latest-value Progress only.

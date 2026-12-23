@@ -49,6 +49,13 @@ store_facade! {
         -> (WorkerCredentials, HubEventEnvelope)
     {
         enrollment::redeem_pairing_code(conn, &request, now_ms)
+            .map(|outcome| (outcome.credentials, outcome.event))
+    }
+    redeem_pairing_code_notified(request: PairWorkerRequest, now_ms: i64)
+        -> (WorkerCredentials, HubEventEnvelope, Option<protocol::EventOccurrence>)
+    {
+        enrollment::redeem_pairing_code(conn, &request, now_ms)
+            .map(|outcome| (outcome.credentials, outcome.event, outcome.notification))
     }
     authenticate_worker(bearer_token: String) -> AuthenticatedWorker {
         enrollment::authenticate_worker(conn, &bearer_token)

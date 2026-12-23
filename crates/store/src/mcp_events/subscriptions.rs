@@ -123,6 +123,57 @@ pub(super) fn decode_subscription(raw: RawSubscription) -> Result<StoredSubscrip
     })
 }
 
+/// Load one subscription with its opened signing key when decryptable.
+pub(crate) fn load_subscription_with_key(
+    conn: &Connection,
+    id: &str,
+    keyring: &EventSecretKeyring,
+) -> Result<Option<(StoredSubscription, Option<WebhookSigningKey>)>, StoreError> {
+    let raw: Option<(RawSubscription, Vec<u8>, Vec<u8>)> = conn
+        .query_row(
+            "SELECT id, principal_kind, principal_id, event_name, filter_json, callback_url, \
+             expires_at_ms, revoked_at_ms, secret_version, created_at_ms, updated_at_ms, \
+             secret_nonce, secret_ciphertext \
+             FROM mcp_event_subscriptions WHERE id = ?1",
+            params![id],
+            |row| {
+                let subscription = read_subscription(row)?;
+                Ok((subscription, row.get(11)?, row.get(12)?))
+            },
+        )
+        .optional()?;
+    let Some((raw, nonce, ciphertext)) = raw else {
+        return Ok(None);
+    };
+    let subscription = decode_subscription(raw)?;
+    let signing_key = keyring
+        .open(&nonce, &ciphertext, &subscription.id)
+        .ok()
+        .and_then(|bytes| WebhookSigningKey::from_bytes(bytes).ok());
+    Ok(Some((subscription, signing_key)))
+}
+
+/// Load every active subscription registered for one event name.
+pub(crate) fn load_subscriptions_for_event(
+    conn: &Connection,
+    event_name: EventName,
+    now_ms: i64,
+) -> Result<Vec<StoredSubscription>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, principal_kind, principal_id, event_name, filter_json, callback_url, \
+         expires_at_ms, revoked_at_ms, secret_version, created_at_ms, updated_at_ms \
+         FROM mcp_event_subscriptions \
+         WHERE event_name = ?1 AND revoked_at_ms IS NULL AND expires_at_ms > ?2 \
+         ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map(params![event_name.as_str(), now_ms], read_subscription)?;
+    let mut subscriptions = Vec::new();
+    for row in rows {
+        subscriptions.push(decode_subscription(row?)?);
+    }
+    Ok(subscriptions)
+}
+
 /// Create, refresh, or reactivate one deterministic subscription and seal its signing key.
 ///
 /// An active subscription with the same key only refreshes its expiry. A new key (or a
@@ -259,26 +310,16 @@ pub(crate) fn subscription_secret_matches(
 /// Missing or already-revoked rows are an idempotent `false`, matching unsubscribe's
 /// non-revealing contract.
 pub(crate) fn revoke_subscription(
-    conn: &mut Connection,
+    conn: &Connection,
     principal_kind: EventPrincipalKind,
     principal_id: &str,
     id: &str,
     now_ms: i64,
 ) -> Result<bool, StoreError> {
-    let tx = conn.transaction()?;
-    let changed = tx.execute(
+    let changed = conn.execute(
         "UPDATE mcp_event_subscriptions SET revoked_at_ms = ?1, updated_at_ms = ?1 \
          WHERE id = ?2 AND principal_kind = ?3 AND principal_id = ?4 AND revoked_at_ms IS NULL",
         params![now_ms, id, principal_kind.as_str(), principal_id],
     )?;
-    if changed > 0 {
-        tx.execute(
-            "UPDATE mcp_event_deliveries SET status = 'suppressed', terminal_reason = 'unsubscribed', \
-             lease_until_ms = NULL, updated_at_ms = ?1 \
-             WHERE subscription_id = ?2 AND status = 'pending'",
-            params![now_ms, id],
-        )?;
-    }
-    tx.commit()?;
     Ok(changed > 0)
 }

@@ -21,7 +21,6 @@ use crate::error::ApiError;
 use crate::http::query;
 use crate::http::{idempotency_key, ids, read_bounded_json};
 use crate::state::{now_ms, HubState};
-use crate::webhooks::WebhookEvent;
 
 async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     super::caller_proof(auth::authenticate(state, headers).await?, headers)
@@ -151,32 +150,6 @@ async fn deliver_mention(
     }
 }
 
-/// Notify high-signal webhooks for one freshly committed Space Chat message whose
-/// `@owner`/`@admin` mention also raises `chat.owner_mentioned`.
-fn notify_space_message_created(state: &HubState, message: &SpaceMessage) {
-    let data = serde_json::json!({
-        "messageId": message.id,
-        "spaceId": message.space_id,
-        "senderKind": message.sender_kind,
-        "senderWorkerId": message.sender_worker_id,
-        "taskId": message.task_id,
-        "intent": if message.decision.is_some() { "decision" } else { "notice" },
-    });
-    if message.in_inbox {
-        state.notify_webhook(WebhookEvent::InboxMessageCreated, data.clone());
-        if message.decision.is_some() {
-            state.notify_webhook(WebhookEvent::InboxDecisionCreated, data.clone());
-        }
-    }
-    if message
-        .mentions
-        .iter()
-        .any(|mention| mention == "owner" || mention == "admin")
-    {
-        state.notify_webhook(WebhookEvent::ChatOwnerMentioned, data);
-    }
-}
-
 /// `POST /v1/spaces/{spaceId}/messages`: persist one message and route its mentions.
 pub async fn create_message(
     State(state): State<HubState>,
@@ -264,21 +237,36 @@ pub(crate) async fn create_space_message(
                 .await,
             );
         }
-        let (message, event, _) = task_state
+        let now_ms = now_ms();
+        let (message, event, replay) = task_state
             .store
-            .space_message_record(
-                task_key,
-                task_caller,
-                message_id,
-                plan,
-                deliveries,
-                now_ms(),
-            )
+            .space_message_record(task_key, task_caller, message_id, plan, deliveries, now_ms)
             .await?;
-        if event.is_some() {
-            notify_space_message_created(&task_state, &message);
+        let mut notifications = Vec::new();
+        if !replay {
+            if protocol::mentions_owner_or_admin(&message) {
+                notifications.push(protocol::EventOccurrence::chat_owner_mentioned(
+                    &message,
+                    message.created_at_ms,
+                ));
+            }
+            if message.in_inbox
+                && protocol::is_inbox_attention_state(None, message.decision.as_ref(), false, None)
+            {
+                if let Some(occurrence) =
+                    protocol::EventOccurrence::inbox_attention_from_space_message(
+                        &message,
+                        message.created_at_ms,
+                    )
+                {
+                    notifications.push(occurrence);
+                }
+            }
         }
         task_state.publish_event(event);
+        for occurrence in notifications {
+            task_state.notify(occurrence);
+        }
         Ok::<SpaceMessage, ApiError>(message)
     });
     match tokio::time::timeout(timeout, task).await {

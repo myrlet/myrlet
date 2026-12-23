@@ -1,4 +1,5 @@
-//! Static `webhooks` entries from `hub/hub.yaml`: event names, URL safety, and validation.
+//! Static `webhooks` entries from `hub/hub.yaml`: event names, URL safety, filters, and
+//! Standard Webhooks signing-secret validation.
 //!
 //! One fact is owned here: which `webhooks` entries `hub.yaml` accepts and how an unsafe URL
 //! or subscription is rejected at startup. Delivery behavior lives in the parent module.
@@ -6,8 +7,11 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use protocol::{EventFilter, EventName, SpaceId, TaskId, WebhookSigningKey, WorkerId};
 use serde::Deserialize;
 use url::{Host, Url};
+
+pub use protocol::EventName as WebhookEvent;
 
 /// Maximum `webhooks` entries in one `hub.yaml`.
 pub const MAX_WEBHOOKS: usize = 64;
@@ -18,53 +22,12 @@ pub const MAX_URL_BYTES: usize = 2048;
 /// Maximum webhook `secret` length in UTF-8 bytes.
 pub const MAX_SECRET_BYTES: usize = 256;
 
-/// One high-signal event a webhook may subscribe to. Activity-level chatter is never an
-/// event.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WebhookEvent {
-    TaskFailed,
-    InboxDecisionCreated,
-    InboxMessageCreated,
-    ChatOwnerMentioned,
-    WorkerOffline,
-    WorkerPendingApproval,
-}
-
-impl WebhookEvent {
-    /// Every subscribable event, in the documented order.
-    pub const ALL: [Self; 6] = [
-        Self::TaskFailed,
-        Self::InboxDecisionCreated,
-        Self::InboxMessageCreated,
-        Self::ChatOwnerMentioned,
-        Self::WorkerOffline,
-        Self::WorkerPendingApproval,
-    ];
-
-    /// Canonical wire name used in `hub.yaml`, the `event` field, and `X-Myrlet-Event`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::TaskFailed => "task.failed",
-            Self::InboxDecisionCreated => "inbox.decision_created",
-            Self::InboxMessageCreated => "inbox.message_created",
-            Self::ChatOwnerMentioned => "chat.owner_mentioned",
-            Self::WorkerOffline => "worker.offline",
-            Self::WorkerPendingApproval => "worker.pending_approval",
-        }
-    }
-
-    /// Parse one canonical name; anything else is not subscribable.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|event| event.as_str() == name)
-    }
-}
-
 /// One validated webhook signing secret. Its `Debug` never prints the value.
 #[derive(Clone)]
-pub struct Secret(String);
+pub struct Secret(Vec<u8>);
 
 impl Secret {
-    pub(crate) fn expose(&self) -> &str {
+    pub(crate) fn bytes(&self) -> &[u8] {
         &self.0
     }
 }
@@ -81,7 +44,8 @@ pub struct Webhook {
     pub id: String,
     pub url: String,
     pub secret: Option<Secret>,
-    pub events: Vec<WebhookEvent>,
+    pub events: Vec<EventName>,
+    pub filter: EventFilter,
     pub enabled: bool,
 }
 
@@ -94,6 +58,12 @@ pub struct RawWebhook {
     #[serde(default)]
     pub secret: Option<String>,
     pub events: Vec<String>,
+    #[serde(default)]
+    pub space_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub worker_id: Option<String>,
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
 }
@@ -128,7 +98,7 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
         }
         let mut events = Vec::with_capacity(item.events.len());
         for name in &item.events {
-            let Some(event) = WebhookEvent::parse(name) else {
+            let Some(event) = EventName::parse(name) else {
                 return Err(format!("{label}.events contains an unsupported event"));
             };
             if events.contains(&event) {
@@ -136,6 +106,7 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
             }
             events.push(event);
         }
+        let filter = parse_filter(&label, &item)?;
         let secret = match item.secret {
             None => None,
             Some(value) if value.is_empty() || value.len() > MAX_SECRET_BYTES => {
@@ -143,17 +114,54 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
                     "{label}.secret must be 1..={MAX_SECRET_BYTES} UTF-8 bytes"
                 ));
             }
-            Some(value) => Some(Secret(value)),
+            Some(value) if value.starts_with(protocol::WEBHOOK_SECRET_PREFIX) => {
+                let key = WebhookSigningKey::parse(&value)
+                    .map_err(|reason| format!("{label}.secret {reason}"))?;
+                Some(Secret(key.bytes().to_vec()))
+            }
+            Some(value) => Some(Secret(value.into_bytes())),
         };
         webhooks.push(Webhook {
             id: item.id,
             url: item.url,
             secret,
             events,
+            filter,
             enabled: item.enabled,
         });
     }
     Ok(webhooks)
+}
+
+fn parse_filter(label: &str, item: &RawWebhook) -> Result<EventFilter, String> {
+    let space_id = match item.space_id.as_deref() {
+        None => None,
+        Some(raw) => {
+            let parsed = SpaceId::new(raw);
+            if !parsed.is_canonical() {
+                return Err(format!("{label}.spaceId is not a canonical Space id"));
+            }
+            Some(parsed)
+        }
+    };
+    let task_id = match item.task_id.as_deref() {
+        None => None,
+        Some(raw) => Some(
+            TaskId::new(raw).map_err(|_| format!("{label}.taskId is not a canonical Task id"))?,
+        ),
+    };
+    let worker_id = match item.worker_id.as_deref() {
+        None => None,
+        Some(raw) => Some(
+            WorkerId::new(raw)
+                .map_err(|_| format!("{label}.workerId is not a canonical Worker id"))?,
+        ),
+    };
+    Ok(EventFilter {
+        space_id,
+        task_id,
+        worker_id,
+    })
 }
 
 fn valid_id(id: &str) -> bool {

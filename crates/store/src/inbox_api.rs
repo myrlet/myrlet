@@ -35,6 +35,27 @@ store_facade! {
         now_ms: i64,
     ) -> InboxMutation {
         inbox::create_message(conn, &key, &caller, &request, now_ms)
+            .map(|outcome| (outcome.message, outcome.event, outcome.replay))
+    }
+    inbox_create_notified(
+        key: String,
+        caller: Coordinator,
+        request: CreateMessageRequest,
+        now_ms: i64,
+    ) -> (
+        InboxMessage,
+        Option<HubEventEnvelope>,
+        bool,
+        Option<protocol::EventOccurrence>,
+    ) {
+        inbox::create_message(conn, &key, &caller, &request, now_ms).map(|outcome| {
+            (
+                outcome.message,
+                outcome.event,
+                outcome.replay,
+                outcome.notification,
+            )
+        })
     }
     inbox_update(
         key: String,

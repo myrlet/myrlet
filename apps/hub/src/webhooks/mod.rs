@@ -1,27 +1,36 @@
-//! Hub outbound webhooks (`webhooks.md`): high-signal event fan-out, HMAC-SHA256 signing,
-//! and bounded best-effort delivery off the Hub request path.
+//! Hub outbound notifications (`webhooks.md`): one in-memory Standard Webhooks dispatcher
+//! shared by static `hub.yaml` webhooks and dynamic Remote MCP Events subscriptions.
 //!
-//! Static `webhooks` entries come from `hub/hub.yaml` only. Secrets stay in memory, never
-//! appear in logs, and are never exposed on any route.
+//! Static entries come from `hub/hub.yaml` only. Dynamic subscription metadata comes from
+//! SQLite; delivery attempts, retries, and the recent receipt ring stay in memory. Secrets
+//! stay in memory, never appear in logs, and are never exposed on any route.
 
 pub mod config;
+mod delivery;
 mod receipts;
 
 #[cfg(test)]
 mod tests;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use hmac::{Hmac, Mac};
 use protocol::{
-    WebhookDeliveryListResponse, WebhookDeliveryReceipt, WebhookTestResponse, WEBHOOK_TEST_EVENT,
+    EventOccurrence, WebhookDeliveryListResponse, WebhookDeliveryReceipt, WebhookTestResponse,
+    WEBHOOK_TEST_EVENT,
 };
 use serde::Serialize;
 use serde_json::Value;
 use sha2::Sha256;
+use store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex, Semaphore};
 use uuid::Uuid;
+
+use crate::mcp::config::McpConfig;
+use crate::mcp::events::callback::CallbackSender;
 
 pub use config::{RawWebhook, Webhook, WebhookEvent};
 use receipts::ReceiptLog;
@@ -31,9 +40,9 @@ pub use receipts::RECENT_DELIVERIES_LIMIT;
 pub const DELIVERY_TIMEOUT_MS: u64 = 10_000;
 /// Fixed delays between the initial attempt and its three retries (1 s, 5 s, 15 s).
 pub const RETRY_DELAYS_MS: [u64; 3] = [1_000, 5_000, 15_000];
-/// Bounded in-memory queue depth; a full queue drops the newest event with a warning.
+/// Bounded in-memory queue depth; a full queue drops the newest occurrence with a warning.
 pub const QUEUE_DEPTH: usize = 256;
-/// Concurrent in-flight deliveries; over-limit events are dropped with a warning.
+/// Concurrent in-flight HTTP attempts; each attempt releases its permit before backoff.
 pub const MAX_IN_FLIGHT: usize = 8;
 
 /// Delivery timing. Production uses the fixed constants; unit tests shrink them.
@@ -52,55 +61,75 @@ impl Default for Timing {
     }
 }
 
-/// The one JSON body shape every delivery carries.
+/// The one Standard Webhooks JSON body shape every delivery carries.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Body<'a> {
-    event_id: &'a str,
-    event: &'a str,
-    created_at_ms: i64,
-    data: &'a Value,
+pub(crate) struct WireBody<'a> {
+    pub(crate) event_id: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) timestamp: &'a str,
+    pub(crate) data: Value,
+    pub(crate) cursor: Option<()>,
 }
 
-/// One high-signal event occurrence, shared by every subscribed webhook.
-struct Occurrence {
-    id: String,
-    event: WebhookEvent,
-    created_at_ms: i64,
-    data: Value,
-}
-
-/// Outbound webhook dispatcher owned by [`crate::HubState`].
-///
-/// `notify` only appends to a bounded in-memory queue; the dispatched task owns retries.
+/// Unified in-memory Standard Webhooks dispatcher owned by [`crate::HubState`].
 pub struct Webhooks {
     webhooks: Arc<Vec<Webhook>>,
-    tx: mpsc::Sender<Arc<Occurrence>>,
-    rx: Mutex<Option<mpsc::Receiver<Arc<Occurrence>>>>,
+    store: Arc<HubStore>,
+    mcp: McpConfig,
+    tx: mpsc::Sender<Arc<EventOccurrence>>,
+    rx: Mutex<Option<mpsc::Receiver<Arc<EventOccurrence>>>>,
     in_flight: Arc<Semaphore>,
     client: reqwest::Client,
-    timing: Timing,
-    receipts: ReceiptLog,
+    pub(crate) callback: CallbackSender,
+    pub(crate) timing: Timing,
+    pub(crate) receipts: ReceiptLog,
 }
 
 impl Webhooks {
-    pub fn new(webhooks: Vec<Webhook>) -> Self {
-        Self::with_timing(webhooks, Timing::default())
+    pub fn new(webhooks: Vec<Webhook>, store: Arc<HubStore>, mcp: McpConfig) -> Self {
+        Self::with_parts(
+            webhooks,
+            store,
+            mcp,
+            Timing::default(),
+            CallbackSender::production(),
+        )
     }
 
-    pub(crate) fn with_timing(webhooks: Vec<Webhook>, timing: Timing) -> Self {
+    #[cfg(test)]
+    pub(crate) fn for_test(
+        webhooks: Vec<Webhook>,
+        store: Arc<HubStore>,
+        mcp: McpConfig,
+        timing: Timing,
+        callback: CallbackSender,
+    ) -> Self {
+        Self::with_parts(webhooks, store, mcp, timing, callback)
+    }
+
+    fn with_parts(
+        webhooks: Vec<Webhook>,
+        store: Arc<HubStore>,
+        mcp: McpConfig,
+        timing: Timing,
+        callback: CallbackSender,
+    ) -> Self {
         let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
         // Shared transport policy: verified TLS, no environment proxies, and redirects are
         // never followed. A subscribed receiver therefore cannot bounce a signed POST to a
-        // host or scheme the `hub.yaml` URL rule rejects.
+        // host or scheme the configured URL rule rejects.
         let client = http_transport::build_http_client(None, None)
             .expect("the shared HTTP transport client policy builds");
         Self {
             webhooks: Arc::new(webhooks),
+            store,
+            mcp,
             tx,
             rx: Mutex::new(Some(rx)),
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             client,
+            callback,
             timing,
             receipts: ReceiptLog::new(),
         }
@@ -109,6 +138,88 @@ impl Webhooks {
     /// A newest-first snapshot of the bounded recent delivery receipts.
     pub(crate) fn recent_deliveries(&self) -> WebhookDeliveryListResponse {
         self.receipts.list()
+    }
+
+    /// Enqueue one occurrence without blocking the caller. When the bounded queue is full,
+    /// the occurrence is logged and dropped with no receipt.
+    pub(crate) fn notify(&self, occurrence: EventOccurrence) {
+        let event_name = occurrence.data.event_name().as_str();
+        let occurrence = Arc::new(occurrence);
+        if self.tx.try_send(occurrence).is_err() {
+            tracing::warn!(
+                event = event_name,
+                "outbound notification queue is full; event dropped"
+            );
+        }
+    }
+
+    /// Fan queued occurrences out to static webhooks and dynamic MCP subscriptions until the
+    /// Hub shuts down.
+    pub async fn run(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let Some(mut rx) = self.rx.lock().await.take() else {
+            return;
+        };
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.changed() => break,
+                received = rx.recv() => {
+                    let Some(occurrence) = received else { break };
+                    self.fan_out(occurrence).await;
+                }
+            }
+        }
+    }
+
+    async fn fan_out(self: &Arc<Self>, occurrence: Arc<EventOccurrence>) {
+        let Ok(body) = occurrence.encode_webhook_body() else {
+            tracing::warn!(
+                event = occurrence.data.event_name().as_str(),
+                "notification body exceeds bound; event dropped"
+            );
+            return;
+        };
+        let body = Arc::new(body);
+        let event_name = occurrence.data.event_name();
+        for webhook in self.webhooks.iter() {
+            if !webhook.enabled
+                || !webhook.events.contains(&event_name)
+                || !occurrence.data.matches(&webhook.filter)
+            {
+                continue;
+            }
+            let this = self.clone();
+            let webhook = webhook.clone();
+            let occurrence = occurrence.clone();
+            let body = body.clone();
+            tokio::spawn(async move {
+                this.deliver_static(&webhook, &occurrence, &body).await;
+            });
+        }
+        let subscriptions = match self
+            .store
+            .mcp_event_subscriptions_for_event(event_name, occurrence.occurred_at_ms)
+            .await
+        {
+            Ok(subscriptions) => subscriptions,
+            Err(error) => {
+                tracing::warn!(%error, "MCP Events subscription lookup failed");
+                return;
+            }
+        };
+        for subscription in subscriptions {
+            if !occurrence.data.matches(&subscription.filter) {
+                continue;
+            }
+            let this = self.clone();
+            let occurrence = occurrence.clone();
+            let body = body.clone();
+            let subscription_id = subscription.id;
+            tokio::spawn(async move {
+                this.deliver_dynamic(&subscription_id, &occurrence, &body)
+                    .await;
+            });
+        }
     }
 
     /// Synchronously send one `webhook.test` event to the named configured webhook, with
@@ -123,26 +234,19 @@ impl Webhooks {
             .find(|webhook| webhook.id == webhook_id)?
             .clone();
         let event_id = format!("evt_{}", Uuid::new_v4().simple());
-        let body = encode_body(
-            &event_id,
-            WEBHOOK_TEST_EVENT,
-            protocol::now_ms(),
-            &serde_json::json!({}),
-        )
+        let timestamp_ms = protocol::now_ms();
+        let timestamp = protocol::format_rfc3339_utc(timestamp_ms);
+        let body = serde_json::to_vec(&WireBody {
+            event_id: &event_id,
+            name: WEBHOOK_TEST_EVENT,
+            timestamp: &timestamp,
+            data: serde_json::json!({}),
+            cursor: None,
+        })
         .expect("webhook test body serializes");
-        let signature = webhook
-            .secret
-            .as_ref()
-            .map(|secret| signature_header(secret.expose(), &body));
         let started = Instant::now();
         let outcome = self
-            .attempt(
-                &webhook,
-                &event_id,
-                WEBHOOK_TEST_EVENT,
-                &body,
-                signature.as_deref(),
-            )
+            .attempt_static(&webhook, &event_id, &body, timestamp_ms.max(0) / 1_000)
             .await;
         let latency_ms = elapsed_ms(started);
         let response = WebhookTestResponse {
@@ -164,207 +268,86 @@ impl Webhooks {
         });
         Some(response)
     }
-
-    /// Enqueue one event occurrence. Non-blocking: when nothing subscribes it is a cheap
-    /// no-op, and when the bounded queue is full the event is logged and dropped.
-    pub(crate) fn notify(&self, event: WebhookEvent, data: Value) {
-        if !self
-            .webhooks
-            .iter()
-            .any(|webhook| webhook.enabled && webhook.events.contains(&event))
-        {
-            return;
-        }
-        let occurrence = Arc::new(Occurrence {
-            id: format!("evt_{}", Uuid::new_v4().simple()),
-            event,
-            created_at_ms: protocol::now_ms(),
-            data,
-        });
-        if self.tx.try_send(occurrence).is_err() {
-            tracing::warn!(
-                event = event.as_str(),
-                "outbound webhook queue is full; event dropped"
-            );
-        }
-    }
-
-    /// Fan queued occurrences out to subscribed webhooks until the Hub shuts down.
-    pub async fn run(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
-        let Some(mut rx) = self.rx.lock().await.take() else {
-            return;
-        };
-        loop {
-            tokio::select! {
-                biased;
-                _ = shutdown.changed() => break,
-                received = rx.recv() => {
-                    let Some(occurrence) = received else { break };
-                    self.fan_out(occurrence);
-                }
-            }
-        }
-    }
-
-    fn fan_out(self: &Arc<Self>, occurrence: Arc<Occurrence>) {
-        let Some(body) = encode_body(
-            &occurrence.id,
-            occurrence.event.as_str(),
-            occurrence.created_at_ms,
-            &occurrence.data,
-        ) else {
-            return;
-        };
-        let body = Arc::new(body);
-        for webhook in self.webhooks.iter() {
-            if !webhook.enabled || !webhook.events.contains(&occurrence.event) {
-                continue;
-            }
-            let Ok(permit) = self.in_flight.clone().try_acquire_owned() else {
-                tracing::warn!(
-                    webhook = %webhook.id,
-                    event = occurrence.event.as_str(),
-                    "outbound webhook delivery budget is full; event dropped"
-                );
-                continue;
-            };
-            let this = self.clone();
-            let webhook = webhook.clone();
-            let occurrence = occurrence.clone();
-            let body = body.clone();
-            tokio::spawn(async move {
-                let _permit = permit;
-                this.deliver(&webhook, &occurrence, &body).await;
-            });
-        }
-    }
-
-    async fn deliver(&self, webhook: &Webhook, occurrence: &Occurrence, body: &[u8]) {
-        let signature = webhook
-            .secret
-            .as_ref()
-            .map(|secret| signature_header(secret.expose(), body));
-        let attempts = self.timing.retry_delays_ms.len() + 1;
-        let started = Instant::now();
-        let mut made = 0u32;
-        let mut outcome = AttemptOutcome {
-            status_code: None,
-            error: Some("request failed"),
-        };
-        for attempt in 0..attempts {
-            made += 1;
-            outcome = self
-                .attempt(
-                    webhook,
-                    &occurrence.id,
-                    occurrence.event.as_str(),
-                    body,
-                    signature.as_deref(),
-                )
-                .await;
-            if outcome.error.is_none() {
-                break;
-            }
-            match self.timing.retry_delays_ms.get(attempt) {
-                Some(delay) => tokio::time::sleep(Duration::from_millis(*delay)).await,
-                None => tracing::warn!(
-                    webhook = %webhook.id,
-                    event = occurrence.event.as_str(),
-                    event_id = %occurrence.id,
-                    attempts,
-                    reason = outcome.error.unwrap_or("request failed"),
-                    "outbound webhook delivery failed"
-                ),
-            }
-        }
-        self.receipts.record(WebhookDeliveryReceipt {
-            event_id: occurrence.id.clone(),
-            webhook_id: webhook.id.clone(),
-            event_type: occurrence.event.as_str().to_owned(),
-            status_code: outcome.status_code,
-            attempts: made,
-            latency_ms: elapsed_ms(started),
-            timestamp_ms: protocol::now_ms(),
-            error: outcome.error.map(str::to_owned),
-        });
-    }
-
-    async fn attempt(
-        &self,
-        webhook: &Webhook,
-        event_id: &str,
-        event_name: &str,
-        body: &[u8],
-        signature: Option<&str>,
-    ) -> AttemptOutcome {
-        let mut request = self
-            .client
-            .post(&webhook.url)
-            .timeout(Duration::from_millis(self.timing.timeout_ms))
-            .header("Content-Type", "application/json")
-            .header("X-Myrlet-Event", event_name)
-            .header("X-Myrlet-Event-Id", event_id)
-            .body(body.to_vec());
-        if let Some(signature) = signature {
-            request = request.header("X-Myrlet-Signature-256", signature);
-        }
-        match request.send().await {
-            Ok(response) if response.status().is_success() => AttemptOutcome {
-                status_code: Some(response.status().as_u16()),
-                error: None,
-            },
-            // Redirects are never followed; a 3xx answer fails the attempt and is retried
-            // against the same configured URL, never against the `Location` target.
-            Ok(response) if response.status().is_redirection() => AttemptOutcome {
-                status_code: Some(response.status().as_u16()),
-                error: Some("redirect refused"),
-            },
-            Ok(response) => AttemptOutcome {
-                status_code: Some(response.status().as_u16()),
-                error: Some("non-2xx response"),
-            },
-            Err(error) if error.is_timeout() => AttemptOutcome {
-                status_code: None,
-                error: Some("timed out"),
-            },
-            Err(_) => AttemptOutcome {
-                status_code: None,
-                error: Some("request failed"),
-            },
-        }
-    }
-}
-
-/// One delivery attempt's coarse outcome. Never carries response body, URL, or secret.
-struct AttemptOutcome {
-    status_code: Option<u16>,
-    error: Option<&'static str>,
-}
-
-fn encode_body(event_id: &str, event: &str, created_at_ms: i64, data: &Value) -> Option<Vec<u8>> {
-    serde_json::to_vec(&Body {
-        event_id,
-        event,
-        created_at_ms,
-        data,
-    })
-    .ok()
 }
 
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// `X-Myrlet-Signature-256` value: `sha256=<lowercase hex>` over the exact request body.
-pub fn signature_header(secret: &str, body: &[u8]) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes())
-        .expect("HMAC-SHA256 accepts a key of any length");
+/// Standard Webhooks `webhook-signature` value: `v1,<base64>` over
+/// `"<eventId>.<timestamp>.<exact raw body bytes>"`.
+pub fn signature_header(
+    secret: &[u8],
+    webhook_id: &str,
+    timestamp_secs: i64,
+    body: &[u8],
+) -> String {
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(secret).expect("HMAC-SHA256 accepts a key of any length");
+    mac.update(webhook_id.as_bytes());
+    mac.update(b".");
+    mac.update(timestamp_secs.to_string().as_bytes());
+    mac.update(b".");
     mac.update(body);
-    let digest = mac.finalize().into_bytes();
-    let mut value = String::from("sha256=");
-    for byte in digest {
-        use std::fmt::Write;
-        let _ = write!(value, "{byte:02x}");
+    format!("v1,{}", STANDARD.encode(mac.finalize().into_bytes()))
+}
+
+/// One delivery attempt's coarse outcome. Never carries response body, URL, or secret.
+#[derive(Clone, Copy)]
+pub(crate) struct AttemptOutcome {
+    pub(crate) status_code: Option<u16>,
+    pub(crate) error: Option<&'static str>,
+    pub(crate) retryable: bool,
+}
+
+impl AttemptOutcome {
+    pub(crate) fn success(status_code: u16) -> Self {
+        Self {
+            status_code: Some(status_code),
+            error: None,
+            retryable: false,
+        }
     }
-    value
+
+    pub(crate) fn status(status: u16) -> Self {
+        if (200..300).contains(&status) {
+            return Self::success(status);
+        }
+        if (300..400).contains(&status) {
+            return Self {
+                status_code: Some(status),
+                error: Some("redirect refused"),
+                retryable: false,
+            };
+        }
+        Self {
+            status_code: Some(status),
+            error: Some("non-2xx response"),
+            retryable: matches!(status, 408 | 425 | 429 | 500..=599),
+        }
+    }
+
+    pub(crate) fn timeout() -> Self {
+        Self {
+            status_code: None,
+            error: Some("timed out"),
+            retryable: true,
+        }
+    }
+
+    pub(crate) fn transport() -> Self {
+        Self {
+            status_code: None,
+            error: Some("request failed"),
+            retryable: true,
+        }
+    }
+
+    pub(crate) fn terminal_transport() -> Self {
+        Self {
+            status_code: None,
+            error: Some("request failed"),
+            retryable: false,
+        }
+    }
 }

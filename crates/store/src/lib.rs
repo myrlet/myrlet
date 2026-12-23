@@ -104,7 +104,7 @@ pub use archive::{ArchiveDownload, ArchiveFile};
 pub use deliverable::ArtifactDownload;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
-pub use mcp_events::{ClaimedDelivery, DeliveryOutcome, NewSubscription, StoredSubscription};
+pub use mcp_events::{NewSubscription, StoredSubscription};
 
 use blocking::BlockingSqlite;
 

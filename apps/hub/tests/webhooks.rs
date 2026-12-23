@@ -1,6 +1,6 @@
-//! End-to-end outbound webhook tests over a real Hub and a loopback mock receiver:
-//! `hub.yaml` validation, event filtering, HMAC-SHA256 signing, stable `eventId`,
-//! bounded retries, and non-blocking delivery (`webhooks.md`).
+//! End-to-end outbound notification tests over a real Hub and loopback mock receiver:
+//! `hub.yaml` validation, unified Standard Webhooks delivery, filtering, signatures,
+//! stable `eventId`, bounded retries, connectivity test, and recent receipts.
 
 #[path = "common/mod.rs"]
 mod common;
@@ -35,7 +35,7 @@ impl Captured {
     }
 
     fn event(&self) -> String {
-        self.json()["event"].as_str().unwrap().to_owned()
+        self.json()["name"].as_str().unwrap().to_owned()
     }
 }
 
@@ -63,7 +63,6 @@ async fn hook(
     StatusCode::from_u16(status).unwrap()
 }
 
-/// Start one loopback mock receiver; requests on any path are captured with that path.
 async fn start_mock(
     statuses: &[u16],
     delay: Duration,
@@ -83,7 +82,6 @@ async fn start_mock(
     (format!("http://{address}"), rx)
 }
 
-/// Parse one `hub.yaml` through the real Hub configuration loader.
 fn load_yaml(contents: &str) -> Result<HubConfig, hub::ConfigError> {
     let home = tempfile::tempdir().unwrap();
     let hub_dir = home.path().join("hub");
@@ -133,10 +131,10 @@ fn config_rejects_unsafe_webhook_urls_and_accepts_loopback() {
     let unsafe_config = load_yaml(
         "webhooks:\n  - id: ops\n    url: http://hooks.example.com/myrlet\n    events: [task.failed]\n",
     );
-    assert!(
-        matches!(unsafe_config, Err(hub::ConfigError::InvalidWebhook(_))),
-        "{unsafe_config:?}"
-    );
+    assert!(matches!(
+        unsafe_config,
+        Err(hub::ConfigError::InvalidWebhook(_))
+    ));
     let unsafe_config = load_yaml(
         "webhooks:\n  - id: ops\n    url: https://user:password@hooks.example.com/myrlet\n    events: [task.failed]\n",
     );
@@ -144,29 +142,41 @@ fn config_rejects_unsafe_webhook_urls_and_accepts_loopback() {
         unsafe_config,
         Err(hub::ConfigError::InvalidWebhook(_))
     ));
-
     let accepted = load_yaml(
-        "webhooks:\n  - id: local\n    url: http://127.0.0.1:9000/hook\n    secret: s3cret\n    events: [task.failed]\n",
+        "webhooks:\n  - id: local\n    url: http://127.0.0.1:9000/hook\n    secret: s3cret\n    events: [task.failed]\n    spaceId: general\n",
     )
     .unwrap();
     assert_eq!(accepted.webhooks.len(), 1);
     assert_eq!(accepted.webhooks[0].id, "local");
     assert!(accepted.webhooks[0].enabled);
+    assert_eq!(
+        accepted.webhooks[0]
+            .filter
+            .space_id
+            .as_ref()
+            .unwrap()
+            .as_str(),
+        "general"
+    );
 }
 
 #[tokio::test]
-async fn high_signal_events_are_signed_filtered_and_delivered_once() {
+async fn high_signal_events_use_standard_webhooks_and_filters() {
     let (base, mut seen) = start_mock(&[], Duration::ZERO).await;
     let yaml = format!(
         "webhooks:\n\
          \x20 - id: all\n\
          \x20   url: {base}/all\n\
          \x20   secret: top-secret\n\
-         \x20   events: [task.failed, inbox.decision_created, inbox.message_created, \
+         \x20   events: [task.failed, task.finished, inbox.attention_required, \
          chat.owner_mentioned, worker.offline, worker.pending_approval]\n\
          \x20 - id: failed-only\n\
          \x20   url: {base}/failed\n\
          \x20   events: [task.failed]\n\
+         \x20 - id: wrong-space\n\
+         \x20   url: {base}/wrong-space\n\
+         \x20   events: [task.failed]\n\
+         \x20   spaceId: other\n\
          \x20 - id: disabled\n\
          \x20   url: {base}/disabled\n\
          \x20   events: [task.failed]\n\
@@ -183,35 +193,32 @@ async fn high_signal_events_are_signed_filtered_and_delivered_once() {
         .claim_one(&mut socket, &credential, &connection, "webhook-task")
         .await;
 
-    // One notice, one decision request, and one `@owner` mention from the claimed Task.
-    let (status, body) = hub
-        .request(
-            "POST",
-            "/v1/inbox",
-            Some(&credential),
-            Some("webhook-notice"),
-            Some(&json!({"taskId": task_id, "markdown": "notice"}).to_string()),
-        )
-        .await;
-    assert_eq!(status, 201, "{body}");
-    let (status, body) = hub
-        .request(
-            "POST",
-            "/v1/inbox",
-            Some(&credential),
-            Some("webhook-decision"),
-            Some(
-                &json!({
-                    "taskId": task_id,
-                    "markdown": "choose one",
-                    "decision": {"choices": [{"id": "A", "label": "Alpha"}]},
-                })
-                .to_string(),
-            ),
-        )
-        .await;
-    assert_eq!(status, 201, "{body}");
-    let (status, body) = hub
+    for (key, body) in [
+        (
+            "webhook-notice",
+            json!({"taskId": task_id, "markdown": "notice"}),
+        ),
+        (
+            "webhook-decision",
+            json!({
+                "taskId": task_id,
+                "markdown": "choose one",
+                "decision": {"choices": [{"id": "A", "label": "Alpha"}]},
+            }),
+        ),
+    ] {
+        let (status, response) = hub
+            .request(
+                "POST",
+                "/v1/inbox",
+                Some(&credential),
+                Some(key),
+                Some(&body.to_string()),
+            )
+            .await;
+        assert_eq!(status, 201, "{response}");
+    }
+    let (status, response) = hub
         .request(
             "POST",
             "/v1/spaces/general/messages",
@@ -220,9 +227,8 @@ async fn high_signal_events_are_signed_filtered_and_delivered_once() {
             Some(&json!({"fromTaskId": task_id, "markdown": "@owner please review"}).to_string()),
         )
         .await;
-    assert_eq!(status, 201, "{body}");
+    assert_eq!(status, 201, "{response}");
 
-    // An abnormal termination moves the Task to `failed` and raises `task.failed`.
     for report in [
         json!({"seq": 1, "observedAtMs": 1, "event": {"kind": "begin", "roundNumber": 1}}),
         json!({"seq": 2, "observedAtMs": 2, "event": {"kind": "settle", "roundNumber": 1, "reason": "terminated"}}),
@@ -238,35 +244,23 @@ async fn high_signal_events_are_signed_filtered_and_delivered_once() {
         assert_eq!(status, 200, "{body}");
     }
 
-    // A pending Worker approval is high-signal too.
-    let (status, body) = hub
-        .patch_admin(
-            "/v1/settings/security-trust",
-            Some(&json!({"requireWorkerApproval": true}).to_string()),
-        )
-        .await;
-    assert_eq!(status, 200, "{body}");
     let (_pending_worker, _pending_credential) = hub.pair().await;
-
-    // Closing the only connection raises `worker.offline`.
     socket.close(None).await.unwrap();
 
-    // `all` receives 9 events (the default Worker-approval gate also raises
-    // `worker.pending_approval` for the first pairing), `failed-only` receives the same
-    // task.failed occurrence, and the disabled webhook receives nothing.
-    let mut deliveries = collect(&mut seen, 10).await;
+    let mut deliveries = collect(&mut seen, 9).await;
     assert_quiet(&mut seen).await;
     deliveries.sort_by(|left, right| left.path.cmp(&right.path));
     let all: Vec<_> = deliveries.iter().filter(|c| c.path == "/all").collect();
     let failed: Vec<_> = deliveries.iter().filter(|c| c.path == "/failed").collect();
     assert_eq!(
         all.len(),
-        9,
+        8,
         "{:?}",
         all.iter().map(|c| c.event()).collect::<Vec<_>>()
     );
     assert_eq!(failed.len(), 1);
     assert!(deliveries.iter().all(|c| c.path != "/disabled"));
+    assert!(deliveries.iter().all(|c| c.path != "/wrong-space"));
 
     let mut events: Vec<_> = all.iter().map(|c| c.event()).collect();
     events.sort();
@@ -274,10 +268,9 @@ async fn high_signal_events_are_signed_filtered_and_delivered_once() {
         events,
         vec![
             "chat.owner_mentioned",
-            "inbox.decision_created",
-            "inbox.message_created",
-            "inbox.message_created",
-            "inbox.message_created",
+            "inbox.attention_required",
+            "inbox.attention_required",
+            "inbox.attention_required",
             "task.failed",
             "worker.offline",
             "worker.pending_approval",
@@ -285,37 +278,43 @@ async fn high_signal_events_are_signed_filtered_and_delivered_once() {
         ]
     );
 
-    // `all` is signed over the exact body bytes.
     for captured in &all {
-        let expected = signature_header("top-secret", &captured.body);
-        assert_eq!(
-            captured.header("x-myrlet-signature-256"),
-            Some(expected.as_str())
-        );
         let body = captured.json();
+        let event_id = body["eventId"].as_str().unwrap();
+        let timestamp: i64 = captured
+            .header("webhook-timestamp")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(captured.header("webhook-id"), Some(event_id));
+        assert!(event_id.starts_with("evt_"));
+        assert_eq!(body["name"], captured.event());
+        assert!(body["timestamp"].as_str().unwrap().contains('T'));
+        assert_eq!(body["cursor"], Value::Null);
         assert_eq!(
-            body["eventId"],
-            captured.header("x-myrlet-event-id").unwrap()
+            captured.header("webhook-signature"),
+            Some(signature_header(b"top-secret", event_id, timestamp, &captured.body).as_str())
         );
-        assert!(body["eventId"].as_str().unwrap().starts_with("evt_"));
-        assert!(body["createdAtMs"].as_i64().unwrap() > 0);
+        assert_eq!(captured.header("x-myrlet-signature-256"), None);
+        assert_eq!(captured.header("x-myrlet-event"), None);
+        assert_eq!(captured.header("x-myrlet-event-id"), None);
     }
-    // `failed-only` has no secret and is delivered unsigned.
     let failed_task = failed[0];
-    assert_eq!(failed_task.header("x-myrlet-signature-256"), None);
+    assert_eq!(failed_task.header("webhook-signature"), None);
     assert_eq!(failed_task.event(), "task.failed");
     let all_task_failed = all
         .iter()
         .find(|c| c.event() == "task.failed")
         .expect("task.failed delivered to all");
     assert_eq!(
-        failed_task.header("x-myrlet-event-id"),
-        all_task_failed.header("x-myrlet-event-id"),
+        failed_task.header("webhook-id"),
+        all_task_failed.header("webhook-id"),
         "one occurrence shares its stable eventId across webhooks"
     );
-    assert_eq!(failed_task.json()["data"]["taskId"], task_id);
+    assert_eq!(failed_task.json()["data"]["task_id"], task_id);
+    assert_eq!(failed_task.json()["data"]["space_id"], "general");
+    assert_eq!(failed_task.json()["data"]["failure_category"], "terminated");
 
-    // The configured secret never appears in a plain API response.
     let (_, workers) = hub.get_admin("/v1/workers").await;
     assert!(!workers.to_string().contains("top-secret"));
     let (_, health) = hub.get_admin("/v1/health").await;
@@ -337,8 +336,6 @@ async fn failed_lifecycle_dispatches_one_task_failed_webhook() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "failed-webhook-task")
         .await;
-
-    // A terminated settlement enters failed, then Finish confirms handling ended.
     for report in [
         json!({"seq": 1, "observedAtMs": 1, "event": {"kind": "begin", "roundNumber": 1}}),
         json!({"seq": 2, "observedAtMs": 2, "event": {"kind": "settle", "roundNumber": 1, "reason": "terminated"}}),
@@ -354,11 +351,10 @@ async fn failed_lifecycle_dispatches_one_task_failed_webhook() {
             .await;
         assert_eq!(status, 200, "{body}");
     }
-
     let failed = recv(&mut seen).await;
     assert_eq!(failed.path, "/failed");
     assert_eq!(failed.event(), "task.failed");
-    assert_eq!(failed.json()["data"]["taskId"], task_id);
+    assert_eq!(failed.json()["data"]["task_id"], task_id);
     assert_quiet(&mut seen).await;
 }
 
@@ -366,7 +362,7 @@ async fn failed_lifecycle_dispatches_one_task_failed_webhook() {
 async fn a_slow_receiver_does_not_block_the_hub_request_path() {
     let (base, mut seen) = start_mock(&[], Duration::from_millis(1_500)).await;
     let yaml = format!(
-        "webhooks:\n  - id: slow\n    url: {base}/slow\n    events: [inbox.message_created]\n"
+        "webhooks:\n  - id: slow\n    url: {base}/slow\n    events: [inbox.attention_required]\n"
     );
     let config = load_yaml(&yaml).unwrap();
     let hub = start_with_config(move |hub_config| {
@@ -377,7 +373,6 @@ async fn a_slow_receiver_does_not_block_the_hub_request_path() {
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "slow-webhook-task")
         .await;
-
     let started = Instant::now();
     let (status, body) = hub
         .request(
@@ -398,10 +393,10 @@ async fn a_slow_receiver_does_not_block_the_hub_request_path() {
 }
 
 #[tokio::test]
-async fn a_non_2xx_retry_reuses_the_same_event_id() {
+async fn a_non_2xx_retry_reuses_the_same_event_id_and_body() {
     let (base, mut seen) = start_mock(&[500, 200], Duration::ZERO).await;
     let yaml = format!(
-        "webhooks:\n  - id: retry\n    url: {base}/retry\n    events: [inbox.message_created]\n"
+        "webhooks:\n  - id: retry\n    url: {base}/retry\n    events: [inbox.attention_required]\n"
     );
     let config = load_yaml(&yaml).unwrap();
     let hub = start_with_config(move |hub_config| {
@@ -422,13 +417,9 @@ async fn a_non_2xx_retry_reuses_the_same_event_id() {
         )
         .await;
     assert_eq!(status, 201, "{body}");
-
     let first = recv(&mut seen).await;
     let second = recv(&mut seen).await;
-    assert_eq!(
-        first.header("x-myrlet-event-id"),
-        second.header("x-myrlet-event-id")
-    );
+    assert_eq!(first.header("webhook-id"), second.header("webhook-id"));
     assert_eq!(first.body, second.body);
     assert_quiet(&mut seen).await;
 }
@@ -495,32 +486,33 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["webhookId"], "ops");
     let event_id = body["eventId"].as_str().unwrap().to_owned();
-    assert!(event_id.starts_with("evt_"), "{event_id}");
+    assert!(event_id.starts_with("evt_"));
     assert_eq!(body["statusCode"], 500);
     assert!(body["latencyMs"].is_u64(), "{body}");
     assert_eq!(body["error"], "non-2xx response");
 
     let captured = recv(&mut seen).await;
     assert_eq!(captured.path, "/hook");
-    assert_eq!(captured.header("x-myrlet-event"), Some("webhook.test"));
+    assert_eq!(captured.header("webhook-id"), Some(event_id.as_str()));
+    let timestamp: i64 = captured
+        .header("webhook-timestamp")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(captured.json()["name"], "webhook.test");
+    assert_eq!(captured.json()["cursor"], Value::Null);
     assert_eq!(
-        captured.header("x-myrlet-event-id"),
-        Some(event_id.as_str())
-    );
-    assert_eq!(captured.json()["event"], "webhook.test");
-    assert_eq!(
-        captured.header("x-myrlet-signature-256"),
-        Some(signature_header("top-secret", &captured.body).as_str())
+        captured.header("webhook-signature"),
+        Some(signature_header(b"top-secret", &event_id, timestamp, &captured.body).as_str())
     );
 
-    // An explicit test also reaches a disabled entry, unsigned when it has no secret.
     let (status, body) = hub.post_admin("/v1/webhooks/off/test", None, None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["statusCode"], 200);
     assert!(body["error"].is_null(), "{body}");
     let captured = recv(&mut seen).await;
     assert_eq!(captured.path, "/off");
-    assert_eq!(captured.header("x-myrlet-signature-256"), None);
+    assert_eq!(captured.header("webhook-signature"), None);
 
     let (status, body) = hub.get_admin("/v1/webhook-deliveries").await;
     assert_eq!(status, 200, "{body}");

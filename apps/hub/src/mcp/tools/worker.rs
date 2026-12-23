@@ -23,8 +23,15 @@ fn store_error(error: StoreError) -> String {
     api(ApiError::from(error))
 }
 
-fn publish(state: &HubState, events: Vec<protocol::HubEventEnvelope>) {
+fn publish(
+    state: &HubState,
+    events: Vec<protocol::HubEventEnvelope>,
+    notifications: Vec<protocol::EventOccurrence>,
+) {
     state.publish_events(events);
+    for occurrence in notifications {
+        state.notify(occurrence);
+    }
 }
 
 pub(crate) async fn call(
@@ -86,7 +93,7 @@ async fn claim_task(
                 crate::http::workers::claim_explicit(state, worker_id.clone(), claim, now)
                     .await
                     .map_err(api)?;
-            publish(state, event.into_iter().collect());
+            publish(state, event.into_iter().collect(), Vec::new());
             Some(response)
         }
         None => {
@@ -95,7 +102,7 @@ async fn claim_task(
                 .map_err(api)?
             {
                 Some((response, event)) => {
-                    publish(state, event.into_iter().collect());
+                    publish(state, event.into_iter().collect(), Vec::new());
                     Some(response)
                 }
                 None => None,
@@ -122,7 +129,7 @@ async fn claim_task(
                 request_id: None,
             },
         };
-        let (_, events) = report_lifecycle_op(
+        let (_, events, notifications) = report_lifecycle_op(
             state.store.clone(),
             state,
             worker_id.clone(),
@@ -132,7 +139,7 @@ async fn claim_task(
         )
         .await
         .map_err(api)?;
-        publish(state, events);
+        publish(state, events, notifications);
     }
     crate::wakeup::request_wakeup(state);
     text(&response)
@@ -176,7 +183,7 @@ async fn report_progress(
         report: document,
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, events) = record_progress_op(
+    let (receipt, events, notifications) = record_progress_op(
         state.store.clone(),
         worker_id.clone(),
         args.task_id,
@@ -185,7 +192,7 @@ async fn report_progress(
     )
     .await
     .map_err(api)?;
-    publish(state, events);
+    publish(state, events, notifications);
     text(&receipt)
 }
 
@@ -205,7 +212,7 @@ async fn report_result(
             tool_call_count: None,
             tool_error_count: None,
         };
-        let (receipt, events) = record_round_result_op(
+        let (receipt, events, notifications) = record_round_result_op(
             state.store.clone(),
             worker_id.clone(),
             args.task_id,
@@ -215,7 +222,7 @@ async fn report_result(
         )
         .await
         .map_err(api)?;
-        publish(state, events);
+        publish(state, events, notifications);
         return text(&receipt);
     }
     let text_value = if args.clear {
@@ -231,7 +238,7 @@ async fn report_result(
         text: Some(text_value),
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, events) = record_result_op(
+    let (receipt, events, notifications) = record_result_op(
         state.store.clone(),
         worker_id.clone(),
         args.task_id,
@@ -240,7 +247,7 @@ async fn report_result(
     )
     .await
     .map_err(api)?;
-    publish(state, events);
+    publish(state, events, notifications);
     text(&receipt)
 }
 
@@ -259,7 +266,7 @@ async fn register_link(
     request.validate().map_err(|error| error.to_string())?;
     let now = now_ms();
     let link_id = generate_link_id();
-    let (receipt, events) = register_link_op(
+    let (receipt, events, notifications) = register_link_op(
         state.store.clone(),
         worker_id.clone(),
         args.task_id,
@@ -269,7 +276,7 @@ async fn register_link(
     )
     .await
     .map_err(api)?;
-    publish(state, events);
+    publish(state, events, notifications);
     text(&receipt)
 }
 
@@ -364,7 +371,7 @@ async fn settle_task(
             observed_at_ms: now,
             event,
         };
-        let (receipt, events) = report_lifecycle_op(
+        let (receipt, events, notifications) = report_lifecycle_op(
             state.store.clone(),
             state,
             worker_id.clone(),
@@ -374,7 +381,7 @@ async fn settle_task(
         )
         .await
         .map_err(api)?;
-        publish(state, events);
+        publish(state, events, notifications);
         receipts.push(receipt);
     }
     crate::wakeup::request_wakeup(state);

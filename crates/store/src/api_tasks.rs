@@ -193,6 +193,17 @@ store_facade! {
     ) -> (LifecycleReceipt, Vec<HubEventEnvelope>)
     {
         crate::lifecycle::record_lifecycle(conn, &worker_id, &task_id, &report, now_ms)
+            .map(|mutation| (mutation.receipt, mutation.events))
+    }
+    report_lifecycle_notified(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        report: LifecycleReport,
+        now_ms: i64,
+    ) -> (LifecycleReceipt, Vec<HubEventEnvelope>, Vec<protocol::EventOccurrence>)
+    {
+        crate::lifecycle::record_lifecycle(conn, &worker_id, &task_id, &report, now_ms)
+            .map(|mutation| (mutation.receipt, mutation.events, mutation.notifications))
     }
     record_round_result(
         worker_id: WorkerId,

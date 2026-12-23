@@ -1,9 +1,9 @@
 //! Async `HubStore` facade for durable MCP Events subscriptions and delivery state.
 
-use protocol::{EventFilter, EventPrincipalKind, EventScope};
+use protocol::{EventFilter, EventName, EventPrincipalKind};
 
 use crate::error::StoreError;
-use crate::mcp_events::{ClaimedDelivery, DeliveryOutcome, NewSubscription, StoredSubscription};
+use crate::mcp_events::{NewSubscription, StoredSubscription};
 use crate::HubStore;
 
 impl HubStore {
@@ -52,7 +52,7 @@ impl HubStore {
             .await
     }
 
-    /// Revoke one caller-owned subscription and suppress its pending deliveries.
+    /// Revoke one caller-owned subscription.
     pub async fn revoke_mcp_event_subscription(
         &self,
         principal_kind: EventPrincipalKind,
@@ -83,73 +83,27 @@ impl HubStore {
             .await
     }
 
-    /// Delivery-time resource visibility recheck for one occurrence scope.
-    pub async fn mcp_event_scope_visible(&self, scope: EventScope) -> Result<bool, StoreError> {
+    /// Load every active subscription registered for one event name.
+    pub async fn mcp_event_subscriptions_for_event(
+        &self,
+        event_name: EventName,
+        now_ms: i64,
+    ) -> Result<Vec<StoredSubscription>, StoreError> {
         self.db
-            .call(move |conn| crate::mcp_events::scope_visible(conn, &scope))
+            .call(move |conn| {
+                crate::mcp_events::load_subscriptions_for_event(conn, event_name, now_ms)
+            })
             .await
     }
 
-    /// Lease due pending deliveries with their exact stored body and opened signing key.
-    pub async fn claim_due_mcp_event_deliveries(
+    /// Load one subscription and its opened signing key, when decryptable.
+    pub async fn mcp_event_subscription_with_key(
         &self,
-        now_ms: i64,
-        limit: usize,
-        lease_ms: i64,
-        max_attempts: i64,
-    ) -> Result<Vec<ClaimedDelivery>, StoreError> {
+        id: String,
+    ) -> Result<Option<(StoredSubscription, Option<protocol::WebhookSigningKey>)>, StoreError> {
         let keyring = self.mcp_event_keyring.clone();
         self.db
-            .call(move |conn| {
-                crate::mcp_events::claim_due_deliveries(
-                    conn,
-                    now_ms,
-                    limit,
-                    lease_ms,
-                    max_attempts,
-                    &keyring,
-                )
-            })
-            .await
-    }
-
-    /// Record one delivery outcome; `false` means the row was already terminal.
-    pub async fn record_mcp_event_delivery_outcome(
-        &self,
-        subscription_id: String,
-        event_id: String,
-        outcome: DeliveryOutcome,
-        now_ms: i64,
-    ) -> Result<bool, StoreError> {
-        self.db
-            .call(move |conn| {
-                crate::mcp_events::record_delivery_outcome(
-                    conn,
-                    &subscription_id,
-                    &event_id,
-                    &outcome,
-                    now_ms,
-                )
-            })
-            .await
-    }
-
-    /// Suppress every pending delivery of one subscription.
-    pub async fn suppress_mcp_event_subscription_deliveries(
-        &self,
-        subscription_id: String,
-        reason: String,
-        now_ms: i64,
-    ) -> Result<usize, StoreError> {
-        self.db
-            .call(move |conn| {
-                crate::mcp_events::suppress_pending_deliveries(
-                    conn,
-                    &subscription_id,
-                    &reason,
-                    now_ms,
-                )
-            })
+            .call(move |conn| crate::mcp_events::load_subscription_with_key(conn, &id, &keyring))
             .await
     }
 

@@ -5,8 +5,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use protocol::{
-    ControlAnswer, ControlOutcome, ControlReason, TaskControlPayload, TaskId, WorkerId,
-    CONTROL_REPLY_TIMEOUT_MS,
+    ControlAnswer, ControlOutcome, ControlReason, EventOccurrence, EventWebhookBody,
+    TaskControlPayload, TaskId, WorkerId, CONTROL_REPLY_TIMEOUT_MS,
 };
 use store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
@@ -19,7 +19,7 @@ use crate::chat_rate::ChatRateLimiter;
 use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
-use crate::webhooks::{WebhookEvent, Webhooks};
+use crate::webhooks::Webhooks;
 
 /// Outbound frame queue depth of one live Worker session.
 pub const CONNECTION_QUEUE: usize = 256;
@@ -133,7 +133,11 @@ pub struct ConnectionPresence {
 impl HubState {
     /// Build the shared state. Admin credentials live in the store, never in this struct.
     pub fn new(config: HubConfig, store: Arc<HubStore>) -> Self {
-        let webhooks = Arc::new(Webhooks::new(config.webhooks.clone()));
+        let webhooks = Arc::new(Webhooks::new(
+            config.webhooks.clone(),
+            store.clone(),
+            config.mcp.clone(),
+        ));
         let mcp_oauth = config
             .mcp
             .oauth
@@ -174,9 +178,22 @@ impl HubState {
     pub fn publish_events(&self, events: impl IntoIterator<Item = HubEventEnvelope>) {
         for event in events {
             self.note_queue_order_change(&event);
-            self.notify_webhook_from_envelope(&event);
             self.events.publish(event);
         }
+    }
+
+    /// The one post-commit notification outlet: publish the unified notification event to
+    /// the shared broadcaster for SSE/live consumers and enqueue it on the unified Standard
+    /// Webhooks dispatcher.
+    pub(crate) fn notify(&self, occurrence: EventOccurrence) {
+        let body = EventWebhookBody::from_occurrence(&occurrence);
+        let payload = serde_json::to_value(&body).unwrap_or(serde_json::Value::Null);
+        self.events.publish(HubEventEnvelope {
+            kind: body.name.as_str().to_owned(),
+            created_at_ms: occurrence.occurred_at_ms,
+            payload,
+        });
+        self.webhooks.notify(occurrence);
     }
 
     /// A created, queued, or edited Task may have entered the claim order or moved within it.
@@ -201,48 +218,6 @@ impl HubState {
             return;
         };
         crate::wakeup::queued_task_changed(self, task_id);
-    }
-
-    /// Forward one committed invalidation to the webhook dispatcher when it proves a
-    /// high-signal event. The SSE invalidation payloads are the committed facts, so the
-    /// mapping is derived from them instead of adding a second emission point.
-    fn notify_webhook_from_envelope(&self, event: &HubEventEnvelope) {
-        let payload = &event.payload;
-        let field = |name: &str| payload.get(name).and_then(serde_json::Value::as_str);
-        match event.kind.as_str() {
-            store::tasks::EVENT_TASK_LIFECYCLE
-                if field("status") == Some("failed")
-                    && payload
-                        .get("enteredFailed")
-                        .and_then(serde_json::Value::as_bool)
-                        == Some(true) =>
-            {
-                if let Some(task_id) = field("taskId") {
-                    self.notify_webhook(
-                        WebhookEvent::TaskFailed,
-                        serde_json::json!({
-                            "taskId": task_id,
-                        }),
-                    );
-                }
-            }
-            store::workers::EVENT_WORKER_PAIRED if field("approval") == Some("pending") => {
-                if let Some(worker_id) = field("workerId") {
-                    self.notify_webhook(
-                        WebhookEvent::WorkerPendingApproval,
-                        serde_json::json!({
-                            "workerId": worker_id,
-                        }),
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Enqueue one high-signal webhook event without blocking the caller.
-    pub(crate) fn notify_webhook(&self, event: WebhookEvent, data: serde_json::Value) {
-        self.webhooks.notify(event, data);
     }
 
     /// Live Worker IDs, used to derive connectivity.
@@ -490,9 +465,10 @@ impl HubState {
     /// Publish one presence invalidation. It is a hint to refresh fleet and Task detail; the
     /// payload carries only connectivity and proves nothing about execution.
     fn publish_presence(&self, worker_id: &WorkerId, online: bool) {
+        let now_ms = now_ms();
         self.events.publish(HubEventEnvelope {
             kind: EVENT_WORKER_PRESENCE.to_owned(),
-            created_at_ms: now_ms(),
+            created_at_ms: now_ms,
             payload: serde_json::json!({
                 "workerId": worker_id.as_str(),
                 "online": online,
@@ -501,12 +477,7 @@ impl HubState {
         // A graceful Hub shutdown disconnects every online Worker; that planned loss of
         // presence is not the worker.offline anomaly an operator wants to page on.
         if !online && !self.is_shutting_down() {
-            self.notify_webhook(
-                WebhookEvent::WorkerOffline,
-                serde_json::json!({
-                    "workerId": worker_id.as_str(),
-                }),
-            );
+            self.notify(EventOccurrence::worker_offline(worker_id.clone(), now_ms));
         }
     }
 
@@ -795,6 +766,74 @@ mod tests {
         // A superseded connection's stale sample never counts even before removal.
         state.set_live_presence(&stranger, "old_conn", Some(vec![task.clone()]));
         assert!(!state.proves_live_control(&stranger, &task));
+    }
+
+    #[tokio::test]
+    async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replacement_or_shutdown()
+    {
+        let (_home, state) = state();
+        let worker = WorkerId::new("0000000000000000").unwrap();
+        let (tx, _rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "current".into(),
+                tx,
+            },
+        );
+        let mut events = state.events.subscribe();
+        state.unregister_connection(&worker, "current");
+        let mut found_offline = false;
+        while let Ok(event) = events.try_recv() {
+            if event.kind == "worker.offline" {
+                assert_eq!(event.payload["name"], "worker.offline");
+                assert_eq!(event.payload["data"]["worker_id"], worker.as_str());
+                assert!(event.payload["eventId"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("evt_")));
+                found_offline = true;
+            }
+        }
+        assert!(
+            found_offline,
+            "disconnect publishes one unified worker.offline notification"
+        );
+
+        // A replacement connection keeps the Worker online; the old session emits nothing.
+        let (old_tx, _old_rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "old".into(),
+                tx: old_tx,
+            },
+        );
+        let mut events = state.events.subscribe();
+        let (new_tx, _new_rx) = mpsc::channel(CONNECTION_QUEUE);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "new".into(),
+                tx: new_tx,
+            },
+        );
+        while let Ok(event) = events.try_recv() {
+            assert_ne!(
+                event.kind, "worker.offline",
+                "replacement connection must not emit worker.offline"
+            );
+        }
+
+        // Graceful shutdown disconnects every Worker without the offline anomaly.
+        let mut events = state.events.subscribe();
+        state.begin_shutdown();
+        state.unregister_connection(&worker, "new");
+        while let Ok(event) = events.try_recv() {
+            assert_ne!(
+                event.kind, "worker.offline",
+                "graceful shutdown suppresses worker.offline"
+            );
+        }
     }
 
     /// A poisoned connection map must still drop the revoked Worker instead of silently

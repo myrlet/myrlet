@@ -80,7 +80,6 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let address = listener.local_addr().unwrap();
     let _wakeup = hub::spawn_wakeup_loop(&state);
     let _webhooks = hub::spawn_webhook_loop(&state);
-    let _mcp_events = hub::spawn_mcp_event_loop(&state);
     let served = state.clone();
     tokio::spawn(async move { axum::serve(listener, build_router(served)).await.unwrap() });
     Hub {

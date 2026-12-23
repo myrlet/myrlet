@@ -70,13 +70,20 @@ pub fn claim_lifecycle_state(
 /// a lost acknowledgement loop forever or leak the Slot's fate. A cancelled Task still drains
 /// previously sequenced reports (including an earlier `Begin`) so its accepted work settles,
 /// but cancellation is never overwritten.
+/// One lifecycle commit: receipt, invalidations, and post-commit notification occurrences.
+pub struct LifecycleMutation {
+    pub receipt: LifecycleReceipt,
+    pub events: Vec<HubEventEnvelope>,
+    pub notifications: Vec<protocol::EventOccurrence>,
+}
+
 pub fn record_lifecycle(
     conn: &mut Connection,
     worker_id: &WorkerId,
     task_id: &TaskId,
     report: &LifecycleReport,
     now_ms: i64,
-) -> Result<(LifecycleReceipt, Vec<HubEventEnvelope>), StoreError> {
+) -> Result<LifecycleMutation, StoreError> {
     let tx = conn.transaction()?;
     crate::access::require_claimant(&tx, worker_id, task_id)?;
     report
@@ -89,14 +96,15 @@ pub fn record_lifecycle(
     if report.seq == claim.lifecycle_seq
         && claim.lifecycle_digest.as_deref() == Some(digest.as_str())
     {
-        return Ok((
-            LifecycleReceipt {
+        return Ok(LifecycleMutation {
+            receipt: LifecycleReceipt {
                 task_id: task.id,
                 seq: report.seq,
                 duplicate: true,
             },
-            Vec::new(),
-        ));
+            events: Vec::new(),
+            notifications: Vec::new(),
+        });
     }
     if !claim.is_active() {
         return Err(StoreError::InvalidTransition);
@@ -113,21 +121,23 @@ pub fn record_lifecycle(
     apply(&tx, &mut task, report, &mut events, now_ms)?;
     let entered_failed =
         task.status == Some(TaskStatus::Failed) && status_before != Some(TaskStatus::Failed);
+    let mut notifications = Vec::new();
     if entered_failed {
-        let occurrence =
-            protocol::EventOccurrence::task_failed(task.space_id.clone(), task.id.clone(), now_ms);
-        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
+        notifications.push(protocol::EventOccurrence::task_failed(
+            task.space_id.clone(),
+            task.id.clone(),
+            now_ms,
+        ));
     }
     if matches!(&report.event, LifecycleEvent::Finish)
         && task.status == Some(TaskStatus::Finished)
         && status_before != Some(TaskStatus::Finished)
     {
-        let occurrence = protocol::EventOccurrence::task_finished(
+        notifications.push(protocol::EventOccurrence::task_finished(
             task.space_id.clone(),
             task.id.clone(),
             now_ms,
-        );
-        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
+        ));
     }
     tx.execute(
         "UPDATE task_claims SET lifecycle_seq = ?1, lifecycle_digest = ?2 WHERE task_id = ?3",
@@ -154,14 +164,15 @@ pub fn record_lifecycle(
         ));
     }
     tx.commit()?;
-    Ok((
-        LifecycleReceipt {
+    Ok(LifecycleMutation {
+        receipt: LifecycleReceipt {
             task_id: task.id,
             seq: report.seq,
             duplicate: false,
         },
         events,
-    ))
+        notifications,
+    })
 }
 
 /// The reason of the Task's latest Round, if it has one.

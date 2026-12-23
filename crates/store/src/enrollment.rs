@@ -108,11 +108,19 @@ pub fn prune_enrollment_codes(
 /// the permission tier to `worker`, clears the stored attributes and the latest inventory.
 /// The code's `suggestedWorkerId` only supplies a default when the request omits `workerId`;
 /// an explicit request identity wins, so a suggestion never binds the pairing.
+/// One pairing commit: credentials, invalidation, and the post-commit pending-approval
+/// notification occurrence when the new Worker requires Admin approval.
+pub struct PairingOutcome {
+    pub credentials: WorkerCredentials,
+    pub event: HubEventEnvelope,
+    pub notification: Option<protocol::EventOccurrence>,
+}
+
 pub fn redeem_pairing_code(
     conn: &mut Connection,
     request: &PairWorkerRequest,
     now_ms: i64,
-) -> Result<(WorkerCredentials, HubEventEnvelope), StoreError> {
+) -> Result<PairingOutcome, StoreError> {
     let code_sha256 = sha256_hex(request.enrollment_code.as_bytes());
     let tx = conn.transaction()?;
     let matched = {
@@ -195,14 +203,9 @@ pub fn redeem_pairing_code(
         "DELETE FROM space_worker_grants WHERE worker_id = ?1",
         params![worker_id.as_str()],
     )?;
-    if approval == WorkerApprovalStatus::Pending {
-        let occurrence = protocol::EventOccurrence::worker_pending_approval(
-            worker_id.clone(),
-            &matched_hash,
-            now_ms,
-        );
-        crate::mcp_events::emit_occurrence(&tx, &occurrence)?;
-    }
+    let notification = (approval == WorkerApprovalStatus::Pending).then(|| {
+        protocol::EventOccurrence::worker_pending_approval(worker_id.clone(), &matched_hash, now_ms)
+    });
     let event = invalidation(
         EVENT_WORKER_PAIRED,
         serde_json::json!({
@@ -212,13 +215,14 @@ pub fn redeem_pairing_code(
         now_ms,
     );
     tx.commit()?;
-    Ok((
-        WorkerCredentials {
+    Ok(PairingOutcome {
+        credentials: WorkerCredentials {
             worker_id,
             credential,
         },
         event,
-    ))
+        notification,
+    })
 }
 
 /// One authenticated Worker principal: its identity and server-controlled tier.

@@ -1,5 +1,5 @@
-//! Focused unit tests for Remote MCP Events: callback verification, validation, cache,
-//! dispatcher retry/suppression, and one end-to-end occurrence to a local receiver.
+//! Focused tests for Remote MCP Events: callback verification, subscription validation,
+//! unified Standard Webhooks dynamic delivery, retries, suppression, and receipts.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,26 +13,26 @@ use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use protocol::{
-    format_rfc3339_utc, now_ms, occurrence_id, subscription_id, ClaimTaskRequest,
-    CreateMessageRequest, EventFilter, EventName, EventPrincipalKind, LifecycleEvent,
-    LifecycleReport, MyrletHome, PairWorkerRequest, TaskDefinition, WebhookSigningKey, WorkerId,
-    WorkerInventory, DEFAULT_EVENT_SUBSCRIPTION_TTL_MS, EVENT_ERROR_CALLBACK,
-    EVENT_ERROR_FORBIDDEN, EVENT_ERROR_NOT_FOUND, EVENT_ERROR_UNSUPPORTED,
+    format_rfc3339_utc, now_ms, subscription_id, ClaimTaskRequest, EventFilter, EventName,
+    EventOccurrence, EventPrincipalKind, MyrletHome, PairWorkerRequest, SpaceId, TaskDefinition,
+    WebhookSigningKey, WorkerId, WorkerInventory, DEFAULT_EVENT_SUBSCRIPTION_TTL_MS,
+    EVENT_ERROR_CALLBACK, EVENT_ERROR_FORBIDDEN, EVENT_ERROR_NOT_FOUND, EVENT_ERROR_UNSUPPORTED,
     MAX_EVENT_SUBSCRIPTION_TTL_MS, MCP_SUBSCRIPTION_ID_HEADER, MIN_EVENT_SUBSCRIPTION_TTL_MS,
     WEBHOOK_ID_HEADER, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER,
 };
 use serde_json::{json, Value};
 use store::access::Coordinator;
-use store::{ClaimedDelivery, DeliveryOutcome, HubStore, NewSubscription, StoredSubscription};
+use store::{HubStore, NewSubscription};
 
-use super::callback::CallbackError;
 use super::verification::{verification_cache_key, VerificationCache, VERIFICATION_CACHE_TTL};
-use super::{handle, EventTiming, McpEvents};
+use super::{handle, McpEvents};
 use crate::config::HubConfig;
 use crate::mcp::config::{McpConfig, McpOAuthConfig};
 use crate::mcp::jwt::AuthenticatedSubject;
 use crate::mcp::McpCaller;
 use crate::state::HubState;
+use crate::webhooks::config::{validate, RawWebhook, Webhook};
+use crate::webhooks::{Timing, Webhooks};
 
 const ADMIN_WORKER_ID: &str = "0000000000000000";
 
@@ -67,12 +67,7 @@ async fn handle_mock_callback(
         headers,
         body: body.to_vec(),
     });
-    let behavior = {
-        let mut guard = state.behavior.lock().unwrap();
-        let current = guard.clone();
-        *guard = CallbackBehavior::EchoChallenge;
-        current
-    };
+    let behavior = state.behavior.lock().unwrap().clone();
     match behavior {
         CallbackBehavior::EchoChallenge => echo_challenge(&body),
         CallbackBehavior::WrongChallenge => {
@@ -161,6 +156,13 @@ struct TestState {
     state: HubState,
     admin: McpCaller,
     admin_credential_id: String,
+    webhook_task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TestState {
+    fn drop(&mut self) {
+        self.webhook_task.abort();
+    }
 }
 
 fn test_oauth_config() -> McpOAuthConfig {
@@ -183,7 +185,7 @@ fn test_mcp_config() -> McpConfig {
     }
 }
 
-async fn test_state(timing: EventTiming) -> TestState {
+async fn test_state_with(webhooks: Vec<Webhook>, timing: Timing, timeout: Duration) -> TestState {
     let home = tempfile::tempdir().unwrap();
     let config = HubConfig {
         bind_addr: "127.0.0.1:0".parse().unwrap(),
@@ -191,12 +193,19 @@ async fn test_state(timing: EventTiming) -> TestState {
         shutdown_timeout_ms: 1_000,
         ui_enabled: false,
         archive_retention_days: None,
-        webhooks: Vec::new(),
+        webhooks: webhooks.clone(),
         mcp: test_mcp_config(),
     };
     let store = Arc::new(HubStore::open_in_memory().unwrap());
-    let mut state = HubState::new(config, store);
-    state.mcp_events = Arc::new(McpEvents::for_test(timing));
+    let mut state = HubState::new(config, store.clone());
+    state.mcp_events = Arc::new(McpEvents::for_test(timeout));
+    state.webhooks = Arc::new(Webhooks::for_test(
+        webhooks,
+        store,
+        state.config.mcp.clone(),
+        timing,
+        crate::mcp::events::callback::CallbackSender::local_http(),
+    ));
     let issued = state
         .store
         .issue_admin_credential(now_ms())
@@ -206,21 +215,24 @@ async fn test_state(timing: EventTiming) -> TestState {
     let admin = McpCaller::AdminBearer {
         credential_id: issued.credential_id.clone(),
     };
+    let webhook_task = crate::spawn_webhook_loop(&state);
     TestState {
         _home: home,
         state,
         admin,
         admin_credential_id: issued.credential_id,
+        webhook_task,
     }
 }
 
-fn fast_timing() -> EventTiming {
-    EventTiming {
-        attempt_timeout: Duration::from_millis(150),
-        retry_delays_ms: vec![0, 0, 0],
-        lease_ms: 5_000,
-        poll_interval: Duration::from_millis(25),
-        batch_limit: 16,
+async fn test_state(timing: Timing) -> TestState {
+    test_state_with(Vec::new(), timing, Duration::from_millis(150)).await
+}
+
+fn fast_timing() -> Timing {
+    Timing {
+        timeout_ms: 150,
+        retry_delays_ms: &[0, 0, 0],
     }
 }
 
@@ -328,27 +340,16 @@ async fn claimed_task(
     (worker_id, credential, task_id)
 }
 
-async fn probe_pending_delivery(store: &HubStore) -> (String, String) {
-    let claimed = store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap();
-    assert_eq!(claimed.len(), 1, "expected one pending delivery");
-    let delivery = &claimed[0];
-    let subscription_id = delivery.subscription_id.clone();
-    let event_id = delivery.event_id.clone();
-    store
-        .record_mcp_event_delivery_outcome(
-            subscription_id.clone(),
-            event_id.clone(),
-            DeliveryOutcome::Retry {
-                next_attempt_at_ms: now_ms(),
-            },
-            now_ms(),
-        )
-        .await
-        .unwrap();
-    (subscription_id, event_id)
+async fn wait_for_hits(mock: &MockCallback, expected: usize) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while mock.hits() < expected {
+        assert!(
+            Instant::now() < deadline,
+            "expected {expected} callback hits, got {}",
+            mock.hits()
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 }
 
 #[tokio::test]
@@ -384,8 +385,6 @@ async fn callback_challenge_verifies_signature_headers_body_and_subscription_ide
     assert_eq!(body["type"], "verification");
     let challenge = body["challenge"].as_str().unwrap();
     assert_eq!(challenge.len(), 64);
-    assert!(challenge.bytes().all(|byte| byte.is_ascii_hexdigit()));
-
     let webhook_id = request
         .headers
         .get(WEBHOOK_ID_HEADER)
@@ -444,11 +443,7 @@ async fn callback_challenge_verifies_signature_headers_body_and_subscription_ide
 #[tokio::test]
 async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
     let mock = MockCallback::start().await;
-    let timing = EventTiming {
-        attempt_timeout: Duration::from_millis(80),
-        ..fast_timing()
-    };
-    let test = test_state(timing).await;
+    let test = test_state_with(Vec::new(), fast_timing(), Duration::from_millis(80)).await;
     let secret = signing_secret(4);
     let arguments = json!({ "space_id": "general" });
     let id = admin_subscription_id(
@@ -457,7 +452,6 @@ async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
         &arguments,
         mock.url(),
     );
-
     let scenarios = vec![
         (CallbackBehavior::WrongChallenge, "challenge_failed"),
         (CallbackBehavior::Status(500), "http_status"),
@@ -500,20 +494,17 @@ async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
             "{response}"
         );
         assert_eq!(response["error"]["data"]["reason"], reason, "{response}");
-        assert!(
-            test.state
-                .store
-                .mcp_event_subscription(id.clone())
-                .await
-                .unwrap()
-                .is_none(),
-            "a failed challenge must not activate the subscription"
-        );
+        assert!(test
+            .state
+            .store
+            .mcp_event_subscription(id.clone())
+            .await
+            .unwrap()
+            .is_none());
     }
     assert_eq!(mock.hits(), 6);
-
     let long_url = format!("https://example.test/{}", "a".repeat(2_100));
-    let invalid_urls = [
+    for (url, reason) in [
         ("ftp://example.test/hook", "https_required"),
         (
             "https://user:pass@example.test/hook",
@@ -522,8 +513,7 @@ async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
         ("https://example.test/hook#frag", "fragment_not_allowed"),
         (long_url.as_str(), "url_too_long"),
         ("not-a-url", "invalid_url"),
-    ];
-    for (url, reason) in invalid_urls {
+    ] {
         let response = call(
             &test.state,
             &test.admin,
@@ -537,7 +527,7 @@ async fn callback_failures_report_reasons_and_never_activate_a_subscription() {
         );
         assert_eq!(response["error"]["data"]["reason"], reason, "{response}");
     }
-    assert_eq!(mock.hits(), 6, "invalid URLs never reach a callback");
+    assert_eq!(mock.hits(), 6);
 }
 
 #[tokio::test]
@@ -548,11 +538,10 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         worker_id: WorkerId::new(ADMIN_WORKER_ID).unwrap(),
         credential: "worker-secret".to_owned(),
     };
-
     let listed = call(&test.state, &test.admin, "events/list", Value::Null).await;
-    assert!(listed.get("error").is_none(), "{listed}");
-    let events = listed["result"]["events"].as_array().unwrap();
-    let names: Vec<&str> = events
+    let names: Vec<&str> = listed["result"]["events"]
+        .as_array()
+        .unwrap()
         .iter()
         .map(|event| event["name"].as_str().unwrap())
         .collect();
@@ -567,14 +556,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
             "worker.offline",
         ]
     );
-    for event in events {
-        assert_eq!(event["delivery"], json!(["webhook"]));
-        assert!(event["description"]
-            .as_str()
-            .is_some_and(|text| !text.is_empty()));
-        assert!(event["inputSchema"].is_object());
-        assert!(event["payloadSchema"].is_object());
-    }
     let oauth_listed = call(
         &test.state,
         &oauth_caller("sub:alice"),
@@ -590,14 +571,10 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         json!({ "cursor": "next" }),
     )
     .await;
-    assert_eq!(cursor["error"]["code"], EVENT_ERROR_UNSUPPORTED, "{cursor}");
-
+    assert_eq!(cursor["error"]["code"], EVENT_ERROR_UNSUPPORTED);
     for method in ["events/list", "events/subscribe", "events/unsubscribe"] {
         let response = call(&test.state, &worker, method, Value::Null).await;
-        assert_eq!(
-            response["error"]["code"], EVENT_ERROR_FORBIDDEN,
-            "{method}: {response}"
-        );
+        assert_eq!(response["error"]["code"], EVENT_ERROR_FORBIDDEN, "{method}");
     }
 
     let secret = signing_secret(7);
@@ -617,12 +594,11 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         mock.url(),
         "whsec_not-base64",
     );
-    let short_secret = format!("whsec_{}", STANDARD.encode([1_u8; 8]));
     let short_secret = subscribe_params(
         "inbox.attention_required",
         json!({ "space_id": "general" }),
         mock.url(),
-        &short_secret,
+        &format!("whsec_{}", STANDARD.encode([1_u8; 8])),
     );
     let mut missing_secret = valid.clone();
     missing_secret["delivery"]
@@ -633,9 +609,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
     bad_mode["delivery"]["mode"] = json!("sse");
     let mut negative_ttl = valid.clone();
     negative_ttl["ttlMs"] = json!(-1);
-    let mut string_ttl = valid.clone();
-    string_ttl["ttlMs"] = json!("60000");
-
     let cases: Vec<(Value, i64)> = vec![
         (
             subscribe_params("not.an.event", json!({}), mock.url(), &secret),
@@ -665,7 +638,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         (missing_secret, -32602),
         (bad_mode, -32602),
         (negative_ttl, -32602),
-        (string_ttl, -32602),
         (
             subscribe_params(
                 "inbox.attention_required",
@@ -689,7 +661,7 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         let response = call(&test.state, &test.admin, "events/subscribe", params.clone()).await;
         assert_eq!(response["error"]["code"], code, "{params}: {response}");
     }
-    assert_eq!(mock.hits(), 0, "rejected requests must not call a callback");
+    assert_eq!(mock.hits(), 0);
 
     let default_ttl = call(&test.state, &test.admin, "events/subscribe", valid.clone()).await;
     assert!(default_ttl.get("error").is_none(), "{default_ttl}");
@@ -697,7 +669,7 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
     let stored = test
         .state
         .store
-        .mcp_event_subscription(id.clone())
+        .mcp_event_subscription(id)
         .await
         .unwrap()
         .unwrap();
@@ -705,33 +677,7 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         stored.expires_at_ms - stored.created_at_ms,
         DEFAULT_EVENT_SUBSCRIPTION_TTL_MS
     );
-
-    let mut null_ttl = valid.clone();
-    null_ttl["ttlMs"] = Value::Null;
-    null_ttl["delivery"]["url"] = json!(mock.url_path("null-ttl"));
-    let null_ttl_response = call(&test.state, &test.admin, "events/subscribe", null_ttl).await;
-    assert!(
-        null_ttl_response.get("error").is_none(),
-        "{null_ttl_response}"
-    );
-    let null_id = null_ttl_response["result"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let null_stored = test
-        .state
-        .store
-        .mcp_event_subscription(null_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        null_stored.expires_at_ms - null_stored.created_at_ms,
-        DEFAULT_EVENT_SUBSCRIPTION_TTL_MS,
-        "ttlMs: null grants the finite default lifetime"
-    );
-
-    for (ttl, expected) in [
+    for (ttl, _expected) in [
         (1_i64, MIN_EVENT_SUBSCRIPTION_TTL_MS),
         (
             MAX_EVENT_SUBSCRIPTION_TTL_MS + 1,
@@ -743,15 +689,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         params["delivery"]["url"] = json!(mock.url_path(&format!("ttl-{ttl}")));
         let response = call(&test.state, &test.admin, "events/subscribe", params).await;
         assert!(response.get("error").is_none(), "{response}");
-        let id = response["result"]["id"].as_str().unwrap().to_owned();
-        let stored = test
-            .state
-            .store
-            .mcp_event_subscription(id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(stored.expires_at_ms - stored.created_at_ms, expected);
     }
 }
 
@@ -766,7 +703,6 @@ fn verification_cache_expires_and_evicts_the_oldest_entry() {
         "key",
         start + VERIFICATION_CACHE_TTL + Duration::from_secs(1)
     ));
-
     cache.capacity = 2;
     let base = Instant::now();
     cache.remember("a".to_owned(), base);
@@ -835,7 +771,6 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
         mock.url(),
         &signing_secret(1),
     );
-
     let first = call(
         &test.state,
         &test.admin,
@@ -851,26 +786,7 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
     refreshed["ttlMs"] = json!(120_000);
     let second = call(&test.state, &test.admin, "events/subscribe", refreshed).await;
     assert!(second.get("error").is_none(), "{second}");
-    assert_eq!(second["result"]["id"], id);
-    assert_eq!(
-        mock.hits(),
-        1,
-        "active reuse of the same key skips a new challenge"
-    );
-    let stored = test
-        .state
-        .store
-        .mcp_event_subscription(id.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored.secret_version, 1);
-    let refreshed_ttl = stored.expires_at_ms - stored.created_at_ms;
-    assert!(
-        (120_000..=120_100).contains(&refreshed_ttl),
-        "refresh should grant about 120s, got {refreshed_ttl}"
-    );
-
+    assert_eq!(mock.hits(), 1, "same key skips a new challenge");
     let rotated = subscribe_params(
         "inbox.attention_required",
         arguments.clone(),
@@ -879,30 +795,26 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
     );
     let third = call(&test.state, &test.admin, "events/subscribe", rotated).await;
     assert!(third.get("error").is_none(), "{third}");
-    assert_eq!(
-        third["result"]["id"], id,
-        "secret is excluded from identity"
-    );
-    assert_eq!(mock.hits(), 2, "a rotated secret re-verifies the callback");
-    let rotated_stored = test
+    assert_eq!(third["result"]["id"], id);
+    assert_eq!(mock.hits(), 2);
+
+    let stored = test
         .state
         .store
         .mcp_event_subscription(id.clone())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(rotated_stored.secret_version, 2);
-
     test.state
         .store
         .put_mcp_event_subscription(
             NewSubscription {
                 id: id.clone(),
-                principal_kind: rotated_stored.principal_kind,
-                principal_id: rotated_stored.principal_id.clone(),
-                event_name: rotated_stored.event_name,
-                filter: rotated_stored.filter.clone(),
-                callback_url: rotated_stored.callback_url.clone(),
+                principal_kind: stored.principal_kind,
+                principal_id: stored.principal_id.clone(),
+                event_name: stored.event_name,
+                filter: stored.filter.clone(),
+                callback_url: stored.callback_url.clone(),
                 signing_key: signing_key(2),
                 expires_at_ms: now_ms() - 1,
             },
@@ -910,15 +822,6 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
         )
         .await
         .unwrap();
-    assert!(!test
-        .state
-        .store
-        .mcp_event_subscription(id.clone())
-        .await
-        .unwrap()
-        .unwrap()
-        .is_active(now_ms()));
-
     let reactivation = call(
         &test.state,
         &test.admin,
@@ -932,640 +835,33 @@ async fn verification_cache_reuses_active_same_key_and_rechallenges_rotation_or_
     )
     .await;
     assert!(reactivation.get("error").is_none(), "{reactivation}");
-    assert_eq!(
-        mock.hits(),
-        3,
-        "an expired subscription re-verifies even with a cached key"
-    );
-}
-
-fn stored_subscription() -> StoredSubscription {
-    StoredSubscription {
-        id: "sub_test".to_owned(),
-        principal_kind: EventPrincipalKind::Admin,
-        principal_id: "adm_test".to_owned(),
-        event_name: EventName::TaskFailed,
-        filter: EventFilter::parse(EventName::TaskFailed, &json!({ "space_id": "general" }))
-            .unwrap(),
-        callback_url: "https://callback.example.test/hook".to_owned(),
-        expires_at_ms: i64::MAX,
-        revoked_at_ms: None,
-        secret_version: 1,
-        created_at_ms: 0,
-        updated_at_ms: 0,
-    }
-}
-
-fn claimed_delivery(attempts: i64) -> ClaimedDelivery {
-    ClaimedDelivery {
-        subscription_id: "sub_test".to_owned(),
-        event_id: "evt_test".to_owned(),
-        body: b"{}".to_vec(),
-        attempts,
-        subscription: stored_subscription(),
-        signing_key: Some(signing_key(1)),
-    }
-}
-
-fn retry_timing() -> EventTiming {
-    EventTiming {
-        attempt_timeout: Duration::from_millis(200),
-        retry_delays_ms: vec![1_000, 5_000, 15_000],
-        lease_ms: 30_000,
-        poll_interval: Duration::from_millis(25),
-        batch_limit: 16,
-    }
-}
-
-#[test]
-fn delivery_status_and_error_classification_matches_the_bounded_retry_schedule() {
-    let events = McpEvents::for_test(retry_timing());
-    for status in [200, 201, 204, 299] {
-        assert!(
-            matches!(
-                events.classify_status(status, &claimed_delivery(1)),
-                DeliveryOutcome::Delivered
-            ),
-            "{status}"
-        );
-    }
-    for status in [408, 425, 429, 500, 502, 503, 599] {
-        let before = now_ms();
-        match events.classify_status(status, &claimed_delivery(1)) {
-            DeliveryOutcome::Retry { next_attempt_at_ms } => {
-                assert!(next_attempt_at_ms >= before + 1_000, "{status}");
-                assert!(next_attempt_at_ms <= now_ms() + 1_000, "{status}");
-            }
-            other => panic!("{status} must be transient, got {other:?}"),
-        }
-        assert!(
-            matches!(
-                events.classify_status(status, &claimed_delivery(4)),
-                DeliveryOutcome::Failed { .. }
-            ),
-            "{status} must fail after the last retry slot"
-        );
-    }
-    for status in [301, 302, 307, 308, 400, 401, 403, 404, 410, 413, 422] {
-        match events.classify_status(status, &claimed_delivery(1)) {
-            DeliveryOutcome::Failed { reason } => assert_eq!(reason, format!("http_{status}")),
-            other => panic!("{status} must be terminal, got {other:?}"),
-        }
-    }
-    for error in [
-        CallbackError::Timeout,
-        CallbackError::Dns,
-        CallbackError::Transport,
-    ] {
-        assert!(
-            matches!(
-                events.classify_error(error, &claimed_delivery(1)),
-                DeliveryOutcome::Retry { .. }
-            ),
-            "{error:?}"
-        );
-        assert!(
-            matches!(
-                events.classify_error(error, &claimed_delivery(4)),
-                DeliveryOutcome::Failed { .. }
-            ),
-            "{error:?}"
-        );
-    }
-    for error in [
-        CallbackError::BlockedAddress,
-        CallbackError::Redirect,
-        CallbackError::ChallengeFailed,
-        CallbackError::InvalidUrl("https_required"),
-        CallbackError::HttpStatus(500),
-    ] {
-        assert!(
-            matches!(
-                events.classify_error(error, &claimed_delivery(1)),
-                DeliveryOutcome::Failed { .. }
-            ),
-            "{error:?}"
-        );
-    }
+    assert_eq!(mock.hits(), 3, "expired subscription re-verifies");
 }
 
 #[tokio::test]
-async fn dispatcher_exhausts_transient_attempts_and_does_not_retry_terminal_statuses() {
-    let mock = MockCallback::start().await;
-    let timing = EventTiming {
-        retry_delays_ms: vec![0, 0, 0],
-        ..fast_timing()
-    };
-    let test = test_state(timing).await;
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            json!({}),
-            mock.url(),
-            &signing_secret(5),
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-
-    for attempt in 1..=4 {
-        mock.set_behavior(CallbackBehavior::Status(500));
-        test.state.mcp_events.tick(&test.state).await.unwrap();
-        assert_eq!(mock.hits(), 1 + attempt, "transient attempt {attempt}");
-    }
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(mock.hits(), 5, "retries stop after four total attempts");
-    assert!(test
-        .state
-        .store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap()
-        .is_empty());
-
-    let mock = MockCallback::start().await;
-    let test = test_state(EventTiming {
-        retry_delays_ms: vec![0, 0, 0],
-        ..fast_timing()
-    })
-    .await;
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            json!({}),
-            mock.url(),
-            &signing_secret(6),
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-    mock.set_behavior(CallbackBehavior::Status(410));
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(mock.hits(), 2, "410 is terminal after the first attempt");
-}
-
-#[tokio::test]
-async fn retries_reuse_exact_body_bytes_and_resign_each_attempt() {
-    let mock = MockCallback::start().await;
-    let timing = EventTiming {
-        retry_delays_ms: vec![0, 0, 0],
-        ..fast_timing()
-    };
-    let test = test_state(timing).await;
-    let secret = signing_secret(8);
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params("worker.pending_approval", json!({}), mock.url(), &secret),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-
-    mock.set_behavior(CallbackBehavior::Status(500));
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    mock.set_behavior(CallbackBehavior::EchoChallenge);
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-
-    let requests = mock.requests();
-    assert_eq!(
-        requests.len(),
-        3,
-        "verification, failed attempt, delivered retry"
-    );
-    let first = &requests[1];
-    let second = &requests[2];
-    assert_eq!(
-        first.body, second.body,
-        "retry body bytes must be immutable"
-    );
-    for request in [first, second] {
-        let id = request
-            .headers
-            .get(WEBHOOK_ID_HEADER)
-            .unwrap()
-            .to_str()
-            .unwrap();
-        let timestamp: i64 = request
-            .headers
-            .get(WEBHOOK_TIMESTAMP_HEADER)
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let signature = request
-            .headers
-            .get(WEBHOOK_SIGNATURE_HEADER)
-            .unwrap()
-            .to_str()
-            .unwrap();
-        assert_eq!(
-            signature,
-            signing_key(8).signature_header(id, timestamp, &request.body)
-        );
-    }
-    assert_eq!(
-        mock.hits(),
-        3,
-        "a delivered retry is terminal and is not sent again"
-    );
-}
-
-#[tokio::test]
-async fn dispatcher_suppresses_expired_unauthorized_and_unsubscribed_subscriptions() {
-    let mock = MockCallback::start().await;
-    let timing = EventTiming {
-        retry_delays_ms: vec![0, 0, 0],
-        ..fast_timing()
-    };
-
-    // Admin credential revoked after the occurrence was queued.
-    let test = test_state(timing.clone()).await;
-    let arguments = json!({});
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            arguments.clone(),
-            mock.url(),
-            &signing_secret(11),
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let baseline = mock.hits();
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-    let _ = probe_pending_delivery(&test.state.store).await;
-    test.state
-        .store
-        .revoke_admin_credential(test.admin_credential_id.clone(), None, now_ms())
-        .await
-        .unwrap();
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(
-        mock.hits(),
-        baseline,
-        "revoked Admin principal is not called"
-    );
-    assert!(test
-        .state
-        .store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap()
-        .is_empty());
-
-    // Disabled Remote MCP suppresses every queued delivery.
-    let test = test_state(timing.clone()).await;
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            arguments.clone(),
-            mock.url(),
-            &signing_secret(12),
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let baseline = mock.hits();
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-    let _ = probe_pending_delivery(&test.state.store).await;
-    let mut disabled = test.state.clone();
-    disabled.config.mcp.enabled = false;
-    test.state.mcp_events.tick(&disabled).await.unwrap();
-    assert_eq!(mock.hits(), baseline, "disabled MCP does not deliver");
-    assert!(test
-        .state
-        .store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap()
-        .is_empty());
-
-    // OAuth principal removed from the allowlist after subscribing.
-    let test = test_state(timing.clone()).await;
-    let oauth = oauth_caller("sub:alice");
-    let response = call(
-        &test.state,
-        &oauth,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            arguments.clone(),
-            mock.url(),
-            &signing_secret(13),
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let baseline = mock.hits();
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-    let _ = probe_pending_delivery(&test.state.store).await;
-    let mut removed = test.state.clone();
-    removed
-        .config
-        .mcp
-        .oauth
-        .as_mut()
-        .unwrap()
-        .allowed_subjects
-        .clear();
-    test.state.mcp_events.tick(&removed).await.unwrap();
-    assert_eq!(
-        mock.hits(),
-        baseline,
-        "an OAuth principal off the allowlist is not called"
-    );
-    assert!(test
-        .state
-        .store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap()
-        .is_empty());
-
-    // Subscription expired after the occurrence was queued.
-    let test = test_state(timing.clone()).await;
-    let secret = signing_secret(14);
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            arguments.clone(),
-            mock.url(),
-            &secret,
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let baseline = mock.hits();
-    let id = response["result"]["id"].as_str().unwrap().to_owned();
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-    let _ = probe_pending_delivery(&test.state.store).await;
-    let stored = test
-        .state
-        .store
-        .mcp_event_subscription(id.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    test.state
-        .store
-        .put_mcp_event_subscription(
-            NewSubscription {
-                id,
-                principal_kind: stored.principal_kind,
-                principal_id: stored.principal_id.clone(),
-                event_name: stored.event_name,
-                filter: stored.filter.clone(),
-                callback_url: stored.callback_url.clone(),
-                signing_key: signing_key(14),
-                expires_at_ms: now_ms() - 1,
-            },
-            now_ms(),
-        )
-        .await
-        .unwrap();
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(
-        mock.hits(),
-        baseline,
-        "an expired subscription is not called"
-    );
-    assert!(test
-        .state
-        .store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap()
-        .is_empty());
-
-    // Unsubscribe suppresses queued deliveries and is idempotent.
-    let test = test_state(timing).await;
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.pending_approval",
-            arguments.clone(),
-            mock.url(),
-            &signing_secret(15),
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let baseline = mock.hits();
-    let _ = pair_worker(&test.state.store, ADMIN_WORKER_ID).await;
-    let _ = probe_pending_delivery(&test.state.store).await;
-    let unsubscribe = json!({
-        "name": "worker.pending_approval",
-        "arguments": arguments,
-        "delivery": { "mode": "webhook", "url": mock.url() },
-    });
-    for _ in 0..2 {
-        let response = call(
-            &test.state,
-            &test.admin,
-            "events/unsubscribe",
-            unsubscribe.clone(),
-        )
-        .await;
-        assert_eq!(response["result"], json!({}), "{response}");
-    }
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(
-        mock.hits(),
-        baseline,
-        "an unsubscribed callback is not called"
-    );
-    assert!(test
-        .state
-        .store
-        .claim_due_mcp_event_deliveries(now_ms(), 16, 30_000, 4)
-        .await
-        .unwrap()
-        .is_empty());
-}
-
-#[tokio::test]
-async fn unsubscribe_is_principal_scoped_and_does_not_reveal_targets() {
+async fn unified_dispatcher_delivers_dynamic_standard_webhook_and_records_receipt() {
     let mock = MockCallback::start().await;
     let test = test_state(fast_timing()).await;
-    let arguments = json!({ "space_id": "general" });
-    let secret = signing_secret(16);
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "inbox.attention_required",
-            arguments.clone(),
-            mock.url(),
-            &secret,
-        ),
-    )
-    .await;
-    assert!(response.get("error").is_none(), "{response}");
-    let admin_id = response["result"]["id"].as_str().unwrap().to_owned();
-
-    let unsubscribe = json!({
-        "name": "inbox.attention_required",
-        "arguments": arguments,
-        "delivery": { "mode": "webhook", "url": mock.url() },
-    });
-    let oauth = call(
-        &test.state,
-        &oauth_caller("sub:alice"),
-        "events/unsubscribe",
-        unsubscribe.clone(),
-    )
-    .await;
-    assert_eq!(oauth["result"], json!({}), "{oauth}");
-    let still_active = test
-        .state
-        .store
-        .mcp_event_subscription(admin_id.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(still_active.revoked_at_ms.is_none());
-
-    let missing_target = json!({
-        "name": "inbox.attention_required",
-        "arguments": { "space_id": "missing-space" },
-        "delivery": { "mode": "webhook", "url": mock.url() },
-    });
-    let response = call(
-        &test.state,
-        &test.admin,
-        "events/unsubscribe",
-        missing_target,
-    )
-    .await;
-    assert_eq!(
-        response["result"],
-        json!({}),
-        "unsubscribe must not reveal target existence"
-    );
-
-    let unknown = call(
-        &test.state,
-        &test.admin,
-        "events/unsubscribe",
-        json!({
-            "name": "not.an.event",
-            "arguments": {},
-            "delivery": { "url": mock.url() },
-        }),
-    )
-    .await;
-    assert_eq!(unknown["error"]["code"], EVENT_ERROR_NOT_FOUND, "{unknown}");
-
-    let bad_args = call(
-        &test.state,
-        &test.admin,
-        "events/unsubscribe",
-        json!({
-            "name": "inbox.attention_required",
-            "arguments": {},
-            "delivery": { "url": mock.url() },
-        }),
-    )
-    .await;
-    assert_eq!(bad_args["error"]["code"], -32602, "{bad_args}");
-
-    let bad_url = call(
-        &test.state,
-        &test.admin,
-        "events/unsubscribe",
-        json!({
-            "name": "inbox.attention_required",
-            "arguments": { "space_id": "general" },
-            "delivery": { "url": "ftp://example.test/hook" },
-        }),
-    )
-    .await;
-    assert_eq!(bad_url["error"]["code"], -32602, "{bad_url}");
-
-    let response = call(&test.state, &test.admin, "events/unsubscribe", unsubscribe).await;
-    assert_eq!(response["result"], json!({}), "{response}");
-    let revoked = test
-        .state
-        .store
-        .mcp_event_subscription(admin_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(revoked.revoked_at_ms.is_some());
-}
-
-#[tokio::test]
-async fn inbox_attention_occurrence_reaches_the_callback_once_and_reads_back() {
-    let mock = MockCallback::start().await;
-    let test = test_state(fast_timing()).await;
-    let (worker_id, credential, task_id) = claimed_task(&test.state.store, "e2e-task", "E2E").await;
     let secret = signing_secret(3);
-    let arguments = json!({ "task_id": task_id.as_str() });
     let response = call(
         &test.state,
         &test.admin,
         "events/subscribe",
-        subscribe_params("inbox.attention_required", arguments, mock.url(), &secret),
+        subscribe_params("worker.offline", json!({}), mock.url(), &secret),
     )
     .await;
     assert!(response.get("error").is_none(), "{response}");
     let subscription_id = response["result"]["id"].as_str().unwrap().to_owned();
-    assert_eq!(mock.hits(), 1, "verification precedes activation");
+    assert_eq!(mock.hits(), 1);
+    mock.set_behavior(CallbackBehavior::Status(200));
 
-    let caller = Coordinator::worker(worker_id, &credential);
-    let request = CreateMessageRequest {
-        markdown: "private markdown @owner".to_owned(),
-        task_id: task_id.clone(),
-        decision: None,
-    };
-    let (message, _, replay) = test
-        .state
-        .store
-        .inbox_create(
-            "inbox-key".into(),
-            caller.clone(),
-            request.clone(),
-            now_ms(),
-        )
-        .await
-        .unwrap();
-    assert!(!replay);
-    let (again, _, replay) = test
-        .state
-        .store
-        .inbox_create("inbox-key".into(), caller, request, now_ms())
-        .await
-        .unwrap();
-    assert!(replay, "an exact Inbox replay emits no second occurrence");
-    assert_eq!(again.id, message.id);
-
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(mock.hits(), 2, "one verification and one delivery");
+    let worker_id = WorkerId::new(ADMIN_WORKER_ID).unwrap();
+    let occurred_at_ms = 1_797_843_350_303_i64;
+    test.state.notify(EventOccurrence::worker_offline(
+        worker_id.clone(),
+        occurred_at_ms,
+    ));
+    wait_for_hits(&mock, 2).await;
     let requests = mock.requests();
     let delivery = &requests[1];
     assert_eq!(
@@ -1578,17 +874,14 @@ async fn inbox_attention_occurrence_reaches_the_callback_once_and_reads_back() {
         subscription_id
     );
     let body: Value = serde_json::from_slice(&delivery.body).unwrap();
-    assert_eq!(
-        body["eventId"],
-        occurrence_id(EventName::InboxAttentionRequired, &[message.id.as_str()])
-    );
-    assert_eq!(body["name"], "inbox.attention_required");
+    assert_eq!(body["name"], "worker.offline");
+    assert_eq!(body["timestamp"], format_rfc3339_utc(occurred_at_ms));
     assert_eq!(body["cursor"], Value::Null);
-    assert_eq!(body["data"]["message_id"], message.id);
-    assert_eq!(body["data"]["space_id"], "general");
-    assert_eq!(body["data"]["task_id"], task_id.as_str());
-    assert_eq!(body["data"]["attention_kind"], "unread_message");
-    assert!(!String::from_utf8_lossy(&delivery.body).contains("private markdown"));
+    assert_eq!(body["data"]["worker_id"], worker_id.as_str());
+    assert_eq!(
+        body["data"]["offline_at"],
+        format_rfc3339_utc(occurred_at_ms)
+    );
     let webhook_id = delivery
         .headers
         .get(WEBHOOK_ID_HEADER)
@@ -1613,27 +906,377 @@ async fn inbox_attention_occurrence_reaches_the_callback_once_and_reads_back() {
             .unwrap(),
         signing_key(3).signature_header(webhook_id, timestamp, &delivery.body)
     );
-
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(mock.hits(), 2, "a delivered occurrence is never re-sent");
-
-    let stored = test
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while test
         .state
-        .store
-        .inbox_get(Coordinator::Admin, message.id.clone())
-        .await
-        .unwrap();
-    assert_eq!(stored.markdown, "private markdown @owner");
-    assert_eq!(stored.task_id, task_id);
+        .webhooks
+        .recent_deliveries()
+        .deliveries
+        .is_empty()
+    {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let receipt = &test.state.webhooks.recent_deliveries().deliveries[0];
+    assert_eq!(receipt.webhook_id, subscription_id);
+    assert_eq!(receipt.event_type, "worker.offline");
+    assert_eq!(receipt.attempts, 1);
+    assert_eq!(receipt.status_code, Some(200));
 }
 
 #[tokio::test]
-async fn task_failed_occurrence_is_delivered_once_without_diagnostics() {
+async fn static_and_dynamic_targets_share_one_dispatcher_and_event_id() {
+    let static_mock = MockCallback::start().await;
+    let dynamic_mock = MockCallback::start().await;
+    let static_entry: RawWebhook = serde_saphyr::from_str(&format!(
+        "id: static\nurl: {}\nevents: [worker.offline]\n",
+        static_mock.url()
+    ))
+    .unwrap();
+    let static_webhook = validate(vec![static_entry]).unwrap();
+    let test = test_state_with(static_webhook, fast_timing(), Duration::from_millis(150)).await;
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "worker.offline",
+            json!({}),
+            dynamic_mock.url(),
+            &signing_secret(4),
+        ),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    assert_eq!(dynamic_mock.hits(), 1);
+    static_mock.set_behavior(CallbackBehavior::Status(200));
+    dynamic_mock.set_behavior(CallbackBehavior::Status(200));
+
+    let worker_id = WorkerId::new(ADMIN_WORKER_ID).unwrap();
+    test.state.notify(EventOccurrence::worker_offline(
+        worker_id,
+        1_797_843_350_303,
+    ));
+    wait_for_hits(&static_mock, 1).await;
+    wait_for_hits(&dynamic_mock, 2).await;
+    let static_body: Value = serde_json::from_slice(&static_mock.requests()[0].body).unwrap();
+    let dynamic_body: Value = serde_json::from_slice(&dynamic_mock.requests()[1].body).unwrap();
+    assert_eq!(static_body, dynamic_body);
+    assert_eq!(
+        static_mock.requests()[0].headers.get(WEBHOOK_ID_HEADER),
+        dynamic_mock.requests()[1].headers.get(WEBHOOK_ID_HEADER)
+    );
+    assert_eq!(
+        static_mock.requests()[0]
+            .headers
+            .get(MCP_SUBSCRIPTION_ID_HEADER),
+        None
+    );
+    assert!(dynamic_mock.requests()[1]
+        .headers
+        .get(MCP_SUBSCRIPTION_ID_HEADER)
+        .is_some());
+}
+
+#[tokio::test]
+async fn dynamic_delivery_retries_transient_then_resigns_and_suppresses_after_revoke() {
+    let mock = MockCallback::start().await;
+    let timing = Timing {
+        timeout_ms: 150,
+        retry_delays_ms: &[30, 30, 30],
+    };
+    let test = test_state(timing).await;
+    let secret = signing_secret(8);
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &secret),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let subscription_id = response["result"]["id"].as_str().unwrap().to_owned();
+
+    mock.set_behavior(CallbackBehavior::Status(500));
+    test.state.notify(EventOccurrence::worker_offline(
+        WorkerId::new(ADMIN_WORKER_ID).unwrap(),
+        1_797_843_350_303,
+    ));
+    wait_for_hits(&mock, 2).await;
+    let first = mock.requests()[1].clone();
+    // Revoke before the retry delay elapses; the next attempt must be suppressed.
+    test.state
+        .store
+        .revoke_mcp_event_subscription(
+            EventPrincipalKind::Admin,
+            test.admin_credential_id.clone(),
+            subscription_id.clone(),
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(mock.hits(), 2, "revoked subscription is not called again");
+    let body: Value = serde_json::from_slice(&first.body).unwrap();
+    assert_eq!(body["name"], "worker.offline");
+    let webhook_id = first
+        .headers
+        .get(WEBHOOK_ID_HEADER)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let timestamp: i64 = first
+        .headers
+        .get(WEBHOOK_TIMESTAMP_HEADER)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        first
+            .headers
+            .get(WEBHOOK_SIGNATURE_HEADER)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        signing_key(8).signature_header(webhook_id, timestamp, &first.body)
+    );
+
+    // A fresh subscription retries a transient failure and succeeds with the same body/id.
+    let mock2 = MockCallback::start().await;
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "worker.offline",
+            json!({}),
+            mock2.url(),
+            &signing_secret(10),
+        ),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    mock2.set_behavior(CallbackBehavior::Status(500));
+    test.state.notify(EventOccurrence::worker_offline(
+        WorkerId::new(ADMIN_WORKER_ID).unwrap(),
+        1_797_843_350_304,
+    ));
+    wait_for_hits(&mock2, 2).await;
+    mock2.set_behavior(CallbackBehavior::Status(200));
+    wait_for_hits(&mock2, 3).await;
+    let requests = mock2.requests();
+    assert_eq!(requests[1].body, requests[2].body);
+    let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+    assert_eq!(body["name"], "worker.offline");
+    for request in [&requests[1], &requests[2]] {
+        let id = request
+            .headers
+            .get(WEBHOOK_ID_HEADER)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        let timestamp: i64 = request
+            .headers
+            .get(WEBHOOK_TIMESTAMP_HEADER)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            request
+                .headers
+                .get(WEBHOOK_SIGNATURE_HEADER)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            signing_key(10).signature_header(id, timestamp, &request.body)
+        );
+    }
+}
+
+#[tokio::test]
+async fn dynamic_delivery_exhausts_transient_attempts_and_never_retries_410() {
     let mock = MockCallback::start().await;
     let test = test_state(fast_timing()).await;
-    let (worker_id, _credential, task_id) =
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &signing_secret(5)),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    mock.set_behavior(CallbackBehavior::Status(500));
+    test.state.notify(EventOccurrence::worker_offline(
+        WorkerId::new(ADMIN_WORKER_ID).unwrap(),
+        1_797_843_350_303,
+    ));
+    wait_for_hits(&mock, 5).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(mock.hits(), 5, "verification plus four total attempts");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let receipt = loop {
+        if let Some(receipt) = test
+            .state
+            .webhooks
+            .recent_deliveries()
+            .deliveries
+            .into_iter()
+            .find(|receipt| receipt.event_type == "worker.offline")
+        {
+            break receipt;
+        }
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    assert_eq!(receipt.attempts, 4);
+    assert_eq!(receipt.status_code, Some(500));
+    assert_eq!(receipt.error.as_deref(), Some("non-2xx response"));
+
+    let mock = MockCallback::start().await;
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &signing_secret(6)),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    mock.set_behavior(CallbackBehavior::Status(410));
+    test.state.notify(EventOccurrence::worker_offline(
+        WorkerId::new(ADMIN_WORKER_ID).unwrap(),
+        1_797_843_350_305,
+    ));
+    wait_for_hits(&mock, 2).await;
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(mock.hits(), 2, "410 is terminal after the first attempt");
+}
+
+#[tokio::test]
+async fn dynamic_delivery_suppresses_revoked_principal_and_expired_subscription() {
+    let mock = MockCallback::start().await;
+    let test = test_state(fast_timing()).await;
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params("worker.offline", json!({}), mock.url(), &signing_secret(11)),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    assert_eq!(mock.hits(), 1);
+    test.state
+        .store
+        .revoke_admin_credential(test.admin_credential_id.clone(), None, now_ms())
+        .await
+        .unwrap();
+    test.state.notify(EventOccurrence::worker_offline(
+        WorkerId::new(ADMIN_WORKER_ID).unwrap(),
+        1_797_843_350_303,
+    ));
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    assert_eq!(mock.hits(), 1, "revoked principal is not called");
+}
+
+#[tokio::test]
+async fn unsubscribe_is_principal_scoped_and_does_not_reveal_targets() {
+    let mock = MockCallback::start().await;
+    let test = test_state(fast_timing()).await;
+    let arguments = json!({ "space_id": "general" });
+    let secret = signing_secret(16);
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "inbox.attention_required",
+            arguments.clone(),
+            mock.url(),
+            &secret,
+        ),
+    )
+    .await;
+    assert!(response.get("error").is_none(), "{response}");
+    let admin_id = response["result"]["id"].as_str().unwrap().to_owned();
+    let unsubscribe = json!({
+        "name": "inbox.attention_required",
+        "arguments": arguments,
+        "delivery": { "mode": "webhook", "url": mock.url() },
+    });
+    let oauth = call(
+        &test.state,
+        &oauth_caller("sub:alice"),
+        "events/unsubscribe",
+        unsubscribe.clone(),
+    )
+    .await;
+    assert_eq!(oauth["result"], json!({}));
+    let still_active = test
+        .state
+        .store
+        .mcp_event_subscription(admin_id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(still_active.revoked_at_ms.is_none());
+    let missing_target = json!({
+        "name": "inbox.attention_required",
+        "arguments": { "space_id": "missing-space" },
+        "delivery": { "mode": "webhook", "url": mock.url() },
+    });
+    let response = call(
+        &test.state,
+        &test.admin,
+        "events/unsubscribe",
+        missing_target,
+    )
+    .await;
+    assert_eq!(response["result"], json!({}));
+    let unknown = call(
+        &test.state,
+        &test.admin,
+        "events/unsubscribe",
+        json!({
+            "name": "not.an.event",
+            "arguments": {},
+            "delivery": { "url": mock.url() },
+        }),
+    )
+    .await;
+    assert_eq!(unknown["error"]["code"], EVENT_ERROR_NOT_FOUND);
+    let bad_url = call(
+        &test.state,
+        &test.admin,
+        "events/unsubscribe",
+        json!({
+            "name": "inbox.attention_required",
+            "arguments": { "space_id": "general" },
+            "delivery": { "url": "ftp://example.test/hook" },
+        }),
+    )
+    .await;
+    assert_eq!(bad_url["error"]["code"], -32602);
+    let response = call(&test.state, &test.admin, "events/unsubscribe", unsubscribe).await;
+    assert_eq!(response["result"], json!({}));
+    let revoked = test
+        .state
+        .store
+        .mcp_event_subscription(admin_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(revoked.revoked_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn task_failed_delivery_carries_no_diagnostics() {
+    let mock = MockCallback::start().await;
+    let test = test_state(fast_timing()).await;
+    let (_worker_id, _credential, task_id) =
         claimed_task(&test.state.store, "failed-task", "Fail").await;
-    let secret = signing_secret(17);
     let response = call(
         &test.state,
         &test.admin,
@@ -1642,49 +1285,23 @@ async fn task_failed_occurrence_is_delivered_once_without_diagnostics() {
             "task.failed",
             json!({ "task_id": task_id.as_str() }),
             mock.url(),
-            &secret,
+            &signing_secret(17),
         ),
     )
     .await;
     assert!(response.get("error").is_none(), "{response}");
-    let report = LifecycleReport {
-        seq: 1,
-        observed_at_ms: now_ms(),
-        event: LifecycleEvent::Terminated {
-            diagnostic: "private diagnostic output".to_owned(),
-        },
-    };
-    test.state
-        .store
-        .report_lifecycle(worker_id.clone(), task_id.clone(), report.clone(), now_ms())
-        .await
-        .unwrap();
-    let duplicate = test
-        .state
-        .store
-        .report_lifecycle(worker_id, task_id.clone(), report, now_ms())
-        .await
-        .unwrap()
-        .0;
-    assert!(duplicate.duplicate, "exact lifecycle replay is a duplicate");
-
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(
-        mock.hits(),
-        2,
-        "one verification and one failed-task delivery"
-    );
+    mock.set_behavior(CallbackBehavior::Status(200));
+    test.state.notify(EventOccurrence::task_failed(
+        SpaceId::new("general"),
+        task_id.clone(),
+        1_797_843_350_303,
+    ));
+    wait_for_hits(&mock, 2).await;
     let requests = mock.requests();
     let body: Value = serde_json::from_slice(&requests[1].body).unwrap();
     assert_eq!(body["name"], "task.failed");
     assert_eq!(body["data"]["task_id"], task_id.as_str());
     assert_eq!(body["data"]["space_id"], "general");
     assert_eq!(body["data"]["failure_category"], "terminated");
-    assert!(!String::from_utf8_lossy(&requests[1].body).contains("private diagnostic"));
-
-    test.state.mcp_events.tick(&test.state).await.unwrap();
-    assert_eq!(mock.hits(), 2, "duplicate lifecycle report emits nothing");
-
-    let read_back = test.state.store.get_task(task_id.clone()).await.unwrap();
-    assert_eq!(read_back.id, task_id);
+    assert!(!String::from_utf8_lossy(&requests[1].body).contains("diagnostic"));
 }

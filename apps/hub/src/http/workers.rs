@@ -34,8 +34,14 @@ pub async fn health() -> Json<HealthResponse> {
 pub async fn pair_worker(State(state): State<HubState>, body: Body) -> Result<Response, ApiError> {
     run_bounded(state.clone(), async move {
         let request: PairWorkerRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (paired, event) = state.store.redeem_pairing_code(request, now_ms()).await?;
+        let (paired, event, notification) = state
+            .store
+            .redeem_pairing_code_notified(request, now_ms())
+            .await?;
         state.publish_event(Some(event));
+        if let Some(occurrence) = notification {
+            state.notify(occurrence);
+        }
         Ok(Json(paired).into_response())
     })
     .await
@@ -237,9 +243,14 @@ async fn claim_handler(
                             Ok((
                                 serde_json::to_value(response).map_err(|_| ApiError::internal())?,
                                 event.into_iter().collect(),
+                                Vec::new(),
                             ))
                         }
-                        Ok(None) => Ok((serde_json::json!({ "claimed": null }), Vec::new())),
+                        Ok(None) => Ok((
+                            serde_json::json!({ "claimed": null }),
+                            Vec::new(),
+                            Vec::new(),
+                        )),
                         Err(error) => Err(error),
                     };
                 };
@@ -249,6 +260,7 @@ async fn claim_handler(
                 Ok((
                     serde_json::to_value(response).map_err(|_| ApiError::internal())?,
                     event.into_iter().collect(),
+                    Vec::new(),
                 ))
             }
         },

@@ -31,9 +31,7 @@ pub(crate) use crate::common::rounds::{
     begin_first, cancel_request, progress, report, result, settle_idle,
 };
 pub(crate) use crate::common::task::{child, claim, claim_slot, definition, manual_definition};
-pub(crate) use crate::common::worker::{
-    other, pair, pair_as, pair_request_for, worker, OTHER, WORKER,
-};
+pub(crate) use crate::common::worker::{other, pair_as, pair_request_for, worker, OTHER, WORKER};
 pub(crate) use crate::common::T0;
 
 pub(crate) async fn execute(store: &HubStore, id: &TaskId) {
