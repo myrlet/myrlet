@@ -3,7 +3,9 @@
 //! Cancellation is deliberately one-shot. The first `task.cancel` runs the adapter's
 //! `cancel`; every later request re-sends the recorded answer instead of calling the adapter
 //! again. `Confirmed` ends the group, `Failed` / `Unsupported` / `Uncertain` are recorded and
-//! re-sent honestly.
+//! re-sent honestly. The answer retries after transport loss until the Hub acknowledges it;
+//! a Hub ACK with `recorded: false` is an authoritative refusal (for example an already
+//! terminal Task) that also retires the pending answer instead of retrying forever.
 //!
 //! Shutdown uses one absolute [`ShutdownBudget`]: cancellation began inside the same deadline
 //! as the wait. Shutdown only signals and waits for owned process groups; it records no
@@ -30,8 +32,8 @@ const DRAIN_POLL: Duration = Duration::from_millis(100);
 impl RuntimeCore {
     /// Relay a Hub cancellation request and report what the backend answered.
     ///
-    /// A repeated request (a reconnect replay or a duplicate frame) re-sends the answer
-    /// already recorded for this Task instead of cancelling again.
+    /// A repeated request (a reconnect replay or a duplicate frame) re-sends the immutable
+    /// answer already recorded for this Task instead of cancelling again.
     ///
     /// Cleanup can take several seconds, so the WSS heartbeat keeps flowing while the
     /// adapter works; otherwise the Hub lease would expire mid-cancel and the report would
@@ -52,20 +54,27 @@ impl RuntimeCore {
                 .send_cancelled(sink, &cancel.task_id, CancelState::Uncertain, cancel.reason)
                 .await;
         };
-        let state = match record.cancel.as_ref() {
-            Some(cancel) => cancel.state,
-            None => match (
-                record.execution_ref.as_ref(),
-                self.adapter_for_record(&record),
-            ) {
-                (Some(execution_ref), Some(adapter)) => {
-                    self.cancel_while_heartbeating(sink, adapter.as_ref(), execution_ref, ticker)
+        let (state, reason) = match record.cancel.as_ref() {
+            Some(cancel) => (cancel.state, cancel.reason.clone()),
+            None => {
+                let state = match (
+                    record.execution_ref.as_ref(),
+                    self.adapter_for_record(&record),
+                ) {
+                    (Some(execution_ref), Some(adapter)) => {
+                        self.cancel_while_heartbeating(
+                            sink,
+                            adapter.as_ref(),
+                            execution_ref,
+                            ticker,
+                        )
                         .await?
-                }
-                _ => CancelState::Uncertain,
-            },
+                    }
+                    _ => CancelState::Uncertain,
+                };
+                (state, cancel.reason)
+            }
         };
-        let reason = cancel.reason;
         if let Err(error) =
             blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), {
                 let reason = reason.clone();
@@ -115,10 +124,11 @@ impl RuntimeCore {
     }
 
     /// Acknowledgment records delivery. Slot release still needs observed termination.
-    pub(super) async fn mark_cancel_acked(&self, task_id: &TaskId, recorded: bool) {
-        if !recorded {
-            return;
-        }
+    ///
+    /// Every Hub ACK retires the pending answer, including `recorded: false` for an
+    /// authoritative refusal after the Task already became terminal: no later replay can
+    /// change that outcome, so keeping the two-second retry alive would never converge.
+    pub(super) async fn mark_cancel_acked(&self, task_id: &TaskId) {
         match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
             if let Some(cancel) = &mut record.cancel {
                 cancel.acked = true;

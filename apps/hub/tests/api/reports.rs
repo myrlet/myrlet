@@ -235,6 +235,73 @@ async fn a_duplicate_cancellation_report_is_acknowledged_without_a_second_event(
 }
 
 #[tokio::test]
+async fn a_late_cancellation_answer_after_finish_or_failed_is_declined_without_mutation() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let answer = |task_id: &str, message_id: &str| {
+        json!({
+            "kind": "task.cancelled",
+            "messageId": message_id,
+            "workerId": worker_id,
+            "sentAtMs": 2,
+            "payload": { "taskId": task_id, "state": "confirmed", "reason": null },
+        })
+    };
+
+    // Cancel racing Finish: the Worker answers after the Task already finished.
+    let finished_id = hub
+        .claim_one(&mut socket, &credential, &connection, "cancel-x-finish")
+        .await;
+    begin(&hub, &credential, &connection, &finished_id, 1, 1).await;
+    settle(&hub, &credential, &connection, &finished_id, 2, 1).await;
+    finish(&hub, &credential, &connection, &finished_id, 3).await;
+    socket_send(&mut socket, &answer(&finished_id, "msg_after_finish")).await;
+    let ack = read_frame(&mut socket).await;
+    assert_eq!(ack["kind"], "task.cancelled_ack");
+    assert_eq!(ack["payload"]["taskId"], finished_id.as_str());
+    assert_eq!(
+        ack["payload"]["recorded"], false,
+        "the finished Task authoritatively declines the answer"
+    );
+    let finished = hub.get_admin(&format!("/v1/tasks/{finished_id}")).await;
+    assert_eq!(finished.1["task"]["status"], "finished");
+    assert!(finished.1["task"]["cancelState"].is_null());
+    assert!(finished.1["task"]["cancelReason"].is_null());
+
+    // Cancel racing Failed: the Worker answers after an abnormal terminated settlement.
+    let failed_id = hub
+        .claim_one(&mut socket, &credential, &connection, "cancel-x-failed")
+        .await;
+    begin(&hub, &credential, &connection, &failed_id, 1, 1).await;
+    let terminated = json!({
+        "seq": 2,
+        "observedAtMs": 2,
+        "event": { "kind": "settle", "roundNumber": 1, "reason": "terminated" },
+    });
+    let failed = hub
+        .post_worker(
+            &format!("/v1/worker/tasks/{failed_id}/lifecycle"),
+            &credential,
+            &connection,
+            &terminated.to_string(),
+        )
+        .await;
+    assert_eq!(failed.0, 200, "{}", failed.1);
+    socket_send(&mut socket, &answer(&failed_id, "msg_after_failed")).await;
+    let ack = read_frame(&mut socket).await;
+    assert_eq!(ack["kind"], "task.cancelled_ack");
+    assert_eq!(ack["payload"]["taskId"], failed_id.as_str());
+    assert_eq!(
+        ack["payload"]["recorded"], false,
+        "the failed Task authoritatively declines the answer"
+    );
+    let failed = hub.get_admin(&format!("/v1/tasks/{failed_id}")).await;
+    assert_eq!(failed.1["task"]["status"], "failed");
+    assert!(failed.1["task"]["cancelState"].is_null());
+    assert!(failed.1["task"]["cancelReason"].is_null());
+}
+
+#[tokio::test]
 async fn cancellation_fences_the_worker_and_survives_a_late_finish() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;

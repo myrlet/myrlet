@@ -303,6 +303,70 @@ fn malformed_and_foreign_frames_are_protocol_errors() {
     );
 }
 
+/// A transient Store failure must not turn into an authoritative `recorded: false` ACK:
+/// the Worker needs to keep the durable cancellation answer pending and retry later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transient_store_failure_sends_no_cancellation_ack() {
+    let (_home, state, worker_id) = hub_with_worker().await;
+    let (task, _event, _replayed) = state
+        .store
+        .create_task(
+            "create".to_string(),
+            serde_json::from_str(r#"{"title":"T","prompt":"p"}"#).unwrap(),
+            store::access::Coordinator::Admin,
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    state
+        .store
+        .claim_task(
+            worker_id.clone(),
+            ClaimTaskRequest {
+                task_id: task.id.clone(),
+                slot_id: SlotId::new("slot-1"),
+                executor_kind: None,
+                capabilities: Vec::new(),
+            },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    state
+        .store
+        .cancel_task(
+            "cancel-for-store-failure".to_string(),
+            task.id.clone(),
+            CancelTaskRequest::default(),
+            store::access::Coordinator::Admin,
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let _conn = install(&state, &worker_id, "conn_live").await;
+    state
+        .store
+        .execute_test_sql("DROP TABLE tasks".to_string())
+        .await
+        .unwrap();
+
+    let outcome = dispatch(
+        &state,
+        &worker_id,
+        "conn_live",
+        WorkerWireKind::TaskCancelled,
+        cancelled_payload(&task.id),
+        i64::MAX,
+        &mut Liveness::new(0),
+    )
+    .await;
+    assert_eq!(
+        outcome,
+        Dispatched::Ignored,
+        "a transient store error must not be acknowledged as an authoritative refusal"
+    );
+}
+
 /// A `task.cancelled` frame whose payload does not decode is a protocol error, not an
 /// inapplicable frame that leaves the session open.
 #[tokio::test(flavor = "multi_thread")]

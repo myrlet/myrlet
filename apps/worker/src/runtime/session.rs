@@ -159,6 +159,8 @@ impl RuntimeCore {
                     return Ok(Outcome::Shutdown);
                 }
                 Step::RetryCancel => {
+                    // Pending until any Hub ACK: an ACK with `recorded: false` is an
+                    // authoritative refusal (e.g. an already terminal Task), not a retry hint.
                     if let Some((id, cancel)) = self.store.pending_cancel(after.as_ref()) {
                         self.send_cancelled(&mut sink, &id, cancel.state, cancel.reason)
                             .await?;
@@ -253,13 +255,15 @@ impl RuntimeCore {
             }
             WorkerWireKind::TaskCancelledAck => {
                 let ack: TaskCancelledAckPayload = serde_json::from_value(payload)?;
+                if !ack.recorded {
+                    tracing::debug!(
+                        task = %ack.task_id,
+                        "hub authoritatively declined the cancellation answer; retiring it"
+                    );
+                }
                 // The per-Task reconcile lock may be held by an in-flight HTTP reconcile.
-                self.heartbeat_while(
-                    ticker,
-                    sink,
-                    self.mark_cancel_acked(&ack.task_id, ack.recorded),
-                )
-                .await?;
+                self.heartbeat_while(ticker, sink, self.mark_cancel_acked(&ack.task_id))
+                    .await?;
             }
             WorkerWireKind::HubWakeup => {
                 let wakeup: HubWakeupPayload = serde_json::from_value(payload)?;

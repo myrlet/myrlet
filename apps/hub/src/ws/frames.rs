@@ -352,13 +352,17 @@ async fn cancelled(
     let Some(record) = record else {
         return Dispatched::Superseded;
     };
-    // A store failure means the answer was not recorded; the Worker's durable report stays
-    // unacked and replays. Log the cause so a revoked or failing Worker is not silent.
+    // Only an authoritative store outcome is acknowledged: `false` means a missing,
+    // unauthorized, or non-cancelled (including already-terminal) Task, which the Worker
+    // must retire. A transient store failure sends no ACK so the durable answer replays.
     let (recorded, event) = match record {
         Ok(outcome) => outcome,
         Err(error) => {
             tracing::warn!(%worker_id, %error, "task.cancelled was not recorded");
-            (false, None)
+            match error {
+                StoreError::Unauthorized => (false, None),
+                _ => return Dispatched::Ignored,
+            }
         }
     };
     state.publish_event(event);

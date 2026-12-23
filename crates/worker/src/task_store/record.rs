@@ -109,7 +109,7 @@ pub enum FinishState {
 pub struct CancelReport {
     pub state: CancelState,
     pub reason: Option<String>,
-    /// The Hub stored this answer.
+    /// The Hub acknowledged this answer (stored, duplicate, or authoritatively declined).
     pub acked: bool,
 }
 
@@ -360,7 +360,9 @@ pub struct LocalTaskRecord {
     /// Per-Round Progress reconciliation state, ordered by Round number.
     #[serde(default)]
     pub round_progress: Vec<RoundProgress>,
-    /// Backend cancel answer (and optional reason) kept until acknowledged.
+    /// Backend cancel answer (and optional reason) kept until acknowledged. An ACK with
+    /// `recorded: false` is authoritative and retires it too, even though the Hub stored no
+    /// answer because the Task was already terminal or the cancel was never requested.
     pub cancel: Option<CancelReport>,
     /// Task-local Rounds the Worker observed, ordered by number.
     #[serde(default)]

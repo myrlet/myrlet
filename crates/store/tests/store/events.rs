@@ -133,6 +133,103 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
 }
 
 #[tokio::test]
+async fn a_cancellation_report_for_a_finished_task_is_authoritatively_declined() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(
+        &store,
+        definition("cancel-after-finish"),
+        "cancel-after-finish",
+    )
+    .await;
+    settle(&store, &record.id, T0 + 1).await;
+    let finished = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(
+        finished.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    let report = TaskCancelledPayload {
+        task_id: record.id.clone(),
+        state: protocol::CancelState::Confirmed,
+        reason: Some("operator".into()),
+    };
+
+    let (recorded, event) = store
+        .record_cancellation_report(worker(), report, T0 + 2)
+        .await
+        .unwrap();
+    assert!(
+        !recorded,
+        "a finished Task authoritatively declines the cancellation answer"
+    );
+    assert!(event.is_none(), "a declined answer emits no event");
+    let task = store.get_task(record.id).await.unwrap();
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(TaskStatus::Finished)
+    );
+    assert_eq!(task.cancel_state, None);
+    assert_eq!(task.cancel_reason, None);
+    assert_eq!(task.claim_released_at_ms, finished.claim_released_at_ms);
+}
+
+#[tokio::test]
+async fn a_cancellation_report_for_a_failed_task_is_authoritatively_declined() {
+    let store = HubStore::open_in_memory().unwrap();
+    let _ = enrolled(&store).await;
+    let record = claimed(
+        &store,
+        definition("cancel-after-failed"),
+        "cancel-after-failed",
+    )
+    .await;
+    store
+        .report_lifecycle(
+            worker(),
+            record.id.clone(),
+            report(
+                2,
+                T0 + 1,
+                LifecycleEvent::Settle {
+                    round_number: 1,
+                    reason: RoundEndReason::Terminated,
+                },
+            ),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    let failed = store.get_task(record.id.clone()).await.unwrap();
+    assert_eq!(
+        failed.state,
+        protocol::TaskState::Execution(TaskStatus::Failed)
+    );
+    let report = TaskCancelledPayload {
+        task_id: record.id.clone(),
+        state: protocol::CancelState::Uncertain,
+        reason: Some("operator".into()),
+    };
+
+    let (recorded, event) = store
+        .record_cancellation_report(worker(), report, T0 + 2)
+        .await
+        .unwrap();
+    assert!(
+        !recorded,
+        "a failed Task authoritatively declines the cancellation answer"
+    );
+    assert!(event.is_none(), "a declined answer emits no event");
+    let task = store.get_task(record.id).await.unwrap();
+    assert_eq!(
+        task.state,
+        protocol::TaskState::Execution(TaskStatus::Failed)
+    );
+    assert_eq!(task.cancel_state, None);
+    assert_eq!(task.cancel_reason, None);
+    assert_eq!(task.claim_released_at_ms, None);
+}
+
+#[tokio::test]
 async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
