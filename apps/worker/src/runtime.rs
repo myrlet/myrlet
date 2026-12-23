@@ -172,6 +172,7 @@ impl WorkerRuntime {
         let mut critical = tokio::task::JoinSet::new();
         critical.spawn(self.core.clone().run_exit_handler());
         critical.spawn(self.core.clone().run_report_loop());
+        critical.spawn(self.core.clone().run_deliverables());
         critical.spawn(self.core.clone().run_slot_probe());
         critical.spawn(self.core.clone().run_maintenance());
         critical.spawn(self.core.clone().run_archives());

@@ -96,6 +96,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
         on_exit: Sender<HandlingEnded>,
     ) -> Result<ExecutionRef, AdapterError> {
         let harness = self.kind.harness();
+        let on_spawn = req.on_spawn.clone();
         let model = req.task.execution.preferred_model.clone();
         let completion_policy = req.task.execution.completion_policy;
         let args = harness::launch_args_with(self.kind, &self.args, model.as_deref());
@@ -122,6 +123,9 @@ impl ExecutorAdapter for HarnessCliAdapter {
             .spawn(self.kind.program(), &req.task_id, spec, exit_tx)?;
         let execution_ref = spawned.execution_ref.clone();
         let Some(stdin) = spawned.control_stdin else {
+            if let Some(on_spawn) = &on_spawn {
+                on_spawn.record(&execution_ref).await;
+            }
             if self.runner.cancel(&execution_ref).await == CancelState::Confirmed {
                 return Err(self.start_error(
                     "the native control pipe was not created",
@@ -155,6 +159,11 @@ impl ExecutorAdapter for HarnessCliAdapter {
             lifecycle: Some(req.lifecycle),
             activity_boundaries: req.activity_boundaries,
         });
+        // The driver is already running the native open concurrently; record the identity
+        // before we await its result so a slow Session open can never drop it.
+        if let Some(on_spawn) = &on_spawn {
+            on_spawn.record(&execution_ref).await;
+        }
         // Only the process watcher can prove termination. On a normal open its notification
         // is delayed until the driver has consumed and checkpointed the final native records.
         let opened = tokio::time::timeout(OPEN_REPLY_MARGIN, opened).await;

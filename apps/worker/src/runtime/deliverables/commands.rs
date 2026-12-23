@@ -42,7 +42,7 @@ impl RuntimeCore {
         raw_path: &str,
     ) -> LocalReply {
         let entry = self.registry.entry(task_id);
-        let guard = entry.reconcile.clone().lock_owned().await;
+        let guard = entry.deliverables.clone().lock_owned().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
@@ -134,7 +134,7 @@ impl RuntimeCore {
         artifact_id: &str,
     ) -> LocalReply {
         let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
+        let _guard = entry.deliverables.lock().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
@@ -199,7 +199,7 @@ impl RuntimeCore {
             return LocalReply::rejected(command, error.to_string());
         }
         let entry = self.registry.entry(task_id);
-        let guard = entry.reconcile.clone().lock_owned().await;
+        let guard = entry.deliverables.clone().lock_owned().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
@@ -261,7 +261,7 @@ impl RuntimeCore {
         link_id: &str,
     ) -> LocalReply {
         let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
+        let _guard = entry.deliverables.lock().await;
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };

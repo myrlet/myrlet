@@ -1,9 +1,10 @@
 //! One registry for the Tasks this process is actively handling.
 //!
-//! Each entry holds incremental Activity and a per-Task
-//! reconciliation lock. The entries map is only a directory: it is locked for the time it
-//! takes to hand out or remove one `Arc`, never while a Task reports. Unrelated Tasks
-//! therefore never serialize on one global mutex.
+//! Each entry holds incremental Activity, a per-Task reconciliation lock for
+//! Progress/Result/lifecycle/activity work, and a separate Deliverable-upload lock. The
+//! entries map is only a directory: it is locked for the time it takes to hand out or remove
+//! one `Arc`, never while a Task reports. Unrelated Tasks therefore never serialize on one
+//! global mutex, and a slow Deliverable upload never holds the reconciliation lock.
 //!
 //! Insert/lookup order keeps cleanup from racing reporting: every reconciliation of a Task
 //! first resolves this Task's entry (creating it on first use) and takes that Task's own lock,
@@ -35,6 +36,8 @@ pub(super) struct TaskEntry {
     pub(super) archive_blocked: AtomicBool,
     /// The one independent async lock serializing all reconciliation of this Task.
     pub(super) reconcile: Arc<tokio::sync::Mutex<()>>,
+    /// Serializes slow Artifact/Link uploads separately from Finish/Progress reconciliation.
+    pub(super) deliverables: Arc<tokio::sync::Mutex<()>>,
     /// Held while the registered Task is being launched (`admission.rs`), so cancellation
     /// waits for the execution it must cancel.
     pub(super) admission: Arc<tokio::sync::Mutex<()>>,
@@ -63,6 +66,7 @@ impl TaskEntry {
             activity_boundaries: Arc::new(RoundBoundaryStore::new()),
             archive_blocked: AtomicBool::new(false),
             reconcile: Arc::default(),
+            deliverables: Arc::default(),
             admission: Arc::default(),
             control: tokio::sync::Mutex::new(()),
             adapter: Mutex::new(None),

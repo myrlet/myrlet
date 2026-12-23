@@ -15,9 +15,9 @@ use std::sync::Arc;
 
 use execution::{
     build_startup_prompt, ActivityCheckpoint, ActivityTailer, AdapterError, ExecutorAdapter,
-    HarnessKind, SubmitRequest,
+    HarnessKind, LocalTaskRecord, SpawnCallback, SubmitRequest,
 };
-use protocol::{ExecutorKind, TaskDefinition, TaskId};
+use protocol::{ExecutionRef, ExecutorKind, TaskDefinition, TaskId};
 
 use super::activity::ActivityTracker;
 use super::blocking;
@@ -78,6 +78,41 @@ impl RuntimeCore {
         // first Round signal there. Activity is seeded only after submission succeeds, so a
         // slow failed start never uploads Activity.
         let lifecycle = self.open_lifecycle(&entry);
+        // A plain process has no native boundary: its Round begins at this successful spawn,
+        // recorded through the same durable queue as a driver Begin.
+        let harness = HarnessKind::for_kind(kind);
+        let begin = harness.is_none();
+        let on_spawn = {
+            let store = Arc::clone(&self.store);
+            let task_id = task_id.clone();
+            SpawnCallback::new(move |execution_ref| {
+                let store = Arc::clone(&store);
+                let task_id = task_id.clone();
+                async move {
+                    let started_at_ms = crate::now_ms();
+                    match blocking::update_record(store, task_id.clone(), move |record| {
+                        persist_spawn(record, execution_ref, started_at_ms, begin);
+                    })
+                    .await
+                    {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            tracing::warn!(
+                                task = %task_id,
+                                "spawned execution reference has no local Task record"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                task = %task_id,
+                                %error,
+                                "execution reference was not saved at spawn"
+                            );
+                        }
+                    }
+                }
+            })
+        };
         let request = SubmitRequest {
             task_id: task_id.clone(),
             task,
@@ -89,6 +124,7 @@ impl RuntimeCore {
             hub_ca_file: self.hub_ca_file(),
             lifecycle,
             activity_boundaries: Some(activity_boundaries.clone()),
+            on_spawn: Some(on_spawn),
         };
         match adapter.submit(request, self.on_exit.clone()).await {
             Ok(execution_ref) => {
@@ -96,10 +132,6 @@ impl RuntimeCore {
                 // probe must not race its callback with an unknown status.
                 entry.set_runner_managed();
                 let started_at_ms = crate::now_ms();
-                // A plain process has no native boundary: its Round begins at this successful
-                // spawn, recorded through the same durable queue as a driver Begin.
-                let harness = HarnessKind::for_kind(kind);
-                let begin = harness.is_none();
                 if let Some(harness) = harness {
                     entry.seed_activity(ActivityTracker::new(
                         ActivityTailer::new(harness, ActivityCheckpoint::fresh())
@@ -112,34 +144,7 @@ impl RuntimeCore {
                     Arc::clone(&self.store),
                     task_id.clone(),
                     move |record| {
-                        record.execution_ref = Some(execution_ref);
-                        record.started_at_ms = Some(started_at_ms);
-                        if begin && !record.rounds.iter().any(|round| round.number == 1) {
-                            record.lifecycle.enqueue(
-                                protocol::LifecycleEvent::Begin {
-                                    round_number: 1,
-                                    request_id: None,
-                                },
-                                started_at_ms,
-                            );
-                            record.rounds.push(execution::LocalRound {
-                                number: 1,
-                                started_at_ms,
-                                ended_at_ms: None,
-                                start_offset: None,
-                                end_offset: None,
-                                request_id: None,
-                                result_text: None,
-                                usage: None,
-                                tool_duration_ms: None,
-                                tool_call_count: None,
-                                tool_error_count: None,
-                                tool_observed_at_ms: None,
-                                result_pending: false,
-                                usage_pending: false,
-                                tool_pending: false,
-                            });
-                        }
+                        persist_spawn(record, execution_ref, started_at_ms, begin);
                     },
                 )
                 .await
@@ -190,5 +195,46 @@ impl RuntimeCore {
                 }
             }
         }
+    }
+}
+
+/// Record the identity of a spawned process durably. The spawn hook calls this as soon as
+/// the process exists, before the Adapter waits on a slow native Session open; the
+/// post-submit fallback covers adapters that do not call it.
+fn persist_spawn(
+    record: &mut LocalTaskRecord,
+    execution_ref: ExecutionRef,
+    started_at_ms: i64,
+    begin: bool,
+) {
+    if record.execution_ref.is_none() {
+        record.execution_ref = Some(execution_ref);
+    }
+    record.started_at_ms.get_or_insert(started_at_ms);
+    if begin && !record.rounds.iter().any(|round| round.number == 1) {
+        record.lifecycle.enqueue(
+            protocol::LifecycleEvent::Begin {
+                round_number: 1,
+                request_id: None,
+            },
+            started_at_ms,
+        );
+        record.rounds.push(execution::LocalRound {
+            number: 1,
+            started_at_ms,
+            ended_at_ms: None,
+            start_offset: None,
+            end_offset: None,
+            request_id: None,
+            result_text: None,
+            usage: None,
+            tool_duration_ms: None,
+            tool_call_count: None,
+            tool_error_count: None,
+            tool_observed_at_ms: None,
+            result_pending: false,
+            usage_pending: false,
+            tool_pending: false,
+        });
     }
 }

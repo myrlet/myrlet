@@ -89,6 +89,7 @@ fn request(
         hub_ca_file: None,
         lifecycle,
         activity_boundaries: None,
+        on_spawn: None,
     }
 }
 

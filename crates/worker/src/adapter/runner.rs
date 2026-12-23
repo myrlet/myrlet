@@ -143,6 +143,12 @@ impl ProcessRunner {
         // The boot ID, group ID, and leader start time make the reference durable: a
         // restarted Worker can prove or disprove that this group is still its execution.
         let identity = pgid.and_then(ProcessIdentity::capture);
+        // Without a captured identity the reference cannot be resolved after a restart, so
+        // it keeps the opaque generated form and only this process can ever cancel it.
+        let execution_ref = ExecutionRef::new(identity.as_ref().map_or_else(
+            || format!("exec_{}", uuid::Uuid::new_v4().simple()),
+            ProcessIdentity::encode,
+        ));
         let mut control_stdin = None;
         match (spec.stdin, child.stdin.take()) {
             (StdinMode::Prompt(text), Some(stdin)) => {
@@ -160,12 +166,6 @@ impl ProcessRunner {
         }
         let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
 
-        // Without a captured identity the reference cannot be resolved after a restart, so
-        // it keeps the opaque generated form and only this process can ever cancel it.
-        let execution_ref = ExecutionRef::new(identity.as_ref().map_or_else(
-            || format!("exec_{}", uuid::Uuid::new_v4().simple()),
-            ProcessIdentity::encode,
-        ));
         let (request, mut cancel_rx) = oneshot::channel();
         let (confirmed_tx, confirmed) = oneshot::channel();
         self.active

@@ -366,7 +366,6 @@ impl RuntimeCore {
                 tracing::warn!(%task_id,%error,"terminal stamp was not saved");
             }
         }
-        self.sync_deliverables(&record, &connection_id).await;
     }
 
     /// Copy finished per-Round tool metrics from Activity into the durable local Round so

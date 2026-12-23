@@ -16,7 +16,9 @@ use protocol::{
 };
 use protocol::{ExecutionRef, TaskId};
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -51,6 +53,40 @@ pub const EXIT_CHANNEL_CAPACITY: usize = 2 * protocol::MAX_SLOTS as usize;
 /// never blocks on a slow disk while it owns native control.
 pub type LifecycleSender = tokio::sync::mpsc::UnboundedSender<RoundSignal>;
 
+/// Durable hook invoked with the process identity after `ProcessRunner::spawn` creates the
+/// execution and before the Adapter waits on a slow native Session open.
+///
+/// The hook is awaited before the Adapter waits for the open result. Awaiting lets an
+/// already-spawned native driver hand over the startup prompt concurrently while the Worker
+/// persists the identity, and keeps the identity recovery record ahead of a crash during a
+/// long open.
+pub type SpawnFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+#[derive(Clone)]
+pub struct SpawnCallback(Arc<dyn Fn(ExecutionRef) -> SpawnFuture + Send + Sync>);
+
+impl SpawnCallback {
+    pub fn new<F, Fut>(callback: F) -> Self
+    where
+        F: Fn(ExecutionRef) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        Self(Arc::new(move |execution_ref| {
+            Box::pin(callback(execution_ref))
+        }))
+    }
+
+    pub async fn record(&self, execution_ref: &ExecutionRef) {
+        (self.0)(execution_ref.clone()).await;
+    }
+}
+
+impl std::fmt::Debug for SpawnCallback {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SpawnCallback")
+    }
+}
+
 /// One claimed Task handed to an Adapter, with its private per-Task directory and the exact
 /// startup prompt the adapter passes to the Harness.
 #[derive(Debug, Clone)]
@@ -70,6 +106,8 @@ pub struct SubmitRequest {
     /// One-way immutable Round boundaries for Activity provenance. Absent in plain tests or
     /// non-Harness executions; Lifecycle never waits on it.
     pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,
+    /// Persist the spawned process identity before waiting on any slow Session open.
+    pub on_spawn: Option<SpawnCallback>,
 }
 
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.

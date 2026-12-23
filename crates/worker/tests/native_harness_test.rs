@@ -90,6 +90,7 @@ fn request_with_timeout(
         hub_ca_file: None,
         lifecycle,
         activity_boundaries: None,
+        on_spawn: None,
     }
 }
 

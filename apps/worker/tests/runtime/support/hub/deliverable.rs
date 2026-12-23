@@ -1,6 +1,8 @@
 //! Deliverable Artifact and Link routes. The active [`DeliverableMode`] decides whether each
 //! write succeeds, retries, or is permanently rejected.
 
+use std::sync::atomic::Ordering;
+
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
@@ -53,6 +55,10 @@ pub(super) async fn artifact_put(
             StatusCode::CONFLICT,
             Json(json!({"error":"ArtifactVerificationFailed"})),
         );
+    }
+    state.artifact_attempts.fetch_add(1, Ordering::SeqCst);
+    if let Some(gate) = &state.artifact_gate {
+        gate.notified().await;
     }
     let receipt = ArtifactUploadReceipt {
         task_id: TaskId::new(task_id).unwrap(),

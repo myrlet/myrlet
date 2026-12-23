@@ -111,9 +111,10 @@ impl RuntimeCore {
     async fn prune_task(&self, task_id: &TaskId, now_ms: i64) -> bool {
         let entry = self.registry.entry(task_id);
         let _guard = entry.reconcile.lock().await;
-        // Re-check every condition under the lock: a reconciliation that finished in the
-        // meantime may have left a new owed fact, and a running execution must never have its
-        // directory pulled out from under it.
+        let _deliverable_guard = entry.deliverables.lock().await;
+        // Re-check every condition under the locks: a reconciliation or Deliverable command
+        // that finished in the meantime may have left a new owed fact, and a running
+        // execution must never have its directory pulled out from under it.
         let Some(record) = self.store.get(task_id) else {
             return false;
         };
