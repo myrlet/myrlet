@@ -30,7 +30,7 @@ interface Props {
   onOpenTask: (id: string) => void;
   onReturnToHistory?: () => void;
   onClose: () => void;
-  children?: (question?: string) => ReactNode;
+  children?: (returnTo: RefObject<HTMLButtonElement | null>, question?: string) => ReactNode;
 }
 
 const filters = ["All", "Unread", "Pending", "Failed", "Merged"] as const;
@@ -62,6 +62,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   const [targetTask, setTargetTask] = useState(focusTaskId);
   const [drafts] = useState(() => new Map<string, DecisionDraft>());
   const form = useRef<HTMLFormElement>(null);
+  // The list becomes inert before a lazy task dialog can capture its opener.
+  const taskLink = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLElement>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
   const paging = useRef<{ button: HTMLButtonElement; last: string } | null>(null);
@@ -251,7 +253,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           {expanded && <article className="inbox-content" aria-label="Message content">
             <MarkdownText compactGitHubLinks markdown={markdown} />
             <div className="inbox-source">
-              <button type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={() => onOpenTask(taskId)}>
+              <button ref={taskLink} type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={() => onOpenTask(taskId)}>
                 <span><b>#{taskId.slice(-6)}</b> {title} <ArrowUpRight size={13} aria-hidden /></span>
               </button>
               <Popover label="Message details" className="inbox-details" trigger={
@@ -292,6 +294,6 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           void load(true);
         }}>{loading ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>}
     </nav>
-    {children?.(current?.state === "Pending" && current.message.id === open ? current.preview : undefined)}
+    {children?.(taskLink, current?.state === "Pending" && current.message.id === open ? current.preview : undefined)}
   </WorkspaceDrawer>;
 }

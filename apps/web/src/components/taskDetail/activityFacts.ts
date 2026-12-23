@@ -207,9 +207,12 @@ export function isMetadataOnlyReasoning(item: ActivityItem): boolean {
 }
 
 /** Duration and token estimate of a reasoning block, in a stable display order. */
-export function reasoningMeta(data: ReasoningData): string[] {
+export function reasoningMeta(
+  data: ReasoningData,
+  options?: { omitDuration?: boolean },
+): string[] {
   const parts = [
-    formatDurationMs(data.durationMs),
+    options?.omitDuration ? null : formatDurationMs(data.durationMs),
     data.estimatedTokens == null ? null : `~${data.estimatedTokens} tokens`,
   ];
   return parts.filter((part): part is string => part != null);
@@ -337,7 +340,10 @@ export function activityStatusLabel(item: ActivityItem): string | null {
 }
 
 /** One-line preview shared by log rows and the density scrubber. */
-export function activityPreview(item: ActivityItem): string | null {
+export function activityPreview(
+  item: ActivityItem,
+  options?: { omitDuration?: boolean },
+): string | null {
   switch (item.kind) {
     case "omitted":
       return `Content omitted: ${item.data.omittedBytes} bytes`;
@@ -355,7 +361,7 @@ export function activityPreview(item: ActivityItem): string | null {
       if (summary !== null) return summary;
       const text = preview(firstLine(reasoningText(item.data)));
       if (text !== null) return text;
-      const meta = reasoningMeta(item.data);
+      const meta = reasoningMeta(item.data, options);
       // Never let a metadata-only block read like supplied summary text.
       return meta.length > 0 ? `No summary supplied · ${meta.join(" · ")}` : "No summary supplied";
     }

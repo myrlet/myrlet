@@ -11,7 +11,7 @@ export function ArchiveToggle({
   return (
     <button
       type="button"
-      className="bench-copy whitespace-nowrap aria-pressed:bg-well aria-pressed:text-accent"
+      className="bench-copy aria-pressed:bg-well aria-pressed:text-accent"
       aria-pressed={included}
       onClick={() => onChange(!included)}
     >

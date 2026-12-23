@@ -9,8 +9,8 @@
   container: reader / inline-size;
 }
 .docs-pane { --doc-inset: max(var(--surface-inline-inset), (100% - 1320px) / 2); }
-.docs-pane .bench-bar { height: auto; min-height: var(--view-header-height); padding-inline: var(--doc-inset); }
-.docs-pane .bench-bar h2 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; font-size: var(--type-body); font-weight: 600; white-space: nowrap; }
+.docs-pane .bench-bar { height: auto; min-height: var(--workbench-row-min); padding-inline: var(--doc-inset); }
+.docs-pane .bench-bar h2 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; font-size: var(--type-body); font-weight: 600; overflow-wrap: anywhere; }
 .docs-pane .bench-bar h2 svg { flex: none; }
 .docs-pane .bench-bar small { font-size: var(--type-fact); color: var(--text-muted); font-weight: 400; }
 .docs-pane .bench-bar .drawer-tools { align-self: stretch; border: none; }
@@ -24,10 +24,11 @@
 @container reader (max-width: 760px) {
   .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); row-gap: 0; padding-bottom: 0; }
   .docs-pane .bench-actions { grid-area: 1 / 2; }
+  .docs-pane .bench-bar h2 small { display: none; }
   .docs-pane .bench-bar .drawer-tools { grid-column: 1 / -1; justify-content: center; padding-inline: 0; }
 }
 .docs-pane .drawer-tools { padding-block: 0; border-bottom: 1px solid var(--border-subtle); }
-.docs-pane .drawer-tools button { height: auto; min-height: calc(2 * var(--space-6)); min-width: calc(2 * var(--space-6)); }
+.docs-pane .drawer-tools button { height: auto; min-height: var(--workbench-row-min); min-width: var(--workbench-control-min); }
 .docs-meta, .docs-footer { font-variant-numeric: tabular-nums; }
 .docs-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; flex: 1 1 12rem; line-height: 1.5; }
 .docs-info strong { color: var(--text-primary); font-weight: 600; }
@@ -84,5 +85,5 @@
 .docs-reader .result-table-scroll[data-scroll-end="false"] {
   mask-image: linear-gradient(to left, transparent, var(--text-primary) var(--space-5));
 }
-.docs-pane .docs-meta { border-top: 0; min-height: calc(2 * var(--space-6)); }
+.docs-pane .docs-meta { border-top: 0; min-height: var(--workbench-row-min); }
 }

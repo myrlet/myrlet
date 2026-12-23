@@ -38,7 +38,7 @@
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   height: auto;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   flex: none;
   padding: 0 var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-default);
@@ -77,8 +77,8 @@
 /* Keep navigation actions aligned. Tabs retain the full selection-line height. */
 .bench .bench-bar :is(.bench-actions, .bench-nav) button,
 .bench .bench-bar .dock-resume {
-  min-inline-size: calc(2 * var(--space-6));
-  min-block-size: calc(2 * var(--space-6));
+  min-inline-size: var(--workbench-control-min);
+  min-block-size: var(--workbench-control-min);
   justify-content: center;
   padding-block: 0;
 }

@@ -57,17 +57,17 @@
   }
   .ui-popup [role^="menuitem"] {
     cursor: pointer;
-    min-height: calc(2 * var(--space-6));
+    min-height: var(--workbench-row-min);
   }
   .button,
   .icon-button,
   .input {
     height: auto;
-    min-height: calc(2 * var(--space-6));
+    min-height: var(--workbench-control-min);
   }
   .button,
   .icon-button {
-    min-width: calc(2 * var(--space-6));
+    min-width: var(--workbench-control-min);
   }
   .ui-popup [data-highlighted] {
     background: var(--bg-hover);

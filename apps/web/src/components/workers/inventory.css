@@ -83,7 +83,11 @@
 
 .fleet-contact .bench-id,
 .worker-grant .bench-copy,
-.worker-detail-actions button,
+.worker-detail-actions button {
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
+}
+
 .worker-confirm button,
 .worker-edit-form button,
 .fleet-rail header .button,
@@ -245,6 +249,7 @@
   grid-column: 1 / 3;
   color: var(--text-muted);
 }
+.bench-bar .fleet-nav > button[aria-label] { max-width: none; flex: none; }
 .fleet-nav > span {
   padding-inline: var(--space-3);
   border-left: 1px solid var(--border-default);
@@ -316,8 +321,8 @@
   background: transparent;
   border: 0;
   padding: var(--space-1);
-  min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-row-min);
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: 11px;

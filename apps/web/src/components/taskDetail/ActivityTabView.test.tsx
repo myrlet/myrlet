@@ -468,7 +468,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(supplied?.textContent).not.toContain("No summary supplied");
 
     const metadataOnly = container.querySelector<HTMLElement>('li[data-seq="1"]');
-    expect(metadataOnly?.textContent).toContain("No summary supplied · 1.2s · ~40 tokens");
+    expect(metadataOnly?.textContent).toContain("No summary supplied · ~40 tokens");
 
     const rawOnly = container.querySelector<HTMLElement>('li[data-seq="2"]');
     expect(rawOnly?.textContent).toContain("No summary supplied");
@@ -991,6 +991,41 @@ it("shows a concise command while keeping its native name and full input accessi
   expect(view.container.querySelector(".activity-meta-line")?.textContent).toContain("commandExecution");
 });
 
+it("lets the Activity toolbar scroll away when it would cover a centered event", () => {
+  const resizes = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    readonly resize: () => void;
+    constructor(resize: () => void) { this.resize = resize; }
+    observe(element: Element) {
+      if (element.matches(".activity-controls")) resizes.add(this.resize);
+    }
+    disconnect() { resizes.delete(this.resize); }
+  });
+  try {
+    const view = render(<div className="detail-body">
+      <ActivityTabView task={makeTaskRecord("short", { activityCount: allKinds.length })}
+        activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />
+    </div>);
+    const controls = view.container.querySelector<HTMLElement>(".activity-controls")!;
+    let height = 640;
+    Object.defineProperty(view.container.firstElementChild!, "clientHeight", { get: () => height });
+    Object.defineProperty(controls, "offsetHeight", { value: 229 });
+    const resize = () => act(() => { for (const notify of resizes) notify(); });
+    resize();
+    expect(controls.hasAttribute("data-flow")).toBe(false);
+    height = 244;
+    resize();
+    expect(controls.hasAttribute("data-flow")).toBe(true);
+    height = 640;
+    resize();
+    expect(controls.hasAttribute("data-flow")).toBe(false);
+    view.unmount();
+    expect(resizes.size).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("restores the unfiltered position after looking at errors or clearing a search", () => {
   const view = render(<div className="detail-body">
     <ActivityTabView task={makeTaskRecord("reading", { activityCount: allKinds.length })}
@@ -1214,12 +1249,16 @@ describe("ActivityTabView issue 355 presentation", () => {
       "2 reasoning steps · no summary supplied · ~50 tokens",
     );
     expect(groupSummary?.querySelector(".activity-duration-badge")?.textContent).toBe("2.0s");
-    expect(container.querySelector<HTMLElement>('li[data-seq="1"]')?.textContent).toContain(
-      "No summary supplied · 1.2s · ~40 tokens",
-    );
-    expect(container.querySelector<HTMLElement>('li[data-seq="2"]')?.textContent).toContain(
-      "No summary supplied · 800ms · ~10 tokens",
-    );
+    const firstMetadataRow = container.querySelector<HTMLElement>('li[data-seq="1"]');
+    expect(firstMetadataRow?.textContent).toContain("No summary supplied · ~40 tokens");
+    expect(firstMetadataRow?.textContent?.match(/1\.2s/g)).toHaveLength(1);
+    expect(firstMetadataRow?.querySelector(".activity-duration-badge")?.textContent).toBe("1.2s");
+    expect(firstMetadataRow?.querySelector(".activity-toggle")?.getAttribute("aria-label")?.match(/1\.2s/g)).toHaveLength(1);
+    const secondMetadataRow = container.querySelector<HTMLElement>('li[data-seq="2"]');
+    expect(secondMetadataRow?.textContent).toContain("No summary supplied · ~10 tokens");
+    expect(secondMetadataRow?.textContent?.match(/800ms/g)).toHaveLength(1);
+    expect(secondMetadataRow?.querySelector(".activity-duration-badge")?.textContent).toBe("800ms");
+    expect(secondMetadataRow?.querySelector(".activity-toggle")?.getAttribute("aria-label")?.match(/800ms/g)).toHaveLength(1);
     const summaryRow = container.querySelector<HTMLElement>('li[data-seq="3"]');
     expect(summaryRow?.closest(".activity-reasoning-group")).toBeNull();
     expect(summaryRow?.textContent).toContain("Provider summary");

@@ -241,11 +241,11 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
           <div className="bench-nav">
             {reading?.origin === "List" ? (
               <button type="button" onClick={nav.returnToOrigin} aria-label="Back to List">
-                <ArrowLeft size={15} />List
+                <ArrowLeft size={15} /><span>List</span>
               </button>
             ) : (
               <DialogClose aria-label={`Back to ${reading?.origin}`}>
-                <ArrowLeft size={15} />{reading?.origin}
+                <ArrowLeft size={15} /><span>{reading?.origin}</span>
               </DialogClose>
             )}
             {total > 1 && index >= 0 && <div className="bench-stepper">

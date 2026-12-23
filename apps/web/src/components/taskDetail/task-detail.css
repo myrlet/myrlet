@@ -206,7 +206,7 @@
 .overview-plan-toggle {
   display: block;
   width: 100%;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: var(--space-2) 0;
   list-style: none;
   cursor: pointer;
@@ -234,7 +234,7 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-control-min);
   max-width: 100%;
   padding: 0;
   border: 0;
@@ -357,8 +357,11 @@
 }
 
 .activity-duration-badge {
+  min-inline-size: 7ch;
   font-size: var(--text-2xs);
   color: var(--text-muted);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 

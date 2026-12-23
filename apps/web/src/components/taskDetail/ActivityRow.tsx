@@ -82,7 +82,7 @@ export const ActivityRow = memo(function ActivityRow({
           : null;
   const expandable = isExpandable(item);
   const bodyId = `activity-item-${item.seq}`;
-  const preview = activityPreview(item);
+  const preview = activityPreview(item, { omitDuration: true });
   const toggle = useCallback(() => onToggle(item.seq), [item.seq, onToggle]);
   const durationMs = activityDurationMs(item);
   const durationLabel = formatDurationMs(durationMs);

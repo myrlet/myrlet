@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import type { ActivityFilter } from "../../model/activityFilters";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import type { ActivityPosition, ActivityUiCache } from "../../state/activityUiCache";
-import { boundaryRow } from "./useActivityViewport";
+import { activityEdge, boundaryRow } from "./useActivityViewport";
 import { matchesFilter, matchesSearch } from "./activityFacts";
 
 // On narrow screens the context and reader share a single vertical scrollport.
@@ -24,7 +24,8 @@ function capturePosition(port: HTMLElement, controls: HTMLElement, list: HTMLEle
   const distance = reader === port ? port.scrollTop : port.getBoundingClientRect().top - reader.getBoundingClientRect().top;
   if (distance < -1) return port.scrollTop;
   if (!list || distance <= 1) return "top";
-  const edge = controls.getBoundingClientRect().bottom;
+  // With a scrolling toolbar, preserve the visible portion of it as well.
+  const edge = controls.hasAttribute("data-flow") ? port.getBoundingClientRect().top : activityEdge(port, controls);
   const row = boundaryRow(list.children, edge, true);
   const seq = row?.getAttribute("data-seq") ?? row?.querySelector("[data-seq]")?.getAttribute("data-seq");
   if (!row || seq == null) return port.scrollTop;
@@ -47,7 +48,8 @@ function restorePosition(port: HTMLElement, controls: HTMLElement, list: HTMLEle
       return;
     }
     const rect = row.getBoundingClientRect();
-    const edge = port.getBoundingClientRect().top + controls.getBoundingClientRect().height;
+    const edge = port.getBoundingClientRect().top +
+      (controls.hasAttribute("data-flow") ? 0 : controls.getBoundingClientRect().height);
     port.scrollTop += rect.top - edge - Math.max(position.offset, 1 - rect.height);
   }
 }
@@ -160,7 +162,7 @@ export function useActivityScroll(
       follow(true);
       return;
     }
-    const edge = controls.getBoundingClientRect().bottom;
+    const edge = activityEdge(port, controls);
     const row = boundaryRow(listRef.current.children, edge, true);
     if (row) anchor.current = { row, top: row.getBoundingClientRect().top };
   }
@@ -168,14 +170,15 @@ export function useActivityScroll(
     const saved = anchor.current;
     if (!saved) return;
     anchor.current = null;
-    const port = scrollport(controlsRef.current);
-    if (!port) return;
+    const controls = controlsRef.current;
+    const port = scrollport(controls);
+    if (!port || !controls) return;
     if (saved === "end") {
       port.scrollTop = port.scrollHeight;
     } else if ("target" in saved) {
       // Reveal the newly opened body, but never scroll past its own header.
       const rect = saved.target.getBoundingClientRect();
-      const edge = controlsRef.current?.getBoundingClientRect().bottom ?? 0;
+      const edge = activityEdge(port, controls);
       const overflow = saved.end ? port.scrollHeight - port.clientHeight - port.scrollTop
         : rect.bottom - port.getBoundingClientRect().bottom;
       port.scrollTop += Math.max(0, Math.min(overflow, rect.top - edge));
@@ -183,7 +186,7 @@ export function useActivityScroll(
     } else if (saved.row.isConnected) {
       const row = saved.row.closest(".activity-round:not([open])") ?? saved.row;
       const rect = row.getBoundingClientRect();
-      const edge = controlsRef.current?.getBoundingClientRect().bottom ?? 0;
+      const edge = activityEdge(port, controls);
       const top = saved.top + rect.height <= edge ? edge : saved.top;
       port.scrollTop += rect.top - top;
     }
@@ -195,11 +198,16 @@ export function useActivityScroll(
     const reader = controls.closest<HTMLElement>(".detail-body");
     const split = controls.closest<HTMLElement>(".bench-split");
     const port = scrollport(controls);
-    if (port && focusSeq === null && initialScroll.current != null) {
+    if (!port || !reader) return;
+    const fitControls = (container: HTMLElement) => {
+      // Don't pin the controls if they would cover the center of a jump target.
+      controls.toggleAttribute("data-flow", container.clientHeight > 0 && controls.offsetHeight * 2 >= container.clientHeight);
+    };
+    fitControls(port);
+    if (focusSeq === null && initialScroll.current != null) {
       restorePosition(port, controls, listRef.current, initialScroll.current);
       initialScroll.current = undefined;
     }
-    if (!port || !reader) return;
     // Crossing the single-column breakpoint swaps the scroll container. Browsers
     // can emit a scroll on the new container before the first resize callback.
     let current = port;
@@ -220,6 +228,7 @@ export function useActivityScroll(
     const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       const next = scrollport(controls);
       if (!next || !next.clientHeight) return;
+      fitControls(next);
       const reflow = next !== current || width !== reader.offsetWidth;
       current = next;
       width = reader.offsetWidth;
@@ -230,7 +239,7 @@ export function useActivityScroll(
         // the most recent jump, and relinquish it as soon as the user scrolls.
         const target = jumpTarget.current;
         const rect = target.getBoundingClientRect();
-        if (rect.top < controls.getBoundingClientRect().bottom || rect.bottom > current.getBoundingClientRect().bottom) {
+        if (rect.top < activityEdge(current, controls) || rect.bottom > current.getBoundingClientRect().bottom) {
           target.scrollIntoView({ block: "center", behavior: "auto" });
         }
       } else if (reflow && position !== "end") {
@@ -242,8 +251,9 @@ export function useActivityScroll(
     const surface = split ?? reader;
     const actions = ["wheel", "touchstart", "pointerdown", "keydown"];
     for (const event of actions) surface.addEventListener(event, releaseJump, { capture: true, passive: true });
+    resize?.observe(controls);
     if (controls.parentElement) resize?.observe(controls.parentElement);
-    if (reader) resize?.observe(reader);
+    resize?.observe(reader);
     if (split) resize?.observe(split);
     reader?.addEventListener("scroll", onScroll, { passive: true });
     split?.addEventListener("scroll", onScroll, { passive: true });

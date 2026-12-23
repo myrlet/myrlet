@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronRight } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { RoundSummary, TaskRecord } from "../../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../../format";
+import { activityDurationReferences } from "../../model/activityTiming";
 import { hasResult } from "../../model/taskResult";
 import { useActivityAutoRead } from "../../state/useActivityAutoRead";
 import type { RoundHistoryState } from "../../state/useRoundHistory";
@@ -27,6 +28,7 @@ function Calls({ task, clientRef, hint, onCopyText, openActivity, round, autoExp
   useActivityAutoRead(activity, { taskId: task.id, active: true, activityCount: task.activityCount, hint: hint ?? null });
   const [choice, setChoice] = useState<number | null>();
   const [all, setAll] = useState(false);
+  const durationReferences = activityDurationReferences(activity.items, [round]);
   const calls = activity.items.filter(item => item.roundNumber === round.number && item.kind === "toolCall");
   const errors = calls.filter(reportedError);
   const choices = all || calls.length <= 4 ? calls : errors.length ? [...new Set([...errors.slice(0, 3), ...calls.slice(-1)])] : calls.slice(-3);
@@ -39,6 +41,7 @@ function Calls({ task, clientRef, hint, onCopyText, openActivity, round, autoExp
     {!busy && !activity.error && !calls.length && <p>No tool calls attributed to this round in the loaded records.</p>}
     {!!calls.length && <ul className="activity-list" aria-label={`Tool calls in round ${round.number}`}>
       {choices.map(item => <ActivityRow key={item.seq} item={item} expanded={expanded === item.seq}
+        durationReferenceMs={durationReferences.get(item.seq)}
         onShowContext={expanded === item.seq ? openActivity : undefined}
         onToggle={seq => setChoice(expanded === seq ? null : seq)} onCopyText={onCopyText} />)}
     </ul>}

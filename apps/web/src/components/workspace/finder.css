@@ -5,7 +5,7 @@
   width: min(1000px, calc(100vw - 32px));
   max-width: 100%;
   min-width: 0;
-  --finder-columns: minmax(0, 1fr) 102px 116px 92px 54px 78px 76px calc(2 * var(--space-6));
+  --finder-columns: minmax(0, 1fr) 102px 116px 92px 54px 78px 76px var(--workbench-control-min);
   /* Anchor the field while the result list grows and shrinks below it. */
   --finder-top: max(11dvh, 50dvh - 340px);
   height: fit-content;
@@ -64,8 +64,8 @@
   max-width: 100%;
 }
 .list-panel-actions button, .finder-kinds button {
-  min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
   height: auto;
 }
 .list-panel-actions .bench-copy {
@@ -114,7 +114,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: 0 var(--space-3);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -152,7 +152,7 @@
 
 /* No rendered row links a GitHub PR, so drop its column with the header and cells. */
 .list-panel-body:has(.list-panel-rows:not([data-searching])[data-pr="false"]) {
-  --finder-columns: minmax(0, 1fr) 102px 116px 92px 78px 76px calc(2 * var(--space-6));
+  --finder-columns: minmax(0, 1fr) 102px 116px 92px 78px 76px var(--workbench-control-min);
 }
 
 .list-panel-body:has(.list-panel-empty) { container: finder / size; }
@@ -187,7 +187,7 @@
   grid-template-columns: var(--finder-columns);
   align-items: center;
   gap: var(--space-2);
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   scroll-margin-top: var(--control-default);
   padding: var(--space-1) var(--surface-inline-inset);
   color: var(--text-primary);
@@ -212,8 +212,8 @@
 .list-panel-expand {
   display: inline-grid;
   place-items: center;
-  width: calc(2 * var(--space-6));
-  height: calc(2 * var(--space-6));
+  width: var(--workbench-control-min);
+  height: var(--workbench-control-min);
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -229,7 +229,7 @@
 }
 
 .list-panel-expand-spacer {
-  width: calc(2 * var(--space-6));
+  width: var(--workbench-control-min);
   flex: none;
 }
 
@@ -254,7 +254,7 @@
 }
 
 .list-panel-rows:not([data-tree]) .list-panel-expand-spacer { display: none; }
-.list-panel-identity { display: grid; min-width: 0; }
+.list-panel-identity { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .list-panel-handle { color: var(--text-secondary); font-size: var(--type-meta); }
 .list-panel-row-title {
   min-width: 0;
@@ -317,7 +317,7 @@
 .list-panel-schedule > span { white-space: normal; overflow-wrap: anywhere; }
 
 .list-panel-slot-action {
-  width: calc(2 * var(--space-6));
+  width: var(--workbench-control-min);
 }
 
 .list-panel-row-meta .status-badge {
@@ -326,9 +326,9 @@
 
 /* Drop secondary columns before they squeeze the task name. */
 @media (max-width: 800px) {
-  .workspace-list-panel { --finder-columns: minmax(0, 1fr) 90px 90px 72px 48px 62px calc(2 * var(--space-6)); }
+  .workspace-list-panel { --finder-columns: minmax(0, 1fr) 90px 90px 72px 48px 62px var(--workbench-control-min); }
   .list-panel-body:has(.list-panel-rows:not([data-searching])[data-pr="false"]) {
-    --finder-columns: minmax(0, 1fr) 90px 90px 72px 62px calc(2 * var(--space-6));
+    --finder-columns: minmax(0, 1fr) 90px 90px 72px 62px var(--workbench-control-min);
   }
   .workspace-list-panel .list-panel-slot-duration { display: none; }
 }
@@ -380,8 +380,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: calc(2 * var(--space-6));
-  height: calc(2 * var(--space-6));
+  width: var(--workbench-control-min);
+  height: var(--workbench-control-min);
   padding: 0;
   border: 0;
   border-radius: var(--radius-xs);
@@ -440,7 +440,7 @@
 }
 .finder-hit {
   display: grid; align-items: center; grid-template-columns: 100px minmax(0, 1fr) minmax(0, 16%) auto;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--surface-inline-inset);
   color: var(--text-secondary); font-size: var(--type-fact);
   cursor: pointer; scroll-margin-top: var(--control-default);
@@ -458,9 +458,10 @@
   .finder-hit { grid-template-columns: auto minmax(0,1fr) auto; }
   .finder-match { grid-row: 2; grid-column: 1 / -1; }
 
-  .list-panel-head { flex-wrap: wrap; }
+  .list-panel-head { display: grid; grid-template-columns: 1fr auto auto; gap: var(--space-1); }
+  .list-panel-actions { display: contents; }
+  .list-panel-actions .bench-copy { grid-column: 1 / -1; grid-row: 2; justify-self: start; }
   .finder-kinds { gap: var(--space-1); justify-content: space-between; }
-  .list-panel-actions { margin-inline-start: auto; }
 }
 .finder-kinds { display: flex; gap: var(--space-1); flex: none; flex-wrap: wrap; margin: 0; padding: 0 var(--surface-inline-inset) var(--space-2); }
 .finder-kinds .button[aria-pressed="true"] { background: var(--bg-selected); color: var(--accent); }
@@ -481,17 +482,27 @@
 .list-step-bar-done b { background: var(--status-idle-fg); }
 /* Search task rows share the rich row at fixed right-hand columns. */
 .list-panel-rows[data-searching] {
+  --result-facts: 102px 116px 92px;
+  --result-pr: 54px;
+  --result-time: 76px;
   .list-panel-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 102px 116px 92px 54px 76px calc(2 * var(--space-6));
+    grid-template-columns: minmax(0, 1fr) var(--result-facts) var(--result-time) var(--workbench-control-min);
     align-items: center;
     gap: var(--space-3);
-    min-height: calc(2 * var(--space-6));
     padding-block: var(--space-2);
   }
   .list-panel-task-cell { grid-column: 1; align-items: flex-start; }
-  .list-panel-identity { gap: var(--space-1); justify-items: start; align-content: start; text-align: start; }
-  .list-panel-row-title { font-weight: 550; text-align: start; }
+  .list-panel-identity { gap: var(--space-1); align-content: start; text-align: start; }
+  .list-panel-row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 550;
+    text-align: start;
+  }
   .list-panel-task-origin {
     min-width: 0;
     overflow: hidden;
@@ -503,15 +514,22 @@
   .list-panel-row-meta .status-badge { grid-column: 2; }
   .list-panel-slot-worker { grid-column: 3; max-width: 100%; }
   .list-panel-slot-steps { grid-column: 4; min-width: 0; }
-  .list-panel-pr { grid-column: 5; }
-  .list-panel-schedule { grid-column: 3 / 6; max-width: 100%; }
-  .list-panel-slot-time { grid-column: 6; }
-  .list-panel-detail-btn { grid-column: 7; }
+  .list-panel-pr { grid-column: -4; }
+  .list-panel-schedule { grid-column: 3 / -3; max-width: 100%; }
+  .list-panel-slot-time { grid-column: -3; }
+  .list-panel-detail-btn { grid-column: -2; }
   .list-panel-identity .finder-excerpt { grid-area: auto; color: var(--text-secondary); font-size: var(--type-fact); }
 }
+@media (min-width: 601px) {
+  .list-panel-rows[data-searching]:has(.list-panel-pr a) .list-panel-row {
+    grid-template-columns: minmax(0, 1fr) var(--result-facts) var(--result-pr) var(--result-time) var(--workbench-control-min);
+  }
+}
 @media (max-width: 800px) {
-  .list-panel-rows[data-searching] .list-panel-row {
-    grid-template-columns: minmax(0, 1fr) 90px 90px 72px 48px 62px calc(2 * var(--space-6));
+  .list-panel-rows[data-searching] {
+    --result-facts: 90px 90px 72px;
+    --result-pr: 48px;
+    --result-time: 62px;
   }
 }
 @media (max-width: 600px) {

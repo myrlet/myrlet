@@ -69,6 +69,8 @@
   --status-bar-height: 26px;
   --control-compact: 28px;
   --control-default: 32px;
+  --workbench-control-min: calc(2 * var(--space-6));
+  --workbench-row-min: var(--workbench-control-min);
 
   /* Focus ------------------------------------------------------------- */
   --focus-ring-width: 2px;
@@ -94,6 +96,14 @@
   --atlas-edge-dependency: #5a6678;
   --atlas-running-blue: var(--status-running-fg);
   --status-failed-fg: var(--status-cancelled-fg);
+}
+
+/* Keep full touch targets on phones and hybrid devices. */
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  :where(.workspace-root, .bench, .workspace-list-panel, .ui-popup) {
+    --workbench-control-min: var(--control-default);
+    --workbench-row-min: var(--surface-row-height);
+  }
 }
 
 /* ===================================================================== */
