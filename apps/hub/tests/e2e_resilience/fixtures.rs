@@ -197,7 +197,7 @@ pub(crate) fn line_count(path: &Path) -> usize {
 }
 
 /// Quote a path for a single-quoted shell word, escaping any embedded `'`.
-fn shell_quote(path: &Path) -> String {
+pub(crate) fn shell_quote(path: &Path) -> String {
     path.display().to_string().replace('\'', r"'\''")
 }
 

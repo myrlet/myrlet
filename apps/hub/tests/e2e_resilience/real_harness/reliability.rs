@@ -4,10 +4,11 @@
 
 use std::time::{Duration, Instant};
 
-use super::env::{group_alive, group_of, line_count, RealEnv};
+use super::env::{group_alive, group_of, RealEnv};
 use super::evidence::{settled_task_evidence, turn_starts, user_message_items};
 use super::interaction::{active_follow_up, outcome, pgrep, LONG, TICKS, TIMEOUT};
 use super::per_harness;
+use crate::fixtures::line_count;
 
 /// The Task's process group, once the Worker recorded it.
 fn group(env: &RealEnv, id: &str) -> libc::pid_t {

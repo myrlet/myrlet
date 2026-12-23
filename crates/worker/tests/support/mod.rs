@@ -6,6 +6,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::time::Duration;
+
+use protocol::{ControlOperation, TaskControlPayload, TaskId};
+use serde_json::Value;
 
 /// A `worker/tasks/` directory prepared exactly as the daemon prepares it.
 pub(crate) fn tasks_dir(root: &Path) -> PathBuf {
@@ -45,4 +49,61 @@ pub(crate) fn lifecycle() -> execution::LifecycleSender {
         }
     });
     tx
+}
+
+/// The Task id used by the scripted native-Harness protocol tests.
+pub(crate) const NATIVE_TASK_ID: &str = "N4B7A84A56W85H5E";
+
+fn control_payload(
+    id: &str,
+    operation: ControlOperation,
+    message: Option<&str>,
+) -> TaskControlPayload {
+    TaskControlPayload {
+        task_id: TaskId::new(NATIVE_TASK_ID).unwrap(),
+        request_id: id.to_owned(),
+        operation,
+        message: message.map(str::to_owned),
+        after_round: None,
+    }
+}
+
+pub(crate) fn append(id: &str, message: &str) -> TaskControlPayload {
+    control_payload(id, ControlOperation::Append, Some(message))
+}
+
+pub(crate) fn interrupt(id: &str) -> TaskControlPayload {
+    control_payload(id, ControlOperation::Interrupt, None)
+}
+
+pub(crate) fn close(id: &str) -> TaskControlPayload {
+    control_payload(id, ControlOperation::Close, None)
+}
+
+/// Every stdin record the fake Harness received, in order.
+pub(crate) fn stdin_records(task_dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(task_dir.join("stdin.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+pub(crate) async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if ready() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+pub(crate) async fn ended(
+    exited: &mut tokio::sync::mpsc::Receiver<execution::HandlingEnded>,
+) -> execution::HandlingEnded {
+    tokio::time::timeout(Duration::from_secs(20), exited.recv())
+        .await
+        .expect("handling ends")
+        .expect("end event")
 }

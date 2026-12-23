@@ -14,10 +14,6 @@ async fn put(hub: &Hub, path: &str, body: &str) -> (u16, Value) {
         .await
 }
 
-async fn delete(hub: &Hub, path: &str, token: &str) -> (u16, Value) {
-    hub.request("DELETE", path, Some(token), None, None).await
-}
-
 #[tokio::test]
 async fn admin_cruds_scoped_prompts_and_a_claim_captures_the_three() {
     let hub = start().await;

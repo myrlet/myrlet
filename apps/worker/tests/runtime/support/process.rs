@@ -36,3 +36,31 @@ impl Drop for KillOnDrop {
         }
     }
 }
+
+/// A Claude Code fake that settles one turn per user message and exits on stdin EOF.
+pub fn write_fake_claude(path: &std::path::Path) {
+    std::fs::write(
+        path,
+        "#!/bin/sh\n\
+turns=0\n\
+while IFS= read -r line; do\n\
+  printf '%s\\n' \"$line\" >> stdin.log\n\
+  turns=$((turns + 1))\n\
+  printf '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"turn %d\"}]}}\\n' \"$turns\"\n\
+  printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
+done\n\
+printf 'exited after %d turns\\n' \"$turns\" > turns.txt\n",
+    )
+    .expect("write fake claude");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// The number of `user` records the native process received so far.
+pub fn turns_received(dir: &std::path::Path) -> usize {
+    std::fs::read_to_string(dir.join("stdin.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("\"type\":\"user\""))
+        .count()
+}

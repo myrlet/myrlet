@@ -145,15 +145,6 @@ async fn a_worker_binding_never_crosses_origins() {
     assert!(hub.all().is_empty());
 }
 
-fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id: &str) {
-    let credentials = protocol::AdminCredentials {
-        hub_origin: hub_origin.to_string(),
-        credential_id: credential_id.to_string(),
-        token: "stored-admin-token".to_string(),
-    };
-    protocol::save_admin_credentials(&home.join("credentials.json"), &credentials).unwrap();
-}
-
 const WORKER_MODE: (&str, &str) = ("MYRLET_CREDENTIAL_MODE", "worker");
 
 #[tokio::test]

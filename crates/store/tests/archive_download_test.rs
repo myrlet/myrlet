@@ -1,26 +1,18 @@
 //! Archive downloads: a large confirmed archive round-trips through the async facade, and
 //! decompression does not hold the single-writer permit.
 
-use std::io::Write;
 use std::sync::Arc;
 
-use flate2::write::GzEncoder;
-use flate2::Compression;
 use protocol::{sha256_hex, ArchiveMetadata};
 use store::HubStore;
 
 #[path = "common/mod.rs"]
 mod common;
 
+use common::archive::gzip;
 use common::task::{claim, definition, submit};
 use common::worker::enrolled;
 use common::T0;
-
-fn gzip(bytes: &[u8]) -> Vec<u8> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(bytes).unwrap();
-    encoder.finish().unwrap()
-}
 
 /// Incompressible bytes would exceed the 32 MiB compressed bound at this length; a
 /// highly compressible stream keeps the test inside the protocol limit.

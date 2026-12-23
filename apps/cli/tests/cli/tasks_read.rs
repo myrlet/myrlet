@@ -290,10 +290,3 @@ async fn show_json_exposes_stored_structured_input() {
     let parsed: Value = serde_json::from_str(&stdout).expect("--json output");
     assert_eq!(parsed["task"]["task"]["input"]["marker"], marker);
 }
-
-fn json_lines(output: &str) -> Vec<Value> {
-    output
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}

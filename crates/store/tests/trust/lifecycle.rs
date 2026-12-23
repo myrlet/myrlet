@@ -3,32 +3,13 @@
 
 use std::collections::HashSet;
 
-use protocol::{LifecycleEvent, LifecycleReport, ProgressReportRequest, ResultReportRequest};
+use protocol::ResultReportRequest;
 use store::HubStore;
 
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
 };
-
-fn progress(observed_at_ms: i64, text: &str) -> ProgressReportRequest {
-    serde_json::from_value(serde_json::json!({
-        "observedAtMs": observed_at_ms,
-        "roundNumber": 1,
-        "progress": [{ "index": 1, "title": text, "status": "running", "estimateMin": 1 }],
-    }))
-    .unwrap()
-}
-
-fn begin(now_ms: i64) -> LifecycleReport {
-    LifecycleReport {
-        seq: 1,
-        observed_at_ms: now_ms,
-        event: LifecycleEvent::Begin {
-            round_number: 1,
-            request_id: None,
-        },
-    }
-}
+use crate::common::rounds::{begin_first, progress};
 
 fn result(observed_at_ms: i64, text: &str) -> ResultReportRequest {
     serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
@@ -58,7 +39,7 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
         .unwrap();
     assert_eq!(committed.slot_id.as_str(), "slot-1");
     store
-        .report_lifecycle(worker(), first.id.clone(), begin(T0), T0)
+        .report_lifecycle(worker(), first.id.clone(), begin_first(T0), T0)
         .await
         .unwrap();
 

@@ -12,13 +12,10 @@ use store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
+use common::archive::artifacts_root;
 use common::task::{claim, definition, submit};
 use common::worker::enrolled;
 use common::T0;
-
-fn artifacts_root() -> std::path::PathBuf {
-    std::path::PathBuf::from("/nonexistent-myrlet-artifacts")
-}
 
 async fn finished_task(store: &HubStore, worker: &protocol::WorkerId, key: &str) -> TaskId {
     let task_id = submit(store, key, definition(key)).await;

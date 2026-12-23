@@ -34,13 +34,6 @@ fn set_inbox_page_failures(hub: &Hub, failures: usize) {
     *hub.inbox_page_failures.lock().unwrap() = failures;
 }
 
-fn json_lines(output: &str) -> Vec<Value> {
-    output
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("watch output line is JSON"))
-        .collect()
-}
-
 fn event_requests(hub: &Hub) -> usize {
     hub.all()
         .iter()

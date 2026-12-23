@@ -13,15 +13,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::fixtures::{show, show_status, submit_task};
+use crate::fixtures::{shell_quote, show, show_status, submit_task};
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, spawn_daemon, start_hub,
     write_script, Cli, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
-
-fn shell_quote(path: &Path) -> String {
-    path.display().to_string().replace('\'', r"'\''")
-}
 
 fn read_worker_id(home: &Path) -> String {
     let text = std::fs::read_to_string(home.join("worker/credentials.json")).expect("worker creds");

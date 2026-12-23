@@ -9,10 +9,6 @@ async fn put(hub: &Hub, path: &str, token: &str, body: &str) -> (u16, Value) {
         .await
 }
 
-async fn delete(hub: &Hub, path: &str, token: &str) -> (u16, Value) {
-    hub.request("DELETE", path, Some(token), None, None).await
-}
-
 #[tokio::test]
 async fn role_crud_enforces_auth_and_validates_references() {
     let hub = start().await;

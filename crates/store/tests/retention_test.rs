@@ -6,12 +6,9 @@ use store::HubStore;
 #[path = "common/mod.rs"]
 mod common;
 
+use common::archive::artifacts_root;
 use common::task::definition;
 use common::T0;
-
-fn artifacts_root() -> std::path::PathBuf {
-    std::path::PathBuf::from("/nonexistent-myrlet-artifacts")
-}
 
 /// Expired and consumed pairing codes are pruned; a live unredeemed code survives.
 #[tokio::test]

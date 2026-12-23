@@ -36,16 +36,6 @@ fn spawn_request(
     })
 }
 
-/// Read Hub frames until the next `task.control`, skipping wakeup hints.
-async fn next_control(socket: &mut Socket) -> Value {
-    loop {
-        let frame = read_frame(socket).await;
-        if frame["kind"] == "task.control" {
-            return frame;
-        }
-    }
-}
-
 /// One Worker `task.control_result` frame.
 fn control_result(worker_id: &str, reply_to: Option<&str>, payload: Value) -> Value {
     let mut frame = json!({
@@ -69,13 +59,6 @@ fn heartbeat(worker_id: &str) -> Value {
         "sentAtMs": 1,
         "payload": {},
     })
-}
-
-fn rand_suffix() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos()
 }
 
 /// An enrolled Worker holding one claimed `claude` Task in `general`.

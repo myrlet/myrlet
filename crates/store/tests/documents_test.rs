@@ -2,8 +2,8 @@
 //! Space cascade deletion.
 
 use protocol::{
-    CreateSpaceRequest, Document, DocumentAuthor, DocumentSlot, PermissionTier, PutDocumentRequest,
-    SpaceId, WorkerUpdateRequest, DOCUMENT_ID_RULE, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_REVISIONS,
+    Document, DocumentAuthor, DocumentSlot, PermissionTier, PutDocumentRequest, SpaceId,
+    WorkerUpdateRequest, DOCUMENT_ID_RULE, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_REVISIONS,
 };
 use store::access::Coordinator;
 use store::{HubStore, StoreError};
@@ -11,6 +11,7 @@ use store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
+use common::space::create_space;
 use common::worker::enrolled;
 use common::T0;
 
@@ -27,19 +28,6 @@ fn promoted() -> WorkerUpdateRequest {
         name: None,
         ..Default::default()
     }
-}
-
-async fn create_space(store: &HubStore, id: &str) {
-    store
-        .create_space(
-            CreateSpaceRequest {
-                id: SpaceId::new(id),
-                name: format!("Space {id}"),
-            },
-            T0,
-        )
-        .await
-        .unwrap();
 }
 
 #[tokio::test]

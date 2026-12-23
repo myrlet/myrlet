@@ -7,17 +7,12 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::fixtures::{
-    clear_trust_gates, show, show_status, status, submit_task, submit_task_preferring,
+    clear_trust_gates, shell_quote, show, show_status, status, submit_task, submit_task_preferring,
 };
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_cli_once,
     shutdown, spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
 };
-
-/// Quote a path for a single-quoted shell word, escaping any embedded `'`.
-fn shell_quote(path: &Path) -> String {
-    path.display().to_string().replace('\'', r"'\''")
-}
 
 /// A Worker whose `process` Executor publishes Progress and writes a Result.
 ///

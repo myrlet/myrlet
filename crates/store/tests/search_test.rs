@@ -2,9 +2,9 @@
 //! Space/Document authorization isolation.
 
 use protocol::{
-    CreateMessageRequest, CreateSpaceMessageRequest, CreateSpaceRequest, PendingTaskUpdate,
-    PermissionTier, PutDocumentRequest, PutSpaceGrantRequest, ResultReportRequest, SearchKind,
-    SpaceAccessLevel, SpaceId, WorkerUpdateRequest,
+    CreateMessageRequest, CreateSpaceMessageRequest, PendingTaskUpdate, PermissionTier,
+    PutDocumentRequest, PutSpaceGrantRequest, SearchKind, SpaceAccessLevel, SpaceId,
+    WorkerUpdateRequest,
 };
 use store::access::Coordinator;
 use store::chat::SpaceMessagePreparation;
@@ -14,6 +14,8 @@ use store::{HubStore, StoreError};
 #[path = "common/mod.rs"]
 mod common;
 
+use common::rounds::result;
+use common::space::create_space;
 use common::task::{claim, definition, submit, submit_at};
 use common::worker::{connect, enrolled, pair_as, OTHER};
 use common::T0;
@@ -25,24 +27,6 @@ fn search_request(query: &str, kind: Option<SearchKind>) -> SearchRequest {
         kind,
         limit: 20,
     }
-}
-
-fn result(observed_at_ms: i64, text: Option<&str>) -> ResultReportRequest {
-    serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
-        .unwrap()
-}
-
-async fn create_space(store: &HubStore, id: &str) {
-    store
-        .create_space(
-            CreateSpaceRequest {
-                id: SpaceId::new(id),
-                name: format!("Space {id}"),
-            },
-            T0,
-        )
-        .await
-        .unwrap();
 }
 
 async fn post_message(

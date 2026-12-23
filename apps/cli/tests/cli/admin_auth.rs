@@ -1,18 +1,6 @@
 //! Admin credential selection, Hub binding, and local credential lifecycle.
 
-use protocol::{save_admin_credentials, AdminCredentials};
-
 use crate::support::*;
-
-/// Write an Admin credential file at the root of `home`, bound to `hub_origin`.
-fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id: &str) {
-    let credentials = AdminCredentials {
-        hub_origin: hub_origin.to_string(),
-        credential_id: credential_id.to_string(),
-        token: "stored-admin-token".to_string(),
-    };
-    save_admin_credentials(&home.join("credentials.json"), &credentials).unwrap();
-}
 
 /// Run one CLI command with stdin supplied to the in-process CLI.
 async fn run_with_stdin(
