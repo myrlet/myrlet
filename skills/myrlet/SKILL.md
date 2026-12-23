@@ -157,13 +157,16 @@ with a bounded targeted wait. A Worker Task's Round settles independently of you
 handle each event and wait again in the same turn.
 
 Keep the goal, permitted actions, deadline, Task IDs and request IDs in your own session.
-On startup and after reconnect, refresh `list workers`, `show` for tracked Tasks, and any
-unhandled Rounds or Inbox messages you are authorized to read. Global `myrlet --json watch`
-prints a fresh Snapshot on each connection. Use event lines as hints to read again. Reconnects
-resume from the last observed event without duplicates; `--after-event <seq>` replays retained
-missed events, while `resyncRequired` means the gap exceeded the replay ring or the Hub
-restarted. A fresh invocation with only `--after-event` cannot verify an old epoch after a Hub
-restart, so reconcile full current state instead of assuming replay covered the gap.
+**All notifications across CLI `watch`, SSE streams, MCP (`notifications/message` and `events/*`),
+and Webhooks are best-effort hints only** — delivery is not guaranteed and payloads may lag
+behind current state. Never treat a notification alone as current truth; on startup, after
+reconnect, or after any wake-up, read authoritative state (`owner brief`, `list workers`,
+`show`, `rounds`, `list messages`) before acting. Global `myrlet --json watch` prints a fresh
+Snapshot on each connection. Use event lines as hints to read again. Reconnects resume from
+the last observed event without duplicates; `--after-event <seq>` (with optional `--epoch <id>`)
+replays retained missed events, while `resyncRequired` means the gap exceeded the replay ring
+or the Hub restarted. A fresh invocation with only `--after-event` cannot verify an old epoch
+after a Hub restart, so reconcile full current state instead of assuming replay covered the gap.
 
 ```bash
 myrlet --json watch '<task-a>' '<task-b>' --timeout 600   # until any is terminal

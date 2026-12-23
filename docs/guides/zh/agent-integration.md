@@ -254,7 +254,7 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 
 支持 MCP 的客户端可以直接启动 `myrlet mcp` 作为 stdio MCP Server，无需通过 bash 拼接 CLI。它通过标准输入/输出交换按行分隔的 JSON-RPC 2.0 消息；标准输出只承载 MCP 协议帧，诊断写入标准错误。每次工具调用都沿用与 CLI 相同的 `MYRLET_HUB_URL`、凭据选择和服务端授权，因此现有的 Worker/Owner/Admin 权限边界不变；Worker 启动的进程设置 `MYRLET_CREDENTIAL_MODE=worker` 时，仍只能使用绑定的 Worker 凭据。不要把 token 写入命令行或客户端 JSON；使用 `MYRLET_HOME`（Worker 凭据或已保存的 Admin 凭据）或客户端继承的环境变量。
 
-服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers`、`myrlet_list_roles`、`myrlet_owner_brief` 和 `myrlet_search`（`query`，可选 `space_id`、`kind`、`limit`），以及 Worker 执行工具 `myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（需要 Worker 凭据与直连 Hub HTTP）。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。本地服务器的 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态）。
+服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers`、`myrlet_list_roles`、`myrlet_owner_brief` 和 `myrlet_search`（`query`，可选 `space_id`、`kind`、`limit`），以及 Worker 执行工具 `myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（需要 Worker 凭据与直连 Hub HTTP）。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。本地服务器的 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态），并明确提示所有实时通知（标准 `notifications/message`）和等待唤醒均为尽力而为的提示（不保证送达或反映最新状态），行动前必须调用只读工具核实权威状态。
 
 Claude Code（`.mcp.json`）：
 
@@ -328,7 +328,7 @@ OpenCode（`opencode.json`）：
 - **以自主 Pull-Worker 身份接入（无需常驻守护进程）**：自带云端虚拟电脑或 Computer Use 沙箱的智能 Bot 不需要安装常驻的 `myrlet-worker` 或编写专用 Harness Adapter。持有已批准 Worker 凭据后，它们可以直接通过 Hub HTTP API、Remote MCP Worker 工具或单文件 `myrlet` CLI 自主认领可执行的排队任务、上报进度与交付物并完成 Round 结算。
 - **三类唤醒模式**：
   - *自托管常驻主机 / VM*（如独立的 Linux LXC 或 macOS 主机）：直接运行 `myrlet-worker` 或 `myrlet watch --until attention`，通过长连接秒级唤醒。
-  - *支持外部触发的云端 Bot*（如 Grok Bot 或 Claude Code Routines）：由 Myrlet Hub 的 Outbound Webhook 触发对方 Inbound Webhook 唤醒，醒来后经 Remote MCP 或 CLI 回写结果。
+  - *支持外部触发的云端 Bot*（如 Grok Bot 或 Claude Code Routines）：通过 Myrlet 统一的 **Standard Webhooks** 通知（动态 Remote MCP `events/subscribe` 或静态 `hub.yaml` 出站 Webhook）唤醒对方端点，醒来后经 Remote MCP 或 CLI 回读权威状态并回写结果。由于推送通知是尽力而为的（不保证跨 Hub 重启或网络故障送达），请配合低频定时巡检（`myrlet_owner_brief`）兜底。
   - *按需休眠的云端 VM Bot*（如消费级 OpenAI `dots` 或 Claude Cowork）：配置轻量定时巡检，经 Remote MCP 检查待领任务或 `@mention`，有任务即执行交差、无任务即退出，不受云端休眠影响。
 - **跨厂商协作原则**：通过 Hub 协同，避免在多个 Bot 之间建立网状直连。用 **Task 与 DAG 依赖** 管理交付，用 **Space Chat** 交接。**Space Board** 展示当前工作，**Space Memory** 保存长期决策。
 
@@ -348,7 +348,7 @@ mcp:
     allowedEmails: [you@example.com]
 ```
 
-启用后，`POST /mcp` 作为 OAuth 2.1 受保护资源运行：Hub 提供 `https://hub.example.com/.well-known/oauth-protected-resource`，并对未认证或无效请求返回 `401` 以及 `WWW-Authenticate: Bearer resource_metadata="..."`。JWT 访问令牌（`RS256`/`ES256`）必须匹配配置的 issuer、有效期、可选 audience 与白名单；`allowedSubjects` 和 `allowedEmails` 至少保留一项。Hub 通过提供方的 OIDC Discovery/JWKS（或显式 `jwksUrl`）校验密钥，并仅在内存中缓存。`mode` 限制可暴露的工具：`read_only` 仅暴露只读工具，`light_actions` 增加 `answer_message`、`append_task`、`chat_post` 和 `update_doc`，`full` 再增加 `submit_task`、`close_task`、`cancel_task` 和 `retry_task`。远程工具复用与 `myrlet mcp` 相同的 schema 与 annotations，并直接在 Hub 进程内执行，因此 MCP 客户端无需保存 Hub 凭据。其 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态）。
+启用后，`POST /mcp` 作为 OAuth 2.1 受保护资源运行：Hub 提供 `https://hub.example.com/.well-known/oauth-protected-resource`，并对未认证或无效请求返回 `401` 以及 `WWW-Authenticate: Bearer resource_metadata="..."`。JWT 访问令牌（`RS256`/`ES256`）必须匹配配置的 issuer、有效期、可选 audience 与白名单；`allowedSubjects` 和 `allowedEmails` 至少保留一项。Hub 通过提供方的 OIDC Discovery/JWKS（或显式 `jwksUrl`）校验密钥，并仅在内存中缓存。`mode` 限制可暴露的工具：`read_only` 仅暴露只读工具，`light_actions` 增加 `answer_message`、`append_task`、`chat_post` 和 `update_doc`，`full` 再增加 `submit_task`、`close_task`、`cancel_task` 和 `retry_task`。远程工具复用与 `myrlet mcp` 相同的 schema 与 annotations，并直接在 Hub 进程内执行，因此 MCP 客户端无需保存 Hub 凭据。已认证的 OAuth/Admin 调用方还可以打开 `GET /mcp`（Streamable HTTP SSE）以标准 MCP `notifications/message` 接收实时高信噪比提示，或通过 `events/subscribe` 订阅无状态 Webhook 回调。其 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态），并明确说明所有通知与 Webhook 均为尽力而为的提示，行动前必须回读权威状态。
 
 对于可信路径上的非 OAuth MCP 客户端，可设置 `mcp.allowAdminToken: true`，并让客户端发送现有的每设备 Admin CLI Bearer（默认 `false`）。使用 **ChatGPT Custom MCP Connectors** 配合 **Pocket ID** 时，Pocket ID 支持预注册 OAuth 客户端但不支持动态客户端注册（DCR），因此请在 Pocket ID 中按 ChatGPT 为该连接器显示的 callback URL 手动创建客户端，再在 ChatGPT 的连接器认证设置中填写 client ID 和 secret。请通过 HTTPS 暴露 Hub（或其反向代理），同时转发 `/mcp` 与 `/.well-known/oauth-protected-resource`，并将 `publicResourceUrl` 设为公开的 Hub origin。
 
@@ -436,6 +436,8 @@ myrlet show doc:space:<id>:board
 等待升级事件时，用 `myrlet --json watch --until attention --space <space-id> --timeout 300`。
 普通 `idle` 不会唤醒 `--until attention`。同行交接留在 Space Chat。
 
+把所有通知（watch、SSE、MCP `notifications/message`、Webhook）都只当作尽力而为的更新提示——
+不保证送达，也不保证与当前最新状态一致。行动前必须重新读取 `owner brief`、`show` 或 `list` 确认权威状态。
 报告成功前核验 Task Result。`finished` 只表示执行已结束。
 ```
 

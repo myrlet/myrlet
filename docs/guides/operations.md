@@ -75,26 +75,22 @@ Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as
 
 ## Outbound webhooks
 
-The Hub can POST a small set of high-signal events to external HTTP endpoints declared statically in `$MYRLET_HOME/hub/hub.yaml`. The list is read at startup only: after editing it, restart the Hub. The event set, signing, retry bounds, and URL safety rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); the signing secret stays in that private file and is never logged or returned by the API.
+The Hub can POST Myrlet's six unified high-signal notifications to external HTTP endpoints declared statically in `$MYRLET_HOME/hub/hub.yaml`, sharing the same Standard Webhooks format and in-memory dispatcher as dynamic Remote MCP `events/*` subscriptions. The static list is read at startup only: after editing it, restart the Hub. The event set, signing, retry bounds, and URL safety rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); the signing secret stays in that private file and is never logged or returned by the API.
 
 ```yaml
 webhooks:
   - id: ops-alerts
     url: https://hooks.example.com/myrlet
-    secret: replace-with-a-long-random-value
-    events: [task.failed, inbox.decision_created, chat.owner_mentioned, worker.offline, worker.pending_approval]
+    secret: whsec_replace_with_base64_key
+    events: [task.failed, task.finished, inbox.attention_required, chat.owner_mentioned, worker.offline, worker.pending_approval]
   - id: local-test
     url: http://127.0.0.1:9000/hook
-    events: [inbox.message_created]
+    events: [inbox.attention_required]
 ```
 
-Each delivery is a JSON `POST` carrying `X-Myrlet-Event`, `X-Myrlet-Event-Id`, and, when a `secret` is set, `X-Myrlet-Signature-256: sha256=<hex>`. Verify the signature over the exact raw request body before trusting it, and deduplicate on `eventId`, which is reused across retries of the same occurrence:
+Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
 
-```bash
-printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$SECRET" -r | cut -d' ' -f1
-```
-
-A receiver that answers 2xx within 10 s is done; otherwise the Hub retries after 1 s, 5 s, and 15 s and then drops the event with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects: a 3xx answer is retried on the same configured URL, never on its `Location` target. Delivery is asynchronous, best-effort, and unordered: a slow or failing receiver never blocks a Hub request, and nothing is queued across a Hub restart. Use the Hub API (`show`, `list`, or `watch`) as the authoritative source for state.
+A receiver that answers 2xx within 10 s is done; otherwise the Hub retries transient errors (`408`/`425`/`429`/`5xx`/timeouts/transport) after 1 s, 5 s, and 15 s (releasing its concurrency slot during backoff so slow receivers never starve healthy ones) and then drops the notification with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects. Delivery is asynchronous, **best-effort**, and unordered: notifications are lightweight wake-up hints ("something changed") — delivery is not guaranteed, payloads are not guaranteed to match the latest state, and nothing is queued across a Hub restart. Always call the Hub API (`show`, `list`, or `owner brief`) to read authoritative state before acting.
 
 To check one endpoint on demand and inspect recent deliveries (Admin credential):
 
