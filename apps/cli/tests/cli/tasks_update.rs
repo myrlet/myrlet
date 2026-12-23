@@ -24,6 +24,9 @@ async fn update_sets_each_routing_field_and_preserves_the_others() {
 
     let body = update_body(&hub, &url, &["--preferred-executor-kind", "codex"]).await;
     assert_eq!(body["routing"]["preferredExecutorKind"], "codex");
+
+    let body = update_body(&hub, &url, &["--preferred-executor-name", "dsh"]).await;
+    assert_eq!(body["routing"]["preferredExecutorName"], "dsh");
 }
 
 #[tokio::test]
@@ -36,6 +39,9 @@ async fn update_clears_each_optional_routing_field() {
 
     let body = update_body(&hub, &url, &["--clear-preferred-executor-kind"]).await;
     assert_eq!(body["routing"], json!({"preferredExecutorKind":null}));
+
+    let body = update_body(&hub, &url, &["--clear-preferred-executor-name"]).await;
+    assert_eq!(body["routing"], json!({"preferredExecutorName":null}));
 
     let body = update_body(&hub, &url, &["--clear-capabilities"]).await;
     assert_eq!(body["routing"]["requiredCapabilities"], json!([]));
@@ -99,6 +105,15 @@ async fn update_rejects_invalid_routing_flags_and_conflicts() {
                 "bogus",
             ],
             "--preferred-executor-kind",
+        ),
+        (
+            vec![
+                "update",
+                "R1DX502S605EFK24",
+                "--preferred-executor-name",
+                "Not An Alias",
+            ],
+            "--preferred-executor-name",
         ),
         (
             vec![

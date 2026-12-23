@@ -112,6 +112,9 @@ pub(super) async fn update<W: Write>(
         if routing.preferred_executor_kind.is_some() {
             patch.preferred_executor_kind = routing.preferred_executor_kind;
         }
+        if routing.preferred_executor_name.is_some() {
+            patch.preferred_executor_name = routing.preferred_executor_name;
+        }
     }
     if completion_policy.is_some() {
         update.execution.get_or_insert_default().completion_policy = completion_policy;
