@@ -99,6 +99,8 @@ pub(crate) struct Hub {
     pub(crate) event_frames: Arc<Mutex<Option<Vec<Value>>>>,
     /// Optional delay before the stub answers `GET /v1/events`.
     pub(crate) event_delay_ms: Arc<Mutex<Option<u64>>>,
+    /// Optional HTTP status override for `GET /v1/events`.
+    pub(crate) event_status: Arc<Mutex<Option<u16>>>,
     /// Override `generatedAtMs` on `GET /v1/stats` for watermark tests.
     pub(crate) stats_generated_at_ms: Arc<Mutex<Option<i64>>>,
     /// Delay `GET /v1/stats` responses to exercise independent Inbox polling.
@@ -1607,16 +1609,25 @@ pub(crate) fn router(hub: Hub) -> Router {
             get({
                 let event_frames = Arc::clone(&hub.event_frames);
                 let event_delay_ms = Arc::clone(&hub.event_delay_ms);
+                let event_status = Arc::clone(&hub.event_status);
                 move |axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
                     let event_frames = Arc::clone(&event_frames);
                     let event_delay_ms = Arc::clone(&event_delay_ms);
+                    let event_status = Arc::clone(&event_status);
                     async move {
                         let delay = event_delay_ms.lock().unwrap().unwrap_or(0);
                         if delay > 0 {
                             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                         }
+                        if let Some(status) = *event_status.lock().unwrap() {
+                            let status = StatusCode::from_u16(status).unwrap();
+                            return (status, Json(json!({
+                                "error": if status == StatusCode::UNAUTHORIZED { "Unauthorized" } else { "Forbidden" },
+                                "message": "event stream unavailable"
+                            }))).into_response();
+                        }
                         let frames = event_frames.lock().unwrap().clone();
-                        events_response(frames, &query)
+                        events_response(frames, &query).into_response()
                     }
                 }
             }),
