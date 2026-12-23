@@ -67,11 +67,17 @@ On startup, takeover, or reconnect, confirm the credential and Hub, read `myrlet
 
 ### 2. Submit
 
-Submit one Task or an atomic bundle. Submission **authorizes execution**; there is no separate dispatch step:
+Submission **authorizes execution**. Before submitting a Task or importing a bundle, decide whether anyone needs to send more input to the same Session after the Round ends.
+
+- Use `auto` for a one-time audit, report, or verification. Review the saved Task Result after the Worker releases the Slot. A Task submitted with `--depends-on` can run once all its prerequisites are `finished`, even if nobody has reviewed their output yet.
+- Use `manual` only when the Session needs further input, such as a standing reviewer taking new requests or a developer addressing feedback. Name who will `close` the Task and when. An `idle` Task still holds its Slot and leaves `finished` dependencies waiting.
+
+Check the Role before submission. If it defaults to `manual`, override it for a one-time review with `--completion-policy auto` or set `execution.completionPolicy` to `"auto"` on that bundle entry. You can change the [completion policy](../architecture/task-model.md#execution-completion-policy) only before a Worker claims the Task.
 
 ```bash
 myrlet --json submit \
   --idempotency-key release-notes-review-1 \
+  --completion-policy auto \
   --title 'Review the release notes' \
   --prompt 'Check the release notes against the changes in this checkout.' \
   --preferred-executor-kind codex
@@ -425,17 +431,17 @@ Use the brief as your only fleet overview:
 Act in this order and keep decisions in your own session:
 1. Answer pending Inbox decisions with `myrlet answer message:<id>`.
 2. Inspect `@owner` mentions and route work through Tasks or Space Chat.
-3. Read `doc:space:<id>:board` and `:memory` before planning changes.
-4. Submit or adjust Tasks only when needed; link blockers in Result/messages.
+3. Before `submit` or `import`, choose `auto` for one-time audits and reports. Override Role defaults as needed.
+   Use `manual` only for further input in the same Session. Decide who will close it and when.
+4. Submit or adjust Tasks only when needed. Link blockers in Results or messages.
 5. On meaningful changes, replace the Space Board snapshot of work, blockers and next steps. Never append a log.
    Keep lasting decisions in Memory. Use the revision read as `expectedRevision` and reconcile conflicts.
 
-Wait for real escalation rather than routine progress:
-`myrlet --json watch --until attention --space <id> --timeout 300`.
-It wakes on `@owner`/`@admin` mentions, Inbox attention, failed Tasks,
-and Worker trust/connectivity changes. Peer handoffs stay in Space Chat.
+To wait until a `manual` Task can accept new input, use `myrlet --json watch <task-id> --until idle --timeout 300`.
+For escalations, use `myrlet --json watch --until attention --space <space-id> --timeout 300`.
+Ordinary `idle` does not wake `--until attention`. Keep peer handoffs in Space Chat.
 
-Report verified outcomes and decisions; never claim unverified success.
+Verify the Task Result before reporting success. `finished` only means execution ended.
 ```
 
 ### Maintain the Space Board
