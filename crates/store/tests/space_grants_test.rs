@@ -569,6 +569,146 @@ async fn re_pairing_a_revoked_worker_clears_explicit_space_grants() {
 }
 
 #[tokio::test]
+async fn space_read_predicate_agrees_across_list_spaces_list_tasks_and_related_reads() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .create_space(space_request("ops", "Operations"), T0)
+        .await
+        .unwrap();
+    let ops = SpaceId::new("ops");
+    let root = submit(&store, "root", definition("Root")).await;
+    let mut ops_def = child("Ops child", &root);
+    ops_def.space_id = ops.clone();
+    let ops_child = submit(&store, "ops-child", ops_def).await;
+
+    let (worker, _credential) = pair_as(&store, OTHER).await;
+    // A pending Worker may receive an explicit grant, but receives no implicit general access.
+    store
+        .put_space_grant(
+            ops.clone(),
+            worker.clone(),
+            grant(SpaceAccessLevel::Read),
+            T0,
+        )
+        .await
+        .unwrap();
+    let listed = store
+        .list_tasks_for_worker(worker.clone(), protocol::TaskListQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.total_tasks, 1);
+    assert_eq!(listed.tasks[0].id, ops_child);
+    assert_eq!(
+        store
+            .list_spaces_for_worker(worker.clone())
+            .await
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|space| space.id.clone())
+            .collect::<Vec<_>>(),
+        vec![ops.clone()]
+    );
+    let read = store
+        .worker_task_read(worker.clone(), ops_child.clone())
+        .await
+        .unwrap()
+        .expect("explicit grant opens the restricted Task");
+    let protocol::TaskReadResponse::Full { related, .. } = read else {
+        panic!("a readable Task reads in full");
+    };
+    assert!(
+        related.is_empty(),
+        "a pending Worker has no implicit general related visibility: {related:?}"
+    );
+    assert!(store
+        .worker_task_read(worker.clone(), root.clone())
+        .await
+        .unwrap()
+        .is_none());
+
+    // Approval adds the implicit general grant while keeping the explicit restricted one.
+    store.approve_worker(worker.clone(), T0 + 1).await.unwrap();
+    let listed = store
+        .list_tasks_for_worker(worker.clone(), protocol::TaskListQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(listed.total_tasks, 2);
+    assert_eq!(
+        store
+            .list_spaces_for_worker(worker.clone())
+            .await
+            .unwrap()
+            .spaces
+            .iter()
+            .map(|space| space.id.clone())
+            .collect::<Vec<_>>(),
+        vec![SpaceId::new("general"), ops.clone()]
+    );
+    let read = store
+        .worker_task_read(worker.clone(), root.clone())
+        .await
+        .unwrap()
+        .expect("approved Worker reads general");
+    let protocol::TaskReadResponse::Full { related, .. } = read else {
+        panic!("a readable Task reads in full");
+    };
+    assert!(
+        related.iter().any(|task| task.id == ops_child),
+        "explicitly granted related Space stays visible: {related:?}"
+    );
+
+    // Revocation hides both the implicit and stored explicit grants everywhere.
+    store.revoke_worker(worker.clone(), T0 + 2).await.unwrap();
+    assert_eq!(
+        store
+            .list_space_grants(ops.clone())
+            .await
+            .unwrap()
+            .grants
+            .len(),
+        1,
+        "revocation retains the grant row until re-pairing"
+    );
+    assert!(store
+        .list_spaces_for_worker(worker.clone())
+        .await
+        .unwrap()
+        .spaces
+        .is_empty());
+    assert_eq!(
+        store
+            .list_tasks_for_worker(worker.clone(), protocol::TaskListQuery::default())
+            .await
+            .unwrap()
+            .total_tasks,
+        0
+    );
+    assert!(store
+        .worker_task_read(worker.clone(), ops_child)
+        .await
+        .unwrap()
+        .is_none());
+
+    // An unknown Worker matches the same closed boundary without touching task rows.
+    let missing = WorkerId::new("9999999999990000").unwrap();
+    assert!(store
+        .list_spaces_for_worker(missing.clone())
+        .await
+        .unwrap()
+        .spaces
+        .is_empty());
+    assert_eq!(
+        store
+            .list_tasks_for_worker(missing, protocol::TaskListQuery::default())
+            .await
+            .unwrap()
+            .total_tasks,
+        0
+    );
+}
+
+#[tokio::test]
 async fn changing_space_is_rejected_while_dependency_edges_exist() {
     let store = HubStore::open_in_memory().unwrap();
     store

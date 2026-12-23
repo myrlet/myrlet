@@ -207,10 +207,10 @@ store_facade! {
 
     // Raw Harness stdout archive reporting and reads.
     verify_worker_credential(proof: crate::access::WorkerProof) -> () {
-        crate::access::verify_worker_proof(conn, &proof)
+        proof.verify(conn).map(|_| ())
     }
     require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
-        crate::access::require_upload(conn,&worker_id,&task_id)
+        crate::access::require_claimant(conn,&worker_id,&task_id)
     }
     publish_artifact(root:std::path::PathBuf,worker_id:WorkerId,task_id:TaskId,artifact_id:String,upload:deliverable::VerifiedArtifact,now_ms:i64) -> (ArtifactUploadReceipt,Option<HubEventEnvelope>) {
         deliverable::publish(conn,&root,&worker_id,&task_id,&artifact_id,upload,now_ms)

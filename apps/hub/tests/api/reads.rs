@@ -451,18 +451,39 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
         assert!(full.1["summary"].is_null());
     }
 
-    // The restricted Task is concealed even though a parent/child edge connects it.
-    let hidden = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{private_child}"),
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(hidden.0, 404, "{}", hidden.1);
-    assert_eq!(hidden.1["error"], "NotFound");
+    // The restricted Task is concealed even though a parent/child edge connects it, and
+    // every Task-read facade returns the same 404 body as a missing Task.
+    let missing_task = "0000000000000000";
+    for suffix in [
+        "",
+        "/tree",
+        "/activity",
+        "/rounds",
+        "/rounds/1",
+        "/eligibility",
+    ] {
+        let hidden = hub
+            .request(
+                "GET",
+                &format!("/v1/tasks/{private_child}{suffix}"),
+                Some(&credential),
+                None,
+                None,
+            )
+            .await;
+        let missing = hub
+            .request(
+                "GET",
+                &format!("/v1/tasks/{missing_task}{suffix}"),
+                Some(&credential),
+                None,
+                None,
+            )
+            .await;
+        assert_eq!(hidden.0, 404, "{suffix}: {}", hidden.1);
+        assert_eq!(hidden.1["error"], "NotFound", "{suffix}: {}", hidden.1);
+        assert_eq!(hidden.1, missing.1, "concealment differs for {suffix}");
+    }
 
     // Worker Task discovery returns only readable Spaces; fleet reads stay Owner/Admin.
     let listed = hub

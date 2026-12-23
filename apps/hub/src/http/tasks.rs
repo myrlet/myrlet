@@ -8,8 +8,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
     CancelTaskRequest, PendingTaskUpdate, SubmitTaskResponse, TakeOwnershipRequest,
-    TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskEligibility, TaskId,
-    TaskReadResponse, TaskStatus, TriggerTaskRequest, WorkerId, WorkerWireKind, MAX_WS_FRAME_BYTES,
+    TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskId, TaskReadResponse,
+    TaskStatus, TriggerTaskRequest, WorkerId, WorkerWireKind, MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
 
@@ -168,7 +168,8 @@ pub async fn list_tasks(
 }
 
 /// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
-/// gets its own claimed Task or a one-hop related summary, never anything else.
+/// gets a full Task inside its Space/claim boundary with one-hop related summaries. A Task
+/// outside that boundary is concealed as `404`.
 pub async fn get_task(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -178,28 +179,29 @@ pub async fn get_task(
     crate::http::read_page(&state, async {
         let task_id = ids::task_id(task_id)?;
         let read = if caller.is_global() {
-            Some(TaskReadResponse::Full {
+            TaskReadResponse::Full {
                 task: state.store.get_task(task_id).await?,
                 related: Vec::new(),
                 related_truncated: false,
-            })
+            }
         } else {
             state
                 .store
                 .worker_task_read(caller.worker_scope()?, task_id)
                 .await?
+                .ok_or_else(ApiError::not_found)?
         };
         // Connectivity and control availability are live freshness observations, so the Hub
         // overlays them *after* the Store read. A superseded or removed connection never
         // shows a stale actionable idle.
         let freshness = TaskFreshness::capture(&state);
-        concealed(read.map(|read| freshness.apply_read(read)))
+        Ok(Json(freshness.apply_read(read)).into_response())
     })
     .await
 }
 
 /// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Task Activity page.
-/// Owner/Admin for any Task; a Worker only for its own claimed Task.
+/// Owner/Admin for any Task; a Worker for its own Task or a readable Space.
 pub async fn task_activity(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -210,25 +212,24 @@ pub async fn task_activity(
     crate::http::read_page(&state, async {
         let query::ActivityQuery { after, limit } = query::task_activity(query)?;
         let task_id = ids::task_id(task_id)?;
-        if caller.is_global() {
-            let page = state.store.task_activity(task_id, after, limit).await?;
-            return Ok(Json(page).into_response());
-        }
-        let worker_id = caller.worker_scope()?;
-        concealed(
+        let page = if caller.is_global() {
+            Some(state.store.task_activity(task_id, after, limit).await?)
+        } else {
+            let worker_id = caller.worker_scope()?;
             state
                 .store
                 .worker_task_activity(worker_id, task_id, after, limit)
-                .await?,
-        )
+                .await?
+        };
+        concealed(page)
     })
     .await
 }
 
 /// `GET /v1/tasks/{id}/rounds`: an ascending, bounded page of Round summaries.
 ///
-/// Full read authorization: Owner/Admin for any Task; a Worker only for its own claimed
-/// Task. Rounds are never exposed to a related-only projection.
+/// Full read authorization: Owner/Admin for any Task; a Worker for its own Task or a
+/// readable Space. Rounds are never exposed to a related-only projection.
 pub async fn task_rounds(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -239,17 +240,16 @@ pub async fn task_rounds(
     crate::http::read_page(&state, async {
         let (after, limit) = query::round_page(query)?;
         let task_id = ids::task_id(task_id)?;
-        if caller.is_global() {
-            let page = state.store.task_rounds(task_id, after, limit).await?;
-            return Ok(Json(page).into_response());
-        }
-        let worker_id = caller.worker_scope()?;
-        concealed(
+        let page = if caller.is_global() {
+            Some(state.store.task_rounds(task_id, after, limit).await?)
+        } else {
+            let worker_id = caller.worker_scope()?;
             state
                 .store
                 .worker_task_rounds(worker_id, task_id, after, limit)
-                .await?,
-        )
+                .await?
+        };
+        concealed(page)
     })
     .await
 }
@@ -264,18 +264,17 @@ pub async fn task_round(
     crate::http::read_page(&state, async {
         let number = query::round_number(&number)?;
         let task_id = ids::task_id(task_id)?;
-        if caller.is_global() {
+        let detail = if caller.is_global() {
             // A missing Round is a `404`; the Store's `NotFound` already maps through.
-            let detail = state.store.task_round(task_id, number).await?;
-            return Ok(Json(detail).into_response());
-        }
-        let worker_id = caller.worker_scope()?;
-        concealed(
+            Some(state.store.task_round(task_id, number).await?)
+        } else {
+            let worker_id = caller.worker_scope()?;
             state
                 .store
                 .worker_task_round(worker_id, task_id, number)
-                .await?,
-        )
+                .await?
+        };
+        concealed(detail)
     })
     .await
 }
@@ -292,20 +291,21 @@ pub async fn task_eligibility(
     let caller = authenticate(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let task_id = ids::task_id(task_id)?;
-        if caller.is_global() {
-            let eligibility: TaskEligibility = state
-                .store
-                .task_eligibility_diagnostics(task_id, state.online_map(), now_ms())
-                .await?;
-            return Ok(Json(eligibility).into_response());
-        }
-        let worker_id = caller.worker_scope()?;
-        concealed(
+        let eligibility = if caller.is_global() {
+            Some(
+                state
+                    .store
+                    .task_eligibility_diagnostics(task_id, state.online_map(), now_ms())
+                    .await?,
+            )
+        } else {
+            let worker_id = caller.worker_scope()?;
             state
                 .store
                 .worker_task_eligibility(worker_id, task_id, state.online_map(), now_ms())
-                .await?,
-        )
+                .await?
+        };
+        concealed(eligibility)
     })
     .await
 }
@@ -319,40 +319,33 @@ pub async fn get_task_tree(
     let caller = authenticate(&state, &headers).await?;
     crate::http::read_page(&state, async {
         let task_id = ids::task_id(task_id)?;
-        if caller.is_global() {
+        let tree = if caller.is_global() {
             let query::TreeQuery {
                 direction,
                 max_depth,
                 limit,
             } = query::task_tree(query)?;
-            let mut tree = state
-                .store
-                .get_task_tree(task_id, direction, max_depth, limit)
-                .await?;
+            Some(
+                state
+                    .store
+                    .get_task_tree(task_id, direction, max_depth, limit)
+                    .await?,
+            )
+        } else {
+            // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop
+            // related page. Traversal bounds apply only to the global bounded walk, so reject
+            // them rather than accept parameters that have no effect.
+            query::worker_task_tree(query)?;
+            let worker_id = caller.worker_scope()?;
+            state.store.worker_task_tree(worker_id, task_id).await?
+        };
+        concealed(tree.map(|mut tree| {
             let freshness = TaskFreshness::capture(&state);
             for task in &mut tree.tasks {
                 freshness.apply_record(task);
             }
-            return Ok(Json(tree).into_response());
-        }
-        // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop related
-        // page. Traversal bounds apply only to the global bounded walk, so reject them rather
-        // than accept parameters that have no effect.
-        query::worker_task_tree(query)?;
-        let worker_id = caller.worker_scope()?;
-        concealed(
-            state
-                .store
-                .worker_task_tree(worker_id, task_id)
-                .await?
-                .map(|mut tree| {
-                    let freshness = TaskFreshness::capture(&state);
-                    for task in &mut tree.tasks {
-                        freshness.apply_record(task);
-                    }
-                    tree
-                }),
-        )
+            tree
+        }))
     })
     .await
 }

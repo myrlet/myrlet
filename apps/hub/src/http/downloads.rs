@@ -19,9 +19,9 @@ use crate::state::HubState;
 
 /// `GET /v1/tasks/{id}/archive`: the exact uncompressed Harness stdout bytes.
 ///
-/// Owner/Admin may read any Task; a Worker only its own claimed Task. A directly related
-/// Task never exposes the archive, and an absent, partial, expired, or corrupt archive is
-/// concealed as `404`.
+/// Owner/Admin may read any Task; a Worker only its own claimed Task or a Task in a Space
+/// it may read. A directly related Task never exposes the archive, and an absent, partial,
+/// expired, or corrupt archive is concealed as `404`.
 pub async fn task_archive(
     State(state): State<HubState>,
     headers: HeaderMap,
@@ -79,8 +79,9 @@ pub async fn task_artifact(
 
 /// Run one private Task-content download under the shared full-Task read rule.
 ///
-/// Owner/Admin may read any Task; a Worker only a Task it claimed, and the full-read
-/// projection is required. An out-of-scope or absent payload is concealed as `404`. The
+/// Owner/Admin may read any Task; a Worker only a Task it claimed or may read in its Space,
+/// and the full-read projection is required. An out-of-scope or absent payload is concealed
+/// as `404`. The
 /// download runs inside the Hub's bounded permit, and the response streams under it.
 async fn authorized_download<F>(
     state: &HubState,
