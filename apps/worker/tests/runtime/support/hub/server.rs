@@ -163,6 +163,10 @@ pub(super) struct HubState {
     pub(super) archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// How Deliverable Artifact/Link writes are answered.
     pub(super) deliverable_mode: DeliverableMode,
+    /// Hold an Artifact PUT response after the upload is observed.
+    pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Number of Artifact PUT requests observed.
+    pub(super) artifact_attempts: Arc<AtomicUsize>,
     /// Tear the current Worker socket down without stopping the stub Hub.
     pub(super) disconnect: tokio::sync::broadcast::Sender<()>,
 }
@@ -180,6 +184,7 @@ pub struct StubHub {
     current_connection: Arc<std::sync::Mutex<String>>,
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
+    artifact_attempts: Arc<AtomicUsize>,
     /// Hub-authoritative archive stamps returned to the Worker's Task read.
     archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// Tear down the current Worker socket without stopping the stub Hub.
@@ -313,6 +318,11 @@ impl StubHub {
         self.archive_attempts.load(Ordering::SeqCst)
     }
 
+    /// Number of Artifact PUT requests the stub has observed.
+    pub fn artifact_attempts(&self) -> usize {
+        self.artifact_attempts.load(Ordering::SeqCst)
+    }
+
     /// Make the stub report this Task as Archived at `archived_at_ms`.
     pub fn set_archived_at_ms(&self, task_id: &str, archived_at_ms: i64) {
         self.archived_at_ms
@@ -402,6 +412,8 @@ pub(super) struct Options {
     pub(super) initial_archive: Option<ConfirmedArchive>,
     /// How Deliverable Artifact/Link writes are answered.
     pub(super) deliverable_mode: DeliverableMode,
+    /// Hold Artifact PUT responses until released.
+    pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
 }
 
 pub(super) async fn launch(options: Options) -> StubHub {
@@ -420,6 +432,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let current_connection = Arc::new(std::sync::Mutex::new(initial_connection(&options)));
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
+    let artifact_attempts = Arc::new(AtomicUsize::new(0));
     let archived_at_ms = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let state = HubState {
         reports: reports_tx,
@@ -461,6 +474,8 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_attempts: Arc::clone(&archive_attempts),
         archived_at_ms: Arc::clone(&archived_at_ms),
         deliverable_mode: options.deliverable_mode,
+        artifact_gate: options.artifact_gate.clone(),
+        artifact_attempts: Arc::clone(&artifact_attempts),
     };
     let router = Router::new()
         .route("/v1/worker/connect", get(ws_handler))
@@ -506,6 +521,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         current_connection,
         archive_fails,
         archive_attempts,
+        artifact_attempts,
         archived_at_ms,
         disconnect: disconnect_tx,
         _serial: serial,

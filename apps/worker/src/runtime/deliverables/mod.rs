@@ -26,20 +26,77 @@ enum Flow {
 }
 
 impl RuntimeCore {
-    /// Reconcile every pending Deliverable write for one Task.
-    pub(super) async fn sync_deliverables(&self, record: &LocalTaskRecord, connection_id: &str) {
-        for artifact in record.deliverable_artifacts.clone() {
+    /// Retry pending Deliverable writes independently of Finish/Progress reconciliation.
+    ///
+    /// A slow Artifact upload can take the full upload timeout; it runs under its own
+    /// per-Task Deliverable lock and task set so it never occupies the report loop's
+    /// bounded Task reconciliations or delays an unrelated Task's Finish/Progress.
+    pub(super) async fn run_deliverables(self: Arc<Self>) {
+        let mut ticker = tokio::time::interval(super::REPORT_POLL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut uploads = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    while let Some(result) = uploads.try_join_next() {
+                        if let Err(error) = result {
+                            if error.is_panic() {
+                                std::panic::resume_unwind(error.into_panic());
+                            }
+                        }
+                    }
+                    if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
+                        continue;
+                    }
+                    let Some(connection_id) = self.session.connection_id() else {
+                        continue;
+                    };
+                    for task_id in self.store.work_ids() {
+                        let Some(record) = self.store.get(&task_id) else {
+                            continue;
+                        };
+                        if record.deliverable_settled() {
+                            continue;
+                        }
+                        let entry = self.registry.entry(&task_id);
+                        let Ok(guard) = entry.deliverables.clone().try_lock_owned() else {
+                            continue;
+                        };
+                        let core = Arc::clone(&self);
+                        let connection_id = connection_id.clone();
+                        uploads.spawn(async move {
+                            let _guard = guard;
+                            core.sync_deliverables(&task_id, &connection_id).await;
+                        });
+                    }
+                }
+                Some(result) = uploads.join_next(), if !uploads.is_empty() => {
+                    if let Err(error) = result {
+                        if error.is_panic() {
+                            std::panic::resume_unwind(error.into_panic());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Reconcile every pending Deliverable write for one Task under its Deliverable lock.
+    async fn sync_deliverables(&self, task_id: &TaskId, connection_id: &str) {
+        let Some(record) = self.store.get(task_id) else {
+            return;
+        };
+        for artifact in record.deliverable_artifacts {
             if matches!(
-                self.sync_artifact(&record.task_id, &artifact, connection_id)
-                    .await,
+                self.sync_artifact(task_id, &artifact, connection_id).await,
                 Flow::Stale
             ) {
                 return;
             }
         }
-        for link in record.deliverable_links.clone() {
+        for link in record.deliverable_links {
             if matches!(
-                self.sync_link(&record.task_id, &link, connection_id).await,
+                self.sync_link(task_id, &link, connection_id).await,
                 Flow::Stale
             ) {
                 return;
@@ -301,8 +358,8 @@ impl RuntimeCore {
 
     /// Reconcile one Artifact operation and report its exact Hub outcome.
     ///
-    /// The caller holds the Task's reconciliation lock, so the intent it just persisted
-    /// cannot be processed by the report loop before this operation's outcome is known.
+    /// The caller holds the Task's Deliverable lock, so the intent it just persisted
+    /// cannot be uploaded concurrently before this operation's outcome is known.
     pub(super) async fn sync_artifact_locked(
         &self,
         task_id: &TaskId,
@@ -327,7 +384,7 @@ impl RuntimeCore {
 
     /// Reconcile one Link operation and report its exact Hub outcome.
     ///
-    /// The caller holds the Task's reconciliation lock.
+    /// The caller holds the Task's Deliverable lock.
     pub(super) async fn sync_link_locked(
         &self,
         task_id: &TaskId,

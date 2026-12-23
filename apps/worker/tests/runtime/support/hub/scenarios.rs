@@ -27,6 +27,15 @@ pub async fn start_with_deliverable_mode(mode: DeliverableMode) -> StubHub {
     .await
 }
 
+/// Observe an Artifact PUT and hold its successful response until `gate` is notified.
+pub async fn start_with_artifact_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        artifact_gate: Some(gate),
+        ..Options::default()
+    })
+    .await
+}
+
 /// A stub Hub whose first welcome advertises a stale connection token, so the first Progress
 /// write is rejected and the Worker must reconnect and retry with the new one.
 pub async fn start_with_stale_first_connection() -> StubHub {
