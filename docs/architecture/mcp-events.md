@@ -1,9 +1,8 @@
 # MCP Events and Shared Attention
 
-> **Proposal for Architecture Change Issue #494.** This document is the design contract for
-> the documentation-only PR that settles the MCP Events shape before implementation. It becomes
-> an accepted `0.1.0` contract only after Maintainer approval of Issue #494. No implementation
-> Task may add the routes, tables, or delivery worker described here before that approval.
+> **Accepted `0.1.0` contract.** Issue #494 established this MCP Events shape. The first
+> implementation is shipped for five event names. `worker.offline` remains a recognized,
+> explicitly deferred event until the Hub has a lossless durable connection-end source.
 
 Myrlet has one Owner-attention semantic surface. CLI `watch --until attention` and the Remote
 MCP `myrlet_watch_attention` tool already share the DTOs and signal rules in
@@ -15,7 +14,10 @@ failed Tasks, or Worker attention.
 
 MCP Events adds durable, authenticated webhook subscriptions to the existing Remote MCP
 endpoint. It does not add a generic event bus, a new Task lifecycle, a scheduler, or an event
-driven Myrlet mutation path.
+driven Myrlet mutation path. The shipped first release supports
+`inbox.attention_required`, `chat.owner_mentioned`, `task.failed`, `task.finished`, and
+`worker.pending_approval`. `worker.offline` is catalogued for the shared contract but is not
+advertised or subscribable yet.
 
 The boundary has three layers:
 
@@ -61,7 +63,7 @@ listed below. It must not instantiate a second semantic classifier.
 | `chat.owner_mentioned` | Space Chat message creation in the same Store transaction | Emit when `mentions_owner_or_admin` is true. A Task-sender mention that also enters the Inbox may create one Chat occurrence and one Inbox occurrence because Watch exposes those as two distinct attention views. Each event name remains individually deduplicated. |
 | `task.failed` | Task lifecycle transaction | Emit only when the Task changes from a non-failed status to terminal `failed`. Duplicate lifecycle reports emit nothing. |
 | `worker.pending_approval` | Worker pairing transaction | Emit when pairing commits a non-revoked Worker with `pending` approval. Replays emit nothing. |
-| `worker.offline` | Hub current-connection transition after replacement checking | The WSS close path must call one Store-backed occurrence writer after it proves that no replacement connection owns the Worker. Graceful Hub shutdown is suppressed. |
+| `worker.offline` | Hub current-connection transition after replacement checking | **Deferred in the first release.** The WSS close path still needs one Store-backed occurrence writer after it proves that no replacement connection owns the Worker. Graceful Hub shutdown is suppressed. |
 | `task.finished` | Task lifecycle transaction | Optional non-attention event. Emit only for the one unambiguous transition into terminal `finished`. |
 
 `worker.offline` cannot use the in-memory `WatchWorkerTracker` as its durable source. The
@@ -69,9 +71,9 @@ tracker remains a Watch baseline helper. The Hub connection close path must prov
 authoritative transition and write the occurrence through the single Store writer so a
 subscription delivery cannot depend on a process-local baseline.
 
-If the Hub cannot provide that Store-backed presence transition without a loss window, the
-Worker presence events stay Watch-only until the source is fixed. They must not be approximated
-by scanning snapshots from the MCP Events dispatcher.
+The first release leaves `worker.offline` Watch-only because the Hub cannot yet provide that
+Store-backed presence transition without a loss window. It must not be approximated by scanning
+snapshots from the MCP Events dispatcher.
 
 ### Occurrence shape
 
@@ -229,7 +231,7 @@ subscription is marked suppressed without calling the callback.
 
 ## Watch parity and verification
 
-The documentation-only PR must settle these parity requirements before implementation:
+The implementation verification covers these parity requirements:
 
 1. A new unread Inbox message or pending decision produces the same semantic match for Watch
    and `inbox.attention_required`.
@@ -237,14 +239,15 @@ The documentation-only PR must settle these parity requirements before implement
    `chat.owner_mentioned`.
 3. A first transition into Task `failed` produces the same semantic match for Watch and
    `task.failed`.
-4. Worker offline and pending-approval signals use the same meaning in Watch and MCP Events,
-   with Worker offline sourced from a durable Hub connection transition.
+4. Pending-approval uses the same meaning in Watch and MCP Events. Worker offline remains
+   Watch-only until its durable Hub connection transition is implemented.
 5. Watch output remains `WatchDecision`; MCP Events output remains the OpenAI webhook schema.
 6. Replays, duplicate lifecycle reports, duplicate subscription requests, duplicate deliveries,
    authorization revocation, expiry, unsubscribe, restart recovery, callback verification,
    payload bounds, and retry classification all have deterministic tests.
-7. The first end-to-end test proves one attention occurrence travels from the authoritative
+7. The first end-to-end test proves one supported attention occurrence travels from the authoritative
    Store/Hub transition to a local mock receiver without a duplicate occurrence.
 
-No implementation, schema migration, callback transport, or delivery worker should begin until
-these decisions and the Architecture Change Issue are approved.
+The implementation, schema migration, callback transport, delivery worker, and focused
+end-to-end tests are present in `main`. Any future change to the supported event set or
+callback contract requires a new Architecture Change decision.
