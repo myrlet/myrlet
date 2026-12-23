@@ -10,7 +10,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use execution::{check_markdown, local_result_text, read_result, LocalTaskRecord};
-use protocol::{encode_reply, result_sha256, LocalCommand, LocalReply, ResultComparison, TaskId};
+use protocol::{
+    encode_reply, result_sha256, ControlOperation, ControlOutcome, ControlReason, LocalCommand,
+    LocalReply, ResultComparison, TaskControlPayload, TaskId,
+};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -130,29 +133,36 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
             Err(error) => LocalReply::rejected(&command, error),
         },
         LocalCommand::Progress { .. } => progress_sync(core, &command, &task_id).await,
-        LocalCommand::Done { .. } => {
-            if core.session.connection_id().is_none() {
-                return LocalReply::rejected(&command, "no live Hub connection; sync will resume");
-            }
-            // `done` requests reconciliation; it never authorizes Finish, which remains
-            // the Worker's own observation of the Harness process ending.
-            match core.sync_result_now(&task_id).await {
-                Ok(sha) => LocalReply {
-                    hub_confirmed: Some(true),
-                    local_sha256: sha.clone(),
-                    hub_sha256: sha,
-                    outcome: "the Hub holds the current result".into(),
-                    ..LocalReply::accepted(&command, "")
-                },
-                Err(ResultSyncError::Hub(ReportError::StaleWrite(_))) => LocalReply::rejected(
-                    &command,
-                    "the Hub refused this connection token; reconnect and retry",
-                ),
-                Err(error) => LocalReply {
-                    hub_confirmed: Some(false),
-                    outcome: format!("the Hub did not confirm yet: {error}"),
-                    ..LocalReply::accepted(&command, "")
-                },
+        LocalCommand::Done { close, .. } => {
+            if close {
+                done_with_close(core, &command, &task_id).await
+            } else {
+                if core.session.connection_id().is_none() {
+                    return LocalReply::rejected(
+                        &command,
+                        "no live Hub connection; sync will resume",
+                    );
+                }
+                // `done` requests reconciliation; it never authorizes Finish, which remains
+                // the Worker's own observation of the Harness process ending.
+                match core.sync_result_now(&task_id).await {
+                    Ok(sha) => LocalReply {
+                        hub_confirmed: Some(true),
+                        local_sha256: sha.clone(),
+                        hub_sha256: sha,
+                        outcome: "the Hub holds the current result".into(),
+                        ..LocalReply::accepted(&command, "")
+                    },
+                    Err(ResultSyncError::Hub(ReportError::StaleWrite(_))) => LocalReply::rejected(
+                        &command,
+                        "the Hub refused this connection token; reconnect and retry",
+                    ),
+                    Err(error) => LocalReply {
+                        hub_confirmed: Some(false),
+                        outcome: format!("the Hub did not confirm yet: {error}"),
+                        ..LocalReply::accepted(&command, "")
+                    },
+                }
             }
         }
         LocalCommand::ResultCheck { .. } => {
@@ -194,6 +204,89 @@ async fn answer(core: &Arc<RuntimeCore>, command: LocalCommand) -> LocalReply {
         | LocalCommand::Link { .. }
         | LocalCommand::Unlink { .. } => core.deliverable_command(&command).await,
     }
+}
+
+/// Reconcile the Task Result first, then latch the same graceful Close path a Hub-relayed
+/// `ControlOperation::Close` uses for this Worker's claimed execution.
+///
+/// Close never force-kills an active turn: the driver drains the current Round and the
+/// existing closing path settles and finishes. An already closing or terminal Task is
+/// idempotent, and a Result sync failure does not prevent the local Close latch (finalization
+/// retries the independent Result intent).
+async fn done_with_close(
+    core: &Arc<RuntimeCore>,
+    command: &LocalCommand,
+    task_id: &TaskId,
+) -> LocalReply {
+    let (hub_confirmed, local_sha256, hub_sha256, sync_outcome) =
+        match core.sync_result_now(task_id).await {
+            Ok(sha) => (
+                Some(true),
+                sha.clone(),
+                sha,
+                "the Hub holds the current result".to_owned(),
+            ),
+            Err(ResultSyncError::Hub(ReportError::StaleWrite(_))) => (
+                Some(false),
+                None,
+                None,
+                "the Hub refused this connection token; reconnect and retry".to_owned(),
+            ),
+            Err(ResultSyncError::NoConnection) => (
+                Some(false),
+                None,
+                None,
+                "no live Hub connection; result sync will resume".to_owned(),
+            ),
+            Err(error) => (
+                Some(false),
+                None,
+                None,
+                format!("the Hub did not confirm yet: {error}"),
+            ),
+        };
+    let request_id = format!("local-done-close-{}", protocol::now_ms());
+    let request = TaskControlPayload {
+        task_id: task_id.clone(),
+        request_id,
+        operation: ControlOperation::Close,
+        message: None,
+        after_round: None,
+    };
+    let answer = core.apply_control(task_id, &request).await;
+    let (close_accepted, close_outcome) = match (answer.outcome, answer.reason) {
+        (ControlOutcome::Accepted, _) => (true, "close accepted"),
+        (ControlOutcome::Unavailable, Some(ControlReason::NoLiveExecution)) => (
+            true,
+            "close already satisfied (task is already closing or terminal)",
+        ),
+        (ControlOutcome::Unsupported, reason) => (
+            false,
+            match reason {
+                Some(ControlReason::NotInteractive) => "close unsupported (not interactive)",
+                _ => "close unsupported",
+            },
+        ),
+        (ControlOutcome::Unavailable, Some(ControlReason::ControlChannelLost)) => {
+            (false, "close unavailable (control channel lost)")
+        }
+        (ControlOutcome::Unavailable, _) => (false, "close unavailable"),
+        (ControlOutcome::Rejected, _) => (false, "close rejected"),
+        (ControlOutcome::Uncertain, _) => (false, "close outcome uncertain"),
+    };
+    let outcome = format!("{sync_outcome}; {close_outcome}");
+    let mut reply = LocalReply {
+        hub_confirmed,
+        local_sha256,
+        hub_sha256,
+        close_accepted: Some(close_accepted),
+        outcome,
+        ..LocalReply::accepted(command, "")
+    };
+    if !close_accepted {
+        reply.local_receipt = false;
+    }
+    reply
 }
 
 /// Reconcile one `myrlet progress` request and answer honestly about local handling versus

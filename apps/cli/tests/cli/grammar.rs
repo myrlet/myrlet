@@ -125,7 +125,8 @@ fn label(command: &Command) -> &'static str {
         Command::Local(LocalCommand::Detach { .. }) => "detach",
         Command::Local(LocalCommand::Link { .. }) => "link",
         Command::Local(LocalCommand::Unlink { .. }) => "unlink",
-        Command::Local(LocalCommand::Done { .. }) => "done",
+        Command::Local(LocalCommand::Done { close: false, .. }) => "done",
+        Command::Local(LocalCommand::Done { close: true, .. }) => "done --close",
         Command::Claim { .. } => "claim",
         Command::Finish { .. } => "finish",
         Command::Fail { .. } => "fail",
@@ -452,6 +453,7 @@ fn every_command_parses_to_its_operation() {
         ),
         (&["unlink", "R1DX502S605EFK24", "link_1"], "unlink"),
         (&["done", "R1DX502S605EFK24"], "done"),
+        (&["done", "R1DX502S605EFK24", "--close"], "done --close"),
         (&["login"], "login"),
         (&["prune", "--local", "--older-than", "30d"], "prune"),
         (

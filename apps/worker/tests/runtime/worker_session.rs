@@ -515,6 +515,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
         &socket_path,
         &LocalCommand::Done {
             task_id: TaskId::new("JP3NNY6X99SFGSGR").unwrap(),
+            close: false,
         },
     )
     .expect("control socket reachable");
@@ -525,6 +526,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
         &socket_path,
         &LocalCommand::Done {
             task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
+            close: false,
         },
     )
     .expect("control socket reachable");
@@ -606,6 +608,7 @@ async fn local_control_done_reports_unconfirmed_result_without_claiming_finish()
         &socket_path,
         &LocalCommand::Done {
             task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
+            close: false,
         },
     )
     .expect("control socket reachable");
