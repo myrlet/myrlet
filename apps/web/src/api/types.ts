@@ -930,9 +930,9 @@ export interface GlobalSnapshot {
 }
 
 /**
- * Hub SSE event kinds emitted by the Hub store. Frames are invalidation hints,
- * never authoritative state: refresh the Snapshot or Task detail instead of
- * trusting the payload.
+ * Hub SSE event kinds emitted by the Hub store and shared notification stream.
+ * Frames are invalidation/notification hints, never authoritative state: refresh
+ * the Snapshot or Task detail instead of trusting the payload.
  */
 export type HubEventKind =
   | "task.created"
@@ -961,13 +961,25 @@ export type HubEventKind =
   | "admin.credential_revoked"
   | "schedule.changed"
   | "admin.web_token_changed"
-  | "inbox.changed";
+  | "inbox.changed"
+  | "inbox.attention_required"
+  | "chat.owner_mentioned"
+  | "task.failed"
+  | "worker.pending_approval"
+  | "worker.offline"
+  | "resyncRequired";
 
-/** One live invalidation. Refetch the current resource after a hint. */
+/** One live invalidation/notification hint. */
 export interface HubEventEnvelope {
   kind: HubEventKind;
   createdAtMs: number;
   payload: unknown;
+}
+
+/** One positioned event on the Hub SSE stream. */
+export interface HubStreamEvent extends HubEventEnvelope {
+  eventSeq: number;
+  epochId: string;
 }
 
 /* --------------------------------------------------------------------- */

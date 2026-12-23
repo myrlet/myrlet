@@ -77,6 +77,7 @@ export function refreshIntentFor(
     case "task.created":
     case "task.queued":
     case "task.finished":
+    case "task.failed":
     case "task.cancelled":
     case "task.cancel_reported":
     case "task.updated":
@@ -92,6 +93,8 @@ export function refreshIntentFor(
     case "worker.updated":
     case "worker.inventory_reported":
     case "worker.presence":
+    case "worker.pending_approval":
+    case "worker.offline":
       // These change Snapshot facts (Worker presence/inventory, derived
       // capability names) even when they cannot change the selected Task.
       return SNAPSHOT_ONLY;
@@ -99,6 +102,9 @@ export function refreshIntentFor(
       return SNAPSHOT_ONLY;
     case "admin.credential_issued":
     case "admin.credential_revoked":
+    case "inbox.attention_required":
+    case "chat.owner_mentioned":
+    case "resyncRequired":
       return NO_REFRESH;
     default:
       return NO_REFRESH;

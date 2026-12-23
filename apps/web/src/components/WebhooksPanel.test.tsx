@@ -40,3 +40,14 @@ it("keeps delivery history read-only and distinguishes no response from HTTP zer
   expect(await screen.findByText(/timed out · No HTTP response/)).toBeTruthy();
   expect(screen.queryByText("Send test")).toBeNull();
 });
+
+it("describes unified Standard Webhooks receipts across static, test, and dynamic MCP deliveries", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listWebhookDeliveries").mockResolvedValue({ deliveries: [] });
+  render(<WebhooksPanel client={client} canTest failSession={vi.fn()} onClose={vi.fn()} returnFocusRef={{ current: null }} />);
+  const description = await screen.findByText(/Unified Standard Webhooks deliveries/);
+  expect(description.textContent).toContain("static hub.yaml endpoints");
+  expect(description.textContent).toContain("dynamic MCP Events subscriptions");
+  expect(description.textContent).toContain("most recent 50 completed receipts");
+  expect(screen.getByText(/one Standard Webhooks webhook.test delivery/)).toBeTruthy();
+});

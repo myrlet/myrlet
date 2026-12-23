@@ -1,13 +1,15 @@
 /**
  * The Hub SSE reconnect loop.
  *
- * Frames are invalidation hints; this module owns only the stream lifecycle,
- * bounded backoff, and the terminal-outcome dispatch. Snapshot refresh and
- * connection presentation stay with the session hook that calls it.
+ * Frames are positioned invalidation/notification hints; this module owns the
+ * stream lifecycle, resume cursor `(eventSeq, epochId)`, bounded backoff, and
+ * terminal-outcome dispatch. Snapshot refresh and connection presentation stay
+ * with the session hook that calls it.
  */
 
 import type { HubClient } from "../api/client";
-import type { HubEventEnvelope } from "../api/types";
+import type { EventStreamCursor } from "../api/events";
+import type { HubStreamEvent } from "../api/types";
 import { MAX_BACKOFF_ATTEMPT, backoffDelay } from "./backoff";
 
 /** Abortable delay used by the bounded reconnect backoff. */
@@ -33,7 +35,7 @@ export interface EventLoopOptions {
   readonly signal: AbortSignal;
   readonly isLive: () => boolean;
   readonly onOpen: () => void;
-  readonly onEvent: (event: HubEventEnvelope) => void;
+  readonly onEvent: (event: HubStreamEvent) => void;
   /** The stream stopped; the caller may clear its "open" ref. */
   readonly onClosed?: () => void;
   readonly onUnauthorized: () => void;
@@ -52,6 +54,7 @@ export async function runEventLoop({
   setConnection,
 }: EventLoopOptions): Promise<void> {
   let attempt = 0;
+  let cursor: EventStreamCursor | undefined;
 
   while (!signal.aborted && isLive()) {
     const outcome = await client.openEvents(
@@ -63,12 +66,16 @@ export async function runEventLoop({
             onOpen();
           }
         },
-        onEvent: (envelope) => {
+        onEvent: (event) => {
+          // Advance before dispatching so a disconnect during the handler
+          // resumes after this event, never replaying or skipping it.
+          cursor = { eventSeq: event.eventSeq, epochId: event.epochId };
           if (isLive()) {
-            onEvent(envelope);
+            onEvent(event);
           }
         },
       },
+      cursor,
     );
 
     onClosed?.();

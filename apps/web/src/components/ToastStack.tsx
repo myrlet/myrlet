@@ -42,6 +42,18 @@ export function ToastStack({ toasts, onDismiss, onPause, onResume }: ToastStackP
         >
           <span className="toast-message">{toast.message}</span>
           {toast.count && toast.count > 1 ? <span className="tabular">×{toast.count}</span> : null}
+          {toast.action && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                toast.action?.onAction();
+                onDismiss(toast.id);
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
           <button
             type="button"
             className="toast-dismiss"

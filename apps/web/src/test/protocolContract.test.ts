@@ -112,12 +112,21 @@ const promptRecord: WireShape<PromptRecord> = promptRecordFixture;
 const securityTrust: WireShape<SecurityTrustSettings> = securityTrustFixture;
 const errorBody: WireShape<ErrorResponse> = errorFixture;
 
+type StreamOnlyEventKind =
+  | "inbox.attention_required"
+  | "chat.owner_mentioned"
+  | "task.failed"
+  | "worker.pending_approval"
+  | "worker.offline"
+  | "resyncRequired";
+
 /**
- * Every Hub event kind the store can publish. The typed record fails
- * typecheck when `HubEventKind` gains or loses a member, and the fixture must
- * carry exactly this set at runtime.
+ * Every store-emitted Hub event kind. The typed record fails typecheck when
+ * `HubEventKind` gains or loses a store member, and the shared fixture must
+ * carry exactly this set at runtime. Stream-only resumable/notification events
+ * are covered separately below because they are not store invalidations.
  */
-const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
+const HUB_EVENT_KIND_COVERAGE: Record<Exclude<HubEventKind, StreamOnlyEventKind>, true> = {
   "task.created": true,
   "task.queued": true,
   "task.updated": true,
@@ -145,6 +154,15 @@ const HUB_EVENT_KIND_COVERAGE: Record<HubEventKind, true> = {
   "admin.web_token_changed": true,
   "schedule.changed": true,
   "inbox.changed": true,
+};
+
+const STREAM_ONLY_EVENT_KINDS: Record<StreamOnlyEventKind, true> = {
+  "inbox.attention_required": true,
+  "chat.owner_mentioned": true,
+  "task.failed": true,
+  "worker.pending_approval": true,
+  "worker.offline": true,
+  "resyncRequired": true,
 };
 
 function keysOf(value: object): string[] {
@@ -529,11 +547,12 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(workerInventory.executors[0])).toEqual(["kind", "models"]);
   });
 
-  it("hub-event fixture covers every HubEventKind exactly once", () => {
+  it("hub-event fixture covers every store HubEventKind exactly once", () => {
     expect(hubEvents).toHaveLength(Object.keys(HUB_EVENT_KIND_COVERAGE).length);
     expect(hubEvents.map((event) => event.kind).sort()).toEqual(
       Object.keys(HUB_EVENT_KIND_COVERAGE).sort(),
     );
+    expect(Object.keys(STREAM_ONLY_EVENT_KINDS)).toHaveLength(6);
     for (const event of hubEvents) {
       expect(keysOf(event)).toEqual(["createdAtMs", "kind", "payload"]);
     }

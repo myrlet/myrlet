@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { HubEventEnvelope } from "../api/types";
-import { activityTaskId } from "./activityEvents";
+import { activityTaskId, eventTaskId } from "./activityEvents";
 
 function envelope(kind: HubEventEnvelope["kind"], payload: unknown): HubEventEnvelope {
   return { kind, createdAtMs: 1, payload };
@@ -29,5 +29,14 @@ describe("activityTaskId", () => {
     expect(activityTaskId(envelope("task.activity", {}))).toBeNull();
     expect(activityTaskId(envelope("task.activity", { taskId: "" }))).toBeNull();
     expect(activityTaskId(envelope("task.activity", { taskId: 7 }))).toBeNull();
+  });
+});
+
+describe("eventTaskId", () => {
+  it("reads the pointer from unified notification data", () => {
+    expect(eventTaskId(envelope("task.failed", {
+      data: { task_id: "ABCDEFGHJKMNPQRS" },
+    }))).toBe("ABCDEFGHJKMNPQRS");
+    expect(eventTaskId(envelope("task.failed", { data: { task_id: "" } }))).toBeNull();
   });
 });

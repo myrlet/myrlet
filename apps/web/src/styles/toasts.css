@@ -59,6 +59,25 @@
   overflow: auto;
 }
 
+.toast-action {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.toast-action:hover {
+  background: var(--bg-hover);
+}
+
 .toast-dismiss {
   flex: none;
   display: inline-flex;

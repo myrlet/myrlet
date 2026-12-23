@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+export interface ToastAction {
+  readonly label: string;
+  readonly onAction: () => void;
+}
+
 export interface ToastItem {
   readonly id: string;
   readonly message: string;
   readonly tone?: "neutral" | "error";
+  readonly action?: ToastAction;
   readonly leaving?: boolean;
   readonly count?: number;
 }
@@ -103,7 +109,7 @@ export function useToasts() {
   );
 
   const notify = useCallback(
-    (message: string, tone: "neutral" | "error" = "neutral") => {
+    (message: string, tone: "neutral" | "error" = "neutral", action?: ToastAction) => {
       // One timer per visible message. Repeating it also renews a paused lifetime.
       const id = `${tone}:${message}`;
       const lifetime = tone === "error" ? ERROR_TOAST_TIMEOUT_MS : TOAST_TIMEOUT_MS;
@@ -113,7 +119,7 @@ export function useToasts() {
       setToasts((current) => {
         const previous = current.find((toast) => toast.id === id);
         const count = previous && !previous.leaving ? (previous.count ?? 1) + 1 : 1;
-        return [{ id, message, tone, count }, ...current.filter((toast) => toast.id !== id)];
+        return [{ id, message, tone, action, count }, ...current.filter((toast) => toast.id !== id)];
       });
     },
     [schedule],

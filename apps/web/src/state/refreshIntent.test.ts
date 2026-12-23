@@ -43,6 +43,7 @@ describe("refreshIntentFor", () => {
       "task.created",
       "task.queued",
       "task.finished",
+      "task.failed",
       "task.cancelled",
       "task.cancel_reported",
       "task.updated",
@@ -67,6 +68,8 @@ describe("refreshIntentFor", () => {
       "worker.updated",
       "worker.inventory_reported",
       "worker.presence",
+      "worker.pending_approval",
+      "worker.offline",
     ] as const) {
       expect(refreshIntentFor(kind)).toEqual(SNAPSHOT_ONLY);
     }
@@ -74,6 +77,12 @@ describe("refreshIntentFor", () => {
 
   it("reads the Snapshot for standalone Schedule changes", () => {
     expect(refreshIntentFor("schedule.changed")).toEqual(SNAPSHOT_ONLY);
+  });
+
+  it("leaves inbox/chat alert revisions and resync handling to their own paths", () => {
+    for (const kind of ["inbox.attention_required", "chat.owner_mentioned", "resyncRequired"] as const) {
+      expect(refreshIntentFor(kind)).toEqual(NO_REFRESH);
+    }
   });
 
   it("rechecks the browser session only on Web credential changes", () => {
