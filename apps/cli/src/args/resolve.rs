@@ -516,6 +516,7 @@ impl Verb {
             Self::Done(task) => local(LocalCommand::Done {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                close: task.close,
             }),
             Self::Claim {
                 task_id,

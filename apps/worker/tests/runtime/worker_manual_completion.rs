@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use protocol::ExecutorKind;
+use protocol::{ExecutorKind, LocalCommand, TaskId};
 use serde_json::{json, Value};
 
 use crate::support::{self, control_reply, turns_received, write_fake_claude, Report, StubHub};
@@ -329,6 +329,230 @@ exec sleep 120\n",
     assert!(
         finish.is_ok(),
         "a dead control channel is bounded-cleaned, not held open"
+    );
+    running.stop().await;
+}
+
+/// `myrlet done --close` reconciles the Result first, latches graceful Close, and lets the
+/// open Round finish before Settle (closed) and Finish release the Slot. The active turn is
+/// never force-killed, and a repeat after Finish is idempotent.
+#[tokio::test(flavor = "multi_thread")]
+async fn done_close_syncs_result_then_drains_the_open_round_and_finishes() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+IFS= read -r line\n\
+printf '%s\\n' \"$line\" >> stdin.log\n\
+printf '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"working\"}]}}\\n'\n\
+while [ ! -f release ]; do sleep 0.02; done\n\
+printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\\n'\n\
+while IFS= read -r line; do\n\
+  printf '%s\\n' \"$line\" >> stdin.log\n\
+done\n\
+printf 'exited\\n' > turns.txt\n",
+    )
+    .expect("write controlled fake claude");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.complete_handshake().await;
+    claim_until(&mut hub).await;
+    let dir = task_dir(&running.home);
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
+        "the startup prompt reached the native process"
+    );
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK).is_some_and(|record| {
+                record
+                    .rounds
+                    .iter()
+                    .any(|round| round.number == 1 && round.ended_at_ms.is_none())
+            }),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the native turn opened Round 1 and is still active"
+    );
+    protocol::write_private_file_atomic(&dir.join("result.md"), b"# Result\n\nDone.\n")
+        .expect("write private result");
+
+    let reply = protocol::send(
+        &running.home.worker_control_socket(),
+        &LocalCommand::Done {
+            task_id: TaskId::new(TASK).unwrap(),
+            close: true,
+        },
+    )
+    .expect("control socket reachable");
+    assert!(reply.local_receipt, "{reply:?}");
+    assert_eq!(reply.hub_confirmed, Some(true), "{reply:?}");
+    assert_eq!(reply.close_accepted, Some(true), "{reply:?}");
+    assert!(reply.local_sha256.is_some(), "{reply:?}");
+    assert!(
+        reply.outcome.contains("the Hub holds the current result"),
+        "the Result reconciliation is reported: {}",
+        reply.outcome
+    );
+    assert!(
+        reply.outcome.contains("close accepted"),
+        "the close acceptance is reported: {}",
+        reply.outcome
+    );
+
+    // The active turn is drained, never force-killed: the process stays alive and no Finish
+    // happens until the native turn emits its result.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert!(
+        support::stored_record(&running.home, TASK).is_some_and(|record| record.finish.is_none()),
+        "Close must wait for the active turn instead of finishing it early"
+    );
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        vec![protocol::SlotId::new("slot-1")],
+        "the Slot stays occupied while the turn drains"
+    );
+    std::fs::write(dir.join("release"), b"release").expect("release the native turn");
+
+    let mut events = Vec::new();
+    let finished = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match hub.next_report().await {
+                Report::Result { task_id, .. } if task_id == TASK => events.push("result"),
+                Report::Lifecycle { task_id, event, .. } if task_id == TASK => match event {
+                    protocol::LifecycleEvent::Closing => events.push("closing"),
+                    protocol::LifecycleEvent::Settle {
+                        round_number,
+                        reason,
+                    } => {
+                        assert_eq!(round_number, 1);
+                        assert_eq!(reason, protocol::RoundEndReason::Closed);
+                        events.push("settle");
+                    }
+                    protocol::LifecycleEvent::Finish => {
+                        events.push("finish");
+                        break;
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(finished.is_ok(), "the closed execution converges Finish");
+    let position = |name: &str| {
+        events
+            .iter()
+            .position(|event| *event == name)
+            .unwrap_or_else(|| panic!("missing {name} in {events:?}"))
+    };
+    assert!(
+        position("result") < position("closing"),
+        "Result is reconciled before Close is triggered: {events:?}"
+    );
+    assert!(
+        position("closing") < position("settle") && position("settle") < position("finish"),
+        "Close reports Closing before Settle and Finish: {events:?}"
+    );
+    assert!(
+        support::eventually(
+            || support::occupied_slots(&running.home).is_empty(),
+            Duration::from_secs(10),
+        )
+        .await,
+        "Finish releases the Slot"
+    );
+    assert!(
+        std::fs::read_to_string(dir.join("turns.txt")).is_ok_and(|text| text.contains("exited")),
+        "the native process ended after the draining Round settled"
+    );
+
+    // Once terminal, another done --close is an idempotent success.
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.finish_acked()),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the Hub acknowledged Finish"
+    );
+    let repeated = protocol::send(
+        &running.home.worker_control_socket(),
+        &LocalCommand::Done {
+            task_id: TaskId::new(TASK).unwrap(),
+            close: true,
+        },
+    )
+    .expect("control socket reachable");
+    assert!(repeated.local_receipt, "{repeated:?}");
+    assert_eq!(repeated.close_accepted, Some(true), "{repeated:?}");
+    assert!(
+        repeated.outcome.contains("already satisfied"),
+        "a terminal done --close is idempotent: {}",
+        repeated.outcome
+    );
+    running.stop().await;
+}
+
+/// Plain `done` still only reconciles the Result: a manual Task stays idle with its claim and
+/// Slot attached and no Finish.
+#[tokio::test(flavor = "multi_thread")]
+async fn plain_done_keeps_a_manual_task_idle_without_closing() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, _home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    write_fake_claude(&fake);
+    let running = support::boot(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
+    );
+    hub.complete_handshake().await;
+    claim_until(&mut hub).await;
+    let dir = task_dir(&running.home);
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
+        "the startup prompt reached the native process"
+    );
+    wait_rounds_settled(&running.home, 1).await;
+    protocol::write_private_file_atomic(&dir.join("result.md"), b"# Result\n\nDone.\n")
+        .expect("write private result");
+
+    let done = protocol::send(
+        &running.home.worker_control_socket(),
+        &LocalCommand::Done {
+            task_id: TaskId::new(TASK).unwrap(),
+            close: false,
+        },
+    )
+    .expect("control socket reachable");
+    assert!(done.local_receipt, "{done:?}");
+    assert_eq!(done.hub_confirmed, Some(true), "{done:?}");
+    assert_eq!(done.close_accepted, None, "{done:?}");
+    assert_eq!(done.outcome, "the Hub holds the current result");
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        support::stored_record(&running.home, TASK).is_some_and(|record| record.finish.is_none()),
+        "plain done never closes or finishes the manual Task"
+    );
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        vec![protocol::SlotId::new("slot-1")],
+        "the claim and Slot stay attached while idle"
+    );
+    assert!(
+        !dir.join("turns.txt").exists(),
+        "the live native process remains running"
     );
     running.stop().await;
 }

@@ -321,6 +321,7 @@ myrlet result '<task-id>' --status                  # compare local and Hub copi
 myrlet attach '<task-id>' ./dist/report.pdf         # register one Artifact
 myrlet link '<task-id>' https://example.com/report  # register one external Link
 myrlet done '<task-id>'                             # requests Result reconciliation
+myrlet done '<task-id>' --close                     # sync Result, then request graceful Close
 ```
 
 Progress is Round-local. The Worker resolves the current open Round and the Harness writes
@@ -330,7 +331,11 @@ Round's directory. The Task Result remains one Task-wide Markdown deliverable in
 `result.md`: append to or replace that file across Rounds, then reconcile it with `myrlet
 result`. The reply separates local receipt from Hub confirmation; a local receipt alone does
 not confirm Hub storage. `done` is optional and repeatable: Worker-observed end of the Harness
-process group still triggers the final sync and Finish. Because follow-up Tasks start fresh
+process group still triggers the final sync and Finish. Plain `done` only reconciles the Result;
+`done --close` first reconciles the Result and then latches graceful Close for this Worker's
+locally claimed Task, draining the current Round without force-killing an active turn. It is
+idempotent when already closing or terminal, harmless on `auto` Tasks, and still never
+authorizes Finish. Because follow-up Tasks start fresh
 Sessions, record concrete file paths, commit/branch coordinates, and conclusions in `result.md`
 and register generated outputs with `attach`. A missing Round Progress report is only an
 observation: never fabricate one, and never infer failure from its absence.

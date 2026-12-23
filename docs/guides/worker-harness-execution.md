@@ -84,9 +84,10 @@ myrlet result '<task-id>' --status
 
 ```bash
 myrlet done '<task-id>'
+myrlet done '<task-id>' --close
 ```
 
-`done` reports that the Harness finished its current work and requests Result reconciliation; it is not a Close command. Finish is reported only when the Worker observes execution end or a definite no-launch outcome; a missing `done` does not fabricate a Finish or block one. Do not report Round settlement yourself: the Worker derives each settled Round and its immutable Round Result from the actual serialized execution, capturing the real final complete output at the settlement boundary rather than a moving tail sampled later. A Round Result may be absent when there is no complete output; never invent one. A start that conclusively fails to launch produces no Round.
+`done` reports that the Harness finished its current work and requests Result reconciliation. With `--close`, the Worker first reconciles the Result and then requests graceful Close for this Worker's locally claimed Task: the current Round drains normally, the active turn is never force-killed, an already closing or terminal Task is idempotent, and an `auto` Task treats it as harmless. Finish is reported only when the Worker observes execution end or a definite no-launch outcome; a missing `done` does not fabricate a Finish or block one. Do not report Round settlement yourself: the Worker derives each settled Round and its immutable Round Result from the actual serialized execution, capturing the real final complete output at the settlement boundary rather than a moving tail sampled later. A Round Result may be absent when there is no complete output; never invent one. A start that conclusively fails to launch produces no Round.
 
 For a `manual` completion Task the same Harness stays available after settlement; it requires no hold tool, shell wait loop or artificial Progress step. End the current turn normally.
 

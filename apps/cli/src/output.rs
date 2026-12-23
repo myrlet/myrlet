@@ -128,6 +128,9 @@ pub fn local_reply<W: Write>(out: &mut W, reply: &LocalReply) -> io::Result<()> 
     if let Some(outcome) = reply.deliverable_outcome {
         writeln!(out, "DeliverableOutcome: {}", label(&outcome))?;
     }
+    if let Some(accepted) = reply.close_accepted {
+        writeln!(out, "CloseAccepted: {accepted}")?;
+    }
     writeln!(out, "Outcome: {}", sanitize_terminal(&reply.outcome))?;
     if let Some(artifact_id) = &reply.artifact_id {
         writeln!(out, "ArtifactId: {}", sanitize_terminal(artifact_id))?;

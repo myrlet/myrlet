@@ -51,6 +51,7 @@ Examples:
   myrlet attach <task-id> report.pdf
   printf '%s\\n' \"$code\" | myrlet pair --hub-url https://myrlet.example.com
   myrlet done <task-id>
+  myrlet done <task-id> --close
 
 Environment:
   MYRLET_HUB_URL       Hub base URL (default http://127.0.0.1:4140)
@@ -93,6 +94,16 @@ struct TaskKey {
 struct LocalTask {
     #[arg(value_parser = task_target)]
     task_id: String,
+}
+
+/// A bare Task ID for `done`, with an optional graceful Close request.
+#[derive(Args)]
+struct DoneTask {
+    #[arg(value_parser = task_target)]
+    task_id: String,
+    /// After reconciling the Result, request graceful Close of this Worker's live execution
+    #[arg(long)]
+    close: bool,
 }
 
 #[derive(Subcommand)]
@@ -694,12 +705,16 @@ enum Verb {
         task_id: String,
         link_id: String,
     },
-    /// Harness finished; request Result reconciliation (not Finish)
+    /// Harness finished; request Result reconciliation, optionally --close for graceful Close
     ///
-    /// Finish is reported only when the Worker observes execution end.
+    /// With --close, the Worker first reconciles the Task Result and then latches the same
+    /// graceful Close path used by `close` for this Worker's claimed execution. It drains the
+    /// current Round and never force-kills an active turn; it is idempotent when the Task is
+    /// already closing or terminal. Finish is still reported only when the Worker observes
+    /// execution end.
     ///
     /// Credential: none; uses the Worker control socket.
-    Done(LocalTask),
+    Done(DoneTask),
     /// Claim the next eligible queued Task or one explicit Task as a pull Worker
     ///
     /// Works directly over Hub HTTP with worker/credentials.json and no local Worker daemon.
