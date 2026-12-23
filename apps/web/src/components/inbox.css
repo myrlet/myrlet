@@ -11,7 +11,7 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 .inbox-task-scope button {
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-control-min);
   padding: 0 var(--space-3);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
@@ -40,12 +40,11 @@
 .inbox-item { position: relative; }
 .inbox-item[data-open] { background: var(--bg-canvas); box-shadow: inset 2px 0 var(--accent); }
 .inbox-row {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   width: 100%;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: var(--space-3) var(--surface-inline-inset);
   border: none;
   background: transparent;
@@ -57,8 +56,19 @@
 .inbox-row[aria-expanded="true"] { padding-block-end: var(--space-1); }
 .inbox-row:hover { background: var(--bg-hover); }
 .inbox-row:focus-visible, .inbox-triage button:focus-visible, .inbox-task-scope button:focus-visible { outline-offset: -2px; }
-.inbox-row[data-unread]::before { content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); inset: calc(var(--space-3) + 6px) auto auto 5px; }
+.inbox-row[data-unread] .inbox-byline::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--surface-inline-inset) / 2);
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .inbox-byline {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -105,7 +115,7 @@
   align-items: center;
   flex: 1;
   min-width: 0;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: 0;
   text-align: start;
   font-size: var(--type-fact);
@@ -140,7 +150,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   white-space: nowrap;
   flex: none;
   border: 0;
@@ -178,7 +188,7 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
   font-size: var(--type-body);
@@ -193,7 +203,7 @@
 .inbox-choice-btn input:focus-visible { outline: none; }
 .inbox-choice-btn:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .inbox-custom { justify-self: start; align-self: start; font-size: var(--type-fact); color: var(--text-secondary); min-height: var(--control-compact); }
-.inbox-custom:enabled { min-height: calc(2 * var(--space-6)); }
+.inbox-custom:enabled { min-height: var(--workbench-control-min); }
 .inbox-custom:enabled:hover { color: var(--accent); }
 .inbox-decision-textarea {
   width: 100%;
@@ -209,7 +219,7 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.inbox-decision-actions button { min-height: calc(2 * var(--space-6)); }
+.inbox-decision-actions button { min-height: var(--workbench-control-min); }
 .inbox-decision-actions, .inbox-decision-meta {
   justify-content: space-between;
   color: var(--text-muted);
@@ -219,6 +229,9 @@
 .inbox-append-outcome { display: block; color: var(--text-secondary); overflow-wrap: anywhere; }
 .inbox-append-outcome[data-outcome="accepted"] { color: var(--status-online-fg); }
 .inbox-append-outcome:is([data-outcome="rejected"], [data-outcome="uncertain"]) { color: var(--status-queued-fg); }
+@media (hover: hover) and (pointer: fine) and (min-width: 640px) and (not (any-pointer: coarse)) {
+  .inbox-row { padding-block: var(--space-2); gap: var(--space-1); }
+}
 @container reader (max-width: 380px) {
   .inbox-triage { gap: var(--space-3); }
 }

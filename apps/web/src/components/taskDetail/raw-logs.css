@@ -43,8 +43,8 @@
   white-space: nowrap;
 }
 .log-controls :is(.log-filters, .activity-toolbar-utilities) button {
-  min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
   height: auto;
   justify-content: center;
   padding-block: 0;
@@ -86,7 +86,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: calc(2 * var(--space-6));
+  height: var(--workbench-control-min);
   cursor: crosshair;
   touch-action: none;
   user-select: none;
@@ -154,7 +154,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: var(--space-1) var(--activity-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-muted);
@@ -203,7 +203,7 @@
 :is(.activity-list, .activity-round-events) > .activity-row:not([data-kind="message"], [data-error], .activity-reasoning-group, .activity-turn-group) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 260px;
-  &:not([data-expanded]) { contain-intrinsic-block-size: calc(2 * var(--space-6)); }
+  &:not([data-expanded]) { contain-intrinsic-block-size: var(--workbench-row-min); }
 }
 .log-line {
   width: 100%;
@@ -211,11 +211,11 @@
   align-items: center;
   min-width: 0;
   gap: var(--space-2);
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   border: none;
   background: transparent;
   border-bottom: 1px solid var(--border-subtle);
-  padding: var(--space-2) var(--activity-inline-inset, var(--space-3));
+  padding: var(--space-1) var(--activity-inline-inset, var(--space-3));
   text-align: left;
   font: var(--type-body)/1.5 var(--font-sans);
   transition: background-color var(--duration-fast) var(--ease-out);
@@ -304,7 +304,6 @@
 .log-stream [data-kind="message"] > .log-line {
   color: var(--text-primary);
   font-weight: 500;
-  min-height: calc(2 * var(--space-6));
   margin-block: 0;
   background-color: color-mix(in srgb, var(--accent) 4%, transparent);
 }
@@ -386,7 +385,7 @@
 .activity-io { margin: 0; min-width: 0; }
 .activity-io-label { font-weight: 550; }
 .activity-io-more, .activity-full-input > summary {
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-control-min);
   cursor: pointer;
   color: var(--text-secondary);
   font: 500 var(--type-fact)/var(--control-compact) var(--font-sans);
@@ -410,7 +409,7 @@
   gap: var(--space-1);
   font-size: 11px;
   height: auto;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-control-min);
 }
 .activity-io-head, .activity-io-label, .activity-meta-line {
   color: var(--text-muted);
@@ -419,7 +418,7 @@
 .activity-context-button {
   display: inline-flex;
   align-items: center;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-control-min);
   margin-inline-start: var(--activity-inline-inset, var(--space-3));
   padding-inline: var(--space-1);
   color: var(--accent);
@@ -571,7 +570,7 @@
   display: flex;
   align-items: center;
   width: 100%;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   gap: var(--space-2);
   font-weight: 550;
   color: var(--text-primary);
@@ -591,7 +590,7 @@
 .timing-calls { max-height: min(24dvh, calc(5 * var(--control-default))); overflow-y: auto; overscroll-behavior: contain; margin-top: var(--space-2); }
 .timing-calls button {
   width: 100%; display: grid; grid-template-columns: 7ch minmax(0, 1fr) auto; align-items: center;
-  text-align: left; gap: var(--space-2); min-height: calc(2 * var(--space-6)); padding-inline: var(--space-2);
+  text-align: left; gap: var(--space-2); min-height: var(--workbench-row-min); padding-inline: var(--space-2);
 }
 .timing-calls button[data-error] { color: var(--status-cancelled-fg); }
 .timing-calls button:is(:hover, :focus-visible, [data-selected]) { background: var(--bg-selected); outline-offset: -2px; }

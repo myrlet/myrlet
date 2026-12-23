@@ -1,7 +1,7 @@
 @layer surfaces {
 .slot-timeline { min-width: 0; background: var(--bg-surface); font-size: var(--type-fact); color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
 .timeline-tools { flex-wrap: wrap; min-height: var(--surface-row-height); position: sticky; top: 0; background: var(--bg-canvas); z-index: 3; }
-.timeline-tools button { min-height: calc(2 * var(--space-6)); min-width: calc(2 * var(--space-6)); }
+.timeline-tools button { min-height: var(--workbench-control-min); min-width: var(--workbench-control-min); }
 .timeline-key { margin-left: auto; }
 .timeline-plot { position: relative; --lane-name: clamp(400px, 45%, 680px); }
 .timeline-crosshair { position: absolute; inset: 0 0 0 calc(var(--lane-name) + var(--space-2)); z-index: 2; pointer-events: none; }
@@ -31,13 +31,13 @@
 .timeline-axis time:first-child { transform: none; }
 .timeline-axis time:last-child { transform: translateX(-100%); color: var(--accent); font-weight: 600; }
 .timeline-track {
-  display: grid; align-items: center; min-height: calc(2 * var(--space-6)); min-width: 0;
+  display: grid; align-items: center; min-height: var(--workbench-row-min); min-width: 0;
   padding: 0; background: transparent; border: 0;
 }
 .timeline-track:hover .timeline-strip, .timeline-track[aria-expanded=true] .timeline-strip { outline: 1px solid var(--selection-ring); }
 .timeline-events [role=menuitem] {
   display: flex; align-items: center; flex: none; max-width: 48ch;
-  min-height: calc(2 * var(--space-6)); padding: var(--space-2) var(--space-3);
+  min-height: var(--workbench-row-min); padding: var(--space-2) var(--space-3);
   font-size: var(--type-fact); overflow-wrap: anywhere;
 }
 .timeline-strip { background: var(--bg-well); border-radius: 3px; overflow: clip; }
@@ -69,7 +69,7 @@
 .timeline-lane:is([data-relation="upstream"], [data-relation="downstream"]) { background: var(--bg-well); }
 .slot-open {
   display: flex; align-items: center; gap: var(--space-3); flex: 1; min-width: 0;
-  min-height: calc(2 * var(--space-6)); padding: var(--space-2) var(--space-1); text-align: start;
+  min-height: var(--workbench-row-min); padding: var(--space-1); text-align: start;
 }
 .slot-open:focus-visible { outline-offset: -2px; }
 .slot-number { width: 7ch; flex: none; font-family: var(--font-mono); color: var(--text-muted); }
@@ -78,7 +78,7 @@
 .slot-past { white-space: nowrap; font-size: var(--type-fact); }
 .slot-history .slot-title { font-weight: 400; color: var(--text-secondary); }
 .lane-identity .connection-dot[data-state="offline"] { background: transparent; border: 1px solid var(--text-muted); }
-.slot-decision { color: var(--accent); font-weight: 550; min-height: calc(2 * var(--space-6)); }
+.slot-decision { color: var(--accent); font-weight: 550; min-height: var(--workbench-row-min); }
 .slot-decision:hover { text-decoration: underline; }
 .slot-no-time { display: block; font-size: var(--type-meta); color: var(--text-muted); }
 .slot-timeline:not([data-timed]) .timeline-lane { grid-template-columns: 1fr; }

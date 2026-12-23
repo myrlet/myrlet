@@ -118,7 +118,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: var(--space-1) var(--surface-inline-inset);
   border: none;
   background: transparent;
@@ -216,7 +216,7 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   padding: 0 var(--space-4);
   border: none;
   background: transparent;

@@ -83,7 +83,7 @@
 .bench-facts button.hub-pill { min-height: var(--space-6); }
 .bench-context .bench-copy {
   min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-control-min);
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -118,7 +118,7 @@
   margin: var(--space-3) 0 0;
   padding: var(--space-1) 0;
   width: 100%;
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   text-align: start;
   font-size: var(--type-fact);
   border: 0;

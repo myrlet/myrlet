@@ -27,7 +27,7 @@
   min-width: 0;
 }
 .bench-modes button {
-  min-height: calc(2 * var(--space-6));
+  min-height: var(--workbench-row-min);
   min-width: calc(2 * var(--space-6));
   justify-content: center;
   border-radius: 0;
@@ -139,8 +139,8 @@
 }
 .bench-result .bench-copy {
   flex: none;
-  min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -300,7 +300,7 @@
 .task-workbench .bench-bar {
   grid-template-columns: minmax(0, 1fr) fit-content(50%) minmax(0, 1fr);
   height: auto;
-  min-height: var(--view-header-height);
+  min-height: var(--workbench-row-min);
   padding-block: var(--space-1);
   gap: var(--space-2) var(--space-4);
 }

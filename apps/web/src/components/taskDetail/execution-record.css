@@ -6,8 +6,8 @@
 .record-head h3 { font-size: var(--text-lg); font-weight: 600; margin: 0; color: var(--text-primary); }
 .record-line { border-radius: var(--radius-md); padding-right: var(--space-2); flex-wrap: wrap; }
 .record-line:hover, .record-line:has([aria-expanded=true]) { background: var(--bg-hover); }
-.record-toggle { min-height: calc(2 * var(--space-6)); flex: 1 1 16rem; min-width: 0; text-align: start; color: var(--text-secondary); background: none; border: 0; font: inherit; padding: var(--space-2); cursor: pointer; flex-wrap: wrap; }
-.execution-record .task-section-link { min-height: calc(2 * var(--space-6)); flex: none; padding-inline: var(--space-2); }
+.record-toggle { min-height: var(--workbench-row-min); flex: 1 1 16rem; min-width: 0; text-align: start; color: var(--text-secondary); background: none; border: 0; font: inherit; padding: var(--space-2); cursor: pointer; flex-wrap: wrap; }
+.execution-record .task-section-link { min-height: var(--workbench-control-min); flex: none; padding-inline: var(--space-2); }
 .record-toggle[aria-expanded=true] > svg { transform: rotate(90deg); }
 .record-toggle strong { color: var(--text-primary); font-weight: 550; }
 .record-toggle time,.record-stats,.execution-record p { font-size: var(--type-fact); color: var(--text-muted); font-variant-numeric: tabular-nums; }
