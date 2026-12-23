@@ -241,6 +241,11 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
+/// Parse one wire `preferredWorkerId`, keeping the wire field name in its error.
+pub(crate) fn parse_preferred_worker_id(raw: String) -> Result<WorkerId, String> {
+    WorkerId::new(raw).map_err(|error| format!("invalid `preferredWorkerId`: {error}"))
+}
+
 /// The tri-state `preferredWorkerId` update keeps the body field name in its error.
 pub(crate) fn present_preferred_worker_id<'de, D>(
     deserializer: D,
@@ -250,11 +255,9 @@ where
 {
     match Option::<String>::deserialize(deserializer)? {
         None => Ok(Some(None)),
-        Some(raw) => WorkerId::new(raw)
+        Some(raw) => parse_preferred_worker_id(raw)
             .map(|id| Some(Some(id)))
-            .map_err(|error| {
-                serde::de::Error::custom(format!("invalid `preferredWorkerId`: {error}"))
-            }),
+            .map_err(serde::de::Error::custom),
     }
 }
 
@@ -370,6 +373,11 @@ wire_tokens! {
         Only => "only",
     }
 }
+
+/// Default page size of a Task list read.
+pub const DEFAULT_TASK_LIST_LIMIT: usize = 500;
+/// Maximum page size of a Task list read.
+pub const MAX_TASK_LIST_LIMIT: usize = 2_000;
 
 /// `GET /v1/tasks` filters and keyset pagination.
 ///

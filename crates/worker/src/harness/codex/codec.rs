@@ -8,7 +8,7 @@ use std::path::Path;
 use serde_json::{json, Map, Value};
 
 use crate::activity::u64_field;
-use crate::harness::codec::{line, text, Decoded};
+use crate::harness::codec::{line, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
 /// The unrestricted launch policy: the thread equivalent of
@@ -58,10 +58,7 @@ struct Pending {
 impl Codec {
     /// A JSON-RPC request not owned by an [`Op`]; its answer arrives in [`Decoded::rpc`].
     pub fn request(&mut self, method: &str, params: Value) -> (i64, Vec<u8>) {
-        self.next_id += 1;
-        let id = self.next_id;
-        let record = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        (id, line(&record))
+        rpc_request(&mut self.next_id, method, params)
     }
 
     pub fn notification(method: &str) -> Vec<u8> {
@@ -144,41 +141,33 @@ impl Codec {
 
     pub fn decode(&mut self, record: &Value) -> Decoded {
         let mut decoded = Decoded::default();
-        let id = record.get("id").filter(|id| !id.is_null());
-        match (text(record, "method"), id) {
-            (Some(method), Some(id)) => decoded.replies.push(decline(method, id)),
-            (Some(method), None) => self.notification_event(method, record, &mut decoded),
-            (None, Some(id)) => {
-                let result = match record.get("error") {
-                    Some(error) => Err(text(error, "message").unwrap_or("error").to_owned()),
-                    None => Ok(record.get("result").cloned().unwrap_or(Value::Null)),
-                };
-                let Some(id) = id.as_i64() else {
-                    return decoded;
-                };
-                match self.pending.remove(&id) {
-                    Some(Pending { op, seq }) => {
-                        // The correlated answer is always emitted so its own prompt is
-                        // reconciled. Turn ownership then follows this response's turn id:
-                        // a response may start that turn only if its request sequence is
-                        // newer than the highest settled one and no newer turn owns control,
-                        // so a delayed response can never resurrect a settled turn whatever
-                        // its turn id's position in any bounded window.
-                        let started = result.as_ref().ok().and_then(turn_id).map(str::to_owned);
-                        decoded.events.push(Native::Response {
-                            op,
-                            result: result.map(|_| NativeReply::default()),
-                        });
-                        if let Some(turn) = started {
-                            if self.adopt(&turn, seq) {
-                                decoded.events.push(Native::TurnStarted);
-                            }
+        match rpc(record) {
+            Rpc::Request { method, id } => decoded.replies.push(decline(method, id)),
+            Rpc::Notification { method } => {
+                self.notification_event(method, record, &mut decoded);
+            }
+            Rpc::Response { id, result } => match self.pending.remove(&id) {
+                Some(Pending { op, seq }) => {
+                    // The correlated answer is always emitted so its own prompt is
+                    // reconciled. Turn ownership then follows this response's turn id:
+                    // a response may start that turn only if its request sequence is
+                    // newer than the highest settled one and no newer turn owns control,
+                    // so a delayed response can never resurrect a settled turn whatever
+                    // its turn id's position in any bounded window.
+                    let started = result.as_ref().ok().and_then(turn_id).map(str::to_owned);
+                    decoded.events.push(Native::Response {
+                        op,
+                        result: result.map(|_| NativeReply::default()),
+                    });
+                    if let Some(turn) = started {
+                        if self.adopt(&turn, seq) {
+                            decoded.events.push(Native::TurnStarted);
                         }
                     }
-                    None => decoded.rpc.push((id, result)),
                 }
-            }
-            (None, None) => {}
+                None => decoded.rpc.push((id, result)),
+            },
+            Rpc::Ignored => {}
         }
         decoded
     }
@@ -470,14 +459,10 @@ fn decline(method: &str, id: &Value) -> Vec<u8> {
         "mcpServer/elicitation/request" => Some(json!({"action": "decline"})),
         _ => None,
     };
-    let record = match result {
-        Some(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-        None => json!({"jsonrpc": "2.0", "id": id, "error": {
-            "code": -32601,
-            "message": "Myrlet does not answer this request",
-        }}),
-    };
-    line(&record)
+    match result {
+        Some(result) => rpc_result(id, result),
+        None => rpc_error(id),
+    }
 }
 
 fn codex_agent_text(params: &Value) -> Option<String> {

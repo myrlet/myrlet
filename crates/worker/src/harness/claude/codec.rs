@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::activity::u64_field;
-use crate::harness::codec::{line, text, Decoded};
+use crate::harness::codec::{line, round_note, text, Decoded};
 use crate::harness::state::{Command, Native, NativeReply, Op};
 
 use super::activity::is_empty_task_notification_result;
@@ -251,11 +251,8 @@ impl Codec {
                 }
                 let result = claude_result_text(record);
                 let usage = claude_usage(record);
-                if result.is_some() || usage.is_some() {
-                    decoded.events.push(Native::Note {
-                        text: result,
-                        usage,
-                    });
+                if let Some(note) = round_note(result, usage) {
+                    decoded.events.push(note);
                 }
                 let interrupted = text(record, "terminal_reason")
                     .is_some_and(|reason| reason.starts_with("aborted"));

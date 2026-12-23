@@ -1,12 +1,12 @@
 //! Task listing, reading, submission, live control, cancellation, and retry tools.
 
 use crate::http::freshness::TaskFreshness;
-use crate::http::query::DEFAULT_TASK_LIST_LIMIT;
 use crate::state::{now_ms, HubState};
 use crate::wakeup::request_wakeup;
 use protocol::{
     AppendTaskArgs, CancelTaskArgs, CloseTaskArgs, ControlOutcome, ListTasksArgs, RetryTaskArgs,
-    ShowTaskArgs, SubmitTaskArgs, TaskControlReply, TaskKind, TaskReadResponse, TaskStatus,
+    ShowTaskArgs, SubmitTaskArgs, TaskControlReply, TaskDefinition, TaskReadResponse, TaskStatus,
+    DEFAULT_TASK_LIST_LIMIT,
 };
 
 use super::{api, coordinator, new_key, store, text};
@@ -110,14 +110,8 @@ pub(super) async fn retry_task(
 ) -> Result<String, String> {
     let args = args?;
     let source = store(state.store.get_task(args.task_id.clone()).await)?;
-    if source.task.kind == TaskKind::Coordination {
-        return Err("retry requires an execution task".to_owned());
-    }
-    let mut definition = source.task;
-    definition.client_ref = None;
-    definition.source_task_id = Some(args.task_id);
-    definition.role = None;
-    definition.handle = None;
+    let definition =
+        TaskDefinition::retry_from(source.task, args.task_id).map_err(str::to_owned)?;
     let key = args.idempotency_key.unwrap_or_else(new_key);
     let (receipt, events, _) = store(
         state

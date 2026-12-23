@@ -9,8 +9,9 @@ use protocol::{
     InboxCursor, InboxSummaryCursor, SearchKind, SpaceId, SpaceMessageCursor, TaskArchiveFilter,
     TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, UsageStatsQuery, DEFAULT_INBOX_LIMIT,
     DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT, DEFAULT_SEARCH_LIMIT,
-    DEFAULT_SPACE_MESSAGE_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT, MAX_ROUNDS_LIMIT,
-    MAX_SEARCH_LIMIT, MAX_SEARCH_QUERY_BYTES, MAX_SPACE_MESSAGE_LIMIT, MAX_TREE_DEPTH,
+    DEFAULT_SPACE_MESSAGE_LIMIT, DEFAULT_TASK_LIST_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
+    MAX_ROUNDS_LIMIT, MAX_SEARCH_LIMIT, MAX_SEARCH_QUERY_BYTES, MAX_SPACE_MESSAGE_LIMIT,
+    MAX_TASK_LIST_LIMIT, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -18,8 +19,6 @@ use crate::http::ids;
 
 pub(crate) const DEFAULT_TREE_LIMIT: usize = 200;
 pub(crate) const MAX_TREE_LIMIT: usize = 500;
-pub(crate) const DEFAULT_TASK_LIST_LIMIT: usize = 500;
-pub(crate) const MAX_TASK_LIST_LIMIT: usize = 2_000;
 pub(crate) const DEFAULT_ACTIVITY_LIMIT: usize = 200;
 pub(crate) const MAX_ACTIVITY_LIMIT: usize = 1_000;
 
