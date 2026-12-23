@@ -2,14 +2,14 @@ import {cleanup, fireEvent, render, screen} from "@testing-library/react";
 import {afterEach, expect, it, vi} from "vitest";
 import type {HubClient} from "../../api/client";
 import type {ActivityItem, RoundSummary} from "../../api/types";
-import {emptyRoundStats, makeTaskRecord} from "../../test/fixtures";
+import {emptyRoundStats, makeDeliverable, makeTaskRecord} from "../../test/fixtures";
 import {ExecutionRecord} from "./ExecutionRecord";
 
 afterEach(cleanup);
 
-function round(taskId: string, number: number, count: number | undefined): RoundSummary {
+function round(taskId: string, number: number, count: number | undefined, errorCount?: number): RoundSummary {
   return {number, taskId, startedAtMs: number * 100, endedAtMs: number * 100 + 90, reason: "closed", requestId: null,
-    usage: null, completedSteps: 0, knownSteps: 0, hasResult: false, toolCallCount: count};
+    usage: null, completedSteps: 0, knownSteps: 0, hasResult: false, toolCallCount: count, toolErrorCount: errorCount};
 }
 
 const idleHistory = {
@@ -90,6 +90,25 @@ it("keeps a failed call without output honest and still offers its command", asy
   expect(copy).toHaveBeenCalledWith("Command", "echo hello");
 });
 
+it("offers surrounding records from the expanded reported error with its seq", async () => {
+  const task = makeTaskRecord("surrounding", {status: "failed", rounds: emptyRoundStats({observed: 1, settled: 1}), activityCount: 1});
+  const items: ActivityItem[] = [{seq: 7, roundNumber: 1, kind: "toolCall", data: {
+    name: "Bash", category: "shell", status: "completed", input: {command: "false"}, output: "reported failure", isError: true, durationMs: 1,
+  }}];
+  const getTaskActivity = vi.fn(async () => ({items, nextSeq: null, truncated: false}));
+  const openActivity = vi.fn();
+  render(<ExecutionRecord task={task} clientRef={{current: {getTaskActivity} as unknown as HubClient}}
+    onCopyText={vi.fn()} openRound={vi.fn()} openActivity={openActivity}
+    history={{...idleHistory, rounds: [round(task.id, 1, 1, 1)]}} />);
+  expect(await screen.findByText("reported failure")).toBeTruthy();
+  const error = screen.getByRole("button", {name: /Tool reported error/});
+  fireEvent.click(error);
+  expect(screen.queryByRole("button", {name: "View surrounding records"})).toBeNull();
+  fireEvent.click(error);
+  fireEvent.click(screen.getByRole("button", {name: "View surrounding records"}));
+  expect(openActivity).toHaveBeenCalledWith(7);
+});
+
 it("keeps activity reachable when the Task has no loaded rounds", () => {
   const task = makeTaskRecord("activity-only", {status: "finished", activityCount: 2});
   const openActivity = vi.fn();
@@ -118,4 +137,45 @@ it("renders nothing when a Task has neither Rounds nor Activity", () => {
   const view = render(<ExecutionRecord task={makeTaskRecord("empty", {status: "finished"})} clientRef={{current: null}}
     onCopyText={vi.fn()} openRound={vi.fn()} openActivity={vi.fn()} history={idleHistory} />);
   expect(view.container.firstChild).toBeNull();
+});
+
+it("opens the latest no-output round and its reliable first error, then keeps a manual collapse", async () => {
+  const task = makeTaskRecord("no-output", {status: "failed", rounds: emptyRoundStats({observed: 2, settled: 2}), activityCount: 2});
+  const items: ActivityItem[] = [1, 2].map(number => ({seq: number, roundNumber: number, kind: "toolCall", data: {
+    name: "Bash", category: "shell", status: "completed", input: {command: `run ${number}`},
+    output: `reported error ${number}`, isError: true, durationMs: 1}}));
+  const getTaskActivity = vi.fn(async () => ({items, nextSeq: null, truncated: false}));
+  const history = {rounds: [round(task.id, 1, 1, 1), round(task.id, 2, 1, 1)], loading: false, loadingMore: false,
+    error: null, hasMore: false, loadMore: vi.fn(), retry: vi.fn(), awaitingFirstPage: false};
+  const show = () => <ExecutionRecord task={task} clientRef={{current: {getTaskActivity} as unknown as HubClient}}
+    onCopyText={vi.fn()} openRound={vi.fn()} openActivity={vi.fn()} history={history} />;
+  const view = render(show());
+  expect(await screen.findByText("reported error 2")).toBeTruthy();
+  expect(screen.queryByText("reported error 1")).toBeNull();
+  expect(screen.getByRole("button", {name: /^Round 2/}).getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(screen.getByRole("button", {name: /^Round 2/}));
+  expect(screen.queryByText("reported error 2")).toBeNull();
+  expect(screen.getByRole("button", {name: /^Round 2/}).getAttribute("aria-expanded")).toBe("false");
+  view.rerender(show());
+  expect(screen.getByRole("button", {name: /^Round 2/}).getAttribute("aria-expanded")).toBe("false");
+  expect(getTaskActivity).toHaveBeenCalledOnce();
+});
+
+it("keeps the default closed for no-output rounds without reported errors and for Tasks with output", () => {
+  const noErrorTask = makeTaskRecord("no-error", {status: "failed", rounds: emptyRoundStats({observed: 1, settled: 1}), activityCount: 1});
+  const getTaskActivity = vi.fn(async () => ({items: [], nextSeq: null, truncated: false}));
+  const view = render(<ExecutionRecord task={noErrorTask} clientRef={{current: {getTaskActivity} as unknown as HubClient}}
+    onCopyText={vi.fn()} openRound={vi.fn()} openActivity={vi.fn()}
+    history={{...idleHistory, rounds: [round(noErrorTask.id, 1, 1, 0)]}} />);
+  expect(screen.getByRole("button", {name: /^Round 1/}).getAttribute("aria-expanded")).toBe("false");
+  expect(getTaskActivity).not.toHaveBeenCalled();
+  view.unmount();
+
+  const outputTask = makeTaskRecord("with-output", {status: "failed", rounds: emptyRoundStats({observed: 1, settled: 1}), activityCount: 1,
+    deliverable: makeDeliverable({result: {markdown: "# Report", sha256: "a".repeat(64), recordedAtMs: 1}})});
+  render(<ExecutionRecord task={outputTask} clientRef={{current: {getTaskActivity} as unknown as HubClient}}
+    onCopyText={vi.fn()} openRound={vi.fn()} openActivity={vi.fn()}
+    history={{...idleHistory, rounds: [round(outputTask.id, 1, 1, 1)]}} />);
+  expect(screen.getByRole("button", {name: /^Round 1/}).getAttribute("aria-expanded")).toBe("false");
+  expect(getTaskActivity).not.toHaveBeenCalled();
 });

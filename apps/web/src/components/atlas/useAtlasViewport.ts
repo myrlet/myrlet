@@ -103,13 +103,20 @@ function reducedMotion(): boolean {
   );
 }
 
-export function useStageSize(stageRef: RefObject<HTMLElement | null>) {
+export function useStageSize(stageRef: RefObject<HTMLElement | null>, textProbe: RefObject<HTMLElement | null>) {
+  const [enlargedText, setEnlargedText] = useState(false);
   const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const element = stageRef.current;
     if (!element) return;
+    const probe = textProbe.current;
     const update = (): void => {
-      setViewport({ width: element.clientWidth, height: element.clientHeight });
+      if (probe) {
+        const baseline = parseFloat(getComputedStyle(probe).getPropertyValue("--type-body"));
+        setEnlargedText(probe.offsetWidth >= baseline * 1.5);
+      }
+      const width = element.clientWidth, height = element.clientHeight;
+      setViewport(prev => prev.width === width && prev.height === height ? prev : { width, height });
     };
     update();
     if (typeof ResizeObserver === "undefined") {
@@ -118,10 +125,11 @@ export function useStageSize(stageRef: RefObject<HTMLElement | null>) {
     }
     const observer = new ResizeObserver(update);
     observer.observe(element);
+    if (probe) observer.observe(probe);
     return () => observer.disconnect();
-  }, [stageRef]);
+  }, [stageRef, textProbe]);
 
-  return viewport;
+  return { viewport, enlargedText };
 }
 
 export function useAtlasViewport({

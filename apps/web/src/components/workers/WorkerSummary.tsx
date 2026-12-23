@@ -197,63 +197,19 @@ export function WorkerDetailCanvas({
           />
         </div>
         <div className="worker-detail-actions">
-          {canApprove ? (
-            <Button
-              size="sm" variant="primary"
-              aria-label={`Approve ${worker.workerId}`}
-              disabled={busy}
-              onClick={() => void approve()}
-            >
-              Approve
-            </Button>
-          ) : null}
-          {worker.revoked && canManage && (
-            <Button size="sm" onClick={onOpenPairing}>
-              Pair again
-            </Button>
-          )}
           {onFocusWorker === undefined ? null : (
             <Button
-              size="sm" className="worker-view-tasks"
+              size="sm" variant="primary" className="worker-view-tasks"
               title="Show this Worker's Tasks in the workspace"
               onClick={() => onFocusWorker(worker.workerId)}
             >
               View tasks ({taskCount}) <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
             </Button>
           )}
-          {canEdit ? (
-            <Button
-              size="sm" className="worker-edit-action"
-              aria-label="Edit"
-              title="Edit worker"
-              data-active={editing ? "true" : undefined}
-              aria-expanded={editing}
-              aria-controls="worker-edit-form"
-              disabled={busy}
-              onClick={openEdit}
-            >
-              <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Edit</span>
-            </Button>
-          ) : null}
           <Button size="sm" onClick={() => setJson(true)}>
             <Braces size={13} />
             JSON
           </Button>
-          {canEdit && (
-            <DetailActionMenu label="More actions">
-              <MenuItem className="activity-overflow-item" disabled={busy} onClick={() => request("rotate")}>
-                Rotate credential
-              </MenuItem>
-              <MenuItem
-                className="activity-overflow-item danger-option"
-                disabled={busy}
-                onClick={() => request("revoke")}
-              >
-                Revoke
-              </MenuItem>
-            </DetailActionMenu>
-          )}
         </div>
       </header>
       {json && (
@@ -341,6 +297,52 @@ export function WorkerDetailCanvas({
             : `${capacity} slots last reported`}
         <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />
       </section>
+      {(canApprove || (worker.revoked && canManage) || canEdit) && <div className="worker-detail-actions">
+        {canApprove ? (
+          <Button
+            size="sm" variant="primary"
+            aria-label={`Approve ${worker.workerId}`}
+            disabled={busy}
+            onClick={() => void approve()}
+          >
+            Approve
+          </Button>
+        ) : null}
+        {worker.revoked && canManage && (
+          <Button size="sm" onClick={onOpenPairing}>
+            Pair again
+          </Button>
+        )}
+        {canEdit ? (
+          <Button
+            size="sm" className="worker-edit-action"
+            aria-label="Edit"
+            title="Edit worker"
+            data-active={editing ? "true" : undefined}
+            aria-expanded={editing}
+            aria-controls="worker-edit-form"
+            disabled={busy}
+            onClick={openEdit}
+          >
+            <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+            <span>Edit</span>
+          </Button>
+        ) : null}
+        {canEdit && (
+          <DetailActionMenu label="More actions">
+            <MenuItem className="activity-overflow-item" disabled={busy} onClick={() => request("rotate")}>
+              Rotate credential
+            </MenuItem>
+            <MenuItem
+              className="activity-overflow-item danger-option"
+              disabled={busy}
+              onClick={() => request("revoke")}
+            >
+              Revoke
+            </MenuItem>
+          </DetailActionMenu>
+        )}
+      </div>}
       <WorkerMetricsSection worker={worker} online={online} />
 
       <div className="fleet-lower">

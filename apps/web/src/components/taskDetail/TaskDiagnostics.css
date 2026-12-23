@@ -2,7 +2,7 @@
 .task-diagnostic {
   --diagnostic-ink: var(--status-dispatched-fg);
   min-width: 0;
-  padding: 14px;
+  padding: var(--space-3);
   border: 1px solid color-mix(in srgb, var(--diagnostic-ink) 23%, transparent);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--diagnostic-ink) 6%, var(--bg-surface));
@@ -17,14 +17,14 @@
 .task-diagnostic h3, .capability-diff, .capability-diff-chip, .blocker-link {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 .task-diagnostic h3 { margin: 0; color: var(--diagnostic-ink); font-size: 12px; font-weight: 600; }
-.task-diagnostic p { margin: 4px 0 0; color: var(--text-secondary); }
-.capability-diff { flex-wrap: wrap; margin-top: 10px; }
+.task-diagnostic p { margin: var(--space-1) 0 0; color: var(--text-secondary); }
+.capability-diff { flex-wrap: wrap; margin-top: var(--space-2); }
 .capability-diff-chip {
-  gap: 4px;
-  padding: 2px 6px;
+  gap: var(--space-1);
+  padding: calc(var(--space-1) / 2) var(--space-2);
   border-radius: var(--radius-md);
   border: 1px solid var(--border-default);
   background: var(--bg-well);
@@ -42,8 +42,8 @@
 .capability-diff .task-section-link { margin-left: auto; }
 .blocker-link {
   width: 100%;
-  margin-top: 10px;
-  padding: 8px 10px;
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   color: var(--text-primary);
   background: color-mix(in srgb, var(--bg-surface) 65%, transparent);
   border: 1px solid var(--border-default);
@@ -52,7 +52,7 @@
   transition: background-color 100ms var(--ease-out), border-color 100ms var(--ease-out);
 }
 .blocker-link:hover { border-color: var(--border-strong); background: var(--bg-surface); }
-.blocker-main { display: grid; flex: 1; gap: 4px; min-width: 0; justify-items: start; }
+.blocker-main { display: grid; flex: 1; gap: var(--space-1); min-width: 0; justify-items: start; }
 .blocker-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
 .blocker-condition { font-size: var(--type-fact); color: var(--text-secondary); }
 .blocker-progress, .blocker-id { color: var(--text-muted); font-size: var(--text-xs); }
@@ -99,8 +99,12 @@
 .queue-diagnostic header svg { flex: none; color: var(--text-secondary); }
 .queue-scope { flex-wrap: wrap; margin-top: var(--space-2); color: var(--text-muted); font-size: var(--type-fact); }
 .queue-scope > span + span::before { content: "·"; margin-inline-end: var(--space-2); }
-.queue-diagnostic p { color: var(--text-secondary); margin: var(--space-5) 0 var(--space-3); line-height: 1.6; }
-.queue-diagnostic .context-values { margin-bottom: var(--space-3); }
+.queue-diagnostic p { color: var(--text-secondary); margin: var(--space-4) 0 var(--space-2); line-height: 1.6; }
+.queue-diagnostic .context-values { margin-bottom: var(--space-2); }
+.queue-diagnostic .bench-copy {
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
+}
 .queue-diagnostic .context-values div { flex-wrap: wrap; }
 .queue-diagnostic .context-values dt { min-width: 0; max-width: 100%; }
 }

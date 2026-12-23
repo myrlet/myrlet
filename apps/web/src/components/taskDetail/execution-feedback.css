@@ -36,7 +36,7 @@
 .task-activity-tab-pane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 /* Give the empty timeline the same space as a filled reading pane. */
@@ -83,14 +83,14 @@
 /* Two compact Activity rows: filters/count/actions, then a full-width search. */
 .activity-controls-unified {
   position: sticky;
-  top: -14px;
+  top: 0;
   z-index: var(--z-canvas);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
-  margin: -4px 0 var(--space-1);
-  padding: 5px 0 6px;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  padding: var(--space-1) 0 var(--space-2);
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -99,7 +99,7 @@
   flex: none;
   min-width: 0;
   max-width: none;
-  margin-top: 1px;
+  margin-top: 0;
 }
 
 /* One closing affordance, including when WebKit supplies its own cancel icon. */
@@ -127,7 +127,7 @@
 .activity-toolbar-utilities {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   margin-left: auto;
   flex-wrap: wrap;
 }
@@ -137,4 +137,8 @@
   color: var(--text-muted);
   padding-right: 2px;
 }
+}
+
+@media (pointer: coarse) {
+  .plan-finished-prefix > summary { min-height: calc(2 * var(--space-6)); }
 }

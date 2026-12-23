@@ -98,7 +98,7 @@
   .history-ledger-tools input { flex: 1; }
 }
 .history-ledger-columns, .history-ledger-row { width: 100%; }
-.history-ledger-columns { position: sticky; top: 0; z-index: var(--z-canvas); display: grid; grid-template-columns: var(--history-columns); gap: 8px; padding: 6px var(--space-4); background: var(--bg-surface); color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
+.history-ledger-columns { position: sticky; top: 0; z-index: var(--z-canvas); display: grid; grid-template-columns: var(--history-columns); gap: 8px; padding: var(--space-2) var(--space-4); background: var(--bg-surface); color: var(--text-muted); font-size: var(--text-sm); font-weight: 500; }
 .history-ledger-columns > :nth-child(n+4) { text-align: right; }
 .history-ledger-worker { display: flex; align-items: center; gap: var(--space-1); min-width: 0; color: var(--text-secondary); font-size: var(--type-meta); }
 .history-ledger-meta svg { display: none; }
@@ -118,7 +118,7 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: var(--surface-row-height);
+  min-height: calc(2 * var(--space-6));
   padding: var(--space-1) var(--surface-inline-inset);
   border: none;
   background: transparent;
@@ -169,7 +169,7 @@
 
 .history-ledger-warn {
   justify-self: start;
-  padding: 1px 8px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
@@ -190,10 +190,10 @@
 @container (max-width: 580px) {
   .history-ledger-columns { display: none; }
   .history-ledger-row {
-    grid-template-columns: 14px minmax(0, 1fr) auto auto;
+    grid-template-columns: var(--space-5) minmax(0, 1fr) auto auto;
     grid-template-areas: "icon title title updated" ". worker steps duration";
     gap: var(--space-1) var(--space-2);
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) var(--surface-inline-inset);
   }
   .history-ledger-icon { grid-area: icon; }
   .history-ledger-row-title { grid-area: title; }
@@ -214,9 +214,9 @@
 .history-ledger-subtoggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   width: 100%;
-  height: 28px;
+  min-height: calc(2 * var(--space-6));
   padding: 0 var(--space-4);
   border: none;
   background: transparent;
@@ -251,6 +251,6 @@
   & .history-ledger-body { flex: 1; min-height: 0; max-height: none; }
 }
 .topology-column .history-ledger-drawer[data-open="false"] { transition: none; }
-.topology-column[data-history-only] .atlas-quiet {gap:6px;}
+.topology-column[data-history-only] .atlas-quiet {gap:var(--space-2);}
 
 .history-ledger-row[data-returned] { background: var(--bg-selected); }

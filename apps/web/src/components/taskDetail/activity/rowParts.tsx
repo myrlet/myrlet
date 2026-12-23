@@ -7,6 +7,7 @@ import {
   MessageSquare, Milestone, Terminal, Search, File, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { ActivityKind } from "../../../api/types";
+import { formatDurationMs } from "../../../format";
 import {
   activityDisplayTime,
   activityTimeSourceLabel,
@@ -103,6 +104,29 @@ export function ActivityStamp({
   );
 }
 
+/** A reported duration as a slim shared-scale bar plus its exact number. */
+export function ActivityDuration({
+  ms,
+  referenceMs,
+}: {
+  readonly ms: number | null;
+  readonly referenceMs?: number;
+}) {
+  const label = formatDurationMs(ms);
+  if (label == null) return null;
+  const percent = ms != null && referenceMs != null && referenceMs > 0
+    ? Math.max(0, Math.min(100, ms / referenceMs * 100))
+    : 0;
+  return (
+    <span className="activity-trailing-group mono tabular" data-instant={ms === 0 || undefined}>
+      <span className="activity-duration-track" aria-hidden="true">
+        <i style={{ width: `${percent}%` }} />
+      </span>
+      <span className="activity-duration-badge">{label}</span>
+    </span>
+  );
+}
+
 interface RowHeaderProps {
   readonly timestampMs?: number | null;
   readonly receivedAtMs?: number | null;
@@ -112,6 +136,7 @@ interface RowHeaderProps {
   readonly statusLabel: string | null;
   readonly status: string | null;
   readonly errorKind: "harness" | "tool" | "background" | null;
+  readonly durationLabel?: string | null;
   readonly expandable: boolean;
   readonly expanded: boolean;
   readonly bodyId: string;
@@ -131,6 +156,7 @@ export function RowHeader({
   statusLabel,
   status,
   errorKind,
+  durationLabel,
   expandable,
   expanded,
   bodyId,
@@ -176,7 +202,7 @@ export function RowHeader({
       className="activity-toggle log-line"
       aria-expanded={expanded}
       aria-controls={bodyId}
-      aria-label={[sequence, roundNumber != null && `Round ${roundNumber}`, error, label, preview, statusLabel, expanded ? "collapse" : "expand"]
+      aria-label={[sequence, roundNumber != null && `Round ${roundNumber}`, error, label, preview, durationLabel, statusLabel, expanded ? "collapse" : "expand"]
         .filter(Boolean).join(" · ")}
       onClick={onToggle}
     >

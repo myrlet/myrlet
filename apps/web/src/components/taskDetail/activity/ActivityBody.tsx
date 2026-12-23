@@ -92,7 +92,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
       const text = reasoningText(data);
       return (
         <div className="activity-row-body">
-          <MetaLine parts={[activeStatusLabel(item), ...reasoningMeta(data)]} />
+          <MetaLine parts={[activeStatusLabel(item), ...reasoningMeta(data).filter(part => part !== formatDurationMs(data.durationMs))]} />
           {summary !== null ? (
             <div className="activity-reasoning-block">
               <span className="activity-io-label">Provider display summary</span>
@@ -152,7 +152,7 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
       );
       return (
         <div className="activity-row-body">
-          <MetaLine parts={[data.name, activeStatusLabel(item), formatDurationMs(data.durationMs), data.progress]} />
+          <MetaLine parts={[data.name, activeStatusLabel(item), data.progress]} />
           {data.isError && output != null ? <>{outputBlock}{inputBlock}</> : <>{inputBlock}{outputBlock}</>}
         </div>
       );
@@ -166,7 +166,6 @@ export function ActivityBody({ item, onCopyText, onOpenWide }: ActivityBodyProps
               `task ${data.taskId}`,
               activeStatusLabel(item),
               data.reportedStatus,
-              formatDurationMs(data.durationMs),
             ]}
           />
           {data.description == null ? null : (

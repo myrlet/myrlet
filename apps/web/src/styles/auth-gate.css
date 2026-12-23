@@ -21,7 +21,7 @@
 .auth-topbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   flex: none;
   height: var(--view-header-height);
   padding: 0 var(--surface-inline-inset);
@@ -32,21 +32,21 @@
 .auth-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
 .auth-topbar-tagline {
   color: var(--text-muted);
   font-size: var(--text-sm);
-  padding-left: 9px;
+  padding-left: var(--space-2);
   border-left: 1px solid var(--border-subtle);
   white-space: nowrap;
 }
 
 .auth-topbar .connection-pill {
   height: 30px;
-  padding: 0 11px;
+  padding: 0 var(--space-3);
 }
 
 .auth-topbar .theme-segment {
@@ -64,7 +64,7 @@
   justify-content: center;
   flex: 1 1 auto;
   min-height: 0;
-  padding: 32px var(--space-5);
+  padding: var(--space-6) var(--space-5);
   overflow: auto;
   background-color: var(--bg-canvas);
   background-image: radial-gradient(circle, var(--border-default) 1px, transparent 1px);
@@ -80,7 +80,7 @@
   max-width: 444px;
   min-width: 0;
   margin-block: auto;
-  padding: 28px;
+  padding: var(--space-6);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   background: var(--bg-surface);
@@ -115,7 +115,7 @@
 .auth-note {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
+  gap: var(--space-2);
   color: var(--text-muted);
   font-size: var(--type-fact);
   line-height: 1.5;
@@ -153,7 +153,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-top: 14px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
   color: var(--text-muted);
   font-size: var(--text-xs);
@@ -170,7 +170,7 @@
   }
 
   .auth-topbar .theme-segment-btn {
-    padding: 0 7px;
+    padding: 0 var(--space-2);
   }
 }
 
@@ -184,7 +184,7 @@
   }
 
   .auth-card {
-    padding: 22px var(--space-5);
+    padding: var(--space-5);
   }
 }
 
@@ -193,4 +193,10 @@
   .auth-card { gap: var(--space-3); padding-block: var(--space-4); }
   .auth-form { gap: var(--space-2); }
 }
+}
+
+@media (pointer: coarse) {
+  .auth-topbar .theme-segment { height: auto; min-height: calc(2 * var(--space-6)); }
+  .auth-topbar .theme-segment-btn { height: auto; min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
+  .auth-help summary { min-height: calc(2 * var(--space-6)); }
 }

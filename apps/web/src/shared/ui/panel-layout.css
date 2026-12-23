@@ -37,7 +37,8 @@
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  height: 44px;
+  height: auto;
+  min-height: calc(2 * var(--space-6));
   flex: none;
   padding: 0 var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-default);
@@ -45,20 +46,23 @@
 .bench-nav,
 .bench-stepper,
 .bench-modes,
-.bench-bar button,
 .bench-facts {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .bench-bar button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
   border: 0;
   color: var(--text-secondary);
   font-size: 12px;
   background: transparent;
   border-radius: 6px;
-  padding: 5px 7px;
+  padding: var(--space-2) var(--space-3);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -71,14 +75,15 @@
   cursor: default;
 }
 /* Keep navigation actions aligned. Tabs retain the full selection-line height. */
-.bench .bench-bar :is(.bench-actions, .bench-nav) button {
-  height: 30px;
-  min-height: 30px;
-  min-width: 30px;
+.bench .bench-bar :is(.bench-actions, .bench-nav) button,
+.bench .bench-bar .dock-resume {
+  min-inline-size: calc(2 * var(--space-6));
+  min-block-size: calc(2 * var(--space-6));
   justify-content: center;
   padding-block: 0;
 }
 .bench-close {
+  flex: none;
   justify-self: end;
 }
 .bench .detail-section-title {
@@ -111,23 +116,14 @@
 @media (max-width: 990px) {
   .bench-bar {
     grid-template-columns: 1fr auto auto;
-    gap: 6px;
-    padding-inline: 8px;
+    gap: var(--space-2);
+    padding-inline: var(--space-2);
   }
 }
 @media (max-width: 760px) {
   .bench-bar {
     grid-template-columns: 1fr auto;
-    height: auto;
-    gap: 4px;
-    padding-block: 6px;
-  }
-  .bench .bench-bar :is(.bench-actions, .bench-nav) button {
-    min-width: 32px;
-    height: 32px;
-  }
-  .bench-bar button {
-    padding-inline: 5px;
+    gap: var(--space-2);
   }
 }
 /* The left rail is a single reading surface. */
@@ -201,7 +197,7 @@
   align-items: center;
   gap: var(--space-1);
   height: 24px;
-  padding: 0 7px;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-xs);
   background: transparent;

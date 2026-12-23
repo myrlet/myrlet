@@ -12,7 +12,9 @@ export function SelectionLine({ value }: { value: string | null }) {
     if (!(selected instanceof HTMLElement)) return;
     const measure = () => {
       // Offset geometry stays local even as the enclosing dialog scales in.
-      line.style.transform = `translateX(${selected.offsetLeft}px) scaleX(${selected.offsetWidth})`;
+      // Filters and tabs can wrap. Anchor the underline to the selected row.
+      const y = selected.offsetTop + selected.offsetHeight - group.clientHeight;
+      line.style.transform = `translate(${selected.offsetLeft}px, ${y}px) scaleX(${selected.offsetWidth})`;
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { ActivityItem } from "../../api/types";
+import type { ActivityItem, RoundSummary } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { ActivityUiCacheProvider } from "../../state/ActivityUiCacheContext";
 import { emptyRoundStats, makeTaskRecord } from "../../test/fixtures";
@@ -207,6 +207,64 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     const values = Array.from(row.querySelectorAll(".activity-io-value"), (element) => element.textContent);
     expect(values).toEqual(["test failed: exit 101", "cargo test"]);
     expect(row.textContent).toContain("Bash");
+  });
+
+  it("draws reported durations on one shared scale per Round and leaves unknown durations unmarked", () => {
+    const task = makeTaskRecord("duration-scale", {
+      status: "running",
+      activityCount: 4,
+      rounds: emptyRoundStats({ current: 2, observed: 2, settled: 1 }),
+    });
+    const items: ActivityItem[] = [
+      { seq: 1, kind: "toolCall", roundNumber: 1, data: { name: "Bash", status: "completed", durationMs: 25 } },
+      { seq: 2, kind: "toolCall", roundNumber: 1, data: { name: "Edit", status: "completed", durationMs: 75 } },
+      { seq: 3, kind: "reasoning", roundNumber: 1, data: { status: "completed" } },
+      { seq: 4, kind: "toolCall", roundNumber: 2, data: { name: "Bash", status: "running", durationMs: 50 } },
+    ];
+    const rounds: RoundSummary[] = [
+      { taskId: task.id, number: 1, startedAtMs: 0, endedAtMs: 1000, reason: "idle",
+        requestId: null, usage: null, completedSteps: 0, knownSteps: 0, hasResult: false },
+      { taskId: task.id, number: 2, startedAtMs: 1000, endedAtMs: null, reason: null,
+        requestId: null, usage: null, completedSteps: 0, knownSteps: 0, hasResult: false },
+    ];
+    const view = render(
+      <ActivityTabView task={task} activity={makeActivityState(items)} rounds={rounds}
+        initialFilter="all" onCopyText={vi.fn()} />,
+    );
+    const row = (seq: number) => view.container.querySelector<HTMLElement>(`li[data-seq="${seq}"]`)!;
+    expect(row(1).querySelector<HTMLElement>(".activity-duration-track > i")?.style.width).toBe("2.5%");
+    expect(row(2).querySelector<HTMLElement>(".activity-duration-track > i")?.style.width).toBe("7.5%");
+    expect(row(3).querySelector(".activity-duration-track")).toBeNull();
+    expect(row(4).querySelector<HTMLElement>(".activity-duration-track > i")?.style.width).toBe("100%");
+    expect(row(1).querySelector(".activity-duration-badge")?.textContent).toBe("25ms");
+    expect(row(4).querySelector(".activity-duration-badge")?.textContent).toBe("50ms");
+    expect(row(1).querySelector(".activity-toggle")?.getAttribute("aria-label")).toContain("25ms");
+  });
+
+  it("totals a folded tool batch only when every member reported a duration", () => {
+    const timed: ActivityItem[] = [
+      { seq: 1, kind: "toolCall", data: { name: "Read", status: "completed", durationMs: 20 } },
+      { seq: 2, kind: "toolCall", data: { name: "Read", status: "completed", durationMs: 30 } },
+    ];
+    const view = render(
+      <ActivityTabView task={makeTaskRecord("batch-duration", { activityCount: 2 })}
+        activity={makeActivityState(timed)} onCopyText={vi.fn()} />,
+    );
+    expect(view.container.querySelector(".tool-batch .activity-duration-track > i")?.getAttribute("style"))
+      .toContain("width: 100%");
+    expect(view.container.querySelector(".tool-batch .activity-duration-badge")?.textContent).toBe("50ms");
+    view.unmount();
+
+    const incomplete: ActivityItem[] = [
+      timed[0],
+      { seq: 2, kind: "toolCall", data: { name: "Read", status: "completed" } },
+    ];
+    render(
+      <ActivityTabView task={makeTaskRecord("batch-unknown", { activityCount: 2 })}
+        activity={makeActivityState(incomplete)} onCopyText={vi.fn()} />,
+    );
+    expect(document.querySelector(".tool-batch .activity-duration-track")).toBeNull();
+    expect(document.querySelector(".tool-batch .activity-duration-badge")).toBeNull();
   });
 
   it("renders an oversized item as its own omitted kind and points to the archive", () => {
@@ -424,6 +482,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     // The metadata-only block keeps its observations and states the absence explicitly.
     fireEvent.click(metadataOnly?.querySelector(".activity-toggle") as Element);
     expect(metadataOnly?.textContent).toContain("1.2s");
+    expect(metadataOnly?.querySelectorAll(".activity-duration-badge")).toHaveLength(1);
+    expect(metadataOnly?.querySelector(".activity-meta-line")?.textContent).not.toContain("1.2s");
     expect(metadataOnly?.textContent).toContain("~40 tokens");
     expect(metadataOnly?.textContent).toContain("No reasoning text or provider display summary was supplied");
 
@@ -1040,6 +1100,8 @@ describe("ActivityTabView issue 355 presentation", () => {
     fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
     expect(shownSeqs()).toEqual(["1", "4"]);
     expect(container.querySelector(".activity-count")?.textContent).toBe("2/4");
+    expect(screen.getAllByRole("button", { name: "View surrounding records" })).toHaveLength(1);
+    fireEvent.click(row(4)?.querySelector(".activity-toggle") as Element);
     expect(screen.getAllByRole("button", { name: "View surrounding records" })).toHaveLength(2);
 
     fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
@@ -1147,7 +1209,11 @@ describe("ActivityTabView issue 355 presentation", () => {
     expect(container.textContent).not.toContain("SECRET_");
 
     const group = container.querySelector(".activity-reasoning-group");
-    expect(group?.textContent).toContain("2 reasoning steps · no summary supplied · 2.0s · ~50 tokens");
+    const groupSummary = group?.querySelector(":scope > details > summary");
+    expect(groupSummary?.querySelector(".log-summary")?.textContent).toBe(
+      "2 reasoning steps · no summary supplied · ~50 tokens",
+    );
+    expect(groupSummary?.querySelector(".activity-duration-badge")?.textContent).toBe("2.0s");
     expect(container.querySelector<HTMLElement>('li[data-seq="1"]')?.textContent).toContain(
       "No summary supplied · 1.2s · ~40 tokens",
     );

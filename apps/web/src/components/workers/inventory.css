@@ -10,7 +10,7 @@
 .worker-backend-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -20,7 +20,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 7px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
@@ -56,7 +56,7 @@
   display: inline-flex;
   align-items: center;
   height: 18px;
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-md);
   font-size: var(--text-2xs);
   font-weight: 500;
@@ -77,8 +77,19 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex: none;
+}
+
+.fleet-contact .bench-id,
+.worker-grant .bench-copy,
+.worker-detail-actions button,
+.worker-confirm button,
+.worker-edit-form button,
+.fleet-rail header .button,
+.fleet-pinned button {
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
 }
 
 .worker-view-tasks {
@@ -90,15 +101,20 @@
 .worker-edit-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: var(--space-3) 14px;
+  gap: var(--space-4);
+  padding: var(--space-4);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-well);
 }
 
+.worker-edit-form .field {
+  gap: var(--space-2);
+}
+
 .worker-edit-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding-top: var(--space-1);
@@ -106,8 +122,10 @@
 
 .worker-tier-segment {
   display: inline-flex;
+  flex-wrap: wrap;
   align-self: flex-start;
-  gap: 1px;
+  max-width: 100%;
+  gap: 0;
   padding: 2px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -115,7 +133,12 @@
 }
 
 .worker-tier-option {
-  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
+  height: auto;
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius-xs);
@@ -137,8 +160,9 @@
 
 .worker-confirm {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 /* --- Slot section ----------------------------------------------------- */
@@ -181,7 +205,7 @@
 .worker-slot-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -191,9 +215,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   position: relative;
-  padding: 9px 5px;
+  padding: var(--space-2) var(--space-1);
   border-radius: var(--radius-sm);
 }
 
@@ -211,7 +235,7 @@
 .worker-capability-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -222,7 +246,7 @@
   color: var(--text-muted);
 }
 .fleet-nav > span {
-  padding-inline: 12px;
+  padding-inline: var(--space-3);
   border-left: 1px solid var(--border-default);
 }
 .fleet-rail,
@@ -231,7 +255,7 @@
   overscroll-behavior: contain;
 }
 .fleet-rail {
-  padding: 20px 12px;
+  padding: var(--space-5) var(--space-3);
   border-right: 1px solid var(--border-default);
   background: var(--bg-canvas);
 }
@@ -248,7 +272,7 @@
 .execution-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .fleet-rail header,
@@ -258,7 +282,7 @@
   justify-content: space-between;
 }
 .fleet-rail header {
-  padding: 0 5px;
+  padding: 0 var(--space-1);
 }
 .fleet-rail h2,
 .fleet-main h2,
@@ -292,7 +316,8 @@
   background: transparent;
   border: 0;
   padding: var(--space-1);
-  min-height: var(--control-compact);
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
   border-radius: var(--radius-md);
   color: var(--text-secondary);
   font-size: 11px;
@@ -342,7 +367,7 @@
 }
 .fleet-main {
   container: fleet / inline-size;
-  padding: var(--space-6) clamp(var(--space-5), 2.5vw, 32px);
+  padding: var(--space-6);
 }
 .fleet-main .worker-detail {
   width: 100%;
@@ -350,7 +375,7 @@
   margin-inline: auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
+  gap: var(--space-4);
 }
 .fleet-identity,
 .fleet-name,
@@ -368,24 +393,22 @@
 .fleet-contact {
   color: var(--text-muted);
   font-size: 12px;
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 .fleet-identity .worker-detail-actions { max-width: 100%; }
 @container fleet (max-width: 310px) {
   .fleet-identity .worker-detail-actions { gap: var(--space-1); }
-  .worker-detail-actions .button-sm { padding-inline: 6px; }
-  .worker-detail-actions .worker-edit-action { min-width: var(--control-default); padding-inline: var(--space-1); }
+  .worker-detail-actions .button-sm { padding-inline: var(--space-2); }
+  .worker-detail-actions .worker-edit-action { padding-inline: var(--space-1); }
   .worker-detail-actions .worker-edit-action > span { display: none; }
 }
 .worker-detail-actions .activity-util-btn {
-  width: 28px;
-  height: 28px;
   border: 1px solid var(--border-default);
   border-radius: 6px;
 }
 .worker-pair-dialog.worker-tool {
   width: min(480px, 92vw);
-  padding: 18px;
+  padding: var(--space-4);
   background: var(--bench-raised);
 }
 .worker-tool:has(.json-body) {
@@ -397,12 +420,16 @@
   background: transparent;
 }
 .worker-tool header {
-  margin-bottom: 14px;
+  margin-bottom: var(--space-4);
 }
 @media (max-height: 420px) {
-  .worker-pair-dialog.worker-tool { padding: var(--space-2) var(--space-4); }
+  .worker-pair-dialog.worker-tool {
+    max-height: calc(100dvh - var(--space-4));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-2) var(--space-4);
+  }
   .worker-tool header { margin-bottom: var(--space-1); }
-  .worker-tool .worker-edit-form { gap: var(--space-1); }
   .worker-tool .worker-edit-actions { padding-block: var(--space-1); }
 }
 .worker-tool .json-body .detail-section-title {
@@ -410,7 +437,7 @@
 }
 .fleet-strip {
   font-size: 12px;
-  gap: 6px var(--space-3);
+  gap: var(--space-2) var(--space-3);
   flex-wrap: wrap;
   color: var(--text-secondary);
 }
@@ -430,17 +457,16 @@
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   gap: var(--space-5);
 }
-.fleet-runtime > h3,
-.fleet-executions > header {
-  margin-bottom: 16px;
+.fleet-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
 }
-.runtime-part + .runtime-part {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--border-subtle);
+.fleet-executions > header {
+  margin-bottom: var(--space-4);
 }
 .runtime-part .worker-backend-row {
-  padding: 5px 0;
+  padding: var(--space-1) 0;
   border: 0;
   background: transparent;
 }
@@ -511,7 +537,7 @@
   color: var(--text-muted);
   font-size: 11px;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .worker-claim .execution-meta {
   gap: var(--space-1) var(--space-2);
@@ -526,7 +552,7 @@
 }
 @media (max-width: 760px) {
   .fleet-rail {
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
     border-right: 0;
     border-bottom: 1px solid var(--border-default);
     max-height: 35dvh;
@@ -535,7 +561,7 @@
     font-size: 14px;
   }
   .fleet-filters {
-    margin: 6px 0;
+    margin: var(--space-1) 0;
   }
   .fleet-list {
     container: inventory / inline-size;
@@ -568,7 +594,7 @@
     flex: none;
   }
   .fleet-main {
-    padding: 16px;
+    padding: var(--space-4);
   }
   .fleet-name h2 {
     font-size: 17px;
@@ -578,12 +604,12 @@
 .fleet-row:focus:not(:focus-visible) {
   outline: none;
 }
-.fleet-enrollment {margin-top:5px;line-height:1.5;font-size:11px;}
+.fleet-enrollment {margin-top:var(--space-1);line-height:1.5;font-size:11px;}
 .fleet-main :is(.worker-active-task-list, .worker-slot-row, .worker-backend-list, .worker-backend-row, .fleet-runtime,.fleet-executions) {background:none;border:0;box-shadow:none;}
 .fleet-main :is(.worker-slot-row,.worker-backend-row):hover {background:var(--bg-hover);}
 
 .fleet-main .worker-claim + .worker-claim {border-top: 1px solid var(--border-subtle);}
-.fleet-main .worker-backend-row {padding-inline:5px;}
+.fleet-main .worker-backend-row {padding-inline:var(--space-1);}
 
 .worker-grant {
   display: flex;

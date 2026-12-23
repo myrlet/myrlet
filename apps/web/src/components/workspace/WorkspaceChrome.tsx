@@ -280,7 +280,7 @@ export function WorkspaceChrome({
           >
             <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
             <Server className="fleet-trigger-icon" size={13} aria-hidden />
-            {offlineCount && !nonHealthy ? <>{offlineCount} <span>{offlineCount === 1 ? "worker" : "workers"}</span> offline</> : <><span>Workers</span> {workerTotalLabel}</>}
+            {offlineCount && !nonHealthy ? <>{offlineCount} <span className="fleet-label">{offlineCount === 1 ? "worker" : "workers"} offline</span></> : <><span>Workers</span> {workerTotalLabel}</>}
           </button>
           <TelemetryRibbon
             mix={mix}

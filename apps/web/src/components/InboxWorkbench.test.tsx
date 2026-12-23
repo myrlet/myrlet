@@ -164,9 +164,15 @@ it("leads with the message and keeps task identity and the sending Worker access
   const { onOpenTask } = open();
   const rows = messageButtons();
   expect(rows[0].textContent).toMatch(/Studio.*Handoff/);
+  expect(rows[0].textContent).toContain("#d-task");
   expect(rows[0].getAttribute("aria-label")).toContain("Release notes");
   expect(rows[1].textContent).toMatch(/Studio.*Independent message/);
+  expect(rows[1].textContent).toContain("#r-task");
   fireEvent.click(rows[1]);
+  const article = screen.getByRole("article");
+  expect(within(article).getByText("#r-task")).toBeTruthy();
+  expect(article.textContent?.match(/#r-task/g)).toHaveLength(1);
+  expect(rows[1].textContent).not.toContain("#r-task");
   fireEvent.click(screen.getByRole("button", { name: "Open task other-task" }));
   expect(onOpenTask).toHaveBeenCalledWith("other-task");
 });
@@ -308,9 +314,19 @@ it("finds an older task decision without opening an unrelated notice", () => {
   expect(screen.getByRole("form", { name: "Decision request" })).toBeTruthy();
   expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
   expect(messageButtons()).toHaveLength(3);
-  fireEvent.click(screen.getByRole("button", { name: "This task only" }));
+  const all = screen.getByRole("button", { name: "All tasks" });
+  const only = screen.getByRole("button", { name: "Only #d-task" });
+  expect(all.getAttribute("aria-pressed")).toBe("true");
+  expect(only.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(only);
+  expect(only.getAttribute("aria-pressed")).toBe("true");
+  expect(all.getAttribute("aria-pressed")).toBe("false");
   expect(messageButtons()).toHaveLength(2);
   expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(all);
+  expect(all.getAttribute("aria-pressed")).toBe("true");
+  expect(only.getAttribute("aria-pressed")).toBe("false");
+  expect(messageButtons()).toHaveLength(3);
 });
 
 it("keeps an incoming answer visible until collapse and blocks stale submission", () => {

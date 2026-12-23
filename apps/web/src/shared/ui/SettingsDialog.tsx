@@ -40,9 +40,11 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
         </IconButton>
         <IconButton ref={close} label={`Close ${label}`} title="Close (Esc)" onClick={onClose}><X size={16} aria-hidden /></IconButton>
       </header>
-      {error && <div className="alert alert-error flex items-center justify-between gap-2 mx-4 mt-2" role="alert">
-        <span>{error}</span>
-        <Button size="sm" onClick={onRefresh} disabled={busy}>Retry</Button>
+      {error && <div className="px-4 pt-2">
+        <div className="alert alert-error flex items-center justify-between gap-2" role="alert">
+          <span>{error}</span>
+          <Button size="sm" onClick={onRefresh} disabled={busy}>Retry</Button>
+        </div>
       </div>}
       {children}
     </Dialog>

@@ -48,7 +48,7 @@
 .dialog-heading {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--space-1);
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -71,7 +71,7 @@
 .dialog-body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
   flex: 1 1 auto;
   min-height: 0;
   padding: var(--space-4) var(--surface-inline-inset);
@@ -127,7 +127,7 @@
 
 /* Top-level render boundary: a calm panel, never a blank page. */
 .error-boundary {
-  width: min(560px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 2 * var(--space-4)));
   margin: max(10vh, 48px) auto;
 }
 

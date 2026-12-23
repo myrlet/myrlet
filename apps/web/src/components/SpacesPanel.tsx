@@ -207,13 +207,14 @@ export function SpacesPanel({
 
         {canManage ? (
           <form
+            className="flex flex-col gap-4"
             aria-label="Add Space"
             onSubmit={(event) => {
               event.preventDefault();
               void create();
             }}
           >
-            <div className="field-group">
+            <div className="field-group flex flex-col gap-2">
               <label className="field-label" htmlFor="space-id-input">
                 Space ID
               </label>
@@ -237,7 +238,7 @@ export function SpacesPanel({
               </span>
             </div>
 
-            <div className="field-group">
+            <div className="field-group flex flex-col gap-2">
               <label className="field-label" htmlFor="space-name-input">
                 Display name
               </label>
@@ -261,7 +262,7 @@ export function SpacesPanel({
               </p>
             ) : null}
 
-            <div className="mt-2">
+            <div>
               <Button type="submit" variant="primary" size="sm" disabled={busy === "create"}>
                 {busy === "create" ? "Adding…" : "Add space"}
               </Button>

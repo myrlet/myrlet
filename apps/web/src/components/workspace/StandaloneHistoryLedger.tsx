@@ -182,7 +182,7 @@ export function StandaloneHistoryLedger({
             <Archive size={12} aria-hidden /><span className="visually-hidden">Archived </span>
           </span>}
           {task.kind === "coordination" && (
-            <span className="list-panel-archived-tag mr-1" title={taskStateMeta(task).description}>Group</span>
+            <span className="list-panel-archived-tag" title={taskStateMeta(task).description}>Group</span>
           )}
           {task.status === "failed" && <strong>Failed</strong>}
           <span className="history-task-name" title={model.title}>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}

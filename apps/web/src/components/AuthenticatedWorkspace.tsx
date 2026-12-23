@@ -152,6 +152,13 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const historyOpen = standaloneHistoryCount > 0 &&
     (historyChoice?.space === currentSpace ? historyChoice.open : historyOnly);
   const historyChosenOpen = historyChoice?.space === currentSpace && historyChoice.open;
+  const returnFromInbox = useCallback(() => {
+    if (!historyOpen) return;
+    const ledger = workspaceRef.current?.querySelector(".history-ledger-drawer");
+    const target = ledger?.querySelector<HTMLElement>(".history-ledger-row[data-returned]") ??
+      ledger?.querySelector<HTMLElement>('input[type="search"], .history-ledger-row');
+    target?.focus({ preventScroll: true });
+  }, [historyOpen]);
   const setHistoryOpen = useCallback(
     (open: boolean) => setHistoryChoice({ space: currentSpace, open }),
     [currentSpace],
@@ -238,11 +245,12 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   // Keep the originating reader mounted underneath the inspector so its tab,
   // relation trail, scroll position and focus target survive a round trip.
-  const taskPanel = reading && (
+  const taskPanel = (decisionQuestion?: string) => reading && (
     <Suspense fallback={loading}>
       <TaskWorkbench
         hub={hub}
         nav={navigation}
+        decisionQuestion={decisionQuestion}
         onCopyText={copyText}
         fallbackRef={listTriggerRef}
         onInspectWorkers={() => fromWorkers ? clearSelection() : setInspection(reading)}
@@ -279,7 +287,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         onFocusWorker={focusWorkerTasks}
         onCopyText={copyText}
       >
-        {fromWorkers && taskPanel}
+        {fromWorkers && taskPanel()}
       </WorkersWorkbench>
     </Suspense>
   ) : null;
@@ -382,7 +390,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               searchSession={hub}
             />
             <Suspense fallback={loading}>
-              {!fromWorkers && !fromInbox && taskPanel}
+              {!fromWorkers && !fromInbox && taskPanel()}
               {chatOpen && (
                 <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
                   focusMessageId={source?.id} workers={workers} canPost={canWrite} feed={feed}
@@ -405,10 +413,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                   focusMessageId={inboxMessageId}
                   readOnly={readOnly}
                   fallbackRef={inboxTriggerRef}
+                  onReturnToHistory={historyOpen ? returnFromInbox : undefined}
                   onOpenTask={id => navigation.open(id, "Inbox")}
                   onClose={closeSurface}
                 >
-                  {fromInbox && !fromWorkers && taskPanel}
+                  {fromInbox && !fromWorkers ? question => taskPanel(question) : undefined}
                 </InboxWorkbench>
               )}
             </Suspense>

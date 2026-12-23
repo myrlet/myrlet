@@ -55,7 +55,7 @@
 
 .settings-divider {
   height: 1px;
-  margin: 5px 0;
+  margin: var(--space-1) 0;
   background: var(--border-subtle);
 }
 
@@ -98,7 +98,7 @@
 .settings-trust {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 0;
 }
 
 .settings-menu-item[role="menuitemcheckbox"]:disabled {
@@ -139,7 +139,7 @@
 }
 
 .settings-hint {
-  margin: var(--space-1) 6px 2px;
+  margin: var(--space-1) var(--space-2) 2px;
   color: var(--text-muted);
   font-size: var(--text-2xs);
   line-height: 1.45;
@@ -265,4 +265,9 @@
   background: var(--accent);
   inset: 5px 4px auto auto;
   box-shadow: 0 0 0 2px var(--bg-surface);
+}
+
+@media (pointer: coarse) {
+  .theme-segment-btn, .inbox-trigger { width: auto; height: auto; min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
+  .island-token-clear { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
 }

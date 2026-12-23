@@ -84,8 +84,8 @@ export function WorkspaceViewStack({
   const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
 
   useEffect(() => {
-    // Modal readers (including the finder) should return to the same History row.
-    if (historyOpen && (surface === "inbox" || surface === "chat" || surface === "documents")) setHistoryOpen(false);
+    // Inbox is a temporary reader. Leave History mounted at its current row.
+    if (historyOpen && (surface === "chat" || surface === "documents")) setHistoryOpen(false);
   }, [surface, historyOpen, setHistoryOpen]);
   const [flyToTaskId, setFlyToTaskId] = useState<string | null>(null);
   const located = useWorkspaceStore(s => s.locatedTaskId);

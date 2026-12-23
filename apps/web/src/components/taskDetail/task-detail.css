@@ -2,7 +2,7 @@
 .detail-body {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-4);
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
@@ -41,8 +41,8 @@
 .detail-error {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  padding: 10px 10px 10px var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--status-cancelled-border);
   border-radius: var(--radius-md);
   background: var(--status-cancelled-bg);
@@ -53,13 +53,13 @@
 
 .detail-error > svg {
   flex: none;
-  margin-top: 2px;
+  margin-top: calc(var(--space-1) / 2);
 }
 
 .detail-error-body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -77,7 +77,7 @@
 .detail-error-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-1);
   flex: none;
 }
 
@@ -112,9 +112,9 @@
 .activity-search {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 140px;
-  height: 28px;
+  height: var(--control-compact);
   padding: 0 var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -195,7 +195,7 @@
 /* The step's own recorded duration, right-aligned; empty when unreported. */
 .overview-plan-duration { justify-self: end; min-width: 3.5ch; text-align: right; color: var(--text-muted); }
 .overview-plan-detail {
-  margin: 0 0 7px;
+  margin: 0 0 var(--space-2);
   padding-inline: var(--space-6);
   color: var(--text-muted);
   font-size: var(--type-fact);
@@ -206,7 +206,8 @@
 .overview-plan-toggle {
   display: block;
   width: 100%;
-  padding: 3px 0;
+  min-height: calc(2 * var(--space-6));
+  padding: var(--space-2) 0;
   list-style: none;
   cursor: pointer;
 }
@@ -215,9 +216,9 @@
 .overview-plan-section[data-historical] .overview-plan-mark {
   color: var(--text-secondary);
 }
-.overview-plan-section h3 { font-size: var(--type-body); margin: 0 0 6px; }
+.overview-plan-section h3 { font-size: var(--type-body); margin: 0 0 var(--space-2); }
 
-.plan-meter { display: flex; gap: 0.5px; width: 100%; height: 4px; margin: 5px 0 var(--space-1); border-radius: var(--radius-xs); overflow: hidden; background: var(--bg-well); }
+.plan-meter { display: flex; gap: 0; width: 100%; height: 4px; margin: var(--space-1) 0; border-radius: var(--radius-xs); overflow: hidden; background: var(--bg-well); }
 .plan-meter > span { display: block; flex: 0 1 auto; min-width: 0; height: 100%; background: var(--text-muted); opacity: 0.32; }
 .plan-meter > span[data-status="done"] { background: var(--status-online-fg); opacity: 1; }
 .plan-meter > span[data-status="running"] { background: var(--status-dispatched-fg); opacity: 1; }
@@ -229,14 +230,20 @@
 .task-section-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
   gap: var(--space-1);
-  min-height: 24px;
+  min-width: calc(2 * var(--space-6));
+  min-height: calc(2 * var(--space-6));
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--accent);
   font: inherit;
   font-size: var(--type-fact);
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 .task-section-link:hover { text-decoration: underline; }
@@ -246,18 +253,18 @@
 }
 .task-deliverable-list {
   display: grid;
-  gap: 2px;
-  margin: 7px 0 0;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
 }
 .task-deliverable {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-2);
   min-width: 0;
   min-height: 36px;
-  padding: 5px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
   text-decoration: none;
@@ -265,7 +272,7 @@
 .task-deliverable:hover { background: var(--bg-hover); }
 .task-deliverable > svg:last-child { flex: none; color: var(--text-muted); }
 .task-deliverable-icon { display: grid; place-items: center; flex: none; color: var(--accent); }
-.task-deliverable-copy { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
+.task-deliverable-copy { display: flex; flex: 1; flex-direction: column; gap: var(--space-1); min-width: 0; }
 .task-deliverable-copy strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -345,7 +352,7 @@
 .activity-trailing-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex: none;
 }
 
@@ -353,6 +360,33 @@
   font-size: var(--text-2xs);
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+.activity-duration-track {
+  display: block;
+  flex: none;
+  inline-size: calc(4 * var(--space-4));
+  block-size: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+}
+.activity-duration-track > i {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--border-strong);
+}
+.activity-row[data-status="running"]:not([data-error]) .activity-duration-track > i {
+  background: var(--status-running-fg);
+}
+.activity-row[data-error] .activity-duration-track > i { background: var(--status-cancelled-fg); }
+.activity-row[data-error] .activity-duration-badge { color: var(--status-cancelled-fg); }
+@container reader (max-width: 500px) {
+  .activity-duration-track { inline-size: calc(3 * var(--space-4)); }
+}
+@container reader (max-width: 360px) {
+  .activity-duration-track { inline-size: calc(2 * var(--space-4)); }
 }
 
 .round-row { position: relative; }

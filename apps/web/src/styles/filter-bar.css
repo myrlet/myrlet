@@ -15,7 +15,7 @@
 .perspective-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-1);
   height: 24px;
   padding: 0 var(--space-2);
   border: 0;
@@ -90,4 +90,8 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .filter-status-bar > span { transition: transform var(--duration-base) var(--ease-out); }
+}
+
+@media (pointer: coarse) {
+  .perspective-btn, .filter-status-option { height: auto; min-height: calc(2 * var(--space-6)); }
 }

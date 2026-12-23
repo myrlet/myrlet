@@ -14,7 +14,7 @@ import { workerState } from "./workerFilters";
 import { TaskCardStatus } from "../StatusBadge";
 import { isTaskTerminal } from "../../model/taskState";
 import { workerLabel } from "../../model/workerPresence";
-import { Tooltip } from "../../shared/ui/Tooltip";
+import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
 import { formatCompactDateTime, formatDurationMs, slotLabel } from "../../format";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 
@@ -22,41 +22,59 @@ type Interval = { point?: boolean; settled?: boolean; start: number; end: number
 
 const ticks = [0, 25, 50, 75, 100];
 
-/** Only the bar geometry is clipped. The tooltip describes the original interval. */
-function SlotSegment({ interval, since, now, onOpen, labelWidth }: {
-  interval: Interval; since: number; now: number; labelWidth: number; onOpen?: (id: string) => void;
-}) {
-  const { task, start, end, round, state } = interval;
-  const percent = (time: number) => Math.min(100, Math.max(0, 100 * (time - since) / (now - since)));
-  const left = percent(state === "Failed" ? end : start);
-  const handle = task.handle ? `@${task.handle}` : task.title.match(/^#\d+\b/)?.[0] ?? `#${task.id.slice(-6)}`;
-  if (interval.point) {
-    const stamp = formatCompactDateTime(start, "second");
-    const label = `${handle} · Round ${round} · Last observed ${state} · Started ${stamp} · End unknown`;
-    return <Tooltip label={`${task.title} · ${label}`}>
-      <button type="button" className="timeline-point" data-before={left > 50 || undefined}
-        onClick={() => onOpen?.(task.id)} aria-label={`Open ${task.title} · ${label}`}
-        style={{ left: `${left}%` }}>
-        <span className="truncate">{stamp}<span className="point-handle"> · {handle}</span></span>
-      </button>
-    </Tooltip>;
-  }
-  const range = `${formatCompactDateTime(start, "second")} → ${formatCompactDateTime(end, "second")}`;
-  const info = `${handle} · Round ${round} · ${state}`;
-  const duration = formatDurationMs(end - start);
-  return <Tooltip label={<span className="slot-tip">
-    <strong>{task.title}</strong><span>{info}</span><span>{range} · {duration}</span>
-    <span>Open Task ↗</span>
-  </span>}>
-    <button type="button" data-state={state} onClick={() => onOpen?.(task.id)}
-      aria-label={`Open ${task.title} · ${info} · ${range} · ${duration}`}
-      style={{ left: `${left}%`, width: `${percent(end) - left}%` }}>
-      {state === "Running" && labelWidth >= Math.max(56, handle.length * 7 + 12) && <span>{handle}</span>}
-    </button>
-  </Tooltip>;
+type Marker = { at: number; label: string; kind: "merged" | "rework" | "pr" | "round" };
+type LaneEvent = Marker & { task: SnapshotTaskSummary };
+
+function intervalLabel({ task, start, end, state, point, round }: Interval) {
+  const stamp = formatCompactDateTime(start, "second");
+  const info = `${task.title} · Round ${round}`;
+  return point ? `${info} · Last observed ${state} · Started ${stamp} · End unknown`
+    : `${info} · ${state} · ${stamp} → ${formatCompactDateTime(end, "second")} · ${formatDurationMs(end - start)}`;
 }
 
-type Marker = { at: number; label: string; kind: "merged" | "rework" | "pr" | "round" };
+// The lane is the hit target. The marks retain their time coordinates even
+// when several boundaries occupy one pixel. Each observation stays reachable.
+function LaneTrack({ label, intervals, events, since, now, width, onOpen }: {
+  label: string; intervals: Interval[]; events: LaneEvent[]; since: number; now: number;
+  width: number; onOpen: TimelineProps["onOpen"];
+}) {
+  const percent = (at: number) => Math.max(0, Math.min(100, 100 * (at - since) / (now - since)));
+  const entries = [
+    ...intervals.map(row => ({ task: row.task, at: row.start, label: intervalLabel(row) })),
+    ...events.filter(event => event.kind !== "round").map(({ task, at, label }) => ({
+      task, at, label: `${task.title} · ${label} · ${formatCompactDateTime(at, "second")}`,
+    })),
+  ].sort((a, b) => a.at - b.at);
+  const first = entries[0];
+  const trigger = <button type="button" className="timeline-track"
+    aria-label={entries.length === 1 ? `Open ${first.label}` : `${label} · ${entries.length} events`}
+    title={entries.length === 1 ? first.label : "Choose an event"}
+    onClick={entries.length === 1 ? () => onOpen?.(first.task.id) : undefined}>
+    <span className="timeline-strip" aria-hidden="true">
+      {intervals.map(row => {
+        const { task, start, end, round, state } = row;
+        const left = percent(state === "Failed" ? end : start);
+        const span = percent(end) - left;
+        const handle = task.handle ? `@${task.handle}` : `#${task.id.slice(-6)}`;
+        const key = `${task.id}/${round}/${state}`;
+        return row.point
+          ? <span key={key} className="timeline-point" data-before={left > 50 || undefined} style={{left: `${left}%`}}>
+              <span className="truncate">{formatCompactDateTime(start, "second")}<span className="point-handle"> · {handle}</span></span>
+            </span>
+          : <span key={key} data-state={state} style={{left: `${left}%`, width: `${span}%`}}>
+              {state === "Running" && span * width / 100 >= Math.max(56, handle.length * 7 + 12) && <span>{handle}</span>}
+            </span>;
+      })}
+      {events.map(({ at, kind, task }, i) => <span key={`${task.id}/${at}/${i}`} className="timeline-event"
+        data-kind={kind} style={{left: `${percent(at)}%`}} />)}
+    </span>
+  </button>;
+  if (entries.length === 1) return trigger;
+  return <DropdownMenu label={`${label} events`} trigger={trigger} className="timeline-events">
+    {entries.map(({ task, at, label }, i) => <MenuItem key={`${task.id}/${at}/${i}`}
+      onClick={() => onOpen?.(task.id)}>{label}</MenuItem>)}
+  </DropdownMenu>;
+}
 
 // The latest visible task is a full-size target even when its round is shorter
 // than one pixel. Earlier tasks on the same slot are reachable via J/K.
@@ -157,6 +175,14 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   const hasPoints = intervals.some(row => row.point);
   const incomplete = loaded.some(row => row.point && row.state === "Running");
   const showTime = !!hours;
+  const fixed = showTime && !auto;
+  const occupied = ordered.filter(lane => lane.claim);
+  const allOutside = fixed && occupied.length > 0 && occupied.every(lane => {
+    const claim = lane.claim!;
+    const last = observations.get(claim.id)?.rounds?.at(-1);
+    return !lane.intervals.length && !!last && last.number === claim.rounds.observed &&
+      (last.endedAtMs ?? last.startedAtMs) < since;
+  });
   useLayoutEffect(() => {
     if (!axis.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
@@ -178,7 +204,11 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
       <button aria-pressed={!!hours} aria-expanded={!!hours} onClick={() => { if (!hours) setTimelineWindow("auto"); }}>Timeline</button>
       {!!hours && <><button aria-pressed={auto} title="Fit current rounds or the latest recorded activity within 12 hours" onClick={() => setTimelineWindow("auto")}>Auto-fit</button>
         {([2, 12] as const).map(h => <button key={h} aria-pressed={timelineWindow === h} onClick={() => setTimelineWindow(h)}>{h}h</button>)}
-        {historical && <span className="timeline-stale">Last observed {formatCompactDateTime(now)}</span>}
+        {historical
+          ? <span className="timeline-stale">Last observed {formatCompactDateTime(now)}</span>
+          : <span className="timeline-anchor">{auto
+            ? `Now ${formatCompactDateTime(now)}`
+            : `Through now · ${formatCompactDateTime(since)} → ${formatCompactDateTime(now)}`}</span>}
         {hasPoints && <span className="timeline-stale">○ Start only · end unknown</span>}
         <span className="timeline-key">{["Running", "Idle", "Failed"].map(state =>
           intervals.some(row => !row.point && row.state === state) && <i key={state} data-key={state}>{state}</i>)}</span></>}
@@ -190,6 +220,9 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
           {tick === 100 && !historical ? "now" : formatCompactDateTime(since + duration * tick / 100, seconds ? "second" : "minute").slice(seconds ? -8 : -5)}
         </time>)}</div>}
       </div>
+      {allOutside && <div className="timeline-window-note" role="status">
+        {occupied.length} occupied {occupied.length === 1 ? "slot" : "slots"} retained · before this {hours}h window
+      </div>}
       {groups.map(({ worker, claims }) => {
         const rows = ordered.filter(row => row.id === worker.workerId);
         const hidden = Math.max(0, worker.activeTasks - claims.length);
@@ -202,29 +235,24 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
             const lastRound = claim && observations.get(claim.id)?.rounds?.at(-1);
             const outside = lastRound && lastRound.number === claim?.rounds.observed &&
               (lastRound.endedAtMs ?? lastRound.startedAtMs) < since;
-            const markers: { kind: Marker["kind"]; x: number; taskId?: string; labels: string[] }[] = [];
-            const running = intervals.filter(row => row.state === "Running").sort((a,b) => a.start - b.start);
-            for (const row of running) {
-              const marks = (reports.get(row.task.id) ?? []).filter(r => r.at >= row.start && r.at < row.end);
-              if (row.settled) marks.push({ at: row.end, kind: "round", label: `Round ${row.round} ended` });
-              for (const { at, label, kind } of marks) {
-                if (at < since || at > now) continue;
-                const x = (at - since) / duration;
-                const text = `${label} · ${formatCompactDateTime(at, "second")} · ${row.task.title}`;
-                const prior = markers.at(-1);
-                if (prior && (x - prior.x) * width < 9) {
-                  prior.labels.push(text);
-                  if (kind === "merged" || (prior.kind !== "merged" && (kind === "rework" || prior.kind === "round"))) prior.kind = kind;
-                  if (prior.taskId !== row.task.id) prior.taskId = undefined;
-                } else markers.push({ x, kind, taskId: row.task.id, labels: [text] });
+            // Preserve normal slot traversal unless the lane also contains older tasks.
+            const order = claim && intervals.some(row => row.task.id !== claim.id)
+              ? [...new Set([claim.id, ...intervals.slice().sort((a, b) => b.end - a.end).map(row => row.task.id)])]
+              : undefined;
+            const events: LaneEvent[] = [];
+            for (const row of intervals) {
+              if (row.state !== "Running") continue;
+              for (const mark of reports.get(row.task.id) ?? []) {
+                if (mark.at >= row.start && mark.at < row.end) events.push({ ...mark, task: row.task });
               }
+              if (row.settled && row.end <= now) events.push({ at: row.end, kind: "round", task: row.task, label: `Round ${row.round} ended` });
             }
             return <div className="timeline-lane" key={key} data-task-id={claim?.id} data-status={claim?.status}
               ref={claim ? observeCard : undefined} data-relation={claim && relation?.(claim.id)}
               onMouseEnter={() => onHover?.(claim?.id ?? null)} onMouseLeave={() => onHover?.(null)}>
               <span className="timeline-label">
                 {claim ? <button type="button" className="slot-open" aria-pressed={claim.id === selectedTaskId}
-                  onFocus={() => onHover?.(claim.id)} onBlur={() => onHover?.(null)} onClick={() => onOpen?.(claim.id)}>
+                  onFocus={() => onHover?.(claim.id)} onBlur={() => onHover?.(null)} onClick={() => onOpen?.(claim.id, order)}>
                   <span className="slot-number">{label}</span>
                   {!hours && <span className="dock-identity truncate" aria-hidden="true">{claim.handle ? `@${claim.handle}` : `#${claim.id.slice(-6)}`}</span>}
                   <span className="slot-title" title={claim.title}>{claim.title || claim.id}</span>
@@ -234,22 +262,13 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"
                   onClick={() => onOpenInboxForTask(claim.id)}>{pending === 1 ? "Decision" : `${pending} decisions`}</button>}
               </span>
-              {!!hours && <div>{intervals.map(interval => {
-                const start = Math.max(0, (interval.start - since) / duration);
-                const next = markers.find(mark => mark.x > start);
-                const end = Math.min(next?.x ?? 1, (interval.end - since) / duration);
-                return <SlotSegment key={`${interval.task.id}-${interval.round}-${interval.state}`} interval={interval}
-                  since={since} now={now} onOpen={onOpen} labelWidth={(end - start) * width} />;
-              })}
-                {markers.map(({ x, labels, taskId, kind }) => <button key={`${taskId}/${labels[0]}`}
-                  className="timeline-event" data-kind={kind} style={{ left: `${100 * x}%` }}
-                  title={labels.join("\n")} aria-label={labels.join(" · ")} aria-disabled={!taskId} onClick={() => taskId && onOpen?.(taskId)} />)}
-                {!intervals.length && <span className="slot-no-time">
+              {!!hours && (intervals.length
+                ? <LaneTrack label={label} intervals={intervals} events={events} since={since} now={now} width={width} onOpen={onOpen} />
+                : <span className="slot-no-time">
                   {!lastRound ? "Timing unavailable" : outside
-                    ? `Round ${lastRound.number} ${lastRound.endedAtMs == null ? "started" : "ended"} at ${formatCompactDateTime(lastRound.endedAtMs ?? lastRound.startedAtMs, "second")} · Before window`
+                    ? `Round ${lastRound.number} ${lastRound.endedAtMs == null ? "started" : "ended"} at ${formatCompactDateTime(lastRound.endedAtMs ?? lastRound.startedAtMs, "second")}${allOutside ? "" : " · Before window"}`
                     : "No interval in view"}
-                </span>}
-              </div>}
+                </span>)}
             </div>;
           })}
           {hidden > 0 && <div className="worker-outside-notice" role="status">

@@ -168,7 +168,7 @@ export function WorkersView(props: WorkersViewProps) {
             </div>
           )}
           {canManage && (
-            <Button size="sm" variant="primary" onClick={onOpenPairing}>
+            <Button size="sm" onClick={onOpenPairing}>
               <Plus size={14} />
               Pair worker
             </Button>

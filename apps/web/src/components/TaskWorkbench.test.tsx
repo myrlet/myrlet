@@ -6,7 +6,7 @@ import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { buildTaskRelationIndex } from "../model/taskRelations";
 import type { TaskRecord } from "../api/types";
 import type { WorkspaceHub } from "../state/workspaceHub";
-import { useWorkspaceStore } from "../state/useWorkspaceStore";
+import { useWorkspaceStore, type ReadingSession } from "../state/useWorkspaceStore";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { taskStateOf } from "../model/taskState";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
@@ -15,7 +15,13 @@ import { TaskWorkbench } from "./TaskWorkbench";
 const empty = { current: null };
 const copy = vi.fn();
 const inspect = vi.fn();
-function Harness({ tasks, pending, error }: { tasks: TaskRecord[]; pending?: string; error?: string }) {
+function Harness({ tasks, pending, error, decisionQuestion, origin = "Topology" }: {
+  tasks: TaskRecord[];
+  pending?: string;
+  error?: string;
+  decisionQuestion?: string;
+  origin?: ReadingSession["origin"];
+}) {
   const [id, setId] = useState<string | null>(null);
   const nav = useWorkspaceNavigation(async (next) => setId(next));
   const hub = {
@@ -37,7 +43,7 @@ function Harness({ tasks, pending, error }: { tasks: TaskRecord[]; pending?: str
         onClick={() =>
           nav.open(
             tasks[0].id,
-            "Topology",
+            origin,
             tasks.map((t) => t.id),
           )
         }
@@ -45,7 +51,7 @@ function Harness({ tasks, pending, error }: { tasks: TaskRecord[]; pending?: str
         Open
       </button>
       {nav.reading && (
-        <TaskWorkbench hub={hub} nav={nav} fallbackRef={empty} onCopyText={copy} onInspectWorkers={inspect} />
+        <TaskWorkbench hub={hub} nav={nav} fallbackRef={empty} onCopyText={copy} onInspectWorkers={inspect} decisionQuestion={decisionQuestion} />
       )}
     </>
   );
@@ -424,6 +430,20 @@ it("offers a reported result before the prompt on a quiet live task", async () =
 it("shows non-default claim priority in the Task context", () => {
   const dialog = open(makeTaskRecord("urgent", { task: { priority: "high" } }));
   expect(dialog.querySelector(".bench-context .task-priority")?.textContent).toBe("↑ High");
+});
+
+it("keeps an Inbox decision question as a header line only for an Inbox origin", () => {
+  render(<Harness tasks={[makeTaskRecord("question")]} origin="Inbox" decisionQuestion="Which branch should ship?" />);
+  fireEvent.click(screen.getByText("Open"));
+  const header = screen.getByRole("dialog", { name: "Task workbench" }).querySelector("header.bench-bar")!;
+  expect(within(header as HTMLElement).getByText(/Which branch should ship\?/)).toBeTruthy();
+
+  cleanup();
+  useWorkspaceStore.getState().resetWorkspaceUi();
+  render(<Harness tasks={[makeTaskRecord("outside")]} origin="Topology" decisionQuestion="Which branch should ship?" />);
+  fireEvent.click(screen.getByText("Open"));
+  const outsideHeader = screen.getByRole("dialog", { name: "Task workbench" }).querySelector("header.bench-bar")!;
+  expect(within(outsideHeader as HTMLElement).queryByText(/Which branch should ship\?/)).toBeNull();
 });
 
 it("opens the All filter directly from the execution record", () => {
