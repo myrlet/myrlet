@@ -215,10 +215,14 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
     </div>
     <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={slotMix(workers, tasks).slots} since={since} now={now}>
       <div className="timeline-axis">
-        <span>Slot · Task</span>{!hours && <span className="dock-updated">Last update</span>}
-        {!!hours && <div ref={axis}>{ticks.map(tick => <time key={tick} style={{ left: `${tick}%` }}>
-          {tick === 100 && !historical ? "now" : formatCompactDateTime(since + duration * tick / 100, seconds ? "second" : "minute").slice(seconds ? -8 : -5)}
-        </time>)}</div>}
+        {!hours ? <span className="timeline-slots-head">
+          <span>Slot · Task</span><span className="dock-updated">Last update</span>
+        </span> : <>
+          <span>Slot · Task</span>
+          <div ref={axis}>{ticks.map(tick => <time key={tick} style={{ left: `${tick}%` }}>
+            {tick === 100 && !historical ? "now" : formatCompactDateTime(since + duration * tick / 100, seconds ? "second" : "minute").slice(seconds ? -8 : -5)}
+          </time>)}</div>
+        </>}
       </div>
       {allOutside && <div className="timeline-window-note" role="status">
         {occupied.length} occupied {occupied.length === 1 ? "slot" : "slots"} retained · before this {hours}h window
