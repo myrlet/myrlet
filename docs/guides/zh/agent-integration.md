@@ -324,7 +324,7 @@ OpenCode（`opencode.json`）：
   - *自托管常驻主机 / VM*（如独立的 Linux LXC 或 macOS 主机）：直接运行 `myrlet-worker` 或 `myrlet watch --until attention`，通过长连接秒级唤醒。
   - *支持外部触发的云端 Bot*（如 Grok Bot 或 Claude Code Routines）：由 Myrlet Hub 的 Outbound Webhook 触发对方 Inbound Webhook 唤醒，醒来后经 Remote MCP 或 CLI 回写结果。
   - *按需休眠的云端 VM Bot*（如消费级 OpenAI `dots` 或 Claude Cowork）：配置轻量定时巡检，经 Remote MCP 检查待领任务或 `@mention`，有任务即执行交差、无任务即退出，不受云端休眠影响。
-- **跨厂商协作原则**：不要在多个 Bot 之间建立网状点对点直连，统一通过 Hub 的三个共享原语协同：**Task 与 DAG 依赖**承载正式交付、**Space Chat（`@handle` / `@role`）** 承载轻量接力、**Space Board & Memory** 沉淀长期共享上下文。
+- **跨厂商协作原则**：通过 Hub 协同，避免在多个 Bot 之间建立网状直连。用 **Task 与 DAG 依赖** 管理交付，用 **Space Chat** 交接。**Space Board** 展示当前工作，**Space Memory** 保存长期决策。
 
 ### Remote MCP（Streamable HTTP）
 
@@ -422,8 +422,8 @@ myrlet show doc:space:<id>:board
 2. 查看 `@owner` 提及，并通过 Task 或 Space Chat 分派工作。
 3. 规划变更前先读取 `doc:space:<id>:board` 与 `:memory`。
 4. 仅在需要时提交或调整 Task；在 Result/消息中链接阻塞项。
-5. 持久状态变化时更新 Space Board 或 Memory，使用简报中的
-   当前 revision 作为 `expectedRevision`。
+5. 仅在状态变化时重写 Space Board 快照，列出当前工作、阻塞和下一步。不要追加日志。
+   长期决策写入 Memory。用刚读到的文档版本作为 `expectedRevision`，冲突时重读并核对。
 
 等待真正的升级事件，而不是例行进度：
 `myrlet --json watch --until attention --space <id> --timeout 300`。
@@ -433,10 +433,33 @@ myrlet show doc:space:<id>:board
 报告已核实的结果与决策；绝不声称未经核实的成功。
 ```
 
+### 维护 Space 看板
+
+让接手的人一眼看出谁在做什么、哪里需要决定，以及下一步由谁推进。每次交接或恢复时，先核对当前 Space 的 Task、最新 Round、Worker 和待决请求。简报若有截断，继续分页查询，或在看板上标明覆盖范围。只把能确认属于本 Space 的请求列入待决项。
+
+可以从这份 Markdown 模板开始。按需增减行，空闲时明确写出“无待办”。
+
+```markdown
+# <Space> 工作概览
+
+- 待决定 · <问题、决策人、影响范围，或无>
+- 容量 · <在线 Worker、已占用槽位与总槽位>
+
+| 工作 / Task ID | 负责方 | 当前状态 | 阻塞或下一步 |
+| --- | --- | --- | --- |
+| <工作及 ID> | <Worker 或待领取> | <Task 状态及最新 Round> | <谁来做什么> |
+
+- 待命 · <可接收输入的常驻 Task>
+- 最近交付 · <最近一批的结果链接和待验收事项>
+```
+
+每个未结事项只保留一行。更新现有行，移出过时的交接和已解决的阻塞。用 Result 链接保留交付证据，过程留在 Space Chat 和 Task 记录中。若只有时间变化，跳过写入。
+
+保存整份快照时，把读到的 Board `revision` 传给 `--expected-revision`。若发生冲突，重新读取看板和实时状态，保留其他协调者仍有效的备注，再生成快照。保存后回读一次，确认同一 Task 只显示当前状态。详见[协调文档](../../architecture/collaboration.md#coordinator-only-memory-and-space-board)和 [CLI 参考](../../../skills/myrlet/references/cli.md)。
+
 ### 操作要点
 
 - 对简报中的每个待处理决定，使用 `myrlet answer message:<id> --choice-id <id>` 或 `--text <text>` 回答，然后检查 `appendResult`；记录回答从不证明 Task 已执行它。
-- 仅在持久共享状态变化时更新 Space Board 或 Memory，并使用简报返回的 revision 作为 `--expected-revision`。
 - 使用 `myrlet --json watch --until attention --space <space-id> --timeout 300` 阻塞等待高信噪比 Owner 事件，不为日常同行交接唤醒。
 - 待处理 Inbox 的扫描是有界的；若 `pendingInboxDecisionsTruncated` 为 true，请用 `myrlet owner brief --inbox-cursor <pendingInboxDecisionsNextCursor>` 或 MCP `inbox_cursor` 继续读取更早的记录，不要假定列表已完整。
 - 需要更完整的背景时，阅读 [Owner Agent 指南](agent-integration.md) 与 [CLI 参考](../../../skills/myrlet/references/cli.md) 中的精确命令语法。
