@@ -87,7 +87,8 @@ pub enum ControlOutcome {
 pub enum ControlReason {
     /// The Task is not in a claimed live state (`starting`, `running`, `idle`, `closing`).
     TaskNotLive,
-    /// The claiming Worker has no current connection, or the frame could not be queued.
+    /// The claiming Worker has no current connection, or its frame could not be queued or
+    /// was never written.
     WorkerOffline,
     /// The Worker does not hold a live native execution for this Task.
     NoLiveExecution,
@@ -106,7 +107,7 @@ pub enum ControlReason {
     NativeDeliveryUnknown,
     /// The Harness answered the native request with an error.
     NativeRejected,
-    /// The Worker did not answer within the Hub's bounded wait.
+    /// The Worker did not answer within the Hub's bounded wait after its frame was written.
     ReplyTimeout,
     /// The Worker connection changed while the request was outstanding.
     ConnectionChanged,
