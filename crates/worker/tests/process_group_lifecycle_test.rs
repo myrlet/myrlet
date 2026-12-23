@@ -177,6 +177,7 @@ async fn a_surviving_same_group_child_is_terminated_after_the_leader_exits() {
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
@@ -250,6 +251,7 @@ async fn a_spawned_child_inherits_the_operator_umask() {
             ),
             tx,
         )
+        .await
         .expect("spawn the leader");
 
     tokio::time::timeout(Duration::from_secs(5), rx.recv())
@@ -283,6 +285,7 @@ async fn a_leader_exit_with_no_descendants_reports_handling_ended() {
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
 
@@ -317,6 +320,7 @@ async fn a_zero_exit_leader_with_a_surviving_child_is_forced_to_failed_terminati
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
@@ -360,6 +364,7 @@ async fn a_descendant_exiting_naturally_within_grace_preserves_the_leader_status
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
 
@@ -401,6 +406,7 @@ async fn cancel_during_orphan_grace_terminates_the_pinned_group_and_confirms() {
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
 
@@ -444,6 +450,7 @@ async fn a_term_immune_descendant_is_killed_while_the_leader_is_pinned() {
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
@@ -489,6 +496,7 @@ async fn an_execution_timeout_during_orphan_grace_terminates_the_pinned_group() 
             spawn_spec,
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
@@ -536,6 +544,7 @@ async fn cancel_during_natural_probe_only_observation_is_unconfirmed_and_converg
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
@@ -599,6 +608,7 @@ async fn timeout_during_probe_only_observation_still_waits_for_the_group_gone() 
             spawn_spec,
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);
@@ -654,6 +664,7 @@ async fn forced_orphan_cleanup_with_a_lingering_zombie_converges_when_it_is_reap
             ),
             tx,
         )
+        .await
         .expect("spawn the leader")
         .execution_ref;
     let pgid = pgid_of(&execution_ref);

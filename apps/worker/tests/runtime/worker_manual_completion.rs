@@ -69,9 +69,12 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
         .await,
         "successful admission persisted the execution identity"
     );
-    let pid = support::stored_record(&running.home, TASK)
-        .and_then(|record| record.execution_ref)
-        .map(|reference| reference.to_string());
+    let stored = support::stored_record(&running.home, TASK).expect("registered record");
+    let pid = stored.execution_ref.map(|reference| reference.to_string());
+    let shim_socket = stored.shim_socket.expect("shim socket recorded");
+    assert!(shim_socket.ends_with("shim.sock"), "{shim_socket:?}");
+    assert!(shim_socket.exists(), "the live execution exposes shim.sock");
+    assert!(stored.shim_pid.is_some(), "shim PID recorded in task.json");
 
     // The settled turn remains live: no Finish, no Slots released, and no directory pruned.
     tokio::time::sleep(Duration::from_millis(500)).await;

@@ -18,18 +18,27 @@ const USAGE: &str = "usage: worker";
 const SHUTDOWN_GUARD_MARGIN: Duration = Duration::from_secs(2);
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("shim") {
+        return match execution::shim::run_cli(&args[1..]) {
+            Ok(code) => code,
+            Err(message) => {
+                eprintln!("worker shim: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [] => run(),
         // Bare `worker` is the sole supported daemon startup; every argument is rejected so
         // a stale invocation such as the removed `worker run` alias fails loudly.
+        [] => run().map(|()| ExitCode::SUCCESS),
         [command, ..] => Err(format!("unknown command {command:?}\n{USAGE}")),
     };
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(message) => {
             eprintln!("worker: {message}");
             ExitCode::FAILURE

@@ -6,17 +6,18 @@
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use protocol::CancelState;
 use protocol::{ExecutionRef, TaskId};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::Command;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::{oneshot, watch};
 
-use super::{AdapterError, HandlingEnded, SpawnSpec, StdinMode};
+use super::{AdapterError, HandlingEnded, ShimInfo, SpawnSpec, StdinMode};
 use crate::process_group::{
     configure_process_group, group_alive, group_has_other_members, leader_exited,
     terminate_pinned_group, terminate_process_group, ProcessIdentity, Termination,
@@ -24,6 +25,7 @@ use crate::process_group::{
 };
 #[cfg(unix)]
 use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
+use crate::shim::{ControlInput, ShimClient, ShimResponse, SOCKET_NAME};
 
 /// How often a leader-exited group is re-checked for surviving descendants.
 const GROUP_POLL: Duration = Duration::from_millis(25);
@@ -70,9 +72,11 @@ pub enum ExecutionPhase {
 #[derive(Debug)]
 pub struct Spawned {
     pub execution_ref: ExecutionRef,
-    /// The child's stdin pipe, only for [`StdinMode::Control`].
-    pub control_stdin: Option<ChildStdin>,
+    /// The child's native control input, only for [`StdinMode::Control`].
+    pub(crate) control_stdin: Option<ControlInput>,
     pub phase: watch::Receiver<ExecutionPhase>,
+    /// Per-Task shim metadata when the execution was launched through the shim.
+    pub shim: Option<ShimInfo>,
 }
 
 /// Active spawned children keyed by [`ExecutionRef`]. Clones share the same map, so a
@@ -80,6 +84,9 @@ pub struct Spawned {
 #[derive(Debug, Default, Clone)]
 pub struct ProcessRunner {
     active: Arc<Mutex<HashMap<ExecutionRef, CancelHandle>>>,
+    /// Worker executable used for the internal `worker shim` subcommand on interactive
+    /// executions. Absent keeps the direct process pipe path used by isolated unit tests.
+    shim_program: Option<PathBuf>,
 }
 
 impl ProcessRunner {
@@ -87,14 +94,28 @@ impl ProcessRunner {
         Self::default()
     }
 
+    pub fn with_shim(shim_program: PathBuf) -> Self {
+        Self {
+            active: Arc::default(),
+            shim_program: Some(shim_program),
+        }
+    }
+
     /// Spawn the command in `spec` and report end of handling through `on_exit`.
-    pub fn spawn(
+    pub async fn spawn(
         &self,
         executor: &str,
         task_id: &TaskId,
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<Spawned, AdapterError> {
+        if matches!(spec.stdin, StdinMode::Control) {
+            if let Some(program) = self.shim_program.clone() {
+                return self
+                    .spawn_shim(executor, task_id, spec, on_exit, &program)
+                    .await;
+            }
+        }
         // Files, not pipes, so a Worker crash never breaks the Harness. Append does not
         // truncate output the Harness already wrote before a crash.
         let stdout = open_append(spec.stdout_path).map_err(|source| AdapterError::Spawn {
@@ -161,7 +182,7 @@ impl ProcessRunner {
                     text.as_bytes().to_vec(),
                 ));
             }
-            (StdinMode::Control, stdin) => control_stdin = stdin,
+            (StdinMode::Control, stdin) => control_stdin = stdin.map(ControlInput::Direct),
             _ => {}
         }
         let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
@@ -316,6 +337,206 @@ impl ProcessRunner {
             execution_ref,
             control_stdin,
             phase,
+            shim: None,
+        })
+    }
+
+    /// Launch an interactive Harness through the thin per-Task shim process. The shim holds
+    /// the Harness stdin independently of this Worker process and reports its identity on
+    /// stdout before serving `shim.sock`.
+    async fn spawn_shim(
+        &self,
+        executor: &str,
+        task_id: &TaskId,
+        spec: SpawnSpec<'_>,
+        on_exit: Sender<HandlingEnded>,
+        shim_program: &Path,
+    ) -> Result<Spawned, AdapterError> {
+        let spawn_error = |source: std::io::Error| AdapterError::Spawn {
+            executor: executor.to_owned(),
+            source,
+        };
+        let task_dir = spec.current_dir.ok_or_else(|| {
+            spawn_error(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "interactive execution requires a task directory",
+            ))
+        })?;
+        let socket_path = task_dir.join(SOCKET_NAME);
+        let mut command = Command::new(shim_program);
+        command.env_remove("MYRLET_ADMIN_TOKEN");
+        command.env("MYRLET_CREDENTIAL_MODE", "worker");
+        command
+            .arg("shim")
+            .arg("--socket")
+            .arg(&socket_path)
+            .arg("--stdout")
+            .arg(spec.stdout_path)
+            .arg("--stderr")
+            .arg(spec.stderr_path)
+            .arg("--cwd")
+            .arg(task_dir)
+            .arg("--")
+            .arg(spec.program)
+            .args(spec.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(false);
+        if let Some(hub_url) = spec.hub_url {
+            command.env("MYRLET_HUB_URL", hub_url);
+            command.env_remove("MYRLET_HUB_CA_FILE");
+            if let Some(path) = spec.hub_ca_file {
+                let path = std::path::absolute(path).map_err(spawn_error)?;
+                command.env("MYRLET_HUB_CA_FILE", path);
+            }
+        }
+        let mut child = command.spawn().map_err(spawn_error)?;
+        let shim_pid = child
+            .id()
+            .ok_or_else(|| spawn_error(std::io::Error::other("spawned shim has no PID")))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| spawn_error(std::io::Error::other("shim stdout was not piped")))?;
+        let mut line = String::new();
+        let read = tokio::time::timeout(Duration::from_secs(10), async {
+            use tokio::io::{AsyncBufReadExt, BufReader};
+            BufReader::new(stdout).read_line(&mut line).await
+        })
+        .await;
+        let response = match read {
+            Ok(Ok(_)) if !line.is_empty() => serde_json::from_str::<ShimResponse>(&line).ok(),
+            _ => None,
+        };
+        let Some(response) = response else {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(spawn_error(std::io::Error::other(format!(
+                "shim did not report a ready identity for {}",
+                spec.program.display()
+            ))));
+        };
+        if !response.ok {
+            let message = response
+                .error
+                .unwrap_or_else(|| "shim failed to launch the Harness".to_owned());
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(spawn_error(std::io::Error::other(message)));
+        }
+        let Some(status) = response.status else {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(spawn_error(std::io::Error::other(
+                "shim ready reply carried no status",
+            )));
+        };
+        let execution_ref = ExecutionRef::new(status.execution_ref);
+        let pgid = status.pgid;
+        let client = ShimClient::new(socket_path.clone());
+        let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
+        let (request, mut cancel_rx) = oneshot::channel();
+        let (confirmed_tx, confirmed) = oneshot::channel();
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(execution_ref.clone(), CancelHandle { request, confirmed });
+        let active = Arc::clone(&self.active);
+        let watched = execution_ref.clone();
+        let watched_task = task_id.clone();
+        let cancel_client = client.clone();
+        let timeout = spec.timeout;
+        tokio::spawn(async move {
+            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
+            let end = tokio::select! {
+                biased;
+                _ = sleep_until(deadline) => End::TimedOut,
+                _ = &mut cancel_rx => End::CancelRequested,
+                status = child.wait() => End::Exited(status),
+            };
+            let reason = match &end {
+                End::TimedOut => protocol::RoundEndReason::Timeout,
+                End::CancelRequested => protocol::RoundEndReason::Cancelled,
+                End::Exited(_) => protocol::RoundEndReason::Terminated,
+                End::LeaderExited => protocol::RoundEndReason::Terminated,
+            };
+            let exit_success = match &end {
+                End::Exited(Ok(status)) => Some(status.success()),
+                _ => None,
+            };
+            let mut confirmed_tx = Some(confirmed_tx);
+            let ended = match end {
+                End::Exited(Ok(_)) => {
+                    if let Some(sender) = confirmed_tx.take() {
+                        if cancel_rx.try_recv().is_ok() {
+                            let _ = sender.send(true);
+                        }
+                    }
+                    while group_alive(Some(pgid)) {
+                        tokio::time::sleep(GROUP_POLL).await;
+                    }
+                    true
+                }
+                End::Exited(Err(error)) => {
+                    tracing::warn!(
+                        %error,
+                        task = %watched_task,
+                        "shim wait failed; handling stays unresolved"
+                    );
+                    if let Some(sender) = confirmed_tx.take() {
+                        let _ = sender.send(false);
+                    }
+                    false
+                }
+                End::CancelRequested | End::TimedOut => {
+                    let outcome =
+                        cancel_shim_execution(&cancel_client, &mut child, &watched, pgid).await;
+                    if let Some(sender) = confirmed_tx.take() {
+                        let _ = sender.send(outcome.confirmed);
+                    }
+                    if matches!(end, End::TimedOut) && !outcome.confirmed {
+                        tracing::warn!(
+                            task = %watched_task,
+                            group_clear = outcome.confirmed,
+                            "timed-out execution could not be confirmed stopped"
+                        );
+                    }
+                    outcome.ended
+                }
+                End::LeaderExited => true,
+            };
+            active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&watched);
+            phase_tx.send_replace(if ended {
+                ExecutionPhase::Ended
+            } else {
+                ExecutionPhase::Unresolved
+            });
+            if ended
+                && on_exit
+                    .send(HandlingEnded {
+                        reason,
+                        exit_success,
+                        task_id: watched_task,
+                        execution_ref: watched,
+                    })
+                    .await
+                    .is_err()
+            {
+                tracing::warn!("end-of-handling channel closed; end event was not delivered");
+            }
+        });
+        Ok(Spawned {
+            execution_ref,
+            control_stdin: Some(ControlInput::Shim(client)),
+            phase,
+            shim: Some(ShimInfo {
+                socket: socket_path,
+                pid: shim_pid,
+            }),
         })
     }
 
@@ -615,6 +836,55 @@ async fn deliver_startup_prompt(
     }
 }
 
+struct ShimCancelOutcome {
+    confirmed: bool,
+    ended: bool,
+}
+
+/// Cancel through the shim's own process-group termination, then reap the shim child and
+/// confirm the Harness group is gone. Falls back to the proven foreign-group path only when
+/// the shim socket failed while its Harness may still be live.
+async fn cancel_shim_execution(
+    client: &ShimClient,
+    child: &mut tokio::process::Child,
+    execution_ref: &ExecutionRef,
+    pgid: u32,
+) -> ShimCancelOutcome {
+    let cancel_ok = matches!(
+        tokio::time::timeout(CANCEL_ACK_BOUND, client.cancel()).await,
+        Ok(Ok(()))
+    );
+    let mut reaped = matches!(
+        tokio::time::timeout(CANCEL_ACK_BOUND, child.wait()).await,
+        Ok(Ok(_))
+    );
+    if !reaped
+        && !cancel_ok
+        && cancel_foreign_execution(execution_ref).await == CancelState::Confirmed
+    {
+        reaped = matches!(
+            tokio::time::timeout(CANCEL_ACK_BOUND, child.wait()).await,
+            Ok(Ok(_))
+        );
+    }
+    if !reaped {
+        return ShimCancelOutcome {
+            confirmed: false,
+            ended: false,
+        };
+    }
+    let confirmed = !group_alive(Some(pgid));
+    if !confirmed {
+        while group_alive(Some(pgid)) {
+            tokio::time::sleep(GROUP_POLL).await;
+        }
+    }
+    ShimCancelOutcome {
+        confirmed,
+        ended: true,
+    }
+}
+
 /// Cancel an execution this process did not spawn, proving identity before any signal.
 async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
     let Some(identity) = ProcessIdentity::parse(execution_ref.as_str()) else {
@@ -638,7 +908,7 @@ async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
 ///
 /// The file is created `0600`, never follows a final symlink, and an existing file must
 /// already be an owner-only regular file: Myrlet fails closed instead of widening it.
-fn open_append(path: &std::path::Path) -> std::io::Result<File> {
+pub(crate) fn open_append(path: &std::path::Path) -> std::io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.create(true).append(true);
     #[cfg(unix)]
