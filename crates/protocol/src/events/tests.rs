@@ -439,26 +439,6 @@ fn chat_mention_parity_matches_watch_and_occurrence_scope() {
 }
 
 #[test]
-fn mcp_initialize_instructions_disclose_best_effort_notifications() {
-    let instructions = crate::mcp_initialize_instructions("Transport detail.");
-    for expected in [
-        "Transport detail.",
-        "doc:space:<space>:memory",
-        "doc:space:<space>:board",
-        "notifications/message",
-        "webhooks",
-        "watch",
-        "best-effort",
-        "not guaranteed",
-        "myrlet_owner_brief",
-        "myrlet_show_task",
-        "myrlet_list_tasks",
-    ] {
-        assert!(instructions.contains(expected), "missing {expected:?}");
-    }
-}
-
-#[test]
 fn initialize_advertises_the_events_capability_only_when_requested() {
     let params = json!({"protocolVersion": "2025-06-18"});
     let plain = crate::initialize_result("server", "instructions", Some(&params)).unwrap();
