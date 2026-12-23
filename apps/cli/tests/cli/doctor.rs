@@ -251,7 +251,7 @@ async fn protected_resource(State(stub): State<Stub>, headers: HeaderMap) -> Res
         OAuthMetadataReply::Raw { status, body } => raw_json_response(*status, body),
         OAuthMetadataReply::Healthy => Json(json!({
             "resource": stub.base_url,
-            "authorization_servers": [format!("{}/idp", stub.base_url)],
+            "authorization_servers": [format!("{}/idp/", stub.base_url)],
             "bearer_methods_supported": ["header"],
         }))
         .into_response(),
@@ -267,7 +267,7 @@ async fn oidc_discovery(State(stub): State<Stub>, headers: HeaderMap) -> Respons
         .record("/idp/.well-known/openid-configuration", &headers);
     match &stub.config.discovery {
         DiscoveryReply::Healthy => Json(json!({
-            "issuer": format!("{}/idp", stub.base_url),
+            "issuer": format!("{}/idp/", stub.base_url),
             "jwks_uri": format!("{}/idp/jwks.json", stub.base_url),
         }))
         .into_response(),
@@ -278,10 +278,11 @@ async fn oidc_discovery(State(stub): State<Stub>, headers: HeaderMap) -> Respons
             .into_response(),
         DiscoveryReply::Raw { status, body } => raw_json_response(*status, body),
         DiscoveryReply::MissingJwksUri => Json(json!({
-            "issuer": format!("{}/idp", stub.base_url),
+            "issuer": format!("{}/idp/", stub.base_url),
         }))
         .into_response(),
         DiscoveryReply::InvalidJwksUri => Json(json!({
+            "issuer": format!("{}/idp/", stub.base_url),
             "jwks_uri": "not-a-url",
         }))
         .into_response(),
@@ -489,7 +490,10 @@ async fn doctor_json_reports_every_check_and_never_echoes_secrets() {
     assert_eq!(check(&report, "local-data")["status"], "skipped");
     let remote_mcp = check(&report, "remote-mcp-oauth");
     assert_eq!(remote_mcp["status"], "skipped", "{remote_mcp}");
-    assert_eq!(remote_mcp["detail"], "Remote MCP disabled");
+    assert_eq!(
+        remote_mcp["detail"],
+        "Remote MCP OAuth metadata unavailable (Remote MCP or OAuth disabled)"
+    );
     assert_eq!(
         remote_mcp["data"]["protectedResourceStatus"], 404,
         "{remote_mcp}"
@@ -585,7 +589,8 @@ async fn doctor_human_output_is_a_compact_checklist_without_secrets() {
         "local-data should skip cleanly without data: {out}"
     );
     assert!(
-        out.contains("[SKIP] remote-mcp-oauth") && out.contains("Remote MCP disabled"),
+        out.contains("[SKIP] remote-mcp-oauth")
+            && out.contains("Remote MCP OAuth metadata unavailable (Remote MCP or OAuth disabled)"),
         "{out}"
     );
     assert!(
@@ -1132,7 +1137,7 @@ async fn doctor_reports_local_data_and_warns_on_large_sqlite_wal() {
 
 #[tokio::test]
 async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
-    // A 404 means Remote MCP is disabled and is reported as a clean skip.
+    // A 404 means OAuth metadata is unavailable and is reported as a clean skip.
     let (url, seen) = start_stub(StubConfig::healthy(
         Some(http_date_now()),
         StatsReply::Forbidden,
@@ -1145,7 +1150,10 @@ async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
     let report = parse_json(&out);
     let remote = check(&report, "remote-mcp-oauth");
     assert_eq!(remote["status"], "skipped", "{remote}");
-    assert_eq!(remote["detail"], "Remote MCP disabled");
+    assert_eq!(
+        remote["detail"],
+        "Remote MCP OAuth metadata unavailable (Remote MCP or OAuth disabled)"
+    );
     assert_eq!(remote["data"]["protectedResourceStatus"], 404);
     assert!(remote["data"].get("issuer").is_none(), "{remote}");
     assert!(remote["data"].get("jwksUri").is_none(), "{remote}");
@@ -1153,7 +1161,8 @@ async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
     let (code, out, err) = run_with_home(&["doctor"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(
-        out.contains("[SKIP] remote-mcp-oauth") && out.contains("Remote MCP disabled"),
+        out.contains("[SKIP] remote-mcp-oauth")
+            && out.contains("Remote MCP OAuth metadata unavailable (Remote MCP or OAuth disabled)"),
         "{out}"
     );
     assert_no_secret(&[&out, &err], &["worker-mcp-secret"]);
@@ -1189,7 +1198,7 @@ async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
     let remote = check(&report, "remote-mcp-oauth");
     assert_eq!(remote["status"], "ok", "{remote}");
     assert_eq!(remote["data"]["protectedResourceStatus"], 200);
-    assert_eq!(remote["data"]["issuer"], format!("{healthy_url}/idp"));
+    assert_eq!(remote["data"]["issuer"], format!("{healthy_url}/idp/"));
     assert_eq!(remote["data"]["discoveryStatus"], 200);
     assert_eq!(
         remote["data"]["jwksUri"],
@@ -1204,6 +1213,10 @@ async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
         run_with_home(&["doctor"], &healthy_url, None, healthy_home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(out.contains("[OK] remote-mcp-oauth"), "{out}");
+    assert!(
+        out.contains("Remote MCP OAuth metadata is reachable and OIDC discovery provides jwks_uri"),
+        "{out}"
+    );
     assert_no_secret(&[&out, &err], &["worker-healthy-mcp-secret"]);
     let requests = healthy_seen.requests();
     for path in [
@@ -1218,6 +1231,62 @@ async fn doctor_reports_remote_mcp_disabled_and_healthy_in_text_and_json() {
         assert!(matching
             .iter()
             .all(|request| request.authorization.is_none()));
+    }
+}
+
+#[tokio::test]
+async fn doctor_reports_discovery_issuer_failures_in_text_and_json() {
+    let cases = vec![
+        (
+            "missing issuer",
+            DiscoveryReply::Raw {
+                status: 200,
+                body: r#"{"jwks_uri":"https://id.example.test/keys.json"}"#.to_string(),
+            },
+            "issuer is missing",
+        ),
+        (
+            "mismatched issuer",
+            DiscoveryReply::Raw {
+                status: 200,
+                body: r#"{"issuer":"https://other.example.test/idp/","jwks_uri":"https://id.example.test/keys.json"}"#.to_string(),
+            },
+            "issuer does not match authorization_servers",
+        ),
+    ];
+
+    for (name, discovery, expected) in cases {
+        let (url, _) = start_stub(
+            StubConfig::healthy(Some(http_date_now()), StatsReply::Forbidden)
+                .with_oauth(OAuthMetadataReply::Healthy)
+                .with_discovery(discovery),
+        )
+        .await;
+        let home = TestHome::new();
+        home.worker_credential("worker-issuer-failure-secret", &url);
+
+        let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{name}: {err}");
+        let report = parse_json(&out);
+        assert_eq!(report["ok"], false, "{name}: {report}");
+        let remote = check(&report, "remote-mcp-oauth");
+        assert_eq!(remote["status"], "fail", "{name}: {remote}");
+        assert_eq!(
+            remote["data"]["issuer"],
+            format!("{url}/idp/"),
+            "{name}: {remote}"
+        );
+        assert!(
+            remote["detail"].as_str().unwrap().contains(expected),
+            "{name}: {remote}"
+        );
+        assert_no_secret(&[&out, &err], &["worker-issuer-failure-secret"]);
+
+        let (code, out, err) = run_with_home(&["doctor"], &url, None, home.path()).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{name}: {err}");
+        assert!(out.contains("[FAIL] remote-mcp-oauth"), "{name}: {out}");
+        assert!(out.contains(expected), "{name}: {out}");
+        assert_no_secret(&[&out, &err], &["worker-issuer-failure-secret"]);
     }
 }
 
