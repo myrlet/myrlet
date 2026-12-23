@@ -559,10 +559,16 @@
 /* Keep progress and telemetry aligned across adjacent one- and two-line titles. */
 :is(.atlas-stage:not([data-low-zoom], [data-tiled]) .atlas-node[data-density="regular"], .worker-task-grid .slot-task-card) .triage[data-status="idle"] {
   & .triage-title { min-height: 2lh; text-wrap: balance; }
-  & .card-reference { min-height: var(--space-6); }
+  & .card-reference { align-self: stretch; }
   & .triage-body { margin-top: var(--space-2); padding: 0; }
   & .triage-metrics { margin-top: 0; padding-top: var(--space-2); }
-  & .triage-footer { margin-top: auto; padding-top: 0; min-height: var(--space-6); }
+  & .triage-footer {
+    margin-top: auto;
+    padding-top: 0;
+    flex-grow: 1;
+    min-height: var(--space-6);
+    max-height: var(--control-default);
+  }
 }
 .atlas-node[data-density="regular"] .triage-metrics { margin-top: 0; }
 .atlas-node[data-density="regular"] .triage-metrics + .triage-footer {
@@ -990,26 +996,20 @@
   border: none; padding: 0; cursor: pointer; white-space: nowrap;
 }
 .card-reference:hover { text-decoration: underline; }
-/* Fine-pointer overview cards stay compact on screen, but their document
-   actions still expose a full-size target. The pseudo-element is clipped by
-   the card, so anchor it inward rather than widening the visible card. */
+/* Extend actions toward the clipped card edges. Keep the title, metrics
+   and adjacent links clear. The usage tooltip owns only its own content. */
 @media (hover: hover) and (pointer: fine) {
   .atlas-node .card-reference::after,
-  .atlas-node .card-usage::after,
-  .atlas-node .inbox-decision-pill.inbox-card-action::after {
+  .triage-head .inbox-card-action::after {
     content: "";
     position: absolute;
-    width: max(100%, calc((2 * var(--space-6) + var(--space-2)) / var(--atlas-zoom, 1)));
-    height: max(100%, calc((2 * var(--space-6) + var(--space-2)) / var(--atlas-zoom, 1)));
+    inset-inline: -2px;
+    height: calc(2 * var(--space-6) / var(--atlas-zoom, 1));
   }
-  .atlas-node .card-reference::after {
-    left: 0;
-    bottom: calc(-1 * var(--space-3));
-  }
-  .atlas-node :is(.card-usage, .inbox-decision-pill.inbox-card-action)::after {
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
+  .atlas-node .card-reference::after { top: 0; }
+  .triage-head .inbox-card-action::after { bottom: -2px; }
+  .atlas-stage:not([data-low-zoom]) .triage[data-density="regular"]:not([data-compact-run]) .inbox-card-action::after {
+    bottom: calc(50% - var(--space-4));
   }
 }
 .atlas-stage[data-low-zoom] .triage-footer .card-reference { font-size: clamp(13px, calc(10px / var(--atlas-zoom)), 18px); }

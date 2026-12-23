@@ -303,16 +303,26 @@
 .backend-model { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .context-engine .model-glyph, .claim-model .model-glyph { width: 14px; height: 14px; }
 .claim-model { min-width: 0; max-width: 100%; }
-.inbox-decision-pill {
+/* Keep Inbox facts inside the status line at every canvas density. */
+.inbox-decision-pill,
+.inbox-unread-pill {
   flex: none;
-  display: inline-flex; align-items: center; justify-content: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--space-5);
+  max-height: 100%;
   padding: 0 var(--space-2);
   border-radius: var(--radius-pill);
-  font-size: 10px;
+  font-size: min(var(--type-meta), var(--card-meta, var(--type-meta)));
+  line-height: 1;
+  white-space: nowrap;
   font-weight: 600;
   background: var(--bg-well);
   color: var(--text-secondary);
 }
+.inbox-unread-pill svg { width: 1em; height: 1em; }
 .inbox-decision-pill[data-state="pending"] {
   background: var(--accent-soft);
   color: var(--accent);
@@ -338,24 +348,6 @@
 }
 .inbox-card-action:active {
   transform: scale(0.97);
-}
-
-.inbox-unread-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: calc(2 * var(--space-6));
-  min-height: calc(2 * var(--space-6));
-  padding: 0 var(--space-2);
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  background: var(--bg-selected);
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-  flex: none;
 }
 
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
