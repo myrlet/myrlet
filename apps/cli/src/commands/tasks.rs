@@ -70,6 +70,7 @@ pub(super) async fn update<W: Write>(
         priority,
         title,
         prompt,
+        handle,
         routing,
         completion_policy,
         file,
@@ -100,6 +101,9 @@ pub(super) async fn update<W: Write>(
     }
     if prompt.is_some() {
         update.prompt = prompt;
+    }
+    if let Some(handle) = handle {
+        update.handle = Some(handle);
     }
     if *routing != protocol::TaskRoutingUpdate::default() {
         let patch = update.routing.get_or_insert_default();

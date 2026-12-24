@@ -237,6 +237,8 @@ myrlet --json activity '<task-id>'  # Task 全局流；按 roundNumber 客户端
 myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
 myrlet --json update '<task-id>' --priority high
+myrlet --json update '<task-id>' --handle review-42
+myrlet --json update '<task-id>' --clear-handle
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
@@ -333,7 +335,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 **目标：** 取得确切的 Harness stdout，用于审计或调试。
 
-Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。Hub 默认保留已确认的归档；如果操作者配置了 `archiveRetentionDays`，存储的归档文件字节会在该期限后被清理，元数据仍保留以供审计，下载返回 `404`。当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
+Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可用 `myrlet download <task-id> --archive --output <path>` 或从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。CLI 会在发布前校验响应的字节数与 SHA-256，且绝不覆盖现有文件。Hub 默认保留已确认的归档；如果操作者配置了 `archiveRetentionDays`，存储的归档文件字节会在该期限后被清理，元数据仍保留以供审计，下载返回 `404`。当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
 
 ## 等待某个 Round 或可操作的 Idle
 

@@ -128,6 +128,8 @@ pub(crate) struct Hub {
     pub(crate) task_reads_max_in_flight: Arc<Mutex<usize>>,
     /// One confirmed Artifact advertised on Task detail and served by its download route.
     pub(crate) artifact: Arc<Mutex<Option<ArtifactStub>>>,
+    /// One confirmed raw stdout archive served by `GET /v1/tasks/:id/archive`.
+    pub(crate) archive: Arc<Mutex<Option<ArchiveStub>>>,
     /// Number of upcoming `GET /v1/snapshot` reads to answer with a retryable `503`.
     pub(crate) snapshot_failures: Arc<Mutex<usize>>,
     /// Round numbers per Task that the stub still reports open (`endedAtMs: null`).
@@ -167,6 +169,18 @@ impl Drop for ReadInFlight {
     }
 }
 
+/// A confirmed raw stdout archive the stub serves.
+#[derive(Clone)]
+pub(crate) struct ArchiveStub {
+    pub(crate) bytes: Vec<u8>,
+    /// Quoted ETag value; when absent the response omits the ETag header.
+    pub(crate) etag: Option<String>,
+    /// Content-Length override; `None` advertises `bytes.len()`.
+    pub(crate) content_length: Option<u64>,
+    /// End the response body with a transport error after serving `bytes`.
+    pub(crate) interrupted: bool,
+}
+
 /// A confirmed Artifact the stub advertises and serves.
 #[derive(Clone)]
 pub(crate) struct ArtifactStub {
@@ -199,6 +213,13 @@ impl Hub {
     pub(crate) fn with_artifact(artifact: ArtifactStub) -> Self {
         Self {
             artifact: Arc::new(Mutex::new(Some(artifact))),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_archive(archive: ArchiveStub) -> Self {
+        Self {
+            archive: Arc::new(Mutex::new(Some(archive))),
             ..Self::default()
         }
     }
@@ -326,6 +347,9 @@ pub(crate) fn router(hub: Hub) -> Router {
     let task_reads_max_in_flight = Arc::clone(&hub.task_reads_max_in_flight);
     let task_read_artifact = Arc::clone(&hub.artifact);
     let download_artifact = Arc::clone(&hub.artifact);
+    let download_archive = Arc::clone(&hub.archive);
+    let archive_missing_tasks = Arc::clone(&hub.missing_tasks);
+    let archive_forbidden_tasks = Arc::clone(&hub.forbidden_tasks);
     let snapshot_failures = Arc::clone(&hub.snapshot_failures);
     let snapshot = Arc::clone(&hub.snapshot);
     let rejected_request_ids = Arc::clone(&hub.rejected_request_ids);
@@ -1362,6 +1386,61 @@ pub(crate) fn router(hub: Hub) -> Router {
                             ))
                             .unwrap(),
                         );
+                        response
+                    }
+                },
+            ),
+        )
+        .route(
+            "/v1/tasks/:id/archive",
+            get(
+                move |axum::extract::Path(id): axum::extract::Path<String>| {
+                    let archive = Arc::clone(&download_archive);
+                    let missing_tasks = Arc::clone(&archive_missing_tasks);
+                    let forbidden_tasks = Arc::clone(&archive_forbidden_tasks);
+                    async move {
+                        if missing_tasks.lock().unwrap().contains(&id)
+                            || forbidden_tasks.lock().unwrap().contains(&id)
+                        {
+                            return StatusCode::NOT_FOUND.into_response();
+                        }
+                        let Some(archive) = archive.lock().unwrap().clone() else {
+                            return StatusCode::NOT_FOUND.into_response();
+                        };
+                        let body = if archive.interrupted {
+                            let chunk = archive.bytes.clone();
+                            let stream = futures::stream::once(async move {
+                                Ok::<Vec<u8>, std::io::Error>(chunk)
+                            })
+                            .chain(futures::stream::once(async move {
+                                Err::<Vec<u8>, std::io::Error>(std::io::Error::new(
+                                    std::io::ErrorKind::UnexpectedEof,
+                                    "simulated interruption",
+                                ))
+                            }));
+                            Body::from_stream(stream)
+                        } else {
+                            Body::from(archive.bytes.clone())
+                        };
+                        let mut response = Response::new(body);
+                        let headers = response.headers_mut();
+                        headers.insert(
+                            axum::http::header::CONTENT_TYPE,
+                            axum::http::HeaderValue::from_static("application/octet-stream"),
+                        );
+                        let length = archive
+                            .content_length
+                            .unwrap_or(archive.bytes.len() as u64);
+                        headers.insert(
+                            axum::http::header::CONTENT_LENGTH,
+                            axum::http::HeaderValue::from_str(&length.to_string()).unwrap(),
+                        );
+                        if let Some(etag) = archive.etag {
+                            headers.insert(
+                                axum::http::header::ETAG,
+                                axum::http::HeaderValue::from_str(&etag).unwrap(),
+                            );
+                        }
                         response
                     }
                 },

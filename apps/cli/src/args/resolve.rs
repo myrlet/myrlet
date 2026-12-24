@@ -3,9 +3,9 @@
 use super::Target;
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
-    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, ExportCommand,
-    ExportFormat, ImportWorker, ListCommand, LocalTarget, OwnerVerb, TaskKey, TasksCommand, Verb,
-    WebhookVerb,
+    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, DownloadTarget,
+    ExportCommand, ExportFormat, ImportWorker, ListCommand, LocalTarget, OwnerVerb, TaskKey,
+    TasksCommand, Verb, WebhookVerb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -48,12 +48,25 @@ impl Verb {
             Self::Download {
                 task_id,
                 artifact_id,
+                archive,
                 output,
-            } => Ok(Command::Download(DownloadCommand {
-                task_id,
-                artifact_id,
-                output,
-            })),
+            } => {
+                let target = match (archive, artifact_id) {
+                    (true, None) => DownloadTarget::Archive,
+                    (false, Some(artifact_id)) => DownloadTarget::Artifact(artifact_id),
+                    (true, Some(_)) => {
+                        return Err(usage("--archive conflicts with <artifact-id>"));
+                    }
+                    (false, None) => {
+                        return Err(usage("download requires an Artifact ID or --archive"));
+                    }
+                };
+                Ok(Command::Download(DownloadCommand {
+                    task_id,
+                    target,
+                    output,
+                }))
+            }
             Self::Backup { output, local } => {
                 if !local {
                     return Err(resource::require_local("backup"));

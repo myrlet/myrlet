@@ -349,10 +349,19 @@ pub enum ShowCommand {
     Policy,
 }
 
-/// `download <task-id> <artifact-id> --output <path>`.
+/// Which Task content `download` retrieves.
+pub enum DownloadTarget {
+    /// One confirmed Artifact by ID.
+    Artifact(String),
+    /// The exact uncompressed Harness stdout archive.
+    Archive,
+}
+
+/// `download <task-id> <artifact-id> --output <path>` or
+/// `download <task-id> --archive --output <path>`.
 pub struct DownloadCommand {
     pub task_id: String,
-    pub artifact_id: String,
+    pub target: DownloadTarget,
     pub output: String,
 }
 
@@ -461,6 +470,7 @@ pub enum UpdateCommand {
         priority: Option<protocol::TaskPriority>,
         title: Option<String>,
         prompt: Option<String>,
+        handle: Option<Option<protocol::TaskHandle>>,
         routing: Box<TaskRoutingUpdate>,
         completion_policy: Option<protocol::CompletionPolicy>,
         file: Option<String>,

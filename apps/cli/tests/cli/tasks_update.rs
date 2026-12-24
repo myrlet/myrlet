@@ -172,6 +172,82 @@ async fn update_body(hub: &Hub, url: &str, args: &[&str]) -> Value {
 }
 
 #[tokio::test]
+async fn update_sets_replaces_and_clears_the_task_handle() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let body = update_body(&hub, &url, &["--handle", "review-42"]).await;
+    assert_eq!(body["handle"], "review-42");
+    assert!(body.get("title").is_none(), "{}", body);
+
+    let body = update_body(&hub, &url, &["--clear-handle"]).await;
+    assert_eq!(body["handle"], Value::Null);
+
+    // A flag overrides or clears a handle supplied through --file.
+    let file = temp_json("update-handle", r#"{"handle":"from-file"}"#);
+    let body = update_body(&hub, &url, &["--file", file.path().to_str().unwrap()]).await;
+    assert_eq!(body["handle"], "from-file");
+    let body = update_body(
+        &hub,
+        &url,
+        &[
+            "--file",
+            file.path().to_str().unwrap(),
+            "--handle",
+            "from-flag",
+        ],
+    )
+    .await;
+    assert_eq!(body["handle"], "from-flag");
+    let body = update_body(
+        &hub,
+        &url,
+        &["--file", file.path().to_str().unwrap(), "--clear-handle"],
+    )
+    .await;
+    assert_eq!(body["handle"], Value::Null);
+}
+
+#[tokio::test]
+async fn update_rejects_invalid_handles_and_handle_conflicts_without_requests() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    for (args, needle) in [
+        (
+            vec!["update", "R1DX502S605EFK24", "--handle", "owner"],
+            "reserved",
+        ),
+        (
+            vec!["update", "R1DX502S605EFK24", "--handle", "Not-A-Handle"],
+            "handle",
+        ),
+        (
+            vec!["update", "R1DX502S605EFK24", "--handle", "trailing-"],
+            "handle",
+        ),
+        (
+            vec![
+                "update",
+                "R1DX502S605EFK24",
+                "--handle",
+                "review-42",
+                "--clear-handle",
+            ],
+            "cannot be used with",
+        ),
+    ] {
+        let (code, _, err) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains(needle), "{args:?}: {err}");
+    }
+    assert!(
+        hub.all().is_empty(),
+        "invalid handle flags never reach the Hub"
+    );
+}
+
+#[tokio::test]
 async fn removed_task_schedule_flags_are_usage_errors() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

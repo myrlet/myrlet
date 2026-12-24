@@ -192,6 +192,12 @@ pub(super) struct TaskEdit {
     /// Claim priority: high, normal (default), or low
     #[arg(long, value_name = "PRIORITY", value_parser = tokens(PRIORITIES, TaskPriority::parse))]
     pub(super) priority: Option<TaskPriority>,
+    /// Optional readable Task handle
+    #[arg(long, value_name = "HANDLE", value_parser = task_handle, conflicts_with = "clear_handle")]
+    pub(super) handle: Option<protocol::TaskHandle>,
+    /// Clear the readable Task handle
+    #[arg(long, conflicts_with = "handle")]
+    pub(super) clear_handle: bool,
     /// Replace dependencies with these finished-condition edges (repeatable)
     #[arg(long = "depends-on", value_name = "ID", value_parser = canonical_task)]
     pub(super) dependencies: Option<Vec<TaskId>>,
@@ -222,12 +228,14 @@ pub(super) struct TaskEdit {
 
 impl TaskEdit {
     /// Every edit flag and whether it was given, for target checks.
-    pub(super) fn given(&self) -> [(&'static str, bool); 15] {
+    pub(super) fn given(&self) -> [(&'static str, bool); 17] {
         [
             ("--title", self.title.is_some()),
             ("--prompt", self.prompt.is_some()),
             ("--space", self.space.is_some()),
             ("--priority", self.priority.is_some()),
+            ("--handle", self.handle.is_some()),
+            ("--clear-handle", self.clear_handle),
             ("--depends-on", self.dependencies.is_some()),
             ("--depends-on-idle", self.dependencies_idle.is_some()),
             ("--capability", self.capabilities.is_some()),
@@ -263,8 +271,8 @@ impl TaskEdit {
         if file.is_none() && !self.given().iter().any(|(_, given)| *given) {
             return Err(usage(
                 "update <task-id> requires at least one of --title, --prompt, --space, \
-                 --priority, --depends-on, --depends-on-idle, --completion-policy, --file, \
-                 or a routing flag",
+                 --priority, --handle, --clear-handle, --depends-on, --depends-on-idle, \
+                 --completion-policy, --file, or a routing flag",
             ));
         }
         let dependencies = if self.dependencies.is_none() && self.dependencies_idle.is_none() {
@@ -297,6 +305,7 @@ impl TaskEdit {
             priority: self.priority,
             title: self.title,
             prompt: self.prompt,
+            handle: clearable(self.handle, self.clear_handle),
             routing: Box::new(TaskRoutingUpdate {
                 required_capabilities,
                 preferred_worker_id: clearable(
