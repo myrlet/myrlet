@@ -81,6 +81,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         migrate_messages_table(conn)?;
         migrate_search_index(conn)?;
         migrate_mcp_events_tables(conn)?;
+        migrate_webhooks_table(conn)?;
         if table_exists(conn, "search_state")?
             && table_exists(conn, "task_search")?
             && table_exists(conn, "message_search")?
@@ -100,6 +101,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     tx.execute_batch(&messages_schema_sql())?;
     tx.execute_batch(SEARCH_SCHEMA)?;
     tx.execute_batch(MCP_EVENTS_SCHEMA)?;
+    tx.execute_batch(WEBHOOKS_SCHEMA)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.
@@ -1397,6 +1399,36 @@ fn migrate_mcp_events_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
     tx.commit()
 }
 
+/// Dynamic outbound webhook definitions (`webhooks.md`). Static `hub.yaml` webhooks stay in
+/// configuration; only SQLite-managed entries live here. Secret and bearer material are
+/// sealed with the shared Hub-local AES-256-GCM master key.
+const WEBHOOKS_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS webhooks (
+    id                 TEXT PRIMARY KEY NOT NULL,
+    url                TEXT NOT NULL,
+    events_json        TEXT NOT NULL,
+    space_id           TEXT,
+    task_id            TEXT,
+    worker_id          TEXT,
+    enabled            INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    secret_nonce       BLOB,
+    secret_ciphertext  BLOB,
+    bearer_nonce       BLOB,
+    bearer_ciphertext  BLOB,
+    created_at_ms      INTEGER NOT NULL,
+    updated_at_ms      INTEGER NOT NULL
+);
+"#;
+
+/// Create the dynamic webhooks table for an existing recognized Myrlet database. A foreign
+/// or unsupported database is left untouched.
+fn migrate_webhooks_table(conn: &Connection) -> Result<(), rusqlite::Error> {
+    if !is_myrlet_database(conn)? {
+        return Ok(());
+    }
+    conn.execute_batch(WEBHOOKS_SCHEMA)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1466,6 +1498,7 @@ mod tests {
         let names = table_names(&conn);
         assert!(!names.contains(&"mcp_event_subscriptions".to_string()));
         assert!(!names.contains(&"mcp_event_deliveries".to_string()));
+        assert!(!names.contains(&"webhooks".to_string()));
     }
 
     #[test]
@@ -1488,6 +1521,7 @@ mod tests {
         initialize(&conn, false).unwrap();
         assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
         assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
+        assert!(table_exists(&conn, "webhooks").unwrap());
         let kept: String = conn
             .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
                 row.get(0)
@@ -1499,6 +1533,36 @@ mod tests {
         let names = table_names(&conn);
         assert!(names.contains(&"mcp_event_subscriptions".to_string()));
         assert!(!names.contains(&"mcp_event_deliveries".to_string()));
+        assert!(names.contains(&"webhooks".to_string()));
+    }
+
+    #[test]
+    fn a_recognized_pre_webhooks_database_gains_the_webhooks_table_without_losing_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(&task_archives_ddl("task_archives"))
+            .unwrap();
+        conn.execute_batch(&messages_schema_sql()).unwrap();
+        conn.execute_batch(SEARCH_SCHEMA).unwrap();
+        conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
+        assert!(is_myrlet_database(&conn).unwrap());
+        assert!(!table_exists(&conn, "webhooks").unwrap());
+        conn.execute(
+            "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
+             VALUES ('kept', 'Kept', 1, 1)",
+            [],
+        )
+        .unwrap();
+        initialize(&conn, false).unwrap();
+        assert!(table_exists(&conn, "webhooks").unwrap());
+        let kept: String = conn
+            .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "Kept");
+        initialize(&conn, false).unwrap();
+        assert!(table_exists(&conn, "webhooks").unwrap());
     }
 
     #[test]
@@ -1601,6 +1665,7 @@ mod tests {
             "inbox_answers",
             "admin_credentials",
             "mcp_event_subscriptions",
+            "webhooks",
         ] {
             assert!(
                 names.contains(&expected.to_string()),

@@ -35,6 +35,8 @@ pub enum StoreError {
     SpaceInUse,
     #[error("the general space cannot be deleted")]
     SpaceProtected,
+    #[error("a webhook with this id already exists")]
+    WebhookExists,
     #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
     ContextSnapshotTooLarge { size: usize, limit: usize },
     #[error("document revision conflict; current revision is {current_revision}")]

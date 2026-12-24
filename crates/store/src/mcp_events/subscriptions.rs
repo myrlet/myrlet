@@ -305,6 +305,46 @@ pub(crate) fn subscription_secret_matches(
         .is_some_and(|stored| stored.matches(presented)))
 }
 
+/// List every stored subscription, including revoked and expired rows, in id order.
+pub(crate) fn list_subscriptions(conn: &Connection) -> Result<Vec<StoredSubscription>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, principal_kind, principal_id, event_name, filter_json, callback_url, \
+         expires_at_ms, revoked_at_ms, secret_version, created_at_ms, updated_at_ms \
+         FROM mcp_event_subscriptions ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map([], read_subscription)?;
+    let mut subscriptions = Vec::new();
+    for row in rows {
+        subscriptions.push(decode_subscription(row?)?);
+    }
+    Ok(subscriptions)
+}
+
+/// Admin revocation by subscription id. `None` means the id does not exist; `Some(false)`
+/// means it was already revoked.
+pub(crate) fn revoke_subscription_by_id(
+    conn: &Connection,
+    id: &str,
+    now_ms: i64,
+) -> Result<Option<bool>, StoreError> {
+    let changed = conn.execute(
+        "UPDATE mcp_event_subscriptions SET revoked_at_ms = ?1, updated_at_ms = ?1 \
+         WHERE id = ?2 AND revoked_at_ms IS NULL",
+        params![now_ms, id],
+    )?;
+    if changed > 0 {
+        return Ok(Some(true));
+    }
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM mcp_event_subscriptions WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(exists.map(|_| false))
+}
+
 /// Revoke one subscription owned by the caller and suppress its pending deliveries.
 ///
 /// Missing or already-revoked rows are an idempotent `false`, matching unsubscribe's

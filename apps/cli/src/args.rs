@@ -34,8 +34,9 @@ const AFTER_HELP: &str = "\
 Targets: a bare target is a Task ID; other resources use worker:<id>, space:<id>,
 prompt:hub | prompt:space:<id> | prompt:worker:<id> | prompt:<key>, role:<name>,
 doc:hub:memory | doc:space:<id>:board | doc:space:<id>:memory,
-capability:<name>, credential:<id>, schedule:<id>, message:<id>, policy, settings, webtoken, or
-password. --local selects Hub-local Root and never uses HTTP. Results go to stdout; diagnostics go to stderr.
+capability:<name>, credential:<id>, schedule:<id>, webhook:<id>, event-subscription:<id>,
+message:<id>, policy, settings, webtoken, or password. --local selects Hub-local Root and
+never uses HTTP. Results go to stdout; diagnostics go to stderr.
 
 Examples:
   myrlet list tasks --status idle
@@ -144,10 +145,10 @@ enum Verb {
         #[arg(value_parser = tokens(&["zsh", "bash", "fish"], completion_shell))]
         shell: CompletionShell,
     },
-    /// List tasks, messages, workers, spaces, prompts, roles, capabilities, or schedules
+    /// List tasks, messages, workers, spaces, prompts, roles, capabilities, schedules, webhooks, event-subscriptions, or webhook-deliveries
     #[command(subcommand, arg_required_else_help = false)]
     List(ListCommand),
-    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, policy, or settings
+    /// Show one Task, one Round, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, or settings
     ///
     /// A prompt or document prints its Markdown, or the full record with --json.
     /// `--round <n>` prints that Round's summary, latest Progress, and Result.
@@ -156,7 +157,7 @@ enum Verb {
     ///
     /// Credential: Worker, Owner, or Admin for a Task or Space; Owner or Admin for an Inbox message; Owner or Admin otherwise (document targets require Owner-tier or Admin).
     Show {
-        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, policy, or settings
+        /// <task-id>, worker:<id>, message:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, or settings
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// With a Task target, show this Round number
@@ -280,7 +281,7 @@ enum Verb {
         #[arg(long, value_name = "FORMAT", value_parser = tokens(&["jsonl", "markdown"], |raw| matches!(raw, "jsonl" | "markdown").then(|| raw.to_string())))]
         format: Option<String>,
     },
-    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, role:<name>, schedule, credential, webtoken, or password
+    /// Create a draft Task, Inbox message, space:<id>, capability:<name>, role:<name>, schedule, webhook:<id>, credential, webtoken, or password
     ///
     /// create task --title <t> saves a draft for manual release.
     /// create message --task-id <id> --message <text> [--intent notice|decision] [--choice <id>=<label>]...
@@ -295,7 +296,7 @@ enum Verb {
     /// Admin for schedule; Admin for space or capability; Local Root with --local for
     /// credential, webtoken, or password.
     Create(Box<resource::CreateArgs>),
-    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, prompt:<id>, role:<name>, doc:<id>, the approval policy, or runtime settings
+    /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, webhook:<id>, prompt:<id>, role:<name>, doc:<id>, the approval policy, or runtime settings
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
     /// one edit is required. update worker:<id> sets --permission-tier or --name;
@@ -377,11 +378,11 @@ enum Verb {
         #[command(subcommand)]
         command: WebhookVerb,
     },
-    /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
+    /// Delete space:<id>, prompt:<id>, role:<name>, capability:<name>, schedule:<id>, webhook:<id>, or event-subscription:<id>
     ///
     /// Credential: Admin, or Owner-tier for schedule:<id>.
     Delete {
-        /// space:<id>, prompt:<id>, role:<name>, capability:<name>, or schedule:<id>
+        /// space:<id>, prompt:<id>, role:<name>, capability:<name>, schedule:<id>, webhook:<id>, or event-subscription:<id>
         #[arg(value_parser = Target::parse)]
         target: Target,
         /// Key that makes a retried Schedule deletion safe; generated when omitted

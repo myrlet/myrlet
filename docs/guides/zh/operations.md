@@ -75,7 +75,9 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 ## 出站 Webhook
 
-Hub 可以把 Myrlet 统一的六类高信噪比通知以 Standard Webhooks HTTP POST 投递到 `$MYRLET_HOME/hub/hub.yaml` 中静态声明的外部端点，并与动态 Remote MCP `events/*` 订阅共用同一套格式与内存投递器。静态列表只在启动时读取：修改后需要重启 Hub。事件集合、签名、重试边界与 URL 安全规则由[Hub 出站 Webhook](../../architecture/webhooks.md) 定义；签名密钥只保存在该私有文件中，绝不会被记录到日志或通过 API 返回。
+Hub 可以把 Myrlet 统一的六类高信噪比通知以 Standard Webhooks HTTP POST 投递到外部端点，并与动态 Remote MCP `events/*` 订阅共用同一套格式与内存投递器。端点既可以静态声明在 `$MYRLET_HOME/hub/hub.yaml`，也可以通过 Admin API 与 CLI 动态保存在 SQLite 中。事件集合、URL 安全规则、签名、重试边界与冲突规则由[Hub 出站 Webhook](../../architecture/webhooks.md) 定义；secret 与 bearer token 绝不会被记录到日志或通过 API 返回。
+
+静态条目只在 Hub 启动时读取：修改 `hub.yaml` 后需要重启 Hub。它们在 CLI/API 中是只读的，动态条目也不能复用静态 id：
 
 ```yaml
 webhooks:
@@ -94,6 +96,29 @@ webhooks:
 
 当接收端要求 `Authorization: Bearer` 鉴权时，可设置 `bearerToken`；它可单独使用，也可与 `secret` 并存，且绝不会被记录到日志或通过 API 返回。
 
+动态 Webhook 修改后立即生效，无需重启 Hub。使用 Admin 凭据管理：
+
+```bash
+myrlet list webhooks
+myrlet show webhook:ops-dynamic
+printf '%s\n' "$MYRLET_WEBHOOK_SECRET" | myrlet create webhook:ops-dynamic \
+  --url https://hooks.example.com/myrlet \
+  --event task.failed --event task.finished \
+  --space general --secret-stdin
+myrlet update webhook:ops-dynamic --url https://hooks.example.com/v2 --enabled
+myrlet update webhook:ops-dynamic --clear-secret
+myrlet delete webhook:ops-dynamic
+```
+
+密钥只从标准输入读取（`--secret-stdin` 或 `--bearer-token-stdin`），使用 `$MYRLET_HOME/hub/mcp-events.key` 加密保存在 SQLite 中，接口只返回 `hasSecret`/`hasBearerToken` 布尔值。静态 `hub.yaml` 中的 id 为只读，动态写入冲突时返回 `409 WebhookStaticConflict`；重复的动态 id 返回 `409 WebhookExists`。完整参数见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
+
+Admin 也可以查看并吊销动态 Remote MCP Events 订阅：
+
+```bash
+myrlet list event-subscriptions
+myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
+```
+
 每次投递都是 Standard Webhooks JSON `POST`（`{"eventId","name","timestamp","data","cursor":null}`），携带 `webhook-id`、`webhook-timestamp`；配置了 `secret` 时还会携带 `webhook-signature: v1,<base64>`（对 `"<eventId>.<timestamp>.<原始请求体>"` 计算 HMAC-SHA256）。请先校验签名再信任内容，并按 `webhook-id`（`eventId`）去重——同一次事件的重试会复用同一个 `eventId`。
 
 接收端在 10 秒内返回 2xx 即完成；否则 Hub 会对临时错误（`408`/`425`/`429`/`5xx`/超时/传输失败）分别在 1 秒、5 秒、15 秒后重试（退避期间释放并发槽位，慢接收端不会饿死健康端点），之后丢弃该通知并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向。投递是异步、**尽力而为**且无序的：通知只是轻量更新提示（“有变化了”），不保证送达，也不保证与当前最新状态严格一致，Hub 重启亦不保留在途投递。行动前请务必调用 Hub API（`show`、`list` 或 `owner brief`）读取权威状态。
@@ -101,11 +126,11 @@ webhooks:
 需要按需检查单个端点并查看最近投递（Admin 凭据）：
 
 ```bash
-myrlet webhook test ops-alerts
+myrlet webhook test ops-dynamic
 myrlet --json list webhook-deliveries
 ```
 
-`webhook test <id>` 会携带已配置的 bearer token 和/或签名同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
+`webhook test <id>` 会携带已配置的 bearer token 和/或签名，对静态或动态 Webhook 同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
 
 ## 运行时设置
 

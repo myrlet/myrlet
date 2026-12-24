@@ -96,6 +96,8 @@ pub mod tasks;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod usage_stats;
+pub mod webhooks;
+mod webhooks_api;
 pub mod workers;
 
 pub use admin::AuthenticatedAdmin;
@@ -105,6 +107,9 @@ pub use deliverable::ArtifactDownload;
 pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
 pub use mcp_events::{NewSubscription, StoredSubscription};
+pub use webhooks::{
+    NewWebhook, SecretUpdate, StoredWebhook, StoredWebhookWithSecrets, WebhookUpdate,
+};
 
 use blocking::BlockingSqlite;
 

@@ -73,6 +73,26 @@ impl HubStore {
             .await
     }
 
+    /// List every dynamic subscription, including revoked and expired rows.
+    pub async fn list_mcp_event_subscriptions(
+        &self,
+    ) -> Result<Vec<StoredSubscription>, StoreError> {
+        self.db
+            .call(|conn| crate::mcp_events::list_subscriptions(conn))
+            .await
+    }
+
+    /// Admin revocation by deterministic subscription id.
+    pub async fn admin_revoke_mcp_event_subscription(
+        &self,
+        id: String,
+        now_ms: i64,
+    ) -> Result<Option<bool>, StoreError> {
+        self.db
+            .call(move |conn| crate::mcp_events::revoke_subscription_by_id(conn, &id, now_ms))
+            .await
+    }
+
     /// Whether every resource named by a subscription filter is currently visible.
     pub async fn mcp_event_filter_targets_visible(
         &self,

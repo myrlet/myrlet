@@ -13,6 +13,7 @@ mod receipts;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,19 +21,20 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use protocol::{
-    EventOccurrence, WebhookDeliveryListResponse, WebhookDeliveryReceipt, WebhookTestResponse,
-    WEBHOOK_TEST_EVENT,
+    EventOccurrence, WebhookDeliveryListResponse, WebhookDeliveryReceipt, WebhookRecord,
+    WebhookSource, WebhookTestResponse, WEBHOOK_TEST_EVENT,
 };
 use serde::Serialize;
 use serde_json::Value;
 use sha2::Sha256;
-use store::HubStore;
+use store::{HubStore, StoredWebhook, StoredWebhookWithSecrets};
 use tokio::sync::{mpsc, watch, Mutex, Semaphore};
 use uuid::Uuid;
 
 use crate::mcp::config::McpConfig;
 use crate::mcp::events::callback::CallbackSender;
 
+use config::Secret;
 pub use config::{RawWebhook, Webhook, WebhookEvent};
 use receipts::ReceiptLog;
 pub use receipts::RECENT_DELIVERIES_LIMIT;
@@ -136,6 +138,16 @@ impl Webhooks {
         }
     }
 
+    /// Whether a static `hub.yaml` entry owns `webhook_id`.
+    pub(crate) fn has_static_webhook(&self, webhook_id: &str) -> bool {
+        self.webhooks.iter().any(|webhook| webhook.id == webhook_id)
+    }
+
+    /// Sanitized projection of every static `hub.yaml` entry, id-ordered by the handler.
+    pub(crate) fn static_webhook_records(&self) -> Vec<WebhookRecord> {
+        self.webhooks.iter().map(static_webhook_record).collect()
+    }
+
     /// A newest-first snapshot of the bounded recent delivery receipts.
     pub(crate) fn recent_deliveries(&self) -> WebhookDeliveryListResponse {
         self.receipts.list()
@@ -182,6 +194,11 @@ impl Webhooks {
         };
         let body = Arc::new(body);
         let event_name = occurrence.data.event_name();
+        let static_ids: HashSet<String> = self
+            .webhooks
+            .iter()
+            .map(|webhook| webhook.id.clone())
+            .collect();
         for webhook in self.webhooks.iter() {
             if !webhook.enabled
                 || !webhook.events.contains(&event_name)
@@ -191,6 +208,33 @@ impl Webhooks {
             }
             let this = self.clone();
             let webhook = webhook.clone();
+            let occurrence = occurrence.clone();
+            let body = body.clone();
+            tokio::spawn(async move {
+                this.deliver_static(&webhook, &occurrence, &body).await;
+            });
+        }
+        let dynamic = match self.store.list_webhooks_with_secrets().await {
+            Ok(webhooks) => webhooks,
+            Err(error) => {
+                tracing::warn!(%error, "dynamic webhook lookup failed");
+                Vec::new()
+            }
+        };
+        for stored in dynamic {
+            if static_ids.contains(&stored.webhook.id) {
+                continue;
+            }
+            let Some(webhook) = dynamic_webhook(stored) else {
+                continue;
+            };
+            if !webhook.enabled
+                || !webhook.events.contains(&event_name)
+                || !occurrence.data.matches(&webhook.filter)
+            {
+                continue;
+            }
+            let this = self.clone();
             let occurrence = occurrence.clone();
             let body = body.clone();
             tokio::spawn(async move {
@@ -230,11 +274,24 @@ impl Webhooks {
     /// token adds `Authorization: Bearer <token>`. A disabled entry is still explicitly
     /// testable.
     pub(crate) async fn test(&self, webhook_id: &str) -> Option<WebhookTestResponse> {
-        let webhook = self
+        let webhook = match self
             .webhooks
             .iter()
-            .find(|webhook| webhook.id == webhook_id)?
-            .clone();
+            .find(|webhook| webhook.id == webhook_id)
+            .cloned()
+        {
+            Some(webhook) => webhook,
+            None => {
+                let stored = match self.store.webhook_with_secrets(webhook_id.to_owned()).await {
+                    Ok(stored) => stored?,
+                    Err(error) => {
+                        tracing::warn!(%error, "dynamic webhook test lookup failed");
+                        return None;
+                    }
+                };
+                dynamic_webhook(stored)?
+            }
+        };
         let event_id = format!("evt_{}", Uuid::new_v4().simple());
         let timestamp_ms = protocol::now_ms();
         let timestamp = protocol::format_rfc3339_utc(timestamp_ms);
@@ -269,6 +326,67 @@ impl Webhooks {
             error: response.error.clone(),
         });
         Some(response)
+    }
+}
+
+fn static_webhook_record(webhook: &Webhook) -> WebhookRecord {
+    WebhookRecord {
+        id: webhook.id.clone(),
+        url: webhook.url.clone(),
+        events: webhook.events.clone(),
+        space_id: webhook.filter.space_id.clone(),
+        task_id: webhook.filter.task_id.clone(),
+        worker_id: webhook.filter.worker_id.clone(),
+        enabled: webhook.enabled,
+        has_secret: webhook.secret.is_some(),
+        has_bearer_token: webhook.bearer_token.is_some(),
+        source: WebhookSource::Static,
+        created_at_ms: None,
+        updated_at_ms: None,
+    }
+}
+
+fn dynamic_webhook(stored: StoredWebhookWithSecrets) -> Option<Webhook> {
+    let StoredWebhookWithSecrets {
+        webhook,
+        secret,
+        bearer_token,
+    } = stored;
+    if (webhook.has_secret && secret.is_none())
+        || (webhook.has_bearer_token && bearer_token.is_none())
+    {
+        tracing::warn!(
+            webhook = %webhook.id,
+            "dynamic webhook secret material could not be opened; delivery skipped"
+        );
+        return None;
+    }
+    Some(Webhook {
+        id: webhook.id,
+        url: webhook.url,
+        secret: secret.map(Secret::from_bytes),
+        bearer_token: bearer_token.map(Secret::from_bytes),
+        events: webhook.events,
+        filter: webhook.filter,
+        enabled: webhook.enabled,
+    })
+}
+
+/// Sanitized response projection for one stored dynamic webhook.
+pub(crate) fn stored_webhook_record(webhook: &StoredWebhook) -> WebhookRecord {
+    WebhookRecord {
+        id: webhook.id.clone(),
+        url: webhook.url.clone(),
+        events: webhook.events.clone(),
+        space_id: webhook.filter.space_id.clone(),
+        task_id: webhook.filter.task_id.clone(),
+        worker_id: webhook.filter.worker_id.clone(),
+        enabled: webhook.enabled,
+        has_secret: webhook.has_secret,
+        has_bearer_token: webhook.has_bearer_token,
+        source: WebhookSource::Dynamic,
+        created_at_ms: Some(webhook.created_at_ms),
+        updated_at_ms: Some(webhook.updated_at_ms),
     }
 }
 

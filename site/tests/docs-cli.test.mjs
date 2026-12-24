@@ -158,7 +158,7 @@ async function markdownFiles(dir) {
   return files.sort();
 }
 
-test('the CLI reference grammar documents the webhook-deliveries list kind', () => {
+test('the CLI reference grammar documents the hyphenated list kinds without hyphenated commands', () => {
   assert.match(
     referenceSource,
     /`list` takes a plural kind:[^\n]*`webhook-deliveries`/,
@@ -166,8 +166,13 @@ test('the CLI reference grammar documents the webhook-deliveries list kind', () 
   );
   assert.match(
     referenceSource,
-    /only hyphenated literal name is the `webhook-deliveries` kind after `list`/,
-    'the grammar must distinguish the literal hyphenated kind from command names'
+    /`list` takes a plural kind:[^\n]*`event-subscriptions`/,
+    'the list kind enumeration must include event-subscriptions'
+  );
+  assert.match(
+    referenceSource,
+    /no hyphenated command names/,
+    'the grammar must distinguish literal hyphenated kinds and locators from command names'
   );
 });
 

@@ -412,6 +412,17 @@ pub fn occurrence_id(name: EventName, parts: &[&str]) -> String {
     format!("evt_{}", &sha256_hex(input.as_bytes())[..32])
 }
 
+/// Whether `raw` is a canonical deterministic MCP Events subscription id (`sub_` + 32
+/// lowercase hex characters).
+pub fn is_event_subscription_id(raw: &str) -> bool {
+    raw.strip_prefix("sub_").is_some_and(|rest| {
+        rest.len() == 32
+            && rest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 /// Deterministic subscription identity derived from principal, callback URL, event name, and
 /// canonical filter arguments. Secret and expiry are excluded.
 pub fn subscription_id(

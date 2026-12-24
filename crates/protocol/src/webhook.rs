@@ -4,7 +4,11 @@
 //! A receipt carries delivery metadata and a coarse error reason only. It never contains a
 //! webhook secret, request body, target URL, or response body.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
+
+use crate::{EventName, SpaceId, TaskId, WorkerId};
 
 /// Maximum webhook identifier length in characters (`[a-z0-9][a-z0-9._-]*`).
 pub const MAX_WEBHOOK_ID_CHARS: usize = 64;
@@ -24,6 +28,181 @@ pub fn is_webhook_id(raw: &str) -> bool {
         && chars.all(|ch| {
             ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '.' | '_' | '-')
         })
+}
+
+/// Where one outbound webhook entry comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebhookSource {
+    Static,
+    Dynamic,
+}
+
+wire_tokens! {
+    WebhookSource {
+        Static => "static",
+        Dynamic => "dynamic",
+    }
+}
+
+/// One sanitized outbound webhook record. Secret and bearer token material never appears;
+/// only presence booleans are exposed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookRecord {
+    pub id: String,
+    pub url: String,
+    pub events: Vec<EventName>,
+    pub space_id: Option<SpaceId>,
+    pub task_id: Option<TaskId>,
+    pub worker_id: Option<WorkerId>,
+    pub enabled: bool,
+    pub has_secret: bool,
+    pub has_bearer_token: bool,
+    pub source: WebhookSource,
+    /// Creation time for a SQLite dynamic entry; `null` for a static `hub.yaml` entry.
+    pub created_at_ms: Option<i64>,
+    /// Update time for a SQLite dynamic entry; `null` for a static `hub.yaml` entry.
+    pub updated_at_ms: Option<i64>,
+}
+
+/// `GET /v1/webhooks` response: static and dynamic entries merged by id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookListResponse {
+    pub webhooks: Vec<WebhookRecord>,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// `POST /v1/webhooks` request. Optional secret and bearer token values are accepted once
+/// and never returned or logged; at least one remains absent unless configured.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateWebhookRequest {
+    pub id: String,
+    pub url: String,
+    pub events: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_id: Option<String>,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearer_token: Option<String>,
+}
+
+impl fmt::Debug for CreateWebhookRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CreateWebhookRequest")
+            .field("id", &self.id)
+            .field("url", &self.url)
+            .field("events", &self.events)
+            .field("space_id", &self.space_id)
+            .field("task_id", &self.task_id)
+            .field("worker_id", &self.worker_id)
+            .field("enabled", &self.enabled)
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+/// `PATCH /v1/webhooks/{id}` request. An absent field is unchanged; an explicit `null`
+/// clears an optional filter or secret field.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateWebhookRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub events: Option<Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::api::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub space_id: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::api::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub task_id: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::api::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub worker_id: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "crate::api::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub secret: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::api::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub bearer_token: Option<Option<String>>,
+}
+
+impl fmt::Debug for UpdateWebhookRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = |value: &Option<Option<String>>| {
+            value
+                .as_ref()
+                .map(|inner| inner.as_ref().map(|_| "<redacted>"))
+        };
+        formatter
+            .debug_struct("UpdateWebhookRequest")
+            .field("url", &self.url)
+            .field("events", &self.events)
+            .field("space_id", &self.space_id)
+            .field("task_id", &self.task_id)
+            .field("worker_id", &self.worker_id)
+            .field("enabled", &self.enabled)
+            .field("secret", &redacted(&self.secret))
+            .field("bearer_token", &redacted(&self.bearer_token))
+            .finish()
+    }
+}
+
+impl UpdateWebhookRequest {
+    /// Whether any field is present.
+    pub fn is_empty(&self) -> bool {
+        self.url.is_none()
+            && self.events.is_none()
+            && self.space_id.is_none()
+            && self.task_id.is_none()
+            && self.worker_id.is_none()
+            && self.enabled.is_none()
+            && self.secret.is_none()
+            && self.bearer_token.is_none()
+    }
+}
+
+/// `DELETE /v1/webhooks/{id}` response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteWebhookResponse {
+    pub id: String,
+    pub removed: bool,
 }
 
 /// `POST /v1/webhooks/{id}/test` response.
@@ -71,6 +250,7 @@ pub struct WebhookDeliveryListResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn webhook_ids_follow_the_hub_yaml_rule() {
@@ -132,5 +312,68 @@ mod tests {
                 "error": null
             })
         );
+    }
+    #[test]
+    fn admin_webhook_dtos_use_camel_case_and_never_include_secrets_in_records() {
+        let record = WebhookRecord {
+            id: "ops".into(),
+            url: "https://example.com/h".into(),
+            events: vec![EventName::TaskFailed],
+            space_id: Some(SpaceId::new("general")),
+            task_id: None,
+            worker_id: None,
+            enabled: true,
+            has_secret: true,
+            has_bearer_token: true,
+            source: WebhookSource::Dynamic,
+            created_at_ms: Some(10),
+            updated_at_ms: Some(20),
+        };
+        let value = serde_json::to_value(&record).unwrap();
+        assert_eq!(value["hasSecret"], true);
+        assert_eq!(value["hasBearerToken"], true);
+        assert_eq!(value["source"], "dynamic");
+        assert_eq!(value["events"], serde_json::json!(["task.failed"]));
+        assert!(value.get("secret").is_none());
+        assert!(value.get("bearerToken").is_none());
+
+        let filter = serde_json::from_value::<UpdateWebhookRequest>(serde_json::json!({
+            "spaceId": null,
+            "secret": null,
+            "events": ["task.failed"],
+        }))
+        .unwrap();
+        assert_eq!(filter.space_id, Some(None));
+        assert_eq!(filter.secret, Some(None));
+        assert_eq!(filter.task_id, None);
+        assert!(!filter.is_empty());
+        let encoded = serde_json::to_value(&filter).unwrap();
+        assert!(encoded.get("spaceId").is_some_and(Value::is_null));
+        assert!(encoded.get("secret").is_some_and(Value::is_null));
+        assert!(encoded.get("taskId").is_none());
+        let create = CreateWebhookRequest {
+            id: "ops".into(),
+            url: "https://example.com/h".into(),
+            events: vec!["task.failed".into()],
+            space_id: None,
+            task_id: None,
+            worker_id: None,
+            enabled: true,
+            secret: Some("secret-value".into()),
+            bearer_token: Some("bearer-value".into()),
+        };
+        let rendered = format!("{create:?}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(!rendered.contains("secret-value"), "{rendered}");
+        assert!(!rendered.contains("bearer-value"), "{rendered}");
+        let update = UpdateWebhookRequest {
+            secret: Some(Some("secret-value".into())),
+            bearer_token: Some(Some("bearer-value".into())),
+            ..UpdateWebhookRequest::default()
+        };
+        let rendered = format!("{update:?}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(!rendered.contains("secret-value"), "{rendered}");
+        assert!(!rendered.contains("bearer-value"), "{rendered}");
     }
 }
