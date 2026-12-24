@@ -312,6 +312,7 @@ These bounds are fixed and are not configurable.
 | Webhook id | `[a-z0-9][a-z0-9._-]*`, ≤ 64 chars | Unique entry id within `hub.yaml`. |
 | Webhook URL | 2048 UTF-8 bytes | Absolute `https://` URL, or loopback `http://`, without embedded credentials. |
 | Webhook secret | 256 UTF-8 bytes | Optional HMAC-SHA256 signing secret; never logged or returned. |
+| Webhook bearer token | 512 UTF-8 bytes | Optional `Authorization: Bearer` token for static webhook entries; no control characters; never logged or returned. |
 | Webhook events per entry | 1..=6 | Nonempty, duplicate-free subscription list from the fixed event set. |
 | Webhook delivery timeout | 10 s | Per-attempt delivery timeout; the explicit connectivity test shares it and makes one attempt with no retries. |
 | Recent webhook delivery receipts | 50 receipts | Bounded in-memory ring of the most recent completed deliveries across all webhooks, newest first on read, cleared on Hub restart; never stores secrets, request bodies, target URLs, or response bodies. |

@@ -21,13 +21,14 @@ keys and invalid entries fail Hub startup.
 | `id` | Unique within the file; `[a-z0-9][a-z0-9._-]*`, at most 64 chars. |
 | `url` | Absolute `https://` URL, or `http://` only for a loopback host (`localhost`, `127.0.0.0/8`, `::1`). No embedded credentials. At most 2048 UTF-8 bytes. |
 | `secret` | Optional Standard Webhooks signing secret (`whsec_<base64>` decoding to 24–64 bytes, or operator-chosen UTF-8 secret 1..=256 bytes). |
+| `bearerToken` | Optional static-webhook `Authorization: Bearer` token: 1..=512 UTF-8 bytes with no control characters, so CR/LF header injection is rejected. Sent automatically as `Authorization: Bearer <token>`; may be used alone or alongside `secret`. |
 | `events` | Nonempty, duplicate-free list from [Events](#events). |
 | `spaceId` / `taskId` / `workerId` | Optional scope filters limiting which notifications match this entry. |
 | `enabled` | Optional boolean, default `true`. A disabled entry is validated and receives no automatic deliveries; an explicit connectivity test may still target it. |
 
-The `secret` is never logged, never returned by any Hub route (including `/v1/health`), and is
-rendered as `<redacted>` in diagnostic output. Bounds are listed under
-[Fixed constants](storage.md#fixed-constants).
+The `secret` and `bearerToken` are never logged, never returned by any Hub route (including
+`/v1/health`) or delivery receipt, and are rendered as `<redacted>` in diagnostic output. Bounds
+are listed under [Fixed constants](storage.md#fixed-constants).
 
 Example:
 
@@ -36,6 +37,7 @@ webhooks:
   - id: ops-alerts
     url: https://hooks.example.com/myrlet
     secret: whsec_replace_with_base64_key
+    bearerToken: replace-with-your-bearer-token
     events: [task.failed, task.finished, inbox.attention_required, chat.owner_mentioned, worker.offline, worker.pending_approval]
   - id: local-test
     url: http://127.0.0.1:9000/hook
@@ -74,6 +76,8 @@ dispatcher:
   - `webhook-id`: the occurrence `eventId` (`evt_` + 32 lowercase hex chars), reused across
     retries so receivers can deduplicate.
   - `webhook-timestamp`: Unix timestamp in seconds for the current attempt.
+  - `Authorization`: for a static webhook with a `bearerToken`, `Bearer <token>` sent on every
+    attempt.
   - `webhook-signature`: when a `secret` is configured, `v1,<base64>` computed as
     HMAC-SHA256 over `"<eventId>.<timestamp>.<exact raw body bytes>"`. A static webhook
     without a `secret` omits `webhook-signature`.
@@ -84,10 +88,10 @@ dispatcher:
   attempt finishes (before any retry backoff delay), so a slow or failing receiver never
   starves healthy webhooks.
 - **Transport policy:** Verified TLS, environment proxy variables ignored, redirects never
-  followed.
+  followed; a configured `Authorization` bearer header is never forwarded to a redirect target.
 - **Failure and bounds:** The in-memory queue holds 256 occurrences and at most 8 HTTP attempts
   run concurrently. When full or after the final attempt fails, the notification is dropped
-  with one structured warning (never logging the secret or URL).
+  with one structured warning (never logging the secret, bearer token, or URL).
 
 Delivery is asynchronous, best-effort, and unordered: nothing is persisted to SQLite across a
 Hub restart, a stopped dispatcher does not drain pending retries, and there is no dead-letter
@@ -97,9 +101,10 @@ store or replay API. Receivers that require completeness must reconcile against 
 
 `myrlet webhook test <id>` (`POST /v1/webhooks/{id}/test`, Admin only) sends one
 `webhook.test` notification synchronously to the named configured webhook using the same
-Standard Webhooks body, headers, optional `webhook-signature`, 10 s timeout, and transport
-policy. It is allowed for a disabled entry, makes exactly one attempt with no retries, and
-bypasses the background queue and in-flight budget.
+Standard Webhooks body, headers, optional `Authorization: Bearer` header, optional
+`webhook-signature`, 10 s timeout, and transport policy. It is allowed for a disabled entry,
+makes exactly one attempt with no retries, and bypasses the background queue and in-flight
+budget.
 
 The response is `200` with `{ webhookId, eventId, statusCode, latencyMs, error }`:
 
@@ -136,8 +141,8 @@ Each `WebhookDeliveryReceipt` carries only metadata and a coarse failure reason:
 | `timestampMs` | Completion time in Unix milliseconds. |
 | `error` | `null` on a 2xx outcome; otherwise the coarse reason from the final attempt. |
 
-A receipt never contains a signing secret, request body, target URL, or response body. Admin
-reads `GET /v1/webhook-deliveries` (CLI: `myrlet list webhook-deliveries`) to get
+A receipt never contains a signing secret, bearer token, request body, target URL, or response
+body. Admin reads `GET /v1/webhook-deliveries` (CLI: `myrlet list webhook-deliveries`) to get
 `{ deliveries: [...] }` ordered newest first. There is no pagination, filtering, clearing
 operation, or replay API.
 

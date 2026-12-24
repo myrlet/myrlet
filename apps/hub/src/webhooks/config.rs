@@ -1,5 +1,5 @@
-//! Static `webhooks` entries from `hub/hub.yaml`: event names, URL safety, filters, and
-//! Standard Webhooks signing-secret validation.
+//! Static `webhooks` entries from `hub/hub.yaml`: event names, URL safety, filters, signing
+//! secrets, and bearer-token validation.
 //!
 //! One fact is owned here: which `webhooks` entries `hub.yaml` accepts and how an unsafe URL
 //! or subscription is rejected at startup. Delivery behavior lives in the parent module.
@@ -21,8 +21,11 @@ pub const MAX_ID_CHARS: usize = protocol::MAX_WEBHOOK_ID_CHARS;
 pub const MAX_URL_BYTES: usize = 2048;
 /// Maximum webhook `secret` length in UTF-8 bytes.
 pub const MAX_SECRET_BYTES: usize = 256;
+/// Maximum webhook `bearerToken` length in UTF-8 bytes.
+pub const MAX_BEARER_TOKEN_BYTES: usize = 512;
 
-/// One validated webhook signing secret. Its `Debug` never prints the value.
+/// One validated secret value (a signing secret or bearer token). Its `Debug` never prints the
+/// value.
 #[derive(Clone)]
 pub struct Secret(Vec<u8>);
 
@@ -44,6 +47,7 @@ pub struct Webhook {
     pub id: String,
     pub url: String,
     pub secret: Option<Secret>,
+    pub bearer_token: Option<Secret>,
     pub events: Vec<EventName>,
     pub filter: EventFilter,
     pub enabled: bool,
@@ -57,6 +61,8 @@ pub struct RawWebhook {
     pub url: String,
     #[serde(default)]
     pub secret: Option<String>,
+    #[serde(default)]
+    pub bearer_token: Option<String>,
     pub events: Vec<String>,
     #[serde(default)]
     pub space_id: Option<String>,
@@ -121,10 +127,22 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
             }
             Some(value) => Some(Secret(value.into_bytes())),
         };
+        let bearer_token = match item.bearer_token {
+            None => None,
+            Some(value) => {
+                if !valid_bearer_token(&value) {
+                    return Err(format!(
+                        "{label}.bearerToken must be 1..={MAX_BEARER_TOKEN_BYTES} UTF-8 bytes without control characters"
+                    ));
+                }
+                Some(Secret(value.into_bytes()))
+            }
+        };
         webhooks.push(Webhook {
             id: item.id,
             url: item.url,
             secret,
+            bearer_token,
             events,
             filter,
             enabled: item.enabled,
@@ -166,6 +184,13 @@ fn parse_filter(label: &str, item: &RawWebhook) -> Result<EventFilter, String> {
 
 fn valid_id(id: &str) -> bool {
     protocol::is_webhook_id(id)
+}
+
+fn valid_bearer_token(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_BEARER_TOKEN_BYTES
+        && !value.chars().any(char::is_control)
+        && reqwest::header::HeaderValue::from_str(value).is_ok()
 }
 
 /// Only `https://` targets and loopback `http://` targets are accepted; embedded credentials

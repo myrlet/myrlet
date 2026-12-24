@@ -86,7 +86,13 @@ webhooks:
   - id: local-test
     url: http://127.0.0.1:9000/hook
     events: [inbox.attention_required]
+  - id: bearer-example
+    url: https://hooks.example.com/bearer
+    bearerToken: replace-with-your-bearer-token
+    events: [task.failed]
 ```
+
+When the receiver requires `Authorization: Bearer` authentication, set `bearerToken`; it can be used alone or alongside `secret`, and is never logged or returned by the API.
 
 Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
 
@@ -99,7 +105,7 @@ myrlet webhook test ops-alerts
 myrlet --json list webhook-deliveries
 ```
 
-`webhook test <id>` synchronously sends one `webhook.test` event with the configured signature, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
+`webhook test <id>` synchronously sends one `webhook.test` event with the configured bearer token and/or signature, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
 
 ## Recover Admin access
 

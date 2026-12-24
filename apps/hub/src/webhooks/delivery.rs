@@ -83,6 +83,9 @@ impl Webhooks {
             .header(WEBHOOK_ID_HEADER, event_id)
             .header(WEBHOOK_TIMESTAMP_HEADER, timestamp_secs.to_string())
             .body(body.to_vec());
+        if let Some(token) = &webhook.bearer_token {
+            request = request.header(reqwest::header::AUTHORIZATION, bearer_header(token.bytes()));
+        }
         if let Some(secret) = &webhook.secret {
             request = request.header(
                 WEBHOOK_SIGNATURE_HEADER,
@@ -262,6 +265,14 @@ impl Webhooks {
             error: outcome.error.map(str::to_owned),
         });
     }
+}
+
+fn bearer_header(token: &[u8]) -> reqwest::header::HeaderValue {
+    let mut value = Vec::with_capacity(7 + token.len());
+    value.extend_from_slice(b"Bearer ");
+    value.extend_from_slice(token);
+    reqwest::header::HeaderValue::from_bytes(&value)
+        .expect("validated bearer token is a valid header value")
 }
 
 fn classify_callback_error(error: CallbackError) -> AttemptOutcome {
