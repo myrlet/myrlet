@@ -20,4 +20,5 @@ mod worker_result_intent;
 mod worker_retention;
 mod worker_round_tool_metrics;
 mod worker_session;
+mod worker_shim_recovery;
 mod worker_space_prompt;

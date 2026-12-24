@@ -7,10 +7,11 @@
 //! handed to the runtime and awaited boundedly before the caller's answer is released.
 
 use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use protocol::{ControlAnswer, ExecutionRef, LifecycleEvent, TaskId};
+use protocol::{CompletionPolicy, ControlAnswer, ExecutionRef, LifecycleEvent, TaskId};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
@@ -20,7 +21,7 @@ use super::state::{Action, Call, Machine, Span, Timer, Written, RESPONSE_BOUND};
 use super::{follow, open, RoundSignal};
 use crate::activity::tail::RoundBoundaryStore;
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
-use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
+use crate::harness::control::{ControlMsg, NativeLaunch, NativeResume, Opened};
 use crate::harness::Harness;
 use crate::shim::ControlInput;
 
@@ -118,7 +119,157 @@ pub(crate) async fn run(
     driver.serve(&mut commands).await;
 }
 
+/// Drive one execution rebuilt from a surviving shim: replay the durable open-boundary's
+/// native records, then continue live observation and control.
+pub(crate) async fn run_recovered(
+    resume: NativeResume,
+    mut commands: mpsc::Receiver<ControlMsg>,
+    published: watch::Sender<Option<bool>>,
+) {
+    let NativeResume {
+        harness,
+        task_id,
+        execution_ref,
+        stdin,
+        phase,
+        events_path,
+        task_dir,
+        completion_policy,
+        runner,
+        lifecycle,
+        activity_boundaries,
+        machine,
+        codec,
+        replay,
+        follow_offset,
+    } = resume;
+    let lines = follow::follow(events_path, follow_offset, phase.clone());
+    let mut driver = Driver::new_recovered(
+        harness,
+        task_id,
+        execution_ref,
+        stdin,
+        phase,
+        lines,
+        task_dir,
+        completion_policy,
+        runner,
+        lifecycle,
+        activity_boundaries,
+        machine,
+        codec,
+        published,
+    );
+    for (span, events) in replay {
+        driver.machine.observe(span);
+        for event in events {
+            let actions = driver.machine.native(event);
+            driver.perform_replay(actions).await;
+        }
+    }
+    publish(&driver.machine, &driver.published);
+    driver.serve(&mut commands).await;
+}
+
+/// Replay the remaining native records of an execution whose shim/Harness is already gone,
+/// checkpointing any newly observed lifecycle transition before the runtime converges Finish.
+pub(crate) async fn replay_dead(
+    machine: &mut Machine,
+    replay: Vec<(Span, Vec<crate::harness::state::Native>)>,
+    task_id: &TaskId,
+    lifecycle: Option<&mpsc::UnboundedSender<RoundSignal>>,
+    activity_boundaries: Option<&Arc<RoundBoundaryStore>>,
+) {
+    let mut pending_facts: Option<crate::harness::RoundFacts> = None;
+    for (span, events) in replay {
+        machine.observe(span);
+        for event in events {
+            let actions = machine.native(event);
+            for action in actions {
+                match action {
+                    Action::RoundFacts { text, usage } => {
+                        pending_facts = Some(crate::harness::RoundFacts { text, usage });
+                    }
+                    Action::Lifecycle { event, end_offset } => {
+                        if let Some(boundaries) = activity_boundaries {
+                            match &event {
+                                LifecycleEvent::Begin { round_number, .. } => {
+                                    boundaries.begin(task_id.clone(), *round_number, end_offset);
+                                }
+                                LifecycleEvent::Settle { round_number, .. } => {
+                                    boundaries.settle(task_id, *round_number, end_offset);
+                                }
+                                _ => {}
+                            }
+                        }
+                        let Some(lifecycle) = lifecycle else { continue };
+                        let facts = if matches!(event, LifecycleEvent::Settle { .. }) {
+                            pending_facts.take()
+                        } else {
+                            None
+                        };
+                        let (persisted, confirmed) = oneshot::channel();
+                        let signal = RoundSignal {
+                            event,
+                            observed_at_ms: protocol::now_ms(),
+                            end_offset,
+                            facts,
+                            persisted,
+                        };
+                        if lifecycle.send(signal).is_err() {
+                            continue;
+                        }
+                        let _ = tokio::time::timeout(PERSIST_BOUND, confirmed).await;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
 impl Driver {
+    /// The one driver for a resumed execution recovered from a surviving shim.
+    #[allow(clippy::too_many_arguments)]
+    fn new_recovered(
+        _harness: Harness,
+        task_id: TaskId,
+        execution_ref: ExecutionRef,
+        stdin: ControlInput,
+        phase: watch::Receiver<ExecutionPhase>,
+        lines: mpsc::Receiver<Record>,
+        _task_dir: PathBuf,
+        _completion_policy: CompletionPolicy,
+        runner: ProcessRunner,
+        lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
+        activity_boundaries: Option<Arc<RoundBoundaryStore>>,
+        machine: Machine,
+        codec: Codec,
+        published: watch::Sender<Option<bool>>,
+    ) -> Self {
+        Self {
+            published,
+            task_id,
+            execution_ref,
+            codec,
+            stdin: Some(stdin),
+            lines,
+            phase,
+            runner,
+            machine,
+            replies: HashMap::new(),
+            timers: Vec::new(),
+            next_call: 0,
+            terminating: false,
+            blind: false,
+            write_bound: RESPONSE_BOUND,
+            lifecycle,
+            activity_boundaries,
+            persistence_lost: false,
+            pending_facts: None,
+        }
+    }
+
     /// The one driver for `launch`, following `lines` from its socket list.
     fn new(
         launch: NativeLaunch,
@@ -289,6 +440,50 @@ impl Driver {
             let actions = self.machine.timer(timer);
             self.perform(actions).await;
         }
+    }
+
+    /// Perform one replayed transition: old native writes are never repeated, while a
+    /// settlement observed during the disconnected window is checkpointed and any resulting
+    /// ordinary close action is honored.
+    async fn perform_replay(&mut self, actions: Vec<Action>) {
+        let mut queue: VecDeque<Action> = actions.into();
+        while let Some(action) = queue.pop_front() {
+            match action {
+                Action::Native { .. } => {}
+                Action::CloseStdin => {
+                    if let Some(input) = self.stdin.take() {
+                        input.close().await;
+                    }
+                }
+                Action::Terminate => {}
+                Action::Reply { .. } => {}
+                Action::Arm { timer, after } => {
+                    self.timers.push((Instant::now() + after, timer));
+                }
+                Action::RoundFacts { text, usage } => {
+                    self.pending_facts = Some(crate::harness::RoundFacts { text, usage });
+                }
+                Action::Lifecycle { event, end_offset } => {
+                    if let Some(boundaries) = &self.activity_boundaries {
+                        match &event {
+                            LifecycleEvent::Begin { round_number, .. } => {
+                                boundaries.begin(self.task_id.clone(), *round_number, end_offset);
+                            }
+                            LifecycleEvent::Settle { round_number, .. } => {
+                                boundaries.settle(&self.task_id, *round_number, end_offset);
+                            }
+                            _ => {}
+                        }
+                    }
+                    self.emit_lifecycle(event, end_offset).await;
+                    if self.persistence_lost {
+                        self.published.send_replace(None);
+                        return;
+                    }
+                }
+            }
+        }
+        publish(&self.machine, &self.published);
     }
 
     /// Perform actions in order, feeding write results back into the machine.

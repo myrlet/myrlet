@@ -1,14 +1,15 @@
 //! The Worker's single shutdown budget.
 //!
-//! `shutdownTimeoutMs` bounds the whole stop, not just the wait before cancellation. One
-//! absolute deadline is fixed when the drain starts; cancellation cleanup is started early
-//! enough to finish inside that same deadline and is additionally capped by it, so the
-//! process never runs past the configured bound.
+//! `shutdownTimeoutMs` bounds the whole stop for non-Harness work, not just the wait before
+//! cancellation. One absolute deadline is fixed when the drain starts; cancellation cleanup
+//! is started early enough to finish inside that same deadline and is additionally capped by
+//! it, so the process never runs past the configured bound.
 //!
-//! A cancellation that cannot be confirmed before the deadline is left honestly unresolved:
-//! shutdown signals owned process groups and records no cancellation answer, because the Hub
-//! never requested one. The runtime never fabricates a Finish or a success/failure verdict, and
-//! never infers that an execution died just because a connection dropped or a timeout elapsed.
+//! Live per-Task shim and Harness process groups are preserved across Worker shutdown for
+//! restart recovery: shutdown does not signal them and exits without fabricating any lifecycle
+//! or cancellation answer. A non-Harness cancellation that cannot be confirmed before the
+//! deadline is left honestly unresolved for the same reason; the runtime never infers that an
+//! execution died just because a connection dropped or a timeout elapsed.
 
 use std::time::Duration;
 

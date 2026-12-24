@@ -28,6 +28,7 @@ use crate::activity::tail::RoundBoundaryStore;
 use crate::config::{ExecutorConfig, ExecutorKey};
 use crate::harness::HarnessKind;
 use crate::harness::RoundSignal;
+use crate::task_store::LocalTaskRecord;
 use harness::HarnessCliAdapter;
 use process::ProcessAdapter;
 
@@ -132,6 +133,29 @@ pub struct SubmitRequest {
     pub on_spawn: Option<SpawnCallback>,
 }
 
+/// Everything a restarted Worker hands an adapter to reconnect a live execution.
+#[derive(Debug)]
+pub struct RecoverRequest {
+    pub record: LocalTaskRecord,
+    pub lifecycle: LifecycleSender,
+    pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,
+}
+
+/// What one recovery attempt observed about a recorded execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoveryOutcome {
+    /// This adapter has no recoverable native control channel.
+    Unsupported,
+    /// The shim socket is missing, unreachable, or its status is unusable.
+    Unreachable,
+    /// The shim answered for a different execution identity.
+    Mismatched,
+    /// The shim reported the Harness exited (optionally with its exit code).
+    Exited { exit_code: Option<i32> },
+    /// The live driver and control channel were rebuilt.
+    Live,
+}
+
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.
 #[async_trait]
 pub trait ExecutorAdapter: Send + Sync {
@@ -147,6 +171,19 @@ pub trait ExecutorAdapter: Send + Sync {
 
     /// Signal the backend and relay its answer without claiming physical termination.
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState;
+
+    /// Reconnect a live native control channel and driver after a Worker restart.
+    async fn recover(
+        &self,
+        _request: RecoverRequest,
+        _on_exit: Sender<HandlingEnded>,
+    ) -> RecoveryOutcome {
+        RecoveryOutcome::Unsupported
+    }
+
+    /// Stop local driver tasks at Worker shutdown without signalling their Harness process
+    /// groups; a preserved shim keeps the native stdin alive for the next Worker process.
+    fn abort_drivers(&self) {}
 
     /// Apply one live native append request to a running execution and answer honestly
     /// within `NATIVE_CONTROL_BOUND_MS`. Executors without a native interactive interface

@@ -18,9 +18,15 @@ use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload, Tas
 use tokio::sync::mpsc::Sender;
 
 use super::runner::ProcessRunner;
-use super::{AdapterError, ExecutorAdapter, HandlingEnded, SpawnSpec, StdinMode, SubmitRequest};
-use crate::harness::control::{NativeLaunch, Opened, Registry};
-use crate::harness::{self, HarnessKind};
+use super::{
+    AdapterError, ExecutorAdapter, HandlingEnded, RecoverRequest, RecoveryOutcome, SpawnSpec,
+    StdinMode, SubmitRequest,
+};
+use crate::harness::control::{NativeLaunch, NativeResume, Opened, Registry};
+use crate::harness::driver::replay_dead;
+use crate::harness::{self, recover::recover_surface, HarnessKind};
+use crate::process_group::{probe_identity, Probe, ProcessIdentity};
+use crate::shim::{ControlInput, ShimClient};
 use crate::task_store::TaskPaths;
 
 /// How long `submit` waits for the driver to report whether the Session opened.
@@ -282,6 +288,147 @@ impl ExecutorAdapter for HarnessCliAdapter {
 
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {
         self.runner.cancel(execution_ref).await
+    }
+
+    fn abort_drivers(&self) {
+        self.sessions.abort_all();
+    }
+
+    async fn recover(
+        &self,
+        request: RecoverRequest,
+        on_exit: Sender<HandlingEnded>,
+    ) -> RecoveryOutcome {
+        let record = &request.record;
+        let (Some(socket), Some(shim_pid), Some(execution_ref)) = (
+            record.shim_socket.clone(),
+            record.shim_pid,
+            record.execution_ref.clone(),
+        ) else {
+            return RecoveryOutcome::Unreachable;
+        };
+        let client = ShimClient::new(socket);
+        let identity = ProcessIdentity::parse(execution_ref.as_str());
+        let response = match client.status().await {
+            Ok(status) => Some(status),
+            Err(error) => {
+                let gone = identity
+                    .as_ref()
+                    .is_some_and(|identity| matches!(probe_identity(identity), Probe::Gone));
+                if !gone {
+                    tracing::debug!(
+                        task = %record.task_id,
+                        %error,
+                        "per-Task shim socket is not reachable during recovery"
+                    );
+                    return RecoveryOutcome::Unreachable;
+                }
+                None
+            }
+        };
+        let alive = if let Some(response) = &response {
+            if response.execution_ref != execution_ref.as_str() {
+                tracing::warn!(
+                    task = %record.task_id,
+                    recorded = %execution_ref,
+                    reported = %response.execution_ref,
+                    "recovered shim identity does not match the recorded executionRef"
+                );
+                return RecoveryOutcome::Mismatched;
+            }
+            if let Some(identity) = &identity {
+                if i32::try_from(response.pgid).ok() != Some(identity.pgid) {
+                    tracing::warn!(
+                        task = %record.task_id,
+                        pgid = response.pgid,
+                        recorded = identity.pgid,
+                        "recovered shim process-group identity does not match executionRef"
+                    );
+                    return RecoveryOutcome::Mismatched;
+                }
+            }
+            response.alive
+        } else {
+            false
+        };
+        let exit_code = response.as_ref().and_then(|response| response.exit_code);
+        let task = record.task_definition.as_ref();
+        let model = task.and_then(|task| task.execution.preferred_model.clone());
+        let completion_policy = task
+            .map(|task| task.execution.completion_policy)
+            .unwrap_or(protocol::CompletionPolicy::Auto);
+        let surface = recover_surface(
+            self.kind,
+            &record.task_dir,
+            &record.events_path(),
+            model.as_deref(),
+            completion_policy,
+            &record.rounds,
+            true,
+        )
+        .await
+        .ok();
+        if !alive {
+            if let Some(mut surface) = surface {
+                replay_dead(
+                    &mut surface.machine,
+                    surface.replay,
+                    &record.task_id,
+                    Some(&request.lifecycle),
+                    request.activity_boundaries.as_ref(),
+                )
+                .await;
+            }
+            return RecoveryOutcome::Exited { exit_code };
+        }
+        let recovered = match surface {
+            Some(recovered) => recovered,
+            None => {
+                tracing::warn!(
+                    task = %record.task_id,
+                    "native records could not be replayed for recovered shim"
+                );
+                return RecoveryOutcome::Unreachable;
+            }
+        };
+        let timeout = task
+            .and_then(|task| task.execution.timeout_seconds)
+            .map(|seconds| {
+                let elapsed_ms = record
+                    .started_at_ms
+                    .map(|started| protocol::now_ms().saturating_sub(started).max(0))
+                    .unwrap_or(0);
+                Duration::from_secs(seconds).saturating_sub(Duration::from_millis(
+                    u64::try_from(elapsed_ms).unwrap_or(0),
+                ))
+            });
+        let phase = self.runner.adopt_shim(
+            execution_ref.clone(),
+            record.task_id.clone(),
+            client.clone(),
+            shim_pid,
+            identity,
+            timeout,
+            on_exit,
+        );
+        self.sessions.start_recovered(NativeResume {
+            harness: self.kind.harness(),
+            task_id: record.task_id.clone(),
+            execution_ref,
+            stdin: ControlInput::Shim(client),
+            phase,
+            events_path: record.events_path(),
+            task_dir: record.task_dir.clone(),
+            completion_policy,
+            runner: self.runner.clone(),
+            lifecycle: Some(request.lifecycle),
+            activity_boundaries: request.activity_boundaries,
+            machine: recovered.machine,
+            codec: recovered.codec,
+            replay: recovered.replay,
+            follow_offset: recovered.follow_offset,
+        });
+        RecoveryOutcome::Live
     }
 
     async fn control(

@@ -212,6 +212,13 @@ impl ActiveTaskRegistry {
             .cloned()
     }
 
+    /// Abort every live adapter driver task while leaving preserved shim/Harness groups alone.
+    pub(super) fn abort_live_drivers(&self) {
+        for adapter in self.adapters() {
+            adapter.abort_drivers();
+        }
+    }
+
     /// Snapshot the adapter instances currently bound to active Task entries.
     pub(super) fn adapters(&self) -> Vec<Arc<dyn ExecutorAdapter>> {
         let entries: Vec<_> = self

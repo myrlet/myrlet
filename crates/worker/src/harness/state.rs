@@ -219,6 +219,35 @@ impl Machine {
         self.open_round
     }
 
+    /// Rebuild the serialized machine for a recovered live native execution.
+    ///
+    /// The durable record is authoritative for the already-observed Round boundary; the
+    /// recovered driver replays the native records since that boundary before serving live
+    /// control, so this seed only restores the durable facts and protocol capabilities that
+    /// may predate the replay window.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume(
+        profile: Profile,
+        completion_policy: CompletionPolicy,
+        started: bool,
+        open_round: Option<u32>,
+        next_round: u32,
+        turn_active: bool,
+        capabilities: Option<(bool, bool)>,
+        active_children: usize,
+    ) -> Self {
+        let mut machine = Self::new(profile, completion_policy);
+        machine.started = started;
+        machine.open_round = open_round;
+        machine.next_round = next_round;
+        machine.turn_active = turn_active;
+        machine.turn_ready = turn_active;
+        machine.runtime_capabilities =
+            capabilities.map(|(steer, interrupt)| RuntimeCapabilities { steer, interrupt });
+        machine.active_children = active_children;
+        machine
+    }
+
     /// Deliver the startup prompt exactly once.
     pub fn start(&mut self, prompt: String) -> Vec<Action> {
         if !self.started && !self.ended {

@@ -1,10 +1,12 @@
 //! Per-Harness native framing: encode protocol-neutral [`Command`]s and decode stdout
 //! records into [`Native`] observations. Provider details stay inside these modules.
 
+use std::path::{Path, PathBuf};
+
 use serde_json::Value;
 
 use super::state::{Command, Native, Op};
-use super::{acp, claude, codex, pi};
+use super::{acp, claude, codex, pi, HarnessKind};
 
 /// What one stdout record meant to the driver.
 #[derive(Debug, Default, PartialEq)]
@@ -64,16 +66,204 @@ impl Codec {
 
     pub fn decode(&mut self, record: &[u8]) -> Decoded {
         // Malformed or non-object records are raw output only, never protocol.
-        let Ok(Value::Object(object)) = serde_json::from_slice::<Value>(record) else {
+        let Ok(value) = serde_json::from_slice::<Value>(record) else {
             return Decoded::default();
         };
-        let value = Value::Object(object);
-        match self {
-            Self::Pi(codec) => codec.decode(&value),
-            Self::Claude(codec) => codec.decode(&value),
-            Self::Codex(codec) => codec.decode(&value),
-            Self::Acp(codec) => codec.decode(&value),
+        self.decode_value(&value)
+    }
+
+    pub(crate) fn decode_value(&mut self, value: &Value) -> Decoded {
+        if !value.is_object() {
+            return Decoded::default();
         }
+        match self {
+            Self::Pi(codec) => codec.decode(value),
+            Self::Claude(codec) => codec.decode(value),
+            Self::Codex(codec) => codec.decode(value),
+            Self::Acp(codec) => codec.decode(value),
+        }
+    }
+}
+
+/// Replay-aware wrapper used only when a new Worker rebuilds a live driver from the
+/// already-persisted native stdout of a surviving execution. It reconstructs the native
+/// handshake state the previous process held in memory so later control writes address the
+/// same Session/thread, and decodes historical records without performing any I/O.
+pub struct RecoveryCodec {
+    codec: Codec,
+    handshake: RecoveryHandshake,
+    synthetic_op: Op,
+}
+
+enum RecoveryHandshake {
+    None,
+    Codex {
+        thread_request: i64,
+        opened: bool,
+    },
+    Acp {
+        init_request: i64,
+        session_request: Option<i64>,
+        model_request: Option<i64>,
+        cwd: PathBuf,
+        model: Option<String>,
+        opened: bool,
+    },
+}
+
+impl RecoveryCodec {
+    pub fn new(kind: HarnessKind, cwd: &Path, model: Option<&str>) -> Self {
+        match kind {
+            HarnessKind::Codex => {
+                let mut codec = codex::codec::Codec::default();
+                let _ = codec.request("initialize", codex::codec::Codec::initialize_params());
+                let (method, params) = codex::codec::Codec::open_params(cwd, model);
+                let (thread_request, _) = codec.request(method, params);
+                Self {
+                    codec: Codec::Codex(codec),
+                    handshake: RecoveryHandshake::Codex {
+                        thread_request,
+                        opened: false,
+                    },
+                    synthetic_op: 0,
+                }
+            }
+            HarnessKind::Acp => {
+                let mut codec = acp::codec::Codec::default();
+                let (init_request, _) =
+                    codec.request("initialize", acp::codec::Codec::initialize_params());
+                Self {
+                    codec: Codec::Acp(codec),
+                    handshake: RecoveryHandshake::Acp {
+                        init_request,
+                        session_request: None,
+                        model_request: None,
+                        cwd: cwd.to_path_buf(),
+                        model: model.map(str::to_owned),
+                        opened: false,
+                    },
+                    synthetic_op: 0,
+                }
+            }
+            HarnessKind::Claude => Self {
+                codec: Codec::Claude(claude::codec::Codec::default()),
+                handshake: RecoveryHandshake::None,
+                synthetic_op: 0,
+            },
+            HarnessKind::Pi => Self {
+                codec: Codec::Pi(pi::codec::Codec::default()),
+                handshake: RecoveryHandshake::None,
+                synthetic_op: 0,
+            },
+        }
+    }
+
+    /// Decode one historical record and return the protocol-neutral native observations.
+    pub fn decode(&mut self, record: &Value) -> Vec<Native> {
+        let synthetic = self.next_op();
+        match &mut self.handshake {
+            RecoveryHandshake::None => self.codec.decode_value(record).events,
+            RecoveryHandshake::Codex {
+                thread_request,
+                opened,
+            } => {
+                let decoded = self.codec.decode_value(record);
+                let mut events = decoded.events;
+                let mut rpc = decoded.rpc;
+                if !*opened {
+                    if let Some((_, Ok(value))) = rpc.iter().find(|(id, _)| *id == *thread_request)
+                    {
+                        if let Codec::Codex(codec) = &mut self.codec {
+                            codec.opened(value);
+                            *opened = true;
+                        }
+                    }
+                    return events;
+                }
+                if let Codec::Codex(codec) = &mut self.codec {
+                    for (_, result) in rpc.drain(..) {
+                        if let Ok(value) = result {
+                            if codec.replay_turn_response(&value) {
+                                events.push(Native::TurnStarted);
+                            }
+                        }
+                    }
+                }
+                events
+            }
+            RecoveryHandshake::Acp {
+                init_request,
+                session_request,
+                model_request,
+                cwd,
+                model,
+                opened,
+            } => {
+                if !*opened {
+                    let decoded = self.codec.decode_value(record);
+                    let events = decoded.events;
+                    let mut rpc = decoded.rpc;
+                    for (id, result) in rpc.drain(..) {
+                        if id == *init_request {
+                            let Ok(value) = result else { continue };
+                            let Codec::Acp(codec) = &mut self.codec else {
+                                continue;
+                            };
+                            if codec.negotiated(&value).is_ok() {
+                                let (session_id, _) = codec.request(
+                                    "session/new",
+                                    acp::codec::Codec::new_session_params(cwd),
+                                );
+                                *session_request = Some(session_id);
+                            }
+                        } else if Some(id) == *session_request {
+                            let Ok(value) = result else { continue };
+                            let Codec::Acp(codec) = &mut self.codec else {
+                                continue;
+                            };
+                            if codec.opened(&value, cwd).is_some() {
+                                *opened = true;
+                                if let Some(model) = model.as_deref() {
+                                    let Some(session) = codec.session_id().map(str::to_owned)
+                                    else {
+                                        continue;
+                                    };
+                                    let (model_id, _) = codec.request(
+                                        "session/set_model",
+                                        serde_json::json!({
+                                            "sessionId": session,
+                                            "modelId": model,
+                                        }),
+                                    );
+                                    *model_request = Some(model_id);
+                                }
+                            }
+                        }
+                        // Handshake acknowledgements carry no native machine event.
+                    }
+                    return events;
+                }
+                if let Some(pending) = *model_request {
+                    if record.get("id").and_then(Value::as_i64) == Some(pending) {
+                        *model_request = None;
+                        return Vec::new();
+                    }
+                }
+                match &mut self.codec {
+                    Codec::Acp(codec) => codec.replay_active_decoded(record, synthetic).events,
+                    _ => Vec::new(),
+                }
+            }
+        }
+    }
+
+    fn next_op(&mut self) -> Op {
+        self.synthetic_op = self.synthetic_op.saturating_add(1);
+        self.synthetic_op
+    }
+
+    pub fn into_codec(self) -> Codec {
+        self.codec
     }
 }
 

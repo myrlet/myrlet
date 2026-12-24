@@ -564,6 +564,107 @@ impl ProcessRunner {
             _ => CancelState::Uncertain,
         }
     }
+
+    /// Re-attach this process to a live Harness whose `shim.sock` survived a Worker restart.
+    ///
+    /// The shim keeps the native stdin; this watcher owns the same exit/cancel rendezvous a
+    /// locally spawned shim execution has, and every explicit Cancel still travels through
+    /// `shim.sock` instead of signalling the group directly.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn adopt_shim(
+        &self,
+        execution_ref: ExecutionRef,
+        task_id: TaskId,
+        client: ShimClient,
+        shim_pid: u32,
+        identity: Option<ProcessIdentity>,
+        timeout: Option<Duration>,
+        on_exit: Sender<HandlingEnded>,
+    ) -> watch::Receiver<ExecutionPhase> {
+        let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
+        let (request, mut cancel_rx) = oneshot::channel();
+        let (confirmed_tx, confirmed) = oneshot::channel();
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(execution_ref.clone(), CancelHandle { request, confirmed });
+        let active = Arc::clone(&self.active);
+        let watched = execution_ref.clone();
+        let watched_task = task_id.clone();
+        let cancel_client = client.clone();
+        tokio::spawn(async move {
+            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
+            let end = tokio::select! {
+                biased;
+                _ = sleep_until(deadline) => AdoptedEnd::TimedOut,
+                _ = &mut cancel_rx => AdoptedEnd::CancelRequested,
+                natural = wait_adopted_shim(&client, shim_pid, identity.as_ref()) => natural,
+            };
+            let reason = match &end {
+                AdoptedEnd::TimedOut => protocol::RoundEndReason::Timeout,
+                AdoptedEnd::CancelRequested => protocol::RoundEndReason::Cancelled,
+                AdoptedEnd::Natural { .. } => protocol::RoundEndReason::Terminated,
+            };
+            let exit_success = match &end {
+                AdoptedEnd::Natural { exit_code } => exit_code.map(|code| code == 0),
+                _ => None,
+            };
+            let mut confirmed_tx = Some(confirmed_tx);
+            let ended = match end {
+                AdoptedEnd::Natural { .. } => {
+                    if let Some(sender) = confirmed_tx.take() {
+                        if cancel_rx.try_recv().is_ok() {
+                            let _ = sender.send(true);
+                        }
+                    }
+                    true
+                }
+                AdoptedEnd::CancelRequested | AdoptedEnd::TimedOut => {
+                    let outcome =
+                        cancel_adopted_shim(&cancel_client, &watched, identity.as_ref()).await;
+                    if let Some(sender) = confirmed_tx.take() {
+                        let _ = sender.send(outcome.confirmed);
+                    }
+                    if matches!(end, AdoptedEnd::TimedOut) && !outcome.confirmed {
+                        tracing::warn!(
+                            task = %watched_task,
+                            "timed-out recovered execution could not be confirmed stopped"
+                        );
+                    }
+                    outcome.ended
+                }
+            };
+            active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&watched);
+            phase_tx.send_replace(if ended {
+                ExecutionPhase::Ended
+            } else {
+                ExecutionPhase::Unresolved
+            });
+            if ended
+                && on_exit
+                    .send(HandlingEnded {
+                        reason,
+                        exit_success,
+                        task_id: watched_task,
+                        execution_ref: watched,
+                    })
+                    .await
+                    .is_err()
+            {
+                tracing::warn!("end-of-handling channel closed; end event was not delivered");
+            }
+        });
+        phase
+    }
+}
+
+enum AdoptedEnd {
+    Natural { exit_code: Option<i32> },
+    CancelRequested,
+    TimedOut,
 }
 
 /// Poll the unreaped leader until it exits, keeping its PID and process group pinned.
@@ -902,6 +1003,88 @@ async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
         }
         _ => CancelState::Uncertain,
     }
+}
+
+/// Poll a recovered shim until the Harness exits naturally or the shim disappears.
+async fn wait_adopted_shim(
+    client: &ShimClient,
+    shim_pid: u32,
+    identity: Option<&ProcessIdentity>,
+) -> AdoptedEnd {
+    loop {
+        match client.status().await {
+            Ok(status) => {
+                if !status.alive {
+                    return AdoptedEnd::Natural {
+                        exit_code: status.exit_code,
+                    };
+                }
+            }
+            Err(_) => {
+                let group_gone = identity
+                    .is_some_and(|identity| matches!(probe_identity(identity), Probe::Gone));
+                if group_gone || !process_exists(shim_pid as i32) {
+                    return AdoptedEnd::Natural { exit_code: None };
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+struct AdoptedCancelOutcome {
+    confirmed: bool,
+    ended: bool,
+}
+
+/// Terminate a recovered execution through `shim.sock`, falling back to the proven foreign
+/// group only when the socket failed while the Harness may still be live.
+async fn cancel_adopted_shim(
+    client: &ShimClient,
+    execution_ref: &ExecutionRef,
+    identity: Option<&ProcessIdentity>,
+) -> AdoptedCancelOutcome {
+    let cancel_ok = matches!(
+        tokio::time::timeout(CANCEL_ACK_BOUND, client.cancel()).await,
+        Ok(Ok(()))
+    );
+    let mut confirmed = cancel_ok;
+    if !cancel_ok
+        && identity.is_some()
+        && cancel_foreign_execution(execution_ref).await == CancelState::Confirmed
+    {
+        confirmed = true;
+    }
+    if let Some(identity) = identity {
+        let deadline = tokio::time::Instant::now() + CANCEL_GRACE;
+        while !matches!(probe_identity(identity), Probe::Gone)
+            && tokio::time::Instant::now() < deadline
+        {
+            tokio::time::sleep(GROUP_POLL).await;
+        }
+        if matches!(probe_identity(identity), Probe::Gone) {
+            confirmed = true;
+        }
+    }
+    AdoptedCancelOutcome {
+        confirmed,
+        ended: confirmed || cancel_ok,
+    }
+}
+
+#[cfg(unix)]
+fn process_exists(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: signal 0 only probes process existence.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(not(unix))]
+fn process_exists(_pid: i32) -> bool {
+    false
 }
 
 /// Open an append-only capture file for the Harness's own stdout or stderr.

@@ -32,8 +32,8 @@ pub use adapter::process::ProcessAdapter;
 pub use adapter::runner::ProcessRunner;
 pub use adapter::{
     build_adapters, build_startup_prompt, AdapterError, ExecutorAdapter, HandlingEnded,
-    LifecycleSender, ShimInfo, SpawnCallback, SpawnInfo, SpawnSpec, StdinMode, SubmitRequest,
-    EXIT_CHANNEL_CAPACITY,
+    LifecycleSender, RecoverRequest, RecoveryOutcome, ShimInfo, SpawnCallback, SpawnInfo,
+    SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{compress_events, CompressedArchive};
 pub use config::{ExecutorKey, WorkerConfig};

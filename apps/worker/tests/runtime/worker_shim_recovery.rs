@@ -1,0 +1,607 @@
+//! A Worker shutdown preserves a live per-Task shim and its Harness; the next Worker process
+//! reconnects `shim.sock`, restores live control, and resumes observation.
+#![cfg(unix)]
+
+use std::time::Duration;
+
+use crate::support::{self, control_reply, turns_received, write_fake_claude, Report};
+use execution::{Probe, ProcessIdentity, WorkerConfig};
+use protocol::ExecutorKind;
+use tokio::sync::watch;
+use worker::runtime::WorkerRuntime;
+use worker_sdk::credentials::save_credentials;
+
+const TASK: &str = "5Y2FDVP30BKSZ7H8";
+
+fn config_for(hub_url: &str, program: &str) -> String {
+    format!("hub: {hub_url}\nshutdownTimeoutMs: 5000\nslots: 1\nexecutors:\n  - kind: claude\n    path: {program}\n")
+}
+
+async fn start_worker(
+    home: &protocol::MyrletHome,
+    yaml: &str,
+) -> (
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    support::write_config(home, yaml);
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
+    let runtime =
+        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    (tokio::spawn(async move { runtime.run(rx).await }), shutdown)
+}
+
+async fn claim_and_wait_idle(hub: &mut support::StubHub, home: &protocol::MyrletHome) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        hub.send_frame(support::wakeup_frame(TASK));
+        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
+            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
+            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
+            _ => panic!("the Worker did not claim the Task"),
+        }
+    }
+    let dir = home.worker_tasks_dir().join(TASK);
+    assert!(
+        support::eventually(
+            || support::stored_record(home, TASK).is_some_and(|record| {
+                record.execution_ref.is_some()
+                    && record.shim_socket.is_some()
+                    && !record.rounds.is_empty()
+                    && record.rounds.iter().all(|r| r.ended_at_ms.is_some())
+            }),
+            Duration::from_secs(15),
+        )
+        .await,
+        "the startup turn settled to a usable manual idle"
+    );
+    assert!(turns_received(&dir) >= 1);
+}
+
+fn task_control(request_id: &str, operation: &str, message: Option<&str>) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "taskId": TASK,
+        "requestId": request_id,
+        "operation": operation,
+    });
+    if let Some(message) = message {
+        payload["message"] = serde_json::json!(message);
+    }
+    support::hub_frame("task.control", payload)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    write_fake_claude(&fake);
+    let yaml = config_for(&hub.url, &fake.display().to_string());
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_handshake().await;
+    claim_and_wait_idle(&mut hub, &home).await;
+    let record = support::stored_record(&home, TASK).expect("record");
+    let execution_ref = record.execution_ref.as_ref().expect("execution ref");
+    let identity = ProcessIdentity::parse(execution_ref.as_str()).expect("pg identity");
+    let shim_socket = record.shim_socket.clone().expect("shim socket");
+    assert!(shim_socket.exists());
+    let dir = home.worker_tasks_dir().join(TASK);
+
+    // Worker shutdown leaves the Harness and shim alive, with no fabricated Finish.
+    shutdown.send(true).expect("shutdown");
+    let result = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stops promptly")
+        .expect("worker task");
+    assert!(result.is_ok(), "clean shutdown: {result:?}");
+    assert_eq!(
+        execution::probe_identity(&identity),
+        Probe::Alive,
+        "the idle Harness survives Worker shutdown"
+    );
+    assert!(
+        support::process_alive(record.shim_pid.expect("shim pid") as i32),
+        "the shim survives Worker shutdown"
+    );
+    assert!(
+        shim_socket.exists(),
+        "the shim socket survives Worker shutdown"
+    );
+    assert!(!hub.saw_finish(), "shutdown fabricates no Finish");
+
+    // A new Worker on the same home reconnects the live shim.
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_restart_handshake().await;
+    let live = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "worker.heartbeat"
+                && frame["payload"]["liveTaskIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(TASK)))
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(
+        live.is_ok(),
+        "the recovered heartbeat restores liveTaskIds / ControlAvailable"
+    );
+
+    // Append after recovery reaches the same native process and opens Round 2.
+    hub.send_frame(task_control(
+        "req_resume_append",
+        "append",
+        Some("resume after restart"),
+    ));
+    let reply = control_reply(&mut hub, "req_resume_append", Duration::from_secs(10)).await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    assert!(
+        support::eventually(|| turns_received(&dir) >= 2, Duration::from_secs(10)).await,
+        "the appended message reached the surviving Harness"
+    );
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| {
+                record.rounds.len() >= 2
+                    && record
+                        .rounds
+                        .iter()
+                        .all(|round| round.ended_at_ms.is_some())
+            }),
+            Duration::from_secs(15),
+        )
+        .await,
+        "the second Round settled after reconnect"
+    );
+
+    // Close drains through the surviving native stdin and converges Finish.
+    hub.send_frame(task_control("req_resume_close", "close", None));
+    let reply = control_reply(&mut hub, "req_resume_close", Duration::from_secs(10)).await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    let finish = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } = hub.next_report().await
+            {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(finish.is_ok(), "the recovered execution closes to Finish");
+
+    shutdown.send(true).expect("shutdown");
+    let restarted = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("restarted worker stops")
+        .expect("worker task");
+    assert!(restarted.is_ok(), "clean restarted shutdown: {restarted:?}");
+}
+
+const RUNNING_HARNESS: &str = r#"#!/bin/sh
+umask 077
+IFS= read -r line
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"before restart"}]}}\n'
+while [ ! -f release ]; do sleep 0.02; done
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"after restart"}]}}\n'
+printf '# Working result\n\nproduced during disconnect\n' > result.md
+mkdir -p rounds/1
+printf '{"progress":[{"index":1,"title":"caught up","status":"done","estimateMin":1}]}\n' > rounds/1/progress.json
+printf '{"type":"result","subtype":"success","is_error":false,"result":"round one result"}\n'
+while IFS= read -r line; do
+  case "$line" in
+    *'"type":"user"'*)
+      printf '{"type":"assistant","message":{"content":[{"type":"text","text":"second turn"}]}}\n'
+      printf '{"type":"result","subtype":"success","is_error":false,"result":"round two result"}\n'
+      ;;
+  esac
+done
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_worker_catches_up_disconnect_window_and_restores_live_control() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    std::fs::write(&fake, RUNNING_HARNESS).expect("write script");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let yaml = config_for(&hub.url, &fake.display().to_string());
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_handshake().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        hub.send_frame(support::wakeup_frame(TASK));
+        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
+            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
+            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
+            _ => panic!("the Worker did not claim the Task"),
+        }
+    }
+    let dir = home.worker_tasks_dir().join(TASK);
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| {
+                record.execution_ref.is_some()
+                    && record
+                        .rounds
+                        .iter()
+                        .any(|round| round.number == 1 && round.ended_at_ms.is_none())
+            }) && std::fs::read_to_string(dir.join("events.jsonl"))
+                .is_ok_and(|events| events.contains("before restart")),
+            Duration::from_secs(15),
+        )
+        .await,
+        "Round 1 is open and the Harness emitted its first output"
+    );
+    let record = support::stored_record(&home, TASK).expect("record");
+    let identity = ProcessIdentity::parse(record.execution_ref.as_ref().expect("ref").as_str())
+        .expect("pg identity");
+    let shim_socket = record.shim_socket.clone().expect("shim socket");
+
+    shutdown.send(true).expect("shutdown");
+    let stopped = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stops")
+        .expect("worker task");
+    assert!(stopped.is_ok(), "clean shutdown: {stopped:?}");
+    assert_eq!(execution::probe_identity(&identity), Probe::Alive);
+    assert!(shim_socket.exists());
+
+    // The Harness keeps running and produces the completion while no Worker is alive.
+    std::fs::write(dir.join("release"), b"go").expect("release harness");
+    assert!(
+        support::eventually(
+            || std::fs::read_to_string(dir.join("events.jsonl"))
+                .is_ok_and(|events| events.contains("after restart")
+                    && events.contains("round one result")),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the preserved Harness wrote its completion during the disconnect"
+    );
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_restart_handshake().await;
+
+    let mut saw_activity = false;
+    let mut saw_progress = false;
+    let mut saw_result = false;
+    let mut saw_settle = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(25);
+    while !(saw_activity && saw_progress && saw_result && saw_settle) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !remaining.is_zero(),
+            "catch-up stalled: activity={saw_activity} progress={saw_progress} result={saw_result} settle={saw_settle}"
+        );
+        match tokio::time::timeout(remaining, hub.next_report()).await {
+            Ok(Report::Activity { items, .. }) => {
+                if items.iter().any(|item| match &item.data {
+                    protocol::ActivityData::Message(data) => data.text.contains("after restart"),
+                    _ => false,
+                }) {
+                    saw_activity = true;
+                }
+            }
+            Ok(Report::Progress { report, .. }) => {
+                if report.progress.iter().any(|step| step.title == "caught up") {
+                    saw_progress = true;
+                }
+            }
+            Ok(Report::Result { text, .. }) => {
+                if text.is_some_and(|text| text.contains("produced during disconnect")) {
+                    saw_result = true;
+                }
+            }
+            Ok(Report::Lifecycle { task_id, event, .. }) => {
+                if task_id == TASK
+                    && matches!(
+                        event,
+                        protocol::LifecycleEvent::Settle {
+                            round_number: 1,
+                            ..
+                        }
+                    )
+                {
+                    saw_settle = true;
+                }
+            }
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    let live = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "worker.heartbeat"
+                && frame["payload"]["liveTaskIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(TASK)))
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(live.is_ok(), "the recovered heartbeat restores liveTaskIds");
+
+    // Live append still reaches the surviving native process and opens Round 2.
+    hub.send_frame(task_control(
+        "req_after_catchup_append",
+        "append",
+        Some("continue"),
+    ));
+    let reply = control_reply(
+        &mut hub,
+        "req_after_catchup_append",
+        Duration::from_secs(10),
+    )
+    .await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| {
+                record.rounds.len() >= 2
+                    && record
+                        .rounds
+                        .iter()
+                        .all(|round| round.ended_at_ms.is_some())
+            }),
+            Duration::from_secs(15),
+        )
+        .await,
+        "Round 2 settled through the reconnected shim"
+    );
+    hub.send_frame(task_control("req_after_catchup_close", "close", None));
+    let reply = control_reply(&mut hub, "req_after_catchup_close", Duration::from_secs(10)).await;
+    assert_eq!(reply["outcome"], "accepted", "{reply}");
+    let finish = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Report::Lifecycle {
+                task_id,
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            } = hub.next_report().await
+            {
+                if task_id == TASK {
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    assert!(finish.is_ok(), "the recovered Task converges Finish");
+
+    shutdown.send(true).expect("shutdown");
+    let restarted = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("restarted worker stops")
+        .expect("worker task");
+    assert!(restarted.is_ok(), "clean restarted shutdown: {restarted:?}");
+}
+
+const EXITING_HARNESS: &str = r#"#!/bin/sh
+umask 077
+IFS= read -r line
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"before exit"}]}}\n'
+while [ ! -f release ]; do sleep 0.02; done
+printf '{"type":"assistant","message":{"content":[{"type":"text","text":"normal completion"}]}}\n'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"normal final"}\n'
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exited_shim_converges_from_remaining_native_events_without_fabricating_terminated() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    std::fs::write(&fake, EXITING_HARNESS).expect("write script");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let yaml = config_for(&hub.url, &fake.display().to_string());
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_handshake().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        hub.send_frame(support::wakeup_frame(TASK));
+        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
+            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
+            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
+            _ => panic!("the Worker did not claim the Task"),
+        }
+    }
+    let dir = home.worker_tasks_dir().join(TASK);
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| {
+                record.execution_ref.is_some()
+                    && record
+                        .rounds
+                        .iter()
+                        .any(|round| round.number == 1 && round.ended_at_ms.is_none())
+            }) && std::fs::read_to_string(dir.join("events.jsonl"))
+                .is_ok_and(|events| events.contains("before exit")),
+            Duration::from_secs(15),
+        )
+        .await,
+        "Round 1 is open"
+    );
+    let record = support::stored_record(&home, TASK).expect("record");
+    let identity = ProcessIdentity::parse(record.execution_ref.as_ref().unwrap().as_str()).unwrap();
+    let shim_socket = record.shim_socket.clone().unwrap();
+    let pgid = identity.pgid;
+
+    shutdown.send(true).expect("shutdown");
+    let stopped = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stops")
+        .expect("worker task");
+    assert!(stopped.is_ok());
+
+    std::fs::write(dir.join("release"), b"go").expect("release harness");
+    assert!(
+        support::eventually(
+            || std::fs::read_to_string(dir.join("events.jsonl"))
+                .is_ok_and(|events| events.contains("normal completion")),
+            Duration::from_secs(10),
+        )
+        .await
+    );
+    assert!(
+        support::eventually(
+            || !support::process_alive(pgid) && !shim_socket.exists(),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the Harness and shim exited while the Worker was down"
+    );
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_restart_handshake().await;
+    let mut settle_reason = None;
+    let mut finished = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !finished {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!remaining.is_zero(), "exited shim did not converge");
+        if let Ok(Report::Lifecycle { task_id, event, .. }) =
+            tokio::time::timeout(remaining, hub.next_report()).await
+        {
+            if task_id == TASK {
+                match event {
+                    protocol::LifecycleEvent::Settle {
+                        round_number: 1,
+                        reason,
+                    } => settle_reason = Some(reason),
+                    protocol::LifecycleEvent::Finish => finished = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(
+        settle_reason,
+        Some(protocol::RoundEndReason::Idle),
+        "the normal native result settles the Round as idle before Finish"
+    );
+
+    shutdown.send(true).expect("shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stops")
+        .expect("worker task");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn explicit_cancel_after_recovery_still_terminates_through_shim_socket() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (directory, home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    std::fs::write(&fake, RUNNING_HARNESS).expect("write script");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let yaml = config_for(&hub.url, &fake.display().to_string());
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_handshake().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        hub.send_frame(support::wakeup_frame(TASK));
+        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
+            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
+            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
+            _ => panic!("the Worker did not claim the Task"),
+        }
+    }
+    let dir = home.worker_tasks_dir().join(TASK);
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| {
+                record.execution_ref.is_some()
+                    && record
+                        .rounds
+                        .iter()
+                        .any(|round| round.number == 1 && round.ended_at_ms.is_none())
+            }) && std::fs::read_to_string(dir.join("events.jsonl"))
+                .is_ok_and(|events| events.contains("before restart")),
+            Duration::from_secs(15),
+        )
+        .await
+    );
+    let record = support::stored_record(&home, TASK).unwrap();
+    let identity = ProcessIdentity::parse(record.execution_ref.as_ref().unwrap().as_str()).unwrap();
+    let shim_socket = record.shim_socket.clone().unwrap();
+    let pgid = identity.pgid;
+
+    shutdown.send(true).expect("shutdown");
+    let stopped = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stops")
+        .expect("worker task");
+    assert!(stopped.is_ok());
+    assert!(support::process_alive(pgid), "Harness survives shutdown");
+    assert!(shim_socket.exists());
+
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_restart_handshake().await;
+    let live = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "worker.heartbeat"
+                && frame["payload"]["liveTaskIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(TASK)))
+            {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(live.is_ok(), "the recovered control channel is live");
+
+    // Explicit Hub cancel still goes through shim.sock cancel and terminates the group.
+    hub.send_frame(hub.cancel_frame(TASK));
+    let cancelled = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "task.cancelled" && frame["payload"]["taskId"] == TASK {
+                return frame["payload"].clone();
+            }
+        }
+    })
+    .await;
+    let cancelled = cancelled.expect("the recovered Worker answers the explicit cancel");
+    assert_eq!(cancelled["state"], "confirmed", "{cancelled}");
+    assert!(
+        support::eventually(
+            || !support::process_alive(pgid) && !shim_socket.exists(),
+            Duration::from_secs(10),
+        )
+        .await,
+        "the Harness group is gone after the explicit cancel"
+    );
+
+    shutdown.send(true).expect("shutdown");
+    let _ = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("worker stops")
+        .expect("worker task");
+}

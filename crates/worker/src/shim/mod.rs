@@ -152,6 +152,24 @@ impl ShimClient {
     pub(crate) async fn cancel(&self) -> io::Result<()> {
         self.checked(&ShimRequest::Cancel).await
     }
+
+    /// Query the shim for the live Harness identity and exit code once exited.
+    pub(crate) async fn status(&self) -> io::Result<ShimStatus> {
+        let response = self.request(&ShimRequest::Status).await?;
+        if !response.ok {
+            return Err(io::Error::other(
+                response
+                    .error
+                    .unwrap_or_else(|| "shim rejected status request".to_owned()),
+            ));
+        }
+        response.status.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "shim status reply carried no status",
+            )
+        })
+    }
 }
 
 /// The control input pipe held by the driver: either the direct child pipe or the Task shim.

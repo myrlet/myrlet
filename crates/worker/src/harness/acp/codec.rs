@@ -147,6 +147,39 @@ impl Codec {
         self.session_id.as_deref()
     }
 
+    /// Decode one record from a replayed live Session whose previous request correlation was
+    /// lost with the Worker process. A prompt response is still recognised by its `stopReason`
+    /// (or error); notifications are applied to the active prompt state.
+    pub fn replay_active_decoded(&mut self, record: &Value, synthetic_op: Op) -> Decoded {
+        let mut decoded = Decoded::default();
+        match rpc(record) {
+            Rpc::Response { result, .. } => {
+                let is_prompt = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| text(value, "stopReason"))
+                    .is_some()
+                    || result.is_err();
+                if is_prompt {
+                    self.prompt_in_flight = true;
+                    self.prompt_finished(synthetic_op, result, &mut decoded);
+                }
+                // Replayed updates may follow a staged session/load or the next prompt; keep
+                // the notification path active for the remaining live-replay window.
+                self.prompt_in_flight = true;
+                decoded
+            }
+            _ => {
+                if let Rpc::Notification { method } = rpc(record) {
+                    if method == "session/update" {
+                        self.prompt_in_flight = true;
+                    }
+                }
+                self.decode(record)
+            }
+        }
+    }
+
     /// Frame one command. `true` marks a staged `session/load` write whose success is not
     /// yet delivery of the prompt and must not acknowledge an idle Append.
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<(Vec<u8>, bool)> {

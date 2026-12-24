@@ -31,6 +31,7 @@ pub(crate) mod follow;
 pub(crate) mod open;
 pub(crate) mod pi;
 pub(crate) mod recent;
+pub(crate) mod recover;
 pub(crate) mod state;
 
 /// One Worker-observed lifecycle transition handed from the driver to the runtime.

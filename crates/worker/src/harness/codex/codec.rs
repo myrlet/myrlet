@@ -88,6 +88,25 @@ impl Codec {
         self.thread_id.as_deref()
     }
 
+    /// Reconstruct a turn start from a replayed `turn/start` response whose original request
+    /// correlation was lost with the previous Worker process. Returns whether this response
+    /// established a new active turn for the machine replay.
+    pub fn replay_turn_response(&mut self, result: &Value) -> bool {
+        let Some(turn) = turn_id(result) else {
+            return false;
+        };
+        let seq = self
+            .next_turn_seq
+            .max(self.last_settled_seq)
+            .saturating_add(1);
+        if self.adopt(turn, seq) {
+            self.next_turn_seq = seq;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<Vec<u8>> {
         let thread = self.thread_id.clone()?;
         // Only a prompt starts a new native turn; it gets the next monotone sequence.
