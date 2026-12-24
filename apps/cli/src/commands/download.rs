@@ -1,24 +1,33 @@
-//! `download <task-id> <artifact-id> --output <path>`: fetch one confirmed Artifact.
+//! `download <task-id> <artifact-id> --output <path>` or
+//! `download <task-id> --archive --output <path>`: fetch confirmed Task content.
 //!
-//! Metadata comes from the full Task read, so the CLI verifies the exact confirmed byte
-//! count and SHA-256. Bytes stream into a private temporary file beside the destination,
-//! and only a verified file is published, atomically and without replacing an existing
-//! destination. Failed attempts leave neither a partial output nor a temporary file.
+//! Artifact metadata comes from the full Task read, so the CLI verifies the exact confirmed
+//! byte count and SHA-256. The raw archive response advertises its exact uncompressed byte
+//! count and SHA-256 in `Content-Length` and `ETag`. Bytes stream into a private temporary
+//! file beside the destination, and only a verified file is published, atomically and
+//! without replacing an existing destination. Failed attempts leave neither a partial output
+//! nor a temporary file.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use client::Client;
-use protocol::{ArtifactMetadata, TaskId, TaskReadResponse};
+use protocol::{ArchiveMetadata, ArtifactMetadata, TaskId, TaskReadResponse};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::{parse_task_id, render, runtime};
-use crate::args::DownloadCommand;
+use crate::args::{DownloadCommand, DownloadTarget};
 use crate::output::{self, DownloadReceipt};
 use crate::CliError;
 
-/// Download one confirmed Artifact and print the verified receipt.
+/// One confirmed download source once any Task-detail metadata has been read.
+enum Source {
+    Artifact(ArtifactMetadata),
+    Archive,
+}
+
+/// Download one confirmed Artifact or the raw Harness stdout archive and print the receipt.
 pub(super) async fn execute<W: Write>(
     client: &Client,
     command: DownloadCommand,
@@ -27,11 +36,10 @@ pub(super) async fn execute<W: Write>(
 ) -> Result<(), CliError> {
     let DownloadCommand {
         task_id,
-        artifact_id,
+        target,
         output,
     } = command;
     let task_id = parse_task_id(&task_id)?;
-    let artifact = confirmed_artifact(client, &task_id, &artifact_id).await?;
     let destination = PathBuf::from(&output);
     if destination.exists() {
         return Err(CliError::Runtime(format!(
@@ -39,11 +47,18 @@ pub(super) async fn execute<W: Write>(
             display_path(&destination)
         )));
     }
-    let (size_bytes, sha256) =
-        fetch_and_publish(client, &task_id, &artifact_id, &artifact, &destination).await?;
+    let (source, artifact_id) = match target {
+        DownloadTarget::Artifact(artifact_id) => {
+            let artifact = confirmed_artifact(client, &task_id, &artifact_id).await?;
+            (Source::Artifact(artifact), Some(artifact_id))
+        }
+        DownloadTarget::Archive => (Source::Archive, None),
+    };
+    let (size_bytes, sha256) = fetch_and_publish(client, &task_id, &source, &destination).await?;
     let receipt = DownloadReceipt {
         task_id: task_id.as_str(),
-        artifact_id: &artifact_id,
+        artifact_id: artifact_id.as_deref(),
+        archive: matches!(source, Source::Archive),
         output: &output,
         size_bytes,
         sha256: &sha256,
@@ -85,8 +100,7 @@ async fn confirmed_artifact(
 async fn fetch_and_publish(
     client: &Client,
     task_id: &TaskId,
-    artifact_id: &str,
-    artifact: &ArtifactMetadata,
+    source: &Source,
     destination: &Path,
 ) -> Result<(u64, String), CliError> {
     let temporary = tempfile::Builder::new()
@@ -104,10 +118,30 @@ async fn fetch_and_publish(
             display_path(destination)
         ))
     })?);
-    let written = client
-        .download_artifact(task_id, artifact_id, &mut file)
-        .await
-        .map_err(runtime)?;
+    let (written, label, expected_size, expected_sha256) = match source {
+        Source::Artifact(artifact) => {
+            let written = client
+                .download_artifact(task_id, &artifact.id, &mut file)
+                .await
+                .map_err(runtime)?;
+            (
+                written,
+                "Artifact",
+                artifact.size_bytes,
+                artifact.sha256.clone(),
+            )
+        }
+        Source::Archive => {
+            let ArchiveMetadata {
+                raw_length,
+                raw_sha256,
+            } = client
+                .download_task_archive(task_id, &mut file)
+                .await
+                .map_err(runtime)?;
+            (raw_length, "Task archive", raw_length, raw_sha256)
+        }
+    };
     file.flush().await.map_err(|error| {
         CliError::Runtime(format!(
             "failed to write {}: {error}",
@@ -116,7 +150,14 @@ async fn fetch_and_publish(
     })?;
     drop(file);
 
-    let sha256 = verify(artifact, written, temporary.path()).await?;
+    let sha256 = verify(
+        written,
+        expected_size,
+        &expected_sha256,
+        temporary.path(),
+        label,
+    )
+    .await?;
     temporary.persist_noclobber(destination).map_err(|error| {
         if error.error.kind() == std::io::ErrorKind::AlreadyExists {
             CliError::Runtime(format!(
@@ -136,23 +177,23 @@ async fn fetch_and_publish(
 
 /// Require the streamed byte count and SHA-256 to match the confirmed metadata.
 async fn verify(
-    artifact: &ArtifactMetadata,
     written: u64,
+    expected_size: u64,
+    expected_sha256: &str,
     path: &Path,
+    label: &str,
 ) -> Result<String, CliError> {
-    if written != artifact.size_bytes {
+    if written != expected_size {
         return Err(CliError::Runtime(format!(
-            "the downloaded Artifact failed verification: received {written} bytes, expected {}",
-            artifact.size_bytes
+            "the downloaded {label} failed verification: received {written} bytes, expected {expected_size}"
         )));
     }
     let sha256 = hash_file(path).await?;
-    if sha256 != artifact.sha256 {
-        return Err(CliError::Runtime(
-            "the downloaded Artifact failed verification: SHA-256 does not match the confirmed \
+    if sha256 != expected_sha256 {
+        return Err(CliError::Runtime(format!(
+            "the downloaded {label} failed verification: SHA-256 does not match the confirmed \
              metadata"
-                .to_string(),
-        ));
+        )));
     }
     Ok(sha256)
 }

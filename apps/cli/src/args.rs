@@ -20,8 +20,8 @@ mod task;
 
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
-    CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, ExportCommand, ExportFormat,
-    ListCommand, ShowCommand, TasksCommand, UpdateCommand,
+    CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, DownloadTarget, ExportCommand,
+    ExportFormat, ListCommand, ShowCommand, TasksCommand, UpdateCommand,
 };
 use locator::{
     canonical_space, canonical_task, task_target, tokens, webhook_id, worker_id, Target,
@@ -170,17 +170,24 @@ enum Verb {
         #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "revisions")]
         revision: Option<u64>,
     },
-    /// Download one confirmed Artifact to --output <path>
+    /// Download one confirmed Artifact, or the raw Harness stdout archive with --archive
     ///
     /// The bytes stream to a temporary file beside --output, are verified against the
     /// confirmed byte count and SHA-256, and are published without overwriting an existing
-    /// destination. --json prints a compact receipt; Artifact bytes never reach stdout.
+    /// destination. --json prints a compact receipt; downloaded bytes never reach stdout.
+    /// With --archive, the Artifact ID is omitted and the response is fetched from
+    /// GET /v1/tasks/:id/archive.
     ///
     /// Credential: Worker, Owner, or Admin; the Task must be fully readable.
     Download {
         #[arg(value_parser = task_target)]
         task_id: String,
-        artifact_id: String,
+        /// Confirmed Artifact ID; required unless --archive is given
+        #[arg(required_unless_present = "archive", conflicts_with = "archive")]
+        artifact_id: Option<String>,
+        /// Download the raw Harness stdout archive instead of an Artifact
+        #[arg(long, conflicts_with = "artifact_id")]
+        archive: bool,
         /// Destination path; an existing file is never overwritten
         #[arg(long, value_parser = clap::builder::NonEmptyStringValueParser::new())]
         output: String,

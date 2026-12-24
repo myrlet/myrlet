@@ -5,6 +5,7 @@
 //! `wasm32-unknown-unknown` is not a supported target.
 
 mod admin;
+mod archive;
 mod capabilities;
 mod chat;
 mod context;

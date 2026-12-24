@@ -239,6 +239,8 @@ While a Task is `draft`, `held`, or `queued`, you may change its definition or d
 myrlet --json update '<task-id>' --depends-on '<other-id>'
 myrlet --json update '<task-id>' --title 'New title'
 myrlet --json update '<task-id>' --priority high
+myrlet --json update '<task-id>' --handle review-42
+myrlet --json update '<task-id>' --clear-handle
 myrlet --json update '<task-id>' --capability gpu --capability docker
 myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
@@ -336,7 +338,7 @@ Read the metadata through `show`; download a confirmed Artifact with `myrlet dow
 
 **Goal:** obtain the exact Harness stdout for auditing or debugging.
 
-The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The Hub keeps a confirmed archive by default; if the operator configures `archiveRetentionDays`, the stored file bytes are pruned after that age, its metadata remains for audit, and download returns `404`. The parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
+The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it with `myrlet download <task-id> --archive --output <path>` or from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The CLI verifies the response byte count and SHA-256 before publishing and never overwrites an existing file. The Hub keeps a confirmed archive by default; if the operator configures `archiveRetentionDays`, the stored file bytes are pruned after that age, its metadata remains for audit, and download returns `404`. The parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
 
 ## Wait for a Round or an actionable Idle
 

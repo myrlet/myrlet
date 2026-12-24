@@ -272,6 +272,16 @@ fn every_command_parses_to_its_operation() {
             "download",
         ),
         (
+            &[
+                "download",
+                "R1DX502S605EFK24",
+                "--archive",
+                "--output",
+                "stdout.log",
+            ],
+            "download",
+        ),
+        (
             &["create", "space:ops", "--name", "Operations"],
             "create space",
         ),
@@ -290,6 +300,14 @@ fn every_command_parses_to_its_operation() {
         ),
         (
             &["update", "R1DX502S605EFK24", "--title", "Renamed"],
+            "update task",
+        ),
+        (
+            &["update", "R1DX502S605EFK24", "--handle", "review-42"],
+            "update task",
+        ),
+        (
+            &["update", "R1DX502S605EFK24", "--clear-handle"],
             "update task",
         ),
         (
