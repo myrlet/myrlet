@@ -4,7 +4,7 @@ use serde::Deserialize;
 use url::Url;
 
 use crate::error::ConfigError;
-use protocol::McpMode;
+use protocol::{McpMode, RuntimeSettingsDefaults};
 
 /// Resolved Remote MCP configuration. Disabled by default with zero HTTP surface.
 #[derive(Clone, Debug, Default)]
@@ -34,6 +34,47 @@ pub struct McpOAuthConfig {
     pub allowed_emails: Vec<String>,
 }
 
+impl McpConfig {
+    /// Startup defaults for the runtime-overridable MCP settings.
+    pub fn runtime_defaults(&self) -> RuntimeSettingsDefaults {
+        let oauth = self.oauth.as_ref();
+        RuntimeSettingsDefaults {
+            archive_retention_days: None,
+            mcp_mode: self.mode,
+            mcp_allow_admin_token: self.allow_admin_token,
+            mcp_oauth_allowed_subjects: oauth
+                .map(|oauth| oauth.allowed_subjects.clone())
+                .unwrap_or_default(),
+            mcp_oauth_allowed_emails: oauth
+                .map(|oauth| oauth.allowed_emails.clone())
+                .unwrap_or_default(),
+            mcp_oauth_configured: oauth.is_some(),
+        }
+    }
+}
+
+/// Whether any OAuth subject or email is allowlisted; empty is fail-closed.
+pub(crate) fn has_allowlist(allowed_subjects: &[String], allowed_emails: &[String]) -> bool {
+    !allowed_subjects.is_empty() || !allowed_emails.is_empty()
+}
+
+/// Recheck one stable OAuth principal identity against the supplied allowlists.
+pub(crate) fn allows_principal(
+    principal_id: &str,
+    allowed_subjects: &[String],
+    allowed_emails: &[String],
+) -> bool {
+    if let Some(subject) = principal_id.strip_prefix("sub:") {
+        allowed_subjects.iter().any(|allowed| allowed == subject)
+    } else if let Some(email) = principal_id.strip_prefix("email:") {
+        allowed_emails
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(email))
+    } else {
+        false
+    }
+}
+
 impl McpOAuthConfig {
     /// RFC 9728 protected-resource metadata URL advertised in `WWW-Authenticate`.
     pub fn metadata_url(&self) -> String {
@@ -45,22 +86,12 @@ impl McpOAuthConfig {
 
     /// Whether any subject or email is allowlisted; empty is fail-closed.
     pub fn has_allowlist(&self) -> bool {
-        !self.allowed_subjects.is_empty() || !self.allowed_emails.is_empty()
+        has_allowlist(&self.allowed_subjects, &self.allowed_emails)
     }
 
-    /// Recheck one stable OAuth principal identity against the current allowlist.
+    /// Recheck one stable OAuth principal identity against the configured allowlist.
     pub fn allows_principal(&self, principal_id: &str) -> bool {
-        if let Some(subject) = principal_id.strip_prefix("sub:") {
-            self.allowed_subjects
-                .iter()
-                .any(|allowed| allowed == subject)
-        } else if let Some(email) = principal_id.strip_prefix("email:") {
-            self.allowed_emails
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(email))
-        } else {
-            false
-        }
+        allows_principal(principal_id, &self.allowed_subjects, &self.allowed_emails)
     }
 }
 

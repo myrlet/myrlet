@@ -21,6 +21,7 @@ pub enum Target {
     CredentialIssue,
     Credential(String),
     Policy,
+    Settings,
     WebToken,
     Password,
 }
@@ -44,6 +45,7 @@ impl Target {
             _ => match raw {
                 "credential" => Ok(Self::CredentialIssue),
                 "policy" => Ok(Self::Policy),
+                "settings" => Ok(Self::Settings),
                 "webtoken" => Ok(Self::WebToken),
                 "password" => Ok(Self::Password),
                 _ => task_id(raw).map(Self::Task),
@@ -65,6 +67,7 @@ impl Target {
             Self::CredentialIssue => "credential",
             Self::Credential(_) => "credential",
             Self::Policy => "policy",
+            Self::Settings => "settings",
             Self::WebToken => "webtoken",
             Self::Password => "password",
         }

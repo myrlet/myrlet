@@ -78,6 +78,32 @@ pub(super) async fn policy_update<W: Write>(
     render(stdout, &stored, json, |out| output::policy(out, &stored))
 }
 
+pub(super) async fn settings_show<W: Write>(
+    client: &Client,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let settings = client.runtime_settings().await.map_err(runtime)?;
+    render(stdout, &settings, json, |out| {
+        output::runtime_settings(out, &settings)
+    })
+}
+
+pub(super) async fn settings_update<W: Write>(
+    client: &Client,
+    request: protocol::UpdateRuntimeSettingsRequest,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let settings = client
+        .update_runtime_settings(&request)
+        .await
+        .map_err(runtime)?;
+    render(stdout, &settings, json, |out| {
+        output::runtime_settings(out, &settings)
+    })
+}
+
 pub(super) async fn stats<W: Write>(
     client: &Client,
     usage: bool,

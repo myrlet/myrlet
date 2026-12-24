@@ -309,6 +309,16 @@ pub(crate) async fn capture(
         .await
 }
 
+fn runtime_settings_stub() -> Value {
+    json!({
+        "archiveRetentionDays": {"value": null, "default": null, "source": "default"},
+        "mcpMode": {"value": "read_only", "default": "read_only", "source": "default"},
+        "mcpAllowAdminToken": {"value": false, "default": false, "source": "default"},
+        "mcpOAuthAllowedSubjects": {"value": [], "default": [], "source": "default"},
+        "mcpOAuthAllowedEmails": {"value": [], "default": [], "source": "default"}
+    })
+}
+
 pub(crate) fn router(hub: Hub) -> Router {
     let task_input = Arc::clone(&hub.task_input);
     let submit_reply = Arc::clone(&hub.submit_reply);
@@ -1649,6 +1659,31 @@ pub(crate) fn router(hub: Hub) -> Router {
                             .and_then(Value::as_bool)
                             .unwrap_or(true),
                     }))
+                },
+            ),
+        )
+        .route(
+            "/v1/settings/runtime",
+            get(|| async { Json(runtime_settings_stub()) }).patch(
+                |Json(body): Json<Value>| async move {
+                    let mut settings = runtime_settings_stub();
+                    for (field, value) in [
+                        ("archiveRetentionDays", body.get("archiveRetentionDays")),
+                        ("mcpMode", body.get("mcpMode")),
+                        ("mcpAllowAdminToken", body.get("mcpAllowAdminToken")),
+                        ("mcpOAuthAllowedSubjects", body.get("mcpOAuthAllowedSubjects")),
+                        ("mcpOAuthAllowedEmails", body.get("mcpOAuthAllowedEmails")),
+                    ] {
+                        let Some(value) = value else { continue };
+                        if value.is_null() {
+                            settings[field]["value"] = settings[field]["default"].clone();
+                            settings[field]["source"] = json!("default");
+                        } else {
+                            settings[field]["value"] = value.clone();
+                            settings[field]["source"] = json!("override");
+                        }
+                    }
+                    Json(settings)
                 },
             ),
         )

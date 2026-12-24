@@ -58,6 +58,7 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Document { .. }) => "show document",
         Command::Show(ShowCommand::Role { .. }) => "show role",
         Command::Show(ShowCommand::Policy) => "show policy",
+        Command::Show(ShowCommand::Settings) => "show settings",
         Command::Download(_) => "download",
         Command::Backup { .. } => "backup",
         Command::Prune { dry_run: false, .. } => "prune",
@@ -80,6 +81,7 @@ fn label(command: &Command) -> &'static str {
         Command::Update(UpdateCommand::Prompt { .. }) => "update prompt",
         Command::Update(UpdateCommand::Document { .. }) => "update document",
         Command::Update(UpdateCommand::Policy { .. }) => "update policy",
+        Command::Update(UpdateCommand::Settings { .. }) => "update settings",
         Command::Delete(DeleteCommand::Space { .. }) => "delete space",
         Command::Delete(DeleteCommand::Prompt { .. }) => "delete prompt",
         Command::Delete(DeleteCommand::Role { .. }) => "delete role",
@@ -261,6 +263,7 @@ fn every_command_parses_to_its_operation() {
             "show document",
         ),
         (&["show", "policy"], "show policy"),
+        (&["show", "settings"], "show settings"),
         (
             &[
                 "download",
@@ -355,6 +358,29 @@ fn every_command_parses_to_its_operation() {
         (
             &["update", "policy", "--auto-approve", "true"],
             "update policy",
+        ),
+        (
+            &["update", "settings", "--mcp-mode", "light_actions"],
+            "update settings",
+        ),
+        (
+            &[
+                "update",
+                "settings",
+                "--archive-retention-days",
+                "30",
+                "--mcp-allow-admin-token",
+                "true",
+                "--mcp-allowed-subject",
+                "alice",
+                "--mcp-allowed-email",
+                "bob@example.test",
+            ],
+            "update settings",
+        ),
+        (
+            &["update", "settings", "--clear-archive-retention-days"],
+            "update settings",
         ),
         (&["delete", "space:ops"], "delete space"),
         (&["delete", "prompt:hub"], "delete prompt"),

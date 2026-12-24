@@ -29,7 +29,11 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
     if !state.config.mcp.enabled {
         return ApiError::not_found().into_response();
     }
-    let caller = match crate::mcp::authenticate(&state, &headers).await {
+    let runtime = match state.runtime_settings().await {
+        Ok(settings) => settings,
+        Err(error) => return ApiError::from(error).into_response(),
+    };
+    let caller = match crate::mcp::authenticate(&state, &headers, &runtime).await {
         Ok(caller) => caller,
         Err(error) => return unauthorized(&state, error),
     };
@@ -70,7 +74,7 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
         }
     }
     tracing::debug!(caller = %caller.label(), "remote MCP request");
-    match crate::mcp::handle_message(&state, &caller, state.config.mcp.mode, message).await {
+    match crate::mcp::handle_message(&state, &caller, runtime.mcp_mode.value, message).await {
         crate::mcp::MessageOutcome::Accepted => StatusCode::ACCEPTED.into_response(),
         crate::mcp::MessageOutcome::Json(value) => Json(value).into_response(),
     }
@@ -82,7 +86,11 @@ pub async fn get_mcp(State(state): State<HubState>, headers: HeaderMap) -> Respo
     if !state.config.mcp.enabled {
         return ApiError::not_found().into_response();
     }
-    let caller = match crate::mcp::authenticate(&state, &headers).await {
+    let runtime = match state.runtime_settings().await {
+        Ok(settings) => settings,
+        Err(error) => return ApiError::from(error).into_response(),
+    };
+    let caller = match crate::mcp::authenticate(&state, &headers, &runtime).await {
         Ok(caller) => caller,
         Err(error) => return unauthorized(&state, error),
     };
@@ -225,10 +233,16 @@ async fn reauthorize(state: &HubState, auth: &McpStreamAuth) -> bool {
     if !state.config.mcp.enabled || state.is_shutting_down() {
         return false;
     }
+    let Ok(runtime) = state.runtime_settings().await else {
+        return false;
+    };
     match auth {
-        McpStreamAuth::Admin(credential) => crate::auth::revalidate_admin(state, credential)
-            .await
-            .is_some(),
+        McpStreamAuth::Admin(credential) => {
+            runtime.mcp_allow_admin_token.value
+                && crate::auth::revalidate_admin(state, credential)
+                    .await
+                    .is_some()
+        }
         McpStreamAuth::OAuth {
             token,
             principal_id,
@@ -237,7 +251,13 @@ async fn reauthorize(state: &HubState, auth: &McpStreamAuth) -> bool {
                 return false;
             };
             matches!(
-                verifier.verify(token).await,
+                verifier
+                    .verify(
+                        token,
+                        &runtime.mcp_oauth_allowed_subjects.value,
+                        &runtime.mcp_oauth_allowed_emails.value,
+                    )
+                    .await,
                 Ok(subject) if subject.principal_id == *principal_id
             )
         }
@@ -247,8 +267,11 @@ async fn reauthorize(state: &HubState, auth: &McpStreamAuth) -> bool {
 /// Authority-affecting signals trigger immediate revalidation before anything is emitted.
 fn affects_authority(auth: &McpStreamAuth, kind: &str) -> bool {
     match auth {
-        McpStreamAuth::Admin(_) => kind == store::admin::EVENT_ADMIN_CREDENTIAL_REVOKED,
-        McpStreamAuth::OAuth { .. } => false,
+        McpStreamAuth::Admin(_) => {
+            kind == store::admin::EVENT_ADMIN_CREDENTIAL_REVOKED
+                || kind == store::settings::EVENT_SECURITY_TRUST_UPDATED
+        }
+        McpStreamAuth::OAuth { .. } => kind == store::settings::EVENT_SECURITY_TRUST_UPDATED,
     }
 }
 

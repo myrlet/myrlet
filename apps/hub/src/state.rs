@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use protocol::{
     ControlAnswer, ControlOutcome, ControlReason, EventOccurrence, EventWebhookBody,
-    TaskControlPayload, TaskId, WorkerId, CONTROL_REPLY_TIMEOUT_MS,
+    RuntimeSettings, RuntimeSettingsDefaults, TaskControlPayload, TaskId, WorkerId,
+    CONTROL_REPLY_TIMEOUT_MS,
 };
 use store::HubStore;
 use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, Notify, Semaphore};
@@ -170,6 +171,18 @@ impl HubState {
             live_presence: Arc::default(),
             metrics: Arc::default(),
         }
+    }
+
+    /// Startup defaults for runtime-overridable settings, resolved from `hub.yaml`.
+    pub fn runtime_defaults(&self) -> RuntimeSettingsDefaults {
+        self.config.runtime_defaults()
+    }
+
+    /// Current effective runtime settings, resolving stored overrides over startup defaults.
+    pub async fn runtime_settings(&self) -> Result<RuntimeSettings, store::StoreError> {
+        self.store
+            .load_runtime_settings(self.runtime_defaults())
+            .await
     }
 
     pub fn publish_event(&self, event: Option<HubEventEnvelope>) {

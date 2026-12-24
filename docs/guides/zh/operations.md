@@ -107,6 +107,21 @@ myrlet --json list webhook-deliveries
 
 `webhook test <id>` 会携带已配置的 bearer token 和/或签名同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
 
+## 运行时设置
+
+`archiveRetentionDays`、Remote MCP 的 `mcp.mode`、`mcp.allowAdminToken` 以及 OAuth 的 `allowedSubjects`/`allowedEmails` 可通过 Admin Hub API 修改，无需编辑 `hub.yaml` 或重启 Hub。`hub.yaml` 提供这些设置的启动默认值；`hub/hub.sqlite` 中保存的覆盖值优先，直到显式清除。
+
+```bash
+myrlet show settings
+myrlet update settings --archive-retention-days 30
+myrlet update settings --clear-archive-retention-days
+myrlet update settings --mcp-mode light_actions
+myrlet update settings --mcp-allow-admin-token true
+myrlet update settings --mcp-allowed-subject alice --mcp-allowed-subject carol --mcp-allowed-email bob@example.test
+```
+
+`show settings` 打印每个生效值及其 `source`（`override` 或 `default`）和启动 `default`。归档保留覆盖在下一次维护扫描时生效；MCP 模式、Admin bearer 开关和 allowlist 变更在下一请求即生效，并立即触发活跃 SSE/MCP 流重鉴权。OAuth 启用时，不允许同时清空两个有效 allowlist，以保持 Resource Server fail-closed。`bindAddr`、`uiEnabled`、`shutdownTimeoutMs`、静态 `webhooks` 以及 OAuth 的 `issuer`/`publicResourceUrl`/`jwksUrl` 仍只能通过 `hub.yaml` 配置，修改后仍需重启 Hub。接口契约由 [Hub API](../../architecture/hub-api.md) 和[存储 — 可覆盖默认值](../../architecture/storage.md#overridable-defaults)定义。
+
 ## 恢复 Admin 访问
 
 Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：
@@ -133,7 +148,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 | 每轮 Progress 与 Task Result | 领取的 Worker，`worker/tasks/<taskId>/rounds/<number>/progress.json` 和 `result.md` |
 | Worker 生命周期报告 | 领取的 Worker，`worker/tasks/<taskId>/task.json` |
 | Worker 身份和凭据 | 领取的 Worker，`worker/credentials.json`（`0600`） |
-| 配置 | `hub/hub.yaml`、`worker/worker.yaml` |
+| 配置 | `hub/hub.yaml`、`worker/worker.yaml`；Hub 运行时覆盖值在 `hub/hub.sqlite`（`hub_settings`） |
 
 Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`、`launchd`、Docker）。布局和文件权限由[存储、配置与运行时状态](../../architecture/storage.md#data-root-myrlet_home)定义。
 

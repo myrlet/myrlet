@@ -145,6 +145,7 @@ impl Command {
             Self::List(ListCommand::Credentials { local: false })
             | Self::List(ListCommand::WebhookDeliveries)
             | Self::WebhookTest { .. } => true,
+            Self::Show(ShowCommand::Settings) => true,
             Self::Mcp
             | Self::List(_)
             | Self::Show(_)
@@ -347,6 +348,7 @@ pub enum ShowCommand {
         id: String,
     },
     Policy,
+    Settings,
 }
 
 /// Which Task content `download` retrieves.
@@ -516,6 +518,9 @@ pub enum UpdateCommand {
     },
     Policy {
         auto_approve: bool,
+    },
+    Settings {
+        request: protocol::UpdateRuntimeSettingsRequest,
     },
 }
 

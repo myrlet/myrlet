@@ -72,6 +72,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     }
     if !empty {
         migrate_worker_draining_column(conn)?;
+        migrate_hub_settings_runtime_columns(conn)?;
         migrate_round_summary_columns(conn)?;
         migrate_round_tool_columns(conn)?;
         migrate_task_definition_payload(conn)?;
@@ -304,6 +305,54 @@ fn migrate_failed_handle_index(conn: &Connection) -> Result<(), rusqlite::Error>
          CREATE UNIQUE INDEX idx_tasks_space_active_handle \
              ON tasks(space_id, handle) \
              WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled');",
+    )?;
+    tx.commit()
+}
+
+/// Columns of the immediately preceding `hub_settings` shape before runtime overrides
+/// were added.
+const PRECEDING_HUB_SETTINGS_COLUMNS: &[&str] = &[
+    "singleton",
+    "require_worker_approval",
+    "web_admin_token_hash",
+];
+
+const RUNTIME_HUB_SETTINGS_COLUMNS: &[&str] = &[
+    "archive_retention_days",
+    "mcp_mode",
+    "mcp_allow_admin_token",
+    "mcp_oauth_allowed_subjects_json",
+    "mcp_oauth_allowed_emails_json",
+];
+
+/// Add the nullable runtime-override columns to a database carrying the immediately
+/// preceding `hub_settings` shape. Every existing override starts NULL (hub.yaml default).
+fn migrate_hub_settings_runtime_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let columns = table_columns(conn, "hub_settings")?;
+    if columns.is_empty()
+        || columns
+            .iter()
+            .any(|present| RUNTIME_HUB_SETTINGS_COLUMNS.contains(&present.as_str()))
+    {
+        return Ok(());
+    }
+    let is_preceding_shape = columns.len() == PRECEDING_HUB_SETTINGS_COLUMNS.len()
+        && PRECEDING_HUB_SETTINGS_COLUMNS
+            .iter()
+            .all(|column| columns.iter().any(|present| present == column));
+    if !is_preceding_shape {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        "ALTER TABLE hub_settings ADD COLUMN archive_retention_days INTEGER \
+             CHECK (archive_retention_days IS NULL OR archive_retention_days > 0); \
+         ALTER TABLE hub_settings ADD COLUMN mcp_mode TEXT \
+             CHECK (mcp_mode IS NULL OR mcp_mode IN ('read_only', 'light_actions', 'full')); \
+         ALTER TABLE hub_settings ADD COLUMN mcp_allow_admin_token INTEGER \
+             CHECK (mcp_allow_admin_token IS NULL OR mcp_allow_admin_token IN (0, 1)); \
+         ALTER TABLE hub_settings ADD COLUMN mcp_oauth_allowed_subjects_json TEXT; \
+         ALTER TABLE hub_settings ADD COLUMN mcp_oauth_allowed_emails_json TEXT;",
     )?;
     tx.commit()
 }
@@ -1205,7 +1254,16 @@ CREATE TABLE IF NOT EXISTS hub_settings (
     -- The one shared Web login credential verifier. A legacy randomly generated Web Admin
     -- Token stores its lowercase hex SHA-256; an operator-chosen passphrase stores a
     -- PBKDF2-HMAC-SHA256 verifier string. At most one credential is provisioned.
-    web_admin_token_hash    TEXT
+    web_admin_token_hash    TEXT,
+    -- Nullable runtime overrides; NULL falls back to the hub.yaml startup default.
+    archive_retention_days INTEGER
+        CHECK (archive_retention_days IS NULL OR archive_retention_days > 0),
+    mcp_mode TEXT
+        CHECK (mcp_mode IS NULL OR mcp_mode IN ('read_only', 'light_actions', 'full')),
+    mcp_allow_admin_token INTEGER
+        CHECK (mcp_allow_admin_token IS NULL OR mcp_allow_admin_token IN (0, 1)),
+    mcp_oauth_allowed_subjects_json TEXT,
+    mcp_oauth_allowed_emails_json TEXT
 );
 
 INSERT OR IGNORE INTO hub_settings (singleton, require_worker_approval, web_admin_token_hash)
@@ -2373,5 +2431,75 @@ CREATE TABLE roles (
             )
             .unwrap();
         assert!(sql.contains("failed"), "{sql}");
+    }
+
+    #[test]
+    fn the_preceding_hub_settings_shape_gains_nullable_runtime_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE hub_settings ( \
+                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1), \
+                require_worker_approval INTEGER NOT NULL, \
+                web_admin_token_hash TEXT \
+             ); \
+             INSERT INTO hub_settings VALUES (1, 0, 'kept-verifier');",
+        )
+        .unwrap();
+        initialize(&conn, false).unwrap();
+        let columns = table_columns(&conn, "hub_settings").unwrap();
+        for expected in [
+            "archive_retention_days",
+            "mcp_mode",
+            "mcp_allow_admin_token",
+            "mcp_oauth_allowed_subjects_json",
+            "mcp_oauth_allowed_emails_json",
+        ] {
+            assert!(
+                columns.iter().any(|column| column == expected),
+                "{expected}"
+            );
+        }
+        type HubSettingsRow = (
+            i64,
+            String,
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        );
+        let row: HubSettingsRow = conn
+            .query_row(
+                "SELECT require_worker_approval, web_admin_token_hash, archive_retention_days, \
+                        mcp_mode, mcp_allow_admin_token, mcp_oauth_allowed_subjects_json, \
+                        mcp_oauth_allowed_emails_json \
+                 FROM hub_settings WHERE singleton = 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(row.0, 0);
+        assert_eq!(row.1, "kept-verifier");
+        assert_eq!(row.2, None);
+        assert_eq!(row.3, None);
+        assert_eq!(row.4, None);
+        assert_eq!(row.5, None);
+        assert_eq!(row.6, None);
+        // Reopening is idempotent.
+        initialize(&conn, false).unwrap();
+        assert_eq!(
+            table_columns(&conn, "hub_settings").unwrap().len(),
+            columns.len()
+        );
     }
 }
