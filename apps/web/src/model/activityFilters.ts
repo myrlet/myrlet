@@ -1,2 +1,2 @@
 /** The local Activity view filter; pure view state, never a Task verdict. */
-export type ActivityFilter = "all" | "key" | "edits" | "errors";
+export type ActivityFilter = "all" | "key" | "edits" | "tools" | "errors";

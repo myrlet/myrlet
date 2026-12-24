@@ -1,65 +1,61 @@
 /**
  * Board/List outline state for the authenticated workspace.
  *
- * Owns tree expansion (initialized from the first Snapshot and reinitialized
- * when the scope changes) and projects the filtered Task set into rows. The
- * filter itself lives in `useTaskFilters`; this hook only decides which
- * branches are open and which rows the List draws.
+ * Pure derived expansion model: root Tasks with children start expanded on the
+ * first render without a post-mount useEffect jump. Explicit operator toggles
+ * are stored as per-scope overrides.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import type { TaskFilterSelection } from "../model/taskFilters";
-import { toggleIn } from "../shared/toggleIn";
 import { buildTaskTreeRows } from "../model/taskTree";
 import type { TaskFilter } from "../model/taskTree";
 import { taskParentId } from "../model/taskIndex";
 import type { TaskTreeSource } from "../model/taskIndex";
+
+interface OutlineOverrides {
+  readonly scopeKey: string | null;
+  readonly entries: ReadonlyMap<string, boolean>;
+}
 
 export function useWorkspaceOutline(
   tasks: readonly TaskTreeSource[],
   scopeKey: string | null,
   selection?: TaskFilterSelection,
 ) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set<string>());
-  const expandInitialized = useRef(false);
-  const previousScopeKey = useRef(scopeKey);
+  const [overrides, setOverrides] = useState<OutlineOverrides>(() => ({
+    scopeKey,
+    entries: new Map(),
+  }));
 
-  const parentIds = useMemo(() => {
+  const { parentIds, defaultExpandedIds } = useMemo(() => {
     const parents = new Set<string>();
     for (const task of tasks) {
       const parent = taskParentId(task);
-      if (parent !== null) {
-        parents.add(parent);
+      if (parent !== null) parents.add(parent);
+    }
+    const roots = new Set<string>();
+    for (const task of tasks) {
+      if (taskParentId(task) === null && parents.has(task.id)) {
+        roots.add(task.id);
       }
     }
-    return parents;
+    return { parentIds: parents, defaultExpandedIds: roots };
   }, [tasks]);
 
-  // First load and scope changes: open every root Task that has children so the
-  // new List is readable without clicking. Later snapshots within one scope
-  // never override the operator's choices.
-  useEffect(() => {
-    if (previousScopeKey.current !== scopeKey) {
-      previousScopeKey.current = scopeKey;
-      expandInitialized.current = false;
-      setExpanded(new Set());
-    }
-    if (expandInitialized.current || tasks.length === 0) {
-      return;
-    }
-    expandInitialized.current = true;
-    const next = new Set<string>();
-    for (const task of tasks) {
-      const parent = taskParentId(task);
-      if (parent === null && parentIds.has(task.id)) {
-        next.add(task.id);
+  const activeOverrides = overrides.scopeKey === scopeKey ? overrides.entries : null;
+
+  const expanded = useMemo(() => {
+    const next = new Set<string>(defaultExpandedIds);
+    if (activeOverrides) {
+      for (const [id, open] of activeOverrides) {
+        if (open) next.add(id);
+        else next.delete(id);
       }
     }
-    if (next.size > 0) {
-      setExpanded(next);
-    }
-  }, [parentIds, scopeKey, tasks]);
+    return next;
+  }, [defaultExpandedIds, activeOverrides]);
 
   const filter = useMemo<TaskFilter>(
     () =>
@@ -83,17 +79,32 @@ export function useWorkspaceOutline(
     [tasks, parentIds, filter],
   );
 
-  const toggleExpand = useCallback((taskId: string) => {
-    setExpanded((current) => toggleIn(current, taskId));
-  }, []);
+  const toggleExpand = useCallback(
+    (taskId: string) => {
+      setOverrides((current) => {
+        const base = current.scopeKey === scopeKey ? current.entries : new Map<string, boolean>();
+        const wasOpen = base.has(taskId) ? base.get(taskId)! : defaultExpandedIds.has(taskId);
+        const next = new Map(base);
+        next.set(taskId, !wasOpen);
+        return { scopeKey, entries: next };
+      });
+    },
+    [scopeKey, defaultExpandedIds],
+  );
 
   const toggleExpandAll = useCallback(() => {
-    setExpanded((current) => {
+    setOverrides((current) => {
+      const base = current.scopeKey === scopeKey ? current.entries : new Map<string, boolean>();
       const everyOpen =
-        parentIds.size > 0 && Array.from(parentIds).every((taskId) => current.has(taskId));
-      return everyOpen ? new Set<string>() : new Set(parentIds);
+        parentIds.size > 0 &&
+        Array.from(parentIds).every((id) => (base.has(id) ? base.get(id)! : defaultExpandedIds.has(id)));
+      const next = new Map<string, boolean>();
+      for (const id of parentIds) {
+        next.set(id, !everyOpen);
+      }
+      return { scopeKey, entries: next };
     });
-  }, [parentIds]);
+  }, [scopeKey, parentIds, defaultExpandedIds]);
 
   return {
     rows,

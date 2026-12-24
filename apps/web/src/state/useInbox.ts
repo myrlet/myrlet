@@ -166,7 +166,10 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       if (write.current === controller) {
         write.current = null;
         // A replayed receipt may predate another operator’s read marker.
-        if (!controller.signal.aborted && latest.current) void load();
+        if (!controller.signal.aborted && latest.current) {
+          setMutationRevision(v => v + 1);
+          void load();
+        }
       }
     }
   }
@@ -206,7 +209,10 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     } finally {
       if (write.current === controller) {
         write.current = null;
-        if (!controller.signal.aborted && latest.current) void load();
+        if (!controller.signal.aborted && latest.current) {
+          setMutationRevision(v => v + 1);
+          void load();
+        }
       }
     }
   }
@@ -243,18 +249,22 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     } finally {
       if (write.current === controller) {
         write.current = null;
-        if (!controller.signal.aborted && latest.current) void load();
+        if (!controller.signal.aborted && latest.current) {
+          setMutationRevision(v => v + 1);
+          void load();
+        }
       }
     }
   }
 
   const visible = page?.client === client ? page : null;
+  const hasVisible = visible !== null;
   // A Chat decision may precede the loaded Inbox page. Read that exact id without walking the archive.
   const [pinned, pin] = useState<InboxMessage>();
   const missing = focusMessageId && !visible?.messages.some(m => m.id === focusMessageId) ? focusMessageId : null;
   useEffect(() => {
     pin(undefined);
-    if (!client || !missing || !visible) return;
+    if (!client || !missing || !hasVisible) return;
     const controller = new AbortController();
     client.getInboxMessage(missing, controller.signal).then(message => {
       if (!controller.signal.aborted && message.id === missing) pin(message);
@@ -262,15 +272,16 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       if (!controller.signal.aborted && !rejected(err)) setError("refresh");
     });
     return () => controller.abort();
-  }, [client, missing, visible, rejected]);
+  }, [client, missing, hasVisible, rejected]);
   const unreadHere = visible?.messages.some(message => message.readAtMs === null) ?? false;
   const [olderUnread, setOlderUnread] = useState<{ client: HubClient; version?: symbol } | null>(null);
-  const [summaryAvailable, setSummaryAvailable] = useState(false);
+  const [summaryStatus, setSummaryStatus] = useState<"unknown" | "available" | "unavailable">("unknown");
+  const [mutationRevision, setMutationRevision] = useState(0);
 
   // Prefer the bounded `/v1/inbox/summary` endpoint over scanning full history.
   useEffect(() => {
     if (!client || typeof client.getInboxSummary !== "function") {
-      setSummaryAvailable(false);
+      setSummaryStatus("unavailable");
       return;
     }
     const controller = new AbortController();
@@ -290,22 +301,22 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
         }
         if (!signal.aborted) {
           setSummaryByTask(map);
-          setSummaryAvailable(true);
+          setSummaryStatus("available");
         }
       } catch (cause) {
         if (!signal.aborted) {
           rejected(cause);
-          setSummaryAvailable(false);
+          setSummaryStatus("unavailable");
         }
       }
     }
     void loadSummary(client);
     return () => controller.abort();
-  }, [client, revision, page?.version, rejected]);
+  }, [client, revision, mutationRevision, rejected]);
 
-  // Fallback probe only when `/v1/inbox/summary` is unavailable (e.g. older mocks).
+  // Fallback probe only when `/v1/inbox/summary` is confirmed unavailable (e.g. older mocks).
   useEffect(() => {
-    if (summaryAvailable || !client || !visible?.nextCursor || unreadHere) {
+    if (summaryStatus !== "unavailable" || !client || !visible?.nextCursor || unreadHere) {
       setOlderUnread(client && unreadHere ? { client } : null);
       return;
     }
@@ -334,8 +345,9 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     }
     void check(visible, visible.nextCursor);
     return () => controller.abort();
-  }, [summaryAvailable, client, visible, unreadHere, rejected]);
+  }, [summaryStatus, client, visible, unreadHere, rejected]);
 
+  const summaryAvailable = summaryStatus === "available";
   const summaryHasPending = Array.from(summaryByTask.values()).some((entry) => entry.pendingDecisionCount > 0);
   const summaryHasUnread = Array.from(summaryByTask.values()).some(
     (entry) => entry.unreadNoticeCount > 0 || entry.pendingDecisionCount > 0,

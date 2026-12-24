@@ -71,12 +71,12 @@ afterEach(() => {
 
 describe("Floating workbench", () => {
   it("keeps one dialog, switches defaults per task, and restores focus", async () => {
-    const dialog = open(makeTaskRecord("one"), makeTaskRecord("two", { status: "finished" }));
+    const dialog = open(makeTaskRecord("one", { status: "running" }), makeTaskRecord("two", { status: "finished" }));
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });
-    expect(screen.getByText("No deliverables yet.")).toBeTruthy();
+    expect(screen.getByText("No deliverables recorded.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
     expect(dialog.querySelector(".bench-current-task")?.textContent).toBe("Finished · Task two");
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
@@ -107,7 +107,7 @@ describe("Floating workbench", () => {
     expect(screen.getByText("Duration").nextElementSibling?.textContent).toBe("1m 30s");
   });
 
-  it("adds an inline execution record only for terminal non-cancelled work", () => {
+  it("keeps terminal diagnostics in Overview and tool logs in Activity", () => {
     const failed = makeTaskRecord("failed-record", {
       status: "failed",
       rounds: emptyRoundStats({ observed: 1, settled: 1 }),
@@ -120,12 +120,13 @@ describe("Floating workbench", () => {
     });
     const dialog = open(failed, cancelled);
     expect(screen.getByText("No deliverables recorded.")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Execution record" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Execution record" })).toBeNull();
+    expect(screen.getByRole("button", { name: "All activity" })).toBeTruthy();
     fireEvent.keyDown(dialog, { key: "j" });
     expect(screen.queryByRole("region", { name: "Execution record" })).toBeNull();
   });
 
-  it("opens an Idle claim on Activity and keeps the selected view when it finishes", async () => {
+  it("opens an Idle claim on Overview and keeps the selected view when it finishes", async () => {
     const idle = makeTaskRecord("live", {
       status: "idle", claimedWorkerId: "online", slotId: "slot-2", claimedAtMs: Date.now() - 600000,
       workerOnline: true, controlAvailable: true,
@@ -137,47 +138,51 @@ describe("Floating workbench", () => {
     });
     const view = render(<Harness tasks={[idle]} />);
     fireEvent.click(screen.getByText("Open"));
-    expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
+    expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Overview", "Activity"]);
     const context = within(screen.getByLabelText("Task context"));
     const identity = within(context.getByRole("heading", { level: 2 }).closest("header")!);
     expect(identity.getByText("Slot 2")).toBeTruthy();
     expect(identity.getByRole("img", { name: "Harness · Codex" })).toBeTruthy();
-    expect(identity.getByText("test-model")).toBeTruthy();
+    expect(identity.getByRole("img", { name: "Model · test-model" })).toBeTruthy();
+    const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
     expect(context.getByText("1m 10s")).toBeTruthy();
     expect(context.getByText(/^10m\b/)).toBeTruthy();
-    expect(context.getByText("Available")).toBeTruthy();
-    expect(context.getByRole("region", { name: "Run details" })).toBeTruthy();
-    expect(context.getByRole("region", { name: "Round history" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    expect(overview.getByText("Available")).toBeTruthy();
+    expect(overview.getByRole("region", { name: "Run details" })).toBeTruthy();
+    expect(context.queryByRole("region", { name: "Round history" })).toBeNull();
     expect(await screen.findByText("Partial report")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: /Round history/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
+    const activity = within(screen.getByRole("tabpanel", { name: "Activity" }));
+    expect(activity.getByRole("region", { name: "Round history" })).toBeTruthy();
+    expect(context.queryByRole("region", { name: "Round history" })).toBeNull();
     view.rerender(<Harness tasks={[makeTaskRecord("live", { status: "finished" })]} />);
-    expect(screen.getByRole("tabpanel", { name: "Round history" })).toBeTruthy();
+    expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
   });
-  it("retains the report and its reading position across visits to Round history", async () => {
+  it("retains the report and its reading position across visits to Activity", async () => {
     open(makeTaskRecord("report", {
       status: "finished",
       deliverable: makeDeliverable({ result: { markdown: "# Stable report", sha256: "a".repeat(64), recordedAtMs: 1 } }),
     }), makeTaskRecord("next", { status: "finished" }));
     const heading = await screen.findByText("Stable report");
-    const reader = screen.getByRole("tabpanel", { name: "Deliverables" });
+    const reader = screen.getByRole("tabpanel", { name: "Overview" });
     const split = reader.closest<HTMLElement>(".bench-split")!;
     reader.scrollTop = 830;
     split.scrollTop = 320;
-    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
-    expect(screen.queryByRole("tabpanel", { name: "Deliverables" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+    expect(screen.queryByRole("tabpanel", { name: "Overview" })).toBeNull();
     expect(split.scrollTop).toBe(0);
-    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(screen.getByText("Stable report")).toBe(heading);
     expect(reader.scrollTop).toBe(830);
     expect(split.scrollTop).toBe(0);
     reader.style.overflowY = "visible";
     split.scrollTop = 320;
-    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(split.scrollTop).toBe(320);
     fireEvent.click(screen.getByRole("button", { name: "Next task" }));
-    expect(screen.getByRole("tabpanel", { name: "Deliverables" }).scrollTop).toBe(0);
+    expect(screen.getByRole("tabpanel", { name: "Overview" }).scrollTop).toBe(0);
     expect(screen.queryByText("Stable report")).toBeNull();
   });
   it("returns to the same report block when the layout changes while reading a round", async () => {
@@ -186,17 +191,17 @@ describe("Floating workbench", () => {
       deliverable: makeDeliverable({ result: { markdown: "# Chapter", sha256: "b".repeat(64), recordedAtMs: 1 } }),
     }));
     const heading = await screen.findByRole("heading", { name: "Chapter" });
-    const reader = screen.getByRole("tabpanel", { name: "Deliverables" });
+    const reader = screen.getByRole("tabpanel", { name: "Overview" });
     const split = reader.closest<HTMLElement>(".bench-split")!;
     const header = reader.querySelector<HTMLElement>(".detail-section-head")!;
     reader.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
     header.getBoundingClientRect = () => new DOMRect(0, 0, 800, 70);
     heading.getBoundingClientRect = () => new DOMRect(0, 90, 720, 30);
     reader.scrollTop = 400;
-    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     reader.style.overflowY = "visible";
     heading.getBoundingClientRect = () => new DOMRect(0, 890 - split.scrollTop, 300, 30);
-    fireEvent.click(screen.getByRole("tab", { name: "Deliverables" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
     expect(split.scrollTop).toBe(800);
     expect(heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom).toBe(20);
   });
@@ -209,8 +214,8 @@ describe("Floating workbench", () => {
       }),
       makeTaskRecord("up", { status: "running", task: { title: "Prepare release" } }),
     );
-    const panel = screen.getByRole("tabpanel", { name: "Blockers" });
-    expect(screen.getByRole("tab", { name: "Blockers", selected: true })).toBeTruthy();
+    const panel = screen.getByRole("tabpanel", { name: "Overview" });
+    expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
     expect(screen.getAllByText("Prepare release")).toHaveLength(1);
     const blockers = within(panel).getByLabelText("Blocked by 1 upstream task");
     expect(screen.queryByText("No Activity captured yet.")).toBeNull();
@@ -239,7 +244,7 @@ describe("Floating workbench", () => {
     expect(screen.getByRole("dialog")).toBe(dialog);
     expect(screen.getByRole("heading", { name: "Task two" })).toBeTruthy();
     expect(dialog.querySelector(".bench-split[inert]")).toBeNull();
-    expect(screen.getByRole("tab", { name: "Deliverables", selected: true })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Back to previous task"));
     expect(document.activeElement?.getAttribute("data-relation-id")).toBe("two");
   });
@@ -263,15 +268,15 @@ describe("Floating workbench", () => {
       task: { dependencies: [{ taskId: "cancelled", condition: "finished" as const }] },
       blockedBy: [{ taskId: "cancelled", status: "cancelled", condition: "finished" as const }],
     }));
-    const panel = screen.getByRole("tabpanel", { name: "Blockers" });
+    const panel = screen.getByRole("tabpanel", { name: "Overview" });
     expect(within(panel).getByText(/A cancelled prerequisite still blocks/)).toBeTruthy();
     const toggle = screen.getByRole("button", { name: "Task details" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(screen.getByRole("tab", { name: "Round history" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
     expect(within(screen.getByLabelText("Task context")).getByText(/A cancelled prerequisite/)).toBeTruthy();
-    expect(screen.getByText(/No rounds yet/)).toBeTruthy();
+    expect(screen.getByText(/No Activity captured yet/)).toBeTruthy();
   });
   it("shows only real capability gaps and opens the worker view", () => {
     open(
@@ -289,8 +294,8 @@ describe("Floating workbench", () => {
     fireEvent.click(screen.getByLabelText("Copy Task ID"));
     expect(copy).toHaveBeenCalledWith("Task ID", "waiting");
     expect(screen.getByRole("region", { name: "Routing" }).textContent).toContain("cpu, gpu");
-    fireEvent.click(screen.getByRole("tab", { name: "Instructions" }));
-    expect(screen.getByRole("tabpanel", { name: "Instructions" })).toBeTruthy();
+    expect(screen.getByText("Instructions").closest("details")?.open).toBe(true);
+    expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("region", { name: "Expected output" }).textContent).toContain("Release notes");
     expect(screen.getByRole("region", { name: "Input" }).textContent).toContain("feature");
@@ -356,9 +361,43 @@ it("opens the live plan from Activity and removes stale step text when the worke
   expect(screen.queryByText("Check release")).toBeNull();
   view.rerender(show(task));
   fireEvent.click(await screen.findByRole("button", { name: label }));
-  expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Round history/, selected: true }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Activity/, selected: true }));
   expect(screen.getByRole("region", { name: "Selected Round" })).toBeTruthy();
   expect(client.getTaskRound).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the last Idle plan accessible without treating it as live or counting earlier rounds", async () => {
+  const task = makeTaskRecord("waiting", {
+    status: "idle", workerOnline: true, claimedWorkerId: "worker",
+    rounds: emptyRoundStats({ observed: 2, settled: 2, knownSteps: 8, completedSteps: 7 }),
+  });
+  const client = { getTaskRound: vi.fn(async () => ({
+    taskId: task.id, number: 2, endedAtMs: 1000, reason: "idle", knownSteps: 5, completedSteps: 4,
+    progress: [
+      ...[1, 2, 3, 4].map(index => ({ index, status: "done", title: `Step ${index}` })),
+      { index: 5, status: "running", title: "Request review" },
+    ],
+  })) } as unknown as HubClient;
+  const show = (selected: TaskRecord) => (
+    <TaskCardFactsProvider tasks={[]} graph={buildTaskRelationIndex([])} selected={selected}
+      readingId={selected.id} workers={[]} client={client}>
+      <Harness tasks={[selected]} />
+    </TaskCardFactsProvider>
+  );
+  const view = render(show(task));
+  fireEvent.click(screen.getByText("Open"));
+  const plan = await screen.findByRole("button", { name: /Open Round 2 plan/ });
+  expect(plan.textContent).toContain("4/5 steps");
+  expect(screen.getAllByText("Request review")).toHaveLength(1);
+  expect(screen.queryByText("Current plan")).toBeNull();
+  expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
+  fireEvent.click(plan);
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Activity", selected: true }));
+  fireEvent.click(screen.getByRole("button", { name: "All rounds", pressed: false }));
+  expect(screen.queryByRole("region", { name: "Selected Round" })).toBeNull();
+  view.rerender(show({ ...task, kind: "execution", status: "running", updatedAtMs: task.updatedAtMs + 1,
+    rounds: { ...task.rounds, current: 3, observed: 3 } }));
+  expect(screen.queryByText("Request review")).toBeNull();
 });
 
 it("explains mixed dependency conditions without deriving readiness from the latest status", () => {
@@ -374,7 +413,7 @@ it("explains mixed dependency conditions without deriving readiness from the lat
   });
   open(task, makeTaskRecord("a", { status: "idle" }), makeTaskRecord("b", { status: "running" }),
     makeTaskRecord("c", { status: "cancelled" }));
-  const list = within(screen.getByRole("tabpanel", { name: "Blockers" }));
+  const list = within(screen.getByRole("tabpanel", { name: "Overview" }));
   expect(list.getByText("Requires Idle round or finish").closest("button")?.dataset.relationId).toBe("a");
   expect(list.getByText("Requires Finish").closest("button")?.dataset.relationId).toBe("b");
   expect(list.queryByText(/must reach Finished|cancelled prerequisite/i)).toBeNull();
@@ -387,12 +426,12 @@ it("opens a draft on its instructions and follows release without forcing a tab 
   } });
   const view = render(<Harness tasks={[draft]} />);
   fireEvent.click(screen.getByText("Open"));
-  expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
   expect(screen.getByText("Manual trigger")).toBeTruthy();
   expect(await screen.findByText("Check the changes")).toBeTruthy();
   view.rerender(<Harness tasks={[makeTaskRecord("nightly", { status: "queued", task: { prompt: "Check the changes" } })]} />);
   expect(screen.queryByText("Manual trigger")).toBeNull();
-  expect(screen.getByRole("tab", { name: "Instructions", selected: true })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
 });
 
 it("explains a blank manual draft without offering a task mutation", () => {
@@ -415,7 +454,7 @@ it("keeps Activity selected and offers useful content while the first event is p
   expect(screen.getByText("Inspect deployment notes")).toBeTruthy();
   expect(screen.queryByText("Active time")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "View instructions" }));
-  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Instructions", selected: true }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Overview", selected: true }));
   expect(await screen.findByText("Inspect deployment notes")).toBeTruthy();
 });
 
@@ -446,9 +485,60 @@ it("keeps an Inbox decision question as a header line only for an Inbox origin",
   expect(within(outsideHeader as HTMLElement).queryByText(/Which branch should ship\?/)).toBeNull();
 });
 
-it("opens the All filter directly from the execution record", () => {
+it("opens the All filter directly from an empty Overview", () => {
   open(makeTaskRecord("all-events", { status: "finished", activityCount: 2 }));
   fireEvent.click(screen.getByRole("button", { name: "All activity" }));
   expect(screen.getByRole("tab", { name: /Activity/, selected: true })).toBeTruthy();
   expect(screen.getByRole("button", { name: "All 0", pressed: true })).toBeTruthy();
+});
+
+it("keeps long execution details values accessible and engine icons keyboard-focusable", () => {
+  const sessionId = "01a2a71a-758f-7180-9bd6-a62a8b260e89";
+  open(makeTaskRecord("long-fields", {
+    status: "idle",
+    claimedWorkerId: "online",
+    slotId: "slot-1",
+    workerOnline: true,
+    controlAvailable: true,
+    claimedAtMs: 1735020000000,
+    task: {
+      title: "CLI Parity 4/4: 补齐 update --handle、doc 历史版本查看、以及 download --archive",
+      handle: "cli-quick-gaps",
+      tags: ["role:dev"],
+      execution: { preferredModel: "group/deepseek/deepseek-chat-v3-0324" },
+      routing: { requiredCapabilities: ["engine:pi", "tool:web", "gpu:a100"] },
+    },
+    run: {
+      executorKind: "pi",
+      model: "group/deepseek/deepseek-chat-v3-0324",
+      startedAtMs: 1735020060000,
+      endedAtMs: null,
+      sessionId,
+    },
+    rounds: emptyRoundStats({
+      observed: 2,
+      settled: 2,
+      activeMs: 1362000,
+      usage: {
+        inputTokens: 81000,
+        cacheReadTokens: 1200000,
+        cacheWriteTokens: null,
+        outputTokens: 6400,
+        reasoningTokens: null,
+      },
+    }),
+  }));
+  const context = within(screen.getByLabelText("Task context"));
+  const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
+  expect(context.getByRole("button", { name: "Harness · Pi" })).toBeTruthy();
+  expect(context.getByRole("button", { name: "Model · group/deepseek/deepseek-chat-v3-0324" })).toBeTruthy();
+  expect(context.getByRole("region", { name: "Token usage" }).textContent).toContain("1.3M tok");
+  const details = overview.getByText("Execution details").closest("details")!;
+  details.open = true;
+  const copySession = overview.getByRole("button", { name: "Copy harness session ID" });
+  expect(copySession.textContent).toContain(sessionId);
+  fireEvent.click(copySession);
+  expect(copy).toHaveBeenCalledWith("Harness session ID", sessionId);
+  expect(overview.getByText("group/deepseek/deepseek-chat-v3-0324")).toBeTruthy();
+  expect(overview.getByText("engine:pi, tool:web, gpu:a100")).toBeTruthy();
 });

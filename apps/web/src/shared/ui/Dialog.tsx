@@ -13,6 +13,7 @@ interface Props {
   instant?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
   returnFocus?: RefObject<HTMLElement | null>;
+  resolveFinalFocus?: () => HTMLElement | null;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 }
 
@@ -26,6 +27,7 @@ export function Dialog({
   instant,
   initialFocus,
   returnFocus,
+  resolveFinalFocus,
   onKeyDown,
 }: Props) {
   const [closing, setClosing] = useState(false);
@@ -63,11 +65,9 @@ export function Dialog({
           finalFocus={() => {
             // A shortcut can originate anywhere on the canvas. A dismissed
             // menu item or replaced task card needs its stable fallback instead.
+            const resolved = resolveFinalFocus?.();
+            if (resolved?.isConnected) return resolved;
             const source = opener.current;
-            if (workbench) {
-              const current = document.querySelector<HTMLButtonElement>('.history-ledger-row[data-reading]');
-              if (current) return current;
-            }
             if (source?.isConnected && !source.closest('[role="menu"]') && !source.matches(":disabled")) {
               return source;
             }

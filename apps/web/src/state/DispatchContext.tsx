@@ -8,7 +8,6 @@ import { useTaskCardFacts } from "./TaskCardFacts";
 import { useObservations, type Observation } from "./useObservations";
 import { useReviewHistory, useVisit } from "./useVisit";
 import type { useSpaceFeed } from "./useSpaceFeed";
-import { useTaskClock } from "./TaskClockContext";
 
 type TimelineWindow = 0 | "auto" | 2 | 12;
 
@@ -36,11 +35,10 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
   feed: ReturnType<typeof useSpaceFeed>; inspect: (id: string) => void; children: ReactNode; byWorker: boolean;
 }) {
   const { factsById, workers } = useTaskCardFacts();
-  const nowMs = useTaskClock();
   const [timelineWindow, setTimelineWindow] = useState<TimelineWindow>(0);
   const hours = timelineWindow === "auto" ? 12 : timelineWindow;
   const observations = useObservations(client, tasks, byWorker ? hours : 0, connected);
-  const forecast = useMemo(() => estimates(tasks, observations, nowMs), [tasks, observations, nowMs]);
+  const forecast = useMemo(() => estimates(tasks, observations, Date.now()), [tasks, observations]);
   const resolved = useMemo(() => tasks.map(t => {
     const facts = factsById.get(t.id);
     return !t.handle && facts?.handle && facts.updatedAtMs >= t.updatedAtMs ? { ...t, handle: facts.handle } : t;
@@ -66,8 +64,26 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
     const timer = window.setTimeout(() => pulse(new Set()), 1500);
     return () => window.clearTimeout(timer);
   }, [feed.arrivals]);
-  return <Dispatch.Provider value={{ tasks: resolved, byId, observations, estimates: forecast, prs, reviews, visit, partialHistory: history.partial, pulses,
-    connected, timelineWindow, setTimelineWindow, messages: feed.messages, inspect }}>
+  const value = useMemo(
+    () => ({
+      tasks: resolved,
+      byId,
+      observations,
+      estimates: forecast,
+      prs,
+      reviews,
+      visit,
+      partialHistory: history.partial,
+      pulses,
+      connected,
+      timelineWindow,
+      setTimelineWindow,
+      messages: feed.messages,
+      inspect,
+    }),
+    [resolved, byId, observations, forecast, prs, reviews, visit, history.partial, pulses, connected, timelineWindow, feed.messages, inspect],
+  );
+  return <Dispatch.Provider value={value}>
     <WorkerSamples workers={workers} session={connected ? client : null}>{children}</WorkerSamples>
   </Dispatch.Provider>;
 }

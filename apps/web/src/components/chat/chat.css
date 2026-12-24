@@ -1,12 +1,10 @@
-@layer surfaces {
+@layer components {
 /* When the tools and composer fill a short drawer, scroll the drawer too.
    Preserve the message log as the scrollport for new messages. */
 .workspace-drawer:has(.chat-feed) { overflow-y: auto; overscroll-behavior: contain; }
 .chat-feed { padding: 0; min-height: min(12rem, 35dvh); }
 .chat-routes-summary, .chat-filters, .chat-routes, .chat-composer { flex: none; }
-.chat-routes-summary {
-  border-bottom: 1px solid var(--border-subtle);
-}
+.chat-routes-summary { border-bottom: 1px solid var(--border-subtle); }
 .chat-routes-summary:has(+ .chat-routes) { border-bottom: 0; }
 .chat-routes:has(+ .chat-filters) { border-bottom: 0; }
 .chat-routes-summary button {
@@ -66,11 +64,14 @@
   align-items: center;
   align-content: flex-start;
   gap: var(--space-1) var(--space-2);
-  padding: var(--space-2) var(--surface-inline-inset);
+  margin: var(--space-1) var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
   font-size: var(--type-body);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
+.chat-message:hover { background: var(--bg-hover); }
 .chat-message > :is(.chat-msg-header, .chat-verdict, .chat-prose) { flex: 1 1 100%; min-width: 0; }
-.chat-message + .chat-message { border-top: 1px solid var(--border-subtle); }
 .chat-msg-header { display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-fact); font-variant-numeric: tabular-nums; }
 .chat-msg-header time { flex: none; margin-left: auto; white-space: nowrap; }
 .chat-msg-header strong.chat-sender { min-width: 0; color: var(--text-primary); font-weight: 600; }
@@ -100,7 +101,11 @@
 .chat-sha:hover, a.chat-pr:hover { color: var(--accent); background: var(--bg-selected); }
 .chat-message time, .chat-receipt { font-size: var(--type-meta); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .chat-prose { line-height: 1.55; }
-.chat-prose[data-folded] { max-height: 3lh; overflow: clip; }
+.chat-prose[data-folded] {
+  max-height: 4.8em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 68%, transparent);
+}
 .chat-prose > div { display: flow-root; }
 .chat-message .result-markdown { line-height: inherit; font-size: inherit; }
 .chat-message .result-markdown :is(p, ul, ol, blockquote) { margin-block: var(--space-2); }

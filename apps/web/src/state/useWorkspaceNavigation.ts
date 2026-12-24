@@ -1,9 +1,24 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useWorkspaceStore, type ReadingSession } from "./useWorkspaceStore";
 
 /** Open and request together. Locating a canvas card never starts a detail read. */
 export function useWorkspaceNavigation(select: (id: string | null) => Promise<void>) {
   const reading = useWorkspaceStore((s) => (s.surface?.kind === "task" ? s.surface.reading : null));
+  const selectedIdRef = useRef<string | null>(reading?.id ?? null);
+  const selectOnce = useCallback(
+    (id: string | null) => {
+      if (selectedIdRef.current === id) return;
+      selectedIdRef.current = id;
+      void select(id);
+    },
+    [select],
+  );
+  useEffect(() => {
+    const nextId = reading?.id ?? null;
+    if (selectedIdRef.current !== null && nextId === null) {
+      selectOnce(null);
+    }
+  }, [reading?.id, selectOnce]);
   const show = useWorkspaceStore((s) => s.openTaskWorkbench);
   const clear = useWorkspaceStore((s) => s.clearSelection);
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
@@ -12,6 +27,7 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
   const read = useCallback(
     (next: ReadingSession) => {
       show(next);
+      selectedIdRef.current = next.id;
       void select(next.id);
     },
     [show, select],
@@ -28,15 +44,15 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
     if (reading?.origin === "Workers") openWorkers();
     else if (reading?.origin === "Inbox") openInbox(reading.inbox?.taskId, reading.inbox?.messageId);
     else clear();
-    void select(null);
-  }, [clear, openInbox, openWorkers, reading?.origin, reading?.inbox, select]);
+    selectOnce(null);
+  }, [clear, openInbox, openWorkers, reading?.origin, reading?.inbox, selectOnce]);
 
   // The labelled Back button returns to the finder. Dismiss still exits to
   // the canvas and restores focus to the List trigger.
   function returnToOrigin() {
     if (reading?.origin !== "List") return clearSelection();
     openOverlay("list");
-    void select(null);
+    selectOnce(null);
   }
 
   // Preserve entry order across Snapshot refreshes and relation jumps.

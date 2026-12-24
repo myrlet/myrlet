@@ -1,4 +1,4 @@
-@layer legacy.markdown {
+@layer components.markdown {
 /* Task Results are read in the workbench scroll container. */
 .result-markdown { color: var(--text-primary); overflow-wrap: anywhere; }
 .result-markdown ul { list-style: disc; }
@@ -13,19 +13,10 @@
   font-size: var(--text-md);
   font-weight: 650;
 }
-.result-markdown p,
-.result-markdown ul,
-.result-markdown ol,
-.result-markdown blockquote {
-  margin: var(--space-2) 0;
-}
+.result-markdown p, .result-markdown ul, .result-markdown ol, .result-markdown blockquote { margin: var(--space-2) 0; }
 .result-markdown ul,
 .result-markdown ol { padding-left: var(--space-5); }
-.result-markdown a {
-  overflow-wrap: anywhere;
-  color: var(--accent);
-  text-decoration: none;
-}
+.result-markdown a { overflow-wrap: anywhere; color: var(--accent); text-decoration: none; }
 .result-markdown a:hover { text-decoration: underline; }
 .result-markdown code {
   padding: 2px var(--space-1);
@@ -43,26 +34,11 @@
   overflow: auto;
   white-space: pre;
 }
-.result-markdown pre code {
-  padding: 0;
-  background: transparent;
-}
-.result-markdown table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: var(--space-2) 0;
-  font-size: var(--text-sm);
-}
+.result-markdown pre code { padding: 0; background: transparent; }
+.result-markdown table { width: 100%; border-collapse: collapse; margin: var(--space-2) 0; font-size: var(--text-sm); }
 /* Keep genuinely wide tables inside their own container. */
-.result-table-scroll {
-  max-width: 100%;
-  margin: var(--space-2) 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.result-table-scroll > table {
-  margin: 0;
-}
+.result-table-scroll { max-width: 100%; margin: var(--space-2) 0; overflow-x: auto; scrollbar-width: thin; }
+.result-table-scroll > table { margin: 0; }
 .result-markdown th,
 .result-markdown td {
   min-width: 88px;
@@ -74,20 +50,10 @@
   vertical-align: top;
 }
 .result-markdown a svg { display: inline-block; margin-inline-start: var(--space-1); }
-.result-markdown :not(pre) > code[data-short] {
-  white-space: nowrap;
-}
+.result-markdown :not(pre) > code[data-short] { white-space: nowrap; }
 .result-markdown th { background: var(--bg-well); font-weight: 600; }
-.result-markdown blockquote {
-  padding-left: var(--space-2);
-  border-left: 2px solid var(--border-default);
-  color: var(--text-secondary);
-}
-.result-markdown-image-alt {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-}
+.result-markdown blockquote { padding-left: var(--space-2); border-left: 2px solid var(--border-default); color: var(--text-secondary); }
+.result-markdown-image-alt { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
 
 /* GFM already supplies the task marker. Keep wrapped lines aligned with the text. */
 .result-markdown li.task-list-item { list-style: none; position: relative; }
@@ -119,27 +85,14 @@
   & pre code { white-space: inherit; }
   & .result-code { position: relative; margin-block: var(--space-3); }
   & .result-code pre { margin: 0; padding-inline-end: calc(2 * var(--space-6)); }
-  & .result-code button {
-    position: absolute;
-    inset: 6px 6px auto auto;
-  }
-  & :is(th, td) {
-    min-width: 4.5em;
-    padding: var(--space-2);
-    border-width: 0 0 1px;
-    overflow-wrap: break-word;
-    font-variant-numeric: tabular-nums;
-  }
+  & .result-code button { position: absolute; inset: 6px 6px auto auto; }
+  & :is(th, td) { min-width: 4.5em; padding: var(--space-2); border-width: 0 0 1px; overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
   & th { background: transparent; color: var(--text-secondary); border-color: var(--border-default); }
   & :is(th, td) :is(code, a) { overflow-wrap: anywhere; }
   & :is(th, td) code { white-space: normal; }
   & :is(th, td):first-child { padding-inline-start: 0; }
   & :is(th, td):last-child { padding-inline-end: 0; }
-  & :not(pre) > code {
-    box-decoration-break: clone;
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-    padding-inline: .2em;
-  }
+  & :not(pre) > code { box-decoration-break: clone; background: color-mix(in srgb, var(--text-primary) 5%, transparent); padding-inline: .2em; }
   & :is(th, td) :not(pre) > code, & :is(th, td) > code { background: transparent; padding: 0; }
   & hr { margin-block: var(--space-5); border-color: var(--border-subtle); }
 }
@@ -177,10 +130,7 @@
       font-size: var(--type-body);
       min-height: 1.75em;
     }
-    & td[data-column]::before {
-      content: attr(data-column) / "";
-      color: var(--text-muted);
-    }
+    & td[data-column]::before { content: attr(data-column) / ""; color: var(--text-muted); }
   }
 }
 .result-table-scroll:focus-visible { outline-offset: -2px; }

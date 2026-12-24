@@ -17,6 +17,7 @@
   --text-xs: 11px;
   --text-sm: 12px;
   --text-md: 13px;
+  --text-base: 14px;
   --text-lg: 15px;
   --text-xl: 18px;
   --text-2xl: 24px;
@@ -113,25 +114,37 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* Surfaces: a cool paper canvas lifts white Task cards a full tonal step. */
-  --bench-raised: #fff; --card-line: #c8c7c0; --bg-canvas: #f6f5f1; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #eef1f6; --bg-hover: #f0f3f7;
-  --bg-active: #e7ebf1; --bg-selected: #eaf2ff; --bg-overlay: rgba(0, 0, 0, 0.35); --bg-raised: #fff; --selection-ring: #3479ef;
+  /* Surfaces: neutral luminous canvas lifts crisp white surfaces without color cast. */
+  --bench-raised: #ffffff; --card-line: rgba(15, 23, 42, 0.09); --bg-canvas: #f7f7f8; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #f2f3f5; --bg-hover: #eceef1;
+  --bg-active: #e4e7ec; --bg-selected: #eef4ff; --bg-overlay: rgba(15, 17, 21, 0.32); --bg-raised: #ffffff; --selection-ring: #2563eb;
 
-  /* Borders: gentle slate steps, present enough to hold adjacent cards apart. */
-  --border-subtle: #e1e5ec; --border-default: #cfd6e0; --border-strong: #aeb8c6;
+  /* Borders: translucent hairlines keep surfaces crisp without wireframe noise. */
+  --border-subtle: rgba(15, 23, 42, 0.06); --border-default: rgba(15, 23, 42, 0.11); --border-strong: rgba(15, 23, 42, 0.20);
 
-  /* Text */
-  --text-primary: #111827; --text-secondary: #525c6a; --text-muted: #616b7a;
+  /* Text: three distinct tonal tiers for sharp scannable hierarchy. */
+  --text-primary: #111318; --text-secondary: #4e5664; --text-muted: #7b8494;
 
   /* Accent & primary controls */
-  --accent: #125dd7; --accent-hover: #084ba8; --accent-fg: #ffffff; --accent-soft: #eaf2ff;
-  --control-primary-bg: #181a1f; --control-primary-bg-hover: #272b33; --control-primary-fg: #ffffff;
-  --focus-ring: #125dd7;
+  --accent: #2563eb; --accent-hover: #1d4ed8; --accent-fg: #ffffff; --accent-soft: rgba(37, 99, 235, 0.08);
+  --control-primary-bg: #18181b; --control-primary-bg-hover: #27272a; --control-primary-fg: #ffffff;
+  --focus-ring: #2563eb;
 
-  /* Elevation */
-  --shadow-overlay: 0 16px 40px rgba(17, 24, 39, 0.16);
-  --shadow-popover: 0 8px 24px rgba(17, 24, 39, 0.12);
-  --shadow-card: 0 1px 2px rgba(17, 24, 39, 0.04);
+  /* Elevation: layered ambient + key shadows for subtle depth. */
+  --shadow-overlay: 0 12px 32px -4px rgba(15, 23, 42, 0.12), 0 24px 64px -12px rgba(15, 23, 42, 0.18);
+  --shadow-popover: 0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 12px 28px -6px rgba(15, 23, 42, 0.10);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.02);
+  --dock-shadow: 0 2px 8px -2px rgba(15, 23, 42, 0.08), 0 8px 20px -6px rgba(15, 23, 42, 0.08);
+  --dock-pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+
+  /* Worker & model identity inks */
+  --worker-ink-0: #495abe;
+  --worker-ink-1: #16736c;
+  --worker-ink-2: #8854a4;
+  --worker-ink-3: #905837;
+  --worker-ink-4: #246b9a;
+  --worker-ink-5: #ac4967;
+  --model-deepseek-fg: #3868dc;
+  --model-claude-fg: #b35630;
 
   /* Atlas */
   --atlas-held-ink: color-mix(in srgb, var(--atlas-queued-amber) 80%, var(--status-held-fg));
@@ -183,19 +196,31 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bench-raised: #13151a; --card-line: #3a3d45; --bg-canvas: #0b0c0e; --bg-surface: #13151a; --task-surface: #1a1e27; --bg-well: #20252f; --bg-hover: #272e39;
-  --bg-active: #1d232e; --bg-selected: #142743; --bg-overlay: rgba(0, 0, 0, 0.50); --bg-raised: #242a35; --selection-ring: #669fe8;
+  --bench-raised: #16181d; --card-line: rgba(255, 255, 255, 0.10); --bg-canvas: #0b0c0e; --bg-surface: #121316; --task-surface: #16181d; --bg-well: #1c1f26; --bg-hover: #232730;
+  --bg-active: #2a2f3a; --bg-selected: rgba(96, 165, 250, 0.14); --bg-overlay: rgba(0, 0, 0, 0.56); --bg-raised: #1c1f26; --selection-ring: #60a5fa;
 
-  --border-subtle: #232936; --border-default: #2c3443; --border-strong: #3c4658;
+  --border-subtle: rgba(255, 255, 255, 0.06); --border-default: rgba(255, 255, 255, 0.11); --border-strong: rgba(255, 255, 255, 0.20);
 
-  --text-primary: #edf0f5; --text-secondary: #98a2b3; --text-muted: #929daf;
+  --text-primary: #f2f4f8; --text-secondary: #a1a8b5; --text-muted: #6f7785;
 
-  --accent: #72adff; --accent-hover: #98c6ff; --accent-fg: #0b0d11; --accent-soft: #142743;
-  --control-primary-bg: #edf0f5; --control-primary-bg-hover: #ffffff; --control-primary-fg: #0b0d11;
-  --focus-ring: #72adff;
+  --accent: #60a5fa; --accent-hover: #93c5fd; --accent-fg: #0b0c0e; --accent-soft: rgba(96, 165, 250, 0.12);
+  --control-primary-bg: #f2f4f8; --control-primary-bg-hover: #ffffff; --control-primary-fg: #0b0c0e;
+  --focus-ring: #60a5fa;
 
-  --shadow-overlay: 0 18px 44px rgba(0, 0, 0, 0.62);
-  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.5); --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-overlay: 0 20px 56px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-popover: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --dock-shadow: 0 4px 14px -2px rgba(0, 0, 0, 0.45), 0 10px 24px -6px rgba(0, 0, 0, 0.5);
+  --dock-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+
+  --worker-ink-0: #a4b2ff;
+  --worker-ink-1: #7bcfc0;
+  --worker-ink-2: #cba4eb;
+  --worker-ink-3: #edb688;
+  --worker-ink-4: #82c4ed;
+  --worker-ink-5: #f0a1ba;
+  --model-deepseek-fg: #82a8ff;
+  --model-claude-fg: #e99365;
 
   --atlas-queued-amber: #f59e0b;
   --atlas-edge-dependency: #a8b3c4;

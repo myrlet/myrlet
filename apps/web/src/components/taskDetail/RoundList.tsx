@@ -1,6 +1,7 @@
 import { Button, IconButton } from "../../shared/ui/Button";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronLeft, ChevronRight, FileText } from "lucide-react";
+import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
+import { ChevronDown, ChevronLeft, ChevronRight, FileText } from "lucide-react";
 import type { RoundDetail, RoundSummary, TaskRecord } from "../../api/types";
 import { formatCount, ROUND_END_REASON_LABELS, formatCompactDateTime, formatDuration, formatRoundCounts, formatTimestamp } from "../../format";
 import { roundOutcomeLabel, formatRoundTotals } from "../../model/taskRounds";
@@ -66,6 +67,7 @@ function RoundRow({
         </span>
         <span className="round-row-time tabular" title={formatTimestamp(round.startedAtMs)}>
           {date && <span className="round-row-date" data-repeat={repeatDate || undefined}>{date}</span>}
+          <strong>R{round.number}</strong>
           <span>{time}</span>
           {inlineOutcome && <span className="round-row-outcome">{inlineOutcome}</span>}
           {round.hasResult && !allResults && <FileText size={12} aria-label="Result available" />}
@@ -96,13 +98,14 @@ function RoundRow({
   );
 }
 
-export function RoundList({ task, history, active, selectedNumber, selectedDetail, select }: {
+export function RoundList({ task, history, active, selectedNumber, selectedDetail, select, selectAll }: {
   task: TaskRecord;
   history: RoundHistoryState;
   active: boolean;
   selectedNumber: number;
   selectedDetail?: RoundDetail | null;
   select: (number: number) => void;
+  selectAll?: () => void;
 }) {
   const { id: taskId, rounds: stats } = task;
   const latest = stats.current ?? stats.observed;
@@ -244,6 +247,20 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
   return (
     <section ref={list} className="round-history-list" aria-label="Round history" onKeyDown={navigate}
       data-common={commonReason || repeatedIdle || undefined} data-single={only ? true : undefined}>
+      {selectAll && <>
+        <button type="button" className="round-all" aria-pressed={!active} onClick={selectAll}>All rounds</button>
+        <DropdownMenu label="Choose round" align="start" className="activity-overflow-menu"
+          trigger={<button type="button" className="round-picker">{active ? `Round ${selectedNumber}` : "All rounds"}<ChevronDown size={14} aria-hidden /></button>}>
+          <MenuItem className="activity-overflow-item" onClick={selectAll}>All rounds</MenuItem>
+          {[...rounds, ...(outside ? [outside] : [])].map(r => (
+            <MenuItem className="activity-overflow-item" key={r.number} onClick={() => select(r.number)}>
+              Round {r.number} · {roundOutcomeLabel(r.reason, r.endedAtMs)}
+            </MenuItem>
+          ))}
+          {hasMore && <MenuItem className="activity-overflow-item" disabled={loadingMore} closeOnClick={false}
+            onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more rounds"}</MenuItem>}
+        </DropdownMenu>
+      </>}
       {stats.observed > 1 && <header className="round-history-head">
         <span className="round-history-title">Rounds</span>
         <span className="round-history-count tabular" title={[`${formatRoundTotals(stats)} settled`, outcomeHint].filter(Boolean).join(" · ")}>

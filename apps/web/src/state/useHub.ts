@@ -27,10 +27,6 @@ import type {
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
-import {
-  notificationAlertFromEvent,
-  type HubNotificationAlert,
-} from "../model/hubNotifications";
 import { eventTaskId } from "./activityEvents";
 import { useCapabilities } from "./useCapabilities";
 import { useSpaces } from "./useSpaces";
@@ -43,6 +39,9 @@ import type { RefreshOptions } from "./useSnapshotRefresh";
 import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
+import { useHubLogout } from "./useHubLogout";
+import { useHubInvalidations } from "./useHubInvalidations";
+import { invalidateTaskCache } from "./taskEntityCache";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
@@ -73,8 +72,6 @@ async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, cont
 
 const EMPTY_TASKS: readonly SnapshotTaskSummary[] = [];
 const EMPTY_WORKERS: readonly WorkerRecord[] = [];
-/** Bound the in-memory transient alert queue; consumed alerts are never re-read. */
-const MAX_NOTIFICATION_ALERTS = 20;
 
 /**
  * Owns the authenticated Hub session, Snapshot, SSE loop, and Worker commands.
@@ -88,26 +85,25 @@ export function useHub() {
   const [restoring, setRestoring] = useState(true);
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** A failed server-side logout keeps the session and offers a retry. */
-  const [logoutError, setLogoutError] = useState<string | null>(null);
-  /** True while the current logout request is outstanding; disables the actions. */
-  const [logoutPending, setLogoutPending] = useState(false);
 
   const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
   const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
-  const [refreshRevision, setRefreshRevision] = useState(0);
-  const [accessRevision, setAccessRevision] = useState(0);
-  const [archiveRevision, setArchiveRevision] = useState(0);
-  const [workerRevision, setWorkerRevision] = useState(0);
-  /** Bumped whenever Worker view data must be dropped with the session. */
-  const [viewGeneration, setViewGeneration] = useState(0);
-  /** Bumped when a `capability.changed` hint asks for a fresh list read. */
-  const [capabilityRevision, setCapabilityRevision] = useState(0);
-  /** Bumped when a `space.changed` hint asks for a fresh catalog read. */
-  const [spaceRevision, setSpaceRevision] = useState(0);
-  const [inboxRevision, setInboxRevision] = useState(0);
-  /** Recent high-signal stream alerts for the workspace Toast presenter. */
-  const [notificationAlerts, setNotificationAlerts] = useState<readonly HubNotificationAlert[]>([]);
+  const {
+    state: {
+      refreshRevision,
+      accessRevision,
+      archiveRevision,
+      workerRevision,
+      viewGeneration,
+      capabilityRevision,
+      spaceRevision,
+      inboxRevision,
+      notificationAlerts,
+    },
+    resetInvalidations,
+    bumpRefreshAll,
+    dispatchEvent,
+  } = useHubInvalidations();
 
   const clientRef = useRef<HubClient | null>(null);
   const restoreRef = useRef<AbortController | null>(null);
@@ -120,8 +116,6 @@ export function useHub() {
   const clearSettingsRef = useRef<() => void>(() => undefined);
   /** Set by `useActivityHints`; session cleanup drops the pending hint. */
   const resetActivityHintsRef = useRef<() => void>(() => undefined);
-  /** The outstanding logout request, so overlapping calls issue exactly one request. */
-  const logoutInFlightRef = useRef<Promise<void> | null>(null);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
   /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
@@ -139,20 +133,16 @@ export function useHub() {
 
   /** Drop every non-detail fact tied to the previous Hub session. */
   const clearViewData = useCallback(() => {
+    invalidateTaskCache(clientRef.current);
     cancelRefreshRetryRef.current();
     streamOpenRef.current = false;
     refreshIntentRef.current = NO_REFRESH;
     setSnapshot(null);
     setLastSyncedAtMs(null);
     clearSettingsRef.current();
-    setCapabilityRevision(0);
-    setSpaceRevision(0);
-    setInboxRevision(0);
-    setNotificationAlerts([]);
+    resetInvalidations();
     resetActivityHintsRef.current();
-    // Worker commands watch this to drop a stale enrollment code and its owner.
-    setViewGeneration((generation) => generation + 1);
-  }, []);
+  }, [resetInvalidations]);
 
   /**
    * Clear the session only if `client` is still the live one, so a late 401
@@ -261,35 +251,13 @@ export function useHub() {
 
   const handleEvent = useCallback(
     (envelope: HubStreamEvent) => {
-      const alert = notificationAlertFromEvent(envelope);
-      if (alert) {
-        setNotificationAlerts((current) => [
-          ...current.slice(-(MAX_NOTIFICATION_ALERTS - 1)),
-          alert,
-        ]);
-      }
-      if (envelope.kind.startsWith("worker.")) {
-        setWorkerRevision((value) => value + 1);
-      }
-      if (envelope.kind === "admin.credential_issued" || envelope.kind === "admin.credential_revoked") {
-        setAccessRevision((value) => value + 1);
-      }
+      dispatchEvent(envelope, selectedIdRef.current);
       if (
         envelope.kind === "inbox.changed" ||
         envelope.kind === "inbox.attention_required" ||
         envelope.kind === "chat.owner_mentioned"
       ) {
-        setInboxRevision(value => value + 1);
         return;
-      }
-      if (envelope.kind === "capability.changed") {
-        setCapabilityRevision((revision) => revision + 1);
-      }
-      if (envelope.kind === "space.changed") {
-        setSpaceRevision((revision) => revision + 1);
-      }
-      if (envelope.kind === "task.archive" && eventTaskId(envelope) === selectedIdRef.current) {
-        setArchiveRevision((value) => value + 1);
       }
       // Registered links and artifacts can change without advancing updatedAtMs.
       if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(eventTaskId(envelope));
@@ -304,20 +272,18 @@ export function useHub() {
       );
       scheduleRefresh();
     },
-    [noteActivityHint, scheduleRefresh],
+    [dispatchEvent, noteActivityHint, scheduleRefresh],
   );
 
   const refreshSnapshot = useCallback(() => refreshAll(SNAPSHOT_ONLY), [refreshAll]);
 
   const refresh = useCallback(() => {
     if (!clientRef.current || restoreRef.current) return Promise.resolve();
-    setRefreshRevision((value) => value + 1);
-    setSpaceRevision((value) => value + 1);
-    setCapabilityRevision((value) => value + 1);
+    bumpRefreshAll();
     invalidateCardsRef.current?.(null);
     noteActivityReconnect();
     return refreshAll({ selected: "full", settings: true });
-  }, [noteActivityReconnect, refreshAll]);
+  }, [bumpRefreshAll, noteActivityReconnect, refreshAll]);
 
   useEffect(() => {
     const visible = () => {
@@ -407,21 +373,18 @@ export function useHub() {
     try {
       await restoreRead(() => subscribe(client, controller), controller);
       if (clientRef.current !== client) return false;
-      const initial = await restoreRead((signal) => client.getSnapshot(signal), controller);
+      const [initial] = await Promise.all([
+        restoreRead((signal) => client.getSnapshot(signal), controller),
+        restoreRead((signal) => loadSettings(client, signal), controller),
+      ]);
       if (clientRef.current !== client) {
         return false;
       }
       applySnapshot(initial);
-      await restoreRead((signal) => loadSettings(client, signal), controller);
-      if (clientRef.current !== client) {
-        return false;
-      }
       setSession({ baseUrl: client.baseUrl });
       setRestoring(false);
       setConnection(streamOpenRef.current ? "connected" : "reconnecting");
-      setRefreshRevision((value) => value + 1);
-      setSpaceRevision((value) => value + 1);
-      setCapabilityRevision((value) => value + 1);
+      bumpRefreshAll();
       return true;
     } catch (connectError) {
       controller.abort();
@@ -445,7 +408,7 @@ export function useHub() {
         if (clientRef.current === client) scheduleRefresh();
       }
     }
-  }, [applySnapshot, clearRetry, loadSettings, resetViewState, scheduleRefresh, subscribe]);
+  }, [applySnapshot, bumpRefreshAll, clearRetry, loadSettings, resetViewState, scheduleRefresh, subscribe]);
 
   const showSignIn = useCallback(() => {
     setRestoring(false);
@@ -459,55 +422,7 @@ export function useHub() {
    */
   const completeLogin = useCallback(async (): Promise<boolean> => restore(), [restore]);
 
-  /**
-   * End the server-side browser session, then clear local state.
-   *
-   * The local session is cleared only after the Hub confirms it deleted the session row.
-   * A non-2xx response or a network failure keeps the workspace mounted and exposes a
-   * retryable error, because a cleared cookie would otherwise hide a session that still
-   * authenticates on the server.
-   *
-   * A repeated click while a request is outstanding joins that request instead of issuing a
-   * second one, so a late failure can never apply after a later success and only one outcome
-   * is ever published.
-   */
-  const logout = useCallback(async () => {
-    if (logoutInFlightRef.current) {
-      return logoutInFlightRef.current;
-    }
-    setLogoutError(null);
-    setLogoutPending(true);
-    const request = (async () => {
-      let failure: string | null = null;
-      try {
-        const response = await fetch("/v1/auth/web/logout", {
-          method: "POST",
-          credentials: "same-origin",
-        });
-        if (!response.ok) {
-          failure = `Sign-out failed (HTTP ${response.status}). This browser may still be signed in; retry to end the session.`;
-        }
-      } catch {
-        failure = "Sign-out failed: the Hub could not be reached. This browser may still be signed in; retry to end the session.";
-      }
-      if (failure !== null) {
-        setLogoutError(failure);
-        return;
-      }
-      disconnect();
-    })();
-    logoutInFlightRef.current = request;
-    try {
-      await request;
-    } finally {
-      if (logoutInFlightRef.current === request) {
-        logoutInFlightRef.current = null;
-        setLogoutPending(false);
-      }
-    }
-  }, [disconnect]);
-
-  const clearLogoutError = useCallback(() => setLogoutError(null), []);
+  const { logout, logoutError, logoutPending, clearLogoutError } = useHubLogout(disconnect);
 
   /**
    * Restore the cookie session on mount, and again after the native login form

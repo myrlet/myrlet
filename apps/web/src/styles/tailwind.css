@@ -1,6 +1,6 @@
-@layer theme, base, legacy, panels, surfaces, components, utilities;
+@layer theme, base, components, utilities;
 /* Keep Markdown defaults below their reader overrides regardless of load order. */
-@layer legacy.markdown;
+@layer components.markdown;
 @import "tailwindcss" source("../");
 @source not "../**/*.test.{ts,tsx}";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
@@ -79,21 +79,5 @@
   }
   .ui-popup .danger-option {
     color: var(--status-cancelled-fg);
-  }
-  .workspace-settings-trigger,
-  .fleet-nav {
-    flex: none;
-  }
-  .bench-bar:has(.fleet-nav) {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .fleet-nav {
-    grid-column: 1;
-  }
-  .bench .json-tree {
-    max-height: none;
-  }
-  .worker-tool .json-tree {
-    max-height: min(60dvh, calc(90dvh - 112px));
   }
 }

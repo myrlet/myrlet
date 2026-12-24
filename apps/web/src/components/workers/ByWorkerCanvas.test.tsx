@@ -74,11 +74,13 @@ describe("ByWorkerCanvas", () => {
     expect(screen.getByText("Run integration suite")).toBeTruthy();
     expect(container.querySelectorAll(".worker-section")).toHaveLength(1);
 
-    // Expanding Staging reveals held and queued task cards.
+    // Expanding Staging reveals held and queued task cards with their full status body.
     fireEvent.click(stagingToggle);
     expect(stagingToggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Publish artifacts")).toBeTruthy();
     expect(screen.getByText("Wait for a slot")).toBeTruthy();
+    const heldCard = container.querySelector<HTMLElement>('.worker-staging-grid [data-task-id="t_held"]');
+    expect(heldCard?.querySelector(".triage-body")).not.toBeNull();
 
     // Worker header carries identity, single capacity expression, ready harnesses, and active status counts.
     expect(screen.getByText("mac-studio")).toBeTruthy();

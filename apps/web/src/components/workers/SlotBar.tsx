@@ -1,4 +1,3 @@
-import "./slots.css";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { taskStateMeta } from "../../format";

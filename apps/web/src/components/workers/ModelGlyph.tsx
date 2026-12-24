@@ -10,11 +10,17 @@ export function modelFamily(model: string) {
   return family;
 }
 
-export function ModelGlyph({ model }: { model: string | null | undefined }) {
+export function ModelGlyph({ model, showTitle = true }: { model: string | null | undefined; showTitle?: boolean }) {
   if (!model?.trim()) return null;
   const family = modelFamily(model);
   return (
-    <span className="model-glyph" data-family={family} title={`Model · ${model}`} role="img" aria-label={`Model · ${model}`}>
+    <span
+      className="model-glyph"
+      data-family={family}
+      title={showTitle ? `Model · ${model}` : undefined}
+      role="img"
+      aria-label={`Model · ${model}`}
+    >
       {!family && <BrainCircuit size={14} aria-hidden />}
     </span>
   );

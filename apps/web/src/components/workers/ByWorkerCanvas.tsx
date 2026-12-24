@@ -94,7 +94,7 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     if (staging.some(t => t.id === selectedTaskId) && !stagingOpen) return setStagingOpen(true);
     const card = sections.current?.querySelector<HTMLElement>('.triage-open[aria-pressed="true"], .slot-open[aria-pressed="true"]');
     card?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [selectedTaskId, stagingOpen]);
+  }, [selectedTaskId, staging, stagingOpen]);
 
   const card = (task: SnapshotTaskSummary) => (
     <LaneTask

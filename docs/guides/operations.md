@@ -61,7 +61,9 @@ myrlet --json watch
 
 `search` is a read-only SQLite FTS5 query over Task titles and Results, Space Chat messages, and Coordinator Documents within your read visibility; `--space`, `--kind`, and `--limit` narrow the results.
 
-In the Web UI, open a held Task and check **Blockers** for the condition each upstream Task must meet. For a queued Task with no Activity, open **Queue** to check how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
+In the Web UI, **Overview** shows reported progress, deliverables and instructions. If a Task has no deliverables, the latest settled Round’s output, when available, is labeled separately. Open **Activity** to inspect all events or select a Round to read its plan, output and attributed events. Choose **All rounds** to return to the full timeline.
+
+For a held Task, check **Overview** for the condition each upstream Task must meet. For a queued Task, the same view shows how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
 
 `stats` reports online/offline/pending Worker counts, execution Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
 

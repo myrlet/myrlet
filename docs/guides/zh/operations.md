@@ -61,7 +61,9 @@ myrlet --json watch
 
 `search` 是只读的 SQLite FTS5 查询，覆盖你的读取可见范围内的 Task 标题与 Result、Space Chat 消息和协调文档；`--space`、`--kind` 和 `--limit` 可缩小结果范围。
 
-在 Web 界面中打开 `held` 任务，查看 **Blockers** 中每个上游任务需要满足的条件。对于还没有活动记录的 `queued` 任务，**Queue** 会显示符合条件的在线 Worker 数量。这些 Worker 的槽位可能仍被占满。选择 **Inspect workers**，在 **Runtime & access** 下检查任务所在空间的授权。在此切换空间会保留画布的筛选条件。
+在 Web 界面中，**Overview** 显示已上报的进度、交付物和任务要求。没有交付物时，如果最近一次结算的轮次有输出，页面会单独标明其来源。打开 **Activity** 可以查看完整时间线，也可以选中一轮查看计划、输出和归属该轮的活动。选择 **All rounds** 返回完整时间线。
+
+对于 `held` 任务，**Overview** 会列出每个上游任务需要满足的条件。对于 `queued` 任务，这里会显示符合条件的在线 Worker 数量。这些 Worker 的槽位可能仍被占满。选择 **Inspect workers**，在 **Runtime & access** 下检查任务所在空间的授权。在此切换空间会保留画布的筛选条件。
 
 `stats` 报告在线/离线/待批准的 Worker 数量、各状态的执行任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。`idle` 任务仍占用其 Slot：不要把它算作空闲容量。
 

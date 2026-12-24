@@ -387,7 +387,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const quick = within(screen.getByRole("group", { name: "Canvas filters" }));
     const running = quick.getByRole("button", { name: "Running 1" });
     const held = quick.getByRole("button", { name: "Held 1" });
-    expect(quick.getByRole("button", { name: "Idle 0" }).hasAttribute("disabled")).toBe(true);
+    expect(quick.queryByRole("button", { name: "Idle 0" })).toBeNull();
     fireEvent.click(running);
     expect(document.querySelector('[data-task-id="waiting"]')?.getAttribute("data-filtered")).toBe("out");
     fireEvent.click(held);
@@ -407,7 +407,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     view.rerender(<Harness calls={[]} tasks={[ENDED]} />);
     const empty = screen.getByRole("button", { name: "Running 0", pressed: true });
     fireEvent.click(empty);
-    expect(empty.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Running 0" })).toBeNull();
   });
 
   it("hides the Filter popover in By Worker and states Hub, Worker, and slot facts", () => {
@@ -822,7 +822,7 @@ it("returns from worker inspection to the same queued task, tab and keyboard tar
   const workers = await screen.findByRole("dialog", { name: "Workers and pairing" });
   fireEvent.click(within(workers).getByRole("button", { name: "Back to task" }));
   await waitFor(() => expect(document.activeElement).toBe(inspect));
-  expect(screen.getByRole("tabpanel", { name: "Queue" })).toBeTruthy();
+  expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
   expect(calls).toEqual([OTHER.id]);
 
   fireEvent.click(inspect);

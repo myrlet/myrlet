@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { ActivityFilter } from "../../model/activityFilters";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import type { ActivityPosition, ActivityUiCache } from "../../state/activityUiCache";
@@ -133,13 +134,14 @@ export function useActivityScroll(
 
   // A sticky summary can be hundreds of rows away from its normal position.
   // Pin the visible timestamp while closing it, before the next paint.
-  const toggleSection = useCallback((summary: HTMLElement) => {
+  const toggleSection = useCallback((summary: HTMLElement, commit?: () => void) => {
     const section = summary.closest("details");
     if (!section) return;
     const port = scrollport(controlsRef.current);
     const top = summary.getBoundingClientRect().top;
     pauseFollow();
-    section.open = !section.open;
+    if (commit) flushSync(commit);
+    else section.open = !section.open;
     if (port) port.scrollTop += summary.getBoundingClientRect().top - top;
   }, [pauseFollow]);
 

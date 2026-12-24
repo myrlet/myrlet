@@ -11,8 +11,5 @@
     scroll-behavior: auto !important;
   }
 
-  .button:active:not(:disabled),
-  .icon-button:active:not(:disabled) {
-    transform: none;
-  }
+  .button:active:not(:disabled), .icon-button:active:not(:disabled) { transform: none !important; }
 }

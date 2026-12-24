@@ -1,5 +1,5 @@
 import "./inbox.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight, ChevronUp, Info, Mail, MailOpen } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
@@ -30,7 +30,8 @@ interface Props {
   onOpenTask: (id: string) => void;
   onReturnToHistory?: () => void;
   onClose: () => void;
-  children?: (returnTo: RefObject<HTMLButtonElement | null>, question?: string) => ReactNode;
+  taskOpen?: boolean;
+  onTaskContextChange?: (context: { returnFocusRef: RefObject<HTMLButtonElement | null>; question?: string } | null) => void;
 }
 
 const filters = ["All", "Unread", "Pending", "Failed", "Merged"] as const;
@@ -51,7 +52,7 @@ function messageRow(message: InboxMessage) {
   return { message, state, markdown, preview: compactInboxPreview(markdown) || markdown.slice(0, 240) };
 }
 
-export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onReturnToHistory, onClose, children }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onReturnToHistory, onClose, taskOpen, onTaskContextChange }: Props) {
   const { messages: loaded, marker, loading, error, hasMore, load, toggleRead, decisionAction, answerMessage } = inbox;
   const initialFilter = useRef<Filter>(pendingFirst ? "Pending" : "All");
   const [filter, setFilter] = useState<Filter>(initialFilter.current);
@@ -139,7 +140,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
       port.scrollTop += top - prior.top;
     }
     anchor.current = { id: open, top };
-  });
+  }, [open, current?.message.id, visible]);
   useLayoutEffect(() => {
     const pending = paging.current;
     if (!pending || loading) return;
@@ -150,6 +151,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     const next = visible.find(row => older.has(row.message.id));
     if (next) select(next.message.id, false, true);
   }, [loading, loaded]);
+
+  const activeQuestion = current?.state === "Pending" && current.message.id === open ? current.preview : undefined;
+  useEffect(() => {
+    onTaskContextChange?.({ returnFocusRef: taskLink, question: activeQuestion });
+    return () => onTaskContextChange?.(null);
+  }, [onTaskContextChange, activeQuestion]);
 
   function select(id: string, expand: boolean, focus = false) {
     setTargetTask(null);
@@ -172,7 +179,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
 
   return <WorkspaceDrawer label="Inbox" reader={{task: activeId, readOnly}} className="inbox-bench" fallbackRef={fallbackRef} onClose={onClose} onReturn={onReturnToHistory}
     onKeyDown={event => {
-      if (children || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (taskOpen || event.defaultPrevented || event.nativeEvent.isComposing) return;
       const target = event.target as HTMLElement;
       const request = form.current;
       if (request && canWrite && !event.repeat && (target === event.currentTarget || target.closest('.inbox-item[data-open]'))) {
@@ -227,7 +234,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
         </button>
       ) : null)}
     </div>}
-    <nav className="inbox-list" ref={list} aria-label="Messages" inert={children ? true : undefined}>
+    <nav className="inbox-list" ref={list} aria-label="Messages" inert={taskOpen ? true : undefined}>
       {visible.map(({ message, markdown, state, preview }) => {
         const { id, taskId, senderWorkerId, createdAtMs } = message;
         const expanded = id === open;
@@ -294,6 +301,5 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           void load(true);
         }}>{loading ? "Loading…" : error === "more" ? "Retry" : "Load older messages"}</button>}
     </nav>
-    {children?.(taskLink, current?.state === "Pending" && current.message.id === open ? current.preview : undefined)}
   </WorkspaceDrawer>;
 }

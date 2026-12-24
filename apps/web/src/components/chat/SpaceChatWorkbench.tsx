@@ -42,20 +42,26 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     const deliveries = msg.deliveries.map(d => ({ ...d, ...chatTarget(msg, d.target, tasks) }));
     return { msg, task, deliveries, header: chatHeader(msg.markdown) };
   }), [feed.messages, taskById, tasks]);
-  const routes = new Map<string, { from: string; to: string; id: string; pr?: string; status?: string }>();
-  for (let n = messages.length - 1; n >= 0 && routes.size < 3; n--) {
-    const { task, deliveries, header } = messages[n];
-    if (!task) continue;
-    for (const d of deliveries) {
-      if (routes.size === 3) break;
-      if (d.outcome !== "appended" || !d.task || isTaskTerminal(d.task)) continue;
-      const key = `${task.id}/${d.task.id}`;
-      if (!routes.has(key)) routes.set(key, { from: chatTaskName(task), to: d.label, id: d.task.id, pr: header.pr, status: d.task.status });
+  const routes = useMemo(() => {
+    const map = new Map<string, { from: string; to: string; id: string; pr?: string; status?: string }>();
+    for (let n = messages.length - 1; n >= 0 && map.size < 3; n--) {
+      const { task, deliveries, header } = messages[n];
+      if (!task) continue;
+      for (const d of deliveries) {
+        if (map.size === 3) break;
+        if (d.outcome !== "appended" || !d.task || isTaskTerminal(d.task)) continue;
+        const key = `${task.id}/${d.task.id}`;
+        if (!map.has(key)) map.set(key, { from: chatTaskName(task), to: d.label, id: d.task.id, pr: header.pr, status: d.task.status });
+      }
     }
-  }
-  const visible = messages.filter(({ task, deliveries, header }) => filter === "All" || (filter === "Handoffs"
-    ? header.status || deliveries.some(d => d.outcome === "appended")
-    : !!selected && (task?.id === selected || deliveries.some(d => d.task?.id === selected))));
+    return map;
+  }, [messages]);
+  const visible = useMemo(
+    () => messages.filter(({ task, deliveries, header }) => filter === "All" || (filter === "Handoffs"
+      ? header.status || deliveries.some(d => d.outcome === "appended")
+      : !!selected && (task?.id === selected || deliveries.some(d => d.task?.id === selected)))),
+    [messages, filter, selected],
+  );
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");

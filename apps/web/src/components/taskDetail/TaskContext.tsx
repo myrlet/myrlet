@@ -1,20 +1,26 @@
+import { taskTiming } from "../../model/activityTiming";
+import { ProgressMeter } from "../CardReport";
+import { ProgressTrail } from "./ProgressTrail";
 import { PriorityMark } from "../TaskCard";
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatTimestamp, slotLabel } from "../../format";
-import { CalendarClock, ChevronDown, ChevronRight, Copy, Monitor, Timer, Clock3 } from "lucide-react";
-import type { TaskRecord } from "../../api/types";
+import { formatCount, formatDurationMs, formatTimestamp, slotLabel } from "../../format";
+import { CalendarClock, ChevronDown, Copy, Monitor, Timer, Clock3 } from "lucide-react";
+import type { RoundSummary, TaskRecord } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
 import { holdsClaim, isLiveStatus } from "../../model/taskState";
+import { tokenCount } from "../../model/triage";
 import { useTaskPresentation } from "../../state/TaskCardFacts";
 import type { WorkspaceHub } from "../../state/workspaceHub";
-import { RunTelemetry } from "./RunTelemetry";
+import { formatTokens, TokenBar } from "./TokenUsage";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { TaskRelatedResources } from "./TaskRelatedResources";
 import { isRelated, taskDeliverables } from "../../model/taskDeliverables";
 import { Relations } from "./OverviewRelations";
 import { BlockerDiagnostic, CapabilityDiagnostic, CancellationDiagnostic } from "./TaskDiagnostics";
+import { SurfaceCard } from "../../shared/ui/SurfaceCard";
+import { Tooltip } from "../../shared/ui/Tooltip";
 
 export function TaskContext({
   task,
@@ -22,6 +28,7 @@ export function TaskContext({
   onCopyText,
   onSelect,
   onOpenPlan,
+  overviewRounds,
   blockersInReader,
   queueInReader,
   cancellationInReader,
@@ -35,12 +42,13 @@ export function TaskContext({
   onCopyText: (label: string, text: string) => void;
   onSelect: (id: string) => void;
   onOpenPlan?: () => void;
+  overviewRounds?: readonly RoundSummary[];
   blockersInReader: boolean;
   queueInReader: boolean;
   cancellationInReader: boolean;
   initiallyExpanded?: boolean;
   compact: boolean;
-  children: ReactNode;
+  children?: ReactNode;
   onInspectWorkers: () => void;
 }) {
   const related = useMemo(() => taskDeliverables(task).filter(isRelated), [task]);
@@ -53,30 +61,44 @@ export function TaskContext({
   const runModel = task.run?.model?.trim();
   const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : undefined;
   const harnessIcon = executor && (
-    <span className="context-harness" role="img" title={harness} aria-label={harness}>
+    <span className="context-harness" role="img" aria-label={harness}>
       <HarnessGlyph kind={executor} />
     </span>
   );
-  const plan = task.status === "running" && connected && task.workerOnline && onOpenPlan ? m.currentPlan : null;
+  const plan = m.lastRound ?? (connected && task.workerOnline ? m.currentPlan : null);
+  const timing = overviewRounds && taskTiming(task, overviewRounds, m.nowMs);
   const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
   // Share the displayed value only at the current precision, never while the
   // wall clock is ticking. Neither measure substitutes for missing telemetry.
   const active = m.activeTime !== "—" ? m.activeTime : null;
   const duration = live ? m.elapsed : m.duration;
   const sameTime = !live && active === duration;
+  const timeSplit = useMemo(() => {
+    const parts: { label: string; ms: number; color: string }[] = [];
+    if (task.rounds.activeMs > 0) {
+      parts.push({ label: "Active", ms: task.rounds.activeMs, color: "var(--status-running-fg)" });
+    }
+    if (timing?.wait != null && timing.wait > 0) {
+      parts.push({ label: "Idle", ms: timing.wait, color: "var(--status-idle-fg)" });
+    }
+    if (timing?.queue != null && timing.queue > 0) {
+      parts.push({ label: "Before claim", ms: timing.queue, color: "var(--border-strong)" });
+    }
+    return parts.length >= 2 ? parts : null;
+  }, [task.rounds.activeMs, timing?.queue, timing?.wait]);
   const online = task.workerOnline && m.worker.online !== false;
-  const controllable = connected && online && task.controlAvailable;
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  const routing = [
-    ["Preferred model", task.task.execution?.preferredModel],
-    ["Timeout", m.timeout],
-    ["Capabilities", m.requiredCapabilities.join(", ")],
-  ].filter(([, value]) => value);
   const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
   const roleTag = task.task.tags?.find((tag) => tag.startsWith("role:"))?.slice("role:".length) ?? null;
   const handle = task.task.handle ?? null;
+  const tokens = tokenCount(task.rounds.usage);
+  const hasCache = task.rounds.usage?.cacheReadTokens != null || task.rounds.usage?.cacheWriteTokens != null;
+  const usageSummary = tokens === null ? (hasCache ? "Cache only" : null) : `${formatTokens(tokens)} tok`;
+  const showTimesCard = (live || m.duration) && (active || duration);
+  const showUsageCard = task.kind === "execution" && !!usageSummary && !!task.rounds.usage;
   return (
     <aside className="bench-context bg-canvas" aria-label="Task context">
+      <div className="context-top">
       <header>
         <h2>{m.title}</h2>
         <div className="bench-facts">
@@ -127,13 +149,28 @@ export function TaskContext({
                 </div>
               )}
               {(executor || runModel) && (
-                <div className="context-model">
-                  {executor && <span className="context-engine">
-                    {harnessIcon}{preferredHarness && "Pref "}{harnessName(executor)}
-                  </span>}
-                  {runModel && <span className="context-engine">
-                    <ModelGlyph model={runModel} />{runModel}
-                  </span>}
+                <div
+                  className="context-model"
+                  role="group"
+                  aria-label={[
+                    executor && `${preferredHarness ? "Preferred " : ""}${harnessName(executor)} harness`,
+                    runModel && `Model ${runModel}`,
+                  ].filter(Boolean).join(" · ")}
+                >
+                  {executor && harness && (
+                    <Tooltip label={harness}>
+                      <button type="button" className="context-engine" aria-label={harness}>
+                        {harnessIcon}
+                      </button>
+                    </Tooltip>
+                  )}
+                  {runModel && (
+                    <Tooltip label={`Model · ${runModel}`}>
+                      <button type="button" className="context-engine" aria-label={`Model · ${runModel}`}>
+                        <ModelGlyph model={runModel} showTitle={false} />
+                      </button>
+                    </Tooltip>
+                  )}
                 </div>
               )}
             </div>
@@ -149,45 +186,21 @@ export function TaskContext({
           <CalendarClock size={15} aria-hidden />
           Manual trigger
         </div>}
-        {plan && plan.knownSteps > 0 && (
-          <button type="button" className="context-plan" data-source-round={plan.number} onClick={onOpenPlan}
-            title={`Open Round ${plan.number} plan`}
-            aria-label={`Open Round ${plan.number} plan${plan.focus ? ` · ${plan.focus}` : ""}`}>
-            <span className="context-plan-head tabular">
-              <span>Current plan</span>
-              <span>{plan.completedSteps}/{plan.knownSteps} steps</span>
-              <ChevronRight size={14} aria-hidden />
+        {onOpenPlan && plan && plan.knownSteps > 0 && (
+          <ProgressTrail key={plan.number} plan={plan} overview={!!overviewRounds} onOpen={onOpenPlan} />
+        )}
+        {overviewRounds && !plan?.knownSteps && task.rounds.knownSteps > 0 && (
+          <div className="context-plan context-plan-total">
+            <span className="context-plan-head tabular"><span>All rounds</span>
+              <span>{task.rounds.completedSteps}/{task.rounds.knownSteps} steps</span>
             </span>
-            {plan.focus && <span className="context-plan-title" title={plan.focus}>
-              {plan.focus}{plan.additional > 0 && ` +${plan.additional}`}
-            </span>}
-          </button>
+            <ProgressMeter completed={task.rounds.completedSteps} known={task.rounds.knownSteps} label="Reported steps across rounds" />
+          </div>
         )}
       </header>
-      {(live || m.duration) && (active || duration) && (
-        <dl className="context-times tabular">
-          {active && <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
-            <dt><Timer size={13} aria-hidden /> {sameTime ? "Active time & duration" : "Active time"}</dt>
-            <dd>{active}</dd>
-          </div>}
-          {!sameTime && duration && (
-            <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
-              <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
-              <dd>{duration}</dd>
-            </div>
-          )}
-        </dl>
-      )}
       {children}
       {m.stateFacts && online && (m.status === "starting" || m.status === "closing") && (
         <p className="context-state" role="status" data-state={m.statusTone}>{m.stateFacts.detail}</p>
-      )}
-      {m.status === "idle" && controllable && <p className="context-state">Waiting for input</p>}
-      {live && online && (
-        <div className="context-row">
-          <span>Live control</span>
-          <span>{controllable ? "Available" : "Unconfirmed"}</span>
-        </div>
       )}
       {!live && task.claimedWorkerId && task.claimReleasedAtMs === null && (
         <p className="context-state">Worker still holds this slot</p>
@@ -218,19 +231,59 @@ export function TaskContext({
         snapshotTruncated={hub.snapshot?.tasksTruncated}
         onSelectTask={onSelect}
       />
-      <RunTelemetry task={task} onCopyText={onCopyText} />
-      {!!routing.length && (
-        <section className="context-section" aria-label="Routing">
-          <h3>Routing</h3>
-          <dl className="context-values">
-            {routing.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
+      </div>
+      {(showTimesCard || showUsageCard) && (
+        <div className="context-bottom">
+          {showTimesCard && (
+            <SurfaceCard tone="elevated" className="context-metric-card" label="Execution timing">
+              <dl className="context-times tabular">
+                {active && <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
+                  <dt><Timer size={13} aria-hidden /> {sameTime ? "Active time & duration" : "Active time"}</dt>
+                  <dd>{active}</dd>
+                </div>}
+                {!sameTime && duration && (
+                  <div title={live ? "Time since the claim, including idle time" : "Recorded duration"}>
+                    <dt><Clock3 size={13} aria-hidden /> {live ? "Elapsed" : "Duration"}</dt>
+                    <dd>{duration}</dd>
+                  </div>
+                )}
+              </dl>
+              {timeSplit && (
+                <div className="context-time-split" aria-label="Observed time breakdown">
+                  <div className="context-time-split-bar" aria-hidden="true">
+                    {timeSplit.map(({ label, ms, color }) => (
+                      <span
+                        key={label}
+                        style={{ flexGrow: ms, background: color }}
+                        title={`${label} · ${formatDurationMs(ms)}`}
+                      />
+                    ))}
+                  </div>
+                  <ul className="context-time-split-legend">
+                    {timeSplit.map(({ label, ms, color }) => (
+                      <li key={label} title={`${label} · ${formatDurationMs(ms)}`}>
+                        <i style={{ background: color }} aria-hidden="true" />
+                        <span>{label}</span>
+                        {label !== "Active" && <strong>{formatDurationMs(ms)}</strong>}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </SurfaceCard>
+          )}
+          {showUsageCard && task.rounds.usage && (
+            <SurfaceCard tone="elevated" className="context-metric-card" label="Token usage">
+              <div className="context-metric-head">
+                <span className="context-metric-label">Token usage</span>
+                <span className="context-metric-total mono tabular" title={tokens === null ? undefined : `${formatCount(tokens)} tokens`}>
+                  {usageSummary}
+                </span>
               </div>
-            ))}
-          </dl>
-        </section>
+              <TokenBar usage={task.rounds.usage} />
+            </SurfaceCard>
+          )}
+        </div>
       )}
     </aside>
   );

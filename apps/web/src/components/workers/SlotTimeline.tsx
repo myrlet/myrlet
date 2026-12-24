@@ -1,5 +1,4 @@
-import "./timeline.css";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { TimelinePlot } from "./TimelinePlot";
 import { slotMix } from "../../model/dispatch";
 import { concurrency } from "../../model/concurrency";
@@ -113,91 +112,99 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   const clock = useTaskClock();
   const auto = timelineWindow === "auto";
   const hours = auto ? 12 : timelineWindow;
-  const cutoff = clock - hours * 3600000;
-  // Claims own the rows. Observed rounds only populate the time column.
-  const lanes = new Map<string, { key: string; id: string; slotId: string | null; claim?: SnapshotTaskSummary; intervals: Interval[] }>();
-  for (const { worker, claims } of groups) for (const claim of claims) {
-    const key = `${worker.workerId}/${claim.slotId ?? `unknown:${claim.id}`}`;
-    lanes.set(key, { key, id: worker.workerId, slotId: claim.slotId, claim, intervals: [] });
-  }
-  if (hours) for (const t of tasks) {
-    if (!t.claimedWorkerId || !t.slotId) continue;
-    const task = byId.get(t.id) ?? t;
-    const rows = observations.get(t.id)?.rounds;
-    if (!rows) continue;
-    const key = `${t.claimedWorkerId}/${t.slotId}`;
-    const intervals = lanes.get(key)?.intervals ?? [];
-    const online = connected && t.workerOnline && workerById.get(t.claimedWorkerId)?.online === true;
-    for (const [i, r] of rows.entries()) {
-      // A lost connection supplies no end stamp. Keep the known start as a point.
-      const current = t.rounds.current === r.number && (t.status === "running" || t.status === "closing");
-      const end = r.endedAtMs ?? (current ? online ? clock : r.startedAtMs : null);
-      if (end == null || end < r.startedAtMs || r.startedAtMs > clock) continue;
-      const facts = factsById.get(t.id);
-      const failed = r.number === t.rounds.observed && facts?.failed && facts.updatedAtMs >= t.updatedAtMs;
-      intervals.push({ start: r.startedAtMs, end, state: "Running", settled: r.endedAtMs != null,
-        point: r.endedAtMs == null && !online, task, round: r.number });
-      if (failed && r.endedAtMs != null) intervals.push({ start: r.startedAtMs, end, state: "Failed", task, round: r.number });
-      const following = rows[i + 1];
-      const idle = t.status === "idle" && t.rounds.observed === r.number;
-      const next = following?.number === r.number + 1 ? following.startedAtMs : idle ? online ? clock : end : null;
-      if ((r.reason === "idle" || r.reason === "interrupted") && next != null && next >= end && end <= clock) {
-        intervals.push({ start: end, end: next, state: "Idle", point: idle && !online, task, round: r.number });
+  const timeline = useMemo(() => {
+    const cutoff = clock - hours * 3600000;
+    // Claims own the rows. Observed rounds only populate the time column.
+    const lanes = new Map<string, { key: string; id: string; slotId: string | null; claim?: SnapshotTaskSummary; intervals: Interval[] }>();
+    for (const { worker, claims } of groups) for (const claim of claims) {
+      const key = `${worker.workerId}/${claim.slotId ?? `unknown:${claim.id}`}`;
+      lanes.set(key, { key, id: worker.workerId, slotId: claim.slotId, claim, intervals: [] });
+    }
+    if (hours) for (const t of tasks) {
+      if (!t.claimedWorkerId || !t.slotId) continue;
+      const task = byId.get(t.id) ?? t;
+      const rows = observations.get(t.id)?.rounds;
+      if (!rows) continue;
+      const key = `${t.claimedWorkerId}/${t.slotId}`;
+      const intervals = lanes.get(key)?.intervals ?? [];
+      const online = connected && t.workerOnline && workerById.get(t.claimedWorkerId)?.online === true;
+      for (const [i, r] of rows.entries()) {
+        // A lost connection supplies no end stamp. Keep the known start as a point.
+        const current = t.rounds.current === r.number && (t.status === "running" || t.status === "closing");
+        const end = r.endedAtMs ?? (current ? online ? clock : r.startedAtMs : null);
+        if (end == null || end < r.startedAtMs || r.startedAtMs > clock) continue;
+        const facts = factsById.get(t.id);
+        const failed = r.number === t.rounds.observed && facts?.failed && facts.updatedAtMs >= t.updatedAtMs;
+        intervals.push({ start: r.startedAtMs, end, state: "Running", settled: r.endedAtMs != null,
+          point: r.endedAtMs == null && !online, task, round: r.number });
+        if (failed && r.endedAtMs != null) intervals.push({ start: r.startedAtMs, end, state: "Failed", task, round: r.number });
+        const following = rows[i + 1];
+        const idle = t.status === "idle" && t.rounds.observed === r.number;
+        const next = following?.number === r.number + 1 ? following.startedAtMs : idle ? online ? clock : end : null;
+        if ((r.reason === "idle" || r.reason === "interrupted") && next != null && next >= end && end <= clock) {
+          intervals.push({ start: end, end: next, state: "Idle", point: idle && !online, task, round: r.number });
+        }
+      }
+      if (intervals.length && !lanes.has(key)) {
+        const id = t.claimedWorkerId;
+        lanes.set(key, { key, id, slotId: t.slotId, intervals });
       }
     }
-    if (intervals.length && !lanes.has(key)) {
-      const id = t.claimedWorkerId;
-      lanes.set(key, { key, id, slotId: t.slotId, intervals });
-    }
-  }
-  const loaded = [...lanes.values()].flatMap(lane => lane.intervals);
-  const live = loaded.filter(row => row.state === "Running" && !row.settled && !row.point);
-  const latest = loaded.length
-    ? loaded.reduce((time, row) => Math.max(time, Math.min(clock, row.end)), Number.NEGATIVE_INFINITY)
-    : clock;
-  // With no trustworthy live endpoint, keep the last observation instead of
-  // letting wall time stretch or empty the chart. The axis shows that timestamp.
-  const historical = auto && loaded.length > 0 && latest < clock && live.length === 0;
-  const now = historical ? latest : clock;
-  const focus = live.length ? live : loaded.filter(row => row.state === "Running" &&
-    (row.end === latest || (historical && !row.settled)));
-  const first = focus.reduce((start, row) => Math.min(start, row.start), now);
-  const windowStart = auto && historical ? now - hours * 3600000 : cutoff;
-  const since = auto ? Math.max(windowStart, now - Math.max(300000, (now - first) * 1.25)) : cutoff;
-  const duration = now - since;
-  const seconds = duration <= 600000;
-  // Snapshot order changes with activity. Keep each machine's Slots together.
-  const ordered = [...lanes.values()]
-    .map(lane => ({ ...lane, intervals: lane.intervals.filter(row => row.end >= since && row.start <= now) }))
-    .filter(lane => lane.claim || lane.intervals.length)
-    .sort(compareSlotOrder);
-  const intervals = ordered.flatMap(lane => lane.intervals);
-  const hasPoints = intervals.some(row => row.point);
-  const incomplete = loaded.some(row => row.point && row.state === "Running");
-  const showTime = !!hours;
-  const fixed = showTime && !auto;
-  const occupied = ordered.filter(lane => lane.claim);
-  const allOutside = fixed && occupied.length > 0 && occupied.every(lane => {
-    const claim = lane.claim!;
-    const last = observations.get(claim.id)?.rounds?.at(-1);
-    return !lane.intervals.length && !!last && last.number === claim.rounds.observed &&
-      (last.endedAtMs ?? last.startedAtMs) < since;
-  });
+    const loaded = [...lanes.values()].flatMap(lane => lane.intervals);
+    const live = loaded.filter(row => row.state === "Running" && !row.settled && !row.point);
+    const latest = loaded.length
+      ? loaded.reduce((time, row) => Math.max(time, Math.min(clock, row.end)), Number.NEGATIVE_INFINITY)
+      : clock;
+    const historical = auto && loaded.length > 0 && latest < clock && live.length === 0;
+    const now = historical ? latest : clock;
+    const focus = live.length ? live : loaded.filter(row => row.state === "Running" &&
+      (row.end === latest || (historical && !row.settled)));
+    const first = focus.reduce((start, row) => Math.min(start, row.start), now);
+    const windowStart = auto && historical ? now - hours * 3600000 : cutoff;
+    const since = auto ? Math.max(windowStart, now - Math.max(300000, (now - first) * 1.25)) : cutoff;
+    const duration = now - since;
+    const seconds = duration <= 600000;
+    const ordered = [...lanes.values()]
+      .map(lane => ({ ...lane, intervals: lane.intervals.filter(row => row.end >= since && row.start <= now) }))
+      .filter(lane => lane.claim || lane.intervals.length)
+      .sort(compareSlotOrder);
+    const intervals = ordered.flatMap(lane => lane.intervals);
+    const hasPoints = intervals.some(row => row.point);
+    const incomplete = loaded.some(row => row.point && row.state === "Running");
+    const showTime = !!hours;
+    const fixed = showTime && !auto;
+    const occupied = ordered.filter(lane => lane.claim);
+    const allOutside = fixed && occupied.length > 0 && occupied.every(lane => {
+      const claim = lane.claim!;
+      const last = observations.get(claim.id)?.rounds?.at(-1);
+      return !lane.intervals.length && !!last && last.number === claim.rounds.observed &&
+        (last.endedAtMs ?? last.startedAtMs) < since;
+    });
+    return { historical, now, since, duration, seconds, ordered, intervals, hasPoints, incomplete, showTime, occupied, allOutside };
+  }, [clock, hours, auto, groups, tasks, byId, observations, connected, workerById, factsById]);
+
+  const { historical, now, since, duration, seconds, ordered, intervals, hasPoints, incomplete, showTime, occupied, allOutside } = timeline;
+
   useLayoutEffect(() => {
     if (!axis.current || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     observer.observe(axis.current);
     return () => observer.disconnect();
   }, [showTime]);
-  const reports = new Map<string, Marker[]>();
-  if (hours) for (const message of messages) {
-    if (!message.taskId || message.createdAtMs < since || message.createdAtMs > now) continue;
-    const { label, pr, status } = chatHeader(message.markdown);
-    if (!label || (status !== "merged" && status !== "changes-requested" && !pr)) continue;
-    const list = reports.get(message.taskId) ?? [];
-    list.push({ at: message.createdAtMs, kind: status === "merged" ? "merged" : status === "changes-requested" ? "rework" : "pr", label: `${label}${pr ? ` · PR #${pr}` : ""}` });
-    reports.set(message.taskId, list);
-  }
+
+  const reports = useMemo(() => {
+    const map = new Map<string, Marker[]>();
+    if (!hours) return map;
+    for (const message of messages) {
+      if (!message.taskId || message.createdAtMs < since || message.createdAtMs > now) continue;
+      const { label, pr, status } = chatHeader(message.markdown);
+      if (!label || (status !== "merged" && status !== "changes-requested" && !pr)) continue;
+      const list = map.get(message.taskId) ?? [];
+      list.push({ at: message.createdAtMs, kind: status === "merged" ? "merged" : status === "changes-requested" ? "rework" : "pr", label: `${label}${pr ? ` · PR #${pr}` : ""}` });
+      map.set(message.taskId, list);
+    }
+    return map;
+  }, [hours, messages, since, now]);
   return <section className="slot-timeline" aria-label="Slot timeline" data-timed={!!hours || undefined}>
     <div className="timeline-tools">
       <button aria-pressed={!hours} onClick={() => setTimelineWindow(0)}>Slots</button>

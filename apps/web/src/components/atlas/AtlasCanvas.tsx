@@ -123,8 +123,11 @@ export function AtlasCanvas({
         const stage = event.currentTarget.getBoundingClientRect();
         const bounds = target.getBoundingClientRect();
         const rect = bounds.height + 16 > stage.height ? control.getBoundingClientRect() : bounds;
+        const computed = getComputedStyle(event.currentTarget);
+        const topInset = (parseFloat(computed.getPropertyValue("--dock-clear")) || 48) + 20;
+        const bottomInset = (parseFloat(computed.getPropertyValue("--dock-foot")) || 68) + 12;
         const dx = Math.max(0, stage.left + 8 - rect.left) - Math.max(0, rect.right - stage.right + 8);
-        const dy = Math.max(0, stage.top + 68 - rect.top) - Math.max(0, rect.bottom - stage.bottom + (stage.width < 860 ? 112 : 68));
+        const dy = Math.max(0, stage.top + topInset - rect.top) - Math.max(0, rect.bottom - stage.bottom + bottomInset);
         if (Math.abs(dx) > 1 || Math.abs(dy) > 1) focus.onReveal(dx, dy);
       }}
       onBlur={() => focus.onKeyboardTask(null)}

@@ -19,6 +19,7 @@ import { ACTIVITY_STATUS_LABELS } from "../../format";
 
 export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] = [
   { id: "key", label: "Key Milestones" },
+  { id: "tools", label: "Tools" },
   { id: "errors", label: "Errors" },
   { id: "edits", label: "Edits" },
   { id: "all", label: "All" },
@@ -111,6 +112,8 @@ export function matchesFilter(item: ActivityItem, filter: ActivityFilter): boole
       const category = toolCategory(item.data);
       return item.data.status !== "completed" || category === "shell" || category === "read" || category === "edit" || category === "write";
     }
+    case "tools":
+      return item.kind === "toolCall";
     case "edits": {
       if (item.kind !== "toolCall") return false;
       const category = toolCategory(item.data);

@@ -1,24 +1,10 @@
-@layer panels {
-.detail-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
+@layer components {
+.detail-section { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 
-.prompt-box-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
+.prompt-box-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 /* A key is a name, never a wrapping word: it keeps its intrinsic width and the
    value beside it takes the wrap. Indices are positions and behave the same. */
-.json-key,
-.json-index {
-  flex: none;
-  white-space: nowrap;
-}
+.json-key, .json-index { flex: none; white-space: nowrap; }
 
 .json-key { color: var(--accent); }
 
@@ -32,9 +18,7 @@
 .json-punct { color: var(--text-muted); }
 
 /* Collapsible Task JSON tree (JSON mode body). */
-.json-body {
-  min-height: 0;
-}
+.json-body { min-height: 0; }
 
 .json-body .prompt-box-head {
   position: sticky;
@@ -44,12 +28,7 @@
   padding-block: var(--space-1);
   flex-wrap: wrap;
 }
-.json-controls {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-}
+.json-controls { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px; }
 
 .json-tree {
   --json-indent: var(--space-3);
@@ -65,7 +44,7 @@
   tab-size: 2;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 640px) {
   .json-tree { --json-indent: var(--space-2); }
 }
 .json-row {
@@ -82,9 +61,7 @@
 /* Only the value column may shrink and wrap; the key/index spans stay fixed
    above. Every other direct child gets a zero min-width so a long value wraps
    instead of pushing the key off the row. */
-.json-row > span {
-  min-width: 0;
-}
+.json-row > span { min-width: 0; }
 
 .json-fold {
   display: inline-flex;
@@ -104,21 +81,17 @@
   cursor: pointer;
 }
 
-.json-fold:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
+.json-fold:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 @media (prefers-reduced-motion: no-preference) {
   .json-fold-chevron { transition: transform var(--duration-fast) var(--ease-out); }
 }
 
-.json-fold-chevron[data-open="true"] {
-  transform: rotate(90deg);
-}
+.json-fold-chevron[data-open="true"] { transform: rotate(90deg); }
 
-.json-fold-summary {
-  color: var(--text-muted);
-  font-style: italic;
-}
+.json-fold-summary { color: var(--text-muted); font-style: italic; }
+
+.bench .json-tree { max-height: none; }
+
+.worker-tool .json-tree { max-height: min(60dvh, calc(90dvh - 112px)); }
 }

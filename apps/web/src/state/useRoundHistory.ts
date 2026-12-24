@@ -14,6 +14,7 @@ import type { RefObject } from "react";
 import type { HubClient } from "../api/client";
 import { tokenCount } from "../model/triage";
 import { isAbortError } from "../api/http";
+import { readCachedTaskRound } from "./taskEntityCache";
 import type { RoundDetail, RoundPage, RoundSummary, TaskRecord } from "../api/types";
 
 /** One page of Round history as the Hub returned it, tagged with its session. */
@@ -244,8 +245,7 @@ export function useRoundDetail({
     abortRef.current = controller;
     setLoading(true);
     setError(null);
-    void client
-      .getTaskRound(taskId, number, controller.signal)
+    void readCachedTaskRound(client, taskId, number, controller.signal)
       .then((read) => {
         if (tokenRef.current !== token || controller.signal.aborted) return;
         if (clientRef.current === client) setDetail({client, round: read});
@@ -261,6 +261,7 @@ export function useRoundDetail({
     return () => controller.abort();
   }, [active, attempt, clientRef, session, number, revision, taskId]);
 
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
   const current = detail?.client === session && detail.round.taskId === taskId && detail.round.number === number;
-  return { detail: current ? detail.round : null, loading, error, retry: () => setAttempt(value => value + 1) };
+  return { detail: current ? detail.round : null, loading, error, retry };
 }

@@ -9,7 +9,7 @@
  * Progress only. Positions are presentation state: dragging a card never mutates a Task.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
@@ -30,6 +30,7 @@ import { AtlasCompactList } from "./atlas/AtlasCompactList";
 import { cardWidthFor, projectSpatialFrames } from "./atlas/atlasProjection";
 import { computeConnectedSubgraph, NODE_HEIGHT, NODE_HEIGHT_COMPACT, NODE_WIDTH, type AtlasEdge, type AtlasView } from "./workAtlasLayout";
 import { useAtlasFocus } from "./atlas/useAtlasFocus";
+import { useAtlasFlight } from "./atlas/useAtlasFlight";
 import { useAtlasOffsets } from "./atlas/useAtlasOffsets";
 import { useAtlasPointer } from "./atlas/useAtlasPointer";
 import { tileBounds, tileDensity } from "./atlas/tiledLayout";
@@ -364,115 +365,30 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     expandGroup,
   });
 
-  /* A flight deferred by a collapsed group or a hidden stage, retried once the
-     card exists and the canvas has geometry. */
-  const pendingFlyToRef = useRef<string | null>(null);
-  /** The one-shot request already consumed, so a parent that has not cleared it
-      yet cannot re-fly it on an unrelated re-render. */
-  const handledFlightRef = useRef<string | null>(null);
-
-  /**
-   * Reveal one Task's card. Returns whether the camera actually moved; a
-   * collapsed group is expanded first, and a hidden or zero-sized stage defers
-   * the flight so the one-shot request is not consumed by a no-op.
-   */
-  const flyToTask = useCallback(
-    (taskId: string, minScale = 0.9): boolean => {
-      const home = spatial.groups.find((group) =>
-        group.tasks.some((task) => task.id === taskId),
-      );
-      if (home?.collapsed) {
-        // Expanding re-renders the group; the retry effect below flies once the
-        // child's real position exists.
-        expandGroup(home);
-        pendingFlyToRef.current = taskId;
-        return false;
-      }
-      const position = positions.get(taskId);
-      const element = stageRef.current;
-      if (
-        position === undefined ||
-        element === null ||
-        element.clientWidth <= 0 ||
-        element.clientHeight <= 0
-      ) {
-        pendingFlyToRef.current = taskId;
-        return false;
-      }
-      pendingFlyToRef.current = null;
-      flyTo(position.x + cardWidthFor(metrics, taskId) / 2, position.y + metrics.standardHeight / 2, Math.max(view.scale, minScale));
-      return true;
-    },
-    [expandGroup, flyTo, metrics, positions, spatial.groups, stageRef, view.scale, viewport.height, viewport.width],
-  );
-
-  const isolateSelected = useCallback(() => {
-    if (selectedTaskId === null) return;
-    setIsolated(!isolated);
-    if (!isolated) flyToTask(selectedTaskId);
-  }, [flyToTask, selectedTaskId, isolated, setIsolated]);
-
-  /* A requested flight is one-shot, but only a flight that actually moved the
-     camera consumes it: a deferred (collapsed/hidden) target stays pending and
-     the retry effect below completes it. */
-  useEffect(() => {
-    if (flyToTaskId === null) {
-      handledFlightRef.current = null;
-      return;
-    }
-    if (handledFlightRef.current === flyToTaskId) return;
-    if (flyToTask(flyToTaskId)) {
-      handledFlightRef.current = flyToTaskId;
-      onFlightHandled?.();
-    }
-  }, [flyToTask, flyToTaskId, onFlightHandled]);
-
-  /* Complete a flight that was deferred by a collapsed group or a hidden stage
-     once the layout and stage geometry catch up. */
-  useEffect(() => {
-    const pending = pendingFlyToRef.current;
-    if (pending === null) return;
-    if (!flyToTask(pending)) return;
-    if (flyToTaskId === pending) {
-      handledFlightRef.current = pending;
-      onFlightHandled?.();
-    }
-  }, [flyToTask, flyToTaskId, onFlightHandled]);
-
-  useEffect(() => {
-    if (selectedTaskId === null) setIsolated(false);
-  }, [selectedTaskId, setIsolated]);
-
-  useEffect(() => {
-    controlsRef.current = {
-      getCamera: () => ({ ...viewRef.current }),
-      fit,
-      focusSelected,
-      resetZoom,
-      zoomIn,
-      zoomOut,
-      arrange,
-      restore,
-      focusRelations,
-      flyToTask,
-      isolateSelected,
-    };
-    return () => {
-      controlsRef.current = null;
-    };
-  }, [
-    arrange,
+  const { isolateSelected } = useAtlasFlight({
     controlsRef,
+    viewRef,
+    stageRef,
+    groups: spatial.groups,
+    positions,
+    metrics,
+    viewScale: view.scale,
+    selectedTaskId,
+    isolated,
+    setIsolated,
+    flyToTaskId,
+    onFlightHandled,
+    expandGroup,
+    flyTo,
     fit,
-    flyToTask,
     focusSelected,
-    focusRelations,
-    isolateSelected,
     resetZoom,
-    restore,
     zoomIn,
     zoomOut,
-  ]);
+    arrange,
+    restore,
+    focusRelations,
+  });
 
   const panToWorldPoint = useCallback(
     (point: { x: number; y: number }) => {

@@ -23,6 +23,7 @@ export function WorkbenchShell({ label, className = "", header, actions, childre
       className={`bench overflow-clip ${className}`}
       onClose={onClose}
       returnFocus={fallbackRef}
+      resolveFinalFocus={() => document.querySelector<HTMLButtonElement>(".history-ledger-row[data-reading]")}
       onKeyDown={(event) => {
         const target = event.target as HTMLElement;
         if (target.closest("dialog[open], [role=dialog]:not(.bench)")) return;

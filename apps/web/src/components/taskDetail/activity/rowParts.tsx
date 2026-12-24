@@ -1,9 +1,9 @@
 /** Shared chrome for one Activity timeline row: head, toggle, status/error badges, IO blocks. */
 
 import { Button } from "../../../shared/ui/Button";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  Bell, Brain, ChevronRight, CircleAlert, CircleDashed, Copy, FileOutput, Layers, ListMinus,
+  Bell, Brain, Check, ChevronRight, CircleAlert, CircleDashed, Copy, FileOutput, Layers, ListMinus,
   MessageSquare, Milestone, Terminal, Search, File, Wrench, type LucideIcon,
 } from "lucide-react";
 import type { ActivityKind } from "../../../api/types";
@@ -227,6 +227,9 @@ interface IoBlockProps {
 /** One complete stored value, wrapped for narrow panes and scrollable when tall. */
 export function IoBlock({ label, text, copyName, onCopy, onOpenWide, previewLines, tone = "output" }: IoBlockProps) {
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   const lines = previewLines ? text.split(/\r?\n/) : [];
   const remaining = lines.length - (previewLines ?? 0);
   const folded = remaining > 0 && !open;
@@ -236,12 +239,17 @@ export function IoBlock({ label, text, copyName, onCopy, onOpenWide, previewLine
         <span className="activity-io-label">{label}</span>
         <Button
           size="sm" variant="ghost" className="activity-io-copy"
-          onClick={onCopy}
+          onClick={() => {
+            onCopy();
+            setCopied(true);
+            clearTimeout(copyTimer.current);
+            copyTimer.current = window.setTimeout(() => setCopied(false), 1400);
+          }}
           aria-label={`Copy ${copyName}`}
           title={`Copy ${copyName}`}
         >
-          <Copy size={11} strokeWidth={1.75} aria-hidden="true" />
-          <span>Copy</span>
+          {copied ? <Check size={11} strokeWidth={2} aria-hidden="true" /> : <Copy size={11} strokeWidth={1.75} aria-hidden="true" />}
+          <span>{copied ? "Copied" : "Copy"}</span>
         </Button>
         {onOpenWide === undefined ? null : (
           <Button size="sm" variant="ghost" className="activity-io-wide" onClick={onOpenWide}>

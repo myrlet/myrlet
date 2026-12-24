@@ -28,46 +28,23 @@
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.history-ledger-toggle:hover {
-  background: var(--bg-hover);
-}
+.history-ledger-toggle:hover { background: var(--bg-hover); }
 
-.history-ledger-chevron {
-  flex: none;
-  color: var(--text-muted);
-  transition: transform var(--duration-fast) var(--ease-out);
-}
+.history-ledger-chevron { flex: none; color: var(--text-muted); transition: transform var(--duration-fast) var(--ease-out); }
 
-.history-ledger-chevron[data-open="true"] {
-  transform: rotate(90deg);
-}
+.history-ledger-chevron[data-open="true"] { transform: rotate(90deg); }
 
-.history-ledger-title {
-  font-size: var(--type-body);
-  font-weight: 600;
-  color: var(--text-primary);
-}
+.history-ledger-title { font-size: var(--type-body); font-weight: 600; color: var(--text-primary); }
 
-.history-ledger-counts {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-}
+.history-ledger-counts { color: var(--text-muted); font-size: var(--text-xs); }
 
-.history-ledger-drawer {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 240ms var(--ease-drawer);
-}
+.history-ledger-drawer { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 240ms var(--ease-drawer); }
 
 .history-ledger-drawer[data-open="false"] { transition-duration: var(--duration-fast); }
 .history-ledger-drawer[data-open="false"] .history-ledger-tools { visibility: hidden; }
-.history-ledger-drawer[data-open="true"] {
-  grid-template-rows: 1fr;
-}
+.history-ledger-drawer[data-open="true"] { grid-template-rows: 1fr; }
 
-.history-ledger-drawer-inner {
-  overflow: hidden;
-}
+.history-ledger-drawer-inner { overflow: hidden; }
 
 .history-ledger-body {
   max-height: 240px;
@@ -117,11 +94,7 @@
 .history-ledger-worker { display: flex; align-items: center; gap: var(--space-1); min-width: 0; color: var(--text-secondary); font-size: var(--type-meta); }
 .history-ledger-meta svg { display: none; }
 .history-ledger-row-title[data-cancelled] { color: var(--text-muted); }
-.history-ledger-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+.history-ledger-list { margin: 0; padding: var(--space-1) var(--space-2); list-style: none; }
 
 /* The column header and both terminal states share icon, Task, Worker,
    Steps, Duration, Updated. Missing facts keep an empty cell so columns never
@@ -133,8 +106,9 @@
   gap: 8px;
   width: 100%;
   min-height: var(--workbench-row-min);
-  padding: var(--space-1) var(--surface-inline-inset);
+  padding: var(--space-2) var(--space-3);
   border: none;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-primary);
   font-size: var(--type-body);
@@ -143,43 +117,19 @@
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.history-ledger-row:hover {
-  background: var(--bg-hover);
-}
+.history-ledger-row:hover { background: var(--bg-hover); }
 
-.history-ledger-row[data-selected="true"] {
-  background: var(--bg-selected);
-}
+.history-ledger-row[data-selected="true"] { background: var(--bg-selected); }
 
-.history-ledger-icon {
-  flex: none;
-  width: 20px;
-  justify-self: center;
-}
+.history-ledger-icon { flex: none; width: 20px; justify-self: center; }
 
-.history-ledger-icon[data-tone="finished"] {
-  color: var(--status-finished-fg);
-}
+.history-ledger-icon[data-tone="finished"] { color: var(--status-finished-fg); }
 
-.history-ledger-icon[data-tone="cancelled"] {
-  color: var(--status-cancelled-fg);
-}
+.history-ledger-icon[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
 
-.history-ledger-row-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  font-weight: 500;
-}
+.history-ledger-row-title { display: flex; align-items: center; gap: var(--space-1); min-width: 0; font-weight: 500; }
 .history-archive { flex: none; color: var(--text-muted); }
-.history-task-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
+.history-task-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 
 .history-ledger-warn {
   justify-self: start;
@@ -219,11 +169,7 @@
   .history-ledger-meta svg { display: block; }
 }
 
-.history-ledger-cancelled {
-  border-top: 1px solid var(--border-subtle);
-  margin-top: var(--space-1);
-  padding-top: var(--space-1);
-}
+.history-ledger-cancelled { border-top: 1px solid var(--border-subtle); margin-top: var(--space-1); padding-top: var(--space-1); }
 
 .history-ledger-subtoggle {
   display: flex;
@@ -240,16 +186,10 @@
   cursor: pointer;
 }
 
-.history-ledger-subtoggle:hover {
-  color: var(--text-secondary);
-  background: var(--bg-hover);
-}
+.history-ledger-subtoggle:hover { color: var(--text-secondary); background: var(--bg-hover); }
 
 @media (prefers-reduced-motion: reduce) {
-  .history-ledger-drawer, .history-ledger-chevron, .atlas-edges {
-    transition: none !important;
-    animation: none !important;
-  }
+  .history-ledger-drawer, .history-ledger-chevron, .atlas-edges { transition: none !important; animation: none !important; }
 }
 
 /* History replaces the board visually without unmounting or resizing its camera. */

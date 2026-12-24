@@ -1,0 +1,72 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { WorkspaceHub } from "../../state/workspaceHub";
+import { emptyRoundStats, makeDeliverable, makeTaskRecord } from "../../test/fixtures";
+import { TaskOverview } from "./TaskOverview";
+
+afterEach(cleanup);
+
+function setup() {
+  const task = makeTaskRecord("sample", {
+    status: "idle", activityCount: 4, task: { prompt: "Original task" },
+    rounds: emptyRoundStats({ observed: 2, settled: 2 }),
+  });
+  const getTaskActivity = vi.fn();
+  const getTaskRound = vi.fn(async (taskId: string, number: number) => ({
+    taskId, number, endedAtMs: 42, result: "Last output",
+  }));
+  const hub = { clientRef: { current: { getTaskRound, getTaskActivity } } } as unknown as WorkspaceHub;
+  const openActivity = vi.fn();
+  const props = { task, hub, active: true, openActivity, hasOutput: false,
+    onCopyText: vi.fn(), onSelect: vi.fn(), onInspectWorkers: vi.fn() };
+  return { props, getTaskRound, getTaskActivity, openActivity };
+}
+
+it("labels the last settled output separately and links to its round or the full stream", async () => {
+  const { props, getTaskRound, getTaskActivity, openActivity } = setup();
+  render(<TaskOverview {...props} />);
+  expect(await screen.findByText("Last output")).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Round 2 output" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Activity summary" })).toBeTruthy();
+  expect(screen.getByText("4 captured Activity events")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open activity" })).toBeNull();
+  expect(screen.queryByText(/has a recorded output/)).toBeNull();
+  expect(getTaskRound).toHaveBeenCalledWith("sample", 2, expect.any(AbortSignal));
+  expect(getTaskActivity).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("View round"));
+  expect(openActivity).toHaveBeenCalledWith(2);
+  fireEvent.click(screen.getByRole("button", { name: "All activity" }));
+  expect(openActivity).toHaveBeenLastCalledWith();
+});
+
+it("keeps instructions expandable and does not load a second timeline below a task result", async () => {
+  const { props, getTaskRound, getTaskActivity } = setup();
+  const task = makeTaskRecord("sample", { status: "finished", task: props.task.task, rounds: props.task.rounds,
+    deliverable: makeDeliverable({ result: { markdown: "Task report", sha256: "a".repeat(64), recordedAtMs: 1 } }) });
+  render(<TaskOverview {...props} task={task} hasOutput />);
+  expect(await screen.findByText("Task report")).toBeTruthy();
+  const summary = screen.getByText("Instructions");
+  expect(summary.closest("details")?.open).toBe(false);
+  fireEvent.click(summary);
+  expect(await screen.findByText("Original task")).toBeTruthy();
+  expect(getTaskRound).not.toHaveBeenCalled();
+  expect(getTaskActivity).not.toHaveBeenCalled();
+});
+
+it("does not reuse a prior task's output or an open round as a deliverable", async () => {
+  const { props, getTaskRound } = setup();
+  const view = render(<TaskOverview {...props} />);
+  await screen.findByText("Last output");
+  const next = makeTaskRecord("running", { status: "running", rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  view.rerender(<TaskOverview {...props} task={next} />);
+  expect(screen.queryByText("Last output")).toBeNull();
+  expect(getTaskRound).toHaveBeenCalledTimes(1);
+});
+
+it("allows a failed round read to retry without changing views", async () => {
+  const { props, getTaskRound } = setup();
+  getTaskRound.mockRejectedValueOnce(new Error("Round unavailable"));
+  render(<TaskOverview {...props} />);
+  fireEvent.click(await screen.findByText("Retry"));
+  expect(await screen.findByText("Last output")).toBeTruthy();
+});
