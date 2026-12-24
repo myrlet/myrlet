@@ -564,6 +564,112 @@ impl ProcessRunner {
             _ => CancelState::Uncertain,
         }
     }
+
+    /// Re-attach this process to a live Harness whose `shim.sock` survived a Worker restart.
+    ///
+    /// The shim keeps the native stdin; this watcher owns the same exit/cancel rendezvous a
+    /// locally spawned shim execution has, and every explicit Cancel still travels through
+    /// `shim.sock` instead of signalling the group directly.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn adopt_shim(
+        &self,
+        execution_ref: ExecutionRef,
+        task_id: TaskId,
+        client: ShimClient,
+        shim_pid: u32,
+        identity: Option<ProcessIdentity>,
+        timeout: Option<Duration>,
+        on_exit: Sender<HandlingEnded>,
+    ) -> watch::Receiver<ExecutionPhase> {
+        let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
+        let (request, mut cancel_rx) = oneshot::channel();
+        let (confirmed_tx, confirmed) = oneshot::channel();
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(execution_ref.clone(), CancelHandle { request, confirmed });
+        let active = Arc::clone(&self.active);
+        let watched = execution_ref.clone();
+        let watched_task = task_id.clone();
+        let cancel_client = client.clone();
+        tokio::spawn(async move {
+            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
+            let end = tokio::select! {
+                biased;
+                _ = sleep_until(deadline) => AdoptedEnd::TimedOut,
+                _ = &mut cancel_rx => AdoptedEnd::CancelRequested,
+                natural = wait_adopted_shim(&client, shim_pid, identity.as_ref()) => natural,
+            };
+            let reason = match &end {
+                AdoptedEnd::TimedOut => protocol::RoundEndReason::Timeout,
+                AdoptedEnd::CancelRequested => protocol::RoundEndReason::Cancelled,
+                AdoptedEnd::Natural { .. } => protocol::RoundEndReason::Terminated,
+            };
+            let exit_success = match &end {
+                AdoptedEnd::Natural { exit_code } => exit_code.map(|code| code == 0),
+                _ => None,
+            };
+            let mut confirmed_tx = Some(confirmed_tx);
+            let ended = match end {
+                AdoptedEnd::Natural { .. } => {
+                    if let Some(sender) = confirmed_tx.take() {
+                        if cancel_rx.try_recv().is_ok() {
+                            let _ = sender.send(true);
+                        }
+                    }
+                    true
+                }
+                AdoptedEnd::CancelRequested | AdoptedEnd::TimedOut => {
+                    let outcome = cancel_adopted_shim(
+                        &cancel_client,
+                        &watched,
+                        identity.as_ref(),
+                        CANCEL_GRACE,
+                    )
+                    .await;
+                    if let Some(sender) = confirmed_tx.take() {
+                        let _ = sender.send(outcome.confirmed);
+                    }
+                    if matches!(end, AdoptedEnd::TimedOut) && !outcome.confirmed {
+                        tracing::warn!(
+                            task = %watched_task,
+                            "timed-out recovered execution could not be confirmed stopped"
+                        );
+                    }
+                    outcome.ended
+                }
+            };
+            active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&watched);
+            phase_tx.send_replace(if ended {
+                ExecutionPhase::Ended
+            } else {
+                ExecutionPhase::Unresolved
+            });
+            if ended
+                && on_exit
+                    .send(HandlingEnded {
+                        reason,
+                        exit_success,
+                        task_id: watched_task,
+                        execution_ref: watched,
+                    })
+                    .await
+                    .is_err()
+            {
+                tracing::warn!("end-of-handling channel closed; end event was not delivered");
+            }
+        });
+        phase
+    }
+}
+
+enum AdoptedEnd {
+    Natural { exit_code: Option<i32> },
+    CancelRequested,
+    TimedOut,
 }
 
 /// Poll the unreaped leader until it exits, keeping its PID and process group pinned.
@@ -904,6 +1010,84 @@ async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
     }
 }
 
+/// Poll a recovered shim until the shim reports its Harness exited or the recorded process
+/// group is proven gone. An unreachable shim with a still-live or unprovable group is never a
+/// natural exit.
+async fn wait_adopted_shim(
+    client: &ShimClient,
+    shim_pid: u32,
+    identity: Option<&ProcessIdentity>,
+) -> AdoptedEnd {
+    let mut warned = false;
+    loop {
+        match client.status().await {
+            Ok(status) => {
+                if !status.alive {
+                    return AdoptedEnd::Natural {
+                        exit_code: status.exit_code,
+                    };
+                }
+            }
+            Err(error) => {
+                if identity.is_some_and(|identity| matches!(probe_identity(identity), Probe::Gone))
+                {
+                    return AdoptedEnd::Natural { exit_code: None };
+                }
+                if !warned {
+                    warned = true;
+                    tracing::warn!(
+                        shim_pid,
+                        %error,
+                        "recovered shim is unreachable but its recorded Harness process group is not proven gone; keeping the execution unresolved"
+                    );
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+struct AdoptedCancelOutcome {
+    confirmed: bool,
+    ended: bool,
+}
+
+/// Terminate a recovered execution through `shim.sock`; a successful socket reply alone never
+/// confirms termination. The recorded group must be observed gone, and when it remains alive
+/// after the shim grace the proven foreign-group cancel is attempted as the fallback.
+async fn cancel_adopted_shim(
+    client: &ShimClient,
+    execution_ref: &ExecutionRef,
+    identity: Option<&ProcessIdentity>,
+    grace: Duration,
+) -> AdoptedCancelOutcome {
+    let cancel_ok = matches!(
+        tokio::time::timeout(CANCEL_ACK_BOUND, client.cancel()).await,
+        Ok(Ok(()))
+    );
+    let mut confirmed = false;
+    if cancel_ok {
+        if let Some(identity) = identity {
+            let deadline = tokio::time::Instant::now() + grace;
+            while !matches!(probe_identity(identity), Probe::Gone)
+                && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(GROUP_POLL).await;
+            }
+            if matches!(probe_identity(identity), Probe::Gone) {
+                confirmed = true;
+            }
+        }
+    }
+    if !confirmed {
+        confirmed = cancel_foreign_execution(execution_ref).await == CancelState::Confirmed;
+    }
+    AdoptedCancelOutcome {
+        confirmed,
+        ended: confirmed,
+    }
+}
+
 /// Open an append-only capture file for the Harness's own stdout or stderr.
 ///
 /// The file is created `0600`, never follows a final symlink, and an existing file must
@@ -937,9 +1121,16 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
-    use protocol::TaskId;
+    use std::process::Stdio;
 
-    use super::{deliver_startup_prompt, open_append, LeaderExit};
+    use protocol::{ExecutionRef, TaskId};
+
+    use super::{
+        cancel_adopted_shim, deliver_startup_prompt, open_append, wait_adopted_shim, AdoptedEnd,
+        LeaderExit,
+    };
+    use crate::process_group::{group_alive, probe_identity, Probe, ProcessIdentity};
+    use crate::shim::ShimClient;
 
     #[test]
     fn capture_files_are_private_and_append() {
@@ -1117,5 +1308,150 @@ mod tests {
             ended,
             "group disappearance completes probe-only observation"
         );
+    }
+
+    async fn fake_ok_shim(socket: &std::path::Path) -> tokio::task::JoinHandle<()> {
+        let listener = tokio::net::UnixListener::bind(socket).expect("bind fake shim");
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut stream, _) = listener.accept().await.expect("accept fake shim client");
+            let mut buf = [0_u8; 256];
+            let _ = stream.read(&mut buf).await;
+            stream
+                .write_all(b"{\"ok\":true}\n")
+                .await
+                .expect("write fake shim reply");
+            let _ = stream.flush().await;
+        })
+    }
+
+    fn spawn_adopted_group(script: &str) -> (tokio::process::Child, ProcessIdentity, ExecutionRef) {
+        let mut command = tokio::process::Command::new("/bin/sh");
+        command
+            .args(["-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let child = command.spawn().expect("spawn adopted group");
+        let pid = child.id().expect("child pid");
+        let identity = ProcessIdentity::capture(pid).expect("capture process identity");
+        let execution_ref = ExecutionRef::new(identity.encode());
+        (child, identity, execution_ref)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adopted_shim_cancel_verifies_group_and_falls_back_after_socket_ok() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let socket = directory.path().join("shim.sock");
+        let server = fake_ok_shim(&socket).await;
+        let (child, identity, execution_ref) = spawn_adopted_group("exec sleep 60");
+        let reaper = tokio::spawn(async move {
+            let mut child = child;
+            let _ = child.wait().await;
+        });
+        let client = ShimClient::new(socket);
+        let outcome = cancel_adopted_shim(
+            &client,
+            &execution_ref,
+            Some(&identity),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert!(
+            outcome.confirmed,
+            "an ok socket reply alone must not confirm a live group; foreign fallback did"
+        );
+        assert!(outcome.ended);
+        assert_eq!(probe_identity(&identity), Probe::Gone);
+        server.await.expect("fake shim task");
+        reaper.await.expect("reaper task");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adopted_shim_cancel_remains_unresolved_when_group_not_proven_gone() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let socket = directory.path().join("shim.sock");
+        let server = fake_ok_shim(&socket).await;
+        let (mut child, identity, _) = spawn_adopted_group("exec sleep 60");
+        let unprovable = ProcessIdentity {
+            leader_start: format!("{}-bogus", identity.leader_start),
+            ..identity.clone()
+        };
+        let execution_ref = ExecutionRef::new(unprovable.encode());
+        let client = ShimClient::new(socket);
+        let outcome = cancel_adopted_shim(
+            &client,
+            &execution_ref,
+            Some(&unprovable),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert!(!outcome.confirmed);
+        assert!(
+            !outcome.ended,
+            "an ok socket reply with a live/unprovable group must stay unresolved"
+        );
+        assert_eq!(probe_identity(&unprovable), Probe::Unprovable);
+        assert!(group_alive(Some(identity.pgid as u32)));
+        // SAFETY: negative pid targets only the isolated process group this test spawned.
+        unsafe {
+            libc::kill(-identity.pgid, libc::SIGKILL);
+        }
+        let _ = child.wait().await;
+        server.await.expect("fake shim task");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adopted_shim_wait_never_fabricates_natural_exit_without_proven_gone_group() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let client = ShimClient::new(directory.path().join("missing.sock"));
+        let (mut child, identity, _) = spawn_adopted_group("exec sleep 60");
+        let unprovable = ProcessIdentity {
+            leader_start: format!("{}-bogus", identity.leader_start),
+            ..identity.clone()
+        };
+        let alive = tokio::time::timeout(
+            Duration::from_millis(80),
+            wait_adopted_shim(&client, 999_999, Some(&identity)),
+        )
+        .await;
+        assert!(
+            alive.is_err(),
+            "a missing shim with a live Harness group must not converge as a natural exit"
+        );
+        let unknown = tokio::time::timeout(
+            Duration::from_millis(80),
+            wait_adopted_shim(&client, 999_999, Some(&unprovable)),
+        )
+        .await;
+        assert!(
+            unknown.is_err(),
+            "a missing shim with an unprovable process group must not converge as a natural exit"
+        );
+        // SAFETY: negative pid targets only the isolated process group this test spawned.
+        unsafe {
+            libc::kill(-identity.pgid, libc::SIGKILL);
+        }
+        let _ = child.wait().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adopted_shim_wait_accepts_proven_gone_group_when_socket_is_gone() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let client = ShimClient::new(directory.path().join("missing.sock"));
+        let (mut child, identity, _) = spawn_adopted_group("exec sleep 60");
+        // SAFETY: negative pid targets only the isolated process group this test spawned.
+        unsafe {
+            libc::kill(-identity.pgid, libc::SIGKILL);
+        }
+        let _ = child.wait().await;
+        let end = tokio::time::timeout(
+            Duration::from_secs(1),
+            wait_adopted_shim(&client, 999_999, Some(&identity)),
+        )
+        .await
+        .expect("proven-gone group returns promptly");
+        assert!(matches!(end, AdoptedEnd::Natural { exit_code: None }));
     }
 }

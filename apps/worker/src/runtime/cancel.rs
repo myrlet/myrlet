@@ -8,14 +8,17 @@
 //! terminal Task) that also retires the pending answer instead of retrying forever.
 //!
 //! Shutdown uses one absolute [`ShutdownBudget`]: cancellation began inside the same deadline
-//! as the wait. Shutdown only signals and waits for owned process groups; it records no
+//! as the wait for non-Harness executions. Live per-Task shim and Harness process groups are
+//! deliberately preserved for restart recovery and are never signalled by shutdown; only an
+//! explicit Hub `task.cancel` (or Task timeout/Close) terminates them, and an explicit cancel
+//! of a shim-backed execution still travels through `shim.sock`. Shutdown records no
 //! cancellation answer, because the Hub never requested one. A later restart's process-identity
 //! probe alone decides the true state.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use execution::{CancelReport, ExecutorAdapter, LocalTaskRecord};
+use execution::{CancelReport, ExecutorAdapter, HarnessKind, LocalTaskRecord};
 use protocol::{
     CancelState, ExecutionRef, TaskCancelPayload, TaskCancelledPayload, TaskId, WorkerWireKind,
 };
@@ -237,6 +240,10 @@ impl RuntimeCore {
     }
 
     /// Tasks whose adapter execution is still owned locally: not ended and not cancelled.
+    ///
+    /// Live shim-backed / Harness executions are excluded: shutdown closes the Hub session and
+    /// the local control surface but leaves them (and their shim) running so the next Worker
+    /// process can reconnect `shim.sock`.
     fn running_executions(&self) -> Vec<LocalTaskRecord> {
         self.store
             .work_ids()
@@ -247,6 +254,7 @@ impl RuntimeCore {
                     && !record.finish_pending()
                     && !record.finish_acked()
                     && record.cancel.is_none()
+                    && !preserved_on_shutdown(record)
             })
             .collect()
     }
@@ -260,4 +268,11 @@ impl RuntimeCore {
         };
         adapter.cancel(execution_ref).await
     }
+}
+
+/// Whether a live execution must survive Worker shutdown for restart recovery.
+fn preserved_on_shutdown(record: &LocalTaskRecord) -> bool {
+    record.shim_socket.is_some()
+        || record.shim_pid.is_some()
+        || HarnessKind::for_kind(record.executor_kind).is_some()
 }

@@ -6,11 +6,15 @@
 //!
 //! - group gone → handling ended: report Finish (or a `confirmed` cancel, when a cancel was
 //!   already requested);
-//! - leader alive with a matching start time → re-adopt it: a cancel signals the proven group,
-//!   and the Worker polls until it disappears before reporting Finish. An interactive
-//!   Harness (`claude`, `codex`, `pi`) lost its native control pipe with the old process, so
-//!   it is ended at once through the configured adapter's `cancel` (proven-identity termination;
-//!   no Hub cancellation answer is recorded) and then converges Finish the same way;
+//! - leader alive with a matching start time and a live per-Task `shim.sock` whose status
+//!   reports the same Harness alive → reconnect that shim, rebuild the native driver/control
+//!   channel from the durable lifecycle and raw stdout, keep the execution live, and catch up
+//!   Activity, Round settlement, Progress and Result after reconnect;
+//! - leader alive with a matching start time without a usable shim → re-adopt it only for
+//!   observation: a cancel signals the proven group, and the Worker polls until it disappears
+//!   before reporting Finish. An interactive Harness that lost its native control pipe this
+//!   way is ended through the configured adapter's `cancel` (proven-identity termination; no
+//!   Hub cancellation answer is recorded) and then converges Finish the same way;
 //! - anything else → `uncertain`, and the group is never signalled. A registered record with
 //!   no durable `executionRef` (and no start failure or pending Finish) is in this group: its
 //!   process identity cannot be proven, so its Slot stays occupied and nothing is reported.
@@ -23,7 +27,7 @@ use std::sync::Arc;
 use protocol::ExecutionRef;
 
 use execution::{probe_identity, Probe, ProcessIdentity};
-use execution::{ActivityTailer, HarnessKind, LocalTaskRecord};
+use execution::{ActivityTailer, HarnessKind, LocalTaskRecord, RecoverRequest, RecoveryOutcome};
 
 use super::activity::ActivityTracker;
 use super::blocking;
@@ -107,8 +111,41 @@ impl RuntimeCore {
                 }
                 continue;
             };
+            if record.shim_socket.is_some() && record.shim_pid.is_some() {
+                if let Some(adapter) = entry.adapter() {
+                    let lifecycle = self.open_lifecycle(&entry);
+                    let outcome = adapter
+                        .recover(
+                            RecoverRequest {
+                                record: record.clone(),
+                                lifecycle,
+                                activity_boundaries: Some(entry.activity_boundaries()),
+                            },
+                            self.on_exit.clone(),
+                        )
+                        .await;
+                    match outcome {
+                        RecoveryOutcome::Live => {
+                            entry.set_runner_managed();
+                            tracing::info!(
+                                task = %record.task_id,
+                                "reconnected the surviving per-Task shim after restart"
+                            );
+                            continue;
+                        }
+                        RecoveryOutcome::Exited { exit_code } => {
+                            self.observed_gone(&record, exit_code.map(|code| code == 0))
+                                .await;
+                            continue;
+                        }
+                        RecoveryOutcome::Unsupported
+                        | RecoveryOutcome::Unreachable
+                        | RecoveryOutcome::Mismatched => {}
+                    }
+                }
+            }
             match probe(execution_ref.as_str()) {
-                Probe::Gone => self.observed_gone(&record).await,
+                Probe::Gone => self.observed_gone(&record, None).await,
                 Probe::Alive => self.readopt(record, execution_ref),
                 Probe::Unprovable => {
                     // Identity cannot be proven, so nothing is signalled; the Slot stays held
@@ -124,7 +161,7 @@ impl RuntimeCore {
 
     /// Handling ended: record the same observed-gone state the live Slot probe uses, then
     /// wake the exit handler so the ordinary Finish path converges it.
-    async fn observed_gone(&self, record: &LocalTaskRecord) {
+    async fn observed_gone(&self, record: &LocalTaskRecord, exit_success: Option<bool>) {
         let settled = blocking::update_record(
             Arc::clone(&self.store),
             record.task_id.clone(),
@@ -139,8 +176,12 @@ impl RuntimeCore {
             // The group is proven gone and the end of handling is durable: converge through
             // the same finalization path the exit handler uses. There is no runner event to
             // wait for, so no separate wake is needed.
-            self.conclude_handling(&record.task_id, protocol::RoundEndReason::Terminated, None)
-                .await;
+            self.conclude_handling(
+                &record.task_id,
+                protocol::RoundEndReason::Terminated,
+                exit_success,
+            )
+            .await;
         }
     }
 

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use super::env::{group_alive, group_of, RealEnv};
-use super::evidence::{settled_task_evidence, turn_starts, user_message_items};
+use super::evidence::settled_task_evidence;
 use super::interaction::{active_follow_up, outcome, pgrep, LONG, TICKS, TIMEOUT};
 use super::per_harness;
 use crate::fixtures::line_count;
@@ -17,8 +17,8 @@ fn group(env: &RealEnv, id: &str) -> libc::pid_t {
     })
 }
 
-/// Worker SIGKILL during an active tool call; restart ends the execution and converges one
-/// Finish with the stdout bytes and Activity/Usage replayed exactly once.
+/// Worker SIGKILL during an active tool call; the restarted Worker reconnects the surviving
+/// shim, restores live control, and an explicit Cancel terminates the original process group.
 async fn worker_killed_running(kind: &'static str) {
     let mut env = RealEnv::start(kind, 1).await;
     let id = env.submit("Kill running", TICKS, &["--timeout-seconds", TIMEOUT]);
@@ -30,72 +30,49 @@ async fn worker_killed_running(kind: &'static str) {
     tokio::time::sleep(Duration::from_secs(3)).await;
     let alive_after_kill = group_alive(pgid);
     eprintln!(
-        "[evidence] {kind}: Worker SIGKILLed with {bytes_at_kill} stdout bytes, {activity_before} \
-         Activity items; Harness group {pgid} alive 3 s later: {alive_after_kill}; ticks {}",
+        "[evidence] {kind}: Worker SIGKILLed with {bytes_at_kill} stdout bytes, {activity_before}          Activity items; Harness group {pgid} alive 3 s later: {alive_after_kill}; ticks {}",
         line_count(&env.task_dir(&id).join("ticks.txt"))
     );
-    // The re-adopted execution is ended at once; no native control channel survives a restart.
-    env.spawn_worker();
-    // The restart's recovery legitimately ends the execution, so wait for the Task to converge
-    // first. This is the authoritative state the refused append must not change.
-    let task = env.wait_finished(&id, LONG);
-    let settled_items = env.activity(&id);
-    let turns_at_restart = turn_starts(&settled_items);
-    let users_at_restart = user_message_items(&settled_items).len();
-    let started = Instant::now();
-    let append = env.control(&["append", &id, "--message", "continue"]);
-    let (append_outcome, append_reason) = outcome(&append);
-    eprintln!(
-        "[evidence] {kind}: after restart: append {:?}; finished {:?} before the append; group \
-         alive {}; finishedAtMs {}",
-        outcome(&append),
-        started.elapsed(),
-        group_alive(pgid),
-        task["finishedAtMs"]
-    );
-    // We waited for the Task to reach a terminal state on the Hub, so the local answer is
-    // deterministic: the Hub refuses control for anything not in a claimed live state.
-    // Asserting that exact reason (rather than also accepting a live-channel `unavailable`)
-    // proves the append hit the terminal Task, not a stale relay.
-    assert_eq!(
-        (append_outcome, append_reason),
-        ("rejected", "taskNotLive"),
-        "a terminal Task must refuse the append deterministically: {append}"
-    );
-    // A settled manual execution would be `idle`; a terminal Task has released its claim only
-    // after confirmed termination and Finish.
     assert!(
-        env.task(&id)["claimReleasedAtMs"].is_number(),
-        "the terminal claim is released: {}",
-        env.task(&id)
+        alive_after_kill,
+        "the shim-owned Harness process group survives the Worker process"
     );
-    assert!(!group_alive(pgid), "the recovered group is gone");
+    // The restarted Worker reconnects shim.sock and restores fresh live control.
+    env.spawn_worker();
+    env.wait("recovered live control", LONG, || {
+        let task = env.task(&id);
+        (task["controlAvailable"] == true && !task["status"].as_str().unwrap_or("").is_empty())
+            .then_some(())
+    });
+    let append = env.control(&["append", &id, "--message", "continue after Worker restart"]);
+    assert_eq!(
+        outcome(&append).0,
+        "accepted",
+        "append through the recovered control channel: {append}"
+    );
+    // Explicit Cancel still terminates the target Harness process group; Finish releases the
+    // claim, and no tool child survives.
+    env.control(&["cancel", &id]);
+    env.wait("Task terminal after recovered cancel", LONG, || {
+        matches!(env.status(&id).as_str(), "cancelled" | "finished").then_some(())
+    });
+    env.wait("claim released after Finish", LONG, || {
+        env.task(&id)["claimReleasedAtMs"].is_number().then_some(())
+    });
+    assert!(!group_alive(pgid), "the cancelled group is gone");
     assert!(
         env.events(&id).len() >= bytes_at_kill,
         "events.jsonl kept its bytes"
     );
     let items = settled_task_evidence(&env, &id).await;
-    // The append was neither accepted nor delivered: no new turn and no new user message. A
-    // rejected/unavailable reply never reaches the Harness, so neither count may grow.
-    assert_eq!(
-        turn_starts(&items),
-        turns_at_restart,
-        "the refused append opened no new turn"
+    assert!(
+        !items.is_empty(),
+        "Activity survives the Worker restart and replay"
     );
-    assert_eq!(
-        user_message_items(&items).len(),
-        users_at_restart,
-        "the refused append added no user message"
-    );
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    assert_eq!(
-        env.task(&id)["finishedAtMs"],
-        task["finishedAtMs"],
-        "one Finish"
-    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(
         pgrep("seq 1 90").is_empty(),
-        "no tool child survives recovery"
+        "no tool child survives recovered cancellation"
     );
 }
 per_harness!(worker_killed_running);

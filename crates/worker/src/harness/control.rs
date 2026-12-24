@@ -17,6 +17,8 @@ use super::driver;
 use super::{Harness, RoundSignal};
 use crate::activity::tail::RoundBoundaryStore;
 use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
+use crate::harness::codec::Codec;
+use crate::harness::state::{Machine, Native, Span};
 use crate::shim::ControlInput;
 
 /// Ended executions remembered to answer `noLiveExecution` rather than `controlChannelLost`.
@@ -49,6 +51,26 @@ pub struct NativeLaunch {
     pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,
 }
 
+/// Everything a restarted Worker needs to attach a new live driver to a surviving shim.
+#[derive(Debug)]
+pub struct NativeResume {
+    pub harness: Harness,
+    pub task_id: TaskId,
+    pub execution_ref: ExecutionRef,
+    pub stdin: ControlInput,
+    pub phase: watch::Receiver<ExecutionPhase>,
+    pub events_path: PathBuf,
+    pub task_dir: PathBuf,
+    pub completion_policy: CompletionPolicy,
+    pub runner: ProcessRunner,
+    pub lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
+    pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,
+    pub machine: Machine,
+    pub codec: Codec,
+    pub replay: Vec<(Span, Vec<Native>)>,
+    pub follow_offset: u64,
+}
+
 /// How the native Session open ended, reported to `submit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
@@ -75,6 +97,8 @@ pub(crate) struct ControlMsg {
 #[derive(Debug, Default)]
 pub struct Registry {
     state: Mutex<State>,
+    /// Live driver tasks, aborted when the Worker process closes its runtime surface.
+    drivers: Mutex<HashMap<ExecutionRef, tokio::task::AbortHandle>>,
 }
 
 #[derive(Debug, Default)]
@@ -128,11 +152,56 @@ impl Registry {
             },
         );
         let registry = Arc::clone(self);
+        let (go_tx, go_rx) = oneshot::channel();
+        let driver_ref = execution_ref.clone();
         let driver = tokio::spawn(async move {
+            if go_rx.await.is_err() {
+                return;
+            }
             driver::run(launch, commands, opened_tx, control_tx).await;
-            registry.finished(&execution_ref);
+            registry.finished(&driver_ref);
         });
+        lock_map(&self.drivers).insert(execution_ref.clone(), driver.abort_handle());
+        let _ = go_tx.send(());
         (opened, driver)
+    }
+
+    /// Attach a live driver to an execution recovered from a surviving shim.
+    pub fn start_recovered(self: &Arc<Self>, resume: NativeResume) {
+        let (commands_tx, commands) = mpsc::channel(8);
+        let (control_tx, control) = watch::channel(None);
+        let execution_ref = resume.execution_ref.clone();
+        let task_id = resume.task_id.clone();
+        lock(&self.state).live.insert(
+            execution_ref.clone(),
+            Live {
+                commands: commands_tx,
+                phase: resume.phase.clone(),
+                task_id,
+                control,
+            },
+        );
+        let registry = Arc::clone(self);
+        let (go_tx, go_rx) = oneshot::channel();
+        let driver_ref = execution_ref.clone();
+        let driver = tokio::spawn(async move {
+            if go_rx.await.is_err() {
+                return;
+            }
+            driver::run_recovered(resume, commands, control_tx).await;
+            registry.finished(&driver_ref);
+        });
+        lock_map(&self.drivers).insert(execution_ref.clone(), driver.abort_handle());
+        let _ = go_tx.send(());
+    }
+
+    /// Abort every live driver task so the runtime can drop its session/control state on
+    /// shutdown while the preserved shim and Harness processes keep running.
+    pub fn abort_all(&self) {
+        let handles: Vec<_> = lock_map(&self.drivers).drain().map(|(_, h)| h).collect();
+        for handle in handles {
+            handle.abort();
+        }
     }
 
     /// The Task IDs of live executions whose native control channel is currently usable, for
@@ -213,7 +282,16 @@ impl Registry {
             state.ended.pop_front();
         }
         state.ended.push_back(execution_ref.clone());
+        lock_map(&self.drivers).remove(execution_ref);
     }
+}
+
+fn lock_map(
+    mutex: &Mutex<HashMap<ExecutionRef, tokio::task::AbortHandle>>,
+) -> std::sync::MutexGuard<'_, HashMap<ExecutionRef, tokio::task::AbortHandle>> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

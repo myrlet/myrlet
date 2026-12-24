@@ -51,10 +51,16 @@ impl RuntimeCore {
         entry.driver_started();
         let core = Arc::clone(self);
         let entry = Arc::clone(entry);
-        tokio::spawn(async move {
+        let pump = tokio::spawn(async move {
             core.pump_lifecycle(Arc::clone(&entry), receiver).await;
             entry.driver_finished();
         });
+        let mut tasks = self
+            .lifecycle_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tasks.retain(|task| !task.is_finished());
+        tasks.push(pump);
         sender
     }
 
@@ -225,25 +231,26 @@ fn apply_round_event(
             round_number,
             request_id,
         } => {
-            if !record.rounds.iter().any(|r| r.number == *round_number) {
-                record.rounds.push(execution::LocalRound {
-                    number: *round_number,
-                    started_at_ms: observed_at_ms,
-                    ended_at_ms: None,
-                    start_offset: Some(end_offset),
-                    end_offset: None,
-                    request_id: request_id.clone(),
-                    result_text: None,
-                    usage: None,
-                    tool_duration_ms: None,
-                    tool_call_count: None,
-                    tool_error_count: None,
-                    tool_observed_at_ms: None,
-                    result_pending: false,
-                    usage_pending: false,
-                    tool_pending: false,
-                });
+            if record.rounds.iter().any(|r| r.number == *round_number) {
+                return false;
             }
+            record.rounds.push(execution::LocalRound {
+                number: *round_number,
+                started_at_ms: observed_at_ms,
+                ended_at_ms: None,
+                start_offset: Some(end_offset),
+                end_offset: None,
+                request_id: request_id.clone(),
+                result_text: None,
+                usage: None,
+                tool_duration_ms: None,
+                tool_call_count: None,
+                tool_error_count: None,
+                tool_observed_at_ms: None,
+                result_pending: false,
+                usage_pending: false,
+                tool_pending: false,
+            });
             true
         }
         LifecycleEvent::Settle { round_number, .. } => {

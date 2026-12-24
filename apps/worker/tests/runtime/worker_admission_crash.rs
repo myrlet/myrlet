@@ -1,4 +1,6 @@
-//! A hard Worker crash during a slow Harness open must not lose the execution identity.
+//! A hard Worker crash during a slow Harness open must not lose the execution identity or
+//! leave an unowned Harness: the restarted Worker reconnects the surviving shim and an
+//! explicit Cancel terminates the original process group.
 #![cfg(unix)]
 
 use crate::support;
@@ -26,8 +28,9 @@ impl Drop for DaemonGuard {
 }
 
 /// SIGKILL the Worker after the Harness process has spawned but while its native Session
-/// open is still waiting. The execution reference persisted before the open lets the
-/// restarted Worker re-adopt and terminate the real process; no Slot is falsely released.
+/// open is still waiting. The execution reference and shim metadata persisted before the
+/// open let the restarted Worker reconnect the surviving shim; an explicit Cancel ends the
+/// real process group and only then converges Finish and frees the Slot.
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_during_a_slow_native_open_is_recovered_without_an_unowned_execution() {
     let mut hub =
@@ -123,16 +126,27 @@ async fn kill_during_a_slow_native_open_is_recovered_without_an_unowned_executio
         "the recovered claim's Slot stays occupied"
     );
 
-    // Restarting recovers the durable identity, ends the lost-control execution, and only
-    // then converges Finish and frees the Slot.
+    // Restarting reconnects the surviving shim; the Harness stays live and no Finish is
+    // fabricated. An explicit Cancel then terminates the original process group through
+    // shim.sock and converges Finish, releasing the Slot.
     let config = WorkerConfig::load(&home.worker_config()).expect("config");
     let runtime =
         WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_restart_handshake().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        support::process_alive(harness_pid),
+        "the recovered Harness stays live after restart"
+    );
+    assert!(
+        support::stored_record(&home, TASK).is_some_and(|record| !record.finish_pending()),
+        "the recovered live execution is not falsely finished"
+    );
+    hub.send_frame(hub.cancel_frame(TASK));
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     let mut finished = false;
     while tokio::time::Instant::now() < deadline && !finished {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -146,7 +160,10 @@ async fn kill_during_a_slow_native_open_is_recovered_without_an_unowned_executio
             Err(_) => break,
         }
     }
-    assert!(finished, "the restarted Worker converged Finish");
+    assert!(
+        finished,
+        "the explicit Cancel converged Finish after recovery"
+    );
     assert!(
         support::eventually(
             || !support::process_alive(harness_pid),

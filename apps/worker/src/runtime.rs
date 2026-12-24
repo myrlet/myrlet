@@ -115,6 +115,8 @@ pub(super) struct RuntimeCore {
     pub(super) pending_inventory: reload::PendingInventory,
     /// Wakes the live session to send the pending inventory immediately.
     pub(super) inventory_sync: Notify,
+    /// Lifecycle checkpoint pumps owned by this runtime process.
+    pub(super) lifecycle_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
 }
 
 impl WorkerRuntime {
@@ -163,11 +165,13 @@ impl WorkerRuntime {
                 latest_metrics: metrics::PendingMetrics::default(),
                 pending_inventory: reload::PendingInventory::default(),
                 inventory_sync: Notify::new(),
+                lifecycle_tasks: Mutex::new(Vec::new()),
             }),
         })
     }
 
-    /// Run until `shutdown` is signalled: recover, reconnect on loss, drain on exit.
+    /// Run until `shutdown` is signalled: recover, reconnect on loss, close the control
+    /// surface on exit while preserving live shim/Harness executions for restart recovery.
     pub async fn run(&self, mut shutdown: watch::Receiver<bool>) -> Result<(), RuntimeError> {
         let mut critical = tokio::task::JoinSet::new();
         critical.spawn(self.core.clone().run_exit_handler());
@@ -185,9 +189,10 @@ impl WorkerRuntime {
         // The control socket is part of the Worker's fail-closed surface: a bind or chmod
         // failure must stop the Worker rather than leave it running without its private
         // local channel. The join is also observed while the session loop runs.
+        let control_socket = socket_path.clone();
         let mut control = tokio::spawn({
             let core = Arc::clone(&self.core);
-            async move { local::serve(core, &socket_path).await }
+            async move { local::serve(core, &control_socket).await }
         });
         let drain_signal = tokio::spawn({
             let core = Arc::clone(&self.core);
@@ -230,6 +235,25 @@ impl WorkerRuntime {
         if !control_finished {
             let _ = control.await;
         }
+        // Detach every live driver and its lifecycle pump without signalling the preserved
+        // shim/Harness processes, so no task keeps this runtime's `Arc`/instance lock alive.
+        self.core.registry.abort_live_drivers();
+        let pumps: Vec<_> = self
+            .core
+            .lifecycle_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for pump in &pumps {
+            pump.abort();
+        }
+        for pump in pumps {
+            let _ = pump.await;
+        }
+        // The local control surface is closed with the process; remove its socket so a
+        // stopped Worker is not left advertising a dead local channel.
+        let _ = protocol::remove_stale_socket(&socket_path);
         let _ = metric_task.await;
         result
     }
