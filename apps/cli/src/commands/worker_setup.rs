@@ -125,7 +125,7 @@ pub(super) fn import<W: Write>(
     })
 }
 
-fn resolve_worker_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
+pub(super) fn resolve_worker_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
     let home = env.home.ok_or_else(|| {
         CliError::Usage("this Worker setup command requires MYRLET_HOME".to_string())
     })?;
@@ -154,6 +154,6 @@ fn read_stdin() -> Result<String, CliError> {
     Ok(text)
 }
 
-fn runtime(error: impl std::fmt::Display) -> CliError {
+pub(super) fn runtime(error: impl std::fmt::Display) -> CliError {
     CliError::Runtime(error.to_string())
 }

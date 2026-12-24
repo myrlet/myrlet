@@ -192,4 +192,13 @@ myrlet submit --title 'Review PR #123' --prompt "$(myrlet show prompt:review)"
 
 ## Worker 配置
 
-修改 `worker.yaml` 后，先用 `myrlet check config` 验证。可热更新的清单和 Executor 设置在收到 `SIGHUP` 后生效，不会中断在线任务；修改 `hub`、`hubCaFile` 或 `shutdownTimeoutMs` 则需要先 drain 再重启 Worker。参见[重载 Worker 配置](operations.md#重载-worker-配置)。
+用 CLI 查看并编辑本地 `$MYRLET_HOME/worker/worker.yaml`，无需手动编辑 YAML：
+
+```bash
+myrlet show worker-config
+myrlet update worker-config --slots 6 --add-capability docker \
+  --add-executor acp:dsh --set-executor-models dsh=deepseek-chat
+myrlet check config
+```
+
+`myrlet update worker-config` 只修改可热更新的清单字段（`slots`、`capabilities`、`executors` 和 `models`），运行与 `myrlet check config` 相同的结构校验和可执行文件预检，并在保留 `hub`、`hubCaFile` 和 `shutdownTimeoutMs` 的前提下以私有权限原子替换文件；无效输入不会改动原文件。可热更新的清单和 Executor 设置在收到 `SIGHUP` 后生效，不会中断在线任务；修改 `hub`、`hubCaFile` 或 `shutdownTimeoutMs` 仍需要编辑文件并先 drain 再重启 Worker。参见[重载 Worker 配置](operations.md#重载-worker-配置)。

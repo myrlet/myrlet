@@ -19,6 +19,7 @@ use super::locator::{
 use super::task::TaskEdit;
 use super::{
     read_json_file, usage, AuthCommand, CreateCommand, DeleteCommand, ShowCommand, UpdateCommand,
+    WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 use crate::CliError;
 
@@ -59,12 +60,13 @@ pub(super) fn show(
         (Target::Webhook(id), None) if !grants => ShowCommand::Webhook { id },
         (Target::Policy, None) if !grants => ShowCommand::Policy,
         (Target::Settings, None) if !grants => ShowCommand::Settings,
+        (Target::WorkerConfig, None) if !grants => ShowCommand::WorkerConfig,
         (_, None) if grants => return Err(usage("--grants applies only to space:<id>")),
         (other, None) => {
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, or settings",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, settings, or worker-config",
             ))
         }
     })
@@ -705,6 +707,44 @@ pub(super) struct UpdateArgs {
     settings: RuntimeSettingsUpdateArgs,
     #[command(flatten)]
     webhook: WebhookUpdateArgs,
+    #[command(flatten)]
+    worker_config: WorkerConfigUpdateArgs,
+}
+
+/// `update worker-config` flags, kept in their own Args group.
+#[derive(Args)]
+pub(super) struct WorkerConfigUpdateArgs {
+    /// Slot count (0..=256)
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u16).range(0..=256), help_heading = "Worker config")]
+    slots: Option<u16>,
+    /// Add one capability (repeatable)
+    #[arg(long = "add-capability", value_name = "NAME", value_parser = capability_name, help_heading = "Worker config")]
+    add_capabilities: Vec<String>,
+    /// Remove one capability (repeatable)
+    #[arg(long = "remove-capability", value_name = "NAME", value_parser = capability_name, help_heading = "Worker config")]
+    remove_capabilities: Vec<String>,
+    /// Add an Executor by kind, acp:<alias>, or acp alias (repeatable)
+    #[arg(
+        long = "add-executor",
+        value_name = "EXECUTOR",
+        help_heading = "Worker config"
+    )]
+    add_executors: Vec<String>,
+    /// Remove an Executor by kind, acp:<alias>, or acp alias (repeatable)
+    #[arg(
+        long = "remove-executor",
+        value_name = "EXECUTOR",
+        help_heading = "Worker config"
+    )]
+    remove_executors: Vec<String>,
+    /// Replace one Executor's models as EXECUTOR=MODEL[,MODEL...] (repeatable)
+    #[arg(
+        long = "set-executor-models",
+        value_name = "EXECUTOR=MODELS",
+        allow_hyphen_values = true,
+        help_heading = "Worker config"
+    )]
+    set_executor_models: Vec<String>,
 }
 
 impl UpdateArgs {
@@ -750,6 +790,29 @@ impl UpdateArgs {
             (
                 "--mcp-allowed-email",
                 !self.settings.mcp_allowed_emails.is_empty(),
+            ),
+        ];
+        let worker_config_flags = [
+            ("--slots", self.worker_config.slots.is_some()),
+            (
+                "--add-capability",
+                !self.worker_config.add_capabilities.is_empty(),
+            ),
+            (
+                "--remove-capability",
+                !self.worker_config.remove_capabilities.is_empty(),
+            ),
+            (
+                "--add-executor",
+                !self.worker_config.add_executors.is_empty(),
+            ),
+            (
+                "--remove-executor",
+                !self.worker_config.remove_executors.is_empty(),
+            ),
+            (
+                "--set-executor-models",
+                !self.worker_config.set_executor_models.is_empty(),
             ),
         ];
         let (form, inapplicable): (&str, Vec<_>) =
@@ -884,13 +947,35 @@ impl UpdateArgs {
                         revoke_worker,
                     ],
                 ),
+                Target::WorkerConfig => (
+                    "update worker-config",
+                    vec![
+                        key,
+                        file,
+                        expected_revision,
+                        name,
+                        tier,
+                        draining,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
+                ),
                 other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, or settings",
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, settings, or worker-config",
                 )),
             };
-        if !matches!(self.target, Target::Task(_) | Target::Role(_)) {
+        if matches!(self.target, Target::WorkerConfig) {
+            if let Some((flag, _)) = task
+                .iter()
+                .find(|(flag, given)| *given && *flag != "--capability")
+            {
+                return Err(usage(format!("{flag} does not apply to `{form}`")));
+            }
+        } else if !matches!(self.target, Target::Task(_) | Target::Role(_)) {
             if matches!(self.target, Target::Webhook(_)) {
                 let denied: Vec<_> = task
                     .iter()
@@ -901,6 +986,9 @@ impl UpdateArgs {
             } else {
                 reject(form, &task)?;
             }
+        }
+        if !matches!(self.target, Target::WorkerConfig) {
+            reject(form, &worker_config_flags)?;
         }
         if !matches!(self.target, Target::Role(_)) {
             reject(
@@ -1274,11 +1362,125 @@ impl UpdateArgs {
                 }
                 UpdateCommand::Settings { request }
             }
+            Target::WorkerConfig => {
+                let replace_capabilities = self.task.capabilities.clone();
+                if replace_capabilities.is_some()
+                    && (!self.worker_config.add_capabilities.is_empty()
+                        || !self.worker_config.remove_capabilities.is_empty())
+                {
+                    return Err(usage(
+                        "--capability cannot be combined with --add-capability or --remove-capability",
+                    ));
+                }
+                if self.worker_config.slots.is_none()
+                    && replace_capabilities.is_none()
+                    && self.worker_config.add_capabilities.is_empty()
+                    && self.worker_config.remove_capabilities.is_empty()
+                    && self.worker_config.add_executors.is_empty()
+                    && self.worker_config.remove_executors.is_empty()
+                    && self.worker_config.set_executor_models.is_empty()
+                {
+                    return Err(usage(
+                        "update worker-config requires at least one of --slots, --capability, \
+                         --add-capability, --remove-capability, --add-executor, \
+                         --remove-executor, or --set-executor-models",
+                    ));
+                }
+                let add_executors = self
+                    .worker_config
+                    .add_executors
+                    .iter()
+                    .map(|raw| parse_worker_config_executor(raw))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let remove_executors = self
+                    .worker_config
+                    .remove_executors
+                    .iter()
+                    .map(|raw| parse_worker_config_executor(raw))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let set_executor_models = self
+                    .worker_config
+                    .set_executor_models
+                    .iter()
+                    .map(|raw| parse_worker_config_executor_models(raw))
+                    .collect::<Result<Vec<_>, _>>()?;
+                UpdateCommand::WorkerConfig(WorkerConfigUpdate {
+                    slots: self.worker_config.slots,
+                    replace_capabilities,
+                    add_capabilities: self.worker_config.add_capabilities,
+                    remove_capabilities: self.worker_config.remove_capabilities,
+                    add_executors,
+                    remove_executors,
+                    set_executor_models,
+                })
+            }
             _ => UpdateCommand::Policy {
                 auto_approve: required(self.auto_approve, form, "--auto-approve")?,
             },
         })
     }
+}
+
+fn parse_worker_config_executor(raw: &str) -> Result<WorkerConfigExecutor, CliError> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(usage("executor must not be blank"));
+    }
+    if let Some((kind_raw, alias)) = raw.split_once(':') {
+        let kind = ExecutorKind::parse(kind_raw).ok_or_else(|| {
+            usage(format!(
+                "executor kind must be claude, codex, pi, acp, or process, got {kind_raw:?}"
+            ))
+        })?;
+        if kind != ExecutorKind::Acp {
+            return Err(usage(format!(
+                "only acp executors accept a name alias, got kind {kind_raw:?}"
+            )));
+        }
+        if !protocol::is_executor_name(alias) {
+            return Err(usage(format!(
+                "an acp executor alias must match [a-z0-9][a-z0-9-]* (at most 32 characters), got {alias:?}"
+            )));
+        }
+        return Ok(WorkerConfigExecutor {
+            kind,
+            name: Some(alias.to_owned()),
+        });
+    }
+    if let Some(kind) = ExecutorKind::parse(raw) {
+        return Ok(WorkerConfigExecutor { kind, name: None });
+    }
+    if protocol::is_executor_name(raw) {
+        return Ok(WorkerConfigExecutor {
+            kind: ExecutorKind::Acp,
+            name: Some(raw.to_owned()),
+        });
+    }
+    Err(usage(format!(
+        "executor must be a kind (claude, codex, pi, acp, process), acp:<alias>, or a valid acp alias, got {raw:?}"
+    )))
+}
+
+fn parse_worker_config_executor_models(raw: &str) -> Result<WorkerConfigExecutorModels, CliError> {
+    let (target, models) = raw
+        .split_once('=')
+        .ok_or_else(|| usage("--set-executor-models must use EXECUTOR=MODEL[,MODEL...]"))?;
+    let executor = parse_worker_config_executor(target)?;
+    let models = if models.is_empty() {
+        Vec::new()
+    } else {
+        models
+            .split(',')
+            .map(|model| {
+                if model.trim().is_empty() {
+                    Err(usage("--set-executor-models model names must not be blank"))
+                } else {
+                    Ok(model.to_owned())
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    Ok(WorkerConfigExecutorModels { executor, models })
 }
 
 pub(super) fn approve(target: Target, local: bool) -> Result<AuthCommand, CliError> {

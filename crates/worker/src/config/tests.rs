@@ -393,3 +393,107 @@ fn relative_executor_paths_with_separators_are_rejected_but_bare_names_stay_path
     config.executors[0].path = Some("/usr/bin/claude".into());
     assert!(config.validate().is_ok());
 }
+
+fn private_worker_config_path() -> (tempfile::TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let worker = directory.path().join("worker");
+    protocol::ensure_private_dir(&worker).unwrap();
+    (directory, worker.join("worker.yaml"))
+}
+
+#[test]
+fn serialize_round_trips_every_configuration_field_without_yaml_nulls() {
+    let mut config = config();
+    config.hub_ca_file = Some("/etc/myrlet/ca.pem".into());
+    config.shutdown_timeout_ms = Some(12_500);
+    config.slots = 4;
+    config.capabilities = vec!["docker".into(), "homelab-net".into()];
+    config.executors = vec![
+        ExecutorConfig {
+            kind: ExecutorKind::Claude,
+            name: None,
+            path: Some("/usr/local/bin/claude".into()),
+            args: None,
+            models: vec!["claude-sonnet-5-5".into(), "group/grok".into()],
+        },
+        ExecutorConfig {
+            kind: ExecutorKind::Acp,
+            name: Some("dsh".into()),
+            path: Some("/usr/local/bin/dsh".into()),
+            args: Some(vec!["--profile".into(), "acp".into()]),
+            models: vec!["deepseek-chat".into()],
+        },
+    ];
+    assert!(config.validate().is_ok());
+    let yaml = config.to_yaml().unwrap();
+    assert!(yaml.ends_with('\n'), "{yaml:?}");
+    assert!(yaml.contains("hubCaFile: /etc/myrlet/ca.pem"), "{yaml}");
+    assert!(yaml.contains("shutdownTimeoutMs: 12500"), "{yaml}");
+    assert!(yaml.contains("name: dsh"), "{yaml}");
+    assert!(!yaml.contains("null") && !yaml.contains('~'), "{yaml}");
+    let decoded: WorkerConfig = serde_saphyr::from_str(&yaml).unwrap();
+    assert_eq!(decoded, config);
+}
+
+#[test]
+fn write_atomic_replaces_worker_yaml_with_mode_0600_and_preserves_connection_fields() {
+    let (_directory, path) = private_worker_config_path();
+    let mut original = config();
+    original.hub = "https://hub.example.test".into();
+    original.hub_ca_file = Some("/etc/myrlet/ca.pem".into());
+    original.shutdown_timeout_ms = Some(45_000);
+    original.slots = 1;
+    original.write_atomic(&path).unwrap();
+
+    let mut updated = original.clone();
+    updated.slots = 3;
+    updated.capabilities = vec!["docker".into()];
+    updated.executors[0].models = vec!["group/deepseek".into()];
+    updated.write_atomic(&path).unwrap();
+
+    let loaded = WorkerConfig::load(&path).unwrap();
+    assert_eq!(loaded, updated);
+    assert_eq!(loaded.hub, original.hub);
+    assert_eq!(loaded.hub_ca_file, original.hub_ca_file);
+    assert_eq!(loaded.shutdown_timeout_ms, original.shutdown_timeout_ms);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let entries: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from("worker.yaml")]);
+}
+
+#[test]
+fn write_atomic_rejects_invalid_configuration_without_touching_the_existing_file() {
+    let (_directory, path) = private_worker_config_path();
+    let original = config();
+    original.write_atomic(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    let mut invalid = original.clone();
+    invalid.slots = MAX_SLOTS + 1;
+    assert!(matches!(
+        invalid.write_atomic(&path),
+        Err(ConfigError::TooManySlots { .. })
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let mut no_executor = original.clone();
+    no_executor.executors.clear();
+    assert!(matches!(
+        no_executor.write_atomic(&path),
+        Err(ConfigError::NoExecutor)
+    ));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

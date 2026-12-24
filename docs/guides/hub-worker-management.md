@@ -192,4 +192,13 @@ The first committed claim snapshots the three scoped Prompt texts together with 
 
 ## Worker configuration
 
-After changing `worker.yaml`, validate it with `myrlet check config`. Reloadable inventory and executor settings apply on `SIGHUP` without interrupting live Tasks; changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` require draining and restarting the Worker. See [Reload Worker configuration](operations.md#reload-worker-configuration).
+Inspect and edit the local `$MYRLET_HOME/worker/worker.yaml` through the CLI instead of hand-editing YAML:
+
+```bash
+myrlet show worker-config
+myrlet update worker-config --slots 6 --add-capability docker \
+  --add-executor acp:dsh --set-executor-models dsh=deepseek-chat
+myrlet check config
+```
+
+`myrlet update worker-config` changes only reloadable inventory fields (`slots`, `capabilities`, `executors`, and `models`), runs the same structural validation and Executable preflight as `myrlet check config`, and atomically replaces the file with private permissions while preserving `hub`, `hubCaFile`, and `shutdownTimeoutMs`; invalid input leaves the existing file unchanged. Reloadable inventory and executor settings apply on `SIGHUP` without interrupting live Tasks; changes to `hub`, `hubCaFile`, or `shutdownTimeoutMs` still require editing the file and draining and restarting the Worker. See [Reload Worker configuration](operations.md#reload-worker-configuration).

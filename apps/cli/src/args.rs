@@ -21,7 +21,8 @@ mod task;
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
     CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, DownloadTarget, ExportCommand,
-    ExportFormat, ListCommand, ShowCommand, TasksCommand, UpdateCommand,
+    ExportFormat, ListCommand, ShowCommand, TasksCommand, UpdateCommand, WorkerConfigExecutor,
+    WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 use locator::{
     canonical_space, canonical_task, task_target, tokens, webhook_id, worker_id, Target,

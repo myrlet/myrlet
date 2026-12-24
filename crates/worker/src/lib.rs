@@ -36,7 +36,7 @@ pub use adapter::{
     SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
 pub use archive::{compress_events, CompressedArchive};
-pub use config::{ExecutorKey, WorkerConfig};
+pub use config::{ExecutorConfig, ExecutorKey, WorkerConfig};
 pub use deliverable::stage_artifact;
 pub use harness::{launch_args, launch_args_with, HarnessKind, RoundFacts, RoundSignal};
 pub use process_group::{group_alive, probe_identity, Probe, ProcessIdentity, CANCEL_ACK_BOUND};
