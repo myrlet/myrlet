@@ -44,6 +44,15 @@ fn credentials(worker_id: &str, credential: &str) -> WorkerCredentials {
 }
 
 fn run_cli(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
+    run_cli_env(home, args, stdin, &[])
+}
+
+fn run_cli_env(
+    home: &Path,
+    args: &[&str],
+    stdin: Option<&str>,
+    extra_env: &[(&str, &str)],
+) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_myrlet"));
     command
         .args(args)
@@ -51,6 +60,9 @@ fn run_cli(home: &Path, args: &[&str], stdin: Option<&str>) -> Output {
         .env_remove("MYRLET_HUB_URL")
         .env_remove("MYRLET_ADMIN_TOKEN")
         .env_remove("MYRLET_HUB_CA_FILE");
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
     if stdin.is_some() {
         command.stdin(Stdio::piped());
     } else {
@@ -559,4 +571,259 @@ async fn read_request(
         }
     }
     String::from_utf8(request).expect("UTF-8 request")
+}
+
+fn file_mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777
+}
+
+#[test]
+fn show_worker_config_prints_validated_yaml_and_json_without_credentials() {
+    let (directory, home) = worker_home();
+    config_file(
+        &home,
+        "hub: http://127.0.0.1:4140\nhubCaFile: /etc/myrlet/ca.pem\nshutdownTimeoutMs: 12345\nslots: 1\ncapabilities: [docker]\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", \"true\"]\n    models: [shell]\n",
+    );
+
+    let output = run_cli(directory.path(), &["show", "worker-config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("hub: http://127.0.0.1:4140"), "{stdout}");
+    assert!(stdout.contains("hubCaFile: /etc/myrlet/ca.pem"), "{stdout}");
+    assert!(stdout.contains("shutdownTimeoutMs: 12345"), "{stdout}");
+    assert!(stdout.contains("slots: 1"), "{stdout}");
+    assert!(stdout.contains("kind: process"), "{stdout}");
+    assert!(stdout.contains("args:"), "{stdout}");
+    assert!(!stdout.contains("null"), "{stdout}");
+    assert!(!home.worker_credentials().exists());
+
+    let output = run_cli(directory.path(), &["--json", "show", "worker-config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    let config: Value = serde_json::from_str(&stdout).expect("show worker-config json");
+    assert_eq!(config["hub"], "http://127.0.0.1:4140");
+    assert_eq!(config["hubCaFile"], "/etc/myrlet/ca.pem");
+    assert_eq!(config["shutdownTimeoutMs"], 12345);
+    assert_eq!(config["slots"], 1);
+    assert_eq!(config["capabilities"], json!(["docker"]));
+    assert_eq!(config["executors"][0]["kind"], "process");
+    assert_eq!(config["executors"][0]["path"], "/bin/sh");
+    assert_eq!(config["executors"][0]["args"], json!(["-c", "true"]));
+    assert_eq!(config["executors"][0]["models"], json!(["shell"]));
+
+    config_file(
+        &home,
+        "hub: http://127.0.0.1:4140\nslots: 0\nunknownKey: true\n",
+    );
+    let output = run_cli(directory.path(), &["show", "worker-config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "invalid worker.yaml must fail");
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("not valid YAML"), "{stderr}");
+}
+
+#[test]
+fn update_worker_config_edits_inventory_atomically_and_preserves_connection_fields() {
+    let (directory, home) = worker_home();
+    config_file(
+        &home,
+        "hub: https://hub.example.test\nhubCaFile: /etc/myrlet/ca.pem\nshutdownTimeoutMs: 12000\nslots: 0\ncapabilities: [docker]\nexecutors: []\n",
+    );
+    let bin = directory.path().join("bin");
+    std::fs::create_dir(&bin).expect("bin dir");
+    let acp = bin.join("acp");
+    std::fs::write(&acp, "#!/bin/sh\n").expect("fake acp");
+    std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o700)).expect("acp exec");
+    let path_with_bin = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let output = run_cli_env(
+        directory.path(),
+        &[
+            "--json",
+            "update",
+            "worker-config",
+            "--slots",
+            "2",
+            "--add-capability",
+            "gpu",
+            "--remove-capability",
+            "docker",
+            "--add-executor",
+            "process",
+            "--add-executor",
+            "acp:dsh",
+            "--set-executor-models",
+            "process=shell-a,shell-b",
+            "--set-executor-models",
+            "dsh=deepseek-chat",
+        ],
+        None,
+        &[("PATH", &path_with_bin)],
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    let receipt: Value = serde_json::from_str(&stdout).expect("update receipt");
+    assert_eq!(receipt["ok"], true);
+    assert_eq!(receipt["slots"], 2);
+    assert_eq!(receipt["capabilities"], json!(["gpu"]));
+    assert_eq!(receipt["hub"], "https://hub.example.test");
+    assert_eq!(file_mode(&home.worker_config()), 0o600);
+    let entries: Vec<_> = std::fs::read_dir(home.worker_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from("worker.yaml")]);
+
+    let output = run_cli(directory.path(), &["--json", "show", "worker-config"], None);
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    let config: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(config["hub"], "https://hub.example.test");
+    assert_eq!(config["hubCaFile"], "/etc/myrlet/ca.pem");
+    assert_eq!(config["shutdownTimeoutMs"], 12000);
+    assert_eq!(config["slots"], 2);
+    assert_eq!(config["capabilities"], json!(["gpu"]));
+    assert_eq!(config["executors"][0]["kind"], "process");
+    assert_eq!(
+        config["executors"][0]["models"],
+        json!(["shell-a", "shell-b"])
+    );
+    assert_eq!(config["executors"][1]["kind"], "acp");
+    assert_eq!(config["executors"][1]["name"], "dsh");
+    assert_eq!(config["executors"][1]["models"], json!(["deepseek-chat"]));
+
+    // Full capability replacement and Executor removal through an ACP alias.
+    let output = run_cli_env(
+        directory.path(),
+        &[
+            "update",
+            "worker-config",
+            "--capability",
+            "docker",
+            "--capability",
+            "homelab-net",
+            "--remove-executor",
+            "dsh",
+        ],
+        None,
+        &[("PATH", &path_with_bin)],
+    );
+    let (_stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    let config = execution::WorkerConfig::load(&home.worker_config()).unwrap();
+    assert_eq!(config.capabilities, ["docker", "homelab-net"]);
+    assert_eq!(config.executors.len(), 1);
+    assert_eq!(config.executors[0].kind.as_str(), "process");
+    assert_eq!(config.hub, "https://hub.example.test");
+    assert_eq!(config.hub_ca_file, Some("/etc/myrlet/ca.pem".into()));
+    assert_eq!(config.shutdown_timeout_ms, Some(12000));
+}
+
+#[test]
+fn update_worker_config_rejects_invalid_input_and_keeps_the_original_file() {
+    let (directory, home) = worker_home();
+    config_file(
+        &home,
+        "hub: http://127.0.0.1:4140\nslots: 1\ncapabilities: [docker]\nexecutors:\n  - kind: process\n    path: /bin/sh\n    models: [shell]\n",
+    );
+    let before = std::fs::read(home.worker_config()).expect("original bytes");
+
+    for args in [
+        vec!["update", "worker-config"],
+        vec!["update", "worker-config", "--slots", "300"],
+        vec!["update", "worker-config", "--add-capability", "Bad_Name"],
+        vec![
+            "update",
+            "worker-config",
+            "--capability",
+            "docker",
+            "--add-capability",
+            "gpu",
+        ],
+        vec![
+            "update",
+            "worker-config",
+            "--set-executor-models",
+            "claude=x",
+        ],
+        vec![
+            "update",
+            "worker-config",
+            "--set-executor-models",
+            "process",
+        ],
+        vec!["update", "worker-config", "--add-executor", "process"],
+        vec!["update", "worker-config", "--remove-executor", "claude"],
+        vec!["update", "worker-config", "--remove-capability", "missing"],
+        vec![
+            "update",
+            "worker-config",
+            "--set-executor-models",
+            "process=shell,shell",
+        ],
+        vec![
+            "update",
+            "worker-config",
+            "--slots",
+            "2",
+            "--add-capability",
+            "gpu",
+            "--remove-capability",
+            "docker",
+            "--remove-executor",
+            "process",
+        ],
+    ] {
+        let output = run_cli(directory.path(), &args, None);
+        let (stdout, stderr) = text(&output);
+        assert!(!output.status.success(), "{args:?} must fail: {stdout}");
+        assert!(stdout.is_empty(), "{args:?}: {stdout}");
+        assert_eq!(
+            std::fs::read(home.worker_config()).expect("unchanged bytes"),
+            before,
+            "{args:?} changed worker.yaml despite failure: {stderr}"
+        );
+        assert_eq!(file_mode(&home.worker_config()), 0o600, "{args:?}");
+    }
+    assert!(!home.worker_credentials().exists());
+}
+
+#[test]
+fn update_worker_config_uses_the_same_executable_preflight_as_check_config() {
+    let (directory, home) = worker_home();
+    config_file(
+        &home,
+        "hub: http://127.0.0.1:4140\nslots: 1\nexecutors:\n  - kind: process\n    path: /definitely/missing/executable\n",
+    );
+    let before = std::fs::read(home.worker_config()).expect("original bytes");
+    let output = run_cli(directory.path(), &["check", "config"], None);
+    assert!(!output.status.success(), "check config must fail");
+    let (_stdout, stderr) = text(&output);
+    assert!(stderr.contains("does not exist"), "{stderr}");
+
+    let output = run_cli(
+        directory.path(),
+        &["update", "worker-config", "--slots", "2"],
+        None,
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(
+        !output.status.success(),
+        "update must run the same preflight"
+    );
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("does not exist"), "{stderr}");
+    assert_eq!(
+        std::fs::read(home.worker_config()).expect("unchanged bytes"),
+        before
+    );
 }

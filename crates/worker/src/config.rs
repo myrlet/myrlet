@@ -16,8 +16,8 @@ use protocol::{
     InventoryValidationError, OsFamily, WorkerInventory, MAX_EXECUTOR_INSTANCES,
     MAX_EXECUTOR_KINDS, MAX_WORKER_CAPABILITIES,
 };
-use protocol::{SlotId, MAX_SLOTS};
-use serde::Deserialize;
+use protocol::{write_private_file_atomic, SlotId, MAX_SLOTS};
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 const DEFAULT_SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
@@ -38,14 +38,16 @@ pub fn detect_os_family() -> Option<OsFamily> {
 }
 
 /// Flat Worker configuration; unknown keys are rejected.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerConfig {
     /// Hub base URL the Worker connects to.
     pub hub: String,
     /// Optional extra CA bundle added to the Mozilla roots for `wss://`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hub_ca_file: Option<PathBuf>,
     /// Drain bound on `SIGTERM` / `SIGINT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shutdown_timeout_ms: Option<u64>,
     /// Slot count; the derived Slot IDs are `slot-1` … `slot-N`.
     #[serde(default)]
@@ -61,20 +63,20 @@ pub struct WorkerConfig {
 /// One configured Harness adapter: `kind`, an optional local `path`, `args` for the plain
 /// `process` Executor and the generic `acp` Executor, an optional operator-maintained
 /// `models` list. There is no Executor `id` and no Executor timeout.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutorConfig {
     pub kind: ExecutorKind,
     /// Optional lowercase alias for a named `acp` instance. Other kinds and an unnamed
     /// single `acp` omit it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Local binary; default is the kind's name resolved from `PATH` (`/bin/sh` for
     /// `process`).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
     /// Only `process` and `acp` accept `args`; any other kind naming `args` is rejected.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
     /// Advisory native CLI model strings for this Executor. Missing or empty means the
     /// Harness default; Myrlet never probes, installs, or validates a Task value against it.
@@ -245,6 +247,43 @@ impl WorkerConfig {
         })?;
         config.validate()?;
         Ok(config)
+    }
+
+    /// Serialize this configuration as canonical `worker.yaml` text.
+    ///
+    /// Optional fields are omitted rather than written as YAML nulls. The output always
+    /// ends with a newline.
+    pub fn to_yaml(&self) -> Result<String, ConfigError> {
+        let mut yaml = serde_saphyr::to_string(self).map_err(|error| ConfigError::Serialize {
+            message: error.to_string(),
+        })?;
+        if !yaml.ends_with('\n') {
+            yaml.push('\n');
+        }
+        Ok(yaml)
+    }
+
+    /// Validate, serialize, re-validate the serialized text, and atomically replace `path`
+    /// with a private (`0600`) `worker.yaml`.
+    ///
+    /// The existing file is left untouched when serialization or validation fails, or when
+    /// the destination is not a private non-symlink file in a private directory. The
+    /// temporary sibling is written and synced before the rename, so a crash can never
+    /// expose a partial configuration. `hub`, `hubCaFile`, and `shutdownTimeoutMs` are
+    /// preserved exactly as loaded.
+    pub fn write_atomic(&self, path: &Path) -> Result<(), ConfigError> {
+        self.validate()?;
+        let yaml = self.to_yaml()?;
+        let reparsed: Self = serde_saphyr::from_str(&yaml).map_err(|error| ConfigError::Parse {
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        })?;
+        reparsed.validate()?;
+        if reparsed != *self {
+            return Err(ConfigError::RoundTrip);
+        }
+        write_private_file_atomic(path, yaml.as_bytes())?;
+        Ok(())
     }
 
     /// Fail-closed structural checks: usable Hub URL, bounded Slots and capability names,
@@ -526,6 +565,10 @@ pub enum ConfigError {
     TooManyCapabilities { reported: usize },
     #[error("worker.yaml field {field:?} cannot be hot-reloaded; restart the Worker to apply it")]
     NonReloadable { field: &'static str },
+    #[error("Worker configuration could not be serialized: {message}")]
+    Serialize { message: String },
+    #[error("serialized Worker configuration did not round-trip to the same values")]
+    RoundTrip,
     #[error(transparent)]
     Inventory(#[from] InventoryValidationError),
     #[error(transparent)]

@@ -28,6 +28,8 @@ Pairing, credential, and trust-gate rules live in [Authorization — Pairing and
 
 Load and validate the structural `worker.yaml` schema at startup. Invalid configuration prevents startup. Each new connection reports the current inventory; `myrlet check config` additionally preflights each configured Executor executable in the local environment. Hub-managed identity, approval, credentials and permissions have their own lifecycle under [Authorization](authorization.md#worker-trust-and-approval).
 
+`myrlet show worker-config` displays the currently validated local `worker.yaml` (`--json` for the configuration object). `myrlet update worker-config` edits only reloadable inventory fields (`slots`, `capabilities`, and `executors`/`models`) after running the same structural validation and Executable preflight as `myrlet check config`, then atomically replaces the file with private `0600` permissions; it rejects invalid input without changing the existing file and never modifies `hub`, `hubCaFile`, or `shutdownTimeoutMs`. The CLI is an operator convenience only: the Worker still loads the file at startup and applies reloads on `SIGHUP` under the rules below.
+
 A running Worker reloads `worker.yaml` on `SIGHUP` using the same structural schema and validation as startup and `myrlet check config`. The reload is atomic:
 
 - Reloadable fields are `slots`, `capabilities`, and `executors` (ordered kinds, optional `acp` `name` aliases, `models`, and `path`/`args` for future claims; only `process` and `acp` accept `args`). Existing `running` and `idle` Tasks, including live manual Harnesses, keep their original execution, adapter, Slot, and Session; executor changes apply only to new claims.

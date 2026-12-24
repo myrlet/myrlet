@@ -66,6 +66,7 @@ fn label(command: &Command) -> &'static str {
         Command::Show(ShowCommand::Role { .. }) => "show role",
         Command::Show(ShowCommand::Policy) => "show policy",
         Command::Show(ShowCommand::Settings) => "show settings",
+        Command::Show(ShowCommand::WorkerConfig) => "show worker-config",
         Command::Download(_) => "download",
         Command::Backup { .. } => "backup",
         Command::Prune { dry_run: false, .. } => "prune",
@@ -89,6 +90,7 @@ fn label(command: &Command) -> &'static str {
         Command::Update(UpdateCommand::Document { .. }) => "update document",
         Command::Update(UpdateCommand::Policy { .. }) => "update policy",
         Command::Update(UpdateCommand::Settings { .. }) => "update settings",
+        Command::Update(UpdateCommand::WorkerConfig(_)) => "update worker-config",
         Command::Delete(DeleteCommand::Space { .. }) => "delete space",
         Command::Delete(DeleteCommand::Prompt { .. }) => "delete prompt",
         Command::Delete(DeleteCommand::Role { .. }) => "delete role",
@@ -316,6 +318,11 @@ fn every_command_parses_to_its_operation() {
         ),
         (&["show", "policy"], "show policy"),
         (&["show", "settings"], "show settings"),
+        (&["show", "worker-config"], "show worker-config"),
+        (
+            &["update", "worker-config", "--slots", "2"],
+            "update worker-config",
+        ),
         (
             &[
                 "download",

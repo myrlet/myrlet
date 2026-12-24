@@ -42,6 +42,7 @@ mod tasks;
 mod version;
 mod watch;
 mod webhooks;
+mod worker_config;
 mod worker_setup;
 mod workers;
 
@@ -118,6 +119,10 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         Command::Doctor => doctor::execute(env, json, stdout).await,
         Command::Completions(shell) => completions::execute(shell, json, stdout),
         Command::CheckConfig => worker_setup::check_config(env, json, stdout),
+        Command::Show(ShowCommand::WorkerConfig) => worker_config::show(env, json, stdout),
+        Command::Update(UpdateCommand::WorkerConfig(update)) => {
+            worker_config::update(env, update, json, stdout)
+        }
         Command::Pair { hub_url, worker_id } => {
             worker_setup::pair(env, hub_url, worker_id, json, stdout, stderr).await
         }

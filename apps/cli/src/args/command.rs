@@ -172,7 +172,8 @@ impl Command {
             Self::Update(
                 UpdateCommand::Task { .. }
                 | UpdateCommand::Schedule { .. }
-                | UpdateCommand::Document { .. },
+                | UpdateCommand::Document { .. }
+                | UpdateCommand::WorkerConfig(_),
             ) => false,
             Self::Update(UpdateCommand::Message { request, .. }) => {
                 matches!(request, protocol::UpdateMessageRequest::Read(_))
@@ -363,6 +364,8 @@ pub enum ShowCommand {
     },
     Policy,
     Settings,
+    /// Show the local `$MYRLET_HOME/worker/worker.yaml` configuration.
+    WorkerConfig,
 }
 
 /// Which Task content `download` retrieves.
@@ -477,6 +480,32 @@ pub enum CreateCommand {
     Password,
 }
 
+/// One Executor selected by kind or ACP alias for a local `worker-config` update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerConfigExecutor {
+    pub kind: protocol::ExecutorKind,
+    pub name: Option<String>,
+}
+
+/// A replacement model list for one local `worker-config` Executor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerConfigExecutorModels {
+    pub executor: WorkerConfigExecutor,
+    pub models: Vec<String>,
+}
+
+/// A validated local `update worker-config` mutation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerConfigUpdate {
+    pub slots: Option<u16>,
+    pub replace_capabilities: Option<Vec<String>>,
+    pub add_capabilities: Vec<String>,
+    pub remove_capabilities: Vec<String>,
+    pub add_executors: Vec<WorkerConfigExecutor>,
+    pub remove_executors: Vec<WorkerConfigExecutor>,
+    pub set_executor_models: Vec<WorkerConfigExecutorModels>,
+}
+
 /// `update <target>`.
 pub enum UpdateCommand {
     Message {
@@ -549,6 +578,8 @@ pub enum UpdateCommand {
     Settings {
         request: protocol::UpdateRuntimeSettingsRequest,
     },
+    /// Update `$MYRLET_HOME/worker/worker.yaml` locally without Hub access.
+    WorkerConfig(WorkerConfigUpdate),
 }
 
 /// `delete <target>`.
