@@ -1,0 +1,444 @@
+//! Durable dynamic outbound webhooks (`webhooks.md`): metadata in SQLite and secret/bearer
+//! material sealed with the Hub-local AES-256-GCM master key. Delivery stays in memory.
+
+use std::fmt;
+
+use protocol::{EventFilter, EventName, SpaceId, TaskId, WorkerId};
+use rusqlite::{params, Connection, OptionalExtension};
+
+use crate::error::StoreError;
+use crate::mcp_events_crypto::EventSecretKeyring;
+
+/// Sanitized stored webhook metadata without secret or bearer material.
+#[derive(Debug, Clone)]
+pub struct StoredWebhook {
+    pub id: String,
+    pub url: String,
+    pub events: Vec<EventName>,
+    pub filter: EventFilter,
+    pub enabled: bool,
+    pub has_secret: bool,
+    pub has_bearer_token: bool,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+/// Stored webhook plus opened secret/bearer material for Hub delivery or an explicit test.
+#[derive(Clone)]
+pub struct StoredWebhookWithSecrets {
+    pub webhook: StoredWebhook,
+    pub secret: Option<Vec<u8>>,
+    pub bearer_token: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for StoredWebhookWithSecrets {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("StoredWebhookWithSecrets")
+            .field("webhook", &self.webhook)
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+/// Input for creating one validated dynamic webhook.
+pub struct NewWebhook {
+    pub id: String,
+    pub url: String,
+    pub events: Vec<EventName>,
+    pub filter: EventFilter,
+    pub enabled: bool,
+    pub secret: Option<Vec<u8>>,
+    pub bearer_token: Option<Vec<u8>>,
+}
+
+/// One optional secret update: leave unchanged, clear, or replace.
+#[derive(Default)]
+pub enum SecretUpdate {
+    #[default]
+    Keep,
+    Clear,
+    Set(Vec<u8>),
+}
+
+/// Validated partial update for one dynamic webhook.
+#[derive(Default)]
+pub struct WebhookUpdate {
+    pub url: Option<String>,
+    pub events: Option<Vec<EventName>>,
+    pub filter: Option<EventFilter>,
+    pub enabled: Option<bool>,
+    pub secret: SecretUpdate,
+    pub bearer_token: SecretUpdate,
+}
+
+impl WebhookUpdate {
+    pub fn is_empty(&self) -> bool {
+        self.url.is_none()
+            && self.events.is_none()
+            && self.filter.is_none()
+            && self.enabled.is_none()
+            && matches!(self.secret, SecretUpdate::Keep)
+            && matches!(self.bearer_token, SecretUpdate::Keep)
+    }
+}
+
+const META_COLUMNS: &str = "id, url, events_json, space_id, task_id, worker_id, enabled, \
+     secret_nonce IS NOT NULL, bearer_nonce IS NOT NULL, created_at_ms, updated_at_ms";
+
+type SealedSecret = (Vec<u8>, Vec<u8>);
+type SecretBlobs = (Option<Vec<u8>>, Option<Vec<u8>>);
+type SecretRow = (
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+);
+type OpenSecretFn = fn(&EventSecretKeyring, &[u8], &[u8], &str) -> Result<Vec<u8>, StoreError>;
+type SealSecretFn = fn(&EventSecretKeyring, &[u8], &str) -> Result<SealedSecret, StoreError>;
+
+type RawMeta = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+);
+
+fn decode_meta(raw: RawMeta) -> Result<StoredWebhook, StoreError> {
+    let (
+        id,
+        url,
+        events_json,
+        space_id,
+        task_id,
+        worker_id,
+        enabled,
+        has_secret,
+        has_bearer_token,
+        created_at_ms,
+        updated_at_ms,
+    ) = raw;
+    let events: Vec<EventName> = serde_json::from_str(&events_json)
+        .map_err(|_| StoreError::corrupt("stored webhook events are invalid JSON"))?;
+    let space_id = match space_id {
+        None => None,
+        Some(raw) => {
+            let id = SpaceId::new(raw);
+            if !id.is_canonical() {
+                return Err(StoreError::corrupt(
+                    "stored webhook space_id is not a canonical Space id",
+                ));
+            }
+            Some(id)
+        }
+    };
+    let task_id = task_id
+        .map(|raw| {
+            TaskId::new(raw).map_err(|_| StoreError::corrupt("stored webhook task_id is invalid"))
+        })
+        .transpose()?;
+    let worker_id = worker_id
+        .map(|raw| {
+            WorkerId::new(raw)
+                .map_err(|_| StoreError::corrupt("stored webhook worker_id is invalid"))
+        })
+        .transpose()?;
+    Ok(StoredWebhook {
+        id,
+        url,
+        events,
+        filter: EventFilter {
+            space_id,
+            task_id,
+            worker_id,
+        },
+        enabled: enabled != 0,
+        has_secret: has_secret != 0,
+        has_bearer_token: has_bearer_token != 0,
+        created_at_ms,
+        updated_at_ms,
+    })
+}
+
+fn read_meta(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMeta> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+        row.get(9)?,
+        row.get(10)?,
+    ))
+}
+
+fn load_meta(conn: &Connection, id: &str) -> Result<Option<StoredWebhook>, StoreError> {
+    let raw: Option<RawMeta> = conn
+        .query_row(
+            &format!("SELECT {META_COLUMNS} FROM webhooks WHERE id = ?1"),
+            params![id],
+            read_meta,
+        )
+        .optional()?;
+    raw.map(decode_meta).transpose()
+}
+
+fn load_secret_pair(conn: &Connection, id: &str) -> Result<Option<SecretRow>, StoreError> {
+    let row: Option<SecretRow> = conn
+        .query_row(
+            "SELECT secret_nonce, secret_ciphertext, bearer_nonce, bearer_ciphertext \
+             FROM webhooks WHERE id = ?1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .optional()?;
+    if let Some((sn, sc, bn, bc)) = &row {
+        if sn.is_some() != sc.is_some() || bn.is_some() != bc.is_some() {
+            return Err(StoreError::corrupt(
+                "stored webhook secret material is incomplete",
+            ));
+        }
+    }
+    Ok(row)
+}
+
+fn open_optional(
+    keyring: &EventSecretKeyring,
+    nonce: Option<Vec<u8>>,
+    ciphertext: Option<Vec<u8>>,
+    open: OpenSecretFn,
+    id: &str,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    match (nonce, ciphertext) {
+        (None, None) => Ok(None),
+        (Some(nonce), Some(ciphertext)) => Ok(open(keyring, &nonce, &ciphertext, id).ok()),
+        _ => Err(StoreError::corrupt(
+            "stored webhook secret material is incomplete",
+        )),
+    }
+}
+
+fn read_with_secrets(
+    conn: &Connection,
+    keyring: &EventSecretKeyring,
+    id: &str,
+) -> Result<Option<StoredWebhookWithSecrets>, StoreError> {
+    let Some(webhook) = load_meta(conn, id)? else {
+        return Ok(None);
+    };
+    let Some((sn, sc, bn, bc)) = load_secret_pair(conn, id)? else {
+        return Err(StoreError::corrupt("stored webhook is missing its row"));
+    };
+    let secret = open_optional(keyring, sn, sc, EventSecretKeyring::open_webhook_secret, id)?;
+    let bearer_token = open_optional(keyring, bn, bc, EventSecretKeyring::open_webhook_bearer, id)?;
+    Ok(Some(StoredWebhookWithSecrets {
+        webhook,
+        secret,
+        bearer_token,
+    }))
+}
+
+/// List every dynamic webhook in id order, without secret material.
+pub(crate) fn list_webhooks(conn: &Connection) -> Result<Vec<StoredWebhook>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {META_COLUMNS} FROM webhooks ORDER BY id ASC"
+    ))?;
+    let rows = stmt.query_map([], read_meta)?;
+    let mut webhooks = Vec::new();
+    for row in rows {
+        webhooks.push(decode_meta(row?)?);
+    }
+    Ok(webhooks)
+}
+
+/// Load one dynamic webhook without secret material.
+pub(crate) fn get_webhook(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<StoredWebhook>, StoreError> {
+    load_meta(conn, id)
+}
+
+/// List every dynamic webhook with opened secret material for fan-out.
+pub(crate) fn list_webhooks_with_secrets(
+    conn: &Connection,
+    keyring: &EventSecretKeyring,
+) -> Result<Vec<StoredWebhookWithSecrets>, StoreError> {
+    let ids = list_webhooks(conn)?
+        .into_iter()
+        .map(|webhook| webhook.id)
+        .collect::<Vec<_>>();
+    let mut loaded = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(item) = read_with_secrets(conn, keyring, &id)? {
+            loaded.push(item);
+        }
+    }
+    Ok(loaded)
+}
+
+/// Load one dynamic webhook with opened secret material for an explicit test.
+pub(crate) fn get_webhook_with_secrets(
+    conn: &Connection,
+    id: &str,
+    keyring: &EventSecretKeyring,
+) -> Result<Option<StoredWebhookWithSecrets>, StoreError> {
+    read_with_secrets(conn, keyring, id)
+}
+
+fn seal_secret(
+    keyring: &EventSecretKeyring,
+    value: Option<&[u8]>,
+    id: &str,
+    seal: SealSecretFn,
+) -> Result<SecretBlobs, StoreError> {
+    match value {
+        None => Ok((None, None)),
+        Some(bytes) => {
+            seal(keyring, bytes, id).map(|(nonce, ciphertext)| (Some(nonce), Some(ciphertext)))
+        }
+    }
+}
+
+/// Create one dynamic webhook. Duplicate ids are `StoreError::WebhookExists`.
+pub(crate) fn create_webhook(
+    conn: &mut Connection,
+    input: &NewWebhook,
+    keyring: &EventSecretKeyring,
+    now_ms: i64,
+) -> Result<StoredWebhook, StoreError> {
+    let tx = conn.transaction()?;
+    let exists: Option<i64> = tx
+        .query_row(
+            "SELECT 1 FROM webhooks WHERE id = ?1",
+            params![input.id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_some() {
+        return Err(StoreError::WebhookExists);
+    }
+    let (secret_nonce, secret_ciphertext) = seal_secret(
+        keyring,
+        input.secret.as_deref(),
+        &input.id,
+        EventSecretKeyring::seal_webhook_secret,
+    )?;
+    let (bearer_nonce, bearer_ciphertext) = seal_secret(
+        keyring,
+        input.bearer_token.as_deref(),
+        &input.id,
+        EventSecretKeyring::seal_webhook_bearer,
+    )?;
+    tx.execute(
+        "INSERT INTO webhooks \
+         (id, url, events_json, space_id, task_id, worker_id, enabled, \
+          secret_nonce, secret_ciphertext, bearer_nonce, bearer_ciphertext, \
+          created_at_ms, updated_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+        params![
+            input.id,
+            input.url,
+            serde_json::to_string(&input.events)?,
+            input.filter.space_id.as_ref().map(SpaceId::as_str),
+            input.filter.task_id.as_ref().map(TaskId::as_str),
+            input.filter.worker_id.as_ref().map(WorkerId::as_str),
+            i64::from(input.enabled),
+            secret_nonce,
+            secret_ciphertext,
+            bearer_nonce,
+            bearer_ciphertext,
+            now_ms,
+        ],
+    )?;
+    let stored = load_meta(&tx, &input.id)?
+        .ok_or_else(|| StoreError::internal("webhook missing after insert"))?;
+    tx.commit()?;
+    Ok(stored)
+}
+
+/// Update one dynamic webhook in place.
+pub(crate) fn update_webhook(
+    conn: &mut Connection,
+    id: &str,
+    update: &WebhookUpdate,
+    keyring: &EventSecretKeyring,
+    now_ms: i64,
+) -> Result<StoredWebhook, StoreError> {
+    if update.is_empty() {
+        return Err(StoreError::invalid(
+            "webhook update must change at least one field",
+        ));
+    }
+    let tx = conn.transaction()?;
+    let current = load_meta(&tx, id)?.ok_or(StoreError::NotFound)?;
+    let Some((sn, sc, bn, bc)) = load_secret_pair(&tx, id)? else {
+        return Err(StoreError::NotFound);
+    };
+    let url = update.url.as_ref().unwrap_or(&current.url);
+    let events = update.events.as_ref().unwrap_or(&current.events);
+    let filter = update.filter.as_ref().unwrap_or(&current.filter);
+    let enabled = update.enabled.unwrap_or(current.enabled);
+    let (secret_nonce, secret_ciphertext) = match &update.secret {
+        SecretUpdate::Keep => (sn, sc),
+        SecretUpdate::Clear => (None, None),
+        SecretUpdate::Set(bytes) => {
+            let (nonce, ciphertext) = EventSecretKeyring::seal_webhook_secret(keyring, bytes, id)?;
+            (Some(nonce), Some(ciphertext))
+        }
+    };
+    let (bearer_nonce, bearer_ciphertext) = match &update.bearer_token {
+        SecretUpdate::Keep => (bn, bc),
+        SecretUpdate::Clear => (None, None),
+        SecretUpdate::Set(bytes) => {
+            let (nonce, ciphertext) = EventSecretKeyring::seal_webhook_bearer(keyring, bytes, id)?;
+            (Some(nonce), Some(ciphertext))
+        }
+    };
+    tx.execute(
+        "UPDATE webhooks SET url = ?1, events_json = ?2, space_id = ?3, task_id = ?4, \
+         worker_id = ?5, enabled = ?6, secret_nonce = ?7, secret_ciphertext = ?8, \
+         bearer_nonce = ?9, bearer_ciphertext = ?10, updated_at_ms = ?11 WHERE id = ?12",
+        params![
+            url,
+            serde_json::to_string(events)?,
+            filter.space_id.as_ref().map(SpaceId::as_str),
+            filter.task_id.as_ref().map(TaskId::as_str),
+            filter.worker_id.as_ref().map(WorkerId::as_str),
+            i64::from(enabled),
+            secret_nonce,
+            secret_ciphertext,
+            bearer_nonce,
+            bearer_ciphertext,
+            now_ms,
+            id,
+        ],
+    )?;
+    let stored = load_meta(&tx, id)?.ok_or(StoreError::NotFound)?;
+    tx.commit()?;
+    Ok(stored)
+}
+
+/// Delete one dynamic webhook.
+pub(crate) fn delete_webhook(conn: &Connection, id: &str) -> Result<(), StoreError> {
+    let removed = conn.execute("DELETE FROM webhooks WHERE id = ?1", params![id])?;
+    if removed == 0 {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}

@@ -1,7 +1,8 @@
 # Hub Outbound Webhooks
 
 The Hub can deliver Myrlet's unified high-signal notifications to operator-configured HTTP
-endpoints declared statically in `hub.yaml`. Static webhooks share the **same notification
+endpoints. Entries may be declared statically in `hub.yaml` or created dynamically in SQLite
+through the Admin HTTP/CLI surface. Static and dynamic webhooks share the **same notification
 catalog, Standard Webhooks wire format, and in-memory push dispatcher** as dynamic Remote MCP
 Events subscriptions ([Unified Notifications, MCP Events, and Shared Attention](mcp-events.md)).
 
@@ -12,25 +13,59 @@ Events subscriptions ([Unified Notifications, MCP Events, and Shared Attention](
 
 ## Configuration
 
-`webhooks` is an optional list in [`hub/hub.yaml`](storage.md#hubyaml). It is read at Hub
-startup only; there is no runtime reload, no HTTP CRUD route, and no Web UI editor. Unknown
-keys and invalid entries fail Hub startup.
+`webhooks` is an optional static list in [`hub/hub.yaml`](storage.md#hubyaml). Static entries
+are read at Hub startup only and are read-only through the Admin API and CLI. Dynamic entries
+are stored in the `webhooks` SQLite table and managed through the Admin routes
+(`GET`/`POST /v1/webhooks`, `GET`/`PATCH`/`DELETE /v1/webhooks/{id}`) or the flat CLI commands
+(`myrlet list webhooks`, `show webhook:<id>`, `create webhook:<id>`, `update webhook:<id>`,
+`delete webhook:<id>`). A dynamic create, update, or delete takes effect immediately in the
+unified dispatcher without restarting the Hub. Unknown `hub.yaml` keys and invalid entries
+still fail Hub startup.
+
+Both static and dynamic entries use the same fields and validation rules:
 
 | Field | Rule |
 | --- | --- |
-| `id` | Unique within the file; `[a-z0-9][a-z0-9._-]*`, at most 64 chars. |
+| `id` | Unique within `hub.yaml` or the dynamic table; `[a-z0-9][a-z0-9._-]*`, at most 64 chars. Immutable after creation. |
 | `url` | Absolute `https://` URL, or `http://` only for a loopback host (`localhost`, `127.0.0.0/8`, `::1`). No embedded credentials. At most 2048 UTF-8 bytes. |
 | `secret` | Optional Standard Webhooks signing secret (`whsec_<base64>` decoding to 24–64 bytes, or operator-chosen UTF-8 secret 1..=256 bytes). |
-| `bearerToken` | Optional static-webhook `Authorization: Bearer` token: 1..=512 UTF-8 bytes with no control characters, so CR/LF header injection is rejected. Sent automatically as `Authorization: Bearer <token>`; may be used alone or alongside `secret`. |
+| `bearerToken` | Optional `Authorization: Bearer` token: 1..=512 UTF-8 bytes with no control characters, so CR/LF header injection is rejected. Sent automatically as `Authorization: Bearer <token>`; may be used alone or alongside `secret`. |
 | `events` | Nonempty, duplicate-free list from [Events](#events). |
 | `spaceId` / `taskId` / `workerId` | Optional scope filters limiting which notifications match this entry. |
 | `enabled` | Optional boolean, default `true`. A disabled entry is validated and receives no automatic deliveries; an explicit connectivity test may still target it. |
 
-The `secret` and `bearerToken` are never logged, never returned by any Hub route (including
-`/v1/health`) or delivery receipt, and are rendered as `<redacted>` in diagnostic output. Bounds
-are listed under [Fixed constants](storage.md#fixed-constants).
+For a dynamic `PATCH`, omitted fields stay unchanged, and an explicit JSON `null` clears an
+optional filter (`spaceId`/`taskId`/`workerId`) or secret (`secret`/`bearerToken`). The CLI
+exposes the same operations as `--clear-space`, `--clear-task-id`, `--clear-worker-id`,
+`--clear-secret`, and `--clear-bearer-token`, and reads replacement secrets only from standard
+input through `--secret-stdin` or `--bearer-token-stdin`; secrets are never command arguments,
+logged, or rendered.
 
-Example:
+Static `secret` and `bearerToken` values come from `hub.yaml`. Dynamic signing secrets and
+bearer tokens are sealed in SQLite with AES-256-GCM under the existing Hub-local
+`$MYRLET_HOME/hub/mcp-events.key` master key. Neither secret nor bearer token is ever logged,
+returned by any Hub route (including `/v1/health`), or included in a delivery receipt; Admin
+responses expose only `hasSecret`/`hasBearerToken` booleans and render `<redacted>` in
+diagnostics. Bounds are listed under [Fixed constants](storage.md#fixed-constants).
+
+### Static and dynamic conflict rules
+
+- Static `hub.yaml` entries are read-only through the Admin API and CLI. `PATCH` or `DELETE`
+  for an id that exists in `hub.yaml` returns `409 WebhookStaticConflict`.
+- Creating a dynamic entry whose id matches a static `hub.yaml` entry returns
+  `409 WebhookStaticConflict`; a duplicate dynamic id returns `409 WebhookExists`.
+- If an operator later adds a `hub.yaml` entry whose id already exists in SQLite, the static
+  entry takes precedence for listing, explicit testing, and automatic dispatch. Removing the
+  static entry and restarting the Hub restores the dynamic row.
+- Missing dynamic ids on `GET`/`PATCH`/`DELETE` return `404 NotFound`; malformed ids return
+  `400 InvalidInput`.
+- Every Admin projection includes `source` (`static` or `dynamic`); static entries report
+  `createdAtMs`/`updatedAtMs` as `null`, while dynamic entries carry their stored timestamps.
+
+The complete Admin route and DTO contract lives in
+[Hub API — Admin Control Plane](hub-api.md#admin-control-plane-authorization-bearer).
+
+Example static configuration:
 
 ```yaml
 webhooks:
@@ -44,9 +79,21 @@ webhooks:
     events: [inbox.attention_required]
 ```
 
+Dynamic example:
+
+```sh
+printf '%s\n' "$SIGNING_SECRET" | myrlet create webhook:ops-dynamic \
+  --url https://hooks.example.com/myrlet \
+  --event task.failed --event task.finished \
+  --secret-stdin
+myrlet update webhook:ops-dynamic --enabled
+myrlet webhook test ops-dynamic
+myrlet delete webhook:ops-dynamic
+```
+
 ## Events
 
-Static webhooks subscribe to the same six high-signal notifications defined in
+Static and dynamic webhooks subscribe to the same six high-signal notifications defined in
 [Unified Notifications — Shared notification catalog](mcp-events.md#shared-notification-catalog),
 plus the test-only `webhook.test` event:
 
@@ -66,8 +113,8 @@ commits nothing new and raises no notification.
 
 ## Delivery
 
-Static webhooks and dynamic Remote MCP subscriptions share one in-memory Standard Webhooks
-dispatcher:
+Static `hub.yaml` webhooks, dynamic SQLite webhooks, and dynamic Remote MCP subscriptions share
+one in-memory Standard Webhooks dispatcher:
 
 - **Request:** `POST` to the configured `url` with `Content-Type: application/json` and the
   unified Standard Webhooks body:
@@ -76,11 +123,11 @@ dispatcher:
   - `webhook-id`: the occurrence `eventId` (`evt_` + 32 lowercase hex chars), reused across
     retries so receivers can deduplicate.
   - `webhook-timestamp`: Unix timestamp in seconds for the current attempt.
-  - `Authorization`: for a static webhook with a `bearerToken`, `Bearer <token>` sent on every
-    attempt.
+  - `Authorization`: for a static or dynamic webhook with a `bearerToken`,
+    `Bearer <token>` sent on every attempt.
   - `webhook-signature`: when a `secret` is configured, `v1,<base64>` computed as
-    HMAC-SHA256 over `"<eventId>.<timestamp>.<exact raw body bytes>"`. A static webhook
-    without a `secret` omits `webhook-signature`.
+    HMAC-SHA256 over `"<eventId>.<timestamp>.<exact raw body bytes>"`. A webhook without a
+    `secret` omits `webhook-signature`.
 - **Success and retries:** Any `2xx` response within the 10 s per-attempt timeout succeeds.
   Timeouts, transport errors, `408`, `425`, `429`, and `5xx` are retried after 1 s, 5 s, and
   15 s (four attempts total); `3xx`, `410`, `413`, and other `4xx` fail immediately without
@@ -93,6 +140,10 @@ dispatcher:
   run concurrently. When full or after the final attempt fails, the notification is dropped
   with one structured warning (never logging the secret, bearer token, or URL).
 
+A disabled webhook receives no automatic deliveries. Dynamic webhook changes are read for each
+occurrence so a create, update, enable/disable, or delete takes effect immediately without a Hub
+restart; a static id still takes precedence over a same-id SQLite row.
+
 Delivery is asynchronous, best-effort, and unordered: nothing is persisted to SQLite across a
 Hub restart, a stopped dispatcher does not drain pending retries, and there is no dead-letter
 store or replay API. Receivers that require completeness must reconcile against the Hub API.
@@ -100,11 +151,11 @@ store or replay API. Receivers that require completeness must reconcile against 
 ## Connectivity test
 
 `myrlet webhook test <id>` (`POST /v1/webhooks/{id}/test`, Admin only) sends one
-`webhook.test` notification synchronously to the named configured webhook using the same
-Standard Webhooks body, headers, optional `Authorization: Bearer` header, optional
-`webhook-signature`, 10 s timeout, and transport policy. It is allowed for a disabled entry,
-makes exactly one attempt with no retries, and bypasses the background queue and in-flight
-budget.
+`webhook.test` notification synchronously to the named static `hub.yaml` or dynamic SQLite
+webhook using the same Standard Webhooks body, headers, optional `Authorization: Bearer`
+header, optional `webhook-signature`, 10 s timeout, and transport policy. It is allowed for a
+disabled entry, makes exactly one attempt with no retries, and bypasses the background queue
+and in-flight budget.
 
 The response is `200` with `{ webhookId, eventId, statusCode, latencyMs, error }`:
 
@@ -123,17 +174,17 @@ failures use `401` / `403`. Each explicit test also records one receipt under
 
 ## Delivery receipts
 
-The Hub keeps the most recent 50 completed push deliveries (across static webhooks, explicit
-connectivity tests, and dynamic MCP subscriptions) in a bounded in-memory ring in completion
-order. The ring is cleared on Hub restart and has no durable storage. An occurrence dropped
-before any attempt (full queue) records no receipt.
+The Hub keeps the most recent 50 completed push deliveries (across static webhooks, dynamic
+webhooks, explicit connectivity tests, and dynamic MCP subscriptions) in a bounded in-memory
+ring in completion order. The ring is cleared on Hub restart and has no durable storage. An
+occurrence dropped before any attempt (full queue) records no receipt.
 
 Each `WebhookDeliveryReceipt` carries only metadata and a coarse failure reason:
 
 | Field | Meaning |
 | --- | --- |
 | `eventId` | Occurrence `evt_…` id reused across retries. |
-| `webhookId` | Configured static webhook id or dynamic MCP subscription id. |
+| `webhookId` | Configured static or dynamic webhook id, or dynamic MCP subscription id. |
 | `eventType` | Notification name (`task.failed`, …, or `webhook.test`). |
 | `statusCode` | Final attempt's HTTP status code, or `null` when no response was received. |
 | `attempts` | Attempts made: 1–4 for automatic delivery, 1 for an explicit test. |
@@ -146,5 +197,5 @@ body. Admin reads `GET /v1/webhook-deliveries` (CLI: `myrlet list webhook-delive
 `{ deliveries: [...] }` ordered newest first. There is no pagination, filtering, clearing
 operation, or replay API.
 
-Out of scope: a Web UI editor for managing webhooks, CLI CRUD for static webhook entries,
-durable delivery queues, and inbound webhook triggers.
+Out of scope: a Web UI editor for managing webhooks, editing static `hub.yaml` webhook entries
+through the Admin API/CLI, durable delivery queues, and inbound webhook triggers.

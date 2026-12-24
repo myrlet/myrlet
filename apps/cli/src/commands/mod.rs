@@ -194,7 +194,7 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         }) => bundle::dry_run(file, variables, json, stdout),
         operation => {
             let client = authorize(env, operation.requires_admin()).await?;
-            run_hub(&client, operation, json, stdout, stderr).await
+            run_hub(&client, operation, json, stdin_line, stdout, stderr).await
         }
     }
 }
@@ -204,6 +204,7 @@ async fn run_hub<W: Write, E: Write>(
     client: &Client,
     command: Command,
     json: bool,
+    stdin_line: Option<&str>,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
@@ -300,14 +301,59 @@ async fn run_hub<W: Write, E: Write>(
         Command::List(ListCommand::WebhookDeliveries) => {
             webhooks::list_deliveries(client, json, stdout).await
         }
+        Command::List(ListCommand::Webhooks) => webhooks::list(client, json, stdout).await,
+        Command::List(ListCommand::EventSubscriptions) => {
+            webhooks::list_event_subscriptions(client, json, stdout).await
+        }
+        Command::Show(ShowCommand::Webhook { id }) => {
+            webhooks::show(client, id, json, stdout).await
+        }
         Command::Show(ShowCommand::Schedule { id }) => {
             schedules::show(client, id, json, stdout).await
         }
         Command::Create(create @ CreateCommand::Schedule { .. }) => {
             schedules::create(client, create, json, stdout).await
         }
+        Command::Create(CreateCommand::Webhook {
+            request,
+            secret_stdin,
+            bearer_token_stdin,
+        }) => {
+            webhooks::create(
+                client,
+                *request,
+                webhooks::WebhookStdin {
+                    line: stdin_line,
+                    secret: secret_stdin,
+                    bearer: bearer_token_stdin,
+                },
+                json,
+                stdout,
+            )
+            .await
+        }
         Command::Update(update @ UpdateCommand::Schedule { .. }) => {
             schedules::update(client, update, json, stdout).await
+        }
+        Command::Update(UpdateCommand::Webhook {
+            id,
+            request,
+            secret_stdin,
+            bearer_token_stdin,
+        }) => {
+            webhooks::update(
+                client,
+                id,
+                *request,
+                webhooks::WebhookStdin {
+                    line: stdin_line,
+                    secret: secret_stdin,
+                    bearer: bearer_token_stdin,
+                },
+                json,
+                stdout,
+            )
+            .await
         }
         Command::Delete(DeleteCommand::Schedule {
             id,
@@ -379,6 +425,12 @@ async fn run_hub<W: Write, E: Write>(
         }
         Command::Delete(DeleteCommand::Space { id }) => {
             spaces::delete(client, id, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::Webhook { id }) => {
+            webhooks::delete(client, id, json, stdout).await
+        }
+        Command::Delete(DeleteCommand::EventSubscription { id }) => {
+            webhooks::delete_event_subscription(client, id, json, stdout).await
         }
         Command::Delete(DeleteCommand::Role { name }) => {
             roles::delete(client, DeleteCommand::Role { name }, json, stdout).await

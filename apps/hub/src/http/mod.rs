@@ -21,6 +21,7 @@ pub mod context;
 pub mod control;
 pub mod documents;
 pub mod downloads;
+pub mod event_subscriptions;
 pub mod events;
 pub(crate) mod freshness;
 pub mod ids;

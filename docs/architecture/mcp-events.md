@@ -27,8 +27,9 @@ Authoritative Store post-commit / Hub connection presence transition
             ├── CLI Watch     (GET /v1/events SSE wake + authoritative paginated reads)
             ├── MCP Live      (GET /mcp SSE & stdio `myrlet mcp` -> standard `notifications/message`)
             └── Push Webhooks (single in-memory Standard Webhooks dispatcher)
-                    ├── Static `hub.yaml` entries (operator-managed)
-                    └── Dynamic Remote MCP `events/*` subscriptions (1 SQLite table)
+                    ├── Static `hub.yaml` entries (operator-managed, read-only)
+                    ├── Dynamic SQLite webhooks (Admin CRUD via HTTP/CLI)
+                    └── Dynamic Remote MCP `events/*` subscriptions (SQLite table)
 ```
 
 `WatchDecision` remains the output of a blocking `watch` or `myrlet_watch_attention` call.
@@ -98,12 +99,22 @@ exposes webhook subscriptions through `events/list`, `events/subscribe`, and
   no delivery lease state machine, and no replay cursor (`cursor: null`, `truncated: false`).
 - **Signing key storage**: Dynamic `whsec_` signing secrets are sealed with AES-256-GCM under
   `$MYRLET_HOME/hub/mcp-events.key` (`0600`), excluded from CLI output, exports, and backups
-  ([Storage](storage.md#backup-archive-and-space-export)).
+  ([Storage](storage.md#backup-archive-and-space-export)). The same Hub-local key seals dynamic
+  outbound webhook signing secrets and bearer tokens.
+- **Admin subscription management**: Admin principals can read the sanitized dynamic
+  subscription list (`GET /v1/event-subscriptions`) and revoke one subscription by id
+  (`DELETE /v1/event-subscriptions/{id}`; CLI `myrlet list event-subscriptions` and
+  `myrlet delete event-subscription:<id>`). The projection carries only `id`, `principalKind`,
+  `principalId`, `eventName`, `filter`, `callbackUrl`, `expiresAtMs`, and `revokedAtMs`; it
+  never exposes the sealed signing key. Revocation stamps `revokedAtMs` and suppresses pending
+  deliveries; the row is retained. Exact wire shapes are owned by
+  [Hub API](hub-api.md#admin-control-plane-authorization-bearer).
 
 ## Unified Standard Webhooks push dispatcher
 
-Static `hub.yaml` entries ([Hub Outbound Webhooks](webhooks.md)) and dynamic Remote MCP
-`events/*` subscriptions share **one in-memory Standard Webhooks dispatcher**:
+Static `hub.yaml` entries, dynamic SQLite webhooks ([Hub Outbound Webhooks](webhooks.md)), and
+dynamic Remote MCP `events/*` subscriptions share **one in-memory Standard Webhooks
+dispatcher**:
 
 - **Wire format**: Every push delivery uses the Standard Webhooks headers (`webhook-id`,
   `webhook-timestamp`, `webhook-signature: v1,<base64 HMAC-SHA256("<eventId>.<timestamp>.<body>")>`
@@ -130,8 +141,12 @@ Static `hub.yaml` entries ([Hub Outbound Webhooks](webhooks.md)) and dynamic Rem
     embedded credentials or fragments, DNS resolution rejecting non-public addresses with IP
     pinning, no redirects or environment proxies, a single-use signed verification challenge
     before activation, and a `whsec_` Base64 secret (24–64 decoded bytes).
-  - *Static `hub.yaml` entries (`static_operator`)*: Operator-managed configuration allowing
-    `https://` or loopback `http://`, no challenge handshake, and optional signing secret.
+  - *Static `hub.yaml` entries (`static_operator`)*: Operator-managed read-only
+    configuration allowing `https://` or loopback `http://`, no challenge handshake, and
+    optional signing secret or bearer token.
+  - *Dynamic Admin webhooks (`admin_webhook`)*: Admin-managed SQLite entries with the same URL
+    validation and optional signing secret/bearer token as static entries, no challenge
+    handshake, and immediate effect on the shared dispatcher without restart.
 - **Lightweight dispatch & non-starving retries**:
   - Notifications enqueue into a bounded in-memory queue (256 occurrences) and fan out across
     a shared in-flight HTTP budget (8 concurrent requests), 10 s per-attempt timeout, and up to

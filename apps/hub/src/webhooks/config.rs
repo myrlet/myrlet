@@ -33,6 +33,10 @@ impl Secret {
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.0
     }
+
+    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
 }
 
 impl fmt::Debug for Secret {
@@ -97,47 +101,18 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
             return Err(format!("{label}.id duplicates another webhook id"));
         }
         validate_url(&item.url).map_err(|reason| format!("{label}.url {reason}"))?;
-        if item.events.is_empty() {
-            return Err(format!(
-                "{label}.events must subscribe to at least one event"
-            ));
-        }
-        let mut events = Vec::with_capacity(item.events.len());
-        for name in &item.events {
-            let Some(event) = EventName::parse(name) else {
-                return Err(format!("{label}.events contains an unsupported event"));
-            };
-            if events.contains(&event) {
-                return Err(format!("{label}.events repeats an event"));
-            }
-            events.push(event);
-        }
-        let filter = parse_filter(&label, &item)?;
-        let secret = match item.secret {
-            None => None,
-            Some(value) if value.is_empty() || value.len() > MAX_SECRET_BYTES => {
-                return Err(format!(
-                    "{label}.secret must be 1..={MAX_SECRET_BYTES} UTF-8 bytes"
-                ));
-            }
-            Some(value) if value.starts_with(protocol::WEBHOOK_SECRET_PREFIX) => {
-                let key = WebhookSigningKey::parse(&value)
-                    .map_err(|reason| format!("{label}.secret {reason}"))?;
-                Some(Secret(key.bytes().to_vec()))
-            }
-            Some(value) => Some(Secret(value.into_bytes())),
-        };
-        let bearer_token = match item.bearer_token {
-            None => None,
-            Some(value) => {
-                if !valid_bearer_token(&value) {
-                    return Err(format!(
-                        "{label}.bearerToken must be 1..={MAX_BEARER_TOKEN_BYTES} UTF-8 bytes without control characters"
-                    ));
-                }
-                Some(Secret(value.into_bytes()))
-            }
-        };
+        let events =
+            parse_events_for_webhook(&item.events).map_err(|reason| format!("{label}.{reason}"))?;
+        let filter = parse_filter_parts(
+            item.space_id.as_deref(),
+            item.task_id.as_deref(),
+            item.worker_id.as_deref(),
+        )
+        .map_err(|reason| format!("{label}.{reason}"))?;
+        let secret = parse_secret_value(item.secret.as_deref())
+            .map_err(|reason| format!("{label}.{reason}"))?;
+        let bearer_token = parse_bearer_value(item.bearer_token.as_deref())
+            .map_err(|reason| format!("{label}.{reason}"))?;
         webhooks.push(Webhook {
             id: item.id,
             url: item.url,
@@ -151,28 +126,50 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
     Ok(webhooks)
 }
 
-fn parse_filter(label: &str, item: &RawWebhook) -> Result<EventFilter, String> {
-    let space_id = match item.space_id.as_deref() {
+/// Validate a dynamic webhook event list using the same rules as static entries.
+pub(crate) fn parse_events_for_webhook(raw: &[String]) -> Result<Vec<EventName>, String> {
+    if raw.is_empty() {
+        return Err("events must subscribe to at least one event".to_owned());
+    }
+    let mut events = Vec::with_capacity(raw.len());
+    for name in raw {
+        let Some(event) = EventName::parse(name) else {
+            return Err("events contains an unsupported event".to_owned());
+        };
+        if events.contains(&event) {
+            return Err("events repeats an event".to_owned());
+        }
+        events.push(event);
+    }
+    Ok(events)
+}
+
+/// Validate the optional Space/Task/Worker filter ids from a dynamic webhook request.
+pub(crate) fn parse_filter_parts(
+    space_id: Option<&str>,
+    task_id: Option<&str>,
+    worker_id: Option<&str>,
+) -> Result<EventFilter, String> {
+    let space_id = match space_id {
         None => None,
         Some(raw) => {
             let parsed = SpaceId::new(raw);
             if !parsed.is_canonical() {
-                return Err(format!("{label}.spaceId is not a canonical Space id"));
+                return Err("spaceId is not a canonical Space id".to_owned());
             }
             Some(parsed)
         }
     };
-    let task_id = match item.task_id.as_deref() {
+    let task_id = match task_id {
         None => None,
-        Some(raw) => Some(
-            TaskId::new(raw).map_err(|_| format!("{label}.taskId is not a canonical Task id"))?,
-        ),
+        Some(raw) => {
+            Some(TaskId::new(raw).map_err(|_| "taskId is not a canonical Task id".to_owned())?)
+        }
     };
-    let worker_id = match item.worker_id.as_deref() {
+    let worker_id = match worker_id {
         None => None,
         Some(raw) => Some(
-            WorkerId::new(raw)
-                .map_err(|_| format!("{label}.workerId is not a canonical Worker id"))?,
+            WorkerId::new(raw).map_err(|_| "workerId is not a canonical Worker id".to_owned())?,
         ),
     };
     Ok(EventFilter {
@@ -180,6 +177,38 @@ fn parse_filter(label: &str, item: &RawWebhook) -> Result<EventFilter, String> {
         task_id,
         worker_id,
     })
+}
+
+/// Validate one optional dynamic webhook signing secret; values are never echoed.
+pub(crate) fn parse_secret_value(raw: Option<&str>) -> Result<Option<Secret>, String> {
+    match raw {
+        None => Ok(None),
+        Some(value) if value.is_empty() || value.len() > MAX_SECRET_BYTES => {
+            Err(format!("secret must be 1..={MAX_SECRET_BYTES} UTF-8 bytes"))
+        }
+        Some(value) if value.starts_with(protocol::WEBHOOK_SECRET_PREFIX) => {
+            let key =
+                WebhookSigningKey::parse(value).map_err(|reason| format!("secret {reason}"))?;
+            Ok(Some(Secret(key.bytes().to_vec())))
+        }
+        Some(value) => Ok(Some(Secret(value.as_bytes().to_vec()))),
+    }
+}
+
+/// Validate one optional dynamic webhook bearer token; values are never echoed.
+pub(crate) fn parse_bearer_value(raw: Option<&str>) -> Result<Option<Secret>, String> {
+    match raw {
+        None => Ok(None),
+        Some(value) if !valid_bearer_token(value) => Err(format!(
+            "bearerToken must be 1..={MAX_BEARER_TOKEN_BYTES} UTF-8 bytes without control characters"
+        )),
+        Some(value) => Ok(Some(Secret(value.as_bytes().to_vec()))),
+    }
+}
+
+/// Validate one dynamic webhook URL using the static-entry rule.
+pub(crate) fn validate_dynamic_url(raw: &str) -> Result<(), String> {
+    validate_url(raw).map_err(|reason| format!("url {reason}"))
 }
 
 fn valid_id(id: &str) -> bool {

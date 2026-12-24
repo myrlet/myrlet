@@ -143,7 +143,10 @@ impl Command {
     pub(crate) fn requires_admin(&self) -> bool {
         match self {
             Self::List(ListCommand::Credentials { local: false })
+            | Self::List(ListCommand::Webhooks)
+            | Self::List(ListCommand::EventSubscriptions)
             | Self::List(ListCommand::WebhookDeliveries)
+            | Self::Show(ShowCommand::Webhook { .. })
             | Self::WebhookTest { .. } => true,
             Self::Show(ShowCommand::Settings) => true,
             Self::Mcp
@@ -308,6 +311,14 @@ pub enum ListCommand {
     ///
     /// Credential: Admin.
     WebhookDeliveries,
+    /// Outbound webhooks merged from hub.yaml and SQLite, with secrets redacted
+    ///
+    /// Credential: Admin.
+    Webhooks,
+    /// Dynamic Remote MCP Events subscriptions, sanitized
+    ///
+    /// Credential: Admin.
+    EventSubscriptions,
 }
 
 /// `show <target>`.
@@ -345,6 +356,9 @@ pub enum ShowCommand {
         name: String,
     },
     Schedule {
+        id: String,
+    },
+    Webhook {
         id: String,
     },
     Policy,
@@ -440,6 +454,12 @@ pub enum CreateCommand {
         idempotency_key: Option<String>,
         request: Box<protocol::CreateScheduleRequest>,
     },
+    /// One dynamic SQLite outbound webhook; secrets are read from standard input.
+    Webhook {
+        request: Box<protocol::CreateWebhookRequest>,
+        secret_stdin: bool,
+        bearer_token_stdin: bool,
+    },
     /// A new per-device Admin CLI credential; always Hub-local Root, printed once.
     Credential,
     Space {
@@ -481,6 +501,13 @@ pub enum UpdateCommand {
         id: String,
         idempotency_key: Option<String>,
         request: Box<protocol::UpdateScheduleRequest>,
+    },
+    /// One dynamic SQLite outbound webhook; optional secret flags read from standard input.
+    Webhook {
+        id: String,
+        request: Box<protocol::UpdateWebhookRequest>,
+        secret_stdin: bool,
+        bearer_token_stdin: bool,
     },
     Role {
         name: String,
@@ -541,6 +568,12 @@ pub enum DeleteCommand {
     },
     Role {
         name: String,
+    },
+    Webhook {
+        id: String,
+    },
+    EventSubscription {
+        id: String,
     },
 }
 

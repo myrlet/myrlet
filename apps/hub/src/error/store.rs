@@ -80,6 +80,11 @@ impl From<StoreError> for ApiError {
                 "SpaceProtected",
                 "the general space cannot be deleted",
             ),
+            StoreError::WebhookExists => (
+                StatusCode::CONFLICT,
+                "WebhookExists",
+                "a webhook with this id already exists",
+            ),
             StoreError::OwnerTierRequired => {
                 return Self::forbidden(
                     "the owner or admin tier is required for coordination",

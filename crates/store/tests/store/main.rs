@@ -16,6 +16,7 @@ mod result;
 mod roles;
 mod scheduled;
 mod submission;
+mod webhooks;
 
 #[path = "../common/mod.rs"]
 mod common;

@@ -81,7 +81,7 @@ document catalog.
 | HTTP conventions, error body, route tables, DTO shapes | [Hub API](hub-api.md) |
 | SSE mechanics and event kinds | [Hub API — Live invalidation](hub-api.md#live-invalidation) |
 | Hub operations statistics, usage and latency analytics, Prometheus `/metrics` | [Hub API — Hub operations statistics](hub-api.md#hub-operations-statistics), [Usage and latency statistics](hub-api.md#usage-and-latency-statistics), [Prometheus metrics](hub-api.md#prometheus-metrics) |
-| Hub outbound webhooks: static `hub.yaml` config, unified Standard Webhooks delivery, connectivity test, recent delivery receipts | [Hub Outbound Webhooks](webhooks.md) |
+| Hub outbound webhooks: static `hub.yaml` and dynamic SQLite CRUD, unified Standard Webhooks delivery, connectivity test, recent delivery receipts | [Hub Outbound Webhooks](webhooks.md) |
 | Unified best-effort Notifications across Web UI, CLI Watch, MCP (`notifications/message` & `events/*`), and Webhooks | [Unified Notifications, MCP Events, and Shared Attention](mcp-events.md) |
 | Full-text search index scope, incremental synchronization, read authorization, `GET /v1/search`, and CLI search bounds | [Full-Text Search](search.md) |
 | Global Snapshot shape | [Hub API — Global Snapshot](hub-api.md#global-snapshot) |

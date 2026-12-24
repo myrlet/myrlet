@@ -6,9 +6,9 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use super::{
-    auth, capabilities, chat, context, control, documents, downloads, events, inbox, mcp,
-    prometheus, reports, roles, schedules, search, settings, spaces, stats, tasks, ui, usage_stats,
-    webhooks, workers,
+    auth, capabilities, chat, context, control, documents, downloads, event_subscriptions, events,
+    inbox, mcp, prometheus, reports, roles, schedules, search, settings, spaces, stats, tasks, ui,
+    usage_stats, webhooks, workers,
 };
 use crate::{error::ApiError, state::HubState};
 
@@ -74,7 +74,11 @@ define_routes! { auth::same_origin_guard;
         "/v1/admin/credentials/:credential_id" => delete(auth::revoke_credential),
         "/v1/admin/web-token/rotate" => post(auth::rotate_web_token),
         "/v1/webhook-deliveries" => get(webhooks::list_deliveries),
+        "/v1/webhooks" => get(webhooks::list_webhooks).post(webhooks::create_webhook),
+        "/v1/webhooks/:id" => get(webhooks::get_webhook).patch(webhooks::update_webhook).delete(webhooks::delete_webhook),
         "/v1/webhooks/:id/test" => post(webhooks::test_webhook),
+        "/v1/event-subscriptions" => get(event_subscriptions::list_subscriptions),
+        "/v1/event-subscriptions/:id" => delete(event_subscriptions::delete_subscription),
         "/v1/snapshot" => get(events::snapshot),
         "/v1/stats" => get(stats::stats),
         "/v1/stats/usage" => get(usage_stats::usage_stats),

@@ -21,6 +21,10 @@ const MASTER_KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 12;
 /// Domain separator binding ciphertext to one subscription row.
 const AAD_PREFIX: &[u8] = b"myrlet.mcp-events.subscription.secret.v1\0";
+/// Domain separator binding dynamic webhook signing-secret ciphertext to its row.
+const WEBHOOK_SECRET_AAD_PREFIX: &[u8] = b"myrlet.webhook.secret.v1\0";
+/// Domain separator binding dynamic webhook bearer-token ciphertext to its row.
+const WEBHOOK_BEARER_AAD_PREFIX: &[u8] = b"myrlet.webhook.bearer.v1\0";
 
 /// Hub-local master key that seals and opens subscription signing keys.
 #[derive(Clone)]
@@ -70,17 +74,7 @@ impl EventSecretKeyring {
         plaintext: &[u8],
         subscription_id: &str,
     ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
-        let key = self.aead_key()?;
-        let mut nonce = [0_u8; NONCE_BYTES];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut nonce);
-        let mut ciphertext = plaintext.to_vec();
-        key.seal_in_place_append_tag(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::from(aad(subscription_id)),
-            &mut ciphertext,
-        )
-        .map_err(|_| StoreError::internal("the MCP Events signing secret could not be sealed"))?;
-        Ok((nonce.to_vec(), ciphertext))
+        self.seal_with_aad(plaintext, &aad(AAD_PREFIX, subscription_id))
     }
 
     /// Open one stored signing key for a subscription row.
@@ -90,20 +84,91 @@ impl EventSecretKeyring {
         ciphertext: &[u8],
         subscription_id: &str,
     ) -> Result<Vec<u8>, StoreError> {
-        let nonce: [u8; NONCE_BYTES] = nonce.try_into().map_err(|_| {
-            StoreError::internal("a stored MCP Events secret nonce has an invalid length")
-        })?;
+        self.open_with_aad(nonce, ciphertext, &aad(AAD_PREFIX, subscription_id))
+    }
+
+    /// Seal one dynamic webhook signing secret for its row.
+    pub(crate) fn seal_webhook_secret(
+        &self,
+        plaintext: &[u8],
+        webhook_id: &str,
+    ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+        self.seal_with_aad(plaintext, &aad(WEBHOOK_SECRET_AAD_PREFIX, webhook_id))
+    }
+
+    /// Open one stored dynamic webhook signing secret for its row.
+    pub(crate) fn open_webhook_secret(
+        &self,
+        nonce: &[u8],
+        ciphertext: &[u8],
+        webhook_id: &str,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.open_with_aad(
+            nonce,
+            ciphertext,
+            &aad(WEBHOOK_SECRET_AAD_PREFIX, webhook_id),
+        )
+    }
+
+    /// Seal one dynamic webhook bearer token for its row.
+    pub(crate) fn seal_webhook_bearer(
+        &self,
+        plaintext: &[u8],
+        webhook_id: &str,
+    ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+        self.seal_with_aad(plaintext, &aad(WEBHOOK_BEARER_AAD_PREFIX, webhook_id))
+    }
+
+    /// Open one stored dynamic webhook bearer token for its row.
+    pub(crate) fn open_webhook_bearer(
+        &self,
+        nonce: &[u8],
+        ciphertext: &[u8],
+        webhook_id: &str,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.open_with_aad(
+            nonce,
+            ciphertext,
+            &aad(WEBHOOK_BEARER_AAD_PREFIX, webhook_id),
+        )
+    }
+
+    fn seal_with_aad(
+        &self,
+        plaintext: &[u8],
+        aad: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+        let key = self.aead_key()?;
+        let mut nonce = [0_u8; NONCE_BYTES];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut nonce);
+        let mut ciphertext = plaintext.to_vec();
+        key.seal_in_place_append_tag(
+            Nonce::assume_unique_for_key(nonce),
+            Aad::from(aad),
+            &mut ciphertext,
+        )
+        .map_err(|_| StoreError::internal("the Hub secret could not be sealed"))?;
+        Ok((nonce.to_vec(), ciphertext))
+    }
+
+    fn open_with_aad(
+        &self,
+        nonce: &[u8],
+        ciphertext: &[u8],
+        aad: &[u8],
+    ) -> Result<Vec<u8>, StoreError> {
+        let nonce: [u8; NONCE_BYTES] = nonce
+            .try_into()
+            .map_err(|_| StoreError::internal("a stored secret nonce has an invalid length"))?;
         let key = self.aead_key()?;
         let mut plaintext = ciphertext.to_vec();
         let opened = key
             .open_in_place(
                 Nonce::assume_unique_for_key(nonce),
-                Aad::from(aad(subscription_id)),
+                Aad::from(aad),
                 &mut plaintext,
             )
-            .map_err(|_| {
-                StoreError::internal("a stored MCP Events signing secret could not be opened")
-            })?;
+            .map_err(|_| StoreError::internal("a stored secret could not be opened"))?;
         Ok(opened.to_vec())
     }
 
@@ -114,10 +179,10 @@ impl EventSecretKeyring {
     }
 }
 
-fn aad(subscription_id: &str) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(AAD_PREFIX.len() + subscription_id.len());
-    aad.extend_from_slice(AAD_PREFIX);
-    aad.extend_from_slice(subscription_id.as_bytes());
+fn aad(prefix: &[u8], id: &str) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(prefix.len() + id.len());
+    aad.extend_from_slice(prefix);
+    aad.extend_from_slice(id.as_bytes());
     aad
 }
 

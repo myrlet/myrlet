@@ -1719,6 +1719,146 @@ pub(crate) fn router(hub: Hub) -> Router {
             ),
         )
         .route(
+            "/v1/webhooks",
+            get(|| async {
+                Json(json!({
+                    "webhooks": [
+                        {
+                            "id": "dynamic-hook",
+                            "url": "https://hooks.example.test/dynamic",
+                            "events": ["task.failed"],
+                            "spaceId": "general",
+                            "taskId": null,
+                            "workerId": null,
+                            "enabled": true,
+                            "hasSecret": true,
+                            "hasBearerToken": false,
+                            "source": "dynamic",
+                            "createdAtMs": 10,
+                            "updatedAtMs": 20
+                        },
+                        {
+                            "id": "ops-alerts",
+                            "url": "http://127.0.0.1:9000/hook",
+                            "events": ["task.failed"],
+                            "spaceId": null,
+                            "taskId": null,
+                            "workerId": null,
+                            "enabled": false,
+                            "hasSecret": false,
+                            "hasBearerToken": true,
+                            "source": "static",
+                            "createdAtMs": null,
+                            "updatedAtMs": null
+                        }
+                    ]
+                }))
+            })
+            .post(|Json(body): Json<Value>| async move {
+                let has_secret = body.get("secret").is_some_and(|value| !value.is_null());
+                let has_bearer = body
+                    .get("bearerToken")
+                    .is_some_and(|value| !value.is_null());
+                (
+                    StatusCode::CREATED,
+                    Json(json!({
+                        "id": body["id"],
+                        "url": body["url"],
+                        "events": body["events"],
+                        "spaceId": body.get("spaceId").cloned().unwrap_or(Value::Null),
+                        "taskId": body.get("taskId").cloned().unwrap_or(Value::Null),
+                        "workerId": body.get("workerId").cloned().unwrap_or(Value::Null),
+                        "enabled": body["enabled"],
+                        "hasSecret": has_secret,
+                        "hasBearerToken": has_bearer,
+                        "source": "dynamic",
+                        "createdAtMs": 10,
+                        "updatedAtMs": 10
+                    })),
+                )
+            }),
+        )
+        .route(
+            "/v1/webhooks/:id",
+            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+                Json(json!({
+                    "id": id,
+                    "url": "https://hooks.example.test/dynamic",
+                    "events": ["task.failed"],
+                    "spaceId": "general",
+                    "taskId": null,
+                    "workerId": null,
+                    "enabled": true,
+                    "hasSecret": true,
+                    "hasBearerToken": false,
+                    "source": "dynamic",
+                    "createdAtMs": 10,
+                    "updatedAtMs": 20
+                }))
+            })
+            .patch(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 Json(body): Json<Value>| async move {
+                    let has_secret = body
+                        .get("secret")
+                        .is_none_or(|value| !value.is_null());
+                    let has_bearer = body
+                        .get("bearerToken")
+                        .is_some_and(|value| !value.is_null());
+                    Json(json!({
+                        "id": id,
+                        "url": body
+                            .get("url")
+                            .cloned()
+                            .unwrap_or_else(|| json!("https://hooks.example.test/dynamic")),
+                        "events": body
+                            .get("events")
+                            .cloned()
+                            .unwrap_or_else(|| json!(["task.failed"])),
+                        "spaceId": body.get("spaceId").cloned().unwrap_or(Value::Null),
+                        "taskId": body.get("taskId").cloned().unwrap_or(Value::Null),
+                        "workerId": body.get("workerId").cloned().unwrap_or(Value::Null),
+                        "enabled": body.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                        "hasSecret": has_secret,
+                        "hasBearerToken": has_bearer,
+                        "source": "dynamic",
+                        "createdAtMs": 10,
+                        "updatedAtMs": 30
+                    }))
+                },
+            )
+            .delete(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({ "id": id, "removed": true }))
+                },
+            ),
+        )
+        .route(
+            "/v1/event-subscriptions",
+            get(|| async {
+                Json(json!({
+                    "subscriptions": [{
+                        "id": "sub_0123456789abcdef0123456789abcdef",
+                        "principalKind": "admin",
+                        "principalId": "adm_1",
+                        "eventName": "task.failed",
+                        "filter": { "spaceId": "general" },
+                        "callbackUrl": "https://hooks.example.test/mcp",
+                        "expiresAtMs": 1_700_000_000_000_i64,
+                        "revokedAtMs": null
+                    }]
+                }))
+            }),
+        )
+        .route(
+            "/v1/event-subscriptions/:id",
+            axum::routing::delete(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({ "id": id, "removed": true }))
+                },
+            ),
+        )
+        .route(
             "/v1/events",
             get({
                 let event_frames = Arc::clone(&hub.event_frames);
@@ -1781,6 +1921,31 @@ pub(crate) async fn run(
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
+pub(crate) async fn run_with_stdin(
+    args: &[&str],
+    url: &str,
+    stdin: &str,
+) -> (ExitCode, String, String) {
+    let mut env = HashMap::new();
+    env.insert("MYRLET_HUB_URL".to_string(), url.to_string());
+    env.insert("MYRLET_ADMIN_TOKEN".to_string(), "admin-token".to_string());
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = myrlet::run_with_io_with_stdin(
+        &args,
+        |k| env.get(k).cloned(),
+        stdin,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await;
     (
         code,
         String::from_utf8(stdout).unwrap(),

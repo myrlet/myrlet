@@ -75,7 +75,9 @@ Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as
 
 ## Outbound webhooks
 
-The Hub can POST Myrlet's six unified high-signal notifications to external HTTP endpoints declared statically in `$MYRLET_HOME/hub/hub.yaml`, sharing the same Standard Webhooks format and in-memory dispatcher as dynamic Remote MCP `events/*` subscriptions. The static list is read at startup only: after editing it, restart the Hub. The event set, signing, retry bounds, and URL safety rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); the signing secret stays in that private file and is never logged or returned by the API.
+The Hub can POST Myrlet's six unified high-signal notifications to external HTTP endpoints, sharing the same Standard Webhooks format and in-memory dispatcher as dynamic Remote MCP `events/*` subscriptions. Endpoints can be declared statically in `$MYRLET_HOME/hub/hub.yaml` or managed dynamically in SQLite through the Admin API and CLI. The event set, URL safety rules, signing, retry bounds, and conflict rules are owned by [Hub outbound webhooks](../architecture/webhooks.md); secret and bearer-token values are never logged or returned by the API.
+
+Static entries are read at Hub startup only; after editing `hub.yaml`, restart the Hub. They remain read-only through the CLI/API, and a dynamic entry cannot reuse a static id:
 
 ```yaml
 webhooks:
@@ -94,6 +96,29 @@ webhooks:
 
 When the receiver requires `Authorization: Bearer` authentication, set `bearerToken`; it can be used alone or alongside `secret`, and is never logged or returned by the API.
 
+Dynamic webhooks take effect immediately without restarting the Hub. Manage them with an Admin credential:
+
+```bash
+myrlet list webhooks
+myrlet show webhook:ops-dynamic
+printf '%s\n' "$MYRLET_WEBHOOK_SECRET" | myrlet create webhook:ops-dynamic \
+  --url https://hooks.example.com/myrlet \
+  --event task.failed --event task.finished \
+  --space general --secret-stdin
+myrlet update webhook:ops-dynamic --url https://hooks.example.com/v2 --enabled
+myrlet update webhook:ops-dynamic --clear-secret
+myrlet delete webhook:ops-dynamic
+```
+
+Secrets are read only from standard input (`--secret-stdin` or `--bearer-token-stdin`), sealed in SQLite under `$MYRLET_HOME/hub/mcp-events.key`, and shown only as `hasSecret`/`hasBearerToken` booleans. A static `hub.yaml` id is read-only and collides with dynamic writes as `409 WebhookStaticConflict`; a duplicate dynamic id is `409 WebhookExists`. See the [CLI reference](../../skills/myrlet/references/cli.md) for every flag.
+
+Dynamic Remote MCP Events subscriptions can also be inspected and revoked by Admin:
+
+```bash
+myrlet list event-subscriptions
+myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
+```
+
 Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
 
 A receiver that answers 2xx within 10 s is done; otherwise the Hub retries transient errors (`408`/`425`/`429`/`5xx`/timeouts/transport) after 1 s, 5 s, and 15 s (releasing its concurrency slot during backoff so slow receivers never starve healthy ones) and then drops the notification with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects. Delivery is asynchronous, **best-effort**, and unordered: notifications are lightweight wake-up hints ("something changed") — delivery is not guaranteed, payloads are not guaranteed to match the latest state, and nothing is queued across a Hub restart. Always call the Hub API (`show`, `list`, or `owner brief`) to read authoritative state before acting.
@@ -101,11 +126,11 @@ A receiver that answers 2xx within 10 s is done; otherwise the Hub retries trans
 To check one endpoint on demand and inspect recent deliveries (Admin credential):
 
 ```bash
-myrlet webhook test ops-alerts
+myrlet webhook test ops-dynamic
 myrlet --json list webhook-deliveries
 ```
 
-`webhook test <id>` synchronously sends one `webhook.test` event with the configured bearer token and/or signature, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
+`webhook test <id>` synchronously sends one `webhook.test` event with the configured bearer token and/or signature to either a static or dynamic webhook, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
 
 ## Runtime settings
 

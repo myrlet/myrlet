@@ -18,6 +18,8 @@ pub enum Target {
     Role(String),
     Capability(String),
     Schedule(String),
+    Webhook(String),
+    EventSubscription(String),
     CredentialIssue,
     Credential(String),
     Policy,
@@ -41,6 +43,10 @@ impl Target {
             Some(("role", name)) => role_name(name).map(Self::Role),
             Some(("capability", name)) => capability_name(name).map(Self::Capability),
             Some(("schedule", id)) => schedule_id(id).map(Self::Schedule),
+            Some(("webhook", id)) => webhook_id(id).map(Self::Webhook),
+            Some(("event-subscription", id)) => {
+                event_subscription_id(id).map(Self::EventSubscription)
+            }
             Some(("credential", id)) => short_token("credential ID", id).map(Self::Credential),
             _ => match raw {
                 "credential" => Ok(Self::CredentialIssue),
@@ -64,6 +70,8 @@ impl Target {
             Self::Role(_) => "Role",
             Self::Capability(_) => "capability",
             Self::Schedule(_) => "schedule",
+            Self::Webhook(_) => "webhook",
+            Self::EventSubscription(_) => "event-subscription",
             Self::CredentialIssue => "credential",
             Self::Credential(_) => "credential",
             Self::Policy => "policy",
@@ -130,6 +138,16 @@ pub(super) fn webhook_id(raw: &str) -> Result<String, String> {
     }
     Err(format!(
         "a webhook id must match [a-z0-9][a-z0-9._-]* and be at most 64 characters, got {raw:?}"
+    ))
+}
+
+/// A deterministic MCP Events subscription id (`sub_` + 32 lowercase hex characters).
+pub(super) fn event_subscription_id(raw: &str) -> Result<String, String> {
+    if protocol::is_event_subscription_id(raw) {
+        return Ok(raw.to_string());
+    }
+    Err(format!(
+        "an event-subscription id must be sub_ followed by 32 lowercase hex characters, got {raw:?}"
     ))
 }
 
