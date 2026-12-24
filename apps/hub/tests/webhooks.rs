@@ -143,12 +143,13 @@ fn config_rejects_unsafe_webhook_urls_and_accepts_loopback() {
         Err(hub::ConfigError::InvalidWebhook(_))
     ));
     let accepted = load_yaml(
-        "webhooks:\n  - id: local\n    url: http://127.0.0.1:9000/hook\n    secret: s3cret\n    events: [task.failed]\n    spaceId: general\n",
+        "webhooks:\n  - id: local\n    url: http://127.0.0.1:9000/hook\n    secret: s3cret\n    bearerToken: local-token\n    events: [task.failed]\n    spaceId: general\n",
     )
     .unwrap();
     assert_eq!(accepted.webhooks.len(), 1);
     assert_eq!(accepted.webhooks[0].id, "local");
     assert!(accepted.webhooks[0].enabled);
+    assert!(!format!("{accepted:?}").contains("local-token"));
     assert_eq!(
         accepted.webhooks[0]
             .filter
@@ -172,6 +173,7 @@ async fn high_signal_events_use_standard_webhooks_and_filters() {
          chat.owner_mentioned, worker.offline, worker.pending_approval]\n\
          \x20 - id: failed-only\n\
          \x20   url: {base}/failed\n\
+         \x20   bearerToken: failed-token\n\
          \x20   events: [task.failed]\n\
          \x20 - id: wrong-space\n\
          \x20   url: {base}/wrong-space\n\
@@ -300,6 +302,10 @@ async fn high_signal_events_use_standard_webhooks_and_filters() {
         assert_eq!(captured.header("x-myrlet-event-id"), None);
     }
     let failed_task = failed[0];
+    assert_eq!(
+        failed_task.header("authorization"),
+        Some("Bearer failed-token")
+    );
     assert_eq!(failed_task.header("webhook-signature"), None);
     assert_eq!(failed_task.event(), "task.failed");
     let all_task_failed = all
@@ -317,8 +323,10 @@ async fn high_signal_events_use_standard_webhooks_and_filters() {
 
     let (_, workers) = hub.get_admin("/v1/workers").await;
     assert!(!workers.to_string().contains("top-secret"));
+    assert!(!workers.to_string().contains("failed-token"));
     let (_, health) = hub.get_admin("/v1/health").await;
     assert!(!health.to_string().contains("top-secret"));
+    assert!(!health.to_string().contains("failed-token"));
     let _ = worker_id;
 }
 
@@ -432,9 +440,11 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
          \x20 - id: ops\n\
          \x20   url: {base}/hook\n\
          \x20   secret: top-secret\n\
+         \x20   bearerToken: ops-bearer-token\n\
          \x20   events: [task.failed]\n\
          \x20 - id: off\n\
          \x20   url: {base}/off\n\
+         \x20   bearerToken: off-bearer-token\n\
          \x20   events: [task.failed]\n\
          \x20   enabled: false\n"
     );
@@ -493,6 +503,10 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
 
     let captured = recv(&mut seen).await;
     assert_eq!(captured.path, "/hook");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer ops-bearer-token")
+    );
     assert_eq!(captured.header("webhook-id"), Some(event_id.as_str()));
     let timestamp: i64 = captured
         .header("webhook-timestamp")
@@ -512,12 +526,18 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
     assert!(body["error"].is_null(), "{body}");
     let captured = recv(&mut seen).await;
     assert_eq!(captured.path, "/off");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer off-bearer-token")
+    );
     assert_eq!(captured.header("webhook-signature"), None);
 
     let (status, body) = hub.get_admin("/v1/webhook-deliveries").await;
     assert_eq!(status, 200, "{body}");
     let serialized = body.to_string();
-    assert!(!serialized.contains("top-secret"), "{serialized}");
+    for leaked in ["top-secret", "ops-bearer-token", "off-bearer-token"] {
+        assert!(!serialized.contains(leaked), "{leaked}: {serialized}");
+    }
     let deliveries = body["deliveries"].as_array().unwrap();
     assert_eq!(deliveries.len(), 2);
     assert_eq!(deliveries[0]["webhookId"], "off");

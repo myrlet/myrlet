@@ -26,6 +26,7 @@ fn raw(id: &str, url: &str, events: &[&str]) -> RawWebhook {
         id: id.to_owned(),
         url: url.to_owned(),
         secret: None,
+        bearer_token: None,
         events: events.iter().map(|event| (*event).to_owned()).collect(),
         space_id: None,
         task_id: None,
@@ -41,10 +42,22 @@ fn webhook(
     secret: Option<&str>,
     enabled: bool,
 ) -> Webhook {
+    webhook_with_bearer(id, url, events, secret, None, enabled)
+}
+
+fn webhook_with_bearer(
+    id: &str,
+    url: &str,
+    events: &[EventName],
+    secret: Option<&str>,
+    bearer_token: Option<&str>,
+    enabled: bool,
+) -> Webhook {
     let entry = RawWebhook {
         id: id.to_owned(),
         url: url.to_owned(),
         secret: secret.map(str::to_owned),
+        bearer_token: bearer_token.map(str::to_owned),
         events: events
             .iter()
             .map(|event| event.as_str().to_owned())
@@ -254,6 +267,58 @@ fn debug_never_prints_the_secret() {
 }
 
 #[test]
+fn debug_never_prints_the_bearer_token() {
+    let mut entry = raw("ops", "https://example.com/h", &["task.failed"]);
+    entry.bearer_token = Some("top-bearer-value".to_owned());
+    let webhooks = validate(vec![entry]).unwrap();
+    let rendered = format!("{webhooks:?}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(!rendered.contains("top-bearer-value"), "{rendered}");
+}
+
+#[test]
+fn validates_bearer_token_bounds_and_rejects_controls() {
+    let mut entry = raw("ops", "https://example.com/h", &["task.failed"]);
+    entry.bearer_token = Some("cursor-token".to_owned());
+    let validated = validate(vec![entry]).unwrap();
+    assert_eq!(
+        validated[0].bearer_token.as_ref().unwrap().bytes(),
+        b"cursor-token"
+    );
+
+    let mut longest = raw("ops", "https://example.com/h", &["task.failed"]);
+    longest.bearer_token = Some("t".repeat(512));
+    assert!(validate(vec![longest]).is_ok());
+
+    for invalid in [
+        String::new(),
+        "t".repeat(513),
+        "line\nbreak".to_owned(),
+        "carriage\rreturn".to_owned(),
+        "tab\there".to_owned(),
+        "nul\0byte".to_owned(),
+        "del\u{7f}".to_owned(),
+        "c1\u{85}".to_owned(),
+    ] {
+        let mut entry = raw("ops", "https://example.com/h", &["task.failed"]);
+        entry.bearer_token = Some(invalid.clone());
+        let error = validate(vec![entry]).unwrap_err();
+        assert!(error.contains("bearerToken"), "{error}");
+        if !invalid.is_empty() {
+            assert!(
+                !error.contains(&invalid),
+                "validation echoed token: {error}"
+            );
+        }
+    }
+
+    let mut leaking = raw("ops", "https://example.com/h", &["task.failed"]);
+    leaking.bearer_token = Some("leak-secret\nvalue".to_owned());
+    let error = validate(vec![leaking]).unwrap_err();
+    assert!(!error.contains("leak-secret"), "{error}");
+}
+
+#[test]
 fn yaml_defaults_enabled_true_and_rejects_unknown_keys() {
     let entry: RawWebhook =
         serde_saphyr::from_str("id: ops\nurl: https://example.com/h\nevents: [task.failed]\n")
@@ -264,6 +329,11 @@ fn yaml_defaults_enabled_true_and_rejects_unknown_keys() {
     )
     .unwrap();
     assert!(!entry.enabled);
+    let entry: RawWebhook = serde_saphyr::from_str(
+        "id: ops\nurl: https://example.com/h\nevents: [task.failed]\nbearerToken: yaml-token\n",
+    )
+    .unwrap();
+    assert_eq!(entry.bearer_token.as_deref(), Some("yaml-token"));
     let unknown: Result<RawWebhook, _> = serde_saphyr::from_str(
         "id: ops\nurl: https://example.com/h\nevents: [task.failed]\nextra: 1\n",
     );
@@ -641,11 +711,12 @@ async fn explicit_test_sends_signed_webhook_test_once_and_records_receipt() {
 async fn automatic_delivery_receipts_record_retries_and_never_leak_secret_or_body() {
     let (mut seen, url) = start_mock(&[500, 200], Duration::ZERO).await;
     let running = running(
-        vec![webhook(
+        vec![webhook_with_bearer(
             "ops",
             &url,
             &[WebhookEvent::TaskFailed],
             Some("top-secret"),
+            Some("top-bearer-token"),
             true,
         )],
         Timing {
@@ -670,13 +741,188 @@ async fn automatic_delivery_receipts_record_retries_and_never_leak_secret_or_bod
     assert!(receipt.latency_ms >= 5);
     assert_eq!(receipt.error, None);
     let serialized = serde_json::to_string(&receipts).unwrap();
-    for leaked in ["top-secret", "ABCDEFGHJKMNPQRS", &url] {
+    for leaked in ["top-secret", "top-bearer-token", "ABCDEFGHJKMNPQRS", &url] {
         assert!(
             !serialized.contains(leaked),
             "{leaked} leaked: {serialized}"
         );
     }
     assert_quiet(&mut seen).await;
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn delivers_bearer_token_alone_and_with_signature() {
+    let (mut seen, base) = start_mock(&[], Duration::ZERO).await;
+    let running = running(
+        vec![
+            webhook_with_bearer(
+                "bearer-only",
+                &format!("{base}/bearer"),
+                &[WebhookEvent::TaskFailed],
+                None,
+                Some("cursor-token"),
+                true,
+            ),
+            webhook_with_bearer(
+                "both",
+                &format!("{base}/both"),
+                &[WebhookEvent::TaskFailed],
+                Some("top-secret"),
+                Some("cursor-token"),
+                true,
+            ),
+        ],
+        Timing::default(),
+    )
+    .await;
+    running
+        .webhooks
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+
+    let mut deliveries = vec![recv(&mut seen).await, recv(&mut seen).await];
+    deliveries.sort_by(|a, b| a.path.cmp(&b.path));
+    assert_eq!(deliveries[0].path, "/hook/bearer");
+    assert_eq!(deliveries[1].path, "/hook/both");
+    for delivered in &deliveries {
+        assert_eq!(
+            delivered.header("authorization"),
+            Some("Bearer cursor-token")
+        );
+        assert!(delivered.header("webhook-id").is_some());
+        assert!(delivered.header("webhook-timestamp").is_some());
+    }
+    assert_eq!(deliveries[0].header("webhook-signature"), None);
+    let body = deliveries[1].json();
+    let timestamp: i64 = deliveries[1]
+        .header("webhook-timestamp")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        deliveries[1].header("webhook-signature"),
+        Some(
+            signature_header(
+                b"top-secret",
+                body["eventId"].as_str().unwrap(),
+                timestamp,
+                &deliveries[1].body
+            )
+            .as_str()
+        )
+    );
+    assert_quiet(&mut seen).await;
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn explicit_test_sends_bearer_token_alone_and_with_signature() {
+    let (mut seen, base) = start_mock(&[], Duration::ZERO).await;
+    let running = running(
+        vec![
+            webhook_with_bearer(
+                "bearer-only",
+                &format!("{base}/bearer"),
+                &[WebhookEvent::TaskFailed],
+                None,
+                Some("cursor-token"),
+                false,
+            ),
+            webhook_with_bearer(
+                "both",
+                &format!("{base}/both"),
+                &[WebhookEvent::TaskFailed],
+                Some("top-secret"),
+                Some("cursor-token"),
+                true,
+            ),
+        ],
+        Timing::default(),
+    )
+    .await;
+
+    let response = running.webhooks.test("bearer-only").await.unwrap();
+    assert_eq!(response.status_code, Some(200));
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/hook/bearer");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer cursor-token")
+    );
+    assert_eq!(captured.header("webhook-signature"), None);
+    assert_eq!(captured.json()["name"], "webhook.test");
+    assert_eq!(captured.json()["eventId"], response.event_id);
+
+    let response = running.webhooks.test("both").await.unwrap();
+    assert_eq!(response.status_code, Some(200));
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/hook/both");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer cursor-token")
+    );
+    let timestamp: i64 = captured
+        .header("webhook-timestamp")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        captured.header("webhook-signature"),
+        Some(
+            signature_header(b"top-secret", &response.event_id, timestamp, &captured.body).as_str()
+        )
+    );
+    assert_quiet(&mut seen).await;
+
+    let serialized =
+        serde_json::to_string(&running.webhooks.recent_deliveries().deliveries).unwrap();
+    for leaked in ["cursor-token", "top-secret"] {
+        assert!(
+            !serialized.contains(leaked),
+            "{leaked} leaked: {serialized}"
+        );
+    }
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn redirect_refusal_never_forwards_bearer_token() {
+    let (mut redirect_seen, redirect_url) = start_mock(&[], Duration::ZERO).await;
+    let (mut origin_seen, origin_base) =
+        start_mock_replies(&[(302, Some(&redirect_url))], Duration::ZERO).await;
+    let running = running(
+        vec![webhook_with_bearer(
+            "ops",
+            &format!("{origin_base}/hook"),
+            &[WebhookEvent::TaskFailed],
+            None,
+            Some("cursor-token"),
+            true,
+        )],
+        Timing {
+            timeout_ms: 1_000,
+            retry_delays_ms: &[5, 5, 5],
+        },
+    )
+    .await;
+    running
+        .webhooks
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+
+    let captured = recv(&mut origin_seen).await;
+    assert_eq!(captured.path, "/hook");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer cursor-token")
+    );
+    assert_quiet(&mut redirect_seen).await;
+    let receipts = wait_receipts(&running, 1).await;
+    assert_eq!(receipts[0].status_code, Some(302));
+    assert_eq!(receipts[0].error.as_deref(), Some("redirect refused"));
+    assert_eq!(receipts[0].attempts, 1);
+    assert!(!serde_json::to_string(&receipts)
+        .unwrap()
+        .contains("cursor-token"));
     running.stop().await;
 }
 

@@ -3,7 +3,8 @@
 //!
 //! Static entries come from `hub/hub.yaml` only. Dynamic subscription metadata comes from
 //! SQLite; delivery attempts, retries, and the recent receipt ring stay in memory. Secrets
-//! stay in memory, never appear in logs, and are never exposed on any route.
+//! and bearer tokens stay in memory, never appear in logs, and are never exposed on any
+//! route.
 
 pub mod config;
 mod delivery;
@@ -225,8 +226,9 @@ impl Webhooks {
     /// Synchronously send one `webhook.test` event to the named configured webhook, with
     /// no queue and no retries. Returns `None` when the id is not configured.
     ///
-    /// The configured secret signs the exact body when present; a webhook without a secret
-    /// receives no signature header. A disabled entry is still explicitly testable.
+    /// The configured secret signs the exact body when present, and a configured bearer
+    /// token adds `Authorization: Bearer <token>`. A disabled entry is still explicitly
+    /// testable.
     pub(crate) async fn test(&self, webhook_id: &str) -> Option<WebhookTestResponse> {
         let webhook = self
             .webhooks

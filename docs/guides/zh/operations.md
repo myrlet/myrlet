@@ -86,7 +86,13 @@ webhooks:
   - id: local-test
     url: http://127.0.0.1:9000/hook
     events: [inbox.attention_required]
+  - id: bearer-example
+    url: https://hooks.example.com/bearer
+    bearerToken: replace-with-your-bearer-token
+    events: [task.failed]
 ```
+
+当接收端要求 `Authorization: Bearer` 鉴权时，可设置 `bearerToken`；它可单独使用，也可与 `secret` 并存，且绝不会被记录到日志或通过 API 返回。
 
 每次投递都是 Standard Webhooks JSON `POST`（`{"eventId","name","timestamp","data","cursor":null}`），携带 `webhook-id`、`webhook-timestamp`；配置了 `secret` 时还会携带 `webhook-signature: v1,<base64>`（对 `"<eventId>.<timestamp>.<原始请求体>"` 计算 HMAC-SHA256）。请先校验签名再信任内容，并按 `webhook-id`（`eventId`）去重——同一次事件的重试会复用同一个 `eventId`。
 
@@ -99,7 +105,7 @@ myrlet webhook test ops-alerts
 myrlet --json list webhook-deliveries
 ```
 
-`webhook test <id>` 会携带已配置的签名同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
+`webhook test <id>` 会携带已配置的 bearer token 和/或签名同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
 
 ## 恢复 Admin 访问
 
