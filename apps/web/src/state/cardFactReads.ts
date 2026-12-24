@@ -1,6 +1,7 @@
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
 import { cardFacts, cardRound, cardRoundNumber, type CardRound } from "../model/triage";
+import { invalidateTaskCache, readCachedTask, readCachedTaskRound, seedTaskCache } from "./taskEntityCache";
 
 type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
@@ -29,6 +30,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
   }
 
   function invalidate(taskId: string | null) {
+    invalidateTaskCache(client, taskId);
     const ids = taskId === null ? new Set([...cache.keys(), ...active.keys()]) : [taskId];
     for (const id of ids) {
       if (cache.has(id) || active.has(id)) invalidated.set(id, Symbol());
@@ -37,6 +39,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
 
   function store(record: TaskRecord) {
     invalidated.delete(record.id);
+    seedTaskCache(client, record);
     cache.set(record.id, cardFacts(record));
     changed();
   }
@@ -45,7 +48,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     const current = () => active.get(id) === controller && !controller.signal.aborted;
     if (round !== null) {
       try {
-        const detail = await client.getTaskRound(id, round, controller.signal);
+        const detail = await readCachedTaskRound(client, id, round, controller.signal);
         const latest = wanted.get(id);
         if (current() && latest?.version === version && latest.round === round && latest.settled === settled &&
             detail.taskId === id && detail.number === round && (detail.endedAtMs !== null) === settled) {
@@ -61,7 +64,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     const revision = invalidated.get(id);
     if (current() && demand?.needsTask && demand.version === version) {
       try {
-        const response = await client.getTask(id, controller.signal);
+        const response = await readCachedTask(client, id, controller.signal);
         const latest = wanted.get(id);
         if (current() && latest?.needsTask && revision === invalidated.get(id) &&
             "task" in response && response.task.id === id && response.task.updatedAtMs >= latest.version) {
@@ -146,7 +149,9 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     for (const id of demand) {
       const task = byId.get(id);
       if (!task) continue;
-      const round = rounds.has(id) ? null : cardRoundNumber(task, expanded?.has(id));
+      // An open Idle task needs its own last plan even at normal canvas zoom.
+      const idlePlan = id === readingId && task.status === "idle" && task.rounds.knownSteps > 0;
+      const round = rounds.has(id) ? null : cardRoundNumber(task, idlePlan || expanded?.has(id));
       const needsTask = id !== readingId && (invalidated.has(id) || (cache.get(id)?.updatedAtMs ?? -1) < task.updatedAtMs);
       if (round === null && !needsTask) continue;
       wanted.set(id, { version: task.updatedAtMs, round, settled: task.status === "idle", needsTask });

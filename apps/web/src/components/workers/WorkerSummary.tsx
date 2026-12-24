@@ -1,11 +1,13 @@
 import { Button } from "../../shared/ui/Button";
+import { Tooltip } from "../../shared/ui/Tooltip";
 import { SpaceAccess, type SpaceAccessProps } from "./SpaceAccess";
 import { ModelGlyph } from "./ModelGlyph";
 import { WorkerMark } from "./WorkerMark";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { MenuItem } from "../../shared/ui/DropdownMenu";
 import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { useCopyFeedback } from "../../shared/hooks/useCopyFeedback";
 
 import type {
   PermissionTier,
@@ -110,9 +112,7 @@ export function WorkerDetailCanvas({
     });
   const detail = useWorkerDetail(worker.workerId, onFetchWorkerDetail, `${refreshRevision}/${workerRevision}`);
   const [json, setJson] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<number>(undefined);
-  useEffect(() => () => clearTimeout(copyTimer.current), []);
+  const { copied, flash: flashCopied } = useCopyFeedback();
   useEffect(() => {
     void detail.loadOnce();
   }, [detail.loadOnce]);
@@ -174,9 +174,7 @@ export function WorkerDetailCanvas({
                   onCopyText("Worker ID", worker.workerId);
                   return;
                 }
-                setCopied(true);
-                clearTimeout(copyTimer.current);
-                copyTimer.current = window.setTimeout(() => setCopied(false), 120);
+                flashCopied();
               }}
             >
               {worker.workerId}
@@ -380,12 +378,29 @@ export function WorkerDetailCanvas({
                         {(task.executorKind || model) && (
                           <span className="claim-fact claim-model">
                             {task.executorKind && (
-                              <span className="slot-harness-glyph" role="img" aria-label={`Harness · ${harnessName(task.executorKind)}`}
-                                title={`Harness · ${harnessName(task.executorKind)}`}>
-                                <HarnessGlyph kind={task.executorKind} />
-                              </span>
+                              <Tooltip label={`Harness · ${harnessName(task.executorKind)}`}>
+                                <button
+                                  type="button"
+                                  className="slot-harness-glyph"
+                                  aria-label={`Harness · ${harnessName(task.executorKind)}`}
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  <HarnessGlyph kind={task.executorKind} />
+                                </button>
+                              </Tooltip>
                             )}
-                            {model && <><ModelGlyph model={model} /><span className="truncate">{model}</span></>}
+                            {model && (
+                              <Tooltip label={`Model · ${model}`}>
+                                <button
+                                  type="button"
+                                  className="slot-model-glyph"
+                                  aria-label={`Model · ${model}`}
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  <ModelGlyph model={model} showTitle={false} />
+                                </button>
+                              </Tooltip>
+                            )}
                           </span>
                         )}
                         {progress && <span className="claim-fact" title={`${progress} steps across rounds`}>

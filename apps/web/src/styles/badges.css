@@ -1,14 +1,6 @@
-/* ===================================================================== */
 /* 4. Brand, Status Badges, Connection Pills & Dots                      */
-/* ===================================================================== */
 
-.brand-name {
-  font-size: var(--text-md);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-  white-space: nowrap;
-}
+.brand-name { font-size: var(--text-md); font-weight: 650; letter-spacing: -0.01em; color: var(--text-primary); white-space: nowrap; }
 
 .status-badge {
   display: inline-flex;
@@ -31,110 +23,47 @@
 
 /* Task status icon: a quiet, borderless 16px mark. Colour is a secondary cue;
    the icon shape and the English accessible name carry the state. */
-.status-badge[data-variant="icon"][data-tone] {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  line-height: 0;
-}
+.status-badge[data-variant="icon"][data-tone] { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 0; background: transparent; line-height: 0; }
 
-.status-badge[data-variant="icon"] .status-icon {
-  display: block;
-  width: 16px;
-  height: 16px;
-}
+.status-badge[data-variant="icon"] .status-icon { display: block; width: 16px; height: 16px; }
 
 /* Task status label: the same icon plus the short visible English label for the
    Inspector and the status filter menu. No pill or frame. */
-.status-badge[data-variant="labeled"][data-tone] {
-  height: auto;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  font-weight: 600;
-}
+.status-badge[data-variant="labeled"][data-tone] { height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; font-weight: 600; }
 
-.status-badge[data-variant="labeled"][data-compact="true"] {
-  gap: var(--space-1);
-  font-size: var(--text-2xs);
-}
+.status-badge[data-variant="labeled"][data-compact="true"] { gap: var(--space-1); font-size: var(--text-2xs); }
 
-.status-badge .status-icon {
-  flex: none;
-}
+.status-badge .status-icon { flex: none; }
 
-.status-badge .status-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.status-badge .status-label { overflow: hidden; text-overflow: ellipsis; }
 
-.status-badge[data-tone="draft"] {
-  color: var(--status-draft-fg);
-}
+.status-badge[data-tone="draft"] { color: var(--status-draft-fg); }
 
-.status-badge[data-tone="held"] {
-  color: var(--status-held-fg);
-}
+.status-badge[data-tone="held"] { color: var(--status-held-fg); }
 
-.status-badge[data-tone="queued"] {
-  color: var(--status-queued-fg);
-}
+.status-badge[data-tone="queued"] { color: var(--status-queued-fg); }
 
-.status-badge[data-tone="starting"] {
-  color: var(--status-starting-fg);
-}
+.status-badge[data-tone="starting"] { color: var(--status-starting-fg); }
 
-.status-badge[data-tone="running"] {
-  color: var(--status-running-fg);
-}
+.status-badge[data-tone="running"] { color: var(--status-running-fg); }
 
-.status-badge[data-tone="idle"] {
-  color: var(--status-idle-fg);
-}
+.status-badge[data-tone="idle"] { color: var(--status-idle-fg); }
 
-.status-badge[data-tone="closing"] {
-  color: var(--status-closing-fg);
-}
+.status-badge[data-tone="closing"] { color: var(--status-closing-fg); }
 
-.status-badge[data-tone="failed"] {
-  color: var(--status-cancelled-fg);
-}
+.status-badge[data-tone="failed"] { color: var(--status-cancelled-fg); }
 
-.status-badge[data-tone="finished"] {
-  color: var(--status-finished-fg);
-}
+.status-badge[data-tone="finished"] { color: var(--status-finished-fg); }
 
-.status-badge[data-tone="cancelled"] {
-  color: var(--status-cancelled-fg);
-}
+.status-badge[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
 
-.status-badge[data-tone="online"] {
-  color: var(--status-online-fg);
-  background: var(--status-online-bg);
-  border-color: var(--status-online-border);
-}
+.status-badge[data-tone="online"] { color: var(--status-online-fg); background: var(--status-online-bg); border-color: var(--status-online-border); }
 
-.status-badge[data-tone="offline"] {
-  color: var(--status-offline-fg);
-  background: var(--status-offline-bg);
-  border-color: var(--status-offline-border);
-}
+.status-badge[data-tone="offline"] { color: var(--status-offline-fg); background: var(--status-offline-bg); border-color: var(--status-offline-border); }
 
-.status-badge[data-tone="revoked"] {
-  color: var(--status-revoked-fg);
-  background: var(--status-revoked-bg);
-  border-color: var(--status-revoked-border);
-}
+.status-badge[data-tone="revoked"] { color: var(--status-revoked-fg); background: var(--status-revoked-bg); border-color: var(--status-revoked-border); }
 
-.status-badge[data-tone="pending"] {
-  color: var(--status-pending-fg);
-  background: var(--status-pending-bg);
-  border-color: var(--status-pending-border);
-}
+.status-badge[data-tone="pending"] { color: var(--status-pending-fg); background: var(--status-pending-bg); border-color: var(--status-pending-border); }
 
 .connection-pill {
   display: inline-flex;
@@ -154,22 +83,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.connection-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
+.connection-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 .connection-dot[data-state="online"] { color: var(--status-online-fg); }
 .connection-dot[data-state="offline"] { color: var(--status-offline-fg); }
 
-.connection-pill[data-state="connected"] {
-  color: var(--status-online-fg);
-  background: var(--status-online-bg);
-  border-color: var(--status-online-border);
-}
+.connection-pill[data-state="connected"] { color: var(--status-online-fg); background: var(--status-online-bg); border-color: var(--status-online-border); }
 
 .connection-pill[data-state="connecting"], .connection-pill[data-state="reconnecting"] {
   color: var(--status-queued-fg);
@@ -184,15 +103,7 @@
 }
 
 /* Keep the status and its name together even when the Worker name truncates. */
-.task-card-status {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-1);
-  font-weight: 600;
-  line-height: 1;
-  white-space: nowrap;
-}
+.task-card-status { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); font-weight: 600; line-height: 1; white-space: nowrap; }
 .task-card-status .status-icon { width: 1.2em; height: 1.2em; }
 .task-card-status[data-status="draft"] { color: var(--status-draft-fg); }
 .task-card-status[data-status="held"], .task-card-status[data-status="queued"] { color: var(--status-queued-fg); }
@@ -219,38 +130,15 @@
 }
 
 @media (forced-colors: active) {
-  .pi-brand-mark {
-    forced-color-adjust: none;
-    background-color: CanvasText;
-  }
+  .pi-brand-mark { forced-color-adjust: none; background-color: CanvasText; }
 }
 
-.worker-harness-pill-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 13px;
-  height: 13px;
-  flex: none;
-}
+.worker-harness-pill-icon { display: inline-grid; place-items: center; width: 13px; height: 13px; flex: none; }
 
-.worker-harness-pill-icon .worker-brand-mark,
-.worker-harness-pill-icon .worker-harness-mark {
-  width: 12px;
-  height: 12px;
-}
-.slot-harness-glyph {
-  display: inline-grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
+.worker-harness-pill-icon .worker-brand-mark, .worker-harness-pill-icon .worker-harness-mark { width: 12px; height: 12px; }
+.slot-harness-glyph { display: inline-grid; place-items: center; width: 14px; height: 14px; flex: none; }
 
-.slot-harness-glyph .worker-brand-mark,
-.slot-harness-glyph .worker-harness-mark {
-  width: 14px;
-  height: 14px;
-}
+.slot-harness-glyph .worker-brand-mark, .slot-harness-glyph .worker-harness-mark { width: 14px; height: 14px; }
 /* Worker identity remains separate from the connection dot and Harness. */
 .worker-mark {
   display: inline-grid;
@@ -261,35 +149,24 @@
   border-radius: 28%;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
-.worker-mark[data-initials]::before {
-  content: attr(data-initials);
-  font: 650 9px/1 var(--font-sans);
-  letter-spacing: -.04em;
-}
+.worker-mark[data-initials]::before { content: attr(data-initials); font: 650 9px/1 var(--font-sans); letter-spacing: -.04em; }
 .worker-mark svg { display: block; width: 13px; height: 13px; }
 .fleet-name .worker-mark[data-initials]::before, .context-identity > .worker-mark[data-initials]::before { font-size: 11px; }
 .fleet-name .worker-mark svg, .context-identity > .worker-mark svg { width: 16px; height: 16px; }
-.worker-mark[data-ink="0"] { color: light-dark(#495abe, #a4b2ff); }
-.worker-mark[data-ink="1"] { color: light-dark(#16736c, #7bcfc0); }
-.worker-mark[data-ink="2"] { color: light-dark(#8854a4, #cba4eb); }
-.worker-mark[data-ink="3"] { color: light-dark(#905837, #edb688); }
-.worker-mark[data-ink="4"] { color: light-dark(#246b9a, #82c4ed); }
-.worker-mark[data-ink="5"] { color: light-dark(#ac4967, #f0a1ba); }
+.worker-mark[data-ink="0"] { color: var(--worker-ink-0); }
+.worker-mark[data-ink="1"] { color: var(--worker-ink-1); }
+.worker-mark[data-ink="2"] { color: var(--worker-ink-2); }
+.worker-mark[data-ink="3"] { color: var(--worker-ink-3); }
+.worker-mark[data-ink="4"] { color: var(--worker-ink-4); }
+.worker-mark[data-ink="5"] { color: var(--worker-ink-5); }
 .fleet-name .worker-mark, .context-identity > .worker-mark { width: 24px; height: 24px; }
 .fleet-row .worker-mark + strong { margin-inline-end: auto; }
 
 /* Monochrome masks from @lobehub/icons-static-svg 1.107.0 (public/licenses/lobe-icons.txt). */
-.model-glyph {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--text-secondary);
-}
+.model-glyph { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; color: var(--text-secondary); }
 .model-glyph[data-family] { background: currentColor; mask: var(--model-mark) center / contain no-repeat; }
-.model-glyph[data-family="deepseek"] { --model-mark: url('../assets/model-icons/deepseek.svg'); color: light-dark(#3868dc, #82a8ff); }
-.model-glyph[data-family="claude"] { --model-mark: url('../assets/model-icons/claude.svg'); color: light-dark(#b35630, #e99365); }
+.model-glyph[data-family="deepseek"] { --model-mark: url('../assets/model-icons/deepseek.svg'); color: var(--model-deepseek-fg); }
+.model-glyph[data-family="claude"] { --model-mark: url('../assets/model-icons/claude.svg'); color: var(--model-claude-fg); }
 .model-glyph[data-family="openai"] { --model-mark: url('../assets/model-icons/openai.svg'); }
 .model-glyph[data-family="gemini"] { --model-mark: url('../assets/model-icons/gemini.svg'); color: var(--status-dispatched-fg); }
 .model-glyph[data-family="qwen"] { --model-mark: url('../assets/model-icons/qwen.svg'); color: var(--status-draft-fg); }
@@ -323,32 +200,37 @@
   color: var(--text-secondary);
 }
 .inbox-unread-pill svg { width: 1em; height: 1em; }
-.inbox-decision-pill[data-state="pending"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.inbox-decision-pill[data-state="answered"] {
-  color: var(--status-online-fg);
-}
-.triage-handle {
-  color: var(--text-primary);
-  font-weight: 550;
-}
+.inbox-decision-pill[data-state="pending"] { background: var(--accent-soft); color: var(--accent); }
+.inbox-decision-pill[data-state="answered"] { color: var(--status-online-fg); }
+.triage-handle { color: var(--text-primary); font-weight: 550; }
 
 /* ---------------- TaskCard Clickable Inbox Pills ----------------------- */
 
-.inbox-card-action {
-  position: relative;
-  z-index: 2;
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
-}
-.inbox-card-action:hover {
-  filter: brightness(0.95);
-}
-.inbox-card-action:active {
-  transform: scale(0.97);
-}
+.inbox-card-action { position: relative; z-index: 2; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, transform 120ms ease; }
+.inbox-card-action:hover { filter: brightness(0.95); }
+.inbox-card-action:active { transform: scale(0.97); }
 
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="critical"] { --level-color: var(--status-cancelled-fg); }
+
+.fleet-slots { display: flex; flex: 1; gap: var(--space-1); height: 6px; overflow: hidden; min-width: 0; border-radius: 3px; }
+.fleet-slots[data-continuous] { gap: 0; }
+.fleet-slots[data-continuous] span { min-width: 1px; border-radius: 0; }
+.fleet-strip .fleet-slots { flex-basis: 100px; }
+.fleet-slots span { flex: 1; background: var(--border-default); border-radius: 2px; }
+.fleet-slots [data-busy] { background: var(--status-dispatched-fg); }
+.fleet-slot-actions { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: var(--space-2); }
+.fleet-slot-actions > span { border-bottom: 1px dashed var(--border-default); }
+.fleet-slot-actions button {
+  display: grid; gap: var(--space-1); align-content: start; min-height: 32px; padding: var(--space-1) 0;
+  font-size: var(--type-fact); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  text-align: left; background: none; border: 0; cursor: pointer;
+}
+.fleet-slot-actions button:hover { background: var(--bg-hover); }
+.fleet-slot-actions i { height: 3px; background: var(--border-subtle); }
+.fleet-slot-actions b { display: block; height: 100%; background: currentColor; }
+.worker-draining-tag { color: var(--status-queued-fg); font-size: var(--type-meta); font-weight: 550; white-space: nowrap; }
+
+@media (pointer: coarse) {
+  .fleet-slot-actions button { min-height: calc(2 * var(--space-6)); }
+}

@@ -1,0 +1,117 @@
+import { lazy, Suspense, type RefObject } from "react";
+import type { TaskSpaceSummary } from "../../model/taskSpaces";
+import type { WorkspaceHub } from "../../state/workspaceHub";
+import type { SurfaceKind } from "../../state/useWorkspaceStore";
+import { ShortcutsModal } from "../ShortcutsModal";
+
+const WebhooksPanel = lazy(() => import("../WebhooksPanel").then((m) => ({ default: m.WebhooksPanel })));
+const AdminAccessPanel = lazy(() => import("../AdminAccessPanel").then((m) => ({ default: m.AdminAccessPanel })));
+const CapabilitiesPanel = lazy(() => import("../CapabilitiesPanel").then((m) => ({ default: m.CapabilitiesPanel })));
+const SpacesPanel = lazy(() => import("../SpacesPanel").then((m) => ({ default: m.SpacesPanel })));
+const PromptsModal = lazy(() => import("../prompts/PromptsModal").then((m) => ({ default: m.PromptsModal })));
+const RolesModal = lazy(() => import("../roles/RolesModal").then((m) => ({ default: m.RolesModal })));
+const SchedulesModal = lazy(() => import("../schedules/SchedulesModal").then((m) => ({ default: m.SchedulesModal })));
+
+const loading = <div role="status" className="surface-loading">Loading…</div>;
+
+export function WorkspaceAdminModals({
+  surface,
+  hub,
+  spaces,
+  canWrite,
+  settingsTriggerRef,
+  onClose,
+  onCopyText,
+}: {
+  readonly surface: SurfaceKind | undefined;
+  readonly hub: WorkspaceHub;
+  readonly spaces: readonly TaskSpaceSummary[];
+  readonly canWrite: boolean;
+  readonly settingsTriggerRef: RefObject<HTMLButtonElement | null>;
+  readonly onClose: () => void;
+  readonly onCopyText: (label: string, text: string) => void;
+}) {
+  return (
+    <>
+      <Suspense fallback={loading}>
+        {surface === "prompts" && (
+          <PromptsModal
+            refreshRevision={hub.refreshRevision}
+            clientRef={hub.clientRef}
+            spaces={spaces}
+            workers={hub.workers}
+            returnFocusRef={settingsTriggerRef}
+            onClose={onClose}
+            onCopyText={onCopyText}
+          />
+        )}
+
+        {surface === "roles" && (
+          <RolesModal
+            clientRef={hub.clientRef}
+            returnFocusRef={settingsTriggerRef}
+            onClose={onClose}
+            onCopyText={onCopyText}
+          />
+        )}
+
+        {surface === "schedules" && (
+          <SchedulesModal
+            clientRef={hub.clientRef}
+            returnFocusRef={settingsTriggerRef}
+            onClose={onClose}
+            onCopyText={onCopyText}
+          />
+        )}
+
+        {surface === "capabilities" && (
+          <CapabilitiesPanel
+            open
+            onClose={onClose}
+            capabilities={hub.capabilities}
+            canManage={hub.adminAuthorization === "confirmed"}
+            returnFocusRef={settingsTriggerRef}
+          />
+        )}
+
+        {surface === "spaces" && (
+          <SpacesPanel
+            revision={hub.spaceRevision}
+            open
+            onClose={onClose}
+            client={hub.clientRef.current}
+            canManage={hub.adminAuthorization === "confirmed"}
+            onMutated={() => void hub.refreshSnapshot()}
+            returnFocusRef={settingsTriggerRef}
+          />
+        )}
+
+        {surface === "webhooks" && hub.adminAuthorization === "confirmed" && hub.clientRef.current && (
+          <WebhooksPanel
+            client={hub.clientRef.current}
+            failSession={hub.failSession}
+            canTest={canWrite}
+            onClose={onClose}
+            returnFocusRef={settingsTriggerRef}
+          />
+        )}
+
+        {surface === "adminAccess" && (
+          <AdminAccessPanel
+            revision={hub.accessRevision}
+            open
+            onClose={onClose}
+            client={hub.clientRef.current}
+            returnFocusRef={settingsTriggerRef}
+          />
+        )}
+      </Suspense>
+
+      <ShortcutsModal
+        open={surface === "shortcuts"}
+        onClose={onClose}
+        returnFocusRef={settingsTriggerRef}
+      />
+    </>
+  );
+}

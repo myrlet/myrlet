@@ -71,6 +71,28 @@ function task() {
   });
 }
 
+it("shows the latest Idle steps before the result without marking them as live", async () => {
+  const hub = client();
+  const round = summary(1, 1_500, "idle");
+  vi.mocked(hub.getTaskRounds).mockResolvedValue({ rounds: [round], nextAfter: null });
+  vi.mocked(hub.getTaskRound).mockResolvedValue({
+    ...round, result: "Review requested",
+    progress: [
+      { index: 1, title: "Create PR", status: "done", estimateMin: 1 },
+      { index: 2, title: "Await review", status: "running", estimateMin: 1 },
+    ],
+  });
+  const idle = makeTaskRecord("t_rounds", {
+    status: "idle", rounds: emptyRoundStats({ observed: 1, settled: 1, knownSteps: 2, completedSteps: 1 }),
+  });
+  render(<History task={idle} clientRef={{ current: hub }} />);
+  const plan = await screen.findByRole("region", { name: "Execution plan · Round 1" });
+  const result = screen.getByRole("region", { name: "Round result" });
+  expect(plan.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(plan.textContent).toContain("Await review");
+  expect(plan.querySelector(".plan-status")).toBeNull();
+});
+
 it("lists Rounds ascending and reads the selected Round result", async () => {
   const hub = client();
   const clientRef = { current: hub };

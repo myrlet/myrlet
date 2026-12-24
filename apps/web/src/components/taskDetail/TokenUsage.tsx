@@ -49,15 +49,17 @@ export function TokenBar({ usage, compact }: { usage: TokenUsage; compact?: bool
           <span key={label} style={{ flexGrow: value, background: color }} />
         ))}
       </div>
-      <dl className="grid grid-cols-[1fr_auto] gap-y-1 tabular-nums">
+      <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 tabular-nums">
         {segments.map(({ label, value, color, note }) => (
           <div key={label} className="contents">
-            <dt>
+            <dt className="min-w-0">
               <i style={{ background: color }} />
-              {label}
-              {note && <span className="text-muted"> ({note})</span>}
+              <span className="min-w-0 break-words">
+                {label}
+                {note && <span className="text-muted"> ({note})</span>}
+              </span>
             </dt>
-            <dd className="text-right font-mono text-ink" title={NUMBER_FMT.format(value)}>
+            <dd className="whitespace-nowrap text-right font-mono text-ink" title={NUMBER_FMT.format(value)}>
               {formatTokens(value)}
             </dd>
           </div>

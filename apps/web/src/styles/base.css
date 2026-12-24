@@ -1,30 +1,12 @@
-/* ===================================================================== */
 /* 1. Reset & Base                                                       */
-/* ===================================================================== */
 
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-}
+*, *::before, *::after { box-sizing: border-box; }
 
-html,
-body,
-#root {
-  width: 100%;
-  max-width: 100%;
-  height: 100%;
-}
+html, body, #root { width: 100%; max-width: 100%; height: 100%; }
 
-html,
-body {
-  overflow-x: hidden;
-}
+html, body { overflow-x: hidden; }
 
-#root {
-  min-width: 0;
-  overflow: hidden;
-}
+#root { min-width: 0; overflow: hidden; }
 
 body {
   margin: 0;
@@ -38,79 +20,33 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-h1,
-h2,
-h3,
-h4,
-p,
-dl,
-dd {
-  margin: 0;
-}
+h1, h2, h3, h4, p, dl, dd { margin: 0; }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-}
+button, input, select, textarea { font: inherit; color: inherit; }
 
-button {
-  cursor: pointer;
-}
+button { cursor: pointer; }
 
-a {
-  color: var(--accent);
-  text-decoration: none;
-}
+a { color: var(--accent); text-decoration: none; }
 
-a:hover {
-  text-decoration: underline;
-}
+a:hover { text-decoration: underline; }
 
-::selection {
-  background: var(--bg-selected);
-  color: var(--text-primary);
-}
+::selection { background: var(--bg-selected); color: var(--text-primary); }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--border-strong) 78%, transparent) transparent;
-}
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--border-strong) 78%, transparent) transparent; }
 
 :where(a, button, summary, [tabindex]):focus:not(:focus-visible) { outline: none; }
-:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* Non-interactive dialog containers receive programmatic focus on open; keep
    focus rings on real interactive controls rather than framing the whole window. */
-[role="dialog"][tabindex="-1"]:focus,
-[role="dialog"][tabindex="-1"]:focus-visible {
-  outline: none;
-}
+[role="dialog"][tabindex="-1"]:focus, [role="dialog"][tabindex="-1"]:focus-visible { outline: none; }
 
-.session-restoring {
-  height: 100dvh;
-  overflow: auto;
-  display: grid;
-  place-items: safe center;
-  padding: var(--space-6);
-  background: var(--bg-canvas);
-}
+.session-restoring { height: 100dvh; overflow: auto; display: grid; place-items: safe center; padding: var(--space-6); background: var(--bg-canvas); }
 
 /* Delay the indicator, never the workspace. Keep the clock across the HTML/React handoff. */
-#root:has(> .session-restoring[role="status"]) {
-  animation: fade-in var(--duration-fast) var(--ease-out) 200ms backwards;
-}
+#root:has(> .session-restoring[role="status"]) { animation: fade-in var(--duration-fast) var(--ease-out) 200ms backwards; }
 
-.session-restoring[role="status"] .session-restoring-title {
-  margin: 0;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
+.session-restoring[role="status"] .session-restoring-title { margin: 0; color: var(--text-secondary); font-weight: 500; }
 
 .session-restoring-card {
   display: flex;
@@ -123,23 +59,11 @@ a:hover {
   text-align: center;
 }
 
-.session-restoring-title {
-  margin: 0;
-  font-size: var(--text-md);
-  font-weight: 600;
-  color: var(--text-primary);
-}
+.session-restoring-title { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--text-primary); }
 
-.session-restoring-sub {
-  margin: 0;
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-}
+.session-restoring-sub { margin: 0; font-size: var(--text-xs); color: var(--text-secondary); }
 
-.session-restoring-actions {
-  display: flex;
-  gap: var(--space-2);
-}
+.session-restoring-actions { display: flex; gap: var(--space-2); }
 
 @keyframes fade-in {
   from { opacity: 0; }
@@ -147,71 +71,67 @@ a:hover {
 }
 
 @keyframes toast-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.spin {
-  animation: icon-spin 900ms linear infinite;
-}
+.spin { animation: icon-spin 900ms linear infinite; }
 
 @keyframes icon-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
+  .spin { animation: none; }
 }
 
 @supports selector(::-webkit-scrollbar) {
-  * {
-    scrollbar-width: auto;
-    scrollbar-color: auto;
-  }
-  *::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  *::-webkit-scrollbar-thumb {
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    background: var(--border-strong);
-  }
-  *::-webkit-scrollbar-button {
-    display: none;
-    width: 0;
-    height: 0;
-  }
-  *::-webkit-scrollbar-corner {
-    background: transparent;
-  }
+  * { scrollbar-width: auto; scrollbar-color: auto; }
+  *::-webkit-scrollbar { width: 6px; height: 6px; }
+  *::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: var(--radius-md); background: var(--border-strong); }
+  *::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  *::-webkit-scrollbar-corner { background: transparent; }
 }
-::view-transition-group(*) {
-  animation-duration: var(--duration-base);
-  animation-timing-function: var(--ease-drawer);
-}
-::view-transition-old(root) {
-  animation-duration: var(--duration-fast);
-  animation-timing-function: var(--ease-out);
-}
-::view-transition-new(root) {
-  animation-duration: var(--duration-base);
-  animation-timing-function: var(--ease-out);
-}
+::view-transition-group(*) { animation-duration: var(--duration-base); animation-timing-function: var(--ease-drawer); }
+::view-transition-old(root) { animation-duration: var(--duration-fast); animation-timing-function: var(--ease-out); }
+::view-transition-new(root) { animation-duration: var(--duration-base); animation-timing-function: var(--ease-out); }
 @media (prefers-reduced-motion: reduce) {
-  ::view-transition-group(*),
-  ::view-transition-old(*),
-  ::view-transition-new(*) {
-    animation: none;
-  }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none; }
+}
+
+/* Shared semantic helpers (replaces legacy styles/utilities.css; .inline/.truncate belong to Tailwind). */
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.tabular { font-variant-numeric: tabular-nums; }
+
+.muted, .cell-empty { color: var(--text-muted); }
+
+.pane-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 220px;
+  height: 100%;
+  padding: var(--space-6);
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.pane-empty-title { color: var(--text-primary); font-size: var(--text-md); font-weight: 600; }
+
+.header-spacer { flex: 1 1 auto; min-width: var(--space-1); }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

@@ -120,7 +120,7 @@ export function WorkspaceViewStack({
     <div className="workspace-split" inert={surface === "documents" || undefined} data-view="board" data-projection={projection}>
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
-          <div className="workspace-view-layer" inert={!boardMode && !historyOpen ? true : undefined}>
+          <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
             <div className="topology-column" data-history-only={historyOnly || undefined}>
               <div className="topology-canvas-pane" inert={historyOpen || undefined}>
                 {projection === "topology" ? (

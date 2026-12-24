@@ -1,19 +1,14 @@
-import "./taskDetail/task-detail.css";
-import "./taskDetail/DetailSection.css";
-import "./taskDetail/TaskDiagnostics.css";
 import "./taskDetail/raw-logs.css";
-import "./taskDetail/execution-feedback.css";
-import "../styles/round-history.css";
-import "./taskDetail/context.css";
 import "./taskDetail/task-workbench.css";
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { Activity, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Activity as ActivityIcon, ArrowDown, ArrowLeft, ArrowUp, History, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Undo2 } from "lucide-react";
 import { sourceTitle } from "../model/taskRelations";
 import { taskStateMeta } from "../format";
 import { TaskStatusIcon } from "./StatusBadge";
 import { hasResult } from "../model/taskResult";
-import { isLiveState, isTaskTerminal } from "../model/taskState";
+import { isLiveState } from "../model/taskState";
+import { cardRoundNumber } from "../model/triage";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { DialogClose } from "../shared/ui/Dialog";
@@ -23,19 +18,16 @@ import { Tooltip } from "../shared/ui/Tooltip";
 import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
-import { ExecutionRecord } from "./taskDetail/ExecutionRecord";
-import { ResultAndArtifacts } from "./taskDetail/ResultAndArtifacts";
+import { TaskOverview } from "./taskDetail/TaskOverview";
 import { useRoundDetail, useTaskRoundHistory } from "../state/useRoundHistory";
-import { QueueDiagnostic } from "./taskDetail/QueueDiagnostic";
 import { RoundList } from "./taskDetail/RoundList";
 import { hasTaskInstructions, TaskInstructions } from "./taskDetail/TaskInstructions";
 import { RoundHistoryView } from "./taskDetail/RoundHistoryView";
-import { BlockerDiagnostic, CancellationDiagnostic } from "./taskDetail/TaskDiagnostics";
 import { reportPosition, useReportPosition } from "./taskDetail/useReportPosition";
 import { TaskContext } from "./taskDetail/TaskContext";
 
-const executionModes = ["Deliverables", "Round history", "Activity"] as const;
-type Mode = (typeof executionModes)[number] | "Instructions";
+const modes = ["Overview", "Activity"] as const;
+type Mode = (typeof modes)[number];
 interface RelationPosition {
   id: string;
   target: string;
@@ -75,8 +67,6 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     outgoing.client === clientRef.current && outgoing.access === hub.accessRevision ? outgoing : null;
   const task = selected ?? previous?.task;
   const switching = !!previous;
-  const inline = task?.kind === "execution" && isTaskTerminal(task) && task.status !== "cancelled" &&
-    (task.rounds.observed > 0 || task.activityCount > 0);
   useLayoutEffect(() => {
     if (outgoing && !switching) setOutgoing(null);
   }, [outgoing, switching]);
@@ -91,14 +81,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   }
   // A coordination Task has no Activity, Rounds, or Deliverable content to read.
   const coordination = task?.kind === "coordination";
-  const hasInstructions = task && (task.status === "draft" || hasTaskInstructions(task));
-  const modes: readonly Mode[] = hasInstructions ? [...executionModes, "Instructions"] : executionModes;
+  const hasInstructions = task && hasTaskInstructions(task);
   const [choice, setChoice] = useState<{
     id: string;
     mode: Mode;
     round?: number;
     activityFilter?: "all";
-    focusSeq?: number;
     report?: ReturnType<typeof reportPosition>;
     roundPosition?: { number: number; position: ReturnType<typeof reportPosition> };
     expanded?: boolean;
@@ -117,49 +105,46 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     }
     const restore = restoring.current;
     setChoice((previous) => {
-      if (previous?.id === task.id && (previous.mode !== "Instructions" || hasInstructions)) return previous;
-      if (restore?.id === task.id && (restore.mode !== "Instructions" || hasInstructions)) {
+      if (previous?.id === task.id) return previous;
+      if (restore?.id === task.id) {
         return { id: task.id, mode: restore.mode, round: restore.round, expanded: restore.expanded };
       }
-      if (task.status === "draft" && hasInstructions) return { id: task.id, mode: "Instructions" };
-      return { id: task.id, mode: isTaskTerminal(task) ? "Deliverables" : "Activity" };
+      const live = task.status === "starting" || task.status === "running" || task.status === "closing";
+      return { id: task.id, mode: live ? "Activity" : "Overview" };
     });
-  }, [task, hasInstructions]);
+  }, [task]);
   const mode = choice?.id === task?.id ? choice?.mode : null;
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
   const saved = choice?.report;
-  const showBlockers = task?.status === "held" && task.activityCount === 0 && task.blockedBy.length > 0;
-  const showQueue = task?.status === "queued" && task.activityCount === 0 && !!clientRef.current;
-  const queueInReader = mode === "Activity" && showQueue;
-  const activityLabel = showBlockers ? "Blockers" : showQueue ? "Queue" : "Activity";
-  const blockersInReader = mode === "Activity" && showBlockers;
+  const queueInReader = mode === "Overview" && task?.status === "queued" && !!clientRef.current;
+  const blockersInReader = mode === "Overview" && task?.status === "held" && task.blockedBy.length > 0;
   const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
-  const cancelledWithoutOutput = task?.status === "cancelled" && !hasOutput;
   const total = reading?.order.length ?? 0;
   const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task) } : null;
-  const selectedRound = choice?.round ?? task?.rounds.current ?? task?.rounds.observed ?? 0;
+  const selectedRound = choice?.id === task?.id ? choice?.round : undefined;
+  const scoped = mode === "Activity" && selectedRound != null;
   const history = useTaskRoundHistory(task, clientRef);
   const roundRead = useRoundDetail({
     taskId: task?.id ?? null,
     number: selectedRound || null,
     clientRef,
-    active: mode === "Round history",
+    active: scoped,
     revision: task ? [task.updatedAtMs, task.rounds.settled, task.rounds.knownSteps, task.rounds.completedSteps].join(":") : 0,
   });
-  const readerSelector = mode === "Round history" ? ".round-history-detail"
-    : `.bench-reader[aria-label="${coordination ? "Coordination group" : mode === "Activity" ? activityLabel : mode}"]`;
-  const readingReport = mode === "Deliverables" || mode === "Round history";
-  const savedRound = choice?.roundPosition?.number === selectedRound ? choice.roundPosition.position : undefined;
-  useReportPosition(split, readingReport ? readerSelector : undefined, mode === "Round history" ? savedRound : saved,
-    mode === "Round history" ? `${task?.id}/${selectedRound}` : task?.id);
+  const readerSelector = scoped ? ".round-history-detail"
+    : `.bench-reader[aria-label="${coordination ? "Coordination group" : mode}"]`;
+  const readingReport = mode === "Overview" || scoped;
+  const savedRound = choice?.roundPosition?.number === selectedRound ? choice?.roundPosition?.position : undefined;
+  useReportPosition(split, readingReport ? readerSelector : undefined, scoped ? savedRound : saved,
+    scoped ? `${task?.id}/${selectedRound}` : task?.id);
   function visitRelation(next: string) {
     if (!reading || reading.id === next) return;
     const pane = split.current;
     trail.current[reading.stack.length] = {
       id: reading.id, target: next, mode: mode ?? "Activity",
       expanded: !!pane?.querySelector('.context-toggle[aria-expanded="true"]'),
-      round: mode === "Round history" ? selectedRound : choice?.round,
+      round: selectedRound,
       readerTop: pane?.querySelector<HTMLElement>(readerSelector)?.scrollTop ?? 0,
       contextTop: pane?.querySelector(".bench-context")?.scrollTop ?? 0,
       sharedTop: pane?.scrollTop ?? 0,
@@ -181,41 +166,34 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     const position = restoring.current;
     const pane = split.current;
     if (switching || !pane || !position || task?.id !== position.id) return;
-    if (mode === "Round history" && !roundRead.detail && !roundRead.error) return;
+    if (scoped && !roundRead.detail && !roundRead.error) return;
     restoring.current = null;
     const rail = pane.querySelector<HTMLElement>(".bench-context");
     if (rail) rail.scrollTop = position.contextTop;
     const trigger = Array.from(pane.querySelectorAll<HTMLButtonElement>("[data-relation-id]"))
       .find(button => button.dataset.relationId === position.target);
     trigger?.focus({ preventScroll: true });
-    if (mode === "Activity" && !showBlockers) return;
+    if (mode === "Activity" && !scoped) return;
     const body = pane.querySelector<HTMLElement>(readerSelector);
     if (body) body.scrollTop = position.readerTop;
     pane.scrollTop = position.sharedTop;
-  }, [switching, mode, task?.id, roundRead.detail, roundRead.error, showBlockers, readerSelector]);
-  const changeMode = (next: Mode, round = choice?.round, activityFilter?: "all", focusSeq?: number) => {
+  }, [switching, mode, task?.id, roundRead.detail, roundRead.error, scoped, readerSelector]);
+  function changeMode(next: Mode, round: number | null = selectedRound ?? null, activityFilter?: "all") {
+    if (!id || (mode === next && (selectedRound ?? null) === round && !activityFilter)) return;
     restoring.current = null;
     const pane = split.current;
     const reader = readingReport && next !== mode ? pane?.querySelector<HTMLElement>(readerSelector) : null;
     const position = reader && pane ? reportPosition(reader, pane) : undefined;
-    const report = mode === "Deliverables" && position ? position : saved;
-    const roundPosition = mode === "Round history" && position ? { number: selectedRound, position }
-      : round != null && round !== selectedRound ? undefined : choice?.roundPosition;
-    // On phones the rail and the reader share a scrollport. Leave the Activity
-    // reader's own follow/restore behavior in control when returning to it.
-    if (split.current && (next !== "Activity" || showBlockers) && (next !== mode || (round != null && round !== selectedRound))) {
-      split.current.scrollTop = 0;
-    }
-    if (id) setChoice({ id, mode: next, round, report, roundPosition, activityFilter, focusSeq });
-  };
-  const currentRound = task?.rounds.current;
-  function openView(next: Mode, round?: number, activityFilter?: "all", focusSeq?: number) {
-    changeMode(next, round, activityFilter, focusSeq);
-    tabs.current?.querySelectorAll("button")[modes.indexOf(next)]?.focus({ preventScroll: true });
+    const report = mode === "Overview" && position ? position : saved;
+    const roundPosition = scoped && position && round === selectedRound ? { number: selectedRound, position }
+      : round === selectedRound ? choice?.roundPosition : undefined;
+    if (pane) pane.scrollTop = 0;
+    setChoice({ id, mode: next, round: round ?? undefined, report, roundPosition, activityFilter });
   }
-  function openPlan() {
-    if (currentRound == null) return;
-    openView("Round history", currentRound);
+  const planRound = task && cardRoundNumber(task, true);
+  function openView(next: Mode, round?: number | null, filter?: "all") {
+    changeMode(next, round, filter);
+    tabs.current?.querySelectorAll("button")[modes.indexOf(next)]?.focus({ preventScroll: true });
   }
   return (
     <WorkbenchShell
@@ -316,7 +294,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 tabIndex={mode === item ? 0 : -1}
                 onClick={() => changeMode(item)}
               >
-                {item === "Activity" ? activityLabel : item}
+                {item}
                 {item === "Activity" && task && task.activityCount > 0 && <span className="tabular text-muted">{task.activityCount}</span>}
               </button>
             ))}
@@ -342,7 +320,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
         />
       )}
       {task && (mode || coordination) ? (
-        <div ref={split} data-rounds={mode === "Round history" || undefined} className="bench-split" key={task.id} inert={switching} aria-busy={switching || undefined}>
+        <div ref={split} className="bench-split" key={task.id} inert={switching} aria-busy={switching || undefined}>
           <TaskContext
             task={task}
             hub={previous ? { ...hub, selectedTree: previous.tree } : hub}
@@ -350,26 +328,13 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             blockersInReader={blockersInReader}
             queueInReader={queueInReader}
             initiallyExpanded={choice?.expanded}
-            cancellationInReader={cancelledWithoutOutput && mode === "Deliverables"}
-            compact={
-              mode === "Round history" || blockersInReader || queueInReader || isLiveState(task) ||
-              (task.kind === "execution" && isTaskTerminal(task))
-            }
+            cancellationInReader={mode === "Overview" && task.status === "cancelled"}
+            compact={!coordination}
             onSelect={visitRelation}
-            onOpenPlan={mode === "Round history" && selectedRound === currentRound ? undefined : openPlan}
+            onOpenPlan={planRound && !(scoped && selectedRound === planRound) ? () => openView("Activity", planRound) : undefined}
             onInspectWorkers={onInspectWorkers}
-          >
-            {!coordination && task.rounds.observed > 0 && (
-              <RoundList
-                task={task}
-                history={history}
-                active={mode === "Round history"}
-                selectedNumber={selectedRound}
-                selectedDetail={roundRead.detail}
-                select={(round) => changeMode("Round history", round)}
-              />
-            )}
-          </TaskContext>
+            overviewRounds={history.rounds}
+          />
           {coordination ? (
             <section className="bench-reader detail-body" aria-label="Coordination group">
               <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
@@ -383,74 +348,40 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             </section>
           ) : (
             <>
-              <Activity mode={mode === "Round history" ? "visible" : "hidden"}>
-                <section className="bench-reader detail-body" role="tabpanel" aria-label="Round history">
-                  <RoundHistoryView
-                    task={task}
-                    read={roundRead}
-                    available={clientRef.current !== null}
-                    selectedNumber={selectedRound}
-                    rounds={history.rounds}
-                    clientRef={clientRef}
-                    activityHint={hub.activityHint}
-                    onLatest={() => {
-                      setChoice({ id: task.id, mode: "Round history", report: saved });
-                      tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
-                    }}
-                    onCopyText={onCopyText}
-                  />
-                </section>
-              </Activity>
-              {(mode === "Deliverables" || saved) && (
-                <Activity mode={mode === "Deliverables" ? "visible" : "hidden"}>
-                  <section className="bench-reader detail-body" role="tabpanel" aria-label="Deliverables">
-                    <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
-                      {cancelledWithoutOutput ? (
-                        <section className="cancelled-output" aria-label="Cancellation details">
-                          <CancellationDiagnostic task={task} />
-                          <p>No deliverables recorded.</p>
-                          <div className="cancelled-output-links">
-                            {task.rounds.observed > 0 && (
-                              <button type="button" className="task-section-link" onClick={() => openView("Round history", task.rounds.observed)}>
-                                <History size={14} aria-hidden />View last round
-                              </button>
-                            )}
-                            {task.activityCount > 0 && (
-                              <button type="button" className="task-section-link" onClick={() => openView("Activity")}>
-                                <ActivityIcon size={14} aria-hidden />View activity
-                              </button>
-                            )}
-                          </div>
-                        </section>
-                      ) : inline && !hasOutput ? <p className="reading-empty-record" role="status">No deliverables recorded.</p>
-                        : <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />}
-                      {inline && <ExecutionRecord key={task.id} task={task} history={history} clientRef={clientRef} onCopyText={onCopyText}
-                        hint={hub.activityHint} openRound={number => openView("Round history", number)} openActivity={seq => openView("Activity", undefined, "all", seq)} />}
-                    </div>
+              {(mode === "Overview" || saved) && (
+                <Activity mode={mode === "Overview" ? "visible" : "hidden"}>
+                  <section className="bench-reader detail-body" role="tabpanel" aria-label="Overview">
+                    <TaskOverview task={task} hub={hub} active={mode === "Overview"} hasOutput={!!hasOutput}
+                      rounds={history.rounds}
+                      onCopyText={onCopyText} onSelect={visitRelation} onInspectWorkers={onInspectWorkers}
+                      openActivity={round => openView("Activity", round ?? null, "all")} />
                   </section>
                 </Activity>
               )}
-              {(mode === "Activity" || mode === "Instructions") && (
-                <section className="bench-reader detail-body" role="tabpanel" aria-label={mode === "Activity" ? activityLabel : mode} key={mode}>
-                  <div className={`bench-column mx-auto flex min-h-full w-full flex-col px-4 md:px-8 ${
-                    mode === "Activity" && !blockersInReader && !queueInReader ? "pt-1 pb-6" : "py-6"
-                  }`}>
-                    {queueInReader ? (
-                      <QueueDiagnostic task={task} hub={hub} onInspect={onInspectWorkers} />
-                    ) : blockersInReader ? (
-                      <BlockerDiagnostic
+              {mode === "Activity" && (
+                <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity" data-scoped={scoped || undefined}>
+                  {task.rounds.observed > 0 && (
+                    <div className="activity-round-strip">
+                      <RoundList
                         task={task}
-                        snapshots={hub.tasks}
-                        tree={hub.selectedTree}
-                        onSelect={visitRelation}
-                        connected={hub.connection === "connected"}
+                        history={history}
+                        active={scoped}
+                        selectedNumber={selectedRound ?? task.rounds.observed}
+                        selectedDetail={roundRead.detail}
+                        select={round => changeMode("Activity", round)}
+                        selectAll={() => changeMode("Activity", null)}
                       />
-                    ) : mode === "Instructions" ? (
-                      <TaskInstructions task={task} onCopyText={onCopyText} />
-                    ) : (
+                    </div>
+                  )}
+                  {scoped ? (
+                    <RoundHistoryView task={task} read={roundRead} available={clientRef.current !== null}
+                      selectedNumber={selectedRound} rounds={history.rounds} clientRef={clientRef}
+                      activityHint={hub.activityHint} onLatest={() => openView("Activity", task.rounds.observed)}
+                      onCopyText={onCopyText} />
+                  ) : (
+                    <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-1 pb-6 md:px-8">
                       <InlineExecutionDetails
                         initialFilter={choice?.activityFilter}
-                        focusSeq={choice?.focusSeq}
                         rounds={history.rounds}
                         task={task}
                         clientRef={clientRef}
@@ -458,12 +389,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                         fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
                           label: hasOutput ? "View deliverables" : "View instructions",
                           text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
-                          open: () => openView(hasOutput ? "Deliverables" : "Instructions"),
+                          open: () => openView("Overview"),
                         } : undefined}
                         onCopyText={onCopyText}
                       />
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </section>
               )}
             </>

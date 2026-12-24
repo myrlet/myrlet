@@ -1,6 +1,6 @@
 import { flushSync } from "react-dom";
 
-let current: ViewTransition | undefined;
+const activeTransitions = new WeakMap<HTMLElement, ViewTransition>();
 
 /** Name only the live cards intersecting each projection's actual scrollport. */
 function markVisible(root: HTMLElement) {
@@ -28,10 +28,11 @@ function markVisible(root: HTMLElement) {
 /** An absent update means the operator reselected the still-visible layout
  * before a pending transition reached its update callback. */
 export function switchCanvasLayout(root: HTMLElement | null, update?: () => void) {
-  if (current) {
-    current.skipTransition();
-    current = undefined;
-    for (const previous of root?.querySelectorAll<HTMLElement>('[style*="view-transition-name"]') ?? []) {
+  const prior = root ? activeTransitions.get(root) : undefined;
+  if (prior && root) {
+    prior.skipTransition();
+    activeTransitions.delete(root);
+    for (const previous of root.querySelectorAll<HTMLElement>('[style*="view-transition-name"]')) {
       previous.style.removeProperty("view-transition-name");
     }
   }
@@ -42,15 +43,15 @@ export function switchCanvasLayout(root: HTMLElement | null, update?: () => void
   }
   const cards = markVisible(root);
   const transition = document.startViewTransition(() => {
-    if (current !== transition || !root.isConnected) return;
+    if (activeTransitions.get(root) !== transition || !root.isConnected) return;
     flushSync(update);
     cards.push(...markVisible(root));
   });
-  current = transition;
+  activeTransitions.set(root, transition);
   void transition.ready.catch(() => {});
   void transition.finished.finally(() => {
-    if (transition !== current) return;
-    current = undefined;
+    if (activeTransitions.get(root) !== transition) return;
+    activeTransitions.delete(root);
     for (const card of cards) card.style.removeProperty("view-transition-name");
   });
 }

@@ -56,7 +56,7 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
       if (!event.currentTarget.contains(event.target as Node)) return;
       if (folded) return;
       onKeyDown?.(event);
-      if (!onStep || !isPlainKey(event) || (event.target as HTMLElement).closest('input,textarea,[contenteditable=true],[role=menu]')) return;
+      if (!onStep || !isPlainKey(event) || (event.target as HTMLElement).closest('input,textarea,select,[contenteditable=true],[role=menu]')) return;
       const key = event.key.toLowerCase();
       if (["j", "k", "arrowup", "arrowdown"].includes(key)) {
         event.preventDefault();
@@ -65,12 +65,12 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
       }
     }}>
     <PanelHeader actions={<>{actions}{reader && !folded && <button className="bench-close dock-side" type="button"
-      aria-label={left ? "Move Inbox right" : "Move Inbox left"} title={left ? "Move Inbox right" : "Move Inbox left"}
+      aria-label={left ? `Move ${label} right` : `Move ${label} left`} title={left ? `Move ${label} right` : `Move ${label} left`}
       onClick={() => setLeft(!left)}>{left ? <PanelRight size={15} /> : <PanelLeft size={15} />}</button>}{reader && <button type="button" className="bench-close" onClick={() => { setFolded(!folded); if (!folded) onReturn?.(); }}
-      aria-label={folded ? "Restore Inbox" : "Minimize Inbox"} title={folded ? "Restore Inbox" : "Minimize Inbox"} aria-expanded={!folded}>
+      aria-label={folded ? `Restore ${label}` : `Minimize ${label}`} title={folded ? `Restore ${label}` : `Minimize ${label}`} aria-expanded={!folded}>
       {folded ? <ChevronDown size={16} /> : <Minus size={16} />}</button>}</>} onClose={onClose}>
       {reader ? <div className="dock-reader-title">
-        {folded ? <button type="button" className="dock-resume" onClick={() => setFolded(false)}>Inbox{reader.task && ` · #${reader.task.slice(-6)}`}</button> : header}
+        {folded ? <button type="button" className="dock-resume" onClick={() => setFolded(false)}>{label}{reader.task && ` · #${reader.task.slice(-6)}`}</button> : header}
       </div> : header}
     </PanelHeader>
     {children}

@@ -17,6 +17,8 @@ type Surface =
   | { kind: "task"; reading: ReadingSession }
   | { kind: "workers"; workerId: string | null; spaceId?: string };
 
+export type SurfaceKind = Surface["kind"];
+
 interface WorkspaceState {
   layoutMode: WorkspaceProjection;
   surface: Surface | null;

@@ -8,7 +8,7 @@ import { selectTaskPresentation } from "../model/taskPresentation";
 import { useCardFactReads, type CardInvalidationRef } from "./useCardFactReads";
 import type { CardFactsMap, CardRoundsMap } from "./cardFactReads";
 import type { TaskTreeSource } from "../model/taskIndex";
-import { TaskClockProvider, useTaskClock } from "./TaskClockContext";
+import { TaskClockProvider } from "./TaskClockContext";
 
 const EMPTY_INBOX_SUMMARY: ReadonlyMap<string, InboxTaskSummary> = new Map();
 const NO_RECORDS: readonly TaskRecord[] = [];
@@ -35,14 +35,12 @@ export const useTaskCardFacts = () => useContext(Facts);
 
 export function useTaskPresentation(task: TaskTreeSource, worker?: WorkerRecord) {
   const context = useTaskCardFacts();
-  const nowMs = useTaskClock();
   return selectTaskPresentation(
     task,
     context.workers.length || !worker
       ? context
       : {
-      ...context,
-      nowMs,
+          ...context,
           workers: [worker],
           workerById: new Map([[worker.workerId, worker]]),
         },

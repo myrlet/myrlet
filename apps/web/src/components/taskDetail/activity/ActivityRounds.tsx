@@ -1,5 +1,5 @@
-import { ChevronRight, CircleAlert } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { useMemo, useRef, type ReactNode } from "react";
 import type { ActivityItem, RoundSummary } from "../../../api/types";
 import { formatCompactDateTime, formatDuration, formatTimestamp, ROUND_END_REASON_LABELS } from "../../../format";
 import { markdownParagraphs } from "../../../model/triage";
@@ -39,30 +39,19 @@ function sectionsOf(entries: readonly TimelineEntry[]) {
   return sections;
 }
 
-// Keep the initial attribute stable. Individual toggles, bulk actions and
-// scrubber jumps all update the same native disclosure, even during refresh.
-function RoundDisclosure({ initialOpen, onToggle, children }: {
-  initialOpen: boolean;
-  onToggle: (open: boolean) => void;
-  children: ReactNode;
-}) {
-  const [open] = useState(initialOpen);
-  return <details className="activity-round" open={open} onToggle={event => onToggle(event.currentTarget.open)}>
-    {children}
-  </details>;
-}
-
-export function ActivityRounds({ entries, rounds, latest, filtered, openBySeq, toggleSection, children }: {
+export function ActivityRounds({ entries, rounds, latest, filtered, openBySeq, onToggleRound, toggleSection, children }: {
   entries: readonly TimelineEntry[];
   rounds: readonly RoundSummary[];
   latest: number | null;
   filtered: boolean;
-  openBySeq: Map<number, boolean>;
-  toggleSection: (summary: HTMLElement) => void;
+  openBySeq: ReadonlyMap<number, boolean>;
+  onToggleRound: (firstSeq: number, open: boolean) => void;
+  toggleSection: (summary: HTMLElement, commit?: () => void) => void;
   children: (entry: TimelineEntry) => ReactNode;
 }) {
   const sections = useMemo(() => sectionsOf(entries), [entries]);
   const history = useMemo(() => new Map(rounds.map(round => [round.number, round])), [rounds]);
+  const seenLiveOpen = useRef(new Set<number>());
   if (latest == null || (sections.length === 1 && (latest <= 1 || sections[0].first.roundNumber == null))) {
     return entries.map(children);
   }
@@ -88,30 +77,42 @@ export function ActivityRounds({ entries, rounds, latest, filtered, openBySeq, t
       ? stamp.split(" ").at(-1) : stamp;
     const duration = round?.endedAtMs == null ? null : formatDuration(round.startedAtMs, round.endedAtMs);
     const outcome = round?.reason && round.reason !== "idle" ? ROUND_END_REASON_LABELS[round.reason] : null;
+    const scopeWord = filtered ? "matched" : "loaded";
     const description = [
       `Round ${number}`, round ? formatTimestamp(round.startedAtMs) : `Event #${first.seq}`,
-      duration, outcome, `${count} loaded ${count === 1 ? "event" : "events"}`,
+      duration, outcome, `${count} ${scopeWord} ${count === 1 ? "event" : "events"}`,
       errors && `${errors} ${errors === 1 ? "error" : "errors"}`,
     ].filter(Boolean).join(" · ");
-    const open = filtered || (openBySeq.get(first.seq) ?? number >= latest);
+    if (!filtered && !openBySeq.has(first.seq) && number >= latest) {
+      seenLiveOpen.current.add(first.seq);
+    }
+    const open = filtered || (openBySeq.get(first.seq) ?? (number >= latest || seenLiveOpen.current.has(first.seq)));
     const preview = message && markdownParagraphs(message)[0];
+    const eventSummary = `${count} ${scopeWord}`;
+    const errorSummary = errors ? `${errors} ${errors === 1 ? "error" : "errors"}` : null;
     return <li key={`${filtered}-${first.seq}`} {...edges} data-source-round={number}>
-      <RoundDisclosure initialOpen={open} onToggle={next => {
-        if (!filtered) openBySeq.set(first.seq, next);
-      }}>
+      <details
+        className="activity-round"
+        open={open}
+        onToggle={event => {
+          const nextOpen = event.currentTarget.open;
+          if (!filtered && nextOpen !== open) onToggleRound(first.seq, nextOpen);
+        }}
+      >
         <summary title={description} aria-label={description} aria-description={preview} onClick={event => {
           event.preventDefault();
-          toggleSection(event.currentTarget);
+          toggleSection(event.currentTarget, () => onToggleRound(first.seq, !open));
         }}>
           <ChevronRight size={13} aria-hidden />
-          <span className="activity-round-time tabular">{label}</span>
+          <span className="activity-round-time tabular">R{number} · {label}</span>
           <span className="activity-round-preview truncate">{preview}</span>
+          <span className="activity-round-count tabular">{eventSummary}</span>
+          {errorSummary && <span className="activity-round-errors">{errorSummary}</span>}
           {outcome && <span>{outcome}</span>}
-          {!!errors && <span className="activity-round-errors"><CircleAlert size={12} />{errors}</span>}
           {duration && <span className="tabular">{duration}</span>}
         </summary>
         <ul className="activity-round-events">{rows.map(children)}</ul>
-      </RoundDisclosure>
+      </details>
     </li>;
   });
 }

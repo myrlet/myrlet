@@ -273,8 +273,18 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
   const result = round.endedAtMs != null && round.result
     ? markdownParagraphs(round.result).join(" · ").replace(/\s+/g, " ").trim().slice(0, 320) : null;
   return {
-    steps: steps.map(({ index, title, status, startedAtMs, endedAtMs, estimateMin }) =>
-      ({ index, title: title.trim().slice(0, 160), status, startedAtMs, endedAtMs, estimateMin })),
+    steps: steps.map(({ index, title, status, startedAtMs, endedAtMs, estimateMin, detail }) => {
+      const note = detail?.trim();
+      return {
+        index,
+        title: title.trim().slice(0, 160),
+        status,
+        estimateMin,
+        ...(startedAtMs == null ? {} : { startedAtMs }),
+        ...(endedAtMs == null ? {} : { endedAtMs }),
+        ...(note ? { detail: note.length > 240 ? `${note.slice(0, 240)}…` : note } : {}),
+      };
+    }),
     weighted: weightedPlan(steps, round.knownSteps),
     updatedAtMs,
     number: round.number,
@@ -283,7 +293,11 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
       endedAtMs: round.endedAtMs, reason: round.reason, usage: round.usage, result,
     },
     recent: done ? { title: done.title.trim().slice(0, 160), startedAtMs: done.startedAtMs, endedAtMs: done.endedAtMs } : null,
-    timing: first ? { status: first.status, estimateMin: first.estimateMin, startedAtMs: first.startedAtMs } : null,
+    timing: first ? {
+      status: first.status,
+      estimateMin: first.estimateMin,
+      ...(first.startedAtMs == null ? {} : { startedAtMs: first.startedAtMs }),
+    } : null,
     completedSteps: round.completedSteps,
     knownSteps: round.knownSteps,
     focus: first ? `${first.status === "blocked" ? "Blocked · " : ""}${first.title.trim()}` : null,

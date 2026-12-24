@@ -211,13 +211,13 @@ export function useTaskActivity({
    * `useActivityAutoRead` (which marks the attempt as seen) never retries — the
    * tab then stayed on "Loading Activity…" forever.
    */
-  const resetForRef = useRef<string | null>(null);
+  const resetForRef = useRef<{ client: HubClient | null; taskId: string | null } | null>(null);
+  const currentClient = clientRef.current;
   useEffect(() => {
-    const key = taskId ?? "none";
-    if (resetForRef.current === key) {
+    if (resetForRef.current?.client === currentClient && resetForRef.current?.taskId === taskId) {
       return;
     }
-    resetForRef.current = key;
+    resetForRef.current = { client: currentClient, taskId };
     abortRef.current?.abort();
     abortRef.current = null;
     tokenRef.current += 1;
@@ -226,7 +226,7 @@ export function useTaskActivity({
     setLoading(false);
     setLoadingMore(false);
     setError(null);
-  }, [cachedFor, commit, taskId]);
+  }, [cachedFor, commit, currentClient, taskId]);
 
   const loadMore = useCallback(() => load("more"), [load]);
   const retry = useCallback(

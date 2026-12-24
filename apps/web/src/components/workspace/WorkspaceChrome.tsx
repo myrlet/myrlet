@@ -197,10 +197,11 @@ export function WorkspaceChrome({
             {QUICK_STATUSES.map(status => {
               const count = statusCounts[status];
               const selected = statuses.has(status);
+              if (!count && !selected) return null;
               const label = TASK_STATUS_META[status].label;
               return (
                 <button key={status} type="button" className="quick-status" aria-pressed={selected}
-                  aria-label={`${label} ${formatCount(count)}`} disabled={!count && !selected} onClick={() => onToggleStatus(status)}
+                  aria-label={`${label} ${formatCount(count)}`} onClick={() => onToggleStatus(status)}
                   title={`${selected ? "Remove" : "Add"} ${label} filter`}>
                   <TaskStatusIcon status={status} size={15} />
                   {label} <strong>{formatCount(count)}</strong>

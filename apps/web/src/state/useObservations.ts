@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { HubClient } from "../api/client";
 import type { ToolCallData, RoundSummary, SnapshotTaskSummary } from "../api/types";
 import { isLiveState } from "../model/taskState";
+import { readCachedTaskRounds } from "./taskEntityCache";
 
 function toolReport(seq: number, data: ToolCallData) {
   const input = data.input && typeof data.input === "object" ? data.input as Record<string, unknown> : {};
@@ -54,7 +55,7 @@ async function recentRounds(client: HubClient, task: SnapshotTaskSummary, signal
   const rows: RoundSummary[] = [];
   let after: number | undefined = task.rounds.observed > 100 ? task.rounds.observed - 100 : undefined;
   do {
-    const page = await client.getTaskRounds(task.id, after, 100, signal);
+    const page = await readCachedTaskRounds(client, task.id, after, 100, signal);
     if (signal.aborted) return;
     rows.push(...page.rounds.filter(r => r.taskId === task.id));
     if (!page.rounds.length || !page.nextAfter || page.nextAfter <= (after ?? 0)) break;
@@ -66,68 +67,126 @@ async function recentRounds(client: HubClient, task: SnapshotTaskSummary, signal
 /** Keep only recent summaries and a bounded activity window. Two reads leave room for SSE, navigation and cards. */
 export function useObservations(client: HubClient | null, tasks: readonly SnapshotTaskSummary[], hours: number, connected: boolean) {
   const cache = useRef(new Map<string, { version: string; data: Observation }>());
+  const inFlight = useRef(new Map<string, { version: string; controller: AbortController }>());
+  const sessionAbort = useRef(new AbortController());
   const [rows, setRows] = useState(new Map<string, Observation>());
   const [retry, setRetry] = useState(0);
   const wanted = useMemo(() => {
     const live = tasks.filter(isLiveState);
     const history = tasks.filter(t => t.kind === "execution" && !isLiveState(t) && t.rounds.settled &&
-      (!hours || t.updatedAtMs >= Date.now() - hours * 3600000)).sort((a,b) => b.updatedAtMs - a.updatedAtMs);
+      (!hours || t.updatedAtMs >= Date.now() - hours * 3600000)).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
     const counts = new Map<string, number>();
     return [...live, ...history.filter(t => {
       counts.set(t.spaceId, (counts.get(t.spaceId) ?? 0) + 1);
       return hours || counts.get(t.spaceId)! <= 8;
     }).slice(0, hours ? 120 : 32)];
   }, [tasks, hours]);
+
   useEffect(() => {
+    sessionAbort.current.abort();
+    sessionAbort.current = new AbortController();
+    for (const entry of inFlight.current.values()) entry.controller.abort();
+    inFlight.current.clear();
     cache.current.clear();
     setRows(new Map());
   }, [client]);
+
+  useEffect(() => {
+    return () => {
+      sessionAbort.current.abort();
+      for (const entry of inFlight.current.values()) entry.controller.abort();
+      inFlight.current.clear();
+    };
+  }, []);
+
   useEffect(() => {
     if (!client || !connected) return;
-    const controller = new AbortController();
-    const { signal } = controller;
+    let disposed = false;
     const refresh = () => setRetry(v => v + 1);
     const resume = () => { if (!document.hidden) refresh(); };
     document.addEventListener("visibilitychange", resume);
-    const queue = [...wanted];
+
     const ids = new Set(tasks.map(t => t.id));
-    for (const id of cache.current.keys()) if (!ids.has(id)) cache.current.delete(id);
+    let removedAny = false;
+    for (const id of cache.current.keys()) {
+      if (!ids.has(id)) {
+        cache.current.delete(id);
+        removedAny = true;
+      }
+    }
+
+    const wantedVersions = new Map<string, string>();
+    for (const t of wanted) {
+      wantedVersions.set(t.id, [t.status, t.rounds.observed, t.rounds.settled, t.activityCount, t.updatedAtMs].join("/"));
+    }
+
+    // Only abort in-flight requests that are no longer wanted or whose version changed.
+    for (const [id, active] of inFlight.current) {
+      const nextVersion = wantedVersions.get(id);
+      if (nextVersion === undefined || nextVersion !== active.version) {
+        active.controller.abort();
+        inFlight.current.delete(id);
+      }
+    }
+
+    const queue = wanted.filter(t => {
+      const version = wantedVersions.get(t.id)!;
+      if (cache.current.get(t.id)?.version === version) return false;
+      if (inFlight.current.get(t.id)?.version === version) return false;
+      return true;
+    });
+
     let failed = false;
     let timer: number | undefined;
     const publish = () => {
       timer = undefined;
       setRows(new Map(Array.from(cache.current, ([id, entry]) => [id, entry.data])));
     };
+    if (removedAny) publish();
+
     const run = async () => {
-      while (queue.length && !signal.aborted && !document.hidden) {
+      while (queue.length && !disposed && !document.hidden) {
         const t = queue.shift()!;
-        const version = [t.status, t.rounds.observed, t.rounds.settled, t.activityCount, t.updatedAtMs].join("/");
+        const version = wantedVersions.get(t.id)!;
+        if (cache.current.get(t.id)?.version === version || inFlight.current.has(t.id)) continue;
+        const controller = new AbortController();
+        const onSessionAbort = () => controller.abort();
+        sessionAbort.current.signal.addEventListener("abort", onSessionAbort, { once: true });
+        if (sessionAbort.current.signal.aborted) controller.abort();
+        const { signal } = controller;
+        inFlight.current.set(t.id, { version, controller });
         const old = cache.current.get(t.id);
-        if (old?.version === version) continue;
         let sample: Observation | undefined, rounds: Observation["rounds"];
         let incomplete = false;
-        if (t.status === "running" && t.activityCount > 0) {
-          try { sample = await lastActivity(client, t, old?.data, signal); }
-          catch { incomplete = true; }
+        try {
+          if (t.status === "running" && t.activityCount > 0) {
+            try { sample = await lastActivity(client, t, old?.data, signal); }
+            catch { incomplete = true; }
+          }
+          if (signal.aborted) continue;
+          if (t.rounds.observed) {
+            try { rounds = await recentRounds(client, t, signal); }
+            catch { incomplete = true; }
+          }
+          if (signal.aborted) continue;
+          failed ||= incomplete;
+          cache.current.set(t.id, { version: incomplete ? "" : version, data: { ...sample, rounds } });
+          timer ??= window.setTimeout(publish, 100);
+        } finally {
+          if (inFlight.current.get(t.id)?.controller === controller) {
+            inFlight.current.delete(t.id);
+          }
         }
-        if (signal.aborted) return;
-        if (t.rounds.observed) {
-          try { rounds = await recentRounds(client, t, signal); }
-          catch { incomplete = true; }
-        }
-        if (signal.aborted) return;
-        failed ||= incomplete;
-        cache.current.set(t.id, { version: incomplete ? "" : version, data: { ...sample, rounds } });
-        timer ??= window.setTimeout(publish, 100);
       }
     };
     let again: number | undefined;
-    void Promise.all([run(), run()]).then(() => {
-      if (!signal.aborted && failed) again = window.setTimeout(refresh, 30000);
-    });
-    publish();
+    if (queue.length) {
+      void Promise.all([run(), run()]).then(() => {
+        if (!disposed && failed) again = window.setTimeout(refresh, 30000);
+      });
+    }
     return () => {
-      controller.abort();
+      disposed = true;
       window.clearTimeout(timer);
       window.clearTimeout(again);
       document.removeEventListener("visibilitychange", resume);

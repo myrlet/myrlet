@@ -1,9 +1,7 @@
-/* ===================================================================== */
 /* Spatial canvas: full-bleed stage, floating islands, group frames, dock */
 /*                                                                        */
 /* Every surface here is presentation over the shared tokens, so light and */
 /* dark stay identical in structure. Motion uses one curve.               */
-/* ===================================================================== */
 
 :root {
   --workspace-card-line: color-mix(in srgb, var(--border-default) 80%, var(--border-strong));
@@ -15,13 +13,7 @@
 /* Canvas control cluster (bottom-left)                                   */
 /* --------------------------------------------------------------------- */
 
-.atlas-cluster {
-  position: absolute;
-  z-index: var(--z-chrome);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
+.atlas-cluster { position: absolute; z-index: var(--z-chrome); display: flex; flex-direction: column; gap: var(--space-2); }
 
 .atlas-cluster-left {
   left: 14px;
@@ -31,12 +23,7 @@
   max-width: calc(100% - 28px);
 }
 
-.atlas-cluster-left .atlas-minimap {
-  order: -1;
-  position: static;
-  left: auto;
-  bottom: auto;
-}
+.atlas-cluster-left .atlas-minimap { order: -1; position: static; left: auto; bottom: auto; }
 
 .atlas-cluster-row {
   display: inline-flex;
@@ -82,12 +69,7 @@
 /* Group frames                                                           */
 /* --------------------------------------------------------------------- */
 
-.atlas-group-frame {
-  position: absolute;
-  z-index: var(--z-canvas);
-  border-top: 1px solid var(--border-subtle);
-  pointer-events: none;
-}
+.atlas-group-frame { position: absolute; z-index: var(--z-canvas); border-top: 1px solid var(--border-subtle); pointer-events: none; }
 
 .atlas-group-head {
   container: group-head / inline-size;
@@ -126,38 +108,14 @@
   .atlas-group-toggle svg { transition: transform var(--duration-base) var(--ease-settle); }
 }
 .atlas-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
-.atlas-group-toggle::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
+.atlas-group-toggle::after { content: ""; position: absolute; inset: 0; }
 
-.atlas-group-toggle:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
+.atlas-group-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
 
-.atlas-group-title {
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
+.atlas-group-title { color: var(--text-primary); font-size: var(--text-sm); font-weight: 650; letter-spacing: -0.01em; }
 
-.atlas-group-count,
-.atlas-group-summary {
-  flex: none;
-  color: var(--text-muted);
-  font-size: var(--type-meta);
-}
-.atlas-group-summary {
-  min-width: 0;
-  max-width: 44%;
-  flex: none;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
+.atlas-group-count, .atlas-group-summary { flex: none; color: var(--text-muted); font-size: var(--type-meta); }
+.atlas-group-summary { min-width: 0; max-width: 44%; flex: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* Ended chains open from the whole row. Keep the name and outcome legible
    at overview zoom without enlarging the hit area over adjacent rows. */
@@ -184,20 +142,9 @@
   & .atlas-group-toggle:hover { background: var(--bg-hover); }
 }
 
-.atlas-standalone-zone {
-  position: absolute;
-  z-index: var(--z-canvas);
-  pointer-events: none;
-}
+.atlas-standalone-zone { position: absolute; z-index: var(--z-canvas); pointer-events: none; }
 
-.atlas-standalone-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: 32px;
-  margin: var(--space-1) var(--space-4) 0;
-  padding: 0;
-}
+.atlas-standalone-head { display: flex; align-items: center; gap: var(--space-2); height: 32px; margin: var(--space-1) var(--space-4) 0; padding: 0; }
 
 .atlas-standalone-head :is(.atlas-standalone-badge, .atlas-group-count, .atlas-group-summary) {
   font-size: clamp(var(--type-fact), calc(11px / var(--atlas-zoom, 1)), 17px);
@@ -234,11 +181,7 @@
   overscroll-behavior: contain;
 }
 
-.atlas-compact-list {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
+.atlas-compact-list { display: flex; flex-direction: column; min-width: 0; }
 
 /* One hidden em-sized probe keeps text-only enlargement observable without
    touching the world transform or adding per-card observers. */
@@ -273,17 +216,8 @@
 }
 .compact-relation-return .tabular { margin-inline-start: auto; color: var(--text-secondary); }
 .compact-relation-return > :not(.truncate) { flex: none; }
-.compact-relation-return + .atlas-compact-rows .atlas-compact-row {
-  scroll-margin-block-start: calc(var(--control-default) + var(--space-2));
-}
-.atlas-compact-rows {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
+.compact-relation-return + .atlas-compact-rows .atlas-compact-row { scroll-margin-block-start: calc(var(--control-default) + var(--space-2)); }
+.atlas-compact-rows { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 
 .atlas-compact-row {
   --row-inset: var(--space-3);
@@ -313,13 +247,9 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--selection-ring) 40%, transparent);
 }
 
-.atlas-compact-row[data-related="true"] {
-  border-color: color-mix(in srgb, var(--selection-ring) 45%, var(--border-default));
-}
+.atlas-compact-row[data-related="true"] { border-color: color-mix(in srgb, var(--selection-ring) 45%, var(--border-default)); }
 
-.atlas-compact-row[data-filtered="out"] {
-  opacity: 0.4;
-}
+.atlas-compact-row[data-filtered="out"] { opacity: 0.4; }
 
 .atlas-compact-select {
   background: transparent;
@@ -338,19 +268,11 @@
   outline-offset: -2px;
 }
 
-.atlas-compact-select:hover {
-  background: var(--bg-hover);
-}
+.atlas-compact-select:hover { background: var(--bg-hover); }
 
-.atlas-compact-select:focus-visible {
-  outline: 2px solid var(--selection-ring);
-}
+.atlas-compact-select:focus-visible { outline: 2px solid var(--selection-ring); }
 
-.atlas-compact-select > .task-card-status {
-  grid-area: 1 / 2;
-  font-size: var(--type-meta);
-  align-self: start;
-}
+.atlas-compact-select > .task-card-status { grid-area: 1 / 2; font-size: var(--type-meta); align-self: start; }
 
 .atlas-compact-title {
   grid-area: 1 / 1;
@@ -379,20 +301,9 @@
   line-height: 1.25;
 }
 
-.atlas-compact-select .triage-progress {
-  grid-column: 1 / -1;
-  font-size: var(--text-xs);
-  gap: var(--space-1);
-  min-width: 0;
-  color: var(--text-secondary);
-}
-.atlas-compact-select .triage-line {
-  gap: var(--space-1);
-}
-.atlas-compact-meta .triage-executor {
-  gap: var(--space-1);
-  color: var(--text-secondary);
-}
+.atlas-compact-select .triage-progress { grid-column: 1 / -1; font-size: var(--text-xs); gap: var(--space-1); min-width: 0; color: var(--text-secondary); }
+.atlas-compact-select .triage-line { gap: var(--space-1); }
+.atlas-compact-meta .triage-executor { gap: var(--space-1); color: var(--text-secondary); }
 .atlas-compact-meta {
   container: task-meta / inline-size;
   --runtime-size: 14px;
@@ -434,34 +345,18 @@
   transition: var(--transition-colors);
 }
 
-.atlas-compact-relations:hover {
-  border-color: var(--border-subtle);
-  background: var(--bg-hover);
-  color: var(--text-primary);
+.atlas-compact-relations:hover { border-color: var(--border-subtle); background: var(--bg-hover); color: var(--text-primary); }
+
+.atlas-compact-relations[data-active="true"] { border-color: var(--selection-ring); background: var(--bg-active); color: var(--text-primary); }
+
+.atlas-compact-relations:focus-visible { outline: 2px solid var(--selection-ring); outline-offset: 1px; }
+
+@media (max-width: 768px) {
+  .atlas-compact-meta .mono { display: none; }
 }
 
-.atlas-compact-relations[data-active="true"] {
-  border-color: var(--selection-ring);
-  background: var(--bg-active);
-  color: var(--text-primary);
-}
-
-.atlas-compact-relations:focus-visible {
-  outline: 2px solid var(--selection-ring);
-  outline-offset: 1px;
-}
-
-@media (max-width: 820px) {
-  .atlas-compact-meta .mono {
-    display: none;
-  }
-}
-
-@media (max-width: 820px) {
-  .atlas-cluster-left {
-    left: 8px;
-    bottom: 8px;
-  }
+@media (max-width: 768px) {
+  .atlas-cluster-left { left: 8px; bottom: 8px; }
 }
 
 .atlas-compact-meta .truncate { max-width: 100%; }
@@ -482,4 +377,256 @@
     text-overflow: clip; overflow-wrap: anywhere; line-height: 1.35;
   }
   & > span > :last-child { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+}
+
+/* 10. Work Atlas — Spatial Board                                        */
+
+/* Board shell: a real dock row above the canvas, so controls never cover the
+   first row of cards. */
+.atlas-board { display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; background: var(--bg-canvas); }
+
+.atlas-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  /* Fill whatever the dock leaves; never the whole board's height. */
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  /* Focus moves the camera. Native scrolling would add a second offset. */
+  overflow: clip;
+  /* Query the stage, not the viewport: a docked Workers rail narrows the stage
+     by up to 536px while the window stays wide. */
+  container-type: inline-size;
+  container-name: atlas-stage;
+  background-color: var(--bg-canvas);
+  background-image: var(--workspace-dots);
+  background-size: 24px 24px;
+  background-position: -1px -1px;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.atlas-stage[data-panning="true"] { cursor: grabbing; }
+
+/* The empty board is the stage's only in-flow child, so it takes the whole
+   visible canvas: its icon and copy centre on the stage instead of sitting at
+   the left edge of a content-width flex item. */
+.atlas-empty { flex: 1 1 auto; min-width: 0; }
+
+.atlas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+
+.atlas-world[data-animating="true"] { transition: transform var(--duration-base) var(--ease-out); }
+
+.atlas-edges { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+
+.atlas-edge {
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0.9;
+  transition: stroke 140ms var(--ease-out), stroke-width 140ms var(--ease-out),
+    opacity 140ms var(--ease-out);
+}
+
+.atlas-edge-label text {
+  fill: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.04em;
+  paint-order: stroke;
+  stroke: var(--bg-canvas);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.atlas-edge-label[data-highlighted="true"] text { fill: var(--atlas-running-blue); }
+
+/* Edge label pill and relationship port dots (drawn in the edge SVG). */
+.atlas-edge-pill { fill: var(--bg-surface); stroke: var(--border-default); stroke-width: 1; }
+
+.atlas-port-dot { stroke: var(--bg-canvas); stroke-width: 1; }
+.atlas-port-dot, .atlas-edges [marker-end] { transition: fill var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
+
+/* Reserve a map gutter, keeping the entire camera inside the remaining stage. */
+.atlas-board { position: relative; }
+.atlas-board:has(.atlas-minimap) .atlas-stage { margin-left: 220px; width: calc(100% - 220px); }
+@media (max-width: 1024px) {
+  .atlas-board:has(.atlas-minimap) .atlas-stage { margin-left: 0; width: 100%; margin-bottom: 225px; }
+}
+
+/* Work Atlas — minimap, zoom controls, Board dock buttons, and the active
+   status filter pill. */
+
+.atlas-minimap {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: var(--z-chrome);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border-default));
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-popover);
+}
+
+/* Collapsed overview on phones: one quiet pill, still expandable. */
+.atlas-minimap[data-collapsed="true"] { padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2); border-radius: var(--radius-md); }
+
+.atlas-minimap[data-collapsed="true"] .atlas-minimap-head { gap: var(--space-1); }
+
+.atlas-minimap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.atlas-minimap-title {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+.atlas-minimap-count { margin-left: auto; color: var(--text-muted); font-size: var(--text-2xs); font-weight: 500; white-space: nowrap; }
+
+.atlas-minimap-collapse {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  transition: var(--transition-colors);
+}
+
+.atlas-minimap-collapse::after { content: ""; position: absolute; inset: -4px; }
+
+.atlas-minimap-collapse:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.atlas-minimap-body {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--bg-canvas);
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.atlas-minimap-node { position: absolute; border-radius: 2px; background: var(--border-strong); }
+
+.atlas-minimap-node[data-tone="held"] { background: var(--atlas-held-ink); opacity: 0.7; }
+.atlas-minimap-node[data-tone="queued"] { background: var(--status-queued-fg); opacity: 0.8; }
+.atlas-minimap-node[data-tone="starting"] { background: var(--status-starting-fg); opacity: 0.8; }
+.atlas-minimap-node[data-tone="running"] { background: var(--status-running-fg); opacity: 0.85; }
+.atlas-minimap-node[data-tone="idle"] { background: var(--status-idle-fg); opacity: 0.8; }
+.atlas-minimap-node[data-tone="closing"] { background: var(--status-closing-fg); opacity: 0.8; }
+.atlas-minimap-node[data-tone="finished"] { background: var(--status-finished-fg); opacity: 0.7; }
+.atlas-minimap-node[data-tone="cancelled"] { background: var(--status-cancelled-fg); opacity: 0.7; }
+
+.atlas-minimap-viewport {
+  position: absolute;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  pointer-events: none;
+}
+
+.atlas-floating-divider { flex: none; width: 1px; height: 16px; margin: 0 var(--space-1); background: var(--border-subtle); }
+
+/* Very narrow phones: the dock buttons go icon-only so all of them fit on one
+   row instead of hiding Inspector past the edge. */
+@media (max-width: 640px) {
+
+  .atlas-floating-divider { margin: 0 2px; }
+}
+
+@media (max-width: 768px) {
+
+  .atlas-minimap { left: 10px; bottom: 10px; }
+
+  .atlas-minimap-collapse { width: 24px; height: 24px; }
+}
+
+/* A slot is occupied even while its task is idle. Ants settle once on entry. */
+.trail-ant { display: block; flex: none; pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .ant-tripod { transform-origin: 0 0; animation: ant-stride var(--duration-fast) ease-in-out 3; }
+  .ant-tripod:nth-child(2) { animation-direction: reverse; }
+}
+@keyframes ant-arrive {
+  from { opacity: 0; transform: translateX(-9px) translateY(2px) rotate(-12deg); }
+  65% { opacity: 1; transform: translateX(-1px) translateY(-.5px) rotate(3deg); }
+}
+@keyframes ant-stride {
+  25% { transform: skewY(4deg) translateX(1.6px); }
+  75% { transform: skewY(-4deg) translateX(-1.6px); }
+}
+
+/* A brief walk towards the existing arrowhead when inspecting a relation.
+   The arrow is always present and remains the source of direction. */
+.atlas-trail { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  @supports (offset-path: path("M0 0 L1 1")) {
+    .atlas-trail {
+      display: block;
+      color: var(--atlas-running-blue);
+      pointer-events: none;
+      offset-anchor: 0 0;
+      offset-rotate: auto;
+      animation: follow-edge calc(5 * var(--duration-base)) cubic-bezier(.35, 0, .3, 1) both;
+    }
+    .atlas-trail .ant-tripod { animation-iteration-count: 7; }
+    .workspace-view-layer[inert] .atlas-trail,
+    .workspace-root[data-hub-offline] .atlas-trail { display: none; }
+  }
+}
+@keyframes follow-edge {
+  from { offset-distance: max(12px, calc(100% - 98px)); opacity: 0; }
+  14%, 75% { opacity: 1; }
+  to { offset-distance: calc(100% - 14px); opacity: 0; }
+}
+
+/* The illustration only occupies spare space. Recovery stays immediately accessible. */
+.search-trail { display: none; color: var(--text-secondary); }
+@media (min-height: 520px) {
+  .activity-empty .search-trail { display: block; width: 80px; height: auto; }
+}
+@container finder (min-height: 174px) {
+  .search-trail { display: block; flex: none; width: min(100px, 45cqh); height: auto; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .search-walker { animation: ant-gather calc(3 * var(--duration-base)) var(--ease-out) backwards; }
+  .search-walker .ant-tripod { animation-iteration-count: 4; animation-delay: inherit; }
+  .search-trail > g:nth-child(odd) .search-walker { --approach: 1; }
+  .search-trail > g:nth-child(even) .search-walker { --approach: -1; }
+  .search-trail > g:nth-child(3n) .search-walker { animation-delay: var(--duration-fast); }
+  .search-trail > g:nth-child(3n + 2) .search-walker { animation-delay: calc(var(--duration-fast) / 2); }
+}
+@keyframes ant-gather {
+  from { opacity: 0; transform: translate(-23px, calc(var(--approach) * 14px)) rotate(calc(var(--approach) * -32deg)); }
+  55% { opacity: 1; transform: translate(-7px, calc(var(--approach) * 2px)) rotate(calc(var(--approach) * -12deg)); }
+  to { opacity: 1; transform: none; }
 }

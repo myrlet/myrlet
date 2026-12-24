@@ -1,8 +1,7 @@
-import "../styles/workers.css";
 import { ArrowLeft } from "lucide-react";
 import { DialogClose } from "../shared/ui/Dialog";
 import { useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import type { RefObject } from "react";
 
 import { useSpaceGrants } from "../state/useAccessFacts";
 import type { WorkspaceHub } from "../state/workspaceHub";
@@ -31,7 +30,6 @@ type WorkersSurfaceProps = Pick<
 >;
 
 export interface WorkersWorkbenchProps extends WorkersSurfaceProps {
-  readonly children?: ReactNode;
   readonly fromTask?: boolean;
   readonly spaces?: readonly TaskSpaceSummary[];
   readonly initialSpace?: string | null;
@@ -83,7 +81,6 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
       }
     >
       <WorkersView {...props} access={access} onOpenPairing={() => setPairingOpen(true)} />
-      {props.children}
       {canManage && pairingOpen && (
         <PairingCard
           baseUrl={baseUrl}

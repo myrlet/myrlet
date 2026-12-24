@@ -71,7 +71,8 @@ function RoundDetailView({
     />
   );
   const result = detail.result?.trim() ? detail.result : null;
-  const resultFirst = !open && !!result;
+  const lastIdlePlan = task.status === "idle" && detail.number === task.rounds.observed && !!detail.progress?.length;
+  const resultFirst = !open && !!result && !lastIdlePlan;
   const request = detail.requestId;
   return (
     <div className="round-detail">
