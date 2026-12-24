@@ -9,7 +9,7 @@ use base64::Engine;
 use ring::signature::{self, RsaPublicKeyComponents, UnparsedPublicKey};
 use serde_json::Value;
 
-use super::config::McpOAuthConfig;
+use super::config::{has_allowlist, McpOAuthConfig};
 
 const MAX_TOKEN_BYTES: usize = 16 * 1024;
 const MAX_JWKS_KEYS: usize = 128;
@@ -229,6 +229,8 @@ pub struct AuthenticatedSubject {
 pub fn validate_claims(
     claims: &Value,
     config: &McpOAuthConfig,
+    allowed_subjects: &[String],
+    allowed_emails: &[String],
     now_secs: u64,
 ) -> Result<AuthenticatedSubject, String> {
     let issuer = claims
@@ -265,7 +267,7 @@ pub fn validate_claims(
             return Err("token audience does not match".to_owned());
         }
     }
-    if !config.has_allowlist() {
+    if !has_allowlist(allowed_subjects, allowed_emails) {
         return Err("the OAuth allowlist is empty".to_owned());
     }
     let subject = claims.get("sub").and_then(Value::as_str).map(str::to_owned);
@@ -273,20 +275,16 @@ pub fn validate_claims(
         .get("email")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    let allowed_subject = subject.as_deref().is_some_and(|subject| {
-        config
-            .allowed_subjects
-            .iter()
-            .any(|allowed| allowed == subject)
-    });
+    let allowed_subject = subject
+        .as_deref()
+        .is_some_and(|subject| allowed_subjects.iter().any(|allowed| allowed == subject));
     let email_verified = claims
         .get("email_verified")
         .and_then(Value::as_bool)
         .is_some_and(|verified| verified);
     let allowed_email = email_verified
         && email.as_deref().is_some_and(|email| {
-            config
-                .allowed_emails
+            allowed_emails
                 .iter()
                 .any(|allowed| allowed.eq_ignore_ascii_case(email))
         });
@@ -334,22 +332,56 @@ mod tests {
             "sub": "alice"
         });
         assert_eq!(
-            validate_claims(&valid, &config, 1_000)
-                .unwrap()
-                .subject
-                .as_deref(),
+            validate_claims(
+                &valid,
+                &config,
+                &config.allowed_subjects,
+                &config.allowed_emails,
+                1_000
+            )
+            .unwrap()
+            .subject
+            .as_deref(),
             Some("alice")
         );
-        assert!(validate_claims(&valid, &config, 2_000).is_err());
+        assert!(validate_claims(
+            &valid,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            2_000
+        )
+        .is_err());
         let mut wrong_issuer = valid.clone();
         wrong_issuer["iss"] = json!("https://evil.example.test");
-        assert!(validate_claims(&wrong_issuer, &config, 1_000).is_err());
+        assert!(validate_claims(
+            &wrong_issuer,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_err());
         let mut wrong_aud = valid.clone();
         wrong_aud["aud"] = json!("someone-else");
-        assert!(validate_claims(&wrong_aud, &config, 1_000).is_err());
+        assert!(validate_claims(
+            &wrong_aud,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_err());
         let mut unlisted = valid.clone();
         unlisted["sub"] = json!("mallory");
-        assert!(validate_claims(&unlisted, &config, 1_000).is_err());
+        assert!(validate_claims(
+            &unlisted,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_err());
         let by_email = json!({
             "iss": "https://id.example.test",
             "exp": 2_000,
@@ -358,7 +390,14 @@ mod tests {
             "email": "BOB@example.test",
             "email_verified": true
         });
-        assert!(validate_claims(&by_email, &config, 1_000).is_ok());
+        assert!(validate_claims(
+            &by_email,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_ok());
         let unverified_email = json!({
             "iss": "https://id.example.test",
             "exp": 2_000,
@@ -366,7 +405,14 @@ mod tests {
             "sub": "someone",
             "email": "BOB@example.test"
         });
-        assert!(validate_claims(&unverified_email, &config, 1_000).is_err());
+        assert!(validate_claims(
+            &unverified_email,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_err());
         let explicitly_unverified = json!({
             "iss": "https://id.example.test",
             "exp": 2_000,
@@ -375,13 +421,27 @@ mod tests {
             "email": "BOB@example.test",
             "email_verified": false
         });
-        assert!(validate_claims(&explicitly_unverified, &config, 1_000).is_err());
+        assert!(validate_claims(
+            &explicitly_unverified,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_err());
         let empty = McpOAuthConfig {
             allowed_subjects: Vec::new(),
             allowed_emails: Vec::new(),
             ..config
         };
-        assert!(validate_claims(&valid, &empty, 1_000).is_err());
+        assert!(validate_claims(
+            &valid,
+            &empty,
+            &empty.allowed_subjects,
+            &empty.allowed_emails,
+            1_000
+        )
+        .is_err());
     }
 
     #[test]
@@ -397,7 +457,14 @@ mod tests {
         let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYTEifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsImV4cCI6NDAwMDAwMDAwMCwiYXVkIjoibXlybGV0LW1jcCIsInN1YiI6ImFsaWNlIn0.oBNBc6hAhWnmOnTf6UbNNDCesHnBgdJ7SuWg0Km2UlM6r68bIxLL40-fwT_isspQVOfsXzpu1BVXTgbz23z6eAAqrAsYYnygDhI9Lnb7uNIXvjThasFS26598Sc0xjz-awGi0EHiUN32NkVc-LHqKzvMpROD5p0VWqo7BjTL2elrw4nZvQIWbGc50o4bjKcNyKQFvn3bNbdYMIs8XoY0YMFnytaEbp_yDYiHJWPrc4SoCEIOnpMX8FwMPAtfLQ_B9OsyqsMkhWkkrTRguMveBla8_nkFz042-50oN3jxAbw23PSr2wpUCJGIKdyfE_uFh0H6USOu52tHwFM35o5kcw";
         let parsed = parse(token).unwrap();
         assert_eq!(verify_signature(&parsed, &keys), VerifyOutcome::Valid);
-        let claims = validate_claims(&parsed.claims, &oauth(), 1_000).unwrap();
+        let claims = validate_claims(
+            &parsed.claims,
+            &oauth(),
+            &oauth().allowed_subjects,
+            &oauth().allowed_emails,
+            1_000,
+        )
+        .unwrap();
         assert_eq!(claims.subject.as_deref(), Some("alice"));
     }
 

@@ -5,8 +5,9 @@ use std::io::{self, Write};
 
 use protocol::{
     CapabilityListResponse, CreateCapabilityResponse, DeleteSpaceGrantResponse,
-    DeleteSpaceResponse, RemoveCapabilityResponse, SecurityTrustSettings, Space, SpaceGrant,
-    SpaceGrantListResponse, SpaceListResponse, StatsResponse, TokenTotals, UsageStatsResponse,
+    DeleteSpaceResponse, RemoveCapabilityResponse, RuntimeSetting, RuntimeSettings,
+    SecurityTrustSettings, Space, SpaceGrant, SpaceGrantListResponse, SpaceListResponse,
+    StatsResponse, TokenTotals, UsageStatsResponse,
 };
 
 /// Print the Hub-wide Worker approval policy.
@@ -16,6 +17,60 @@ pub fn policy<W: Write>(out: &mut W, settings: &SecurityTrustSettings) -> io::Re
         "AutoApproveWorkers: {}",
         !settings.require_worker_approval
     )
+}
+
+/// Print the current effective runtime settings with source and startup default.
+pub fn runtime_settings<W: Write>(out: &mut W, settings: &RuntimeSettings) -> io::Result<()> {
+    print_runtime_setting(
+        out,
+        "ArchiveRetentionDays",
+        &settings.archive_retention_days,
+        |value| value.map_or_else(|| "none".to_string(), |days| days.to_string()),
+    )?;
+    print_runtime_setting(out, "McpMode", &settings.mcp_mode, |value| {
+        value.as_str().to_string()
+    })?;
+    print_runtime_setting(
+        out,
+        "McpAllowAdminToken",
+        &settings.mcp_allow_admin_token,
+        |value| value.to_string(),
+    )?;
+    print_runtime_setting(
+        out,
+        "McpOAuthAllowedSubjects",
+        &settings.mcp_oauth_allowed_subjects,
+        |values| format_list(values),
+    )?;
+    print_runtime_setting(
+        out,
+        "McpOAuthAllowedEmails",
+        &settings.mcp_oauth_allowed_emails,
+        |values| format_list(values),
+    )
+}
+
+fn print_runtime_setting<T, W: Write>(
+    out: &mut W,
+    label: &str,
+    setting: &RuntimeSetting<T>,
+    display: impl Fn(&T) -> String,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "{label}: {} [source={}, default={}]",
+        display(&setting.value),
+        setting.source.as_str(),
+        display(&setting.default)
+    )
+}
+
+fn format_list(values: &[String]) -> String {
+    if values.is_empty() {
+        "none".to_string()
+    } else {
+        values.join(",")
+    }
 }
 
 /// Print the Hub operations overview.

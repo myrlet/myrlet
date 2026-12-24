@@ -107,6 +107,87 @@ async fn list_import_workers_show_and_watch() {
 }
 
 #[tokio::test]
+async fn show_and_update_runtime_settings() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (shown, _) = ok(&["show", "settings"], &url).await;
+    assert!(
+        shown.contains("McpMode: read_only [source=default, default=read_only]"),
+        "{shown}"
+    );
+    let get_settings = hub.all().pop().unwrap();
+    assert_eq!(get_settings.method, "GET");
+    assert_eq!(get_settings.path, "/v1/settings/runtime");
+
+    let (updated, _) = ok(
+        &[
+            "--json",
+            "update",
+            "settings",
+            "--archive-retention-days",
+            "30",
+            "--mcp-mode",
+            "light_actions",
+            "--mcp-allow-admin-token",
+            "true",
+            "--mcp-allowed-subject",
+            "alice",
+            "--mcp-allowed-subject",
+            "carol",
+            "--mcp-allowed-email",
+            "bob@example.test",
+        ],
+        &url,
+    )
+    .await;
+    let updated: Value = serde_json::from_str(&updated).unwrap();
+    assert_eq!(updated["archiveRetentionDays"]["value"], 30);
+    assert_eq!(updated["mcpMode"]["value"], "light_actions");
+    let patch_settings = hub.all().pop().unwrap();
+    assert_eq!(patch_settings.method, "PATCH");
+    assert_eq!(patch_settings.path, "/v1/settings/runtime");
+    assert_eq!(patch_settings.body["archiveRetentionDays"], 30);
+    assert_eq!(patch_settings.body["mcpMode"], "light_actions");
+    assert_eq!(patch_settings.body["mcpAllowAdminToken"], true);
+    assert_eq!(
+        patch_settings.body["mcpOAuthAllowedSubjects"],
+        json!(["alice", "carol"])
+    );
+    assert_eq!(
+        patch_settings.body["mcpOAuthAllowedEmails"],
+        json!(["bob@example.test"])
+    );
+
+    let _ = ok(
+        &["update", "settings", "--clear-archive-retention-days"],
+        &url,
+    )
+    .await;
+    let clear_settings = hub.all().pop().unwrap();
+    assert_eq!(clear_settings.path, "/v1/settings/runtime");
+    assert_eq!(clear_settings.body["archiveRetentionDays"], Value::Null);
+    assert!(clear_settings.body.get("mcpMode").is_none());
+
+    let (code, _, err) = ok_err(&["update", "settings"], &url).await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("at least one runtime setting flag"), "{err}");
+    let (code, _, err) = ok_err(
+        &[
+            "update",
+            "settings",
+            "--archive-retention-days",
+            "30",
+            "--clear-archive-retention-days",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8));
+    assert!(err.contains("cannot be used with"), "{err}");
+}
+
+#[tokio::test]
 async fn global_watch_refreshes_after_clean_eof() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

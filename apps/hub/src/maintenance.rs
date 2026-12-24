@@ -28,9 +28,6 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
         let mut due_cursor: Option<DueScheduleCursor> = None;
         let artifacts_root = state.config.home.hub_artifacts_dir();
         let archives_root = state.config.home.hub_archives_dir();
-        let archive_retention_ms = state.config.archive_retention_days.map(|days| {
-            i64::try_from(days.saturating_mul(24 * 60 * 60 * 1_000)).unwrap_or(i64::MAX)
-        });
         while !state.is_shutting_down() {
             tokio::select! {
                 biased;
@@ -44,6 +41,17 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
             if state.is_shutting_down() {
                 return;
             }
+            // Re-read the runtime override on every sweep so archiveRetentionDays changes
+            // take effect without a Hub restart.
+            let archive_retention_ms = match state.runtime_settings().await {
+                Ok(settings) => settings.archive_retention_days.value.map(|days| {
+                    i64::try_from(days.saturating_mul(24 * 60 * 60 * 1_000)).unwrap_or(i64::MAX)
+                }),
+                Err(error) => {
+                    tracing::warn!(%error, "runtime settings load failed; skipping retention sweep");
+                    continue;
+                }
+            };
             if let Err(error) = state
                 .store
                 .prune_retained_with_archive(

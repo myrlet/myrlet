@@ -7,6 +7,7 @@
 
 use std::sync::OnceLock;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Latest MCP protocol revision supported by both stdio and Remote MCP.
@@ -20,7 +21,8 @@ pub const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26
 ///
 /// Modes are ordered: `ReadOnly < LightActions < Full`. A mode exposes every tool whose
 /// minimum required mode it meets.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum McpMode {
     #[default]
     ReadOnly,

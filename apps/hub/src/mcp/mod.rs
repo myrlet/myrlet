@@ -14,7 +14,7 @@ mod tools;
 use axum::http::HeaderMap;
 use protocol::{
     error_response, initialize_result_with_capabilities, message_id, success_response,
-    tool_call_parameters, tool_result, McpMode, MCP_NOTIFICATION_DISCLOSURE,
+    tool_call_parameters, tool_result, McpMode, RuntimeSettings, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 
@@ -87,12 +87,13 @@ impl McpCaller {
 pub(crate) async fn authenticate(
     state: &HubState,
     headers: &HeaderMap,
+    runtime: &RuntimeSettings,
 ) -> Result<McpCaller, ApiError> {
     if headers.get(axum::http::header::AUTHORIZATION).is_none() {
         return Err(ApiError::missing_authorization());
     }
     let token = extract_bearer(headers).ok_or_else(ApiError::malformed_authorization)?;
-    if state.config.mcp.allow_admin_token {
+    if runtime.mcp_allow_admin_token.value {
         match state
             .store
             .authenticate_admin_bearer(token.to_string())
@@ -123,7 +124,11 @@ pub(crate) async fn authenticate(
         return Err(ApiError::unauthorized());
     };
     let subject = verifier
-        .verify(token)
+        .verify(
+            token,
+            &runtime.mcp_oauth_allowed_subjects.value,
+            &runtime.mcp_oauth_allowed_emails.value,
+        )
         .await
         .map_err(|_| ApiError::unauthorized())?;
     Ok(McpCaller::OAuth(subject))

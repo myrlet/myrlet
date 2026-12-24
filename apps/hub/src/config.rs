@@ -1,14 +1,16 @@
 //! Hub configuration: `MYRLET_HOME` and the optional `hub/hub.yaml`.
 //!
 //! Only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`,
-//! the static `webhooks` list, and the opt-in `mcp` block are configurable, and they come from `hub/hub.yaml` alone;
+//! the static `webhooks` list, and the opt-in `mcp` block are configurable from `hub/hub.yaml`;
 //! every other bound is a fixed constant from `storage.md#fixed-constants`. Environment
-//! variables never override the file.
+//! variables never override the file. `archiveRetentionDays`, `mcp.mode`,
+//! `mcp.allowAdminToken`, and `mcp.oauth.allowedSubjects`/`allowedEmails` may be overridden at
+//! runtime through Admin settings without restarting; the startup values remain their defaults.
 
 use std::net::SocketAddr;
 use std::path::Path;
 
-use protocol::{verify_private_file, MyrletHome};
+use protocol::{verify_private_file, MyrletHome, RuntimeSettingsDefaults};
 use serde::Deserialize;
 
 use crate::error::ConfigError;
@@ -64,6 +66,14 @@ struct FileConfig {
 }
 
 impl HubConfig {
+    /// Startup defaults for runtime-overridable settings, resolved from `hub.yaml` and the
+    /// built-in defaults.
+    pub fn runtime_defaults(&self) -> RuntimeSettingsDefaults {
+        let mut defaults = self.mcp.runtime_defaults();
+        defaults.archive_retention_days = self.archive_retention_days;
+        defaults
+    }
+
     /// Resolve the optional private `hub/hub.yaml` against the default data root.
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::load(None)

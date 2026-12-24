@@ -523,3 +523,123 @@ async fn draining_stops_new_claims_until_admin_clears_it() {
     let _ = drained_socket;
     let _ = other_id;
 }
+
+#[tokio::test]
+async fn runtime_settings_are_admin_only_override_and_reset_to_startup_defaults() {
+    let hub = common::start_with_config(|config| {
+        config.archive_retention_days = Some(7);
+    })
+    .await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.set_tier(&worker_id, "owner").await;
+
+    let read = hub.get_admin("/v1/settings/runtime").await;
+    assert_eq!(read.0, 200, "{}", read.1);
+    assert_eq!(read.1["archiveRetentionDays"]["value"], 7);
+    assert_eq!(read.1["archiveRetentionDays"]["default"], 7);
+    assert_eq!(read.1["archiveRetentionDays"]["source"], "default");
+    assert_eq!(read.1["mcpMode"]["value"], "read_only");
+    assert_eq!(read.1["mcpMode"]["source"], "default");
+    assert_eq!(read.1["mcpAllowAdminToken"]["value"], false);
+    assert_eq!(read.1["mcpOAuthAllowedSubjects"]["value"], json!([]));
+    assert_eq!(read.1["mcpOAuthAllowedEmails"]["value"], json!([]));
+
+    for (method, body) in [("GET", None), ("PATCH", Some(r#"{"mcpMode":"full"}"#))] {
+        let denied = hub
+            .request(
+                method,
+                "/v1/settings/runtime",
+                Some(&credential),
+                None,
+                body,
+            )
+            .await;
+        assert_eq!(denied.0, 403, "{}", denied.1);
+        assert_eq!(denied.1["requiredTier"], "admin");
+    }
+
+    let patched = hub
+        .patch_admin(
+            "/v1/settings/runtime",
+            Some(r#"{"archiveRetentionDays":30,"mcpMode":"light_actions","mcpAllowAdminToken":true,"mcpOAuthAllowedSubjects":["alice"],"mcpOAuthAllowedEmails":["bob@example.test"]}"#),
+        )
+        .await;
+    assert_eq!(patched.0, 200, "{}", patched.1);
+    assert_eq!(patched.1["archiveRetentionDays"]["value"], 30);
+    assert_eq!(patched.1["archiveRetentionDays"]["default"], 7);
+    assert_eq!(patched.1["archiveRetentionDays"]["source"], "override");
+    assert_eq!(patched.1["mcpMode"]["value"], "light_actions");
+    assert_eq!(patched.1["mcpMode"]["source"], "override");
+    assert_eq!(patched.1["mcpAllowAdminToken"]["value"], true);
+    assert_eq!(
+        patched.1["mcpOAuthAllowedSubjects"]["value"],
+        json!(["alice"])
+    );
+    assert_eq!(
+        patched.1["mcpOAuthAllowedEmails"]["value"],
+        json!(["bob@example.test"])
+    );
+    assert_eq!(hub.get_admin("/v1/settings/runtime").await.1, patched.1);
+
+    // Explicit null resets each override back to the hub.yaml startup default.
+    let reset = hub
+        .patch_admin(
+            "/v1/settings/runtime",
+            Some(r#"{"archiveRetentionDays":null,"mcpMode":null,"mcpAllowAdminToken":null,"mcpOAuthAllowedSubjects":null,"mcpOAuthAllowedEmails":null}"#),
+        )
+        .await;
+    assert_eq!(reset.0, 200, "{}", reset.1);
+    assert_eq!(reset.1["archiveRetentionDays"]["value"], 7);
+    assert_eq!(reset.1["archiveRetentionDays"]["source"], "default");
+    assert_eq!(reset.1["mcpMode"]["value"], "read_only");
+    assert_eq!(reset.1["mcpMode"]["source"], "default");
+    assert_eq!(reset.1["mcpAllowAdminToken"]["value"], false);
+    assert_eq!(reset.1["mcpOAuthAllowedSubjects"]["value"], json!([]));
+    assert_eq!(reset.1["mcpOAuthAllowedEmails"]["value"], json!([]));
+
+    for (body, code) in [
+        (r#"{"archiveRetentionDays":0}"#, "InvalidInput"),
+        (r#"{}"#, "InvalidInput"),
+        (r#"{"mcpOAuthAllowedSubjects":[""]}"#, "InvalidInput"),
+        (r#"{"unknownSetting":true}"#, "BadRequest"),
+    ] {
+        let rejected = hub.patch_admin("/v1/settings/runtime", Some(body)).await;
+        assert_eq!(rejected.0, 400, "{body}: {}", rejected.1);
+        assert_eq!(rejected.1["error"], code, "{body}: {}", rejected.1);
+    }
+}
+
+#[tokio::test]
+async fn runtime_settings_refuse_an_empty_oauth_allowlist_when_oauth_is_configured() {
+    let hub = common::start_with_config(|config| {
+        config.mcp = hub::McpConfig {
+            enabled: true,
+            mode: protocol::McpMode::ReadOnly,
+            allow_admin_token: false,
+            oauth: Some(hub::McpOAuthConfig {
+                issuer: "https://id.example.test".to_owned(),
+                public_resource_url: "https://hub.example.test".to_owned(),
+                audience: None,
+                jwks_url: None,
+                allowed_subjects: vec!["alice".to_owned()],
+                allowed_emails: vec![],
+            }),
+        };
+    })
+    .await;
+    let rejected = hub
+        .patch_admin(
+            "/v1/settings/runtime",
+            Some(r#"{"mcpOAuthAllowedSubjects":[],"mcpOAuthAllowedEmails":[]}"#),
+        )
+        .await;
+    assert_eq!(rejected.0, 400, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "InvalidInput");
+    assert!(rejected.1["message"]
+        .as_str()
+        .unwrap()
+        .contains("cannot both be empty"));
+    let read = hub.get_admin("/v1/settings/runtime").await;
+    assert_eq!(read.1["mcpOAuthAllowedSubjects"]["value"], json!(["alice"]));
+    assert_eq!(read.1["mcpOAuthAllowedSubjects"]["source"], "default");
+}

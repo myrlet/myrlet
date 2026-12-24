@@ -15,6 +15,7 @@ mod inbox;
 mod ops;
 mod owner;
 mod roles;
+mod runtime_settings;
 mod search;
 mod spaces;
 mod sse;

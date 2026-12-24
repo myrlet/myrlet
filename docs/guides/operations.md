@@ -107,6 +107,21 @@ myrlet --json list webhook-deliveries
 
 `webhook test <id>` synchronously sends one `webhook.test` event with the configured bearer token and/or signature, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
 
+## Runtime settings
+
+`archiveRetentionDays`, Remote MCP `mcp.mode`, `mcp.allowAdminToken`, and the OAuth `allowedSubjects`/`allowedEmails` allowlists can be changed through the Admin Hub API without editing `hub.yaml` or restarting the Hub. `hub.yaml` supplies their startup defaults; a stored override in `hub/hub.sqlite` wins until explicitly cleared.
+
+```bash
+myrlet show settings
+myrlet update settings --archive-retention-days 30
+myrlet update settings --clear-archive-retention-days
+myrlet update settings --mcp-mode light_actions
+myrlet update settings --mcp-allow-admin-token true
+myrlet update settings --mcp-allowed-subject alice --mcp-allowed-subject carol --mcp-allowed-email bob@example.test
+```
+
+`show settings` prints each effective value with its `source` (`override` or `default`) and the startup `default`. An archive-retention override applies on the next maintenance sweep; MCP mode, Admin bearer opt-in, and allowlist changes take effect on the next request and immediately revalidate live SSE/MCP streams. While OAuth is configured, clearing both effective allowlists is refused so the Resource Server stays fail-closed. `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, static `webhooks`, and OAuth `issuer`/`publicResourceUrl`/`jwksUrl` remain `hub.yaml`-only and still need a Hub restart. The wire contract is owned by [Hub API](../architecture/hub-api.md) and [Storage — Overridable defaults](../architecture/storage.md#overridable-defaults).
+
 ## Recover Admin access
 
 Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
@@ -133,7 +148,7 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 | Per-Round Progress and Task Result | Claiming Worker, `worker/tasks/<taskId>/rounds/<number>/progress.json` and `result.md` |
 | Worker lifecycle reports | Claiming Worker, `worker/tasks/<taskId>/task.json` |
 | Worker identity and credential | Claiming Worker, `worker/credentials.json` (`0600`) |
-| Configuration | `hub/hub.yaml`, `worker/worker.yaml` |
+| Configuration | `hub/hub.yaml`, `worker/worker.yaml`; Hub runtime overrides in `hub/hub.sqlite` (`hub_settings`) |
 
 Hub and Worker log to `stdout`/`stderr` for the supervisor (`systemd`, `launchd`, Docker). The layout and file permissions are owned by [Storage, configuration, and runtime state](../architecture/storage.md#data-root-myrlet_home).
 

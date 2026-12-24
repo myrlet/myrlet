@@ -125,6 +125,7 @@ define_routes! { auth::same_origin_guard;
         "/v1/workers/:id/revoke" => post(workers::revoke_worker),
         "/v1/workers/:id/approve" => post(workers::approve_worker),
         "/v1/settings/security-trust" => get(settings::read_settings).patch(settings::update_settings),
+        "/v1/settings/runtime" => get(settings::read_runtime_settings).patch(settings::update_runtime_settings),
         "/v1/worker/tasks/:task_id/progress" => post(reports::report_progress),
         "/v1/worker/tasks/:task_id/lifecycle" => post(reports::report_lifecycle),
         "/v1/worker/tasks/:task_id/rounds/:number/result" => post(reports::report_round_result),

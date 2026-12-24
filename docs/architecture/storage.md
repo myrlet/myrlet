@@ -12,7 +12,7 @@ This document owns the data-root layout, locks, SQLite tables, `hub.yaml`, `work
 MYRLET_HOME/
 ├── credentials.json       # Admin CLI credential (0600; trusted operator only)
 ├── hub/
-│   ├── hub.yaml             # optional Hub configuration (bindAddr, uiEnabled, shutdownTimeoutMs, archiveRetentionDays, webhooks, mcp)
+│   ├── hub.yaml             # optional Hub bootstrap/config defaults (bindAddr, uiEnabled, shutdownTimeoutMs, archiveRetentionDays, webhooks, mcp)
 │   ├── hub.lock             # exclusive single-instance lock (0600)
 │   ├── admin.sock           # Hub-local Admin control socket (0600)
 │   ├── hub.sqlite           # single SQLite database (0600)
@@ -38,7 +38,7 @@ Hub Artifact, Archive, and Worker staging directories are created with mode `070
 
 - Harness binaries, Harness configs, Provider Credentials, Sessions, and Workspaces live **outside** `MYRLET_HOME` and are owned by the Harness/operator. The Myrlet Worker identity remains in `worker/credentials.json`.
 - Default logs write to `stdout`/`stderr` for external supervisors (`systemd`, `launchd`, Docker).
-- Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, the optional `webhooks` list, and the optional `mcp` block; every other bound is a fixed constant. Configuration lives only in YAML; environment variables never override it. See [`hub.yaml`](#hubyaml) and the owning [Hub Outbound Webhooks](webhooks.md) and [Hub API — Remote MCP](hub-api.md#remote-mcp) sections.
+- Hub configuration is YAML at `hub/hub.yaml` and accepts only `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, the optional `webhooks` list, and the optional `mcp` block; every other bound is a fixed constant. Environment variables never override it. `archiveRetentionDays`, `mcp.mode`, `mcp.allowAdminToken`, and `mcp.oauth.allowedSubjects`/`allowedEmails` may also be overridden at runtime through Admin `GET`/`PATCH /v1/settings/runtime`, stored as nullable overrides in `hub_settings` and applied without restarting the Hub; `hub.yaml` remains their startup default. Process bootstrap fields (`bindAddr`, `shutdownTimeoutMs`, `uiEnabled`), static `webhooks`, and OAuth `issuer`/`publicResourceUrl`/`jwksUrl` remain file-only. See [`hub.yaml`](#hubyaml) and the owning [Hub Outbound Webhooks](webhooks.md) and [Hub API — Remote MCP](hub-api.md#remote-mcp) sections.
 
 ## Single-Instance Locks
 
@@ -80,7 +80,7 @@ The security aspect of these locks (fail-closed instead of sharing or corrupting
 | `admin_credentials` | Independently revocable remote Admin CLI credentials (`credential_id`, SHA-256 `token_hash`, `created_at_ms`). Revocation deletes the credential row; no plaintext token is stored. Owned by [Admin credential lifecycle](authorization.md#admin-credential-lifecycle). |
 | `workers` | Server-controlled `permission_tier` (`worker` or `owner`), Admin-set `name` and Hub-side `draining` switch (boolean, default `false`), approval and revoked state, latest `worker.hello` inventory (including optional display-only `osFamily` in the stored inventory JSON), token hash, and lifecycle timestamps. |
 | `capabilities` | Hub-maintained capability list (`name`, `description`, `created_at_ms`). |
-| `hub_settings` | Singleton row with `require_worker_approval` and the single shared Web login credential verifier (`web_admin_token_hash`); Local Root is an operating-system capability with no database credential row. |
+| `hub_settings` | Singleton row with `require_worker_approval`, the single shared Web login credential verifier (`web_admin_token_hash`), and nullable runtime-setting overrides (`archive_retention_days`, `mcp_mode`, `mcp_allow_admin_token`, `mcp_oauth_allowed_subjects_json`, `mcp_oauth_allowed_emails_json`); a NULL override falls back to the `hub.yaml` startup default. Local Root is an operating-system capability with no database credential row. |
 | `web_admin_sessions` | One row per successful Web login, storing only the SHA-256 verifier of that browser's opaque session credential. The plaintext session exists only in the browser cookie. Rotating or clearing the shared credential deletes every row in the same transaction; sessions have no application expiry. |
 | `enrollment_codes` | Short-lived one-time pairing codes. |
 | `idempotency_keys` | Replayed submit/import/coordination requests, keyed by `(op, caller, key)` so one caller cannot replay another's committed result. |
@@ -105,7 +105,7 @@ The single writer periodically sweeps retained rows to bound their growth withou
 - `space_worker_grants` rows persist until an Admin revokes them, their Space is deleted (cascade), or the Worker is re-paired after revocation (fresh trust decision clears explicit grants). A revoked Worker's grants remain stored but confer no access while revocation holds.
 - Terminal Tasks whose `terminal_at_ms` is at least [the archive delay](#fixed-constants) old are marked with `archived_at_ms`. The stamp is written once and never moved by later sweeps, so archival is idempotent.
 - Abandoned intents without published content are removed after the fixed Artifact upload retention. Deleting an unconfirmed upload never deletes or rewrites the Task, its Activity, or its Deliverable. Confirmed Artifact rows and files do not expire.
-- When `archiveRetentionDays` is configured, confirmed archive files whose `confirmed_at_ms` is at least that many days old are deleted and their metadata row records `pruned_at_ms` and `updated_at_ms`; the row itself is retained for audit and the archive download returns 404 after pruning. With no value configured, no confirmed archive is expired.
+- When the effective `archiveRetentionDays` value is configured (runtime `hub_settings` override or the `hub.yaml` startup default), confirmed archive files whose `confirmed_at_ms` is at least that many days old are deleted and their metadata row records `pruned_at_ms` and `updated_at_ms`; the row itself is retained for audit and the archive download returns 404 after pruning. With no value configured, no confirmed archive is expired. A runtime override takes effect on the next maintenance sweep without restarting the Hub.
 - Independently of the periodic sweep, Hub-local Root can run `myrlet prune --local --older-than <duration> [--dry-run]` on demand. It deletes only confirmed `hub/archives/<taskId>.gz` files for `finished`, `failed`, or `cancelled` Tasks whose `terminal_at_ms` is older than the threshold, while expired `idempotency_keys` continue to use the fixed retention period. It stamps `pruned_at_ms` and `updated_at_ms` and retains the `task_archives` row and all Task data; it never touches non-terminal Tasks or credentials, Spaces, Roles, Prompts, or Coordinator Documents, and it fails closed on symlinked, non-private, non-regular, or non-canonical archive entries. A real run then runs `PRAGMA wal_checkpoint(PASSIVE)`, `VACUUM`, and `PRAGMA wal_checkpoint(TRUNCATE)`; a dry run changes nothing and reports eligible archive files, expired idempotency keys, and archive bytes. The receipt reports removed archive files, expired idempotency keys, and freed bytes.
 
 The Task archive lifecycle never deletes a Task row or any Task-associated metadata: Task definition and history, dependencies, the claim, Rounds and their Progress, Activity and tool-call records, the Task Result, the Raw Harness Archive metadata row, and Artifact/Link metadata are all retained. The configured archive retention sweep and the explicit `myrlet prune --local` operation are the bounded exceptions for confirmed Raw Harness Archive file bytes; they still leave the Task and its archive metadata intact. The global housekeeping above is independent of that lifecycle.
@@ -150,12 +150,14 @@ Cleanup removes only that per-Task runtime directory. Confirmed Deliverables / A
 
 Accepts `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, optional `archiveRetentionDays`, the optional static `webhooks` list owned by [Hub Outbound Webhooks](webhooks.md), and the optional `mcp` block owned by [Hub API — Remote MCP](hub-api.md#remote-mcp). The keys and defaults are listed under [Overridable defaults](#overridable-defaults).
 
+`archiveRetentionDays`, `mcp.mode`, `mcp.allowAdminToken`, and `mcp.oauth.allowedSubjects`/`allowedEmails` are startup defaults that Admin `GET`/`PATCH /v1/settings/runtime` (`myrlet show settings` / `myrlet update settings`) may override at runtime without restarting the Hub. Overrides live only in the nullable `hub_settings` columns; NULL means fall back to the `hub.yaml` startup default. Runtime changes never rewrite `hub.yaml`, and restarting the Hub does not clear stored overrides; an explicit PATCH `null` (or `--clear-archive-retention-days`) removes an override. `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, the static `webhooks` list, and `mcp.enabled`/OAuth `issuer`/`publicResourceUrl`/`jwksUrl` remain `hub.yaml`-only bootstrap configuration.
+
 The optional `mcp` block adds no HTTP surface while `enabled` is absent or `false`:
 
 - `enabled` — boolean, default `false`. When false, `POST /mcp`, `GET /mcp`, `DELETE /mcp`, and `GET /.well-known/oauth-protected-resource` return `404 NotFound`.
-- `mode` — `read_only` (default), `light_actions`, or `full`; controls which shared tools `tools/list` exposes and `tools/call` accepts.
-- `allowAdminToken` — boolean, default `false`. When true, an existing per-device Admin CLI bearer is accepted on `POST /mcp`.
-- `oauth` — optional OAuth 2.1 Resource Server settings: required `issuer` and `publicResourceUrl`, optional `audience` and `jwksUrl`, and optional `allowedSubjects` / `allowedEmails` string lists. URLs are absolute `http(s)` URLs. `audience` is optional, but configure it whenever the issuer is shared with other resources so tokens minted for another resource are rejected. When `jwksUrl` is absent, the Hub discovers `jwks_uri` from `<issuer>/.well-known/openid-configuration`. Empty allowlists are accepted at startup but fail closed (every token is rejected). Nothing in this block is persisted in SQLite; discovered JWKS keys are cached only in process memory.
+- `mode` — `read_only` (default), `light_actions`, or `full`; startup default for the effective runtime `mcp.mode`, which controls which shared tools `tools/list` exposes and `tools/call` accepts.
+- `allowAdminToken` — boolean, default `false`; startup default for the effective runtime `mcp.allowAdminToken`. When true, an existing per-device Admin CLI bearer is accepted on `POST /mcp`.
+- `oauth` — optional OAuth 2.1 Resource Server settings: required `issuer` and `publicResourceUrl`, optional `audience` and `jwksUrl`, and optional `allowedSubjects` / `allowedEmails` string lists that are the startup defaults for the effective runtime allowlists. URLs are absolute `http(s)` URLs. `audience` is optional, but configure it whenever the issuer is shared with other resources so tokens minted for another resource are rejected. When `jwksUrl` is absent, the Hub discovers `jwks_uri` from `<issuer>/.well-known/openid-configuration`. Empty allowlists are accepted at startup but fail closed (every token is rejected); while OAuth is configured, a runtime update that would leave both effective allowlists empty is rejected. No `mcp` setting is written back to SQLite except runtime overrides; discovered JWKS keys are cached only in process memory.
 
 ## `worker.yaml`
 
@@ -321,16 +323,16 @@ These bounds are fixed and are not configurable.
 
 ## Overridable Defaults
 
-These values are defaults that an operator may override; every other bound is fixed.
+These values are defaults that an operator may override; every other bound is fixed. For the runtime-overridable settings below, an Admin `PATCH /v1/settings/runtime` override takes precedence over the `hub.yaml` startup default until explicitly reset.
 
 | Setting | Default | Override | Meaning |
 | --- | --- | --- | --- |
 | Hub bind address | `127.0.0.1:4140` | `bindAddr` in `hub.yaml` | Address the Hub listens on. |
 | UI enabled | `true` | `uiEnabled` in `hub.yaml` | Serve the embedded Web UI. |
 | Hub shutdown timeout | 30 s | `shutdownTimeoutMs` in `hub.yaml` | In-flight drain on `SIGTERM` / `SIGINT`. |
-| Hub archive retention | unlimited (no pruning) | `archiveRetentionDays` in `hub.yaml` | Delete confirmed archive file bytes this many days after `confirmed_at_ms` and stamp `pruned_at_ms`; metadata remains. Must be a positive number of days. |
+| Hub archive retention | unlimited (no pruning) | `archiveRetentionDays` in `hub.yaml`, or runtime `archiveRetentionDays` via `PATCH /v1/settings/runtime` | Delete confirmed archive file bytes this many days after `confirmed_at_ms` and stamp `pruned_at_ms`; metadata remains. Must be a positive number of days. A runtime override applies on the next maintenance sweep. |
 | Outbound webhooks | none | `webhooks` in `hub.yaml` | Static high-signal event subscriptions; see [Hub Outbound Webhooks](webhooks.md). |
-| Remote MCP | disabled (`mode: read_only`, `allowAdminToken: false`) | `mcp` in `hub.yaml` | Opt-in `POST /mcp` and OAuth protected-resource metadata; see [Hub API — Remote MCP](hub-api.md#remote-mcp). |
+| Remote MCP | disabled (`mode: read_only`, `allowAdminToken: false`) | `mcp` in `hub.yaml`; runtime overrides for `mcp.mode`, `mcp.allowAdminToken`, `mcp.oauth.allowedSubjects`, `mcp.oauth.allowedEmails` via `PATCH /v1/settings/runtime` | Opt-in `POST /mcp` and OAuth protected-resource metadata; see [Hub API — Remote MCP](hub-api.md#remote-mcp). Runtime overrides apply immediately without restarting; OAuth allowlists fail closed and cannot both be cleared while OAuth is configured. |
 | Worker shutdown timeout | 30 s | `shutdownTimeoutMs` in `worker.yaml` | Drain of active work on `SIGTERM` / `SIGINT`. |
 | Worker Hub URL | required | `hub` in `worker.yaml` | Hub base URL the Worker connects to. |
 | Worker Hub CA bundle | Mozilla roots only | `hubCaFile` in `worker.yaml` | Extra trust anchors added to the Mozilla roots for mandatory `wss://` TLS verification. |

@@ -45,8 +45,14 @@ impl OAuthVerifier {
         }
     }
 
-    /// Validate one bearer token and return its allowlisted identity.
-    pub async fn verify(&self, token: &str) -> Result<AuthenticatedSubject, String> {
+    /// Validate one bearer token against the current runtime allowlists and return its
+    /// allowlisted identity.
+    pub async fn verify(
+        &self,
+        token: &str,
+        allowed_subjects: &[String],
+        allowed_emails: &[String],
+    ) -> Result<AuthenticatedSubject, String> {
         let parsed = jwt::parse(token)?;
         let cached = self.current_keys().await?;
         let outcome = jwt::verify_signature(&parsed, &cached.keys);
@@ -67,7 +73,13 @@ impl OAuthVerifier {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "system clock is before the Unix epoch".to_owned())?
             .as_secs();
-        jwt::validate_claims(&parsed.claims, &self.config, now_secs)
+        jwt::validate_claims(
+            &parsed.claims,
+            &self.config,
+            allowed_subjects,
+            allowed_emails,
+            now_secs,
+        )
     }
 
     async fn current_keys(&self) -> Result<CachedJwks, String> {

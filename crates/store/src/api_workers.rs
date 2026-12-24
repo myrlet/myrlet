@@ -6,10 +6,11 @@ use std::collections::HashMap;
 
 use protocol::{
     CreateEnrollmentCodeResponse, HubEventEnvelope, PairWorkerRequest, ProgressReceipt,
-    ProgressReportRequest, ResultReceipt, ResultReportRequest, SecurityTrustSettings,
-    SnapshotWorker, TaskCancelledPayload, TaskId, UpdateSecurityTrustRequest, WorkerCredentials,
-    WorkerDetailView, WorkerId, WorkerInventory, WorkerMetricSampleRecord, WorkerResultView,
-    WorkerUpdateRequest, WorkerUpdateResponse,
+    ProgressReportRequest, ResultReceipt, ResultReportRequest, RuntimeSettings,
+    RuntimeSettingsDefaults, SecurityTrustSettings, SnapshotWorker, TaskCancelledPayload, TaskId,
+    UpdateRuntimeSettingsRequest, UpdateSecurityTrustRequest, WorkerCredentials, WorkerDetailView,
+    WorkerId, WorkerInventory, WorkerMetricSampleRecord, WorkerResultView, WorkerUpdateRequest,
+    WorkerUpdateResponse,
 };
 
 use crate::{
@@ -24,6 +25,14 @@ store_facade! {
         -> (SecurityTrustSettings, HubEventEnvelope)
     {
         settings::update_settings(conn, &request, now_ms)
+    }
+    load_runtime_settings(defaults: RuntimeSettingsDefaults) -> RuntimeSettings {
+        settings::load_runtime_settings(conn, &defaults)
+    }
+    update_runtime_settings(request: UpdateRuntimeSettingsRequest, defaults: RuntimeSettingsDefaults, now_ms: i64)
+        -> (RuntimeSettings, HubEventEnvelope)
+    {
+        settings::update_runtime_settings(conn, &request, &defaults, now_ms)
     }
 
     // Fleet administration.

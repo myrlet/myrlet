@@ -10,6 +10,7 @@ use protocol::{
 use store::StoredSubscription;
 
 use super::{elapsed_ms, signature_header, AttemptOutcome, Webhook, Webhooks};
+use crate::mcp::config::allows_principal;
 use crate::mcp::events::callback::{CallbackError, SignedCallbackHeaders};
 
 impl Webhooks {
@@ -195,21 +196,30 @@ impl Webhooks {
         if !self.mcp.enabled {
             return false;
         }
+        let Ok(runtime) = self
+            .store
+            .load_runtime_settings(self.mcp.runtime_defaults())
+            .await
+        else {
+            return false;
+        };
         match subscription.principal_kind {
             EventPrincipalKind::Admin => {
-                if !self.mcp.allow_admin_token {
-                    return false;
-                }
-                self.store
-                    .admin_credential_exists(subscription.principal_id.clone())
-                    .await
-                    .unwrap_or(false)
+                runtime.mcp_allow_admin_token.value
+                    && self
+                        .store
+                        .admin_credential_exists(subscription.principal_id.clone())
+                        .await
+                        .unwrap_or(false)
             }
-            EventPrincipalKind::OAuth => self
-                .mcp
-                .oauth
-                .as_ref()
-                .is_some_and(|oauth| oauth.allows_principal(&subscription.principal_id)),
+            EventPrincipalKind::OAuth => {
+                self.mcp.oauth.is_some()
+                    && allows_principal(
+                        &subscription.principal_id,
+                        &runtime.mcp_oauth_allowed_subjects.value,
+                        &runtime.mcp_oauth_allowed_emails.value,
+                    )
+            }
         }
     }
 

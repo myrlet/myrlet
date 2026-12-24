@@ -7,9 +7,9 @@
 use clap::builder::BoolishValueParser;
 use clap::Args;
 use protocol::{
-    CompletionPolicy, ExecutorKind, InboxChoice, InboxDecision, PermissionTier, PutRoleRequest,
-    SpaceAccessLevel, SpaceId, TaskExecution, TaskPriority, TaskRouting, WorkerId,
-    MAX_WORKER_CAPABILITIES,
+    CompletionPolicy, ExecutorKind, InboxChoice, InboxDecision, McpMode, PermissionTier,
+    PutRoleRequest, RuntimeSettingUpdate, SpaceAccessLevel, SpaceId, TaskExecution, TaskPriority,
+    TaskRouting, WorkerId, MAX_WORKER_CAPABILITIES,
 };
 
 use super::locator::{
@@ -57,12 +57,13 @@ pub(super) fn show(
         (Target::Role(name), None) if !grants => ShowCommand::Role { name },
         (Target::Schedule(id), None) if !grants => ShowCommand::Schedule { id },
         (Target::Policy, None) if !grants => ShowCommand::Policy,
+        (Target::Settings, None) if !grants => ShowCommand::Settings,
         (_, None) if grants => return Err(usage("--grants applies only to space:<id>")),
         (other, None) => {
             return Err(unsupported(
                 "show",
                 &other,
-                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, or policy",
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, policy, or settings",
             ))
         }
     })
@@ -442,7 +443,7 @@ impl CreateArgs {
 /// `update <target>`; each target accepts only its own flags.
 #[derive(Args)]
 pub(super) struct UpdateArgs {
-    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, or policy
+    /// <task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, schedule:<id>, policy, or settings
     #[arg(value_parser = Target::parse)]
     target: Target,
     #[command(flatten, next_help_heading = "Task")]
@@ -525,6 +526,52 @@ pub(super) struct UpdateArgs {
     /// Schedule: enable or disable the Schedule
     #[arg(long, help_heading = "Schedule", value_name = "BOOL", value_parser = BoolishValueParser::new())]
     schedule_enabled: Option<bool>,
+    /// Runtime settings: archive retention in days (positive)
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u64).range(1..),
+        help_heading = "Runtime Settings",
+        conflicts_with = "clear_archive_retention_days"
+    )]
+    archive_retention_days: Option<u64>,
+    /// Runtime settings: clear the archive retention override back to the hub.yaml default
+    #[arg(
+        long,
+        help_heading = "Runtime Settings",
+        conflicts_with = "archive_retention_days"
+    )]
+    clear_archive_retention_days: bool,
+    /// Runtime settings: Remote MCP safety mode
+    #[arg(
+        long,
+        value_name = "MODE",
+        value_parser = tokens(&["read_only", "light_actions", "full"], McpMode::parse),
+        help_heading = "Runtime Settings"
+    )]
+    mcp_mode: Option<McpMode>,
+    /// Runtime settings: accept a per-device Admin CLI bearer on Remote MCP
+    #[arg(
+        long,
+        value_name = "BOOL",
+        value_parser = BoolishValueParser::new(),
+        help_heading = "Runtime Settings"
+    )]
+    mcp_allow_admin_token: Option<bool>,
+    /// Runtime settings: OAuth subject allowlist entry (repeatable, replaces the list)
+    #[arg(
+        long = "mcp-allowed-subject",
+        value_name = "SUBJECT",
+        help_heading = "Runtime Settings"
+    )]
+    mcp_allowed_subjects: Vec<String>,
+    /// Runtime settings: OAuth email allowlist entry (repeatable, replaces the list)
+    #[arg(
+        long = "mcp-allowed-email",
+        value_name = "EMAIL",
+        help_heading = "Runtime Settings"
+    )]
+    mcp_allowed_emails: Vec<String>,
 }
 
 impl UpdateArgs {
@@ -549,6 +596,26 @@ impl UpdateArgs {
                 || self.clear_interval
                 || self.schedule_enabled.is_some(),
         );
+        let settings_flags = [
+            (
+                "--archive-retention-days",
+                self.archive_retention_days.is_some(),
+            ),
+            (
+                "--clear-archive-retention-days",
+                self.clear_archive_retention_days,
+            ),
+            ("--mcp-mode", self.mcp_mode.is_some()),
+            (
+                "--mcp-allow-admin-token",
+                self.mcp_allow_admin_token.is_some(),
+            ),
+            (
+                "--mcp-allowed-subject",
+                !self.mcp_allowed_subjects.is_empty(),
+            ),
+            ("--mcp-allowed-email", !self.mcp_allowed_emails.is_empty()),
+        ];
         let (form, inapplicable): (&str, Vec<_>) =
             match &self.target {
                 Target::Message(_) => (
@@ -635,6 +702,21 @@ impl UpdateArgs {
                         revoke_worker,
                     ],
                 ),
+                Target::Settings => (
+                    "update settings",
+                    vec![
+                        key,
+                        file,
+                        expected_revision,
+                        name,
+                        tier,
+                        draining,
+                        auto_approve,
+                        grant_worker,
+                        access,
+                        revoke_worker,
+                    ],
+                ),
                 Target::Schedule(_) => (
                     "update schedule:<id>",
                     vec![
@@ -654,7 +736,7 @@ impl UpdateArgs {
                 other => return Err(unsupported(
                     "update",
                     other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, or policy",
+                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, policy, or settings",
                 )),
             };
         if !matches!(self.target, Target::Task(_) | Target::Role(_)) {
@@ -686,6 +768,9 @@ impl UpdateArgs {
             )?;
         }
         reject(form, &inapplicable)?;
+        if !matches!(self.target, Target::Settings) {
+            reject(form, &settings_flags)?;
+        }
         Ok(match self.target {
             Target::Message(id) => {
                 let request = if self.withdraw {
@@ -905,6 +990,34 @@ impl UpdateArgs {
                     "--expected-revision <n>",
                 )?,
             },
+            Target::Settings => {
+                let mut request = protocol::UpdateRuntimeSettingsRequest::default();
+                if let Some(days) = self.archive_retention_days {
+                    request.archive_retention_days = RuntimeSettingUpdate::Set(days);
+                } else if self.clear_archive_retention_days {
+                    request.archive_retention_days = RuntimeSettingUpdate::Reset;
+                }
+                if let Some(mode) = self.mcp_mode {
+                    request.mcp_mode = RuntimeSettingUpdate::Set(mode);
+                }
+                if let Some(allow) = self.mcp_allow_admin_token {
+                    request.mcp_allow_admin_token = RuntimeSettingUpdate::Set(allow);
+                }
+                if !self.mcp_allowed_subjects.is_empty() {
+                    request.mcp_oauth_allowed_subjects =
+                        RuntimeSettingUpdate::Set(self.mcp_allowed_subjects);
+                }
+                if !self.mcp_allowed_emails.is_empty() {
+                    request.mcp_oauth_allowed_emails =
+                        RuntimeSettingUpdate::Set(self.mcp_allowed_emails);
+                }
+                if request.is_empty() {
+                    return Err(usage(
+                        "update settings requires at least one runtime setting flag",
+                    ));
+                }
+                UpdateCommand::Settings { request }
+            }
             _ => UpdateCommand::Policy {
                 auto_approve: required(self.auto_approve, form, "--auto-approve")?,
             },

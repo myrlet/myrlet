@@ -120,7 +120,7 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
     let new_token = token(&new_key, &base);
 
     verifier
-        .verify(&old_token)
+        .verify(&old_token, &["alice".to_owned()], &[])
         .await
         .expect("the old key primes the JWKS cache");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -133,7 +133,7 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
     let request_a = tokio::spawn({
         let verifier = Arc::clone(&verifier);
         let token = new_token.clone();
-        async move { verifier.verify(&token).await }
+        async move { verifier.verify(&token, &["alice".to_owned()], &[]).await }
     });
     tokio::time::timeout(Duration::from_secs(5), fetch_started.notified())
         .await
@@ -183,7 +183,7 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
     );
 
     verifier
-        .verify(&new_token)
+        .verify(&new_token, &["alice".to_owned()], &[])
         .await
         .expect("the refreshed cache remains usable");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
