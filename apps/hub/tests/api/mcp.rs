@@ -1504,7 +1504,7 @@ async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_curs
 }
 
 #[tokio::test]
-async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
+async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
     let idp = mock_idp().await;
     let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
     let bearer = token(&idp, "alice", None);
@@ -1527,6 +1527,10 @@ async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
     assert_eq!(initialize.status, 200, "{}", initialize.body);
     assert_eq!(
         initialize.body["result"]["capabilities"]["events"],
+        json!({})
+    );
+    assert_eq!(
+        initialize.body["result"]["capabilities"]["logging"],
         json!({})
     );
     let listed = send(
@@ -1576,6 +1580,10 @@ async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
         admin_initialize.body["result"]["capabilities"]["events"],
         json!({})
     );
+    assert_eq!(
+        admin_initialize.body["result"]["capabilities"]["logging"],
+        json!({})
+    );
     let admin_listed = send(
         &admin_hub,
         "POST",
@@ -1607,6 +1615,13 @@ async fn remote_mcp_advertises_events_to_oauth_and_admin_only() {
     assert!(
         worker_initialize.body["result"]["capabilities"]
             .get("events")
+            .is_none(),
+        "{}",
+        worker_initialize.body
+    );
+    assert!(
+        worker_initialize.body["result"]["capabilities"]
+            .get("logging")
             .is_none(),
         "{}",
         worker_initialize.body

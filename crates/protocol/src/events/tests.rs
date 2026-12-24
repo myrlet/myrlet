@@ -439,17 +439,35 @@ fn chat_mention_parity_matches_watch_and_occurrence_scope() {
 }
 
 #[test]
-fn initialize_advertises_the_events_capability_only_when_requested() {
+fn initialize_advertises_logging_and_events_capabilities() {
     let params = json!({"protocolVersion": "2025-06-18"});
     let plain = crate::initialize_result("server", "instructions", Some(&params)).unwrap();
+    assert_eq!(plain["capabilities"]["logging"], json!({}));
     assert!(plain["capabilities"].get("events").is_none());
     assert_eq!(plain["capabilities"]["tools"]["listChanged"], false);
-    let events =
-        crate::initialize_result_with_events("server", "instructions", Some(&params), true)
-            .unwrap();
-    assert_eq!(events["capabilities"]["events"], json!({}));
-    assert_eq!(events["capabilities"]["tools"]["listChanged"], false);
-    assert_eq!(events["protocolVersion"], "2025-06-18");
+    let remote = crate::initialize_result_with_capabilities(
+        "server",
+        "instructions",
+        Some(&params),
+        true,
+        true,
+    )
+    .unwrap();
+    assert_eq!(remote["capabilities"]["logging"], json!({}));
+    assert_eq!(remote["capabilities"]["events"], json!({}));
+    assert_eq!(remote["capabilities"]["tools"]["listChanged"], false);
+    assert_eq!(remote["protocolVersion"], "2025-06-18");
+    let worker = crate::initialize_result_with_capabilities(
+        "server",
+        "instructions",
+        Some(&params),
+        false,
+        false,
+    )
+    .unwrap();
+    assert!(worker["capabilities"].get("logging").is_none());
+    assert!(worker["capabilities"].get("events").is_none());
+    assert_eq!(worker["capabilities"]["tools"]["listChanged"], false);
 }
 
 #[test]
