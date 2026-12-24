@@ -64,20 +64,24 @@ pub fn cancelled_request_key(params: Option<&Value>) -> Option<String> {
 pub const MCP_NOTIFICATION_DISCLOSURE: &str = "All notifications (MCP notifications/message, webhooks, and watch wakes) are best-effort hints: delivery and current state are not guaranteed, so before taking action call authoritative read-only tools such as myrlet_owner_brief, myrlet_show_task, or myrlet_list_tasks to confirm state.";
 
 /// Shared MCP `initialize` result with server-specific name/instructions.
+///
+/// Advertises the standard `logging` capability because both transports emit
+/// `notifications/message` hints to non-Worker callers.
 pub fn initialize_result(
     server_name: &str,
     instructions: &str,
     params: Option<&Value>,
 ) -> Result<Value, (i64, String)> {
-    initialize_result_with_events(server_name, instructions, params, false)
+    initialize_result_with_capabilities(server_name, instructions, params, true, false)
 }
 
-/// Shared MCP `initialize` result, optionally advertising the Remote MCP `events`
-/// capability. The local stdio server keeps the default without Events.
-pub fn initialize_result_with_events(
+/// Shared MCP `initialize` result, optionally advertising the standard `logging`
+/// and Remote MCP `events` capabilities. Worker-only callers advertise neither.
+pub fn initialize_result_with_capabilities(
     server_name: &str,
     instructions: &str,
     params: Option<&Value>,
+    advertise_logging: bool,
     advertise_events: bool,
 ) -> Result<Value, (i64, String)> {
     let protocol_version = match params {
@@ -90,6 +94,9 @@ pub fn initialize_result_with_events(
         Some(_) => return Err((-32602, "initialize params must be an object".to_owned())),
     };
     let mut capabilities = serde_json::json!({ "tools": { "listChanged": false } });
+    if advertise_logging {
+        capabilities["logging"] = serde_json::json!({});
+    }
     if advertise_events {
         capabilities["events"] = serde_json::json!({});
     }

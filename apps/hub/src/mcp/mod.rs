@@ -13,7 +13,7 @@ mod tools;
 
 use axum::http::HeaderMap;
 use protocol::{
-    error_response, initialize_result_with_events, message_id, success_response,
+    error_response, initialize_result_with_capabilities, message_id, success_response,
     tool_call_parameters, tool_result, McpMode, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
@@ -217,7 +217,7 @@ async fn handle_single(
         return None;
     };
     match method {
-        "initialize" => match initialize(params, !caller.is_worker()) {
+        "initialize" => match initialize(params, caller.is_worker()) {
             Ok(result) => Some(success_response(id, result)),
             Err((code, message)) => Some(error_response(id, code, message)),
         },
@@ -234,11 +234,19 @@ async fn handle_single(
     }
 }
 
-fn initialize(params: Option<&Value>, advertise_events: bool) -> Result<Value, (i64, String)> {
+fn initialize(params: Option<&Value>, worker: bool) -> Result<Value, (i64, String)> {
     let instructions = format!(
         "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. The Hub executes these tools in-process under the configured mcp.mode. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state). {MCP_NOTIFICATION_DISCLOSURE}"
     );
-    initialize_result_with_events("myrlet-hub", &instructions, params, advertise_events)
+    // Worker-only callers neither receive live notifications nor create event subscriptions.
+    let advertise_notifications = !worker;
+    initialize_result_with_capabilities(
+        "myrlet-hub",
+        &instructions,
+        params,
+        advertise_notifications,
+        advertise_notifications,
+    )
 }
 
 async fn tool_call(

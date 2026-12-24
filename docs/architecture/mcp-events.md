@@ -73,6 +73,9 @@ notification rather than a custom protocol method:
 - **Frame shape**: Standard `notifications/message` params carry `level: "info"`,
   `logger: "myrlet"`, and `data` containing `{ eventId, name, timestamp, data }` (plus
   `resyncRequired: true` when an underlying stream gap occurred).
+- **Capability negotiation**: Both transports advertise the standard `logging: {}` capability
+  in `initialize` for non-Worker callers that receive `notifications/message`; Worker-only
+  Remote MCP callers advertise neither `logging` nor `events`.
 - **Tool fallback (`myrlet_watch_attention`)**: Clients that do not consume live notifications
   can call `myrlet_watch_attention`. Both local stdio and Remote MCP share the same paginated
   authoritative attention query and wake immediately on matching `EventBroadcaster` hints, so
