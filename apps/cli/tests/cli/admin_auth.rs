@@ -567,3 +567,54 @@ async fn whoami_reports_a_stored_credential_tier_without_printing_the_secret() {
     assert!(out.contains("Tier:          readonly"), "{out}");
     assert!(!out.contains("super-secret-readonly-token"));
 }
+
+#[tokio::test]
+async fn login_validates_scoped_owner_and_readonly_api_tokens_without_the_admin_list() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for (token, expected_id, expected_tier) in [
+        ("adm_owner.owner-api-secret", "adm_owner", "owner"),
+        ("adm_ro.readonly-api-secret", "adm_ro", "readonly"),
+    ] {
+        let home = short_worker_home("worker-bearer", &url);
+        let (code, out, err) = run_with_stdin(
+            &["--json", "login"],
+            &url,
+            home.path(),
+            &format!("{token}\n"),
+        )
+        .await;
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        let receipt: Value = serde_json::from_str(out.trim()).expect("JSON receipt");
+        assert_eq!(receipt["credentialId"], expected_id);
+        assert_eq!(receipt["tier"], expected_tier);
+        let stored =
+            protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
+        assert_eq!(stored.credential_id, expected_id);
+        assert_eq!(
+            stored.tier,
+            Some(protocol::ApiCredentialTier::parse(expected_tier).unwrap())
+        );
+        assert_eq!(stored.token, token);
+        assert!(!out.contains(token) && !err.contains(token));
+    }
+}
+
+#[tokio::test]
+async fn login_rejects_an_owner_tier_worker_token_even_with_a_credential_id() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let (code, _out, err) = run_with_stdin(
+        &["--json", "login", "--credential-id", "adm_worker"],
+        &url,
+        home.path(),
+        "owner-worker-secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(
+        !home.path().join("credentials.json").exists(),
+        "a Worker credential must never be stored as a CLI/API credential"
+    );
+}
