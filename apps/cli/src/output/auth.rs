@@ -125,6 +125,7 @@ pub fn rotated_web_token<W: Write>(
 pub fn issued_credential<W: Write>(
     out: &mut W,
     issued: &IssueAdminCredentialResponse,
+    hub_url: &str,
 ) -> io::Result<()> {
     writeln!(out, "Credential issued (shown once; store it now):")?;
     writeln!(out)?;
@@ -135,19 +136,22 @@ pub fn issued_credential<W: Write>(
     }
     writeln!(out, "  Credential:    {}", issued.credential)?;
     writeln!(out)?;
-    writeln!(out, "Store it with:")?;
     writeln!(
         out,
-        "  printf '%s\\n' '{}' | myrlet login",
-        issued.credential
+        "Store it with (paste the credential on stdin when prompted):"
     )?;
+    writeln!(out, "  myrlet login --hub-url {hub_url}")?;
     Ok(())
 }
 
 /// A Hub-local Root reply, including a one-time issued token.
-pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::Result<()> {
+pub fn local_admin_reply<W: Write>(
+    out: &mut W,
+    reply: &LocalAdminReply,
+    hub_url: &str,
+) -> io::Result<()> {
     if let Some(issued) = &reply.admin_credential {
-        return issued_credential(out, issued);
+        return issued_credential(out, issued, hub_url);
     }
     if let Some(token) = reply.issued_token() {
         writeln!(out, "Web Admin Token (shown once; store it now):")?;

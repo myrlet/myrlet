@@ -276,6 +276,23 @@ pub fn load_admin_credentials(path: &Path) -> Result<AdminCredentials, AdminCred
     Ok(credentials)
 }
 
+/// Read only the stored canonical `hubOrigin` from a root-level credential file.
+///
+/// Unlike [`load_admin_credentials`], this never returns or exposes the token and returns
+/// `None` for an absent, unsafe, unreadable, malformed, or non-canonical record.
+pub fn load_admin_hub_origin(path: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct HubOriginRecord {
+        hub_origin: String,
+    }
+    let mut file = open_root_private_read(path).ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let record: HubOriginRecord = serde_json::from_slice(&bytes).ok()?;
+    canonical_origin(&record.hub_origin)
+}
+
 /// Atomically persist the binding as a `0600` file.
 pub fn save_admin_credentials(
     path: &Path,

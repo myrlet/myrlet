@@ -113,6 +113,45 @@ impl<R: AsyncBufRead + Unpin> LineReader<R> {
     }
 }
 
+/// Print a ready-to-paste stdio MCP client configuration snippet without touching
+/// credentials or the network.
+pub(super) fn config<W: Write>(
+    env: &Env<'_>,
+    client: crate::args::McpConfigClient,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let home = env.home.ok_or_else(|| {
+        CliError::Usage(
+            "MYRLET_HOME is required to render an MCP config snippet (or set HOME/XDG_CONFIG_HOME)"
+                .to_owned(),
+        )
+    })?;
+    let home = protocol::MyrletHome::resolve(Some(std::path::Path::new(home)))
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    let home = home.root().to_string_lossy();
+    let hub_url = protocol::canonical_origin(env.hub_url).ok_or_else(|| {
+        CliError::Usage(
+            "the Hub URL (MYRLET_HUB_URL) must be an absolute http(s) Hub URL".to_owned(),
+        )
+    })?;
+    let hub_json =
+        serde_json::to_string(&hub_url).map_err(|error| CliError::Runtime(error.to_string()))?;
+    let home_json = serde_json::to_string(home.as_ref())
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    let snippet = match client {
+        crate::args::McpConfigClient::Claude | crate::args::McpConfigClient::Cursor => format!(
+            "{{\n  \"mcpServers\": {{\n    \"myrlet\": {{\n      \"command\": \"myrlet\",\n      \"args\": [\"mcp\"],\n      \"env\": {{\n        \"MYRLET_HUB_URL\": {hub_json},\n        \"MYRLET_HOME\": {home_json}\n      }}\n    }}\n  }}\n}}\n"
+        ),
+        crate::args::McpConfigClient::Codex => format!(
+            "[mcp_servers.myrlet]\ncommand = \"myrlet\"\nargs = [\"mcp\"]\nenv = {{ MYRLET_HUB_URL = {hub_json}, MYRLET_HOME = {home_json} }}\n"
+        ),
+    };
+    stdout
+        .write_all(snippet.as_bytes())
+        .and_then(|()| stdout.flush())
+        .map_err(|error| CliError::Runtime(error.to_string()))
+}
+
 /// Serve the MCP JSON-RPC loop until standard input closes and pending requests settle.
 pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
     reader: R,

@@ -39,6 +39,25 @@ pub(crate) async fn run_with_home_env(
             .iter()
             .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
     );
+    run_with_env_map(args, &env).await
+}
+
+/// Run one command with an explicit environment map and no inherited process variables.
+pub(crate) async fn run_with_env(
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> (ExitCode, String, String) {
+    let env: HashMap<String, String> = env
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect();
+    run_with_env_map(args, &env).await
+}
+
+async fn run_with_env_map(
+    args: &[&str],
+    env: &HashMap<String, String>,
+) -> (ExitCode, String, String) {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;

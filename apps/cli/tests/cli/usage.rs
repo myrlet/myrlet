@@ -468,7 +468,6 @@ async fn help_lists_every_command_exactly_once() {
 
 /// Every flag documented for a command form appears in that form's own `--help`.
 #[tokio::test]
-#[ignore = "Temporarily ignored while onboarding CLI flags from doc PR #546 are implemented; re-enable once all onboarding CLI tasks land"]
 async fn per_command_help_lists_every_documented_flag() {
     let reference = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

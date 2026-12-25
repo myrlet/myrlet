@@ -16,6 +16,14 @@ pub enum CompletionShell {
     Fish,
 }
 
+/// Target MCP client for the offline `myrlet mcp config` snippet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpConfigClient {
+    Claude,
+    Codex,
+    Cursor,
+}
+
 /// One validated CLI operation.
 pub enum Command {
     /// Help was requested; the payload is clap's rendered help text.
@@ -28,6 +36,10 @@ pub enum Command {
     Completions(CompletionShell),
     /// Serve the built-in stdio MCP JSON-RPC 2.0 server.
     Mcp,
+    /// Print a ready-to-paste stdio MCP client configuration snippet.
+    McpConfig {
+        client: McpConfigClient,
+    },
     /// Claim the next eligible or an explicit Task as a direct-HTTP pull Worker.
     Claim {
         task_id: Option<protocol::TaskId>,
@@ -145,6 +157,7 @@ impl Command {
             | Self::WebhookTest { .. } => true,
             Self::Show(ShowCommand::Settings) => true,
             Self::Mcp
+            | Self::McpConfig { .. }
             | Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
@@ -189,6 +202,22 @@ impl Command {
             | Self::Settle { .. } => false,
             Self::Local(_) | Self::Help(_) | Self::Version => false,
         }
+    }
+
+    /// Whether this command requires an explicit `MYRLET_HOME` with no default fallback.
+    pub(crate) fn requires_explicit_home(&self) -> bool {
+        matches!(
+            self,
+            Self::CheckConfig
+                | Self::Pair { .. }
+                | Self::ImportWorker { .. }
+                | Self::Show(ShowCommand::WorkerConfig)
+                | Self::Update(UpdateCommand::WorkerConfig(_))
+                | Self::Backup { .. }
+                | Self::Prune { .. }
+                | Self::Restore { .. }
+        ) || self.local_admin().is_some()
+            || self.web_password().is_some()
     }
 
     /// The Hub-local Root operation this command selects, if any.
@@ -695,6 +724,7 @@ pub enum TasksCommand {
 /// Administration and credential lifecycle commands.
 pub enum AuthCommand {
     Login {
+        hub_url: Option<String>,
         credential_id: Option<String>,
     },
     Logout,

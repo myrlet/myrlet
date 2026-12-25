@@ -88,8 +88,9 @@ pub(super) async fn create_credential<W: Write>(
         label,
     };
     let issued = admin.issue_credential(&request).await.map_err(runtime)?;
+    let hub_url = protocol::canonical_origin(env.hub_url).unwrap_or_else(|| env.hub_url.to_owned());
     render(stdout, &issued, json, |out| {
-        output::issued_credential(out, &issued)
+        output::issued_credential(out, &issued, &hub_url)
     })
 }
 

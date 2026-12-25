@@ -4,8 +4,8 @@ use super::Target;
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
     ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, DownloadTarget,
-    ExportCommand, ExportFormat, ImportWorker, ListCommand, LocalTarget, OwnerVerb, TaskKey,
-    TasksCommand, Verb, WebhookVerb,
+    ExportCommand, ExportFormat, ImportWorker, ListCommand, LocalTarget, McpVerb, OwnerVerb,
+    TaskKey, TasksCommand, Verb, WebhookVerb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -18,7 +18,10 @@ impl Verb {
         let auth =
             |command: AuthCommand| -> Result<Command, CliError> { Ok(Command::Auth(command)) };
         match self {
-            Self::Mcp => Ok(Command::Mcp),
+            Self::Mcp { command } => match command {
+                None => Ok(Command::Mcp),
+                Some(McpVerb::Config { client }) => Ok(Command::McpConfig { client }),
+            },
             Self::Version => Ok(Command::Version),
             Self::Doctor => Ok(Command::Doctor),
             Self::Completions { shell } => Ok(Command::Completions(shell)),
@@ -559,7 +562,13 @@ impl Verb {
                     idle,
                 })
             }
-            Self::Login { credential_id } => auth(AuthCommand::Login { credential_id }),
+            Self::Login {
+                hub_url,
+                credential_id,
+            } => auth(AuthCommand::Login {
+                hub_url,
+                credential_id,
+            }),
             Self::Logout => auth(AuthCommand::Logout),
             Self::Whoami => auth(AuthCommand::Whoami),
             Self::Enroll {
