@@ -301,6 +301,7 @@ impl HubStore {
     }
 
     /// Download one confirmed Task archive into memory; HTTP streaming uses `open_archive`.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn read_archive(
         &self,
         task_id: TaskId,

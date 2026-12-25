@@ -503,11 +503,6 @@ pub fn fire_schedule(
     Ok(events)
 }
 
-/// Worker visibility helper for tests.
-pub fn schedule_space(schedule: &Schedule) -> &protocol::SpaceId {
-    &schedule.definition.space_id
-}
-
 /// Task ID created for one recorded occurrence, if any.
 pub fn occurrence_task(
     conn: &Connection,

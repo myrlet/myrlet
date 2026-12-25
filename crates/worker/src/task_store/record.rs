@@ -470,13 +470,6 @@ impl LocalTaskRecord {
             .find(|round| round.ended_at_ms.is_none())
     }
 
-    /// The Round number the next begin will use.
-    pub fn next_round_number(&self) -> u32 {
-        self.rounds
-            .last()
-            .map_or(1, |round| round.number.saturating_add(1))
-    }
-
     /// `worker/tasks/<taskId>/rounds/<number>/progress.json` for one explicit Round.
     pub fn round_progress_path(&self, round_number: u32) -> PathBuf {
         TaskPaths::new(&self.task_dir).round_progress_path(round_number)

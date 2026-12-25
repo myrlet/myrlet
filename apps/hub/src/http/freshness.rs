@@ -48,20 +48,16 @@ impl TaskFreshness {
 
     /// Project freshness onto one authorized Task read response.
     pub(crate) fn apply_read(&self, read: TaskReadResponse) -> TaskReadResponse {
-        match read {
-            TaskReadResponse::Full {
-                mut task,
-                related,
-                related_truncated,
-            } => {
-                self.apply_record(&mut task);
-                TaskReadResponse::Full {
-                    task,
-                    related,
-                    related_truncated,
-                }
-            }
-            related => related,
+        let TaskReadResponse::Full {
+            mut task,
+            related,
+            related_truncated,
+        } = read;
+        self.apply_record(&mut task);
+        TaskReadResponse::Full {
+            task,
+            related,
+            related_truncated,
         }
     }
 

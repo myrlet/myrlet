@@ -275,7 +275,8 @@ impl HubState {
 
     /// Whether the Worker's *current* connection proves a live interactive control channel
     /// for `task_id`. A superseded or removed connection never proves it.
-    pub fn proves_live_control(&self, worker_id: &WorkerId, task_id: &TaskId) -> bool {
+    #[cfg(test)]
+    fn proves_live_control(&self, worker_id: &WorkerId, task_id: &TaskId) -> bool {
         let connections = self
             .connections
             .read()

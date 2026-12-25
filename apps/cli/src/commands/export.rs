@@ -96,17 +96,8 @@ async fn collect(
                 continue;
             }
         }
-        let read = client.get_task(&summary.id).await.map_err(runtime)?;
-        let task = match read {
-            TaskReadResponse::Full { task, .. } => task,
-            TaskReadResponse::Related { .. } => {
-                return Err(CliError::Runtime(format!(
-                    "Task {} is readable only as a one-hop summary; a full read is required \
-                     to export it",
-                    summary.id
-                )))
-            }
-        };
+        let TaskReadResponse::Full { task, .. } =
+            client.get_task(&summary.id).await.map_err(runtime)?;
         included.insert(task.id.clone());
         let mut after = None;
         loop {

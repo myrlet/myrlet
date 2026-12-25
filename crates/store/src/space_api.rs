@@ -86,6 +86,7 @@ impl crate::HubStore {
     }
 
     /// Whether one Worker has at least `required` access on a Space.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn worker_space_access(
         &self,
         worker_id: WorkerId,

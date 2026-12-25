@@ -315,14 +315,12 @@ impl TaskTreeDirection {
 
 /// `GET /v1/tasks/{id}` response: the Task within the caller's visibility.
 ///
-/// Owner, Admin, and the claiming Worker receive the full `task`; a Worker reading a
-/// directly related Task receives only its limited `summary`. The `related` list
-/// accompanies a full Task read and holds one-hop related Tasks as limited summaries.
-/// Live control availability travels as the Task record's `controlAvailable` flag, not as a
-/// separately sampled execution state.
+/// Owner, Admin, the claiming Worker, and a Worker with Space read access receive the full
+/// `task` plus its bounded `related` one-hop summaries. Live control availability travels
+/// as the Task record's `controlAvailable` flag, not as a separately sampled execution
+/// state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged, rename_all_fields = "camelCase")]
-#[allow(clippy::large_enum_variant)]
 pub enum TaskReadResponse {
     /// The caller may read the Task in full, with its one-hop related Tasks.
     Full {
@@ -333,8 +331,6 @@ pub enum TaskReadResponse {
         #[serde(default)]
         related_truncated: bool,
     },
-    /// The caller may read only a directly related Task's limited summary.
-    Related { summary: RelatedTaskSummary },
 }
 
 /// `GET /v1/tasks/{id}/tree` response: a Task plus its bounded Task records.
@@ -641,32 +637,41 @@ mod tests {
     }
 
     #[test]
-    fn task_read_response_has_one_wire_shape_per_visibility() {
-        let summary = RelatedTaskSummary {
-            id: TaskId::new("ABCDEFGHJKMNPQRT").unwrap(),
-            parent_task_id: None,
-            depth: 1,
-            dependencies: Vec::new(),
-            blocked_by: Vec::new(),
-            title: "Related".into(),
-            state: crate::TaskState::Execution(TaskStatus::Queued),
-        };
-        let value = serde_json::to_value(TaskReadResponse::Related {
-            summary: summary.clone(),
+    fn task_read_response_requires_a_full_task_record() {
+        let record: TaskRecord = serde_json::from_str(include_str!(
+            "../../../apps/web/src/test/fixtures/protocol/task-record.json"
+        ))
+        .unwrap();
+        let value = serde_json::to_value(TaskReadResponse::Full {
+            task: record.clone(),
+            related: Vec::new(),
+            related_truncated: false,
         })
         .unwrap();
-        assert_eq!(value["summary"]["id"], "ABCDEFGHJKMNPQRT");
-        assert!(value.get("task").is_none());
-        assert!(value.get("related").is_none());
+        assert_eq!(value["task"]["id"], record.id.as_str());
+        assert!(value.get("related").is_some());
+        assert!(value.get("summary").is_none());
         assert!(value.get("executionState").is_none());
-        assert_eq!(
-            match serde_json::from_value::<TaskReadResponse>(value).unwrap() {
-                TaskReadResponse::Related { summary } => summary,
-                TaskReadResponse::Full { .. } => panic!("expected a related summary"),
-            },
-            summary
-        );
+        let decoded: TaskReadResponse = serde_json::from_value(value).unwrap();
+        match decoded {
+            TaskReadResponse::Full { task, .. } => assert_eq!(task.id, record.id),
+        }
         assert!(serde_json::from_value::<TaskReadResponse>(serde_json::json!({})).is_err());
+        assert!(
+            serde_json::from_value::<TaskReadResponse>(serde_json::json!({
+                "summary": {
+                    "id": "ABCDEFGHJKMNPQRT",
+                    "parentTaskId": null,
+                    "depth": 1,
+                    "dependencies": [],
+                    "blockedBy": [],
+                    "title": "Related",
+                    "kind": "execution",
+                    "status": "queued"
+                }
+            }))
+            .is_err()
+        );
     }
 
     #[test]
@@ -685,23 +690,5 @@ mod tests {
             ..PendingTaskUpdate::default()
         };
         assert_eq!(serde_json::to_value(&patch).unwrap()["title"], "renamed");
-    }
-
-    #[test]
-    fn full_task_read_has_no_separately_sampled_execution_state() {
-        // The full variant carries only the record plus its related list now; live control
-        // availability is a record fact (`controlAvailable`), not a separate sample.
-        let summary = RelatedTaskSummary {
-            id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
-            parent_task_id: None,
-            depth: 1,
-            dependencies: Vec::new(),
-            blocked_by: Vec::new(),
-            title: "t".into(),
-            state: crate::TaskState::Execution(TaskStatus::Queued),
-        };
-        let related = serde_json::to_value(TaskReadResponse::Related { summary }).unwrap();
-        assert!(related.get("executionState").is_none());
-        assert!(related.get("relatedTruncated").is_none());
     }
 }

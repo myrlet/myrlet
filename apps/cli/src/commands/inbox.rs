@@ -17,10 +17,8 @@ use crate::CliError;
 const MAX_TITLE_LOOKUPS: usize = 8;
 
 fn task_title(read: &TaskReadResponse) -> &str {
-    match read {
-        TaskReadResponse::Full { task, .. } => &task.task.title,
-        TaskReadResponse::Related { summary } => &summary.title,
-    }
+    let TaskReadResponse::Full { task, .. } = read;
+    &task.task.title
 }
 
 async fn resolve_task_title(client: &Client, task_id: &TaskId) -> String {

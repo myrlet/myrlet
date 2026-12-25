@@ -1,6 +1,5 @@
 //! Typed internal occurrences, webhook body adaptation, and deterministic identities.
 
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -331,73 +330,6 @@ impl EventWebhookData {
             },
         }
     }
-}
-
-/// Extract the resource scope from one stored external body for delivery-time rechecks.
-pub fn event_scope_from_webhook_body(body: &[u8]) -> Result<(EventName, EventScope), String> {
-    let value: Value = serde_json::from_slice(body)
-        .map_err(|_| "stored event body is not valid JSON".to_owned())?;
-    let name = value
-        .get("name")
-        .and_then(Value::as_str)
-        .and_then(EventName::parse)
-        .ok_or_else(|| "stored event body has no supported name".to_owned())?;
-    let data = value
-        .get("data")
-        .and_then(Value::as_object)
-        .ok_or_else(|| "stored event body has no data object".to_owned())?;
-    let space_id =
-        parse_optional_id::<SpaceId>(data.get("space_id"), "space_id", SpaceId::is_canonical)?;
-    let task_id = parse_optional_id::<TaskId>(data.get("task_id"), "task_id", |id| {
-        TaskId::new(id.as_str()).is_ok()
-    })?;
-    let worker_id = parse_optional_id::<WorkerId>(data.get("worker_id"), "worker_id", |id| {
-        WorkerId::new(id.as_str()).is_ok()
-    })?;
-    let scope = EventScope {
-        space_id,
-        task_id,
-        worker_id,
-    };
-    let required = match name {
-        EventName::InboxAttentionRequired | EventName::TaskFailed | EventName::TaskFinished => {
-            scope.space_id.is_some() && scope.task_id.is_some()
-        }
-        EventName::ChatOwnerMentioned => scope.space_id.is_some(),
-        EventName::WorkerPendingApproval | EventName::WorkerOffline => scope.worker_id.is_some(),
-    };
-    if !required {
-        return Err(format!(
-            "stored {} body lacks its required scope",
-            name.as_str()
-        ));
-    }
-    Ok((name, scope))
-}
-
-fn parse_optional_id<T>(
-    value: Option<&Value>,
-    field: &'static str,
-    canonical: impl Fn(&T) -> bool,
-) -> Result<Option<T>, String>
-where
-    T: DeserializeOwned,
-{
-    let Some(value) = value else {
-        return Ok(None);
-    };
-    if value.is_null() {
-        return Ok(None);
-    }
-    let raw = value
-        .as_str()
-        .ok_or_else(|| format!("stored {field} must be a string"))?;
-    let parsed: T = serde_json::from_value(Value::String(raw.to_owned()))
-        .map_err(|_| format!("stored {field} is not a canonical identifier"))?;
-    if !canonical(&parsed) {
-        return Err(format!("stored {field} is not a canonical identifier"));
-    }
-    Ok(Some(parsed))
 }
 
 /// Deterministic occurrence identity: one stable `evt_` id per logical transition parts.

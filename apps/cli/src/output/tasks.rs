@@ -3,9 +3,9 @@
 use std::io::{self, Write};
 
 use protocol::{
-    ActivityItem, ActivityPage, RelatedTaskSummary, RoundDetail, RoundPage, RoundStats,
-    RoundSummary, TaskBundleImportRequest, TaskBundleImportResponse, TaskEligibility,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeResponse, TriggerTaskResponse,
+    ActivityItem, ActivityPage, RoundDetail, RoundPage, RoundStats, RoundSummary,
+    TaskBundleImportRequest, TaskBundleImportResponse, TaskEligibility, TaskListResponse,
+    TaskReadResponse, TaskRecord, TaskTreeResponse, TriggerTaskResponse,
 };
 
 use super::{label, list, optional, sanitize_terminal, truncate};
@@ -18,30 +18,26 @@ pub fn task_trigger<W: Write>(out: &mut W, response: &TriggerTaskResponse) -> io
 
 /// Print one Task read within the credential's visibility.
 pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<()> {
-    match read {
-        TaskReadResponse::Full {
-            task,
-            related,
-            related_truncated,
-        } => {
-            task_record(out, task)?;
-            if !related.is_empty() {
-                writeln!(out, "RelatedTasks:")?;
-                for related in related {
-                    writeln!(
-                        out,
-                        "  {}  {}  {}",
-                        related.id,
-                        related.state.as_str(),
-                        truncate(&sanitize_terminal(&related.title), 40)
-                    )?;
-                }
-                if *related_truncated {
-                    writeln!(out, "  (more related Tasks exist than shown)")?;
-                }
-            }
+    let TaskReadResponse::Full {
+        task,
+        related,
+        related_truncated,
+    } = read;
+    task_record(out, task)?;
+    if !related.is_empty() {
+        writeln!(out, "RelatedTasks:")?;
+        for related in related {
+            writeln!(
+                out,
+                "  {}  {}  {}",
+                related.id,
+                related.state.as_str(),
+                truncate(&sanitize_terminal(&related.title), 40)
+            )?;
         }
-        TaskReadResponse::Related { summary } => related_summary(out, summary)?,
+        if *related_truncated {
+            writeln!(out, "  (more related Tasks exist than shown)")?;
+        }
     }
     Ok(())
 }
@@ -262,16 +258,6 @@ fn write_rounds<W: Write>(out: &mut W, rounds: &RoundStats) -> io::Result<()> {
     )?;
     writeln!(out, "  ActiveMs: {}", rounds.active_ms)?;
     write_usage(out, rounds.usage.as_ref())
-}
-
-fn related_summary<W: Write>(out: &mut W, summary: &RelatedTaskSummary) -> io::Result<()> {
-    writeln!(out, "Task: {}", summary.id)?;
-    writeln!(out, "Title: {}", sanitize_terminal(&summary.title))?;
-    writeln!(out, "Status: {}", summary.state.as_str())?;
-    writeln!(out, "Parent: {}", optional(summary.parent_task_id.as_ref()))?;
-    writeln!(out, "Depth: {}", summary.depth)?;
-    writeln!(out, "Dependencies: {}", list(&summary.dependencies))?;
-    writeln!(out, "Summary: limited one-hop related-Task view")
 }
 
 pub fn task_receipt<W: Write>(out: &mut W, receipt: &protocol::TaskReceipt) -> io::Result<()> {

@@ -617,9 +617,7 @@ async fn valid_ids_and_capability_names_still_reach_the_hub() {
         .get_task(&TaskId::new("ABCDEFGHJKMNPQRT").unwrap())
         .await
         .unwrap();
-    let protocol::TaskReadResponse::Full { task, .. } = read else {
-        panic!("the stub returns a full Task");
-    };
+    let protocol::TaskReadResponse::Full { task, .. } = read;
     assert_eq!(task.id, TaskId::new("ABCDEFGHJKMNPQRS").unwrap());
     let worker = client
         .get_worker(&WorkerId::new("0000000000000000").unwrap())

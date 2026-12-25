@@ -171,11 +171,6 @@ async fn observe(
                     None => Observation::Baseline(task.rounds.settled),
                 })
             }
-            Ok(TaskReadResponse::Related { .. }) => {
-                Ok(Observation::Impossible(Impossible::Unavailable(
-                    "Waiting for Round settlement requires full Task access".to_owned(),
-                )))
-            }
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
@@ -207,28 +202,19 @@ async fn impossible_if_terminal(
     verb: &str,
 ) -> Result<Observation, CliError> {
     match client.get_task(task_id).await {
-        Ok(read) => {
-            let state = read_state(&read);
-            if matches!(&read, TaskReadResponse::Related { .. }) {
-                return Ok(Observation::Impossible(Impossible::Unavailable(format!(
-                    "Round {number} requires full Task access"
-                ))));
-            }
+        Ok(TaskReadResponse::Full { task, .. }) => {
+            let state = task.state;
             // A cancelled Task still owing a protected claim can report and settle work that
             // was accepted before cancellation. Its Round numbers are gapless and monotonic,
             // so only the open Round or a not-yet-observed later number remains possible; an
             // older missing number can never appear. A failed Task can never start or settle
             // another Round even while its claim is retained until Finish.
             let protected = matches!(
-                &read,
-                TaskReadResponse::Full { task, .. }
-                    if matches!(
-                        task.state,
-                        TaskState::Execution(protocol::TaskStatus::Cancelled)
-                    ) && task.claimed_worker_id.is_some()
-                        && task.claim_released_at_ms.is_none()
-                        && (task.rounds.current == Some(number) || number > task.rounds.observed)
-            );
+                task.state,
+                TaskState::Execution(protocol::TaskStatus::Cancelled)
+            ) && task.claimed_worker_id.is_some()
+                && task.claim_released_at_ms.is_none()
+                && (task.rounds.current == Some(number) || number > task.rounds.observed);
             if state.is_terminal() && !protected {
                 Ok(Observation::Impossible(Impossible::Terminal(format!(
                     "Round {number} cannot {verb}: the Task is already {}",
@@ -275,9 +261,6 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
                     task.state.as_str()
                 )))
             }
-            TaskReadResponse::Related { .. } => Observation::Impossible(Impossible::Unavailable(
-                "Waiting for Idle requires full Task access".to_owned(),
-            )),
             _ => Observation::Pending,
         },
         Target::Settled | Target::Round(_) | Target::Inbox | Target::Any | Target::Attention => {
@@ -287,18 +270,14 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
 }
 
 fn read_id(read: &TaskReadResponse) -> String {
-    match read {
-        TaskReadResponse::Full { task, .. } => task.id.to_string(),
-        TaskReadResponse::Related { summary } => summary.id.to_string(),
-    }
+    let TaskReadResponse::Full { task, .. } = read;
+    task.id.to_string()
 }
 
-/// The authoritative status carried by a full or limited one-hop Task read.
+/// The authoritative status carried by a Task read.
 fn read_state(read: &TaskReadResponse) -> TaskState {
-    match read {
-        TaskReadResponse::Full { task, .. } => task.state,
-        TaskReadResponse::Related { summary } => summary.state,
-    }
+    let TaskReadResponse::Full { task, .. } = read;
+    task.state
 }
 
 /// Partition targets into matched entries and remaining IDs, in argument order.

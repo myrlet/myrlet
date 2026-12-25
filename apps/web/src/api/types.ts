@@ -647,22 +647,16 @@ interface RelatedTaskSummaryFields {
 /**
  * `GET /v1/tasks/{id}` response: the Task within the caller's visibility.
  *
- * This mirrors the Rust `TaskReadResponse` untagged union exactly. A global
- * reader (the Web UI) receives the full `task` plus its one-hop `related`
- * summaries; a Worker reading a directly related Task receives only `summary`.
+ * This mirrors the Rust `TaskReadResponse` DTO. Every successful Task read
+ * carries the full `task` plus its one-hop `related` summaries.
  */
-export type TaskReadResponse =
-  | {
-      task: TaskRecord;
-      /** One-hop related Tasks; empty for a global reader. */
-      related: RelatedTaskSummary[];
-      /** `true` when more related Tasks exist than the bounded response carries. */
-      relatedTruncated: boolean;
-    }
-  | {
-      /** Present only when the caller may read just a limited related summary. */
-      summary: RelatedTaskSummary;
-    };
+export interface TaskReadResponse {
+  task: TaskRecord;
+  /** One-hop related Tasks; empty for a global reader. */
+  related: RelatedTaskSummary[];
+  /** `true` when more related Tasks exist than the bounded response carries. */
+  relatedTruncated: boolean;
+}
 
 /** `GET /v1/tasks/{id}/tree` response. */
 export interface TaskTreeResponse {

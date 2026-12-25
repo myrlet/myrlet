@@ -491,12 +491,11 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(keysOf(snapshot.tasks[0])).toEqual(keysOf(snapshotTaskSummary));
   });
 
-  it("TaskReadResponse models the Rust untagged full/related union without executionState", () => {
-    const [full, related] = taskReads;
+  it("TaskReadResponse models the full Task read without executionState", () => {
+    const [full] = taskReads;
+    expect(taskReads).toHaveLength(1);
     expect(keysOf(full)).toEqual(["related", "relatedTruncated", "task"]);
-    expect(keysOf(related)).toEqual(["summary"]);
     expect("summary" in full).toBe(false);
-    expect("summary" in related).toBe(true);
     if (!("task" in full)) {
       throw new Error("the full Task read fixture lost its task");
     }

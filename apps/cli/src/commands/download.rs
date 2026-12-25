@@ -74,16 +74,8 @@ async fn confirmed_artifact(
     task_id: &TaskId,
     artifact_id: &str,
 ) -> Result<ArtifactMetadata, CliError> {
-    let read = client.get_task(task_id).await.map_err(runtime)?;
-    let record = match read {
-        TaskReadResponse::Full { task, .. } => task,
-        TaskReadResponse::Related { .. } => {
-            return Err(CliError::Runtime(format!(
-                "Task {task_id} is readable only as a one-hop summary; a full read is required \
-                 to download its Artifact"
-            )))
-        }
-    };
+    let TaskReadResponse::Full { task: record, .. } =
+        client.get_task(task_id).await.map_err(runtime)?;
     record
         .deliverable
         .artifacts

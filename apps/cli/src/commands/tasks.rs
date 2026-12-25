@@ -267,17 +267,8 @@ pub(super) async fn coordinate<W: Write>(
             idempotency_key,
         } => {
             let source_id = parse_task_id(&id)?;
-            let read = client.get_task(&source_id).await.map_err(runtime)?;
-            let source = match read {
-                TaskReadResponse::Full { task, .. } => task,
-                TaskReadResponse::Related { .. } => {
-                    return Err(CliError::Runtime(
-                        "the source Task is not readable in full; a business retry needs its \
-                         definition"
-                            .to_string(),
-                    ))
-                }
-            };
+            let TaskReadResponse::Full { task: source, .. } =
+                client.get_task(&source_id).await.map_err(runtime)?;
             // A retry repeats the source definition as a brand-new Task; it never touches
             // the source itself and always links back to it.
             if source.task.kind == protocol::TaskKind::Coordination {
