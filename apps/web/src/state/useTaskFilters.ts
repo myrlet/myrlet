@@ -7,7 +7,7 @@
  *
  * The perspective is the primary switch: `all` is the default so a first visit
  * states the full loaded set; `active` narrows to the three moving execution
- * states and unfinished coordination groups.
+ * states.
  * Every change is explicit; nothing is inferred from Task outcomes.
  */
 

@@ -313,7 +313,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     priority               INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
-    status                 TEXT,
+    status                 TEXT NOT NULL,
     owner_worker_id        TEXT,
     created_by_worker_id   TEXT,
     cancel_state           TEXT,

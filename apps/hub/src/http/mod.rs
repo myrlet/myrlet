@@ -51,20 +51,20 @@ pub use routes::build_router;
 
 /// Authenticate a Task command and read its required `Idempotency-Key`.
 ///
-/// Task coordination is available to the Admin principal and to an `owner`-tier Worker
+/// Task management writes are available to the Admin principal and to an `owner`-tier Worker
 /// credential; a `worker`-tier credential receives `403`. The returned identity is the
 /// explicit coordinator, rechecked at the Store write boundary.
 pub(crate) async fn authorize_command(
     state: &HubState,
     headers: &HeaderMap,
 ) -> Result<(String, store::access::Coordinator), ApiError> {
-    let credential = coordination_credential(state, headers).await?;
+    let credential = task_write_credential(state, headers).await?;
     Ok((idempotency_key(headers)?, credential))
 }
 
-/// Authenticate a Task coordination caller (Admin or `owner`-tier Worker) without an
+/// Authenticate a Task management caller (Admin or `owner`-tier Worker) without an
 /// `Idempotency-Key`: the identity is rechecked at the Store boundary.
-pub(crate) async fn coordination_credential(
+pub(crate) async fn task_write_credential(
     state: &HubState,
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {

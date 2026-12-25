@@ -88,8 +88,7 @@ fn count_where(conn: &Connection, sql: &str) -> Result<u64, StoreError> {
 
 fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError> {
     let mut counts = TaskStatusCounts::default();
-    let mut stmt = conn
-        .prepare("SELECT status, COUNT(*) FROM tasks WHERE status IS NOT NULL GROUP BY status")?;
+    let mut stmt = conn.prepare("SELECT status, COUNT(*) FROM tasks GROUP BY status")?;
     let rows = stmt.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
     })?;

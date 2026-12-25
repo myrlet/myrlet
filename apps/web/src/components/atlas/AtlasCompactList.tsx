@@ -72,18 +72,17 @@ function CompactRow({
   const hiddenPending = task.status === "held" && presentation.blockers.length > 2
     ? hiddenPendingBlockerCount(presentation.blockers, 2, context.inboxSummaryByTask)
     : 0;
-  const finished = task.kind === "execution" && task.status === "finished";
+  const finished = task.status === "finished";
   const facts = context.factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const slot = stateFacts ? slotLabel(worker.slotId) : null;
 
   return (
     <li
-      ref={task.kind === "execution" ? context.observeCard : undefined}
+      ref={context.observeCard}
       className="atlas-compact-row"
       data-task-id={task.id}
       data-status={task.status}
-      data-kind={task.kind}
       data-selected={selected}
       data-failed={failed || undefined}
       data-arrival={pulses.has(task.id) || undefined}
@@ -100,7 +99,7 @@ function CompactRow({
         onClick={() => onSelectTask(task.id)}
       >
         {failed ? <strong className="task-card-status">Failed</strong>
-          : <TaskCardStatus state={task} stale={presentation.signal.tone === "stale"} />}
+          : <TaskCardStatus state={task.status} stale={presentation.signal.tone === "stale"} />}
         <span className="atlas-compact-title" title={title}>
           <PriorityMark priority={presentation.priority} />{title}
         </span>
@@ -109,7 +108,7 @@ function CompactRow({
             <span className="compact-blockers">
               {presentation.blockers.slice(0, 2).map(blocker => <span key={blocker.id}>
                 <span className="truncate">{blocker.title}</span>
-                <span>{DEPENDENCY_LABELS[blocker.condition]} · {taskStateMeta(blocker).label}</span>
+                <span>{DEPENDENCY_LABELS[blocker.condition]} · {taskStateMeta(blocker.status).label}</span>
               </span>)}
               {presentation.blockers.length > 2 && `Showing 2 of ${presentation.blockers.length} blockers${hiddenPending > 0 ? ` · ${hiddenPendingBlockerAria(hiddenPending)}` : ""}`}
             </span>
@@ -147,7 +146,7 @@ function CompactRow({
         <GitFork size={13} strokeWidth={1.75} aria-hidden="true" />
         {relatedCount > 1 && <span className="tabular">{relatedCount}</span>}
       </button>}
-      {task.kind === "execution" && <div className="compact-references">
+      <div className="compact-references">
         <span className={presentation.handle ? "triage-handle" : "text-muted"}>{presentation.handle ? `@${presentation.handle}` : `#${task.id.slice(-6)}`}</span>
         {!filteredOut && task.sourceTaskId && inspect && <button type="button" className="retry-link" onClick={() => inspect(task.sourceTaskId!)}>Retry of #{task.sourceTaskId.slice(-6)}</button>}
         {!filteredOut && <CardPullRequests links={presentation.links} limit={2} />}
@@ -156,7 +155,7 @@ function CompactRow({
         {!running && !!forecast?.impact && <span className="unlock-weight">Unlocks {forecast.impact}</span>}
         {finished && <span className="atlas-compact-updated tabular">{relativeTime}</span>}
         {activity && <span className="activity-age" data-tone={activity.tone} title={activity.text}>{activity.tone} {activity.elapsed}</span>}
-      </div>}
+      </div>
     </li>
   );
 }

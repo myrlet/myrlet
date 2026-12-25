@@ -31,7 +31,7 @@ pub fn task_read<W: Write>(out: &mut W, read: &TaskReadResponse) -> io::Result<(
                 out,
                 "  {}  {}  {}",
                 related.id,
-                related.state.as_str(),
+                related.status.as_str(),
                 truncate(&sanitize_terminal(&related.title), 40)
             )?;
         }
@@ -262,11 +262,7 @@ fn write_rounds<W: Write>(out: &mut W, rounds: &RoundStats) -> io::Result<()> {
 
 pub fn task_receipt<W: Write>(out: &mut W, receipt: &protocol::TaskReceipt) -> io::Result<()> {
     writeln!(out, "Task: {}", receipt.id)?;
-    if let Some(status) = receipt.status {
-        writeln!(out, "Status: {}", status.as_str())?;
-    } else {
-        writeln!(out, "Kind: coordination")?;
-    }
+    writeln!(out, "Status: {}", receipt.status.as_str())?;
     writeln!(out, "Owner: {}", optional(receipt.owner_worker_id.as_ref()))
 }
 
@@ -275,7 +271,7 @@ pub fn task_record<W: Write>(out: &mut W, record: &TaskRecord) -> io::Result<()>
     writeln!(out, "Task: {}", record.id)?;
     writeln!(out, "Title: {}", sanitize_terminal(&record.task.title))?;
     writeln!(out, "Space: {}", record.task.space_id)?;
-    writeln!(out, "Status: {}", record.state.as_str())?;
+    writeln!(out, "Status: {}", record.status.as_str())?;
     writeln!(out, "Priority: {}", record.task.priority.as_str())?;
     writeln!(out, "Owner: {}", optional(record.owner_worker_id.as_ref()))?;
     writeln!(out, "Root: {}", record.root_task_id)?;
@@ -430,7 +426,7 @@ pub fn task_list<W: Write>(out: &mut W, page: &TaskListResponse) -> io::Result<(
             out,
             "{:<36} {:<10} {:<9} {:<20} {:>7} {:>8} {:<16}  {:<24}{}",
             task.id,
-            task.state.as_str(),
+            task.status.as_str(),
             task.priority.as_str(),
             claim,
             rounds,
@@ -460,7 +456,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse) -> io::Result<(
             out,
             "{indent}{}  {}  {}",
             task.id,
-            task.state.as_str(),
+            task.status.as_str(),
             sanitize_terminal(&task.task.title)
         )?;
     }
@@ -469,7 +465,7 @@ pub fn task_tree<W: Write>(out: &mut W, tree: &TaskTreeResponse) -> io::Result<(
             out,
             "  related {}  {}  {}",
             related.id,
-            related.state.as_str(),
+            related.status.as_str(),
             truncate(&sanitize_terminal(&related.title), 40)
         )?;
     }
@@ -503,9 +499,7 @@ pub fn bundle_import<W: Write>(out: &mut W, response: &TaskBundleImportResponse)
             .tasks
             .iter()
             .find(|task| &task.id == id)
-            .map_or("unknown", |task| {
-                task.status.map_or("coordination", |status| status.as_str())
-            });
+            .map_or("unknown", |task| task.status.as_str());
         writeln!(
             out,
             "  {} -> {id} ({status})",

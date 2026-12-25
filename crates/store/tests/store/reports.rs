@@ -54,8 +54,8 @@ async fn progress_is_monotonic_and_only_the_claiming_worker_writes() {
         .await;
     assert!(matches!(foreign, Err(StoreError::Unauthorized)));
     assert_eq!(
-        store.get_task(record.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Running),
+        store.get_task(record.id.clone()).await.unwrap().status,
+        TaskStatus::Running,
         "Progress is never a verdict"
     );
     let round = store.task_round(record.id, 1).await.unwrap();
@@ -134,8 +134,8 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
     assert_eq!(receipt.seq, 1);
     assert!(!receipt.duplicate);
     assert_eq!(
-        store.get_task(record.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
+        store.get_task(record.id.clone()).await.unwrap().status,
+        TaskStatus::Finished
     );
     // An exact retry after release still acknowledges the same sequence.
     let replay = store
@@ -158,7 +158,7 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
         )
         .await
         .unwrap();
-    assert_eq!(outcome.0.status, Some(TaskStatus::Cancelled));
+    assert_eq!(outcome.0.status, TaskStatus::Cancelled);
     assert_eq!(outcome.1, Some(worker()));
     // Finish is refused while the Round is still open, even for a cancelled Task.
     let open_round_finish = store
@@ -192,8 +192,8 @@ async fn finish_without_progress_and_cancel_is_never_overwritten() {
         .0;
     assert!(!late.duplicate);
     assert_eq!(
-        store.get_task(cancelled.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
+        store.get_task(cancelled.id).await.unwrap().status,
+        TaskStatus::Cancelled
     );
 }
 
@@ -342,8 +342,8 @@ async fn finish_releases_ready_siblings_in_the_same_commit() {
     let _ = enrolled(&store).await;
     execute(&store, &first.id).await;
     assert_eq!(
-        store.get_task(second.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(second.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -384,10 +384,7 @@ async fn progress_and_result_are_independent_latest_values() {
             .map(|r| r.markdown.as_str()),
         Some("# Draft")
     );
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Running)
-    );
+    assert_eq!(detail.status, TaskStatus::Running);
 
     store
         .record_result(

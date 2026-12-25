@@ -112,7 +112,7 @@ export function TaskListPanel({
       const handle = "task" in row.task ? row.task.task.handle : row.task.handle ??
         (cached && cached.updatedAtMs >= row.task.updatedAtMs ? cached.handle : null);
       if (handle && `@${handle}`.toLowerCase().includes(trimmed)) return true;
-      return [row.title, row.id, taskStateMeta(row).label, worker ? workerLabel(worker) : "", executor && harnessName(executor)]
+      return [row.title, row.id, taskStateMeta(row.status).label, worker ? workerLabel(worker) : "", executor && harnessName(executor)]
         .join(" ").toLowerCase().includes(trimmed);
     });
   }, [filterActive, searchRows, trimmed, workerById, facts.factsById]);
@@ -295,7 +295,7 @@ export function TaskListPanel({
             ) : null}
           </span>
           <span className="list-panel-row-meta tabular">
-            <TaskStatusBadge state={row} />
+            <TaskStatusBadge state={row.status} />
             {model.status === "draft" ? (
               <span className="list-panel-schedule" title={model.signal.ariaText}>
                 <CalendarClock size={13} aria-hidden /><span className="truncate">{model.signal.text}</span>

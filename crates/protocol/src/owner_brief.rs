@@ -15,7 +15,7 @@ use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
 use crate::inbox::{InboxChoice, InboxCursor, InboxMessage};
 use crate::snapshot::{GlobalSnapshot, SnapshotTaskSummary};
 use crate::space::Space;
-use crate::task::{TaskState, TaskStatus};
+use crate::task::TaskStatus;
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// Maximum recent `@owner`/`@admin` Space Chat messages carried by one brief.
@@ -361,9 +361,7 @@ pub fn build_owner_brief(
     let mut space_tasks: HashMap<SpaceId, OwnerBriefSpaceTasks> = HashMap::new();
     for task in &snapshot.tasks {
         task_spaces.insert(task.id.clone(), task.space_id.clone());
-        let TaskState::Execution(status) = task.state else {
-            continue;
-        };
+        let status = task.status;
         let group = space_tasks.entry(task.space_id.clone()).or_default();
         match status {
             TaskStatus::Starting | TaskStatus::Running | TaskStatus::Closing => {
@@ -534,7 +532,12 @@ mod tests {
         }
     }
 
-    fn summary(id: &str, space: &str, state: TaskState, updated_at_ms: i64) -> SnapshotTaskSummary {
+    fn summary(
+        id: &str,
+        space: &str,
+        status: TaskStatus,
+        updated_at_ms: i64,
+    ) -> SnapshotTaskSummary {
         SnapshotTaskSummary {
             id: TaskId::new(id).unwrap(),
             parent_task_id: None,
@@ -546,7 +549,7 @@ mod tests {
             space_id: SpaceId::new(space),
             priority: crate::TaskPriority::Normal,
             title: format!("Task {id}"),
-            state,
+            status,
             created_at_ms: 1,
             updated_at_ms,
             finished_at_ms: None,
@@ -612,54 +615,18 @@ mod tests {
         let snapshot = GlobalSnapshot {
             generated_at_ms: 100,
             tasks_truncated: true,
-            total_tasks: 9,
+            total_tasks: 8,
             workers: vec![
                 worker("0000000000000002", false, Some(4), 0),
                 worker("0000000000000001", true, Some(4), 1),
             ],
             tasks: vec![
-                summary(
-                    "0000000000000011",
-                    "ops",
-                    TaskState::Execution(TaskStatus::Running),
-                    50,
-                ),
-                summary(
-                    "0000000000000012",
-                    "ops",
-                    TaskState::Execution(TaskStatus::Queued),
-                    40,
-                ),
-                summary(
-                    "0000000000000013",
-                    "ops",
-                    TaskState::Execution(TaskStatus::Held),
-                    30,
-                ),
-                summary(
-                    "0000000000000014",
-                    "ops",
-                    TaskState::Execution(TaskStatus::Idle),
-                    20,
-                ),
-                summary(
-                    "0000000000000015",
-                    "ops",
-                    TaskState::Execution(TaskStatus::Failed),
-                    10,
-                ),
-                summary(
-                    "0000000000000016",
-                    "ops",
-                    TaskState::Execution(TaskStatus::Finished),
-                    5,
-                ),
-                summary(
-                    "0000000000000017",
-                    "ops",
-                    TaskState::Coordination(crate::CoordinationState::Active),
-                    5,
-                ),
+                summary("0000000000000011", "ops", TaskStatus::Running, 50),
+                summary("0000000000000012", "ops", TaskStatus::Queued, 40),
+                summary("0000000000000013", "ops", TaskStatus::Held, 30),
+                summary("0000000000000014", "ops", TaskStatus::Idle, 20),
+                summary("0000000000000015", "ops", TaskStatus::Failed, 10),
+                summary("0000000000000016", "ops", TaskStatus::Finished, 5),
             ],
         };
         let spaces = vec![
@@ -734,7 +701,7 @@ mod tests {
         );
         assert_eq!(brief.generated_at_ms, 123);
         assert!(brief.tasks_truncated);
-        assert_eq!(brief.total_tasks, 9);
+        assert_eq!(brief.total_tasks, 8);
         assert_eq!(brief.workers.online.len(), 1);
         assert_eq!(
             brief.workers.online[0].worker_id.as_str(),

@@ -600,7 +600,7 @@ pub enum DeleteCommand {
     },
 }
 
-/// Task coordination operations (`submit` … `eligibility`).
+/// Task management operations (`submit` … `eligibility`).
 pub enum TasksCommand {
     Tree {
         id: String,

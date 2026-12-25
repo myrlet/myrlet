@@ -104,4 +104,4 @@ To keep living project views and cross-session Owner continuity inside Hub witho
 - No Worker-to-Worker mailboxes (all addressing is Task-level or Owner/Admin Inbox).
 - No `@all` or implicit Space-wide broadcast wake-ups.
 - No Hub-managed Role replica pools, auto-respawn reconcilers, or stateful load balancing.
-- No multi-page Space Wiki, arbitrary file trees, or automatic injection of Board/Memory into ordinary execution Tasks.
+- No multi-page Space Wiki, arbitrary file trees, or automatic injection of Board/Memory into ordinary Tasks.

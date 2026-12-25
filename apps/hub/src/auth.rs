@@ -203,7 +203,7 @@ async fn authenticate_worker(
 /// Resolve either principal. Authentication always runs before any body is read.
 ///
 /// A CLI bearer is checked before the Worker verifier; the same-origin Web Admin cookie is
-/// accepted last, so a browser session reaches the read and coordination routes exactly as
+/// accepted last, so a browser session reaches the read and Task management routes exactly as
 /// an Admin CLI credential does. The cookie is accepted here and in [`require_admin`];
 /// [`require_admin_cli`] is the one route family that refuses it.
 pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {

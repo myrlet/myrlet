@@ -158,7 +158,7 @@ async fn a_worker_submission_records_owner_and_creator_provenance() {
 }
 
 #[tokio::test]
-async fn task_owner_assignment_is_coordination_metadata_not_authorization() {
+async fn task_owner_assignment_is_ownership_metadata_not_authorization() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
     let (_, other_token) = enrolled_other(&store).await;
@@ -183,7 +183,7 @@ async fn task_owner_assignment_is_coordination_metadata_not_authorization() {
     assert_eq!(stored.created_by_worker_id, Some(other()));
     assert_eq!(stored.owner_worker_id, Some(other()));
 
-    // Owner-tier authority is global coordination authority: the other owner-tier Worker can
+    // Owner-tier authority is global Task authority: the other owner-tier Worker can
     // edit and cancel a Task owned by a different Worker; owner assignment grants nothing
     // extra and removes nothing.
     store
@@ -208,7 +208,7 @@ async fn task_owner_assignment_is_coordination_metadata_not_authorization() {
         .unwrap();
 
     // Changing the Task owner never grants access: a demoted Worker keeps the stored owner
-    // field but has no coordination authority, and a Worker-tier credential is refused.
+    // field but has no Task management authority, and a Worker-tier credential is refused.
     let owned = submit_as(
         &store,
         "owned",
@@ -265,7 +265,7 @@ async fn task_tree_ancestry_does_not_inherit_authorization() {
         )
         .await
         .unwrap();
-    // Create an Admin-submitted parent and a child under it; owner-tier coordination
+    // Create an Admin-submitted parent and a child under it; owner-tier Task management
     // authority is global and does not depend on owning the parent or any ancestor.
     let parent = submit(&store, "unowned", definition("unowned")).await;
     let child_task = submit(&store, "child", child("child", &parent.id)).await;

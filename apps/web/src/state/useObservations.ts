@@ -73,7 +73,7 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
   const [retry, setRetry] = useState(0);
   const wanted = useMemo(() => {
     const live = tasks.filter(isLiveState);
-    const history = tasks.filter(t => t.kind === "execution" && !isLiveState(t) && t.rounds.settled &&
+    const history = tasks.filter(t => !isLiveState(t) && t.rounds.settled &&
       (!hours || t.updatedAtMs >= Date.now() - hours * 3600000)).sort((a, b) => b.updatedAtMs - a.updatedAtMs);
     const counts = new Map<string, number>();
     return [...live, ...history.filter(t => {

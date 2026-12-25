@@ -44,7 +44,7 @@ function ClaimCounts({ assignments, busy, online }: {
   if (!online || !busy || assignments.length !== busy) return <span className="lane-count">{busy}</span>;
   const groups = new Map<TaskStatusMeta, number>();
   for (const task of assignments) {
-    const meta = taskStateMeta(task);
+    const meta = taskStateMeta(task.status);
     groups.set(meta, (groups.get(meta) ?? 0) + 1);
   }
   return (
@@ -374,7 +374,7 @@ export function WorkerDetailCanvas({
                         {task.title}
                       </button>
                       <span className="execution-meta tabular">
-                        <TaskStatusBadge state={task} />
+                        <TaskStatusBadge state={task.status} />
                         {(task.executorKind || model) && (
                           <span className="claim-fact claim-model">
                             {task.executorKind && (

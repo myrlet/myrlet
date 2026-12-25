@@ -15,7 +15,7 @@ Owner Agent 负责协调而不是执行：它不实现、审查代码、合并�
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME='/var/lib/myrlet-agent'   # 提供 owner 层级的 Worker 凭据
-# 或者，为进行 Admin 级协调和 Worker 管理，由已认证的 Admin 签发一条每设备凭据，
+# 或者，为进行 Admin 级任务管理和 Worker 管理，由已认证的 Admin 签发一条每设备凭据，
 # 并在操作者机器上通过标准输入交给 `myrlet login` 保存。
 ```
 
@@ -97,7 +97,7 @@ myrlet --json show '<task-id>'
 
 用 `myrlet --json watch` 订阅更新。它在每次连接建立时打印一份新的 Snapshot，然后输出携带 `eventSeq` 与 `epochId` 的变更提示。每次连接后都要重新读取关注的任务。在同一次调用内，自动重连会从最后观察到的事件位置继续同一条事件流，不会重复投递，并携带已观察到的 `epochId`；若游标已超出环形缓冲或 Hub 重启，会收到明确的 `resyncRequired` 事件并打印新的 Snapshot 供全量对账。无人值守 Owner 可能重启时，把自己记录中的最后 `eventSeq`/`epochId` 保存下来，并用 `--after-event <seq>` 重放仍在窗口内的遗漏提示。新进程只传入该序列，因此如果 Hub 自该游标以来可能重启过，旧 epoch 无法校验，新 epoch 中较早的事件可能被跳过；应重新读取完整当前状态进行对账，而不是假定重放已覆盖缺口。
 
-对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入终态 `finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
+对已知的一批任务，用 `myrlet --json watch '<task-a>' '<task-b>' --timeout 600` 等待。任一命名任务进入终态 `finished`、`failed` 或 `cancelled` 时，它打印一个决策对象并以 `0` 退出，未确认的 ID 留在 `remaining`。到达截止时间则以 `8` 退出并输出 `outcome: "timeout"`。具体模式见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 
 对于交互边界，等待你真正需要的事实，而不是轮询短暂状态。省略任务 ID 可以监视可见的整个任务集合，因此等待开始后才知道 ID 的任务或 Round 也能唤醒：
 
@@ -171,8 +171,7 @@ myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space
 
 ### 8. 跟进或重试
 
-- 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
-- 任务 owner 分配是协调元数据，不是授权边界：Owner 层级 Worker 和 Admin 可以协调任何任务，`createdByWorkerId` 是不可变的创建者来源。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
+- 任务 owner 分配是所有权元数据，不是授权边界：Owner 层级 Worker 和 Admin 可以管理任何任务，`createdByWorkerId` 是不可变的创建者来源。用 `myrlet take <task-id>` 取得所有权；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。
 - 只要仍是同一项持续工作，就在一个 Task 内跨 Round 推进。只有确实需要独立的、具有全新原生执行的工作时，才用新的 `submit --source-task-id <task-id>`；要重新运行完全相同的定义，使用 `myrlet retry <task-id>`。复制或重试绝不取消或覆盖源任务。
 - 任务 `finished`、`failed` 或 `cancelled` 后，在假设 Slot 可复用前核对 `claimReleasedAtMs`。`cancelled` 和 `failed` 会保留 claim，直到 Worker 确认 Finish。
 - 绝不要假设断开的 Worker 已停止执行。

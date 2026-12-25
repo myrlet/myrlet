@@ -135,7 +135,6 @@ pub fn import_bundle(
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         let definition = TaskDefinition {
-            kind: task.kind,
             client_ref: task.client_ref.clone(),
             parent_task_id,
             source_task_id: task.source_task_id.clone(),
@@ -233,12 +232,8 @@ pub fn import_bundle(
     for def in &resolved {
         for dependency in &def.dependencies {
             if let Some(&dependency_index) = internal.get(&dependency.task_id) {
-                if resolved[dependency_index].kind == protocol::TaskKind::Coordination
-                    || resolved[dependency_index].parent_task_id != def.parent_task_id
-                {
-                    return Err(StoreError::invalid(
-                        "dependencies must be execution siblings",
-                    ));
+                if resolved[dependency_index].parent_task_id != def.parent_task_id {
+                    return Err(StoreError::invalid("dependencies must be siblings"));
                 }
                 if resolved[dependency_index].space_id != def.space_id {
                     return Err(StoreError::invalid(
@@ -248,10 +243,8 @@ pub fn import_bundle(
                 continue;
             }
             let dep = load_task(&tx, &dependency.task_id)?;
-            if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
-                return Err(StoreError::invalid(
-                    "dependencies must be execution siblings",
-                ));
+            if dep.parent_task_id != def.parent_task_id {
+                return Err(StoreError::invalid("dependencies must be siblings"));
             }
             if dep.space_id != def.space_id {
                 return Err(StoreError::invalid(
@@ -288,11 +281,11 @@ pub fn import_bundle(
     let mut records = Vec::with_capacity(ids.len());
     for id in &ids {
         let row = recompute_readiness(&tx, &load_task(&tx, id)?, now_ms)?;
-        if row.status == Some(TaskStatus::Queued) {
+        if row.status == TaskStatus::Queued {
             eligible_task_ids.push(id.clone());
         }
         events.push(created_event(&row, now_ms));
-        if row.status == Some(TaskStatus::Queued) {
+        if row.status == TaskStatus::Queued {
             events.push(queue_event(id, now_ms));
         }
         records.push(row.receipt());

@@ -98,7 +98,7 @@ export function BlockingTask({ task, detail, nowMs }: {
       </div>
       <strong className="truncate" title={task.title}>{task.title}</strong>
       <div className="triage-line">
-        <span>{taskStateMeta(task).label}</span>
+        <span>{taskStateMeta(task.status).label}</span>
         {worker && <span className="truncate">· {worker}</span>}
         {plan && <StepTiming plan={plan} nowMs={nowMs} />}
       </div>

@@ -12,7 +12,7 @@ use std::path::Path;
 use client::Client;
 use protocol::{
     InboxTaskSummary, LinkMetadata, RoundSummary, Space, SpaceId, SpaceMessage, TaskId,
-    TaskListQuery, TaskReadResponse, TaskRecord, TaskState, Usage,
+    TaskListQuery, TaskReadResponse, TaskRecord, Usage,
 };
 use serde::Serialize;
 
@@ -338,12 +338,8 @@ fn render_markdown(collected: &Collected) -> String {
     }
     for task in &collected.tasks {
         let title = &task.task.title;
-        let kind = match task.state {
-            TaskState::Execution(_) => "execution",
-            TaskState::Coordination(_) => "coordination",
-        };
         let _ = writeln!(out, "\n### `{}` — {title}", task.id.as_str());
-        let _ = writeln!(out, "- Kind: {kind}, status: `{}`", task.state.as_str());
+        let _ = writeln!(out, "- Status: `{}`", task.status.as_str());
         let _ = writeln!(out, "- Created at (ms): {}", task.created_at_ms);
         let _ = writeln!(out, "- Updated at (ms): {}", task.updated_at_ms);
         if let Some(finished) = task.finished_at_ms {

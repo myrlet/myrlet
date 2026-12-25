@@ -83,7 +83,7 @@ fn authorize_sender(
             params![task_id.as_str(), worker_id.as_str()],
             |row| row.get(0),
         )?;
-        if !active_claim || !row.status.is_some_and(|status| status.is_claimed()) {
+        if !active_claim || !row.status.is_claimed() {
             return Err(StoreError::NotFound);
         }
         if !crate::grants::has_access(conn, worker_id, space_id, SpaceAccessLevel::Collaborate)? {
@@ -167,8 +167,7 @@ fn resolve_mention(
             let found: Option<(String, Option<String>)> = conn
                 .query_row(
                     "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2 \
-                     ORDER BY CASE WHEN status IS NOT NULL \
-                                        AND status NOT IN ('finished', 'failed', 'cancelled') \
+                     ORDER BY CASE WHEN status NOT IN ('finished', 'failed', 'cancelled') \
                                    THEN 0 ELSE 1 END, created_at_ms DESC, id DESC LIMIT 1",
                     params![space_id.as_str(), handle.as_str()],
                     |row| Ok((row.get(0)?, row.get(1)?)),

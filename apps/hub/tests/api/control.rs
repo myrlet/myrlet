@@ -484,7 +484,7 @@ async fn close_relays_one_correlated_request_with_write_authority() {
     let path = format!("/v1/tasks/{task_id}/control");
 
     // A Worker-tier credential without visibility cannot distinguish this Task from a
-    // missing one; an owner-tier Worker holds coordination authority regardless of Task owner.
+    // missing one; an owner-tier Worker holds Task management authority regardless of Task owner.
     let (stranger_id, stranger_credential) = hub.pair().await;
     hub.approve(&stranger_id).await;
     let (status, _) = hub

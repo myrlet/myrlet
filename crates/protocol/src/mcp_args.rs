@@ -330,7 +330,6 @@ impl SubmitTaskArgs {
             execution_parameters: false,
         };
         let definition = TaskDefinition {
-            kind: Default::default(),
             client_ref: None,
             parent_task_id: self.parent_task_id,
             source_task_id: self.source_task_id,

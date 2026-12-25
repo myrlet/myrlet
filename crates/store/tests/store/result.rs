@@ -75,8 +75,8 @@ async fn result_reconciles_latest_content_and_clears_on_explicit_absence() {
         Some(64)
     );
     assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Running),
+        detail.status,
+        TaskStatus::Running,
         "result is not a verdict"
     );
 

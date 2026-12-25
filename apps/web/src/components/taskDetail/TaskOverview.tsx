@@ -24,7 +24,7 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
   const draft = task.status === "draft";
   const held = task.status === "held" && task.blockedBy.length > 0;
   const queued = task.status === "queued" && !!clientRef.current;
-  const latest = !hasOutput && task.kind === "execution" && task.rounds.settled > 0 ? task.rounds.observed : null;
+  const latest = !hasOutput && task.rounds.settled > 0 ? task.rounds.observed : null;
   const latestRound = latest != null ? rounds.find(r => r.number === latest) : undefined;
   const settled = latest != null && !!clientRef.current && task.rounds.current !== latest && (latestRound ? latestRound.hasResult : true);
   const { detail, loading, error, retry } = useRoundDetail({

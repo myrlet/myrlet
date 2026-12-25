@@ -56,7 +56,7 @@ pub fn record_cancellation_report(
     // replay the stale answer instead of signalling the Harness. `finished` and `failed` are
     // authoritative already-terminal outcomes: the answer is declined without mutation and
     // acknowledged as not recorded so the Worker retires it instead of retrying forever.
-    if task.status != Some(TaskStatus::Cancelled) {
+    if task.status != TaskStatus::Cancelled {
         return Ok((false, None));
     }
     // The requested state is already durably present: acknowledge it without a new event.

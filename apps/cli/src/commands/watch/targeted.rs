@@ -12,7 +12,7 @@ use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{TaskId, TaskReadResponse, TaskState};
+use protocol::{TaskId, TaskReadResponse, TaskStatus};
 
 use super::{
     finish_wait, is_not_found, pause, runtime, Backoff, Impossible, Observation, Target,
@@ -148,10 +148,8 @@ async fn observe(
                 // Only a cancelled Task may still report work accepted before cancellation.
                 // A failed Task already closed its Round and can never start or settle another
                 // Round, even while its claim is retained until Finish.
-                let protected = matches!(
-                    task.state,
-                    TaskState::Execution(protocol::TaskStatus::Cancelled)
-                ) && task.claimed_worker_id.is_some()
+                let protected = matches!(task.status, protocol::TaskStatus::Cancelled)
+                    && task.claimed_worker_id.is_some()
                     && task.claim_released_at_ms.is_none();
                 if baseline.is_some_and(|baseline| task.rounds.settled > baseline) {
                     return Ok(Observation::Reached(WatchTerminal::round(
@@ -159,11 +157,11 @@ async fn observe(
                         task.rounds.settled,
                     )));
                 }
-                if task.state.is_terminal() && !protected {
+                if task.status.is_terminal() && !protected {
                     return Ok(Observation::Impossible(Impossible::Terminal(format!(
                         "Task {} is {} and cannot settle another Round",
                         task.id,
-                        task.state.as_str()
+                        task.status.as_str()
                     ))));
                 }
                 Ok(match baseline {
@@ -203,16 +201,14 @@ async fn impossible_if_terminal(
 ) -> Result<Observation, CliError> {
     match client.get_task(task_id).await {
         Ok(TaskReadResponse::Full { task, .. }) => {
-            let state = task.state;
+            let state = task.status;
             // A cancelled Task still owing a protected claim can report and settle work that
             // was accepted before cancellation. Its Round numbers are gapless and monotonic,
             // so only the open Round or a not-yet-observed later number remains possible; an
             // older missing number can never appear. A failed Task can never start or settle
             // another Round even while its claim is retained until Finish.
-            let protected = matches!(
-                task.state,
-                TaskState::Execution(protocol::TaskStatus::Cancelled)
-            ) && task.claimed_worker_id.is_some()
+            let protected = matches!(task.status, protocol::TaskStatus::Cancelled)
+                && task.claimed_worker_id.is_some()
                 && task.claim_released_at_ms.is_none()
                 && (task.rounds.current == Some(number) || number > task.rounds.observed);
             if state.is_terminal() && !protected {
@@ -243,22 +239,18 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
             // Actionable Idle requires the Hub to prove a usable live control channel from
             // current-connection freshness data; a related summary never proves control.
             TaskReadResponse::Full { task, .. }
-                if matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
-                    && task.control_available =>
+                if matches!(task.status, protocol::TaskStatus::Idle) && task.control_available =>
             {
-                Observation::Reached(WatchTerminal::task(task.id.to_string(), task.state))
+                Observation::Reached(WatchTerminal::task(task.id.to_string(), task.status))
             }
             TaskReadResponse::Full { task, .. }
-                if task.state.is_terminal()
-                    || matches!(
-                        task.state,
-                        TaskState::Execution(protocol::TaskStatus::Closing)
-                    ) =>
+                if task.status.is_terminal()
+                    || matches!(task.status, protocol::TaskStatus::Closing) =>
             {
                 Observation::Impossible(Impossible::Terminal(format!(
                     "Task {} is {} and cannot become idle",
                     task.id,
-                    task.state.as_str()
+                    task.status.as_str()
                 )))
             }
             _ => Observation::Pending,
@@ -275,9 +267,9 @@ fn read_id(read: &TaskReadResponse) -> String {
 }
 
 /// The authoritative status carried by a Task read.
-fn read_state(read: &TaskReadResponse) -> TaskState {
+fn read_state(read: &TaskReadResponse) -> TaskStatus {
     let TaskReadResponse::Full { task, .. } = read;
-    task.state
+    task.status
 }
 
 /// Partition targets into matched entries and remaining IDs, in argument order.

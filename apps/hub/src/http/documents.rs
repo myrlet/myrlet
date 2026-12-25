@@ -14,7 +14,7 @@ use protocol::PutDocumentRequest;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::query;
-use crate::http::{coordination_credential, ids, read_bounded_json, run_bounded};
+use crate::http::{ids, read_bounded_json, run_bounded, task_write_credential};
 use crate::state::{now_ms, HubState};
 
 pub async fn get_document(
@@ -22,7 +22,7 @@ pub async fn get_document(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let caller = coordination_credential(&state, &headers).await?;
+    let caller = task_write_credential(&state, &headers).await?;
     let id = ids::document_id(id)?;
     Ok(Json(state.store.get_document(id, caller).await?).into_response())
 }
@@ -33,7 +33,7 @@ pub async fn put_document(
     Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = coordination_credential(&state, &headers).await?;
+    let caller = task_write_credential(&state, &headers).await?;
     run_bounded(state.clone(), async move {
         let id = ids::document_id(id)?;
         let request: PutDocumentRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
@@ -52,7 +52,7 @@ pub async fn list_document_revisions(
     Path(id): Path<String>,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
-    let caller = coordination_credential(&state, &headers).await?;
+    let caller = task_write_credential(&state, &headers).await?;
     let revision = query::document_revision(query)?;
     let id = ids::document_id(id)?;
     let revisions = state

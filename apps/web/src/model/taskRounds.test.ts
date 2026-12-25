@@ -43,14 +43,14 @@ describe("round state facts", () => {
   const availability = { workerOnline: true, controlAvailable: true };
 
   it("names Idle as availability between Rounds, never completion", () => {
-    const facts = roundStateFacts({ kind: "execution", status: "idle" }, { ...availability, roundNumber: 2 });
+    const facts = roundStateFacts({ status: "idle" }, { ...availability, roundNumber: 2 });
     expect(facts?.headline).toBe("Idle · Round 2");
     expect(facts?.detail).toContain("waiting for input");
   });
 
   it("flags Idle as not actionable when no usable control channel is confirmed", () => {
     const facts = roundStateFacts(
-      { kind: "execution", status: "idle" },
+      { status: "idle" },
       { workerOnline: true, controlAvailable: false, roundNumber: 1 },
     );
     expect(facts?.detail).toContain("Live control is unconfirmed");
@@ -58,24 +58,23 @@ describe("round state facts", () => {
 
   it("keeps a running Worker offline as last-observed, never as terminated", () => {
     const facts = roundStateFacts(
-      { kind: "execution", status: "running" },
+      { status: "running" },
       { workerOnline: false, controlAvailable: null, roundNumber: 1 },
     );
     expect(facts?.detail).toContain("does not prove the execution stopped");
   });
 
   it("describes Closing as draining accepted work", () => {
-    const facts = roundStateFacts({ kind: "execution", status: "closing" }, { ...availability, roundNumber: 3 });
+    const facts = roundStateFacts({ status: "closing" }, { ...availability, roundNumber: 3 });
     expect(facts?.headline).toBe("Closing · Round 3");
     expect(facts?.detail).toContain("drains");
   });
 
-  it("says nothing for terminal, waiting, or coordination states", () => {
+  it("says nothing for terminal or waiting states", () => {
     for (const state of [
-      { kind: "execution", status: "finished" },
-      { kind: "execution", status: "cancelled" },
-      { kind: "execution", status: "queued" },
-      { kind: "coordination", status: "active" },
+      { status: "finished" },
+      { status: "cancelled" },
+      { status: "queued" },
     ] as const) {
       expect(roundStateFacts(state, { ...availability, roundNumber: null })).toBeNull();
     }

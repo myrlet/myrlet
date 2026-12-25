@@ -14,10 +14,20 @@
       "activeTasks": 1,
       "inventory": {
         "slots": 2,
-        "capabilities": ["shell"],
+        "capabilities": [
+          "shell"
+        ],
         "executors": [
-          { "kind": "claude", "models": ["claude-sonnet-5-5"] },
-          { "kind": "codex", "models": [] }
+          {
+            "kind": "claude",
+            "models": [
+              "claude-sonnet-5-5"
+            ]
+          },
+          {
+            "kind": "codex",
+            "models": []
+          }
         ],
         "osFamily": "linux"
       },
@@ -29,8 +39,14 @@
           "sampledAtMs": 1797120590000,
           "intervalMs": 10000,
           "scope": "container",
-          "cpu": { "usageCores": 1.25, "capacityCores": 2.0 },
-          "memory": { "usedBytes": 1073741824, "capacityBytes": 4294967296 },
+          "cpu": {
+            "usageCores": 1.25,
+            "capacityCores": 2.0
+          },
+          "memory": {
+            "usedBytes": 1073741824,
+            "capacityBytes": 4294967296
+          },
           "disk": {
             "totalBytes": 107374182400,
             "availableBytes": 53687091200,
@@ -50,12 +66,22 @@
       "rootTaskId": "ABCDEFGHJKMNPQ00",
       "depth": 2,
       "sourceTaskId": null,
-      "dependencies": [{"taskId": "ABCDEFGHJKMNPQ02", "condition": "finished"}],
-      "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "running", "condition": "finished" }],
+      "dependencies": [
+        {
+          "taskId": "ABCDEFGHJKMNPQ02",
+          "condition": "finished"
+        }
+      ],
+      "blockedBy": [
+        {
+          "taskId": "ABCDEFGHJKMNPQ02",
+          "status": "running",
+          "condition": "finished"
+        }
+      ],
       "spaceId": "general",
       "priority": "normal",
       "title": "Publish release notes",
-      "kind": "execution",
       "status": "held",
       "createdAtMs": 1797120000300,
       "updatedAtMs": 1797120000300,
@@ -98,12 +124,16 @@
       "rootTaskId": "ABCDEFGHJKMNPQ00",
       "depth": 2,
       "sourceTaskId": null,
-      "dependencies": [{"taskId": "ABCDEFGHJKMNPQ01", "condition": "finished"}],
+      "dependencies": [
+        {
+          "taskId": "ABCDEFGHJKMNPQ01",
+          "condition": "finished"
+        }
+      ],
       "blockedBy": [],
       "spaceId": "general",
       "priority": "normal",
       "title": "Verify release artifacts",
-      "kind": "execution",
       "status": "running",
       "createdAtMs": 1797120000200,
       "updatedAtMs": 1797120310000,
@@ -151,7 +181,6 @@
       "spaceId": "general",
       "priority": "normal",
       "title": "Build release artifacts",
-      "kind": "execution",
       "status": "finished",
       "createdAtMs": 1797120000100,
       "updatedAtMs": 1797120300000,
@@ -205,8 +234,7 @@
       "spaceId": "general",
       "priority": "normal",
       "title": "Release 0.1.0",
-      "kind": "coordination",
-      "status": "active",
+      "status": "idle",
       "createdAtMs": 1797120000000,
       "updatedAtMs": 1797120000000,
       "finishedAtMs": null,
@@ -229,13 +257,13 @@
       },
       "activityCount": 0,
       "subtree": {
-        "total": 3,
+        "total": 4,
         "draft": 0,
         "held": 1,
         "queued": 0,
         "starting": 0,
         "running": 1,
-        "idle": 0,
+        "idle": 1,
         "closing": 0,
         "finished": 1,
         "failed": 0,

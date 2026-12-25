@@ -1,4 +1,4 @@
-//! Recheck Worker revocation, coordination tier, and Task claimant inside Store writes.
+//! Recheck Worker revocation, authority tier, and Task claimant inside Store writes.
 
 use rusqlite::Connection;
 use subtle::ConstantTimeEq;
@@ -121,7 +121,7 @@ impl Coordinator {
     }
 
     /// Require Admin or an unrevoked `owner`-tier Worker. Task Owner assignment is not an
-    /// authorization boundary; coordination authority comes from this tier alone.
+    /// authorization boundary; Task management authority comes from this tier alone.
     pub(crate) fn authenticate(&self, conn: &Connection) -> Result<(), StoreError> {
         if self
             .verified_worker(conn)?

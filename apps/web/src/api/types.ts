@@ -20,11 +20,8 @@ type SpaceId = string;
 /* Task                                                                   */
 /* --------------------------------------------------------------------- */
 
-/** Submission chooses the kind once; parentage never determines it. */
-type TaskKind = "execution" | "coordination";
-
 /**
- * The ten Hub-owned execution states. `finished` is ordinary completion,
+ * The ten Hub-owned Task states. `finished` is ordinary completion,
  * `failed` is abnormal termination, and `cancelled` is explicit cancellation.
  *
  * A `draft` captures work without authorizing execution. Only an explicit
@@ -46,23 +43,8 @@ export type TaskStatus =
   | "cancelled";
 
 /**
- * A coordination Task's state, derived by the Hub from all of its children on
- * every read. It has no lifecycle, claim, or terminal stamp of its own.
- */
-export type CoordinationState = "pending" | "active" | "finished";
-
-/**
- * The `kind` and `status` pair flattened onto every Task read projection. Branch
- * on `kind` first: `finished` exists in both vocabularies and means different things.
- */
-export type TaskState =
-  | { kind: "execution"; status: TaskStatus }
-  | { kind: "coordination"; status: CoordinationState };
-
-/**
- * Derived per-status counts of the executions in a Task subtree; never changes
- * the Parent's status. An execution counts itself; a coordination Task is not in
- * its own `total`.
+ * Derived per-status counts of the Tasks in a subtree; never changes the
+ * Parent's status. A Task counts itself.
  */
 interface SubtreeCounts {
   total: number;
@@ -195,8 +177,6 @@ interface Dependency {
 /** Older Hubs omit priority. Only the Hub decides claim order. */
 
 export interface TaskDefinition {
-  /** The submitted kind, repeated from the record's `kind`. */
-  kind: TaskKind;
   clientRef: string | null;
   parentTaskId: TaskId | null;
   sourceTaskId: TaskId | null;
@@ -516,32 +496,31 @@ export interface Deliverable {
 }
 
 /** Authoritative Hub-owned Task record returned by `GET /v1/tasks/{id}`. */
-export type TaskRecord = TaskRecordFields & TaskState;
+export type TaskRecord = TaskRecordFields;
 
-/** Every Task record member except the flattened `kind` and `status` pair. */
+/** Task record members. */
 export interface TaskRecordFields {
   id: TaskId;
   rootTaskId: TaskId;
   depth: number;
-  /** Stored coordination owner metadata; never an authorization boundary. */
+  status: TaskStatus;
+  /** Stored owner metadata; never an authorization boundary. */
   ownerWorkerId: WorkerId | null;
   /** Immutable creator provenance recorded at submission. */
   createdByWorkerId: WorkerId | null;
   createdAtMs: number;
   updatedAtMs: number;
   /**
-   * When the Hub first observed this execution terminal (`finished`, `failed`, or `cancelled`);
-   * `null` for a coordination Task, even while it displays `finished`, and for
-   * executions that have not reached a terminal state.
+   * When the Hub first observed this Task terminal (`finished`, `failed`, or `cancelled`), or
+   * `null` while it has not reached a terminal state.
    */
   terminalAtMs: number | null;
   /**
-   * When the Hub marked the terminal execution Archived, 24 hours after
-   * `terminalAtMs`. Archived is a lifecycle attribute, not a `status`. Always
-   * `null` for a coordination Task.
+   * When the Hub marked the terminal Task Archived, 24 hours after
+   * `terminalAtMs`. Archived is a lifecycle attribute, not a `status`.
    */
   archivedAtMs: number | null;
-  /** When the execution stored `finished`; always `null` for a coordination Task. */
+  /** When the Task stored `finished`; `null` when it did not finish. */
   finishedAtMs: number | null;
   task: TaskDefinition;
   /** Claim fields committed by the one claim; all absent until a Worker claims it. */
@@ -571,14 +550,15 @@ export interface TaskRecordFields {
 }
 
 /** Bounded Task read model embedded in the Global Snapshot and the Task list. */
-export type SnapshotTaskSummary = SnapshotTaskSummaryFields & TaskState;
+export type SnapshotTaskSummary = SnapshotTaskSummaryFields;
 
-/** Every Snapshot Task summary member except the flattened `kind` and `status` pair. */
+/** Snapshot Task summary members. */
 export interface SnapshotTaskSummaryFields {
   id: TaskId;
   parentTaskId: TaskId | null;
   rootTaskId: TaskId;
   depth: number;
+  status: TaskStatus;
   sourceTaskId: TaskId | null;
   dependencies: Dependency[];
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
@@ -593,8 +573,7 @@ export interface SnapshotTaskSummaryFields {
   updatedAtMs: number;
   finishedAtMs: number | null;
   /**
-   * The Hub's once-written archival stamp; `null` before the maintenance sweep
-   * archives it, and always `null` for a coordination Task.
+   * The Hub's once-written archival stamp; `null` before the maintenance sweep archives it.
    */
   archivedAtMs: number | null;
   /** Claim summary; absent until a Worker claims the Task. */
@@ -632,13 +611,14 @@ export type TaskTreeDirection = "ancestors" | "descendants";
  * The Web UI is Admin-only and always reads global Task records, so it normally sees an
  * empty list here; the shape exists so a Worker-tier client's response decodes cleanly.
  */
-type RelatedTaskSummary = RelatedTaskSummaryFields & TaskState;
+type RelatedTaskSummary = RelatedTaskSummaryFields;
 
-/** Every related Task summary member except the flattened `kind` and `status` pair. */
+/** Related Task summary members. */
 interface RelatedTaskSummaryFields {
   id: TaskId;
   parentTaskId: TaskId | null;
   depth: number;
+  status: TaskStatus;
   dependencies: Dependency[];
   blockedBy: BlockingDependency[];
   title: string;

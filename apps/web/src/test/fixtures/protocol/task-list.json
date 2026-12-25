@@ -6,12 +6,22 @@
       "rootTaskId": "ABCDEFGHJKMNPQ00",
       "depth": 2,
       "sourceTaskId": null,
-      "dependencies": [{"taskId": "ABCDEFGHJKMNPQ02", "condition": "finished"}],
-      "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "running", "condition": "finished" }],
+      "dependencies": [
+        {
+          "taskId": "ABCDEFGHJKMNPQ02",
+          "condition": "finished"
+        }
+      ],
+      "blockedBy": [
+        {
+          "taskId": "ABCDEFGHJKMNPQ02",
+          "status": "running",
+          "condition": "finished"
+        }
+      ],
       "spaceId": "general",
       "priority": "normal",
       "title": "Publish release notes",
-      "kind": "execution",
       "status": "held",
       "createdAtMs": 1797120000300,
       "updatedAtMs": 1797120000300,
@@ -54,12 +64,16 @@
       "rootTaskId": "ABCDEFGHJKMNPQ00",
       "depth": 2,
       "sourceTaskId": null,
-      "dependencies": [{"taskId": "ABCDEFGHJKMNPQ01", "condition": "finished"}],
+      "dependencies": [
+        {
+          "taskId": "ABCDEFGHJKMNPQ01",
+          "condition": "finished"
+        }
+      ],
       "blockedBy": [],
       "spaceId": "general",
       "priority": "normal",
       "title": "Verify release artifacts",
-      "kind": "execution",
       "status": "running",
       "createdAtMs": 1797120000200,
       "updatedAtMs": 1797120310000,

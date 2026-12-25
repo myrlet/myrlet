@@ -6,7 +6,6 @@ import type {
   RoundStats,
   TaskPriority,
   TaskRoutingHints,
-  TaskState,
   TaskStatus,
   WorkerRecord,
 } from "../api/types";
@@ -23,7 +22,7 @@ import { workerLabel } from "./workerPresence";
 import { shortId } from "./shortId";
 import type { TaskTreeSource } from "./taskIndex";
 import { progressPresentation, type TaskProgressPresentation } from "./taskProgress";
-import { executionStatusOf, taskStateOf } from "./taskState";
+
 import {
   currentRound,
   formatActiveTime,
@@ -53,8 +52,7 @@ type TaskSignalTone =
   | "stale"
   | "finished"
   | "failed"
-  | "cancel"
-  | "group";
+  | "cancel";
 
 interface TaskSignal {
   readonly text: string;
@@ -93,18 +91,6 @@ function buildSignal(
   availability: TaskAvailability,
   blockers: readonly DependencyRow[],
 ): TaskSignal {
-  if (task.kind === "coordination") {
-    // The served state and execution counts only; never recomputed from loaded children.
-    const text =
-      task.status === "finished"
-        ? "Every child Task ended"
-        : task.status === "active"
-          ? "Active child tasks"
-          : task.subtree.total === 0
-            ? "No executions in this group"
-            : "Waiting on child Tasks";
-    return simpleSignal(text, text, "group");
-  }
   const blockedFirst = task.status === "held" && blockers.length > 0;
   if (
     !blockedFirst &&
@@ -137,7 +123,7 @@ function buildSignal(
       const text = blockers.length === 1
         ? `Blocked by ${first.title === shortId(first.id) ? "1 task" : first.title}`
         : `Blocked by ${blockers.length} tasks`;
-      const details = blockers.slice(0, 2).map(row => `${shortId(row.id)} (${taskStateMeta(row).label})`);
+      const details = blockers.slice(0, 2).map(row => `${shortId(row.id)} (${taskStateMeta(row.status).label})`);
       const conditions = blockers.slice(0, 2).map(row => DEPENDENCY_LABELS[row.condition]);
       return simpleSignal(text, `${text} · ${details.join(", ")} · Requires ${conditions.join(", ")}`, "blocked");
     }
@@ -275,8 +261,8 @@ export interface TaskPresentationContext {
   readonly nowMs?: number;
 }
 
-/** Card, list and workbench facts with the Task's served `kind` and `status` pair. */
-export type TaskPresentation = TaskPresentationFields & TaskState;
+/** Card, list and workbench facts with the Task's served status. */
+export type TaskPresentation = TaskPresentationFields & { readonly status: TaskStatus };
 
 interface TaskPresentationFields {
   readonly links: readonly ClassifiedLink[];
@@ -330,13 +316,10 @@ interface TaskPresentationFields {
 
 /**
  * The Task's connectivity/control facts. Every read projection carries the
- * Hub's served booleans; a coordination Task has neither. A missing control
- * channel stays `false` rather than assumed usable.
+ * Hub's served booleans; a missing control channel stays `false` rather than
+ * assumed usable.
  */
 function availabilityOf(task: TaskTreeSource): TaskAvailability {
-  if (task.kind === "coordination") {
-    return { workerOnline: null, controlAvailable: null };
-  }
   return {
     workerOnline: typeof task.workerOnline === "boolean" ? task.workerOnline : null,
     controlAvailable: typeof task.controlAvailable === "boolean" ? task.controlAvailable : null,
@@ -375,7 +358,7 @@ export function selectTaskPresentation(
       ? simpleSignal(pendingText, pendingText, "checking")
       : buildSignal(task, workers.length ? match : null, requiredCapabilities, completionPolicy, availability, blockers);
   const rounds = task.rounds;
-  const progress = progressPresentation(rounds, executionStatusOf(task));
+  const progress = progressPresentation(rounds, task.status);
   const nowMs = context.nowMs ?? Date.now();
   const missingCapabilities = match?.missing ?? [];
   const roundNumber = currentRound(rounds);
@@ -413,7 +396,7 @@ export function selectTaskPresentation(
       facts?.startedAtMs != null && facts.endedAtMs != null
         ? formatDuration(facts.startedAtMs, facts.endedAtMs)
         : recordedElapsed(task),
-    elapsed: formatElapsed(task, executionStatusOf(task), nowMs),
+    elapsed: formatElapsed(task, task.status, nowMs),
     activeTime: formatActiveTime(rounds),
     requiredCapabilities,
     missingCapabilities,
@@ -424,9 +407,9 @@ export function selectTaskPresentation(
     handle: "task" in task ? task.task.handle ?? null : task.handle ?? facts?.handle ?? null,
     priority: ("task" in task ? task.task.priority : task.priority ?? facts?.priority) ?? "normal",
     title: sourceTitle(task),
-    ...taskStateOf(task),
-    statusLabel: taskStateMeta(task).label,
-    statusTone: taskStateMeta(task).tone,
+    status: task.status,
+    statusLabel: taskStateMeta(task.status).label,
+    statusTone: taskStateMeta(task.status).tone,
     signal,
     stateFacts: roundStateFacts(task, {
       workerOnline: availability.workerOnline,

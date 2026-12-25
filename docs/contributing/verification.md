@@ -146,7 +146,7 @@ The capture, reply, and budget rules are owned by [Scoped Prompts and Context â€
 
 ### Boundaries these scenarios pin down
 
-- The atomic pickup exchange covers competing Workers, concurrent cancellation, and a crash between claim and Harness launch. Coordination groups reflect child execution and cancellation without a command.
+- The atomic pickup exchange covers competing Workers, concurrent cancellation, and a crash between claim and Harness launch.
 - Local Worker signaling and its acknowledgment boundary: a duplicate `done` for an old Task leaves a newer Task on the same Slot untouched.
 - Digest inputs are the exact Markdown bytes; the Hub enforces Task ownership and the monotonic `observedAtMs` stamp at its write boundary.
 - Global reads and operator bootstrap: a Harness can read Tasks but cannot cancel one or rotate a credential. Bearer, Task ownership, current-connection, and file-safety checks are preserved.

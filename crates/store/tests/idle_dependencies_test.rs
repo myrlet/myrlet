@@ -40,8 +40,8 @@ async fn status_only_idle_does_not_satisfy_but_a_durable_idle_round_does() {
             .get_task(rejected_dependent.clone())
             .await
             .unwrap()
-            .state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+            .status,
+        TaskStatus::Held
     );
     claim_as(&store, worker.clone(), &rejected_prereq).await;
     store
@@ -54,15 +54,12 @@ async fn status_only_idle_does_not_satisfy_but_a_durable_idle_round_does() {
         .await
         .unwrap();
     let idle_without_round = store.get_task(rejected_prereq.clone()).await.unwrap();
-    assert_eq!(
-        idle_without_round.state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
-    );
+    assert_eq!(idle_without_round.status, TaskStatus::Idle);
     assert_eq!(idle_without_round.rounds.observed, 0);
     let still_held = store.get_task(rejected_dependent.clone()).await.unwrap();
     assert_eq!(
-        still_held.state,
-        protocol::TaskState::Execution(TaskStatus::Held),
+        still_held.status,
+        TaskStatus::Held,
         "Task status alone must not satisfy an idle dependency"
     );
     assert_eq!(
@@ -90,8 +87,8 @@ async fn status_only_idle_does_not_satisfy_but_a_durable_idle_round_does() {
     })
     .await;
     assert_eq!(
-        store.get_task(dependent.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+        store.get_task(dependent.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     claim_as(&store, worker.clone(), &prereq).await;
     store
@@ -108,14 +105,11 @@ async fn status_only_idle_does_not_satisfy_but_a_durable_idle_round_does() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(prereq).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
+        store.get_task(prereq).await.unwrap().status,
+        TaskStatus::Idle
     );
     let promoted = store.get_task(dependent.clone()).await.unwrap();
-    assert_eq!(
-        promoted.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(promoted.status, TaskStatus::Queued);
     assert!(promoted.blocked_by.is_empty());
     assert!(
         events.iter().any(|event| {
@@ -152,8 +146,8 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(dependent.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(dependent.clone()).await.unwrap().status,
+        TaskStatus::Queued
     );
 
     // A later Round in the same Task does not unsatisfy the already-idle dependency.
@@ -174,12 +168,12 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(prereq.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Running)
+        store.get_task(prereq.clone()).await.unwrap().status,
+        TaskStatus::Running
     );
     assert_eq!(
-        store.get_task(dependent.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(dependent.clone()).await.unwrap().status,
+        TaskStatus::Queued
     );
 
     // Cancelling the prerequisite after its durable idle Round keeps satisfaction true.
@@ -194,12 +188,12 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(prereq.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
+        store.get_task(prereq.clone()).await.unwrap().status,
+        TaskStatus::Cancelled
     );
     assert_eq!(
-        store.get_task(dependent).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(dependent).await.unwrap().status,
+        TaskStatus::Queued
     );
     let later = submit(&store, "later", {
         let mut def = definition("Later");
@@ -208,8 +202,8 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
     })
     .await;
     assert_eq!(
-        store.get_task(later).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued),
+        store.get_task(later).await.unwrap().status,
+        TaskStatus::Queued,
         "the durable idle Round remains satisfied after cancellation"
     );
     // Drain the cancelled claim so the same Worker and Slot may claim another Task.
@@ -247,12 +241,12 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
     })
     .await;
     assert_eq!(
-        store.get_task(idle_dep.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+        store.get_task(idle_dep.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     assert_eq!(
-        store.get_task(finished_dep.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+        store.get_task(finished_dep.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     claim_as(&store, worker.clone(), &finished).await;
     store
@@ -265,13 +259,13 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(finished).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
+        store.get_task(finished).await.unwrap().status,
+        TaskStatus::Finished
     );
     for dependent in [idle_dep, finished_dep] {
         assert_eq!(
-            store.get_task(dependent).await.unwrap().state,
-            protocol::TaskState::Execution(TaskStatus::Queued)
+            store.get_task(dependent).await.unwrap().status,
+            TaskStatus::Queued
         );
     }
 }
@@ -299,7 +293,7 @@ async fn cancelled_or_idle_prerequisites_do_not_satisfy_finished_condition() {
         .await
         .unwrap();
     let held = store.get_task(cancelled_dep).await.unwrap();
-    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by[0].status, TaskStatus::Cancelled);
     assert_eq!(held.blocked_by[0].condition, DependencyCondition::Idle);
 
@@ -332,11 +326,11 @@ async fn cancelled_or_idle_prerequisites_do_not_satisfy_finished_condition() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(idle_condition).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(idle_condition).await.unwrap().status,
+        TaskStatus::Queued
     );
     let held = store.get_task(finished_condition.clone()).await.unwrap();
-    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by[0].condition, DependencyCondition::Finished);
     assert_eq!(held.blocked_by[0].status, TaskStatus::Idle);
 
@@ -351,8 +345,8 @@ async fn cancelled_or_idle_prerequisites_do_not_satisfy_finished_condition() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(finished_condition).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(finished_condition).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -369,8 +363,8 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
     })
     .await;
     assert_eq!(
-        store.get_task(existing.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+        store.get_task(existing.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     claim_as(&store, worker.clone(), &prereq).await;
     store
@@ -409,7 +403,7 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
     assert_eq!(round.summary.reason, Some(RoundEndReason::Cancelled));
 
     let held = store.get_task(existing.clone()).await.unwrap();
-    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by.len(), 1);
     assert_eq!(held.blocked_by[0].task_id, prereq);
     assert_eq!(held.blocked_by[0].status, TaskStatus::Cancelled);
@@ -423,10 +417,7 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
     })
     .await;
     let later_held = store.get_task(later.clone()).await.unwrap();
-    assert_eq!(
-        later_held.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(later_held.status, TaskStatus::Held);
     assert_eq!(later_held.blocked_by[0].status, TaskStatus::Cancelled);
     assert_eq!(
         later_held.blocked_by[0].condition,
@@ -445,8 +436,8 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
         .unwrap();
     for dependent in [existing, later] {
         assert_eq!(
-            store.get_task(dependent).await.unwrap().state,
-            protocol::TaskState::Execution(TaskStatus::Held)
+            store.get_task(dependent).await.unwrap().status,
+            TaskStatus::Held
         );
     }
 }
@@ -495,10 +486,7 @@ async fn a_late_idle_settlement_drains_a_cancelled_non_manual_task() {
         .await
         .unwrap();
     let done = store.get_task(prereq).await.unwrap();
-    assert_eq!(
-        done.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(done.status, TaskStatus::Cancelled);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 4));
 }
 
@@ -519,8 +507,8 @@ async fn concurrent_idle_settlements_promote_a_dependent_exactly_once() {
     })
     .await;
     assert_eq!(
-        store.get_task(dependent.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+        store.get_task(dependent.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     claim_as(&store, worker_a.clone(), &a).await;
     claim_as(&store, worker_b.clone(), &b).await;
@@ -563,9 +551,6 @@ async fn concurrent_idle_settlements_promote_a_dependent_exactly_once() {
         .count();
     assert_eq!(promotions, 1, "exactly one promotion event commits");
     let promoted = store.get_task(dependent).await.unwrap();
-    assert_eq!(
-        promoted.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(promoted.status, TaskStatus::Queued);
     assert!(promoted.blocked_by.is_empty());
 }

@@ -59,26 +59,8 @@ describe("task filters", () => {
     expect(ids(filterTasks(TASKS, guarded))).toEqual(["held-1"]);
   });
 
-  it("reads a group's served state, never as an execution status", () => {
-    const groups = [
-      makeSnapshot("g-pending", { kind: "coordination", status: "pending" }),
-      makeSnapshot("g-active", { kind: "coordination", status: "active" }),
-      makeSnapshot("g-finished", { kind: "coordination", status: "finished" }),
-    ];
-    const all = [...TASKS, ...groups];
-
-    expect(ids(filterTasks(all, ACTIVE))).toEqual([
-      "held-1",
-      "queued-1",
-      "running",
-      "idle",
-      "g-pending",
-      "g-active",
-    ]);
-    const finishedOnly: TaskFilterSelection = { perspective: "all", statuses: new Set<TaskStatus>(["finished"]) };
-    expect(ids(filterTasks(all, finishedOnly))).toEqual(["ended"]);
-    // Status totals count executions only, like the Hub's.
-    expect(countStatuses(all)).toEqual({
+  it("counts every Task status like the Hub's totals", () => {
+    expect(countStatuses(TASKS)).toEqual({
       draft: 0,
       held: 1,
       queued: 1,

@@ -92,7 +92,7 @@ impl From<StoreError> for ApiError {
             ),
             StoreError::OwnerTierRequired => {
                 return Self::forbidden(
-                    "the owner or admin tier is required for coordination",
+                    "the owner or admin tier is required for Task management",
                     "worker",
                     "owner",
                 );

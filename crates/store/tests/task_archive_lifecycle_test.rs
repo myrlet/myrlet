@@ -1,5 +1,6 @@
 //! Task archive lifecycle: a terminal Task keeps a stable Hub `terminal_at_ms`, is marked
 //! Archived exactly 24 hours later, and is never physically deleted by Hub retention.
+use protocol::TaskStatus;
 
 use std::collections::HashSet;
 
@@ -69,19 +70,13 @@ async fn finished_and_cancelled_tasks_store_their_own_terminal_stamp() {
     let cancelled = cancelled_task(&store, &worker, "cancelled").await;
 
     let finished = store.get_task(finished).await.unwrap();
-    assert_eq!(
-        finished.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Finished)
-    );
+    assert_eq!(finished.status, TaskStatus::Finished);
     assert_eq!(finished.terminal_at_ms, Some(T0 + 100));
     assert_eq!(finished.finished_at_ms, Some(T0 + 100));
     assert_eq!(finished.archived_at_ms, None);
 
     let cancelled = store.get_task(cancelled).await.unwrap();
-    assert_eq!(
-        cancelled.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Cancelled)
-    );
+    assert_eq!(cancelled.status, TaskStatus::Cancelled);
     assert_eq!(cancelled.terminal_at_ms, Some(T0 + 200));
     assert_eq!(
         cancelled.finished_at_ms, None,
@@ -318,10 +313,7 @@ async fn failed_tasks_store_the_terminal_stamp_without_a_finished_time() {
         .await
         .unwrap();
     let failed = store.get_task(task_id).await.unwrap();
-    assert_eq!(
-        failed.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Failed)
-    );
+    assert_eq!(failed.status, TaskStatus::Failed);
     assert_eq!(failed.terminal_at_ms, Some(T0 + 100));
     assert_eq!(
         failed.finished_at_ms, None,

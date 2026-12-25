@@ -8,13 +8,12 @@
 use std::path::PathBuf;
 
 use protocol::{
-    ActivityItem, ActivityPage, CancelState, CapabilityListResponse, CoordinationState,
-    ErrorResponse, ExecutorKind, GlobalSnapshot, HubEventEnvelope, InboxCursor, InboxPage,
-    PermissionTier, Prompt, PromptListResponse, RoundDetail, RoundEndReason, RoundPage, RoundStats,
-    RoundSummary, RunEndOutcome, SecurityTrustSettings, SnapshotTaskSummary, SpaceAccessLevel,
-    SpaceGrantListResponse, SpaceListResponse, TaskCursor, TaskEligibility, TaskKind,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskState, TaskStatus, WorkerApprovalStatus,
-    WorkerDetailView, WorkerInventory,
+    ActivityItem, ActivityPage, CancelState, CapabilityListResponse, ErrorResponse, ExecutorKind,
+    GlobalSnapshot, HubEventEnvelope, InboxCursor, InboxPage, PermissionTier, Prompt,
+    PromptListResponse, RoundDetail, RoundEndReason, RoundPage, RoundSummary, RunEndOutcome,
+    SecurityTrustSettings, SnapshotTaskSummary, SpaceAccessLevel, SpaceGrantListResponse,
+    SpaceListResponse, TaskCursor, TaskEligibility, TaskListResponse, TaskReadResponse, TaskRecord,
+    TaskStatus, WorkerApprovalStatus, WorkerDetailView, WorkerInventory,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -50,7 +49,6 @@ where
 #[test]
 fn task_record_fixture_matches_the_rust_wire_shape() {
     let record: TaskRecord = assert_round_trip("task-record.json");
-    assert_eq!(record.task.kind, TaskKind::Execution);
     assert!(record.terminal_at_ms.is_some());
     assert!(record.archived_at_ms.is_some());
     assert_eq!(
@@ -58,10 +56,7 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
         Some("claude-sonnet-5-5")
     );
     // Literal wire values the Web unions model.
-    assert_eq!(
-        record.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(record.status, TaskStatus::Finished);
     assert_eq!(record.executor_kind, Some(ExecutorKind::Claude));
     assert_eq!(record.cancel_state, None);
     assert_eq!(
@@ -83,10 +78,7 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
 #[test]
 fn snapshot_fixtures_match_the_rust_wire_shape() {
     let summary: SnapshotTaskSummary = assert_round_trip("snapshot-task-summary.json");
-    assert_eq!(
-        summary.state,
-        protocol::TaskState::Execution(TaskStatus::Running)
-    );
+    assert_eq!(summary.status, TaskStatus::Running);
     assert_eq!(summary.cancel_state, Some(CancelState::Uncertain));
     assert_eq!(summary.rounds.current, Some(2));
     assert!(summary.worker_online);
@@ -98,19 +90,19 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
     let snapshot: GlobalSnapshot = assert_round_trip("snapshot.json");
     assert_eq!(snapshot.tasks.len(), 4);
     assert_eq!(snapshot.tasks.len() as u64, snapshot.total_tasks);
-    let group = snapshot
+    let parent = snapshot
         .tasks
         .iter()
-        .find(|t| t.state == TaskState::Coordination(CoordinationState::Active))
+        .find(|t| t.status == TaskStatus::Idle)
         .unwrap();
-    assert_eq!(group.subtree.total, 3);
-    assert_eq!(group.claimed_worker_id, None);
-    assert_eq!(group.finished_at_ms, None);
+    assert_eq!(parent.subtree.total, 4);
+    assert_eq!(parent.claimed_worker_id, None);
+    assert_eq!(parent.finished_at_ms, None);
     assert_eq!(
         snapshot
             .tasks
             .iter()
-            .filter(|t| t.state == TaskState::Execution(TaskStatus::Running))
+            .filter(|t| t.status == TaskStatus::Running)
             .count(),
         1
     );
@@ -133,13 +125,12 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
 fn task_read_fixture_matches_the_full_task_shape() {
     let reads: Vec<TaskReadResponse> = assert_round_trip("task-read.json");
     assert_eq!(reads.len(), 1);
-    let active = TaskState::Coordination(CoordinationState::Active);
     let TaskReadResponse::Full { task, related, .. } = &reads[0];
-    assert_eq!(task.state, TaskState::Execution(TaskStatus::Idle));
+    assert_eq!(task.status, TaskStatus::Idle);
     // Live control availability is a record fact now, not a separately sampled state.
     assert!(task.control_available);
     assert!(task.worker_online);
-    assert_eq!(related[0].state, active);
+    assert_eq!(related[0].status, TaskStatus::Finished);
 }
 
 #[test]
@@ -176,35 +167,6 @@ fn hub_event_fixture_round_trips_and_is_unique() {
     ] {
         assert!(kinds.contains(&kind), "fixture is missing {kind}");
     }
-}
-
-#[test]
-fn a_finished_group_has_no_execution_or_archival_stamp() {
-    let group: TaskRecord = assert_round_trip("task-record-coordination.json");
-    assert_eq!(
-        group.state,
-        TaskState::Coordination(CoordinationState::Finished)
-    );
-    assert_eq!(group.task.kind, TaskKind::Coordination);
-    assert_eq!(group.task.validate(), Ok(()));
-    // A group has no claim, report, or stored lifecycle stamp, even when it displays finished.
-    assert_eq!(group.claimed_worker_id, None);
-    assert_eq!(group.slot_id, None);
-    assert_eq!(group.executor_kind, None);
-    assert_eq!(group.terminal_at_ms, None);
-    assert_eq!(group.finished_at_ms, None);
-    assert_eq!(group.archived_at_ms, None);
-    assert!(group.run.is_none());
-    assert_eq!(group.rounds, RoundStats::default());
-    assert!(group.claim_released_at_ms.is_none());
-    assert!(group.last_rejected_request_id.is_none());
-    // Cancelled and failed children are terminal and stay visible in the counts.
-    let counts = &group.subtree;
-    assert!(counts.cancelled > 0);
-    assert_eq!(
-        counts.finished + counts.failed + counts.cancelled,
-        counts.total
-    );
 }
 
 #[test]

@@ -95,8 +95,6 @@ fn seed(conn: &Connection) {
         Some("finished"),
         T0 + 4_000,
     );
-    // Coordination Task with no execution status, never counted.
-    insert_task(conn, "T000000000000006", "ops", None, T0 + 5_000);
 
     insert_claim(conn, "T000000000000001", WORKER_A, "slot-1");
     insert_claim(conn, "T000000000000002", WORKER_A, "slot-2");
@@ -208,7 +206,7 @@ fn aggregates_tasks_rounds_tokens_percentiles_and_workers() {
             failed: 1,
             cancelled: 1,
         },
-        "coordination Tasks are excluded; active Tasks stay in total"
+        "active Tasks stay in total"
     );
     assert_eq!(stats.rounds.total, 5, "open Rounds count toward the total");
     // Settled durations: 2000, 3000, 4000, 10000 -> nearest-rank median 3000, p90 10000.

@@ -1,6 +1,7 @@
-//! In-transaction authorization: a coordination write or execution report rechecks the
+//! In-transaction authorization: a Task write or execution report rechecks the
 //! Worker's current revocation and tier with the write it guards, so a request authorized
 //! before a revoke, rotate, or demotion cannot commit afterwards.
+use protocol::TaskStatus;
 
 use protocol::{
     ActivityItem, ActivityUploadRequest, LifecycleEvent, LifecycleReport, LinkRegistrationRequest,
@@ -73,7 +74,7 @@ fn cancellation(task_id: &TaskId) -> TaskCancelledPayload {
     .unwrap()
 }
 
-/// Pair a Worker and promote it to `owner`, the tier Task coordination requires.
+/// Pair a Worker and promote it to `owner`, the tier Task management requires.
 async fn owner_worker(store: &HubStore) -> (protocol::WorkerId, String) {
     set_policy(store, false).await;
     let (worker_id, credential) = pair(store).await;
@@ -132,7 +133,7 @@ async fn a_demoted_owner_can_no_longer_coordinate_tasks() {
         .await
         .unwrap();
 
-    // Demotion keeps the stored `ownerWorkerId` but removes coordination authority.
+    // Demotion keeps the stored `ownerWorkerId` but removes owner authority.
     store
         .update_worker_attributes(worker_id.clone(), tier(PermissionTier::Worker), T0)
         .await
@@ -258,15 +259,12 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
 
     // Nothing was committed after revocation.
     let stored = store.get_task(task.id).await.unwrap();
-    assert_eq!(
-        stored.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Running)
-    );
+    assert_eq!(stored.status, TaskStatus::Running);
     assert_eq!(stored.cancel_state, None);
 }
 
 #[tokio::test]
-async fn queued_coordination_with_rotated_credential_cannot_write_or_replay() {
+async fn queued_task_with_rotated_credential_cannot_write_or_replay() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;
     let (worker_id, credential) = owner_worker(&store).await;

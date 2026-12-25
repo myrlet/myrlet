@@ -37,18 +37,6 @@ describe("partitionTopologyTasks", () => {
     expect(result.standaloneCancelled.map((t) => t.id)).toEqual(["t_s_can"]);
   });
 
-  it("keeps unfinished groups on canvas and files a standalone finished group as finished", () => {
-    const pending = makeSnapshot("g_pending", { kind: "coordination", status: "pending" });
-    const active = makeSnapshot("g_active", { kind: "coordination", status: "active" });
-    const finished = makeSnapshot("g_finished", { kind: "coordination", status: "finished" });
-
-    const result = partitionTopologyTasks([pending, active, finished]);
-
-    expect(result.canvasTasks.map((t) => t.id)).toEqual(["g_pending", "g_active"]);
-    expect(result.standaloneFinished.map((t) => t.id)).toEqual(["g_finished"]);
-    expect(result.standaloneCancelled).toEqual([]);
-  });
-
   it("handles an empty task list cleanly", () => {
     const result = partitionTopologyTasks([]);
     expect(result.canvasTasks).toEqual([]);

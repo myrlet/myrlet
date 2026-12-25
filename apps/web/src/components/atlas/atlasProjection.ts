@@ -11,7 +11,7 @@
  * dimensions — so crossing LOD boundaries never causes layout snaps.
  */
 
-import type { SnapshotTaskSummary, TaskState } from "../../api/types";
+import type { SnapshotTaskSummary, TaskStatus } from "../../api/types";
 import { isTaskTerminal } from "../../model/taskState";
 import type { SpatialGroup, StandaloneZone } from "../spatialLayout";
 import { FRAME_RIGHT_GUTTER, GROUP_HEADER_HEIGHT, GROUP_PADDING, STANDALONE_HEADER_HEIGHT } from "../spatialLayout";
@@ -35,12 +35,12 @@ export interface AtlasAxisScales {
 }
 
 export function projectedCardHeight(
-  state: TaskState,
+  status: TaskStatus,
   metrics: AtlasCardMetrics,
 ): number {
-  if (!metrics.widths && state.kind === "execution" && state.status === "running") return Math.min(metrics.standardHeight, RUNNING_HEIGHT);
-  if (state.kind === "execution" && state.status === "finished") return Math.min(metrics.compactHeight, FINISHED_HEIGHT);
-  return isTaskTerminal(state)
+  if (!metrics.widths && status === "running") return Math.min(metrics.standardHeight, RUNNING_HEIGHT);
+  if (status === "finished") return Math.min(metrics.compactHeight, FINISHED_HEIGHT);
+  return isTaskTerminal({ status })
     ? metrics.compactHeight
     : metrics.standardHeight;
 }
@@ -74,7 +74,7 @@ export function projectSpatialFrames(
     for (const task of group.tasks) {
       const pos = projectedPositions.get(task.id);
       if (!pos) continue;
-      const h = projectedCardHeight(task, metrics);
+      const h = projectedCardHeight(task.status, metrics);
       minX = Math.min(minX, pos.x);
       minY = Math.min(minY, pos.y);
       right = Math.max(right, pos.x + metrics.width);
@@ -114,7 +114,7 @@ export function projectSpatialFrames(
     for (const task of standalone) {
       const pos = projectedPositions.get(task.id);
       if (!pos) continue;
-      const h = projectedCardHeight(task, metrics);
+      const h = projectedCardHeight(task.status, metrics);
       minX = Math.min(minX, pos.x);
       minY = Math.min(minY, pos.y);
       right = Math.max(right, pos.x + metrics.width);

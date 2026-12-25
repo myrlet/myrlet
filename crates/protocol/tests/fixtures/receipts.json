@@ -1,10 +1,10 @@
 {
   "submit": {
-    "task": { "id": "ABCDEFGHJKMNPQ03", "status": "held", "ownerWorkerId": null },
-    "eligible": false
-  },
-  "submitCoordination": {
-    "task": { "id": "ABCDEFGHJKMNPQ00", "status": null, "ownerWorkerId": null },
+    "task": {
+      "id": "ABCDEFGHJKMNPQ03",
+      "status": "held",
+      "ownerWorkerId": null
+    },
     "eligible": false
   },
   "draft": {
@@ -12,14 +12,25 @@
     "status": "draft",
     "ownerWorkerId": "0123456789ABCDEF"
   },
-  "patch": { "id": "ABCDEFGHJKMNPQ03", "status": "held", "ownerWorkerId": null },
-  "cancel": { "id": "ABCDEFGHJKMNPQ03", "status": "cancelled", "ownerWorkerId": null },
+  "patch": {
+    "id": "ABCDEFGHJKMNPQ03",
+    "status": "held",
+    "ownerWorkerId": null
+  },
+  "cancel": {
+    "id": "ABCDEFGHJKMNPQ03",
+    "status": "cancelled",
+    "ownerWorkerId": null
+  },
   "takeOwnership": {
     "id": "ABCDEFGHJKMNPQ00",
-    "status": null,
+    "status": "finished",
     "ownerWorkerId": "0123456789ABCDEF"
   },
-  "trigger": { "taskId": "ABCDEFGHJKMNPQ20", "status": "queued" },
+  "trigger": {
+    "taskId": "ABCDEFGHJKMNPQ20",
+    "status": "queued"
+  },
   "bundleImport": {
     "clientRefToTaskId": {
       "build": "ABCDEFGHJKMNPQ01",
@@ -27,10 +38,25 @@
       "verify": "ABCDEFGHJKMNPQ02"
     },
     "tasks": [
-      { "id": "ABCDEFGHJKMNPQ00", "status": null, "ownerWorkerId": null },
-      { "id": "ABCDEFGHJKMNPQ01", "status": "queued", "ownerWorkerId": null },
-      { "id": "ABCDEFGHJKMNPQ02", "status": "held", "ownerWorkerId": null }
+      {
+        "id": "ABCDEFGHJKMNPQ00",
+        "status": "queued",
+        "ownerWorkerId": null
+      },
+      {
+        "id": "ABCDEFGHJKMNPQ01",
+        "status": "queued",
+        "ownerWorkerId": null
+      },
+      {
+        "id": "ABCDEFGHJKMNPQ02",
+        "status": "held",
+        "ownerWorkerId": null
+      }
     ],
-    "eligibleTaskIds": ["ABCDEFGHJKMNPQ01"]
+    "eligibleTaskIds": [
+      "ABCDEFGHJKMNPQ00",
+      "ABCDEFGHJKMNPQ01"
+    ]
   }
 }

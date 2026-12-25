@@ -21,7 +21,7 @@ pub enum StoreError {
     LifecycleGap,
     #[error("the lifecycle report conflicts with stored evidence")]
     LifecycleConflict,
-    #[error("the worker lacks owner-tier coordination authority")]
+    #[error("the worker lacks owner-tier Task management authority")]
     OwnerTierRequired,
     #[error("the worker does not have collaborate access to this task's Space")]
     NotTaskOwner,

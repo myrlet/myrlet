@@ -228,8 +228,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     },
     [closeSurface, setProjection, currentSpace, historyChosenOpen],
   );
-  const activeSpace = tasks.find(t => t.kind === "execution" && t.status === "running")?.spaceId
-    ?? tasks.find(t => t.kind === "execution" && !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
+  const activeSpace = tasks.find(t => t.status === "running")?.spaceId
+    ?? tasks.find(t => !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
   const [scope, setScope] = useState<string>();
   const source = useWorkspaceStore(s => s.surface?.kind === "chat" || s.surface?.kind === "documents" ? s.surface.source : undefined);
   const drawerSpace = source?.spaceId ?? (currentSpace || (scope && spaces.some(s => s.id === scope) ? scope : activeSpace || spaces[0]?.id));

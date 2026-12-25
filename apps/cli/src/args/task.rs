@@ -141,7 +141,6 @@ impl InlineTask {
             None => return Err(usage("submit requires --file or both --title and --prompt")),
         };
         Ok(TaskDefinition {
-            kind: Default::default(),
             client_ref: None,
             parent_task_id: self.parent_task_id,
             source_task_id: self.source_task_id,

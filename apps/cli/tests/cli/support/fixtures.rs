@@ -28,7 +28,7 @@ pub(crate) fn space_value(id: &str, name: &str) -> Value {
 
 pub(crate) fn task(status: &str, claim: Value) -> Value {
     let mut record = json!({
-        "id":"R1DX502S605EFK24","rootTaskId":"R1DX502S605EFK24","depth":1,"kind":"execution","status":status,
+        "id":"R1DX502S605EFK24","rootTaskId":"R1DX502S605EFK24","depth":1,"status":status,
         "ownerWorkerId":"0000000000000000",
         "createdAtMs":10,"updatedAtMs":20,"finishedAtMs":null,
         "workerOnline":true,"controlAvailable":false,
@@ -143,7 +143,7 @@ pub(crate) fn fleet_task_summary(
     json!({
         "id": id, "parentTaskId": null, "rootTaskId": id, "depth": 1,
         "sourceTaskId": null, "dependencies": [], "blockedBy": [], "spaceId": "general",
-        "title": "Fleet Task", "kind": "execution", "status": status,
+        "title": "Fleet Task", "status": status,
         "createdAtMs": 10, "updatedAtMs": 20, "finishedAtMs": null, "archivedAtMs": null,
         "claimedWorkerId": null, "slotId": null, "executorKind": null,
         "claimReleasedAtMs": null, "workerOnline": true, "controlAvailable": control_available,
@@ -178,7 +178,7 @@ pub(crate) fn task_list() -> Value {
         "tasks":[{
             "id":"R1DX502S605EFK24","parentTaskId":null,"rootTaskId":"R1DX502S605EFK24","depth":1,
             "sourceTaskId":null,"dependencies":[],"blockedBy":[],"spaceId":"general",
-            "title":"Verify the build","kind":"execution","status":"held","createdAtMs":10,
+            "title":"Verify the build","status":"held","createdAtMs":10,
             "updatedAtMs":20,"finishedAtMs":null,
             "claimedWorkerId":null,"slotId":null,"executorKind":null,
             "rounds":{"current":null,"observed":1,"settled":1,"completedSteps":1,"knownSteps":3,"activeMs":1000,"usage":null},
@@ -219,7 +219,6 @@ pub(crate) fn schedule_value(id: &str, name: &str) -> Value {
         "id": id,
         "name": name,
         "definition": {
-            "kind": "execution",
             "clientRef": null,
             "parentTaskId": null,
             "sourceTaskId": null,

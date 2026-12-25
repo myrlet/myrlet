@@ -37,7 +37,6 @@ function summary(
     spaceId: "general",
     priority: "normal",
     title,
-    kind: "execution",
     status,
     createdAtMs: CREATED_MS,
     updatedAtMs: CREATED_MS,

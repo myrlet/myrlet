@@ -91,8 +91,7 @@ pub struct TaskRow {
     /// `title`, `spaceId`, `parentTaskId`, `sourceTaskId`, and dependency edges are never
     /// duplicated here; `definition()` reconstructs the complete definition.
     pub definition_json: Option<String>,
-    /// NULL denotes the coordination kind. Its display state only exists on reads.
-    pub status: Option<TaskStatus>,
+    pub status: TaskStatus,
     pub owner_worker_id: Option<WorkerId>,
     /// Immutable audit provenance: the Worker that created the Task, or `None` for Admin.
     pub created_by_worker_id: Option<WorkerId>,
@@ -256,13 +255,9 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
     let depth: i64 = row.get("depth")?;
     let depth = u8::try_from(depth)
         .map_err(|_| corrupt("depth", format!("stored depth {depth} is out of range")))?;
-    let status = row
-        .get::<_, Option<String>>("status")?
-        .map(|s| {
-            TaskStatus::parse(&s)
-                .ok_or_else(|| corrupt("status", format!("unknown task status {s}")))
-        })
-        .transpose()?;
+    let status = row.get::<_, String>("status")?;
+    let status = TaskStatus::parse(&status)
+        .ok_or_else(|| corrupt("status", format!("unknown task status {status}")))?;
     let cancel_state: Option<String> = row.get("cancel_state")?;
     let cancel_state = cancel_state
         .as_deref()

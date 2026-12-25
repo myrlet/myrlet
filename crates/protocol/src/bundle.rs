@@ -11,8 +11,8 @@ pub const MAX_TREE_DEPTH: u8 = 5;
 
 /// Bundle import request; creates and submit-authorizes every Task in one transaction.
 ///
-/// Executions become `queued` or `held` according to dependency readiness. Coordination
-/// state is derived. Import never picks a Worker or claims a Task.
+/// Tasks become `queued` or `held` according to dependency readiness. Import never picks a
+/// Worker or claims a Task.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskBundleImportRequest {

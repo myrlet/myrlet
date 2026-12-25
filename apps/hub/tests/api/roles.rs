@@ -338,7 +338,7 @@ async fn submit_resolves_role_prompt_and_handle_without_mutating_snapshot() {
 }
 
 #[tokio::test]
-async fn coordination_tasks_reject_handle_and_role_and_role_bounds_hold() {
+async fn role_bounds_hold() {
     let hub = start().await;
     let max_name = "a".repeat(59);
     assert_eq!(
@@ -360,21 +360,6 @@ async fn coordination_tasks_reject_handle_and_role_and_role_bounds_hold() {
         )
         .await;
     assert_eq!(submitted.0, 201, "{}", submitted.1);
-
-    for (key, body) in [
-        (
-            "coord-handle",
-            json!({"kind": "coordination", "title": "Group", "handle": "grp"}).to_string(),
-        ),
-        (
-            "coord-role",
-            json!({"kind": "coordination", "title": "Group", "role": max_name}).to_string(),
-        ),
-    ] {
-        let rejected = hub.post_admin("/v1/tasks", Some(key), Some(&body)).await;
-        assert_eq!(rejected.0, 400, "{key}: {}", rejected.1);
-        assert_eq!(rejected.1["error"], "InvalidInput", "{key}: {}", rejected.1);
-    }
 
     let mut tags: Vec<String> = (0..64).map(|index| format!("tag-{index}")).collect();
     let too_many = put(

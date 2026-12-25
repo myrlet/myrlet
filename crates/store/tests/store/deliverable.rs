@@ -111,8 +111,8 @@ async fn deliverable_parts_update_and_clear_independently() {
     assert_eq!(detail.deliverable.links.len(), 1);
     assert_eq!(detail.deliverable.links[0].url, "https://example.com/pr/1");
     assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Running),
+        detail.status,
+        TaskStatus::Running,
         "Deliverable is not a verdict"
     );
     let round = store.task_round(record.id.clone(), 1).await.unwrap();

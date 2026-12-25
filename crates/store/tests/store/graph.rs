@@ -1,113 +1,6 @@
-//! Dependency graphs, tree depth, promotion, and derived coordination state.
+//! Dependency graphs, tree depth, and promotion.
 
 use crate::support::*;
-
-#[tokio::test]
-async fn coordination_groups_follow_only_their_immediate_children() {
-    use protocol::{CoordinationState::*, TaskKind, TaskState};
-    let store = HubStore::open_in_memory().unwrap();
-    enrolled(&store).await;
-    let mut group = definition("root");
-    group.kind = TaskKind::Coordination;
-    group.prompt.clear();
-    let root = submit(&store, "root", group.clone()).await;
-    assert_eq!(root.state, TaskState::Coordination(Pending));
-    assert!(store
-        .claim_task(worker(), claim(&root.id), T0)
-        .await
-        .is_err());
-    assert!(store
-        .cancel_task(
-            "cancel".into(),
-            root.id.clone(),
-            cancel_request(),
-            store::access::Coordinator::Admin,
-            T0
-        )
-        .await
-        .is_err());
-    group.parent_task_id = Some(root.id.clone());
-    let nested = submit(&store, "nested", group.clone()).await;
-    let first = submit(&store, "first", child("first", &nested.id)).await;
-    store
-        .claim_task(worker(), claim(&first.id), T0)
-        .await
-        .unwrap();
-    assert_eq!(
-        store.get_task(root.id.clone()).await.unwrap().state,
-        TaskState::Coordination(Active)
-    );
-    execute(&store, &first.id).await;
-    assert_eq!(
-        store.get_task(root.id.clone()).await.unwrap().state,
-        TaskState::Coordination(Finished)
-    );
-    let next = submit(&store, "next", child("next", &root.id)).await;
-    assert_eq!(
-        store.get_task(root.id.clone()).await.unwrap().state,
-        TaskState::Coordination(Pending)
-    );
-    store
-        .cancel_task(
-            "cancel-next".into(),
-            next.id.clone(),
-            cancel_request(),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    let done = store.get_task(root.id.clone()).await.unwrap();
-    assert_eq!(done.state, TaskState::Coordination(Finished));
-    assert_eq!(done.subtree.cancelled, 1);
-    assert_eq!(done.subtree.total, 2);
-    assert_eq!(done.terminal_at_ms, None);
-    let mut invalid = child("invalid", &root.id);
-    invalid.dependencies = vec![protocol::Dependency::finished(nested.id)];
-    assert!(store
-        .create_task(
-            "invalid".into(),
-            invalid,
-            store::access::Coordinator::Admin,
-            T0
-        )
-        .await
-        .is_err());
-    group.dependencies = vec![protocol::Dependency::finished(next.id)];
-    assert!(store
-        .create_task(
-            "invalid-group".into(),
-            group.clone(),
-            store::access::Coordinator::Admin,
-            T0
-        )
-        .await
-        .is_err());
-    group.dependencies.clear();
-    submit(&store, "empty", group).await;
-    assert_eq!(
-        store.get_task(root.id).await.unwrap().state,
-        TaskState::Coordination(Pending)
-    );
-}
-
-/// A coordination group whose only descendant is an empty nested group stays Pending;
-/// the empty branch must not yield a NULL bool that fails decoding.
-#[tokio::test]
-async fn coordination_group_with_only_an_empty_nested_group_stays_pending() {
-    use protocol::{CoordinationState::Pending, TaskKind, TaskState};
-    let store = HubStore::open_in_memory().unwrap();
-    let mut group = definition("root");
-    group.kind = TaskKind::Coordination;
-    group.prompt.clear();
-    let root = submit(&store, "root", group.clone()).await;
-    group.parent_task_id = Some(root.id.clone());
-    let empty = submit(&store, "empty", group).await;
-    assert_eq!(empty.state, TaskState::Coordination(Pending));
-
-    let read = store.get_task(root.id).await.unwrap();
-    assert_eq!(read.state, TaskState::Coordination(Pending));
-}
 
 #[tokio::test]
 async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
@@ -118,17 +11,11 @@ async fn finishing_a_prerequisite_promotes_only_its_ready_dependents() {
     let mut second_definition = child("b", &root.id);
     second_definition.dependencies = vec![protocol::Dependency::finished(first.id.clone())];
     let second = submit(&store, "b", second_definition).await;
-    assert_eq!(
-        second.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(second.status, TaskStatus::Held);
 
     execute(&store, &first.id).await;
     let promoted = store.get_task(second.id.clone()).await.unwrap();
-    assert_eq!(
-        promoted.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(promoted.status, TaskStatus::Queued);
     assert!(promoted.blocked_by.is_empty());
 }
 
@@ -145,26 +32,20 @@ async fn a_multi_dependency_dependent_waits_for_every_prerequisite() {
         protocol::Dependency::finished(second.id.clone()),
     ];
     let dependent = submit(&store, "c", dependent_definition).await;
-    assert_eq!(
-        dependent.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(dependent.status, TaskStatus::Held);
 
     // The reverse dependency index finds the dependent for either prerequisite, but the
     // readiness gate keeps it held until both are finished.
     execute(&store, &first.id).await;
     let waiting = store.get_task(dependent.id.clone()).await.unwrap();
-    assert_eq!(
-        waiting.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(waiting.status, TaskStatus::Held);
     assert_eq!(waiting.blocked_by.len(), 1);
     assert_eq!(waiting.blocked_by[0].task_id, second.id);
 
     execute(&store, &second.id).await;
     assert_eq!(
-        store.get_task(dependent.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(dependent.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -173,15 +54,9 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
     let store = HubStore::open_in_memory().unwrap();
     let root = submit(&store, "root", definition("root")).await;
     let prerequisite = submit(&store, "prereq", child("prereq", &root.id)).await;
-    assert_eq!(
-        prerequisite.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(prerequisite.status, TaskStatus::Queued);
     let dependent = submit(&store, "dependent", child("dependent", &root.id)).await;
-    assert_eq!(
-        dependent.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(dependent.status, TaskStatus::Queued);
 
     // An edit that introduces an unfinished dependency moves `queued -> held`.
     store
@@ -195,7 +70,7 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
         .await
         .unwrap();
     let held = store.get_task(dependent.id.clone()).await.unwrap();
-    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by.len(), 1);
     assert_eq!(held.blocked_by[0].task_id, prerequisite.id);
 
@@ -211,10 +86,7 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
         .await
         .unwrap();
     let queued = store.get_task(dependent.id).await.unwrap();
-    assert_eq!(
-        queued.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(queued.status, TaskStatus::Queued);
     assert!(queued.blocked_by.is_empty());
 }
 
@@ -228,10 +100,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
     dependent_definition.dependencies =
         vec![protocol::Dependency::finished(prerequisite.id.clone())];
     let dependent = submit(&store, "b", dependent_definition).await;
-    assert_eq!(
-        dependent.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(dependent.status, TaskStatus::Held);
 
     store
         .cancel_task(
@@ -245,10 +114,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
         .unwrap();
     // Cancellation never edits the graph or cascades on its own.
     let still_held = store.get_task(dependent.id.clone()).await.unwrap();
-    assert_eq!(
-        still_held.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(still_held.status, TaskStatus::Held);
     assert_eq!(still_held.blocked_by[0].status, TaskStatus::Cancelled);
 
     // The Owner replaces the cancelled prerequisite with a finished sibling.
@@ -265,10 +131,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
         .await
         .unwrap();
     let eligible = store.get_task(dependent.id).await.unwrap();
-    assert_eq!(
-        eligible.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(eligible.status, TaskStatus::Queued);
     assert!(eligible
         .task
         .dependencies
@@ -337,10 +200,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         deepest = submit(&store, &title, child(&title, &deepest.id)).await;
         assert_eq!(deepest.depth, level);
         assert_eq!(deepest.root_task_id, root.id);
-        assert_eq!(
-            deepest.state,
-            protocol::TaskState::Execution(TaskStatus::Queued)
-        );
+        assert_eq!(deepest.status, TaskStatus::Queued);
     }
     let too_deep = store
         .create_task(
@@ -371,7 +231,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         )
         .await
         .unwrap();
-    assert_eq!(cancelled.0.status, Some(TaskStatus::Cancelled));
+    assert_eq!(cancelled.0.status, TaskStatus::Cancelled);
     let subtree = store
         .get_task_tree(root.id, TaskTreeDirection::Descendants, 5, 50)
         .await
@@ -380,7 +240,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         .tasks
         .iter()
         .skip(1)
-        .all(|task| task.state == protocol::TaskState::Execution(TaskStatus::Queued)));
+        .all(|task| task.status == TaskStatus::Queued));
 }
 
 #[tokio::test]

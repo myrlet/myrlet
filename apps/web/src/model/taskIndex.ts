@@ -31,7 +31,7 @@ export function indexTasks<T extends TaskTreeSource>(tasks: readonly T[], compar
   return { byId, childrenByParent, roots };
 }
 
-/** Per-status execution counts, like the Hub's status totals; groups are not counted. */
+/** Per-status Task counts, like the Hub's status totals. */
 export const countStatuses = (
   tasks: readonly SnapshotTaskSummary[],
 ): Record<TaskStatus, number> => {
@@ -48,7 +48,7 @@ export const countStatuses = (
     cancelled: 0,
   };
   for (const task of tasks) {
-    if (task.kind === "execution") counts[task.status] += 1;
+    counts[task.status] += 1;
   }
   return counts;
 };

@@ -22,7 +22,6 @@ function CatchUp() {
   const events: { at: number; label: string; id?: string }[] = [];
   let finished = 0, merged = 0, failed = 0, tokens = 0;
   for (const task of tasks) {
-    if (task.kind !== "execution") continue;
     if (during(task.finishedAtMs)) {
       finished++;
       const failure = factsById.get(task.id)?.failed;
@@ -74,7 +73,7 @@ export function DispatchNotices({ connected, showAttention = true }: { connected
     !messages.some(n => n.taskId === m.taskId && n.createdAtMs > m.createdAtMs && /^\s*(?:@[\w:-]+[\s,]*)*\[(unblocked|resolved|approved|merged)\]/i.test(n.markdown)));
   if (blocked) issues.push({ text: "[blocked] in Chat", action: () => openOverlay("chat") });
   for (const t of tasks) {
-    if (t.archivedAtMs || t.kind !== "execution") continue;
+    if (t.archivedAtMs) continue;
     const fact = factsById.get(t.id);
     const failed = fact?.failed && fact.updatedAtMs >= t.updatedAtMs && t.status === "finished";
     const stalled = connected && t.workerOnline && t.status === "running" && silence(observations.get(t.id), nowMs)?.tone === "stalled?";

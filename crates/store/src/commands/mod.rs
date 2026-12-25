@@ -1,9 +1,9 @@
 //! Task commands: submission, pending edits, draft creation and manual trigger,
 //! cancellation, and ownership takeover.
 //!
-//! Every coordination write first authenticates the writer's tier: the Admin principal or an
+//! Every Task management write first authenticates the writer's tier: the Admin principal or an
 //! unrevoked `owner`-tier Worker. Task Owner assignment and Task Tree ancestry are
-//! coordination metadata, not authorization boundaries. There is no version fence; the
+//! ownership metadata, not authorization boundaries. There is no version fence; the
 //! single writer checks the unclaimed precondition in the transaction.
 //!
 //! The implementations live beside this module, grouped by responsibility: `editing`
@@ -68,7 +68,7 @@ pub(crate) fn queue_event(task_id: &TaskId, now_ms: i64) -> HubEventEnvelope {
 /// Validate a new Task, place it in the tree, insert it with `status`, and load its row.
 ///
 /// Submission, draft creation, and Schedule occurrence creation share these rules and differ
-/// only in the status they store. `owner_worker_id` is coordination metadata and the
+/// only in the status they store. `owner_worker_id` is ownership metadata and the
 /// immutable audit provenance `createdByWorkerId`.
 pub(crate) fn insert_new_task(
     tx: &Transaction<'_>,
@@ -99,11 +99,7 @@ pub(crate) fn insert_new_task(
 }
 
 /// Emit the `task.updated` event and, when the Task became `queued`, its `task.queued` event.
-fn task_status_events(
-    task_id: &TaskId,
-    status: Option<TaskStatus>,
-    now_ms: i64,
-) -> Vec<HubEventEnvelope> {
+fn task_status_events(task_id: &TaskId, status: TaskStatus, now_ms: i64) -> Vec<HubEventEnvelope> {
     let mut events = vec![invalidation(
         EVENT_TASK_UPDATED,
         serde_json::json!({
@@ -112,7 +108,7 @@ fn task_status_events(
         }),
         now_ms,
     )];
-    if status == Some(TaskStatus::Queued) {
+    if status == TaskStatus::Queued {
         events.push(queue_event(task_id, now_ms));
     }
     events

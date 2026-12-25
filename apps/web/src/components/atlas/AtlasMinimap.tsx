@@ -68,7 +68,7 @@ export function AtlasMinimap({
       const position = positions.get(node.task.id);
       if (!position) continue;
       const width = widthFor(node.task.id);
-      const height = tiles ? projectedCardHeight(node.task, tiles) : nodeHeightFor(node.task);
+      const height = tiles ? projectedCardHeight(node.task.status, tiles) : nodeHeightFor(node.task.status);
       const x = point.x - position.x;
       const y = point.y - position.y;
       if (x >= 0 && x <= width && y >= 0 && y <= height) {
@@ -145,14 +145,14 @@ export function AtlasMinimap({
             <span
               key={node.task.id}
               className="atlas-minimap-node"
-              data-tone={taskStateMeta(node.task).tone}
+              data-tone={taskStateMeta(node.task.status).tone}
               aria-hidden="true"
               style={{
                 position: "absolute",
                 left: point.x,
                 top: point.y,
                 width: Math.max(2, widthFor(node.task.id) * minimapScale),
-                height: Math.max(2, (tiles ? projectedCardHeight(node.task, tiles) : nodeHeightFor(node.task)) * minimapScale),
+                height: Math.max(2, (tiles ? projectedCardHeight(node.task.status, tiles) : nodeHeightFor(node.task.status)) * minimapScale),
               }}
             />
           );

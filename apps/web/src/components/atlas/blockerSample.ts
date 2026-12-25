@@ -40,7 +40,7 @@ export function mixedPreview(
   if (model.status !== "held" || model.blockers.length <= limit) return model;
   const blockers = sample(model.blockers, limit);
   const visible = blockers.slice(0, limit);
-  const detail = visible.map(t => `${t.title} (${taskStateMeta(t).label})`).join(", ");
+  const detail = visible.map(t => `${t.title} (${taskStateMeta(t.status).label})`).join(", ");
   const conditions = visible.map(t => DEPENDENCY_LABELS[t.condition]).join(", ");
   const hiddenPending = hiddenPendingBlockerCount(blockers, limit, inboxSummaryByTask);
   const hidden = hiddenPending > 0 ? ` · ${hiddenPendingBlockerAria(hiddenPending)}` : "";

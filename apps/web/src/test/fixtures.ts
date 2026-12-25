@@ -5,7 +5,6 @@
  */
 
 import type {
-  CoordinationState,
   Deliverable,
   RoundStats,
   SnapshotTaskSummaryFields,
@@ -13,23 +12,10 @@ import type {
   TaskDefinition,
   TaskRecord,
   TaskRecordFields,
-  TaskState,
-  TaskStatus,
   TaskTreeResponse,
   WorkerDetail,
   WorkerRecord,
 } from "../api/types";
-
-/** A served state override; an omitted `kind` is an execution, as on the wire. */
-type TaskStateOverride =
-  | { kind?: "execution"; status?: TaskStatus }
-  | { kind: "coordination"; status: CoordinationState };
-
-function stateOf(override: TaskStateOverride): TaskState {
-  return override.kind === "coordination"
-    ? { kind: "coordination", status: override.status }
-    : { kind: "execution", status: override.status ?? "queued" };
-}
 
 export function makeDeliverable(overrides: Partial<Deliverable> = {}): Deliverable {
   return { result: null, artifacts: [], links: [], ...overrides };
@@ -51,7 +37,6 @@ export function emptyRoundStats(overrides: Partial<RoundStats> = {}): RoundStats
 
 function definition(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
   return {
-    kind: "execution",
     clientRef: null,
     parentTaskId: null,
     sourceTaskId: null,
@@ -70,8 +55,8 @@ function definition(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
   };
 }
 
-/** Snapshot summary overrides; the state pair stays correlated. */
-export type SnapshotOverrides = Partial<SnapshotTaskSummaryFields> & TaskStateOverride;
+/** Snapshot summary overrides. */
+export type SnapshotOverrides = Partial<SnapshotTaskSummaryFields>;
 
 export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): SnapshotTaskSummary {
   return {
@@ -85,6 +70,7 @@ export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): Sna
     spaceId: "general",
     priority: "normal",
     title: `Task ${id}`,
+    status: "queued",
     createdAtMs: 1,
     updatedAtMs: 1,
     finishedAtMs: null,
@@ -111,7 +97,6 @@ export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): Sna
       cancelled: 0,
     },
     ...overrides,
-    ...stateOf(overrides),
   };
 }
 
@@ -119,21 +104,20 @@ export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): Sna
  * Task record overrides. Unlike `Partial<TaskRecord>`, `task` accepts a partial
  * definition so a test can change one Task field without rebuilding it.
  */
-type TaskRecordOverrides = Partial<Omit<TaskRecordFields, "task">> &
-  TaskStateOverride & {
-    task?: Partial<TaskDefinition>;
-  };
+type TaskRecordOverrides = Partial<Omit<TaskRecordFields, "task">> & {
+  task?: Partial<TaskDefinition>;
+};
 
 export function makeTaskRecord(
   id: string,
   overrides: TaskRecordOverrides = {},
 ): TaskRecord {
   const { task: taskOverrides, ...recordOverrides } = overrides;
-  const state = stateOf(overrides);
   return {
     id,
     rootTaskId: id,
     depth: 0,
+    status: "queued",
     ownerWorkerId: null,
     createdByWorkerId: null,
     createdAtMs: 1,
@@ -141,7 +125,7 @@ export function makeTaskRecord(
     terminalAtMs: null,
     archivedAtMs: null,
     finishedAtMs: null,
-    task: definition({ title: `Task ${id}`, kind: state.kind, ...taskOverrides }),
+    task: definition({ title: `Task ${id}`, ...taskOverrides }),
     claimedWorkerId: null,
     slotId: null,
     executorKind: null,
@@ -170,7 +154,6 @@ export function makeTaskRecord(
       cancelled: 0,
     },
     ...recordOverrides,
-    ...state,
   };
 }
 

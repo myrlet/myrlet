@@ -8,7 +8,6 @@ import type { TaskRecord } from "../api/types";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceStore, type ReadingSession } from "../state/useWorkspaceStore";
 import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
-import { taskStateOf } from "../model/taskState";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker } from "../test/fixtures";
 import { TaskWorkbench } from "./TaskWorkbench";
 
@@ -29,7 +28,7 @@ function Harness({ tasks, pending, error, decisionQuestion, origin = "Topology" 
     selectedTask: id === pending ? null : tasks.find((t) => t.id === id),
     detailLoading: id === pending && !error,
     tasks: tasks.map((t) =>
-      makeSnapshot(t.id, { title: t.task.title, ...taskStateOf(t), dependencies: t.task.dependencies }),
+      makeSnapshot(t.id, { title: t.task.title, status: t.status, dependencies: t.task.dependencies }),
     ),
     workers: [makeWorker("online", { inventory: { slots: 2, capabilities: ["cpu"], executors: [] } })],
     selectedTree: null,
@@ -298,24 +297,6 @@ describe("Floating workbench", () => {
     expect(copy).toHaveBeenCalledWith("Task instructions", "A complete prompt");
     expect(screen.queryByText("Execution plan")).toBeNull();
   });
-  it("reads a finished coordination group without execution views", () => {
-    open(
-      makeTaskRecord("group", {
-        kind: "coordination",
-        status: "finished",
-        task: { title: "Release group" },
-        subtree: { total: 2, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 1, failed: 0, cancelled: 1 },
-      }),
-    );
-    expect(screen.getByRole("heading", { name: "Release group" })).toBeTruthy();
-    expect(screen.getByText("Group finished")).toBeTruthy();
-    expect(screen.getByText("2 execution tasks · 1 finished · 1 cancelled")).toBeTruthy();
-    expect(screen.queryByRole("tablist", { name: "Workbench views" })).toBeNull();
-    expect(screen.getByRole("region", { name: "Coordination group" })).toBeTruthy();
-    expect(screen.queryByText("Worker")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Task actions" }));
-    expect(screen.queryByRole("menuitem", { name: "Download archive" })).toBeNull();
-  });
   it.each(["finished", "cancelled"] as const)("never animates a historical running step for %s", async (status) => {
     const dialog = open(
       makeTaskRecord("terminal", {
@@ -387,7 +368,7 @@ it("keeps the last Idle plan accessible without treating it as live or counting 
   expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
   fireEvent.click(plan);
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Activity", selected: true }));
-  view.rerender(show({ ...task, kind: "execution", status: "running", updatedAtMs: task.updatedAtMs + 1,
+  view.rerender(show({ ...task, status: "running", updatedAtMs: task.updatedAtMs + 1,
     rounds: { ...task.rounds, current: 3, observed: 3 } }));
   expect(screen.queryByText("Request review")).toBeNull();
 });

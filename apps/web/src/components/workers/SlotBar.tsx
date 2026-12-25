@@ -35,7 +35,7 @@ export function SlotBar({
   if (cells.filter(Boolean).length !== occupied) return total;
   const segments = cells.map((task, i) => {
     if (!task) return <span key={i} />;
-    const { label, tone } = taskStateMeta(task);
+    const { label, tone } = taskStateMeta(task.status);
     const color = online ? `var(--status-${tone}-fg)` : "var(--text-muted)";
     const handle = task.handle ?? byId.get(task.id)?.handle;
     const reference = handle ? `@${handle}` : `#${task.id.slice(-6)}`;

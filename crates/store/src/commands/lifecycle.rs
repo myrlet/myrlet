@@ -44,7 +44,7 @@ pub fn cancel_task(
         return Ok((record, None, None, true));
     }
     let row = load_task(&tx, task_id)?;
-    if row.status.is_some_and(|s| s.is_terminal()) {
+    if row.status.is_terminal() {
         return Err(StoreError::InvalidTransition);
     }
     let claimed = row.claimed_worker_id().cloned();
@@ -63,7 +63,7 @@ pub fn cancel_task(
         now_ms,
     );
     let record = TaskReceipt {
-        status: Some(TaskStatus::Cancelled),
+        status: TaskStatus::Cancelled,
         ..row.receipt()
     };
     record_idempotency(

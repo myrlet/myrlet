@@ -4,8 +4,7 @@
  *
  * - Upstream -> Running or Starting: muted blue dashed stroke.
  * - Upstream -> Held: crisp amber dashed stroke calling out the block.
- * - Terminal (Finished / Cancelled / Group finished): calm muted gray receding into background.
- * - A coordination group never reads as running or blocked itself.
+ * - Terminal (Finished / Failed / Cancelled): calm muted gray receding into background.
  * - Port dots appear exclusively at endpoints of real edges (never on
  *   standalone tasks).
  */
@@ -13,16 +12,15 @@
 import { memo, useState } from "react";
 import { TrailAnt } from "../TrailAnt";
 
-import { executionStatusOf, isTaskTerminal } from "../../model/taskState";
+import { isTaskTerminal } from "../../model/taskState";
 import type { AtlasEdge, AtlasEdgeKind, AtlasSubgraph } from "../workAtlasLayout";
 
 type EdgeTone = "running" | "blocked" | "terminal" | "default";
 
 function edgeTone(edge: AtlasEdge): EdgeTone {
-  const target = executionStatusOf(edge.targetState);
-  if (target === "running" || target === "starting") return "running";
-  if (target === "held") return "blocked";
-  if (isTaskTerminal(edge.targetState) || executionStatusOf(edge.sourceState) === "cancelled") {
+  if (edge.targetStatus === "running" || edge.targetStatus === "starting") return "running";
+  if (edge.targetStatus === "held") return "blocked";
+  if (isTaskTerminal({ status: edge.targetStatus }) || edge.sourceStatus === "cancelled") {
     return "terminal";
   }
   return "default";

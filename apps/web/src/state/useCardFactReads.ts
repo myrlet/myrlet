@@ -103,10 +103,10 @@ export function useCardFactReads(
     // SnapshotTaskSummary in #404 omits handles. Share the bounded card queue with Chat.
     const demand = new Set(cards.ids);
     // A small recent terminal sample supplies reported failures and PR links outside the viewport.
-    for (const t of tasks.filter(t => t.kind === "execution" && t.status === "finished" && !t.archivedAtMs)
+    for (const t of tasks.filter(t => t.status === "finished" && !t.archivedAtMs)
       .sort((a,b) => b.updatedAtMs - a.updatedAtMs).slice(0, 12)) demand.add(t.id);
     if (chatSpace) for (const task of tasks) {
-      if (task.spaceId === chatSpace && task.kind === "execution" && task.status !== "finished" &&
+      if (task.spaceId === chatSpace && task.status !== "finished" &&
           task.status !== "cancelled" && task.handle === undefined) demand.add(task.id);
     }
     reads?.update(tasks, demand, readingId, selected, tree, cards.expanded);

@@ -24,7 +24,7 @@ pub struct ClaimLifecycleState {
     pub seq: u64,
     pub active: bool,
     pub open_round: Option<u32>,
-    pub task_status: Option<TaskStatus>,
+    pub task_status: TaskStatus,
     pub latest_round_reason: Option<RoundEndReason>,
     pub latest_round_ended_at_ms: Option<i64>,
     pub released_at_ms: Option<i64>,
@@ -119,8 +119,7 @@ pub fn record_lifecycle(
     let mut task = task;
     let status_before = task.status;
     apply(&tx, &mut task, report, &mut events, now_ms)?;
-    let entered_failed =
-        task.status == Some(TaskStatus::Failed) && status_before != Some(TaskStatus::Failed);
+    let entered_failed = task.status == TaskStatus::Failed && status_before != TaskStatus::Failed;
     let mut notifications = Vec::new();
     if entered_failed {
         notifications.push(protocol::EventOccurrence::task_failed(
@@ -130,8 +129,8 @@ pub fn record_lifecycle(
         ));
     }
     if matches!(&report.event, LifecycleEvent::Finish)
-        && task.status == Some(TaskStatus::Finished)
-        && status_before != Some(TaskStatus::Finished)
+        && task.status == TaskStatus::Finished
+        && status_before != TaskStatus::Finished
     {
         notifications.push(protocol::EventOccurrence::task_finished(
             task.space_id.clone(),
@@ -203,7 +202,7 @@ fn event_kind(event: &LifecycleEvent) -> &'static str {
 }
 
 fn cancelled(task: &TaskRow) -> bool {
-    task.status == Some(TaskStatus::Cancelled)
+    task.status == TaskStatus::Cancelled
 }
 
 /// Apply one transition to the stored Task inside the serialized transaction.
@@ -241,18 +240,18 @@ fn apply(
             let first = *round_number == 1;
             if first {
                 match task.status {
-                    Some(TaskStatus::Idle) => {
+                    TaskStatus::Idle => {
                         // A zero-Round Idle Task starts Round 1 only through accepted idle input.
                         if request_id.is_none() {
                             return Err(StoreError::InvalidTransition);
                         }
                     }
-                    Some(TaskStatus::Starting) => {
+                    TaskStatus::Starting => {
                         if request_id.is_some() {
                             return Err(StoreError::InvalidTransition);
                         }
                     }
-                    Some(TaskStatus::Closing) | Some(TaskStatus::Cancelled) => {
+                    TaskStatus::Closing | TaskStatus::Cancelled => {
                         // Already-draining Tasks may receive an initial Begin that was queued
                         // before Close or Cancel committed, with or without an idle request ID.
                     }
@@ -274,7 +273,7 @@ fn apply(
                         )
                         .optional()?
                         .flatten();
-                    task.status == Some(TaskStatus::Idle)
+                    task.status == TaskStatus::Idle
                         && previous_reason.as_deref().and_then(|raw| match raw {
                             "interrupted" => Some(RoundEndReason::Interrupted),
                             _ => None,
@@ -283,15 +282,13 @@ fn apply(
                 if request_id.is_none()
                     || (!auto_resume_after_interrupt
                         && !manual()?
-                        && task.status != Some(TaskStatus::Closing)
+                        && task.status != TaskStatus::Closing
                         && !cancelled(task))
                 {
                     return Err(StoreError::InvalidTransition);
                 }
                 match task.status {
-                    Some(TaskStatus::Idle)
-                    | Some(TaskStatus::Closing)
-                    | Some(TaskStatus::Cancelled) => {}
+                    TaskStatus::Idle | TaskStatus::Closing | TaskStatus::Cancelled => {}
                     _ => return Err(StoreError::InvalidTransition),
                 }
             }
@@ -302,19 +299,14 @@ fn apply(
                 request_id.as_deref(),
                 observed,
             )?;
-            if !cancelled(task)
-                && matches!(
-                    task.status,
-                    Some(TaskStatus::Starting) | Some(TaskStatus::Idle)
-                )
-            {
+            if !cancelled(task) && matches!(task.status, TaskStatus::Starting | TaskStatus::Idle) {
                 transition_task(tx, task, TaskStatus::Running, now_ms)?;
-                task.status = Some(TaskStatus::Running);
+                task.status = TaskStatus::Running;
             }
         }
         LifecycleEvent::Rejected { request_id } => {
-            let startup = task.status == Some(TaskStatus::Starting) && request_id.is_none();
-            let idle_input = task.status == Some(TaskStatus::Idle) && request_id.is_some();
+            let startup = task.status == TaskStatus::Starting && request_id.is_none();
+            let idle_input = task.status == TaskStatus::Idle && request_id.is_some();
             if !startup && !idle_input && !cancelled(task) {
                 return Err(StoreError::InvalidTransition);
             }
@@ -330,16 +322,16 @@ fn apply(
                     TaskStatus::Closing
                 };
                 transition_task(tx, task, next, now_ms)?;
-                task.status = Some(next);
+                task.status = next;
             }
         }
         LifecycleEvent::Closing => {
             if cancelled(task) {
                 return Ok(());
             }
-            if task.status != Some(TaskStatus::Closing) {
+            if task.status != TaskStatus::Closing {
                 transition_task(tx, task, TaskStatus::Closing, now_ms)?;
-                task.status = Some(TaskStatus::Closing);
+                task.status = TaskStatus::Closing;
             }
         }
         LifecycleEvent::Terminated { diagnostic } => {
@@ -349,9 +341,9 @@ fn apply(
             if cancelled(task) {
                 return Ok(());
             }
-            if task.status != Some(TaskStatus::Starting)
-                && task.status != Some(TaskStatus::Idle)
-                && task.status != Some(TaskStatus::Closing)
+            if task.status != TaskStatus::Starting
+                && task.status != TaskStatus::Idle
+                && task.status != TaskStatus::Closing
             {
                 return Err(StoreError::InvalidTransition);
             }
@@ -360,7 +352,7 @@ fn apply(
                 "UPDATE tasks SET failure_diagnostic = ?1 WHERE id = ?2",
                 params![diagnostic, task.id.as_str()],
             )?;
-            task.status = Some(TaskStatus::Failed);
+            task.status = TaskStatus::Failed;
             task.failure_diagnostic = Some(diagnostic.clone());
         }
         LifecycleEvent::Settle {
@@ -377,7 +369,7 @@ fn apply(
             } else {
                 *reason
             };
-            if effective == RoundEndReason::Idle && task.status == Some(TaskStatus::Closing) {
+            if effective == RoundEndReason::Idle && task.status == TaskStatus::Closing {
                 return Err(StoreError::InvalidTransition);
             }
             let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
@@ -396,20 +388,17 @@ fn apply(
                 // A terminated settlement is the Worker/Hub fact that handling ended
                 // abnormally. It moves the Task straight to the terminal `failed` state;
                 // cancellation was handled above and is never overwritten.
-                if !matches!(
-                    task.status,
-                    Some(TaskStatus::Running) | Some(TaskStatus::Closing)
-                ) {
+                if !matches!(task.status, TaskStatus::Running | TaskStatus::Closing) {
                     return Err(StoreError::InvalidTransition);
                 }
                 transition_task(tx, task, TaskStatus::Failed, now_ms)?;
-                task.status = Some(TaskStatus::Failed);
+                task.status = TaskStatus::Failed;
                 return Ok(());
             }
-            if task.status == Some(TaskStatus::Closing) {
+            if task.status == TaskStatus::Closing {
                 return Ok(());
             }
-            if task.status != Some(TaskStatus::Running) {
+            if task.status != TaskStatus::Running {
                 return Err(StoreError::InvalidTransition);
             }
             let next = match effective {
@@ -430,16 +419,16 @@ fn apply(
                 RoundEndReason::Terminated => unreachable!("terminated handled above"),
             };
             transition_task(tx, task, next, now_ms)?;
-            task.status = Some(next);
+            task.status = next;
         }
         LifecycleEvent::Finish => {
             if crate::rounds::open_round(tx, &task.id)?.is_some() {
                 return Err(StoreError::InvalidTransition);
             }
-            if !task.status.is_some_and(|status| status.is_terminal()) {
+            if !task.status.is_terminal() {
                 let next = match task.status {
-                    Some(TaskStatus::Starting) | Some(TaskStatus::Idle) => TaskStatus::Finished,
-                    Some(TaskStatus::Closing) => {
+                    TaskStatus::Starting | TaskStatus::Idle => TaskStatus::Finished,
+                    TaskStatus::Closing => {
                         // A database from before `failed` existed may still hold a Task that
                         // already settled its latest Round as `terminated` under `closing`.
                         // Finishing it now must record `failed`, never `finished`.
@@ -452,10 +441,10 @@ fn apply(
                     _ => return Err(StoreError::InvalidTransition),
                 };
                 transition_task(tx, task, next, now_ms)?;
-                task.status = Some(next);
+                task.status = next;
             }
             release_claim(tx, &task.id, now_ms)?;
-            if task.status == Some(TaskStatus::Finished) {
+            if task.status == TaskStatus::Finished {
                 events.push(invalidation(
                     EVENT_TASK_FINISHED,
                     serde_json::json!({

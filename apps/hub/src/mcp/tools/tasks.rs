@@ -52,7 +52,7 @@ pub(super) async fn submit_task(
             .await,
     )?;
     state.publish_events(events);
-    let eligible = record.status == Some(TaskStatus::Queued);
+    let eligible = record.status == TaskStatus::Queued;
     if eligible {
         request_wakeup(state);
     }
@@ -120,7 +120,7 @@ pub(super) async fn retry_task(
             .await,
     )?;
     state.publish_events(events);
-    if receipt.status == Some(TaskStatus::Queued) {
+    if receipt.status == TaskStatus::Queued {
         request_wakeup(state);
     }
     text(&receipt)

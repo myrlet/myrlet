@@ -1,4 +1,4 @@
-//! Execution of Task reads and Owner coordination writes.
+//! Execution of Task reads and Owner Task management writes.
 
 use std::io::Write;
 
@@ -153,7 +153,6 @@ pub(super) async fn create_draft<W: Write>(
         ));
     };
     let definition = TaskDefinition {
-        kind: Default::default(),
         client_ref: None,
         parent_task_id: None,
         source_task_id: None,
@@ -271,9 +270,6 @@ pub(super) async fn coordinate<W: Write>(
                 client.get_task(&source_id).await.map_err(runtime)?;
             // A retry repeats the source definition as a brand-new Task; it never touches
             // the source itself and always links back to it.
-            if source.task.kind == protocol::TaskKind::Coordination {
-                return Err(CliError::Usage("retry requires an execution task".into()));
-            }
             let mut definition = source.task;
             definition.client_ref = None;
             definition.source_task_id = Some(source_id);

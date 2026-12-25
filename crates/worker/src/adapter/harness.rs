@@ -5,7 +5,7 @@
 //! native control pipe. No hooks, plugins, MCP servers, configuration rewrites, or
 //! provider environment overrides.
 //!
-//! This module owns only shared execution coordination. Launch arguments, codec, Activity
+//! This module owns only shared execution support. Launch arguments, codec, Activity
 //! parsing, and Session layout come from the [`Harness`](crate::harness::Harness) value
 //! resolved once per submission.
 

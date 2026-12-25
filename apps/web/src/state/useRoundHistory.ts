@@ -58,7 +58,7 @@ export function mergeRoundPages(
 export function useTaskRoundHistory(task: TaskRecord | null | undefined, clientRef: RefObject<HubClient | null>) {
   const stats = task?.rounds;
   return useRoundHistory({
-    taskId: task?.kind === "execution" && task.rounds.observed > 0 ? task.id : null,
+    taskId: task && task.rounds.observed > 0 ? task.id : null,
     clientRef,
     revision: stats ? [stats.observed, stats.settled, stats.knownSteps, stats.completedSteps, tokenCount(stats.usage)].join(":") : 0,
   });

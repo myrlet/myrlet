@@ -54,10 +54,7 @@ async fn a_title_only_draft_is_visible_editable_and_never_claimed() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let created = create_draft(&store, "draft", draft("Center the empty canvas")).await;
-    assert_eq!(
-        created.state,
-        protocol::TaskState::Execution(TaskStatus::Draft)
-    );
+    assert_eq!(created.status, TaskStatus::Draft);
     assert_eq!(
         store
             .get_task(created.id.clone())
@@ -90,10 +87,7 @@ async fn triggering_an_ordinary_draft_keeps_its_id_and_creates_no_copy() {
     assert_eq!(response.status, TaskStatus::Queued);
 
     let released = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(
-        released.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(released.status, TaskStatus::Queued);
     assert_eq!(total_tasks(&store).await, 1);
 }
 
@@ -101,10 +95,7 @@ async fn triggering_an_ordinary_draft_keeps_its_id_and_creates_no_copy() {
 async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it() {
     let store = HubStore::open_in_memory().unwrap();
     let created = create_draft(&store, "draft", draft("still incomplete")).await;
-    assert_eq!(
-        created.state,
-        protocol::TaskState::Execution(TaskStatus::Draft)
-    );
+    assert_eq!(created.status, TaskStatus::Draft);
     // Trigger validates the complete executable definition exactly as submission does.
     let refused = trigger(&store, "release", &created.id).await;
     assert!(
@@ -112,10 +103,7 @@ async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it()
         "{refused:?}"
     );
     let still = store.get_task(created.id.clone()).await.unwrap();
-    assert_eq!(
-        still.state,
-        protocol::TaskState::Execution(TaskStatus::Draft)
-    );
+    assert_eq!(still.status, TaskStatus::Draft);
     assert_eq!(total_tasks(&store).await, 1);
     // Filling in the definition lets the same draft be released.
     let edit: PendingTaskUpdate =
@@ -150,7 +138,7 @@ async fn trigger_uses_the_existing_dependency_readiness_rule() {
         .unwrap();
     assert_eq!(response.status, TaskStatus::Held);
     let held = store.get_task(waiting.id.clone()).await.unwrap();
-    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by[0].task_id, blocker.id);
 
     // A satisfied sibling dependency releases a new draft straight to queued.
@@ -197,10 +185,7 @@ async fn a_draft_blocked_by_a_finished_dependency_stays_draft_until_triggered() 
     waiting.dependencies = vec![protocol::Dependency::finished(blocker.id.clone())];
     let draft = create_draft(&store, "waiting", waiting).await;
     // Readiness alone never releases a draft.
-    assert_eq!(
-        draft.state,
-        protocol::TaskState::Execution(TaskStatus::Draft)
-    );
+    assert_eq!(draft.status, TaskStatus::Draft);
     let response = trigger(&store, "release", &draft.id).await.unwrap();
     assert_eq!(response.status, TaskStatus::Queued);
 }
@@ -299,20 +284,14 @@ async fn a_cancelled_draft_is_terminal_and_cannot_be_triggered() {
         Err(StoreError::InvalidTransition)
     ));
     let read = store.get_task(created.id).await.unwrap();
-    assert_eq!(
-        read.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(read.status, TaskStatus::Cancelled);
 }
 
 #[tokio::test]
 async fn direct_submit_still_authorizes_execution_and_never_creates_a_draft() {
     let store = HubStore::open_in_memory().unwrap();
     let submitted = submit(&store, "submit", complete_draft("ordinary submit")).await;
-    assert_eq!(
-        submitted.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(submitted.status, TaskStatus::Queued);
     assert_eq!(total_tasks(&store).await, 1);
     let stats = store.stats(HashSet::new(), T0).await.unwrap();
     assert_eq!(stats.tasks.draft, 0);

@@ -156,8 +156,7 @@ fn claim_with_inventory(
     )? {
         return Err(StoreError::SpaceAccessDenied);
     }
-    if row.status != Some(TaskStatus::Queued) || !are_dependencies_satisfied(&tx, &request.task_id)?
-    {
+    if row.status != TaskStatus::Queued || !are_dependencies_satisfied(&tx, &request.task_id)? {
         return Err(StoreError::InvalidTransition);
     }
     let stored_inventory;

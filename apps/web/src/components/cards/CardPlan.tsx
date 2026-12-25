@@ -11,7 +11,7 @@ import { StepMark, stepStatusLabel } from "../taskDetail/ExecutionPlan";
 import { hasStepEstimate } from "../taskDetail/planSegments";
 
 export function RoundNumber({ model }: { model: TaskPresentation }) {
-  if (model.status !== "running" || model.kind !== "execution" || model.roundNumber == null) return null;
+  if (model.status !== "running" || model.roundNumber == null) return null;
   return <span className="card-round-number tabular" title={`Current round ${model.roundNumber}`}>R{model.roundNumber}</span>;
 }
 

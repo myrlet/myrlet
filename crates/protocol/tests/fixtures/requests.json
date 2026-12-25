@@ -1,13 +1,11 @@
 {
-  "submitCoordination": {
-    "kind": "coordination",
-    "title": "Release 0.1.0",
-    "prompt": "Tracks the 0.1.0 release work."
-  },
   "submitExecution": {
     "parentTaskId": "ABCDEFGHJKMNPQ00",
     "dependencies": [
-      { "taskId": "ABCDEFGHJKMNPQ02", "condition": "finished" }
+      {
+        "taskId": "ABCDEFGHJKMNPQ02",
+        "condition": "finished"
+      }
     ],
     "title": "Publish release notes",
     "prompt": "Write and publish the release notes.",
@@ -34,8 +32,14 @@
     },
     {
       "dependencies": [
-        { "taskId": "ABCDEFGHJKMNPQ01", "condition": "finished" },
-        { "taskId": "ABCDEFGHJKMNPQ02", "condition": "finished" }
+        {
+          "taskId": "ABCDEFGHJKMNPQ01",
+          "condition": "finished"
+        },
+        {
+          "taskId": "ABCDEFGHJKMNPQ02",
+          "condition": "finished"
+        }
       ]
     },
     {
@@ -51,9 +55,9 @@
   "bundleImport": {
     "tasks": [
       {
-        "kind": "coordination",
         "clientRef": "release",
-        "title": "Release 0.1.0"
+        "title": "Release 0.1.0",
+        "prompt": "Track the 0.1.0 release work."
       },
       {
         "clientRef": "build",
@@ -65,8 +69,11 @@
         "clientRef": "verify",
         "parentTaskId": "release",
         "dependencies": [
-      { "taskId": "build", "condition": "finished" }
-    ],
+          {
+            "taskId": "build",
+            "condition": "finished"
+          }
+        ],
         "title": "Verify release artifacts",
         "prompt": "Verify the packaged release.",
         "execution": {

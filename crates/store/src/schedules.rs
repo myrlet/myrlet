@@ -495,7 +495,7 @@ pub fn fire_schedule(
     )?;
     let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
     let mut events = vec![crate::commands::created_event(&row, now_ms)];
-    if row.status == Some(TaskStatus::Queued) {
+    if row.status == TaskStatus::Queued {
         events.push(crate::commands::queue_event(&id, now_ms));
     }
     events.push(changed_event(schedule_id, false, now_ms));

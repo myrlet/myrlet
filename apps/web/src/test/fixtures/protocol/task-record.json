@@ -2,7 +2,6 @@
   "id": "ABCDEFGHJKMNPQ01",
   "rootTaskId": "ABCDEFGHJKMNPQ00",
   "depth": 2,
-  "kind": "execution",
   "status": "finished",
   "ownerWorkerId": null,
   "createdByWorkerId": null,
@@ -12,20 +11,23 @@
   "archivedAtMs": 1797206700000,
   "finishedAtMs": 1797120300000,
   "task": {
-    "kind": "execution",
     "clientRef": "build",
     "parentTaskId": "ABCDEFGHJKMNPQ00",
     "sourceTaskId": null,
     "dependencies": [],
     "spaceId": "general",
-    "tags": ["release"],
+    "tags": [
+      "release"
+    ],
     "title": "Build release artifacts",
     "prompt": "Build and package the release.",
     "input": null,
     "expectedOutput": null,
     "externalReferences": [],
     "routing": {
-      "requiredCapabilities": ["shell"],
+      "requiredCapabilities": [
+        "shell"
+      ],
       "preferredWorkerId": null,
       "preferredExecutorKind": "claude"
     },

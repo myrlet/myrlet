@@ -2,9 +2,7 @@
 //! advance, pause/resume, and removal of task-embedded scheduling.
 
 use crate::support::*;
-use protocol::{
-    CreateScheduleRequest, ScheduleId, ScheduleListResponse, TaskKind, UpdateScheduleRequest,
-};
+use protocol::{CreateScheduleRequest, ScheduleId, ScheduleListResponse, UpdateScheduleRequest};
 
 fn schedule_request(name: &str, at: i64, repeat: Option<i64>) -> CreateScheduleRequest {
     serde_json::from_value(serde_json::json!({
@@ -71,10 +69,7 @@ async fn a_due_schedule_transactionally_creates_one_normal_task_with_occurrence_
     assert_eq!(task.task.title, "one-shot");
     assert_eq!(task.task.prompt, "scheduled work");
     // The Task follows the ordinary readiness/claim lifecycle: it is queued, unclaimed.
-    assert_eq!(
-        task.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(task.status, TaskStatus::Queued);
     assert!(task.claimed_worker_id.is_none());
     assert_eq!(
         task.owner_worker_id, None,
@@ -221,72 +216,6 @@ async fn duplicate_one_shot_occurrence_recovery_clears_the_next_trigger() {
 }
 
 #[tokio::test]
-async fn coordination_templates_are_rejected_for_schedules_and_cannot_fire() {
-    let store = HubStore::open_in_memory().unwrap();
-    let mut coordination = schedule_request("coord", T0 + 1_000, None);
-    coordination.definition.kind = TaskKind::Coordination;
-    let rejected = store
-        .create_schedule(
-            "coord-create".into(),
-            coordination.clone(),
-            Coordinator::Admin,
-            T0,
-        )
-        .await;
-    assert!(
-        matches!(rejected, Err(StoreError::InvalidInput(_))),
-        "{rejected:?}"
-    );
-    assert!(store
-        .list_schedules(Coordinator::Admin)
-        .await
-        .unwrap()
-        .schedules
-        .is_empty());
-
-    let execution = create(&store, schedule_request("execution", T0 + 1_000, None)).await;
-    let update = UpdateScheduleRequest {
-        definition: Some(coordination.definition.clone()),
-        ..Default::default()
-    };
-    let rejected_update = store
-        .update_schedule(
-            "coord-update".into(),
-            execution.id.clone(),
-            update,
-            Coordinator::Admin,
-            T0 + 1,
-        )
-        .await;
-    assert!(
-        matches!(rejected_update, Err(StoreError::InvalidInput(_))),
-        "{rejected_update:?}"
-    );
-
-    // A legacy or corrupt row with a coordination template can never release a Task.
-    let definition_json = serde_json::to_string(&coordination.definition)
-        .unwrap()
-        .replace('\'', "''");
-    store
-        .execute_test_sql(format!(
-            "UPDATE schedules SET definition_json = '{definition_json}' WHERE id = '{}'",
-            execution.id
-        ))
-        .await
-        .unwrap();
-    let fired = store.fire_schedule(execution.id.clone(), T0 + 1_000).await;
-    assert!(
-        matches!(fired, Err(StoreError::InvalidInput(_))),
-        "{fired:?}"
-    );
-    assert_eq!(
-        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
-        0,
-        "a coordination Schedule template creates no Task"
-    );
-}
-
-#[tokio::test]
 async fn a_repeating_schedule_advances_to_the_first_whole_interval_after_now() {
     let store = HubStore::open_in_memory().unwrap();
     let occurrence = T0;
@@ -414,7 +343,7 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
         .await
         .unwrap()
         .0;
-    // Owner-tier Workers have global coordination reads: they see every Schedule.
+    // Owner-tier Workers have global reads: they see every Schedule.
     assert_eq!(
         store
             .list_schedules(owner_tier)

@@ -241,7 +241,7 @@ myrlet --json pause '<task-id>'   # session-preserving Interrupt; resume with ap
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2
 myrlet --json append '<task-id>' --message 'Fix the findings' --after-round 2 --wait --timeout 600
 myrlet --json cancel '<task-id>'
-myrlet --json submit --file group.json   # {"kind":"coordination","title":"Verify"}
+myrlet --json submit --file task.json    # {"title":"Verify","prompt":"Run the checks"}
 myrlet --json retry '<task-id>'    # new Task linked by sourceTaskId
 ```
 
@@ -348,10 +348,9 @@ input.
 
 ## Interpret status and retry honestly
 
-Read the current status from `show`, together with `kind`. The ten execution states (`draft`,
+Read the current `status` from `show`. The ten states (`draft`,
 `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `failed`, `cancelled`) and legal
-transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle);
-a coordination group only displays `pending`, `active`, or `finished`, derived from its children.
+transitions are owned by [Task model — Lifecycle](https://github.com/myrlet/myrlet/blob/main/docs/architecture/task-model.md#lifecycle).
 `idle` is a first-class, claim-retaining status between Rounds, not suspension. A `draft` is
 captured but not authorized to run. `finished` is not a success or failure verdict,
 and `cancelled` is terminal but not proof that a remote process or side effect stopped.

@@ -212,7 +212,7 @@ async fn an_already_terminal_target_returns_without_opening_the_stream() {
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     assert_eq!(decision["remaining"], json!(["B1HVFTVC1MGC2PSK"]));
 
@@ -387,7 +387,7 @@ async fn a_later_read_timeout_keeps_an_already_confirmed_terminal_target() {
     assert_eq!(decision["outcome"], "terminal");
     assert_eq!(
         decision["terminal"],
-        json!([{ "kind":"execution", "id": "VDEF9MW1430B91M0", "status": "finished" }])
+        json!([{ "id": "VDEF9MW1430B91M0", "status": "finished" }])
     );
     // The unread target stays outstanding and the unfabricated order is preserved.
     assert_eq!(decision["remaining"], json!(["B1HVFTVC1MGC2PSK"]));
@@ -575,7 +575,7 @@ async fn until_idle_waits_for_an_actionable_idle_only() {
     assert_eq!(decision["outcome"], "idle");
     assert_eq!(
         decision["terminal"],
-        json!([{ "kind":"execution", "id": id, "status": "idle" }])
+        json!([{ "id": id, "status": "idle" }])
     );
 }
 
@@ -843,7 +843,7 @@ async fn fleet_idle_wakes_when_any_task_becomes_actionable_idle() {
     assert_eq!(decision["outcome"], "idle");
     assert_eq!(
         decision["terminal"],
-        json!([{ "kind": "execution", "id": id, "status": "idle" }])
+        json!([{ "id": id, "status": "idle" }])
     );
     assert_eq!(decision["remaining"], json!([]));
     assert_eq!(
@@ -1605,7 +1605,7 @@ async fn fleet_watch_returns_a_page_one_match_before_a_slow_later_page_deadline(
     assert_eq!(decision["outcome"], "idle");
     assert_eq!(
         decision["terminal"],
-        json!([{ "kind": "execution", "id": matched, "status": "idle" }])
+        json!([{ "id": matched, "status": "idle" }])
     );
     assert_eq!(task_list_reads(&hub), 1, "the delayed page is never needed");
 }
@@ -2061,7 +2061,7 @@ async fn attention_watch_wakes_only_on_a_newly_failed_task() {
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": newly, "kind": "execution", "status": "failed"}])
+        json!([{"id": newly, "status": "failed"}])
     );
 }
 
@@ -2380,7 +2380,7 @@ async fn attention_watch_wakes_on_a_failure_during_the_first_multi_page_task_sca
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failing, "kind": "execution", "status": "failed"}])
+        json!([{"id": failing, "status": "failed"}])
     );
 }
 
@@ -2533,7 +2533,7 @@ async fn attention_watch_verifies_all_failed_candidates_with_slow_detail_reads()
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": newest, "kind": "execution", "status": "failed"}])
+        json!([{"id": newest, "status": "failed"}])
     );
     assert_eq!(
         task_reads(&hub, &candidates[0]),
@@ -2575,7 +2575,7 @@ async fn attention_watch_rotates_pending_failed_candidates_after_budget_timeout(
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": healthy, "kind": "execution", "status": "failed"}])
+        json!([{"id": healthy, "status": "failed"}])
     );
 }
 
@@ -2618,7 +2618,7 @@ async fn attention_watch_keeps_verifying_pending_failures_when_fleet_pages_retry
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": newest, "kind": "execution", "status": "failed"}])
+        json!([{"id": newest, "status": "failed"}])
     );
 }
 
@@ -2722,7 +2722,7 @@ async fn attention_watch_resumes_after_event_and_wakes_on_a_replayed_failure() {
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(decision["eventSeq"], 5);
     assert_eq!(decision["epochId"], "epoch-resume");
@@ -3216,7 +3216,7 @@ async fn attention_resume_does_not_skip_a_second_event_during_a_delayed_check() 
     assert_eq!(first_decision["outcome"], "attention");
     assert_eq!(
         first_decision["terminal"],
-        json!([{"id": first, "kind": "execution", "status": "failed"}])
+        json!([{"id": first, "status": "failed"}])
     );
     assert_eq!(
         first_decision["eventSeq"], 41,
@@ -3242,7 +3242,7 @@ async fn attention_resume_does_not_skip_a_second_event_during_a_delayed_check() 
     assert_eq!(second_decision["outcome"], "attention");
     assert_eq!(
         second_decision["terminal"],
-        json!([{"id": second, "kind": "execution", "status": "failed"}])
+        json!([{"id": second, "status": "failed"}])
     );
     assert_eq!(second_decision["eventSeq"], 42);
 }
@@ -3288,7 +3288,7 @@ async fn attention_resume_retries_a_transient_task_read_failure() {
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(decision["eventSeq"], 5);
     assert_eq!(
@@ -3787,7 +3787,7 @@ async fn attention_resume_checks_a_later_failure_while_a_slow_space_is_unfinishe
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(decision["messages"][0]["id"], message_id);
     assert_eq!(
@@ -4053,7 +4053,7 @@ async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": first, "kind": "execution", "status": "failed"}])
+        json!([{"id": first, "status": "failed"}])
     );
     assert_eq!(
         decision["eventSeq"], 7,
@@ -4081,7 +4081,7 @@ async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": second, "kind": "execution", "status": "failed"}])
+        json!([{"id": second, "status": "failed"}])
     );
     assert_eq!(
         decision["eventSeq"], 8,
@@ -4157,7 +4157,7 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": first, "kind": "execution", "status": "failed"}])
+        json!([{"id": first, "status": "failed"}])
     );
     assert_eq!(
         decision["eventSeq"], 7,
@@ -4188,7 +4188,7 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": second, "kind": "execution", "status": "failed"}])
+        json!([{"id": second, "status": "failed"}])
     );
     assert_eq!(decision["eventSeq"], 8);
 }
@@ -4271,7 +4271,7 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": first, "kind": "execution", "status": "failed"}])
+        json!([{"id": first, "status": "failed"}])
     );
     assert_eq!(decision["chatMentions"].as_array().unwrap().len(), 1);
     assert_eq!(decision["chatMentions"][0]["id"], mention);
@@ -4314,7 +4314,7 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": second, "kind": "execution", "status": "failed"}])
+        json!([{"id": second, "status": "failed"}])
     );
     assert_eq!(
         decision["eventSeq"], 8,
@@ -4381,7 +4381,7 @@ async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_ment
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(
         decision["chatMentions"][0]["id"], mention,
@@ -4443,7 +4443,7 @@ async fn attention_resume_confirmed_match_is_not_lost_to_deadline_with_delayed_s
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(
         decision["eventSeq"], 7,
@@ -4511,7 +4511,7 @@ async fn attention_resume_confirmed_match_wins_deadline_with_slow_chat_and_delay
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(
         decision["chatMentions"][0]["id"], mention,
@@ -4619,7 +4619,7 @@ async fn attention_resume_bounds_a_paginated_inbox_burst_and_keeps_signal_order(
     );
     assert_eq!(
         decision["terminal"],
-        json!([{"id": failed, "kind": "execution", "status": "failed"}])
+        json!([{"id": failed, "status": "failed"}])
     );
     assert_eq!(
         decision["eventSeq"], 10,

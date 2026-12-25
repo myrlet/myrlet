@@ -34,7 +34,7 @@ export function deriveTaskCardLayout({
 }): TaskCardLayout {
   const expanded = density === "expanded";
   const detailed = expanded || density === "detail";
-  const status = m.kind === "execution" ? m.status : null;
+  const status = m.status;
   const roomy = tileSize === "large";
   const quietRun = status === "running" && !m.currentPlan?.focus && !m.currentPlan?.remaining.length;
   const showContext = expanded && (status === "idle" || quietRun);
@@ -44,7 +44,6 @@ export function deriveTaskCardLayout({
   const showHistory = Boolean((status === "cancelled" || (summaryOnly && status === "finished")) && m.progress.knownSteps > 0);
   const planShown = showHistory || !!m.stateFacts;
   const showMetrics =
-    m.kind === "execution" &&
     density !== "compact" &&
     (status === "running" || detailed || tokenCount(m.usage) !== null || (!planShown && m.observedRounds > 1));
   const steps = !showHistory && m.progress.knownSteps > 0 && `${m.progress.completedSteps}/${m.progress.knownSteps} steps`;
