@@ -33,6 +33,11 @@ impl From<StoreError> for ApiError {
                 "AlreadyClaimed",
                 "the task is already claimed",
             ),
+            StoreError::SlotOccupied => (
+                StatusCode::CONFLICT,
+                "SlotOccupied",
+                "the Slot already holds an active claim",
+            ),
             StoreError::InvalidTransition => (
                 StatusCode::CONFLICT,
                 "InvalidTransition",

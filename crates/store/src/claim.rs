@@ -176,14 +176,17 @@ fn claim_with_inventory(
     let definition = row.claim_definition(&tx)?;
     let executor_kind = resolve_executor_kind(request, &definition, inventory)
         .ok_or(StoreError::InvalidTransition)?;
-    // Slot range, capability fit, Executor kind, and Slot exclusivity are conflicts with the
-    // Task's current eligibility, not malformed input, so the Hub reports `409`.
+    // Slot range, capability fit, and Executor kind are conflicts with the Task's current
+    // eligibility, not malformed input, so the Hub reports `409 InvalidTransition`.
     if !slot_in_range(&request.slot_id, inventory)
         || !definition.is_supported_by(inventory)
         || !inventory.has_executor(executor_kind)
-        || slot_busy(&tx, worker_id, &request.slot_id, &request.task_id)?
     {
         return Err(StoreError::InvalidTransition);
+    }
+    // A busy Slot is a distinct conflict so the Worker can avoid this Slot and try another.
+    if slot_busy(&tx, worker_id, &request.slot_id, &request.task_id)? {
+        return Err(StoreError::SlotOccupied);
     }
     // Resolve and size-check the complete snapshot before writing any claim field. A
     // too-large snapshot leaves the Task queued and unclaimed.
@@ -367,6 +370,7 @@ pub fn claim_next(
             Err(
                 StoreError::InvalidTransition
                 | StoreError::AlreadyClaimed
+                | StoreError::SlotOccupied
                 | StoreError::NotFound
                 | StoreError::SpaceAccessDenied,
             ) => continue,

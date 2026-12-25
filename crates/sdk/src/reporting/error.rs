@@ -29,6 +29,9 @@ pub(crate) fn claim_conflict(task_id: &str, body: &[u8]) -> Result<(), ReportErr
 /// Stable Hub code for a claim whose complete Context exceeds the budget.
 const CONTEXT_TOO_LARGE: &str = "ContextSnapshotTooLarge";
 
+/// Stable Hub code for a claim targeting a Slot that already holds an active claim.
+const SLOT_OCCUPIED: &str = "SlotOccupied";
+
 /// Progress/Lifecycle/Result/Activity reporting failures.
 #[derive(Debug, thiserror::Error)]
 pub enum ReportError {
@@ -66,6 +69,11 @@ impl ReportError {
         matches!(self, Self::Response { code: Some(code), .. } if code == CONTEXT_TOO_LARGE)
     }
 
+    /// The Hub refused a claim because this Slot already holds an active claim.
+    pub fn is_slot_occupied(&self) -> bool {
+        matches!(self, Self::Response { code: Some(code), .. } if code == SLOT_OCCUPIED)
+    }
+
     /// Whether the caller can retry this report later.
     pub fn is_retryable(&self) -> bool {
         match self {
@@ -91,6 +99,16 @@ mod tests {
         assert!(!error.is_retryable());
         let text = error.to_string();
         assert!(text.contains("200000") && text.contains("196608"), "{text}");
+
+        let occupied = ReportError::Response {
+            status: 409,
+            code: Some("SlotOccupied".to_owned()),
+            field: None,
+            message: "the Slot already holds an active claim".to_owned(),
+        };
+        assert!(occupied.is_slot_occupied());
+        assert!(!occupied.is_context_too_large());
+        assert!(!occupied.is_retryable());
 
         for code in ["AlreadyClaimed", "InvalidTransition"] {
             let body = format!(r#"{{"error":"{code}","message":"m"}}"#);

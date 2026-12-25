@@ -10,10 +10,12 @@
 //! at the first poll of the reporter request — never at selection — and only when no token
 //! is missing and drain has not won that race; until then it stays droppable.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::io::Read;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use execution::LocalTaskRecord;
 use protocol::{ClaimTaskRequest, ClaimTaskResponse, HubWakeupPayload, SlotId, TaskId};
@@ -27,6 +29,46 @@ use super::{RuntimeCore, RuntimeError};
 /// How a claim request ended before it was ever driven: drain dropped the never-polled claim.
 enum ClaimDropped {
     Drain,
+}
+
+/// How long a Slot refused as `SlotOccupied` is skipped before retrying it.
+const SLOT_OCCUPIED_AVOID_TTL: Duration = Duration::from_secs(60);
+
+/// Process-local, expiring set of Slots the Hub refused as occupied.
+#[derive(Default)]
+pub(crate) struct SlotAvoidance {
+    until: Mutex<HashMap<SlotId, Instant>>,
+}
+
+impl SlotAvoidance {
+    fn avoid(&self, slot: &SlotId, now: Instant) {
+        self.lock()
+            .insert(slot.clone(), now + SLOT_OCCUPIED_AVOID_TTL);
+    }
+
+    fn is_avoided(&self, slot: &SlotId, now: Instant) -> bool {
+        let mut until = self.lock();
+        match until.get(slot).copied() {
+            Some(expires) if expires > now => true,
+            Some(_) => {
+                until.remove(slot);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn clear_slot(&self, slot: &SlotId) {
+        self.lock().remove(slot);
+    }
+
+    fn clear(&self) {
+        self.lock().clear();
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SlotId, Instant>> {
+        self.until.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl RuntimeCore {
@@ -65,59 +107,91 @@ impl RuntimeCore {
     /// Only the WSS session drives claims. Until the Hub gives a definite answer, keep the
     /// original Task and Slot and retry with the current connection token.
     pub(super) async fn retry_pending_claim(self: &Arc<Self>) -> Result<(), RuntimeError> {
-        // Select the attempt synchronously; whether it is actually sent is decided by the
-        // first poll below.
-        let Some(attempt) = self.session.begin_attempt() else {
-            return Ok(());
-        };
-        let request = &attempt.request;
-        let mut claim = std::pin::pin!(self.reporter.claim(Some(&attempt.connection_id), request));
-        let mut first_poll = true;
-        let response = std::future::poll_fn(|context| {
-            // The first poll is the commit point: it either marks the claim `Attempting` or
-            // drops it because drain began in between. A claim dropped here is never polled.
-            if first_poll {
-                first_poll = false;
-                if !attempt.first_poll() {
-                    return std::task::Poll::Ready(Err(ClaimDropped::Drain));
+        loop {
+            // Select the attempt synchronously; whether it is actually sent is decided by the
+            // first poll below.
+            let Some(attempt) = self.session.begin_attempt() else {
+                return Ok(());
+            };
+            let request = attempt.request.clone();
+            let connection_id = attempt.connection_id.clone();
+            let response = {
+                let mut claim = std::pin::pin!(self.reporter.claim(Some(&connection_id), &request));
+                let mut first_poll = true;
+                let response = std::future::poll_fn(|context| {
+                    // The first poll is the commit point: it either marks the claim
+                    // `Attempting` or drops it because drain began in between. A claim dropped
+                    // here is never polled.
+                    if first_poll {
+                        first_poll = false;
+                        if !attempt.first_poll() {
+                            return std::task::Poll::Ready(Err(ClaimDropped::Drain));
+                        }
+                    }
+                    claim.as_mut().poll(context).map(Ok)
+                })
+                .await;
+                match response {
+                    Ok(response) => response,
+                    Err(ClaimDropped::Drain) => return Ok(()),
+                }
+            };
+            match response {
+                Ok(response) => {
+                    self.admit_claim(response).await;
+                    return Ok(());
+                }
+                Err(error)
+                    if error.is_retryable()
+                        || matches!(error, worker_sdk::reporting::ReportError::Decode(_)) =>
+                {
+                    self.session.mark_outcome_unknown();
+                    return Err(error.into());
+                }
+                Err(error @ worker_sdk::reporting::ReportError::StaleWrite(_)) => {
+                    self.session.mark_outcome_unknown();
+                    self.stale_write(&connection_id);
+                    return Err(error.into());
+                }
+                Err(error) if error.is_context_too_large() => {
+                    tracing::warn!(
+                        %error,
+                        task = %request.task_id,
+                        "claim refused: the Task's complete Context exceeds the claim budget; \
+                         shorten the Hub, Space, or Worker Prompt or edit the Task"
+                    );
+                    self.session.take_pending();
+                    return Ok(());
+                }
+                Err(error) if error.is_slot_occupied() => {
+                    self.session.take_pending();
+                    self.avoid_slot(&request.slot_id);
+                    tracing::warn!(
+                        task = %request.task_id,
+                        slot = %request.slot_id,
+                        "slot is occupied on the Hub; avoiding it and trying another free slot"
+                    );
+                    if self.shutting_down.load(Ordering::SeqCst) || self.session.is_draining() {
+                        return Ok(());
+                    }
+                    let Some(slot_id) = self.select_slot() else {
+                        return Ok(());
+                    };
+                    self.session.install(PendingClaim::new(ClaimTaskRequest {
+                        task_id: request.task_id,
+                        slot_id,
+                        executor_kind: request.executor_kind,
+                        capabilities: request.capabilities,
+                    }));
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, task = %request.task_id, "claim was refused");
+                    self.session.take_pending();
+                    return Ok(());
                 }
             }
-            claim.as_mut().poll(context).map(Ok)
-        })
-        .await;
-        let response = match response {
-            Ok(response) => response,
-            Err(ClaimDropped::Drain) => return Ok(()),
-        };
-        match response {
-            Ok(response) => self.admit_claim(response).await,
-            Err(error)
-                if error.is_retryable()
-                    || matches!(error, worker_sdk::reporting::ReportError::Decode(_)) =>
-            {
-                self.session.mark_outcome_unknown();
-                return Err(error.into());
-            }
-            Err(error @ worker_sdk::reporting::ReportError::StaleWrite(_)) => {
-                self.session.mark_outcome_unknown();
-                self.stale_write(&attempt.connection_id);
-                return Err(error.into());
-            }
-            Err(error) if error.is_context_too_large() => {
-                tracing::warn!(
-                    %error,
-                    task = %request.task_id,
-                    "claim refused: the Task's complete Context exceeds the claim budget; \
-                     shorten the Hub, Space, or Worker Prompt or edit the Task"
-                );
-                self.session.take_pending();
-            }
-            Err(error) => {
-                tracing::warn!(%error, task = %request.task_id, "claim was refused");
-                self.session.take_pending();
-            }
-        };
-        Ok(())
+        }
     }
 
     /// Durably register the committed Task, then submit exactly once.
@@ -294,21 +368,45 @@ impl RuntimeCore {
         self.reconnect.notify_one();
     }
 
-    /// The lowest free Slot within the current Slot count.
+    /// The lowest free Slot within the current Slot count, skipping Slots the Hub recently
+    /// refused as occupied.
     ///
     /// Scale-down stops new claims while occupied Slots already meet or exceed the new
     /// count; existing Tasks drain naturally and release their Slots without being killed.
     fn select_slot(&self) -> Option<SlotId> {
-        let slot_ids = self.slot_ids();
-        if slot_ids.is_empty() {
-            return None;
-        }
-        let occupied = self.store.occupied_slots();
-        if occupied.len() >= slot_ids.len() {
-            return None;
-        }
-        slot_ids.into_iter().find(|id| !occupied.contains(id))
+        choose_slot(
+            self.slot_ids(),
+            &self.store.occupied_slots(),
+            &self.slot_avoidance,
+            Instant::now(),
+        )
     }
+
+    fn avoid_slot(&self, slot: &SlotId) {
+        self.slot_avoidance.avoid(slot, Instant::now());
+    }
+
+    pub(super) fn clear_slot_avoidance(&self) {
+        self.slot_avoidance.clear();
+    }
+
+    pub(super) fn clear_avoided_slot(&self, slot: &SlotId) {
+        self.slot_avoidance.clear_slot(slot);
+    }
+}
+
+fn choose_slot(
+    slot_ids: Vec<SlotId>,
+    occupied: &[SlotId],
+    avoidance: &SlotAvoidance,
+    now: Instant,
+) -> Option<SlotId> {
+    if slot_ids.is_empty() || occupied.len() >= slot_ids.len() {
+        return None;
+    }
+    slot_ids
+        .into_iter()
+        .find(|id| !occupied.contains(id) && !avoidance.is_avoided(id, now))
 }
 
 /// Build a bounded readable failure diagnostic from the Harness stderr head and a local
@@ -384,6 +482,49 @@ mod tests {
         assert!(diagnostic.len() <= protocol::MAX_FAILURE_DIAGNOSTIC_BYTES);
         assert!(std::str::from_utf8(diagnostic.as_bytes()).is_ok());
         assert!(diagnostic.starts_with('a'));
+    }
+
+    #[test]
+    fn slot_avoidance_skips_occupied_slot_until_ttl_expires() {
+        let avoidance = SlotAvoidance::default();
+        let now = Instant::now();
+        let slot_one = SlotId::new("slot-1");
+        let slot_two = SlotId::new("slot-2");
+        let slots = vec![slot_one.clone(), slot_two.clone()];
+
+        avoidance.avoid(&slot_one, now);
+        assert_eq!(
+            choose_slot(slots.clone(), &[], &avoidance, now),
+            Some(slot_two.clone()),
+            "the avoided Slot is skipped when another Slot is free"
+        );
+        assert_eq!(
+            choose_slot(
+                slots.clone(),
+                std::slice::from_ref(&slot_two),
+                &avoidance,
+                now
+            ),
+            None,
+            "an avoided Slot is not selected when every other Slot is occupied"
+        );
+        assert_eq!(
+            choose_slot(
+                slots.clone(),
+                &[],
+                &avoidance,
+                now + SLOT_OCCUPIED_AVOID_TTL
+            ),
+            Some(slot_one.clone()),
+            "the avoided Slot is eligible again once its TTL expires"
+        );
+
+        avoidance.avoid(&slot_one, now);
+        avoidance.clear_slot(&slot_one);
+        assert_eq!(choose_slot(slots, &[], &avoidance, now), Some(slot_one));
+        avoidance.avoid(&SlotId::new("slot-1"), now);
+        avoidance.clear();
+        assert!(!avoidance.is_avoided(&SlotId::new("slot-1"), now));
     }
 
     #[test]

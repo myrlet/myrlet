@@ -137,6 +137,20 @@ pub(super) async fn claim(
     if !connection_ok(&state, &headers) {
         return stale_write();
     }
+    if state
+        .occupied_slots
+        .lock()
+        .unwrap()
+        .contains(body.slot_id.as_str())
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "SlotOccupied",
+                "message": "the Slot already holds an active claim"
+            })),
+        );
+    }
     if state.claim_refused {
         return (
             StatusCode::CONFLICT,

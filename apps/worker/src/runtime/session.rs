@@ -110,6 +110,7 @@ impl RuntimeCore {
         // no connection token is published for an unacknowledged shared data root.
         self.recheck_boundary()?;
         self.session.set_connection(welcome.connection_id.clone());
+        self.clear_slot_avoidance();
         tracing::info!("worker session established");
         let lease_ttl = Duration::from_millis(welcome.lease_ttl_ms.max(1));
         let heartbeat = Duration::from_millis(welcome.heartbeat_interval_ms.max(100));

@@ -145,6 +145,8 @@ impl RuntimeCore {
             return Flush::Drained;
         };
         let seq = report.seq;
+        let finish_slot =
+            matches!(report.event, LifecycleEvent::Finish).then(|| record.slot_id.clone());
         match self
             .reporter
             .post_lifecycle(Some(&connection_id), task_id, report)
@@ -195,7 +197,12 @@ impl RuntimeCore {
                 )
                 .await;
                 match saved {
-                    Ok(Some(_)) => Flush::Accepted,
+                    Ok(Some(_)) => {
+                        if let Some(slot_id) = finish_slot {
+                            self.clear_avoided_slot(&slot_id);
+                        }
+                        Flush::Accepted
+                    }
                     Ok(None) => Flush::NoTask,
                     Err(error) => {
                         tracing::warn!(%task_id,%error,"lifecycle acknowledgement was not saved");
