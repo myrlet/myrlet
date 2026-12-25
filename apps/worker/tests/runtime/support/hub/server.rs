@@ -1,6 +1,7 @@
 //! The stub Hub server: scenario options, the writes it records, and the one serialized
 //! launch path. Route handlers live in the sibling modules.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -136,6 +137,8 @@ pub(super) struct HubState {
     pub(super) claim_held: Arc<AtomicBool>,
     /// Refuse every claim as if another Worker already held the Task.
     pub(super) claim_refused: bool,
+    /// Slots the stub refuses with `409 SlotOccupied`, as if an orphan claim still held them.
+    pub(super) occupied_slots: Arc<std::sync::Mutex<HashSet<String>>>,
     /// Fail every lifecycle Finish, so only a cancellation ACK can end handling.
     pub(super) finish_fails: bool,
     /// Fail every lifecycle post, after the attempt is observed.
@@ -182,6 +185,7 @@ pub struct StubHub {
     claim_gate: Option<Arc<tokio::sync::Notify>>,
     claim_held: Arc<AtomicBool>,
     current_connection: Arc<std::sync::Mutex<String>>,
+    occupied_slots: Arc<std::sync::Mutex<HashSet<String>>>,
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
     artifact_attempts: Arc<AtomicUsize>,
@@ -308,6 +312,11 @@ impl StubHub {
         *self.current_connection.lock().unwrap() = next.to_owned();
     }
 
+    /// Stop refusing this Slot with `SlotOccupied`.
+    pub fn release_slot(&self, slot: &str) {
+        self.occupied_slots.lock().unwrap().remove(slot);
+    }
+
     /// Fail or allow archive PUT requests.
     pub fn set_archive_fails(&self, fails: bool) {
         self.archive_fails.store(fails, Ordering::SeqCst);
@@ -397,6 +406,7 @@ pub(super) struct Options {
     pub(super) oversize_first_claim: bool,
     pub(super) claim_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) claim_refused: bool,
+    pub(super) occupied_slots: Vec<String>,
     pub(super) finish_fails: bool,
     pub(super) lifecycle_fails: bool,
     pub(super) executor_kind: Option<ExecutorKind>,
@@ -430,6 +440,9 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let (authorized_tx, authorized) = mpsc::unbounded_channel();
     let claim_held = Arc::new(AtomicBool::new(options.claim_gate.is_some()));
     let current_connection = Arc::new(std::sync::Mutex::new(initial_connection(&options)));
+    let occupied_slots = Arc::new(std::sync::Mutex::new(
+        options.occupied_slots.into_iter().collect::<HashSet<_>>(),
+    ));
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let artifact_attempts = Arc::new(AtomicUsize::new(0));
@@ -441,6 +454,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         outbound: Arc::new(Mutex::new(outbound)),
         authorized: authorized_tx,
         current_connection: Arc::clone(&current_connection),
+        occupied_slots: Arc::clone(&occupied_slots),
         result_gate: options.result_gate,
         result_gate_used: Arc::new(AtomicBool::new(false)),
         progress_gate: options.progress_gate,
@@ -519,6 +533,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         claim_gate: options.claim_gate,
         claim_held,
         current_connection,
+        occupied_slots,
         archive_fails,
         archive_attempts,
         artifact_attempts,

@@ -13,6 +13,8 @@ pub enum StoreError {
     InvalidTransition,
     #[error("the task already has a committed claim")]
     AlreadyClaimed,
+    #[error("the worker Slot already holds an active claim")]
+    SlotOccupied,
     #[error("an older report observation stamp was rejected")]
     StaleWrite,
     #[error("the lifecycle report sequence skips a value")]

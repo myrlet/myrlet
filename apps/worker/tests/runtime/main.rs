@@ -21,4 +21,5 @@ mod worker_retention;
 mod worker_round_tool_metrics;
 mod worker_session;
 mod worker_shim_recovery;
+mod worker_slot_avoidance;
 mod worker_space_prompt;

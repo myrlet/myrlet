@@ -106,7 +106,7 @@ async fn a_busy_slot_refuses_a_second_task_and_release_frees_it() {
     // The first Task still holds `slot-1`, so the Slot is busy at the Hub.
     let busy = store.claim_task(worker(), claim(&second.id), T0).await;
     assert!(
-        matches!(busy, Err(StoreError::InvalidTransition)),
+        matches!(busy, Err(StoreError::SlotOccupied)),
         "one Slot runs one Task: {busy:?}"
     );
 

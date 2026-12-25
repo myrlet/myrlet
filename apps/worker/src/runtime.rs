@@ -64,6 +64,7 @@ use worker_sdk::session::HandshakeError;
 use worker_sdk::tls::{self, TlsError};
 use worker_sdk::wss::WssError;
 
+use claims::SlotAvoidance;
 use registry::ActiveTaskRegistry;
 use session_coordinator::SessionCoordinator;
 
@@ -100,6 +101,8 @@ pub(super) struct RuntimeCore {
     pub(super) tls: Arc<rustls::ClientConfig>,
     /// Current connection token, pending claim, and drain flag, decided as one step.
     pub(super) session: SessionCoordinator,
+    /// Process-local Slots the Hub recently refused as occupied.
+    pub(super) slot_avoidance: SlotAvoidance,
     pub(super) reconnect: Notify,
     pub(super) shutting_down: AtomicBool,
     /// Per-Task Activity, and reconciliation lock.
@@ -156,6 +159,7 @@ impl WorkerRuntime {
                 reporter: Arc::new(reporter),
                 tls: tls_config,
                 session: SessionCoordinator::default(),
+                slot_avoidance: SlotAvoidance::default(),
                 reconnect: Notify::new(),
                 shutting_down: AtomicBool::new(false),
                 registry: ActiveTaskRegistry::default(),

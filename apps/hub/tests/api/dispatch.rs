@@ -121,6 +121,35 @@ async fn ineligible_slots_and_unmet_capabilities_are_claim_conflicts() {
     );
 }
 
+#[tokio::test]
+async fn a_claim_for_a_busy_slot_returns_slot_occupied() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, connection) = hub.enrolled().await;
+    let first = queued_task(&hub, "busy-first", "Busy first").await;
+    let second = queued_task(&hub, "busy-second", "Busy second").await;
+
+    let claimed = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&first),
+        )
+        .await;
+    assert_eq!(claimed.0, 200, "{}", claimed.1);
+
+    let busy = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &credential,
+            &connection,
+            &claim_body(&second),
+        )
+        .await;
+    assert_eq!(busy.0, 409, "{}", busy.1);
+    assert_eq!(busy.1["error"], "SlotOccupied");
+}
+
 /// A Task beyond the first bounded scan page is reached by a later pass even though the
 /// first hundred queued Tasks stay ineligible for the only online Worker.
 ///

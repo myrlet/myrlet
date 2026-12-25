@@ -93,6 +93,15 @@ pub async fn start_with_oversized_first_claim() -> StubHub {
     .await
 }
 
+/// Start a stub Hub that refuses the given Slots with `409 SlotOccupied`.
+pub async fn start_with_occupied_slots(slots: &[&str]) -> StubHub {
+    launch(Options {
+        occupied_slots: slots.iter().map(|slot| (*slot).to_owned()).collect(),
+        ..Options::default()
+    })
+    .await
+}
+
 /// Start a stub Hub whose claims are always refused as already held by another Worker.
 pub async fn start_with_refused_claim() -> StubHub {
     launch(Options {

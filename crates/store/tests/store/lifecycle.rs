@@ -473,7 +473,7 @@ async fn a_cancelled_claim_still_blocks_its_slot_until_finish() {
     let other = submit(&store, "other", definition("other")).await;
     let refused = store.claim_task(worker(), claim(&other.id), T0).await;
     assert!(
-        matches!(refused, Err(StoreError::InvalidTransition)),
+        matches!(refused, Err(StoreError::SlotOccupied)),
         "a protective claim retains its Slot: {refused:?}"
     );
     assert_eq!(
