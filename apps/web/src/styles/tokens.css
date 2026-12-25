@@ -101,7 +101,7 @@
 
 /* Keep full touch targets on phones and hybrid devices. */
 @media (min-width: 640px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-  :where(.workspace-root, .bench, .workspace-list-panel, .ui-popup) {
+  :where(.workspace-root, .bench, .workspace-list-panel, .ui-popup, .ui-dialog, .dialog-panel) {
     --workbench-control-min: var(--control-default);
     --workbench-row-min: var(--surface-row-height);
   }

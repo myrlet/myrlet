@@ -57,9 +57,22 @@
 
 .status-badge[data-tone="cancelled"] { color: var(--status-cancelled-fg); }
 
-.status-badge[data-tone="online"] { color: var(--status-online-fg); background: var(--status-online-bg); border-color: var(--status-online-border); }
+.status-badge[data-tone="online"] {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.status-badge[data-tone="online"] .connection-dot { color: var(--status-online-fg); }
 
-.status-badge[data-tone="offline"] { color: var(--status-offline-fg); background: var(--status-offline-bg); border-color: var(--status-offline-border); }
+.status-badge[data-tone="offline"] {
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+}
 
 .status-badge[data-tone="revoked"] { color: var(--status-revoked-fg); background: var(--status-revoked-bg); border-color: var(--status-revoked-border); }
 
@@ -88,7 +101,8 @@
 .connection-dot[data-state="online"] { color: var(--status-online-fg); }
 .connection-dot[data-state="offline"] { color: var(--status-offline-fg); }
 
-.connection-pill[data-state="connected"] { color: var(--status-online-fg); background: var(--status-online-bg); border-color: var(--status-online-border); }
+.connection-pill[data-state="connected"] { border: 0; background: transparent; padding: 0; color: var(--text-secondary); }
+.connection-pill[data-state="connected"] .connection-dot { color: var(--status-online-fg); }
 
 .connection-pill[data-state="connecting"], .connection-pill[data-state="reconnecting"] {
   color: var(--status-queued-fg);

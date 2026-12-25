@@ -31,7 +31,7 @@
   border-radius: var(--radius-lg);
   transition: background-color var(--duration-fast) var(--ease-out);
 }
-.inbox-item[data-open] { background: var(--bg-canvas); box-shadow: inset 2px 0 var(--accent); }
+.inbox-item[data-open] { background: var(--bg-canvas); }
 .inbox-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

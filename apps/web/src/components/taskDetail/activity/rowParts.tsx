@@ -53,7 +53,7 @@ const clock = new Intl.DateTimeFormat(undefined, {
   second: "2-digit",
 });
 
-export function ActivityTime({
+function ActivityTime({
   ms,
   source,
   timeSource,

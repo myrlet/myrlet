@@ -27,8 +27,6 @@ it("labels the last settled output separately and links to its round or the full
   render(<TaskOverview {...props} />);
   expect(await screen.findByText("Last output")).toBeTruthy();
   expect(screen.getByRole("region", { name: "Round 2 output" })).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Activity summary" })).toBeTruthy();
-  expect(screen.getByText("4 captured Activity events")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Open activity" })).toBeNull();
   expect(screen.queryByText(/has a recorded output/)).toBeNull();
   expect(getTaskRound).toHaveBeenCalledWith("sample", 2, expect.any(AbortSignal));

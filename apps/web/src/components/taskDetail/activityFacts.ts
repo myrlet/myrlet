@@ -25,15 +25,6 @@ export const ACTIVITY_FILTERS: readonly { id: ActivityFilter; label: string }[] 
   { id: "all", label: "All" },
 ];
 
-const LOG_KINDS: Record<ActivityKind, string> = {
-  lifecycle: "sys", message: "msg", error: "err", notification: "note", backgroundTask: "job",
-  reasoning: "think", toolCall: "tool", unknown: "other", output: "out", omitted: "omit",
-};
-
-export function logKind(item: ActivityItem) {
-  return reportedError(item) ? "err" : LOG_KINDS[item.kind];
-}
-
 /** The lifecycle status of an item, if its kind carries one. */
 export function itemStatus(item: ActivityItem): ActivityStatus | null {
   switch (item.kind) {

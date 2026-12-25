@@ -58,10 +58,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-well);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .capability-add-actions { display: flex; justify-content: flex-end; }
@@ -89,33 +89,6 @@
 .capability-skeleton-row { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border-bottom: 1px solid var(--border-subtle); }
 
 .capability-skeleton-row:last-child { border-bottom: 0; }
-
-.skeleton-line {
-  display: block;
-  height: 9px;
-  border-radius: var(--radius-xs);
-  background: linear-gradient(
-    90deg,
-    var(--bg-well) 0%,
-    var(--bg-hover) 45%,
-    var(--bg-well) 90%
-  );
-  background-size: 220% 100%;
-  animation: skeleton-shimmer 1.4s linear infinite;
-}
-
-.skeleton-line[data-width="30%"] { width: 30%; }
-
-.skeleton-line[data-width="70%"] { width: 70%; }
-
-@keyframes skeleton-shimmer {
-  from { background-position: 100% 0; }
-  to { background-position: -100% 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .skeleton-line { animation: none; }
-}
 
 .settings-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--bg-surface); }
 

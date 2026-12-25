@@ -4,13 +4,56 @@
 /* Anchoring to the first visible row would move the live end on expansion. */
 .log-stream[data-pinned] { overflow-anchor: none; }
 .bench .log-stream .activity-controls-unified {
+  position: sticky;
   top: 0;
+  z-index: var(--z-chrome);
+  background: var(--bg-surface);
   display: flex;
   align-items: stretch;
   flex-flow: column nowrap;
   gap: var(--space-1);
   padding-block: var(--space-1) var(--space-2);
   border: 0;
+}
+.log-controls-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.activity-error-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+.activity-error-pill[aria-pressed="true"] {
+  background: var(--status-cancelled-fg);
+  color: var(--bg-surface);
+}
+.activity-filter-select {
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  cursor: pointer;
+  outline: none;
+  transition: var(--transition-colors);
+}
+.activity-filter-select:hover,
+.activity-filter-select:focus-visible {
+  border-color: var(--border-default);
+  color: var(--text-primary);
 }
 .activity-controls-unified[data-flow] { position: static; }
 .bench .log-stream .activity-controls-unified[hidden] { display: none; }
@@ -57,94 +100,184 @@
 @media (min-width: 640px) {
   .bench .log-controls .activity-count[data-redundant] { display: none; }
 }
-.activity-spark {
-  position: relative;
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  height: var(--workbench-control-min);
-  cursor: crosshair;
-  touch-action: none;
-  user-select: none;
-}
-.activity-spark i { width: 2px; background: var(--text-muted); opacity: 0.42; border-radius: 1px; pointer-events: none; }
-.spark-window {
-  position: absolute;
-  min-width: var(--space-1);
-  bottom: 0;
-  height: 2px;
-  background: var(--text-secondary);
-  border-radius: var(--radius-pill);
-  pointer-events: none;
-}
-.activity-spark i[data-message] { opacity: 1; background: var(--status-dispatched-fg); }
-.activity-spark i[data-active] { opacity: 1; background: var(--text-primary); }
-.activity-spark i[data-error] { background: var(--status-cancelled-fg); opacity: 0.86; }
-.spark-preview {
-  position: absolute;
-  pointer-events: none;
-  top: 100%;
-  width: max-content;
-  max-width: min(100%, 380px);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-popover);
-  background: var(--bench-raised);
-  padding: var(--space-2) var(--space-3);
-  font: 11px/1.5 var(--font-mono);
-  color: var(--text-secondary);
-}
-.spark-preview[data-above] { top: auto; bottom: calc(100% + var(--space-1)); }
 .log-stream .activity-list { isolation: isolate; --activity-inline-inset: var(--space-3); padding: 0; margin: 0; list-style: none; }
-/* A section stays in the same scrollport as its events. The next time
-   stamp pushes the current one off the edge below the Activity controls. */
-.activity-round-events { list-style: none; margin: 0; padding: 0; }
-.activity-round > summary, .activity-unattributed > span {
+/* AffectUI Outcome-First Run Timeline:
+   Each Round shows its header + mini step progress bar + visible outcome,
+   with execution trace tucked into a quiet collapsible pill (latest expanded). */
+.activity-round-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.activity-list > li:last-child .activity-round-turn { border-bottom: 0; }
+.activity-round-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.activity-round-top {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  min-height: var(--workbench-row-min);
-  padding: var(--space-1) var(--space-3);
-  margin-block: var(--space-2) var(--space-1);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  color: var(--text-muted);
-  font: 500 var(--type-fact)/1.4 var(--font-sans);
   white-space: nowrap;
-  background: var(--bg-canvas);
 }
-@container reader (max-width: 460px) {
-  .activity-round > summary { flex-wrap: wrap; row-gap: 2px; }
-  .activity-round-preview { flex-basis: 100%; order: 10; }
+.activity-round-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-finished-fg);
+  flex: none;
 }
-.activity-round > summary {
-  position: sticky;
-  top: var(--activity-top, 0);
-  scroll-margin-top: var(--activity-top, 0);
-  z-index: var(--z-canvas);
+.activity-round-turn[data-open] .activity-round-dot { background: var(--status-running-fg); }
+.activity-round-turn[data-has-errors] .activity-round-dot { background: var(--status-cancelled-fg); }
+.activity-round-time { color: var(--text-primary); font-weight: 600; font-size: var(--type-body); }
+.activity-round-stamp { color: var(--text-muted); font-size: var(--type-meta); }
+.activity-round-metrics {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+.activity-round-step-meter,
+.activity-round-tok-meter,
+.activity-round-dur-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.activity-round-step-segs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.activity-round-step-segs i {
+  display: block;
+  width: 7px;
+  height: 4px;
+  border-radius: 1.5px;
+  background: var(--border-subtle);
+}
+.activity-round-step-segs i[data-done] { background: var(--status-finished-fg); }
+.activity-round-turn[data-open] .activity-round-step-segs i[data-done] { background: var(--accent); }
+.activity-round-tok-bar {
+  display: inline-flex;
+  width: 34px;
+  height: 4px;
+  gap: 1px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.activity-round-tok-bar i { display: block; height: 100%; }
+.activity-round-trigger {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 2px 0 0;
+  padding-inline-start: calc(7px + var(--space-2));
+  color: var(--text-muted);
+  font-size: var(--type-fact);
+  line-height: 1.45;
+}
+.activity-round-trigger svg { flex: none; transform: translateY(2px); opacity: 0.75; }
+.activity-round-trigger span {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.activity-round-outcome {
+  margin: 0;
+  padding-inline-start: calc(7px + var(--space-2));
+  color: var(--text-primary);
+  font-size: var(--type-body);
+  line-height: 1.6;
+}
+.activity-round-more-link {
+  margin-inline-start: var(--space-2);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: 500 var(--type-meta)/1 var(--font-sans);
   cursor: pointer;
+  transition: var(--transition-colors);
+}
+.activity-round-more-link:hover { color: var(--accent); }
+.activity-round-trace {
+  padding-inline-start: calc(7px + var(--space-2));
+}
+.activity-trace-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   list-style: none;
-  transition: background-color var(--duration-fast) var(--ease-out);
+  cursor: pointer;
   &::-webkit-details-marker { display: none; }
-  &:is(:hover, :focus-visible) { background: var(--bg-hover); }
-  & > svg { flex: none; transition: transform var(--duration-fast) var(--ease-out); }
 }
-.activity-round[open] > summary > svg { transform: rotate(90deg); }
-.activity-round-time { color: var(--text-primary); font-weight: 600; }
-.activity-round-preview { color: var(--text-secondary); font-weight: 400; flex: 1; }
-.activity-round-count, .activity-round-errors { flex: none; color: var(--text-muted); font-size: var(--type-meta); }
-.activity-round-errors { color: var(--status-cancelled-fg); }
-.activity-round[open] .activity-round-preview { visibility: hidden; }
+.activity-trace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  transition: var(--transition-colors);
+}
+.activity-trace-bar:hover .activity-trace-pill { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-default); }
+.activity-trace-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-muted);
+}
+.activity-round-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+.activity-round-trace[open] > .activity-trace-bar .activity-round-chevron { transform: rotate(90deg); }
+.activity-round-events {
+  list-style: none;
+  margin: var(--space-2) 0 0 8px;
+  padding: 0 0 0 var(--space-3);
+  border-inline-start: 1px solid var(--border-subtle);
+}
+.activity-round-errors { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--status-cancelled-fg); font-weight: 500; }
+.activity-round-summary-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-inline-start: calc(7px + var(--space-2));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+  font-size: var(--type-fact);
+}
+.activity-round-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  font-weight: 600;
+}
 @media (prefers-reduced-motion: reduce) {
-  .activity-round > summary, .activity-round > summary > svg { transition: none; }
+  .activity-round-chevron { transition: none; }
 }
-.activity-round-errors { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--status-cancelled-fg); }
 .activity-round-events .log-line { scroll-margin-top: calc(var(--activity-top, 0px) + 40px); }
 .turn-boundary {
   display: flex;
@@ -225,9 +358,9 @@
 .log-stream .activity-row > button.log-line:is(:hover, [aria-expanded="true"]) { background-color: var(--bg-hover); }
 .log-stream [data-kind="message"] .log-kind, .log-stream [data-status="running"] .log-status { color: var(--accent); }
 .log-stream [data-status="incomplete"] .log-status { color: var(--status-queued-fg); }
-.log-stream [data-error] > .log-line { box-shadow: inset 2px 0 var(--status-cancelled-fg); }
+.log-stream [data-error] > .log-line { background-color: color-mix(in srgb, var(--status-cancelled-bg) 55%, transparent); }
 .log-summary { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.log-stream [aria-current="true"] > .log-line { box-shadow: inset 2px 0 0 var(--accent); background-color: var(--accent-soft); }
+.log-stream [aria-current="true"] > .log-line { background-color: var(--accent-soft); }
 .log-line[aria-expanded="true"] .log-summary { color: var(--text-primary); font-weight: 500; }
 .log-stream [data-error] > .log-line :is(.log-kind, .log-tool, .log-summary) { color: var(--status-cancelled-fg); }
 .activity-trailing-group { display: inline-flex; gap: var(--space-2); }
@@ -235,8 +368,7 @@
   margin: var(--space-1) 0 var(--space-3) var(--activity-inline-inset);
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
-  border-left: 2px solid var(--border-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   padding: var(--space-3);
   overflow-wrap: anywhere;
   gap: var(--space-2);
@@ -309,7 +441,6 @@
 .batch-preview { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); color: var(--text-primary); }
 .log-stream [data-status="running"]:not([data-error]) > .log-line {
   background: var(--accent-soft);
-  box-shadow: inset 2px 0 var(--accent);
   color: var(--text-primary);
 }
 .log-stream [data-kind="output"] > .log-line { color: var(--text-primary); font-weight: 550; }
@@ -423,7 +554,7 @@
   background: var(--border-default);
   pointer-events: none;
 }
-.log-stream .activity-row[aria-current="true"] > .log-line { background: var(--accent-soft); box-shadow: inset 2px 0 var(--accent); }
+.log-stream .activity-row[aria-current="true"] > .log-line { background: var(--accent-soft); }
 
 @media (pointer: coarse) {
   .tool-duration-item, .activity-util-btn { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }

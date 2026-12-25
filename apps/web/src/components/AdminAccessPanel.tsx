@@ -19,6 +19,7 @@ import type {
 } from "../api/types";
 import { formatTimestamp } from "../format";
 import { SettingsDialog } from "../shared/ui/SettingsDialog";
+import { SettingsListSkeleton } from "../shared/ui/Skeleton";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface AdminAccessPanelProps {
@@ -179,7 +180,7 @@ export function AdminAccessPanel({
           <ShieldCheck size={14} aria-hidden="true" />
           <span className="field-label">CLI credentials</span>
           <Button
-            variant="primary" size="sm"
+            variant="primary" size="sm" className="ml-auto"
             onClick={() => void issue()}
             disabled={busy === "issue"}
           >
@@ -187,7 +188,9 @@ export function AdminAccessPanel({
             Issue credential
           </Button>
         </div>
-        {state.credentials.length === 0 ? (
+        {state.credentials.length === 0 && state.loading ? (
+          <SettingsListSkeleton label="Loading credentials…" />
+        ) : state.credentials.length === 0 ? (
           <p className="settings-hint">No Admin CLI credential is issued.</p>
         ) : (
           <ul className="settings-rows">
@@ -237,12 +240,6 @@ export function AdminAccessPanel({
             ))}
           </ul>
         )}
-      </div>
-
-      <div className="dialog-footer">
-        <Button onClick={onClose}>
-          Close
-        </Button>
       </div>
     </SettingsDialog>
   );

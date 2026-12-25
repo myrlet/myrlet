@@ -8,6 +8,7 @@ import { HubApiError } from "../api/http";
 import { describeHubError } from "../api/errors";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { Dialog } from "../shared/ui/Dialog";
+import { WebhookListSkeleton } from "../shared/ui/Skeleton";
 
 function Outcome({ receipt }: { receipt: WebhookTestResponse }) {
   const { statusCode, error, latencyMs } = receipt;
@@ -88,11 +89,10 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
         <label htmlFor="webhook-id">Webhook ID</label>
         <div className="webhook-test">
           <input id="webhook-id" className="input mono" list="recent-webhooks" autoComplete="off" value={target} disabled={sending}
-            placeholder="Configured ID" aria-describedby="webhook-hint" onChange={e => { setTarget(e.target.value); setTest(undefined); setTestError(""); }} />
+            placeholder="Configured ID" onChange={e => { setTarget(e.target.value); setTest(undefined); setTestError(""); }} />
           <datalist id="recent-webhooks">{[...new Set(receipts?.map(item => item.webhookId))].map(value => <option key={value} value={value} />)}</datalist>
           <Button disabled={!valid || sending} onClick={sendTest}>{sending ? "Sending…" : "Send test"}</Button>
         </div>
-        <p className="dialog-description" id="webhook-hint">Sends one Standard Webhooks webhook.test delivery synchronously, even to a disabled endpoint.</p>
         {id && !valid && <p role="alert">Use up to 64 lowercase letters, digits, dots, underscores or hyphens. Start with a letter or digit.</p>}
         {testError && <p role="alert">{testError}</p>}
         {test && <p role="status">{test.webhookId} · <Outcome receipt={test} /></p>}
@@ -100,7 +100,7 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
       <section aria-label="Recent deliveries">
         <h3>Recent deliveries</h3>
         {error && <p role="alert">{error}</p>}
-        {loading && <p role="status">Loading deliveries…</p>}
+        {loading && !receipts && <WebhookListSkeleton />}
         {!loading && !error && !receipts?.length && <p className="text-muted">No recent delivery receipts.</p>}
         {receipts?.map(item => <article key={`${item.webhookId}/${item.eventId}`}>
           <time title={formatTimestamp(item.timestampMs)}>{formatCompactDateTime(item.timestampMs)}</time>

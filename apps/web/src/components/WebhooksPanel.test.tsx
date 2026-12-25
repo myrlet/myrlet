@@ -49,5 +49,4 @@ it("describes unified Standard Webhooks receipts across static, test, and dynami
   expect(description.textContent).toContain("static hub.yaml endpoints");
   expect(description.textContent).toContain("dynamic MCP Events subscriptions");
   expect(description.textContent).toContain("most recent 50 completed receipts");
-  expect(screen.getByText(/one Standard Webhooks webhook.test delivery/)).toBeTruthy();
 });

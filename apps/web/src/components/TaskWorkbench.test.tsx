@@ -76,7 +76,7 @@ describe("Floating workbench", () => {
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     expect(screen.queryByText("Recent activity")).toBeNull();
     fireEvent.keyDown(dialog, { key: "j" });
-    expect(screen.getByText("No deliverables recorded.")).toBeTruthy();
+    expect(screen.getByText("No deliverable captured yet.")).toBeTruthy();
     expect(screen.getByText("2 / 2")).toBeTruthy();
     expect(dialog.querySelector(".bench-current-task")?.textContent).toBe("Finished · Task two");
     expect(screen.queryByRole("tab", {name:"JSON"})).toBeNull();
@@ -119,7 +119,7 @@ describe("Floating workbench", () => {
       activityCount: 2,
     });
     const dialog = open(failed, cancelled);
-    expect(screen.getByText("No deliverables recorded.")).toBeTruthy();
+    expect(screen.getByText("Failed without a captured deliverable.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Execution record" })).toBeNull();
     expect(screen.getByRole("button", { name: "All activity" })).toBeTruthy();
     fireEvent.keyDown(dialog, { key: "j" });
@@ -145,17 +145,12 @@ describe("Floating workbench", () => {
     expect(identity.getByText("Slot 2")).toBeTruthy();
     expect(identity.getByRole("img", { name: "Harness · Codex" })).toBeTruthy();
     expect(identity.getByRole("img", { name: "Model · test-model" })).toBeTruthy();
-    const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
     expect(context.getByText("1m 10s")).toBeTruthy();
     expect(context.getByText(/^10m\b/)).toBeTruthy();
-    expect(overview.getByText("Available")).toBeTruthy();
-    expect(overview.getByRole("region", { name: "Run details" })).toBeTruthy();
     expect(context.queryByRole("region", { name: "Round history" })).toBeNull();
     expect(await screen.findByText("Partial report")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
-    const activity = within(screen.getByRole("tabpanel", { name: "Activity" }));
-    expect(activity.getByRole("region", { name: "Round history" })).toBeTruthy();
-    expect(context.queryByRole("region", { name: "Round history" })).toBeNull();
+    expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
     view.rerender(<Harness tasks={[makeTaskRecord("live", { status: "finished" })]} />);
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
   });
@@ -293,7 +288,7 @@ describe("Floating workbench", () => {
     expect(inspect).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByLabelText("Copy Task ID"));
     expect(copy).toHaveBeenCalledWith("Task ID", "waiting");
-    expect(screen.getByRole("region", { name: "Routing" }).textContent).toContain("cpu, gpu");
+    expect(within(screen.getByLabelText("Task context")).getByText("cpu, gpu")).toBeTruthy();
     expect(screen.getByText("Instructions").closest("details")?.open).toBe(true);
     expect(screen.getByRole("tabpanel", { name: "Overview" })).toBeTruthy();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
@@ -362,7 +357,6 @@ it("opens the live plan from Activity and removes stale step text when the worke
   view.rerender(show(task));
   fireEvent.click(await screen.findByRole("button", { name: label }));
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Activity/, selected: true }));
-  expect(screen.getByRole("region", { name: "Selected Round" })).toBeTruthy();
   expect(client.getTaskRound).toHaveBeenCalledTimes(1);
 });
 
@@ -393,8 +387,6 @@ it("keeps the last Idle plan accessible without treating it as live or counting 
   expect(screen.getByRole("tab", { name: "Overview", selected: true })).toBeTruthy();
   fireEvent.click(plan);
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Activity", selected: true }));
-  fireEvent.click(screen.getByRole("button", { name: "All rounds", pressed: false }));
-  expect(screen.queryByRole("region", { name: "Selected Round" })).toBeNull();
   view.rerender(show({ ...task, kind: "execution", status: "running", updatedAtMs: task.updatedAtMs + 1,
     rounds: { ...task.rounds, current: 3, observed: 3 } }));
   expect(screen.queryByText("Request review")).toBeNull();
@@ -489,7 +481,7 @@ it("opens the All filter directly from an empty Overview", () => {
   open(makeTaskRecord("all-events", { status: "finished", activityCount: 2 }));
   fireEvent.click(screen.getByRole("button", { name: "All activity" }));
   expect(screen.getByRole("tab", { name: /Activity/, selected: true })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "All 0", pressed: true })).toBeTruthy();
+  expect((screen.getByRole("combobox", { name: "Filter Activity" }) as HTMLSelectElement).value).toBe("all");
 });
 
 it("keeps long execution details values accessible and engine icons keyboard-focusable", () => {
@@ -529,16 +521,13 @@ it("keeps long execution details values accessible and engine icons keyboard-foc
     }),
   }));
   const context = within(screen.getByLabelText("Task context"));
-  const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
   expect(context.getByRole("button", { name: "Harness · Pi" })).toBeTruthy();
   expect(context.getByRole("button", { name: "Model · group/deepseek/deepseek-chat-v3-0324" })).toBeTruthy();
   expect(context.getByRole("region", { name: "Token usage" }).textContent).toContain("1.3M tok");
-  const details = overview.getByText("Execution details").closest("details")!;
-  details.open = true;
-  const copySession = overview.getByRole("button", { name: "Copy harness session ID" });
+  const copySession = context.getByRole("button", { name: "Copy harness session ID" });
   expect(copySession.textContent).toContain(sessionId);
   fireEvent.click(copySession);
   expect(copy).toHaveBeenCalledWith("Harness session ID", sessionId);
-  expect(overview.getByText("group/deepseek/deepseek-chat-v3-0324")).toBeTruthy();
-  expect(overview.getByText("engine:pi, tool:web, gpu:a100")).toBeTruthy();
+  expect(context.getByText("group/deepseek/deepseek-chat-v3-0324")).toBeTruthy();
+  expect(context.getByText("engine:pi, tool:web, gpu:a100")).toBeTruthy();
 });

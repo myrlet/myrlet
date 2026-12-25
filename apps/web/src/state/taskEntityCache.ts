@@ -18,11 +18,17 @@ interface CacheEntry<T> {
   readonly storedAtMs: number;
 }
 
+interface InFlightEntry<T = unknown> {
+  readonly promise: Promise<T>;
+  readonly controller: AbortController;
+  refs: number;
+}
+
 interface SessionCache {
   readonly tasks: Map<string, CacheEntry<GetTaskResponse>>;
   readonly rounds: Map<string, CacheEntry<RoundDetail>>;
   readonly roundLists: Map<string, CacheEntry<GetTaskRoundsResponse>>;
-  readonly inFlight: Map<string, Promise<unknown>>;
+  readonly inFlight: Map<string, InFlightEntry>;
   epoch: number;
 }
 
@@ -44,20 +50,42 @@ function sessionFor(client: HubClient): SessionCache {
   return cache;
 }
 
-function withAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) {
+function subscribeInFlight<T>(
+  cache: SessionCache,
+  key: string,
+  entry: InFlightEntry<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) {
     return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
   }
+  entry.refs += 1;
+  if (!signal) {
+    return entry.promise;
+  }
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.refs -= 1;
+      if (entry.refs <= 0) {
+        if (cache.inFlight.get(key) === entry) cache.inFlight.delete(key);
+        entry.controller.abort();
+      }
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
     signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
+    entry.promise.then(
       (value) => {
+        if (settled) return;
+        settled = true;
         signal.removeEventListener("abort", onAbort);
         resolve(value);
       },
       (err) => {
+        if (settled) return;
+        settled = true;
         signal.removeEventListener("abort", onAbort);
         reject(err);
       },
@@ -113,14 +141,16 @@ export function readCachedTask(
   const cache = sessionFor(client);
   const hit = cache.tasks.get(taskId);
   if (hit && Date.now() - hit.storedAtMs <= ttlMs) {
-    return withAbort(Promise.resolve(hit.value), signal);
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    return Promise.resolve(hit.value);
   }
   const key = `task:${taskId}`;
-  let pending = cache.inFlight.get(key) as Promise<GetTaskResponse> | undefined;
-  if (!pending) {
+  let entry = cache.inFlight.get(key) as InFlightEntry<GetTaskResponse> | undefined;
+  if (!entry) {
     const startEpoch = cache.epoch;
-    pending = client
-      .getTask(taskId, signal)
+    const controller = new AbortController();
+    const promise = client
+      .getTask(taskId, controller.signal)
       .then((res) => {
         if (cache.epoch === startEpoch) {
           cache.tasks.set(taskId, { value: res, storedAtMs: Date.now() });
@@ -128,11 +158,12 @@ export function readCachedTask(
         return res;
       })
       .finally(() => {
-        if (cache.inFlight.get(key) === pending) cache.inFlight.delete(key);
+        if (cache.inFlight.get(key)?.promise === promise) cache.inFlight.delete(key);
       });
-    cache.inFlight.set(key, pending);
+    entry = { promise, controller, refs: 0 };
+    cache.inFlight.set(key, entry);
   }
-  return withAbort(pending, signal);
+  return subscribeInFlight(cache, key, entry, signal);
 }
 
 export function readCachedTaskRound(
@@ -146,14 +177,16 @@ export function readCachedTaskRound(
   const roundKey = `${taskId}:${number}`;
   const hit = cache.rounds.get(roundKey);
   if (hit && Date.now() - hit.storedAtMs <= ttlMs) {
-    return withAbort(Promise.resolve(hit.value), signal);
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    return Promise.resolve(hit.value);
   }
   const key = `round:${roundKey}`;
-  let pending = cache.inFlight.get(key) as Promise<RoundDetail> | undefined;
-  if (!pending) {
+  let entry = cache.inFlight.get(key) as InFlightEntry<RoundDetail> | undefined;
+  if (!entry) {
     const startEpoch = cache.epoch;
-    pending = client
-      .getTaskRound(taskId, number, signal)
+    const controller = new AbortController();
+    const promise = client
+      .getTaskRound(taskId, number, controller.signal)
       .then((res) => {
         if (cache.epoch === startEpoch) {
           cache.rounds.set(roundKey, { value: res, storedAtMs: Date.now() });
@@ -161,11 +194,12 @@ export function readCachedTaskRound(
         return res;
       })
       .finally(() => {
-        if (cache.inFlight.get(key) === pending) cache.inFlight.delete(key);
+        if (cache.inFlight.get(key)?.promise === promise) cache.inFlight.delete(key);
       });
-    cache.inFlight.set(key, pending);
+    entry = { promise, controller, refs: 0 };
+    cache.inFlight.set(key, entry);
   }
-  return withAbort(pending, signal);
+  return subscribeInFlight(cache, key, entry, signal);
 }
 
 export function readCachedTaskRounds(
@@ -180,14 +214,16 @@ export function readCachedTaskRounds(
   const listKey = `${taskId}:${after ?? "start"}:${limit}`;
   const hit = cache.roundLists.get(listKey);
   if (hit && Date.now() - hit.storedAtMs <= ttlMs) {
-    return withAbort(Promise.resolve(hit.value), signal);
+    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    return Promise.resolve(hit.value);
   }
   const key = `rounds:${listKey}`;
-  let pending = cache.inFlight.get(key) as Promise<GetTaskRoundsResponse> | undefined;
-  if (!pending) {
+  let entry = cache.inFlight.get(key) as InFlightEntry<GetTaskRoundsResponse> | undefined;
+  if (!entry) {
     const startEpoch = cache.epoch;
-    pending = client
-      .getTaskRounds(taskId, after, limit, signal)
+    const controller = new AbortController();
+    const promise = client
+      .getTaskRounds(taskId, after, limit, controller.signal)
       .then((res) => {
         if (cache.epoch === startEpoch) {
           cache.roundLists.set(listKey, { value: res, storedAtMs: Date.now() });
@@ -195,9 +231,10 @@ export function readCachedTaskRounds(
         return res;
       })
       .finally(() => {
-        if (cache.inFlight.get(key) === pending) cache.inFlight.delete(key);
+        if (cache.inFlight.get(key)?.promise === promise) cache.inFlight.delete(key);
       });
-    cache.inFlight.set(key, pending);
+    entry = { promise, controller, refs: 0 };
+    cache.inFlight.set(key, entry);
   }
-  return withAbort(pending, signal);
+  return subscribeInFlight(cache, key, entry, signal);
 }

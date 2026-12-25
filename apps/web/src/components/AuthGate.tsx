@@ -14,7 +14,7 @@ import "../styles/auth-gate.css";
 
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { AlertCircle, Eye, EyeOff, ShieldCheck } from "lucide-react";
+import { AlertCircle, Eye, EyeOff } from "lucide-react";
 
 import { THEMES } from "../state/useAppearance";
 import type { Theme } from "../state/useAppearance";
@@ -77,7 +77,6 @@ export function AuthGate(props: AuthGateProps) {
         <span className="auth-brand">
           <BrandMark size={22} />
           <span className="brand-name">Myrlet</span>
-          <span className="auth-topbar-tagline">Task &amp; Worker Coordination</span>
         </span>
         <span className="header-spacer" />
         <span className="connection-pill" data-state="disconnected">
@@ -126,7 +125,6 @@ export function AuthGate(props: AuthGateProps) {
                   spellCheck={false}
                   required
                   autoFocus
-                  aria-describedby="auth-token-note"
                 />
                 <IconButton
                   onClick={toggleToken}
@@ -154,11 +152,6 @@ export function AuthGate(props: AuthGateProps) {
             </Button>
           </form>
 
-          <p className="auth-note" id="auth-token-note">
-            <ShieldCheck size={14} aria-hidden="true" />
-            <span>The Hub issues a separate HttpOnly session cookie after sign-in.</span>
-          </p>
-
           <details className="auth-help">
             <summary>Manage credentials on the Hub host</summary>
             <code>myrlet create password --local</code>
@@ -166,11 +159,6 @@ export function AuthGate(props: AuthGateProps) {
             <code>myrlet rotate password --local</code>
             <code>myrlet rotate webtoken --local</code>
           </details>
-
-          <div className="auth-footer">
-            <span>Hub-served workspace</span>
-            <span className="mono">API v1</span>
-          </div>
         </div>
       </main>
     </div>

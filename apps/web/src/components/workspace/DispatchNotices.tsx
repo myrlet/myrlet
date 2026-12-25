@@ -63,7 +63,7 @@ function CatchUp() {
   </section>;
 }
 
-export function DispatchNotices({ connected }: { connected: boolean }) {
+export function DispatchNotices({ connected, showAttention = true }: { connected: boolean; showAttention?: boolean }) {
   const { tasks, estimates, observations, inspect, messages } = useDispatchFacts();
   const { workers, factsById } = useTaskCardFacts();
   const nowMs = useTaskClock();
@@ -86,7 +86,7 @@ export function DispatchNotices({ connected }: { connected: boolean }) {
     const { low, disk } = resourceLevels(worker);
     if (low) issues.push({ text: `${workerLabel(worker)} ${Math.round(disk!)}% disk free`, action: () => openWorkersWorkbench(worker.workerId) });
   }
-  return <><CatchUp />{issues.length > 0 && <nav className="signal-strip attention" aria-label="Needs attention">
+  return <><CatchUp />{showAttention && issues.length > 0 && <nav className="signal-strip attention" aria-label="Needs attention">
     <CircleAlert size={13} />{issues.map(({ text, action }, i) => <button key={i} onClick={action}>{text}</button>)}
   </nav>}</>;
 }

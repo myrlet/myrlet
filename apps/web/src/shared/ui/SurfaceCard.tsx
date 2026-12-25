@@ -9,17 +9,19 @@ export function SurfaceCard({
 }: {
   readonly label?: string;
   readonly title?: ReactNode;
-  readonly tone?: "canvas" | "elevated";
+  readonly tone?: "canvas" | "elevated" | "flat";
   readonly className?: string;
   readonly children: ReactNode;
 }) {
   const toneClass =
-    tone === "elevated"
-      ? "bg-surface p-3"
-      : "bg-canvas p-4";
+    tone === "flat"
+      ? "bg-transparent p-0 border-0 rounded-none"
+      : tone === "elevated"
+        ? "bg-surface p-3 rounded-lg border border-subtle"
+        : "bg-canvas p-4 rounded-lg border border-subtle";
   return (
     <section
-      className={`ui-surface-card flex min-w-0 flex-col gap-2 rounded-lg border border-subtle ${toneClass} ${className}`.trim()}
+      className={`ui-surface-card flex min-w-0 flex-col gap-2 ${toneClass} ${className}`.trim()}
       data-tone={tone}
       aria-label={label}
     >
@@ -30,35 +32,5 @@ export function SurfaceCard({
       )}
       {children}
     </section>
-  );
-}
-
-export interface KeyValueItem {
-  readonly label: string;
-  readonly value: ReactNode;
-  readonly title?: string;
-  readonly mono?: boolean;
-  readonly className?: string;
-}
-
-export function KeyValueList({ items }: { readonly items: readonly KeyValueItem[] }) {
-  if (!items.length) return null;
-  return (
-    <dl className="ui-kv-list m-0 grid grid-cols-1 gap-1 text-xs tabular">
-      {items.map(({ label, value, title, mono, className }) => (
-        <div
-          key={label}
-          className={`flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 ${className ?? ""}`.trim()}
-        >
-          <dt className="flex-initial text-muted">{label}</dt>
-          <dd
-            className={`m-0 min-w-0 flex-1 break-words text-end text-ink ${mono ? "mono" : ""}`.trim()}
-            title={title}
-          >
-            {value}
-          </dd>
-        </div>
-      ))}
-    </dl>
   );
 }

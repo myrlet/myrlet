@@ -23,9 +23,9 @@
   }
   .worker-slots-view .slot-task-card:hover { transform: translateY(-1px); }
 }
-/* Progressive disclosure on regular cards: keep the static surface calm by
-   tucking dense step-dot strips and token tracks into expanded / Workbench views. */
-.atlas-node[data-density="regular"] .task-card-steps, .atlas-node[data-density="regular"] .token-track { display: none; }
+/* Progressive disclosure on regular cards: keep token tracks in expanded /
+   Workbench views while preserving step progress bars on the canvas. */
+.atlas-node[data-density="regular"] .token-track { display: none; }
 .atlas-node[data-density="regular"] .triage-footer { opacity: 0.78; transition: opacity var(--duration-fast) var(--ease-out); }
 .atlas-node[data-density="regular"]:is(:hover, :focus-within, [data-selected="true"]) .triage-footer { opacity: 1; }
 :is(.atlas-node, .worker-slots-view .slot-task-card)[data-status="held"] { border-style: dashed; border-color: var(--atlas-queued-amber-border); }

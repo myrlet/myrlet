@@ -73,14 +73,27 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
       fallbackRef={returnFocusRef}
       header={
         <div className="bench-nav fleet-nav flex items-center gap-2 text-muted">
-          <DialogClose aria-label={props.fromTask ? "Back to task" : "Back to canvas"}>
-            <ArrowLeft size={15} />{props.fromTask ? "Task" : "Canvas"}
-          </DialogClose>
-          <span>Workers</span>
+          {pairingOpen ? (
+            <>
+              <button type="button" onClick={() => setPairingOpen(false)}>
+                <ArrowLeft size={15} />Workers
+              </button>
+              <span>Pair a Worker</span>
+            </>
+          ) : (
+            <>
+              <DialogClose aria-label={props.fromTask ? "Back to task" : "Back to canvas"}>
+                <ArrowLeft size={15} />{props.fromTask ? "Task" : "Canvas"}
+              </DialogClose>
+              <span>Workers</span>
+            </>
+          )}
         </div>
       }
     >
-      <WorkersView {...props} access={access} onOpenPairing={() => setPairingOpen(true)} />
+      <div style={pairingOpen ? { display: "none" } : { display: "contents" }}>
+        <WorkersView {...props} access={access} onOpenPairing={() => setPairingOpen(true)} />
+      </div>
       {canManage && pairingOpen && (
         <PairingCard
           baseUrl={baseUrl}

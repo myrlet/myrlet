@@ -171,9 +171,9 @@ describe("Workers overlay focus management", () => {
     expect(detail()).toHaveAttribute("aria-label", "Alpha details");
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(within(panel).getByText("JSON"));
-    expect(screen.getByRole("dialog", { name: "Worker JSON" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Worker JSON" })).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Worker JSON" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Worker JSON" })).toBeNull();
     await waitFor(() => expect(workbench()).toBe(panel));
   });
 
@@ -203,17 +203,17 @@ describe("Workers pairing validation", () => {
     openPairing.focus();
     fireEvent.click(openPairing);
 
-    const dialog = await screen.findByRole("dialog", { name: "Pair a Worker" });
-    expect(within(dialog).getByLabelText(/Code lifetime/)).toHaveValue(600);
+    const pairing = await screen.findByRole("region", { name: "Pair a Worker" });
+    expect(within(pairing).getByLabelText(/Code lifetime/)).toHaveValue(600);
 
-    fireEvent.change(within(dialog).getByLabelText(/Code lifetime/), {
+    fireEvent.change(within(pairing).getByLabelText(/Code lifetime/), {
       target: { value: "0" },
     });
-    fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Enter a positive whole number of seconds.");
+    fireEvent.submit(pairing.querySelector("form") as HTMLFormElement);
+    expect(await within(pairing).findByRole("alert")).toHaveTextContent("Enter a positive whole number of seconds.");
 
-    fireEvent.keyDown(dialog, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: "Pair a Worker" })).toBeNull();
+    fireEvent.keyDown(pairing, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Pair a Worker" })).toBeNull();
     expect(panel).toBeInTheDocument();
     await waitFor(() => expect(openPairing).toHaveFocus());
   });
