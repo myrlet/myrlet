@@ -4,7 +4,7 @@
  * component unmounts without leaving a timer behind.
  */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CreateEnrollmentCodeResponse } from "../../api/types";
@@ -57,5 +57,43 @@ describe("PairingCard countdown", () => {
     view.unmount();
     act(() => vi.runOnlyPendingTimers());
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("sends autoApprove when toggled and displays the Auto-approve badge on issued codes", async () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    const view = render(
+      <PairingCard
+        baseUrl="http://hub.test"
+        issued={null}
+        busy={false}
+        onCreateEnrollmentCode={onCreate}
+        onCopyText={NOOP}
+        onClose={NOOP}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Auto-approve this Worker"));
+    fireEvent.click(screen.getByRole("button", { name: "Generate Pairing Code" }));
+    expect(onCreate).toHaveBeenCalledWith({
+      ttlSeconds: 600,
+      suggestedWorkerId: null,
+      autoApprove: true,
+    });
+
+    view.rerender(
+      <PairingCard
+        baseUrl="http://hub.test"
+        issued={{
+          enrollmentCode: "pair-auto-1",
+          expiresAtMs: Date.now() + 60_000,
+          suggestedWorkerId: null,
+          autoApprove: true,
+        }}
+        busy={false}
+        onCreateEnrollmentCode={onCreate}
+        onCopyText={NOOP}
+        onClose={NOOP}
+      />,
+    );
+    expect(screen.getByText("Auto-approve")).toBeTruthy();
   });
 });

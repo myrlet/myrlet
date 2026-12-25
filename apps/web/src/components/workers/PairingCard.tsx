@@ -27,6 +27,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   );
   const [lifetime, setLifetime] = useState("600");
   const [suggestedId, setSuggestedId] = useState("");
+  const [autoApprove, setAutoApprove] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const seenCode = useRef(false);
@@ -79,6 +80,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         <div className="pairing-code-line">
           <strong className="pair-code">{issued.enrollmentCode}</strong>
           <Button size="sm" onClick={() => onCopyText("pairing code", issued.enrollmentCode)}>Copy code</Button>
+          {issued.autoApprove ? <span className="hub-pill hub-pill-accent">Auto-approve</span> : null}
           <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
         </div>
         <span className="field-label">Enrollment command</span>
@@ -92,7 +94,13 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         const ttlSeconds = Number(lifetime);
         if (!Number.isSafeInteger(ttlSeconds) || ttlSeconds < 1) { setError("Enter a positive whole number of seconds."); return; }
         setError("");
-        try { await onCreateEnrollmentCode({ttlSeconds, suggestedWorkerId: suggestedId.trim() || null}); }
+        try {
+          await onCreateEnrollmentCode({
+            ttlSeconds,
+            suggestedWorkerId: suggestedId.trim() || null,
+            ...(autoApprove ? { autoApprove: true } : {}),
+          });
+        }
         catch (reason) { setError(describeIssueError(reason)); }
       }}>
         {seenCode.current && <p className="pairing-description">The previous code expired. Generate another to pair this host.</p>}
@@ -108,6 +116,15 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
           </div>
         </label>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="ABCDEFGHJKMNPQRT" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
+        <label className="flex items-center gap-2 text-sm cursor-pointer">
+          <input
+            type="checkbox"
+            checked={autoApprove}
+            onChange={(e) => setAutoApprove(e.target.checked)}
+            disabled={busy}
+          />
+          <span>Auto-approve this Worker</span>
+        </label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         <div className="pairing-action"><Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</Button></div>
       </form>}

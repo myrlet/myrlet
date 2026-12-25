@@ -10,6 +10,7 @@
 import type {
   AdminCredentialListResponse,
   AnswerInboxRequest,
+  IssueAdminCredentialRequest,
   IssueAdminCredentialResponse,
   CapabilityListResponse,
   CreateCapabilityRequest,
@@ -40,6 +41,7 @@ import type {
   ScheduleListResponse,
   SecurityTrustSettings,
   WebhookDeliveryReceipt,
+  WebhookListResponse,
   WebhookTestResponse,
   Space,
   SpaceGrant,
@@ -94,6 +96,10 @@ export class HubClient {
 
   constructor(options: HubClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
+  }
+
+  listWebhooks(signal?: AbortSignal): Promise<WebhookListResponse> {
+    return this.request("GET", "/v1/webhooks", { signal });
   }
 
   listWebhookDeliveries(signal?: AbortSignal): Promise<{ deliveries: WebhookDeliveryReceipt[] }> {
@@ -472,9 +478,15 @@ export class HubClient {
 
   /* --------------------------- Admin onboarding ------------------------ */
 
-  /** Issue one per-device Admin CLI credential; the secret is returned once. */
-  async issueAdminCredential(): Promise<IssueAdminCredentialResponse> {
-    return this.request<IssueAdminCredentialResponse>("POST", "/v1/admin/credentials");
+  /** Issue one per-device CLI/API credential; the secret is returned once. */
+  async issueAdminCredential(
+    request?: IssueAdminCredentialRequest,
+  ): Promise<IssueAdminCredentialResponse> {
+    return this.request<IssueAdminCredentialResponse>(
+      "POST",
+      "/v1/admin/credentials",
+      request ? { body: request } : undefined,
+    );
   }
 
   /** Issued Admin CLI credentials (never token material). */

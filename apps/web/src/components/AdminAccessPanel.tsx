@@ -15,6 +15,7 @@ import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
 import type {
   AdminCredentialSummary,
+  ApiCredentialTier,
   IssueAdminCredentialResponse,
 } from "../api/types";
 import { formatTimestamp } from "../format";
@@ -23,11 +24,24 @@ import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { SettingsListSkeleton } from "../shared/ui/Skeleton";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
+const MAX_LABEL_BYTES = 64;
+const TIER_LABELS: Readonly<Record<ApiCredentialTier, string>> = {
+  admin: "admin",
+  owner: "owner",
+  readonly: "readonly",
+};
+
+const encoder = new TextEncoder();
+function utf8Bytes(text: string): number {
+  return encoder.encode(text).length;
+}
+
 export interface AdminAccessPanelProps {
   readonly revision?: number;
   readonly open: boolean;
   readonly onClose: () => void;
   readonly client: HubClient | null;
+  readonly baseUrl?: string;
   readonly canManage?: boolean;
   readonly onCopyText?: (label: string, text: string) => void;
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
@@ -50,6 +64,7 @@ export function AdminAccessPanel({
   open,
   onClose,
   client,
+  baseUrl,
   canManage = true,
   onCopyText,
   returnFocusRef,
@@ -57,9 +72,17 @@ export function AdminAccessPanel({
 
   const [state, setState] = useState<AccessState>(EMPTY);
   const [issued, setIssued] = useState<IssueAdminCredentialResponse | null>(null);
+  const [tier, setTier] = useState<ApiCredentialTier>("admin");
+  const [label, setLabel] = useState("");
   const [confirmCloseIssued, setConfirmCloseIssued] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const { copied, flash } = useCopyFeedback();
+  const loginCmdCopy = useCopyFeedback();
+  const hubOrigin = (baseUrl && baseUrl.trim()) || (typeof window !== "undefined" ? window.location.origin : "");
+  const loginCommand = hubOrigin ? `myrlet login --hub-url ${hubOrigin}` : "myrlet login";
+  const trimmedLabel = label.trim();
+  const labelBytes = utf8Bytes(trimmedLabel);
+  const labelTooLong = labelBytes > MAX_LABEL_BYTES;
   const {
     value: confirmRevokeId,
     cancelRef: cancelRevokeRef,
@@ -103,6 +126,8 @@ export function AdminAccessPanel({
     if (open) {
       closeRevokeConfirm();
       setIssued(null);
+      setTier("admin");
+      setLabel("");
       setConfirmCloseIssued(false);
       void load();
     }
@@ -120,18 +145,20 @@ export function AdminAccessPanel({
   }
 
   const issue = async (): Promise<void> => {
-    if (!client) {
+    if (!client || labelTooLong) {
       return;
     }
     setBusy("issue");
     try {
-      const response = await client.issueAdminCredential();
+      const request = trimmedLabel ? { tier, label: trimmedLabel } : { tier };
+      const response = await client.issueAdminCredential(request);
       setIssued(response);
+      setLabel("");
       await load();
     } catch (error) {
       setState((current) => ({
         ...current,
-        error: describeHubError(error, "The Admin CLI credential could not be issued."),
+        error: describeHubError(error, "The CLI/API credential could not be issued."),
       }));
     } finally {
       setBusy(null);
@@ -175,10 +202,19 @@ export function AdminAccessPanel({
     flash();
   };
 
+  const copyLoginCommand = (): void => {
+    if (onCopyText) {
+      onCopyText("CLI login command", loginCommand);
+    } else {
+      void navigator.clipboard?.writeText(loginCommand).catch(() => undefined);
+    }
+    loginCmdCopy.flash();
+  };
+
   return (
     <SettingsDialog label="Admin access" onClose={requestClose} returnFocus={returnFocusRef}
       busy={state.loading} onRefresh={() => void load()}
-      description="Issue a new per-device Admin CLI credential, or revoke an issued one. The secret is shown once; only its verifier is stored. The shared Web login credential is never shown.">
+      description="Issue per-device CLI/API credentials scoped to admin, owner, or readonly, or revoke issued ones. The secret is shown once; only its verifier is stored. The shared Web login credential is never shown.">
       <div className="dialog-body">
         {state.error ? (
           <p className="settings-hint settings-hint-error" role="alert">
@@ -190,7 +226,11 @@ export function AdminAccessPanel({
           <section className="alert alert-info" role="status" aria-label="Issued Admin CLI credential">
             <div className="flex flex-col gap-2">
               <strong>Store this credential now; it is not shown again.</strong>
-              <p className="mono">Credential ID: {issued.credentialId}</p>
+              <p className="mono flex flex-wrap items-center gap-2">
+                <span>Credential ID: {issued.credentialId}</span>
+                <span className="hub-pill hub-pill-accent">{TIER_LABELS[issued.tier ?? tier]}</span>
+                {issued.label ? <span className="hub-pill">{issued.label}</span> : null}
+              </p>
               <p className="mono break-all" data-testid="issued-admin-credential">{issued.credential}</p>
               <div className="flex flex-wrap items-center gap-2">
                 <Button size="sm" variant="primary" onClick={copyIssuedCredential}>
@@ -206,6 +246,16 @@ export function AdminAccessPanel({
                 >
                   Stored it
                 </Button>
+              </div>
+              <div className="flex flex-col gap-1 pt-2 border-t border-subtle">
+                <span className="field-label">Sign in from CLI (paste token when prompted)</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="mono text-xs break-all" data-testid="cli-login-command">{loginCommand}</code>
+                  <Button size="sm" variant="ghost" onClick={copyLoginCommand}>
+                    {loginCmdCopy.copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    {loginCmdCopy.copied ? "Copied" : "Copy login command"}
+                  </Button>
+                </div>
               </div>
               {confirmCloseIssued ? (
                 <div className="flex flex-wrap items-center gap-2 pt-1" role="alertdialog" aria-label="Confirm closing before storing credential">
@@ -228,33 +278,78 @@ export function AdminAccessPanel({
           </section>
         ) : null}
 
-        <div className="settings-list-head">
-          <ShieldCheck size={14} aria-hidden="true" />
-          <span className="field-label">CLI credentials</span>
-          {canManage ? (
+        {canManage ? (
+          <form
+            className="flex flex-wrap items-end gap-2 pb-2 border-b border-subtle"
+            aria-label="Issue CLI credential"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void issue();
+            }}
+          >
+            <label className="field">
+              <span className="field-label">Tier</span>
+              <select
+                aria-label="Credential tier"
+                className="input"
+                value={tier}
+                disabled={busy === "issue"}
+                onChange={(event) => setTier(event.target.value as ApiCredentialTier)}
+              >
+                <option value="admin">admin — full access</option>
+                <option value="owner">owner — tasks &amp; collaboration</option>
+                <option value="readonly">readonly — global read-only</option>
+              </select>
+            </label>
+            <label className="field flex-1 min-w-[160px]">
+              <span className="field-label">Label (optional)</span>
+              <input
+                type="text"
+                className="input"
+                placeholder="e.g. MacBook Air"
+                value={label}
+                disabled={busy === "issue"}
+                aria-invalid={labelTooLong || undefined}
+                onChange={(event) => setLabel(event.target.value)}
+              />
+            </label>
             <Button
-              variant="primary" size="sm" className="ml-auto"
-              onClick={() => void issue()}
-              disabled={busy === "issue"}
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={busy === "issue" || labelTooLong}
             >
               <Plus size={12} aria-hidden="true" />
               Issue credential
             </Button>
-          ) : (
-            <span className="settings-hint ml-auto">Read only</span>
-          )}
+            {labelTooLong ? (
+              <p className="settings-hint settings-hint-error w-full" role="alert">
+                Label must be at most {MAX_LABEL_BYTES} UTF-8 bytes ({labelBytes} bytes).
+              </p>
+            ) : null}
+          </form>
+        ) : null}
+
+        <div className="settings-list-head">
+          <ShieldCheck size={14} aria-hidden="true" />
+          <span className="field-label">CLI credentials</span>
+          {!canManage ? <span className="settings-hint ml-auto">Read only</span> : null}
         </div>
         {state.credentials.length === 0 && state.loading ? (
           <SettingsListSkeleton label="Loading credentials…" />
         ) : state.credentials.length === 0 ? (
-          <p className="settings-hint">No Admin CLI credential is issued.</p>
+          <p className="settings-hint">No CLI credential is issued.</p>
         ) : (
           <ul className="settings-rows">
             {state.credentials.map((credential) => (
               <li key={credential.credentialId} className="settings-row">
                 <div className="settings-row-body">
-                  <span className="settings-row-name mono">
-                    {credential.credentialId}
+                  <span className="settings-row-name flex flex-wrap items-center gap-2">
+                    <span className="mono">{credential.credentialId}</span>
+                    <span className={credential.tier === "readonly" ? "hub-pill" : "hub-pill hub-pill-accent"}>
+                      {TIER_LABELS[credential.tier ?? "admin"]}
+                    </span>
+                    {credential.label ? <span className="text-secondary font-normal">{credential.label}</span> : null}
                   </span>
                   <span className="settings-row-created">
                     issued {formatTimestamp(credential.createdAtMs)}
