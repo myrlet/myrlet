@@ -93,6 +93,14 @@ impl Webhooks {
                 signature_header(secret.bytes(), event_id, timestamp_secs, body),
             );
         }
+        for (name, value) in &webhook.headers {
+            let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
+                .expect("validated custom header name");
+            let mut value = reqwest::header::HeaderValue::from_bytes(value.bytes())
+                .expect("validated custom header value");
+            value.set_sensitive(true);
+            request = request.header(name, value);
+        }
         match request.send().await {
             Ok(response) => AttemptOutcome::status(response.status().as_u16()),
             Err(error) if error.is_timeout() => AttemptOutcome::timeout(),

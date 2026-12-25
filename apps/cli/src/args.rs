@@ -783,6 +783,9 @@ enum Verb {
         ttl_seconds: Option<u64>,
         #[arg(long, value_name = "WORKER_ID", value_parser = worker_id)]
         suggested_worker_id: Option<String>,
+        /// Approve the newly paired Worker immediately for this single code
+        #[arg(long)]
+        auto_approve: bool,
     },
     /// Admit a pending worker:<id>
     ///

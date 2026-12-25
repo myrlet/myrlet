@@ -279,7 +279,7 @@ fn admin_subscription_id(
 
 async fn pair_worker(store: &HubStore, worker_id: &str) -> (WorkerId, String) {
     let issued = store
-        .create_enrollment_code(Some(600), None, now_ms())
+        .create_enrollment_code(Some(600), None, false, now_ms())
         .await
         .unwrap();
     let request: PairWorkerRequest = serde_json::from_value(json!({

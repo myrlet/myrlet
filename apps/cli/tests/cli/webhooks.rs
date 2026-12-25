@@ -305,3 +305,179 @@ async fn webhook_cli_rejects_missing_conflicting_or_empty_changes() {
     }
     assert!(hub.all().is_empty(), "usage errors never reach the Hub");
 }
+
+#[tokio::test]
+async fn create_webhook_header_stdin_and_test_renders_both_results() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (code, out, err) = run_with_stdin(
+        &[
+            "--json",
+            "create",
+            "webhook:dynamic-hook",
+            "--url",
+            "https://hooks.example.test/dynamic",
+            "--event",
+            "task.failed",
+            "--header-stdin",
+            "X-API-Key",
+            "--test",
+        ],
+        &url,
+        "header-secret-value",
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(!out.contains("header-secret-value"), "{out}");
+    assert!(!err.contains("header-secret-value"), "{err}");
+    let value: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(value["webhook"]["id"], "dynamic-hook");
+    assert_eq!(value["webhook"]["headerNames"], json!(["X-API-Key"]));
+    assert_eq!(value["test"]["webhookId"], "dynamic-hook");
+    assert_eq!(value["test"]["statusCode"], 500);
+    assert_eq!(value["test"]["latencyMs"], 12);
+    assert_eq!(value["test"]["error"], "non-2xx response");
+    let requests = hub.all();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[0].path, "/v1/webhooks");
+    assert_eq!(
+        requests[0].body["headers"],
+        json!({"X-API-Key": "header-secret-value"})
+    );
+    assert_eq!(requests[1].method, "POST");
+    assert_eq!(requests[1].path, "/v1/webhooks/dynamic-hook/test");
+
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (code, out, err) = run_with_stdin(
+        &[
+            "create",
+            "webhook:dynamic-hook",
+            "--url",
+            "https://hooks.example.test/dynamic",
+            "--event",
+            "task.failed",
+            "--header-stdin",
+            "X-API-Key",
+            "--test",
+        ],
+        &url,
+        "header-secret-value",
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("Id: dynamic-hook"), "{out}");
+    assert!(out.contains("WebhookId: dynamic-hook"), "{out}");
+    assert!(out.contains("StatusCode: 500"), "{out}");
+    assert!(out.contains("LatencyMs: 12"), "{out}");
+    assert!(out.contains("Error: non-2xx response"), "{out}");
+    assert!(!out.contains("header-secret-value"), "{out}");
+}
+
+#[tokio::test]
+async fn update_webhook_header_flags_use_incremental_patch_operations() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (code, out, err) = run_with_stdin(
+        &[
+            "--json",
+            "update",
+            "webhook:dynamic-hook",
+            "--header-stdin",
+            "X-API-Key",
+        ],
+        &url,
+        "header-secret-value",
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(!out.contains("header-secret-value"), "{out}");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.method, "PATCH");
+    assert_eq!(request.path, "/v1/webhooks/dynamic-hook");
+    assert_eq!(
+        request.body["headers"],
+        json!({"X-API-Key": "header-secret-value"})
+    );
+    assert_eq!(
+        request.body["headersPatch"],
+        json!({"set": {"X-API-Key": "header-secret-value"}})
+    );
+
+    let (json, _) = ok(
+        &[
+            "--json",
+            "update",
+            "webhook:dynamic-hook",
+            "--clear-header",
+            "X-API-Key",
+        ],
+        &url,
+    )
+    .await;
+    let record: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(record["headerNames"], json!([] as [&str; 0]));
+    let request = hub.all().pop().unwrap();
+    assert_eq!(
+        request.body["headersPatch"],
+        json!({"clear": ["X-API-Key"]})
+    );
+    assert!(request.body.get("headers").is_none());
+
+    let (json, _) = ok(
+        &[
+            "--json",
+            "update",
+            "webhook:dynamic-hook",
+            "--clear-headers",
+        ],
+        &url,
+    )
+    .await;
+    let _: Value = serde_json::from_str(&json).unwrap();
+    let request = hub.all().pop().unwrap();
+    assert!(request.body["headers"].is_null());
+
+    for args in [
+        vec![
+            "create",
+            "webhook:ops",
+            "--url",
+            "https://hooks.example.test/h",
+            "--event",
+            "task.failed",
+            "--secret-stdin",
+            "--header-stdin",
+            "X-API-Key",
+        ],
+        vec![
+            "update",
+            "webhook:dynamic-hook",
+            "--header-stdin",
+            "X-API-Key",
+            "--clear-header",
+            "X-Other",
+        ],
+        vec![
+            "update",
+            "webhook:dynamic-hook",
+            "--clear-header",
+            "Bad Name",
+        ],
+        vec![
+            "create",
+            "webhook:ops",
+            "--url",
+            "https://hooks.example.test/h",
+            "--event",
+            "task.failed",
+            "--header-stdin",
+            "Host",
+        ],
+    ] {
+        let (code, _, err) = run_with_stdin(&args, &url, "value").await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+    }
+    assert_eq!(hub.all().len(), 3, "usage errors never reach the Hub");
+}

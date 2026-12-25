@@ -6,14 +6,16 @@ use crate::HubStore;
 
 impl HubStore {
     pub async fn list_webhooks(&self) -> Result<Vec<StoredWebhook>, StoreError> {
+        let keyring = self.mcp_event_keyring.clone();
         self.db
-            .call(|conn| crate::webhooks::list_webhooks(conn))
+            .call(move |conn| crate::webhooks::list_webhooks(conn, &keyring))
             .await
     }
 
     pub async fn get_webhook(&self, id: String) -> Result<Option<StoredWebhook>, StoreError> {
+        let keyring = self.mcp_event_keyring.clone();
         self.db
-            .call(move |conn| crate::webhooks::get_webhook(conn, &id))
+            .call(move |conn| crate::webhooks::get_webhook(conn, &keyring, &id))
             .await
     }
 

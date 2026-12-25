@@ -432,7 +432,7 @@ async fn connect_test_worker(
     let worker_id = WorkerId::new(id).unwrap();
     let issued = state
         .store
-        .create_enrollment_code(Some(600), Some(worker_id.clone()), 0)
+        .create_enrollment_code(Some(600), Some(worker_id.clone()), false, 0)
         .await
         .unwrap();
     let request: protocol::PairWorkerRequest = serde_json::from_value(serde_json::json!({

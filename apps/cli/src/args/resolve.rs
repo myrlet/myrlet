@@ -565,9 +565,11 @@ impl Verb {
             Self::Enroll {
                 ttl_seconds,
                 suggested_worker_id,
+                auto_approve,
             } => auth(AuthCommand::Enroll {
                 ttl_seconds,
                 suggested_worker_id,
+                auto_approve,
             }),
             Self::Approve(LocalTarget { target, local }) => {
                 resource::approve(target, local).map(Command::Auth)

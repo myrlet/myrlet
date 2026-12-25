@@ -58,7 +58,12 @@ pub async fn create_enrollment_code(
         let request: CreateEnrollmentCodeRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let issued = state
             .store
-            .create_enrollment_code(request.ttl_seconds, request.suggested_worker_id, now_ms())
+            .create_enrollment_code(
+                request.ttl_seconds,
+                request.suggested_worker_id,
+                request.auto_approve,
+                now_ms(),
+            )
             .await?;
         Ok(Json(issued).into_response())
     })

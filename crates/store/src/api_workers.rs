@@ -49,10 +49,19 @@ store_facade! {
     }
 
     // Enrollment and authentication.
-    create_enrollment_code(ttl_seconds: Option<u64>, suggested_worker_id: Option<WorkerId>, now_ms: i64)
-        -> CreateEnrollmentCodeResponse
-    {
-        enrollment::create_enrollment_code(conn, ttl_seconds, suggested_worker_id.as_ref(), now_ms)
+    create_enrollment_code(
+        ttl_seconds: Option<u64>,
+        suggested_worker_id: Option<WorkerId>,
+        auto_approve: bool,
+        now_ms: i64
+    ) -> CreateEnrollmentCodeResponse {
+        enrollment::create_enrollment_code(
+            conn,
+            ttl_seconds,
+            suggested_worker_id.as_ref(),
+            auto_approve,
+            now_ms,
+        )
     }
     redeem_pairing_code(request: PairWorkerRequest, now_ms: i64)
         -> (WorkerCredentials, HubEventEnvelope)

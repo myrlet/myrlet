@@ -55,7 +55,7 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
 async fn pairing_rotation_and_revocation_fence_credentials() {
     let store = HubStore::open_in_memory().unwrap();
     let issued = store
-        .create_enrollment_code(Some(60), None, T0)
+        .create_enrollment_code(Some(60), None, false, T0)
         .await
         .unwrap();
     assert_eq!(issued.expires_at_ms, T0 + 60_000);

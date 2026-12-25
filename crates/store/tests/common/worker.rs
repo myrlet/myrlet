@@ -44,7 +44,7 @@ pub async fn pair(store: &HubStore) -> (WorkerId, String) {
 
 pub async fn pair_as(store: &HubStore, worker_id: &str) -> (WorkerId, String) {
     let issued = store
-        .create_enrollment_code(Some(600), None, T0)
+        .create_enrollment_code(Some(600), None, false, T0)
         .await
         .unwrap();
     let request = pair_request_for(issued.enrollment_code, worker_id);
