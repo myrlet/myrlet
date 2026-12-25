@@ -1,7 +1,7 @@
 import { Button, IconButton } from "../../shared/ui/Button";
 import { ToolDurations } from "./ToolDurations";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import { ArrowDownToLine, ArrowUpToLine, ArrowLeft, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ArrowLeft, Activity, BarChart2, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
 import type { HubClient } from "../../api/client";
 import type { RoundSummary, TaskRecord } from "../../api/types";
@@ -14,6 +14,7 @@ import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
 import { ActivityRounds } from "./activity/ActivityRounds";
+import { ActivityWaterfall } from "./activity/ActivityWaterfall";
 import { ReasoningGroupSummary, ToolGroupSummary } from "./activity/activityGroups";
 import { buildTimelineEntries, computeNativeChildren } from "./activity/activityTimelineModel";
 import { ActivityRow, isExpandable } from "./ActivityRow";
@@ -97,6 +98,7 @@ function ActivityTimeline({
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => cachedUi?.expanded ?? new Set());
   const [filter, setFilter] = useState<ActivityFilter>(initialFilter ?? (focusSeq != null ? "all" : cachedUi?.filter ?? (roundScoped ? "all" : "key")));
   const [query, setQuery] = useState(initialFilter ? "" : (cachedUi?.query ?? ""));
+  const [viewMode, setViewMode] = useState<"stream" | "waterfall">("stream");
   // The compact toolbar shows a search icon; the full-width field opens on demand.
   const [searchOpen, setSearchOpen] = useState(() => query.trim() !== "");
   const searchField = useRef<HTMLInputElement>(null);
@@ -405,9 +407,22 @@ function ActivityTimeline({
               ))}
             </select>
             <ToolDurations items={matches.tools} onLocate={seq => {
+              setViewMode("stream");
               setExpanded(current => current.has(seq) ? current : new Set([...current, seq]));
               showContext(seq);
             }} />
+            {shownItems.length > 1 && (
+              <button
+                type="button"
+                className="bench-copy"
+                aria-pressed={viewMode === "waterfall"}
+                title={viewMode === "waterfall" ? "Switch to Stream view" : "Switch to Waterfall timeline view"}
+                onClick={() => setViewMode((m) => (m === "waterfall" ? "stream" : "waterfall"))}
+              >
+                <BarChart2 size={13} aria-hidden />
+                <span>{viewMode === "waterfall" ? "Stream" : "Waterfall"}</span>
+              </button>
+            )}
             {!searchOpen && (
               <button
                 ref={searchTriggerRef}
@@ -546,6 +561,15 @@ function ActivityTimeline({
                 )}
               </div>
             )
+          ) : viewMode === "waterfall" ? (
+            <ActivityWaterfall
+              items={shownItems}
+              onLocateInStream={(seq) => {
+                setViewMode("stream");
+                setExpanded((current) => (current.has(seq) ? current : new Set([...current, seq])));
+                showContext(seq);
+              }}
+            />
           ) : (
             <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
               <ActivityRounds entries={timelineEntries} rounds={rounds} task={task} clientRef={clientRef} onCopyText={onCopyText} latest={roundScoped ? null : task.rounds.observed}

@@ -6,6 +6,7 @@ import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
 import { formatCount, formatDuration, formatDurationMs, formatTimestamp, RUN_END_OUTCOME_LABELS, slotLabel } from "../../format";
+import { pressure } from "../../model/dispatch";
 import { CalendarClock, ChevronDown, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { RoundSummary, TaskRecord } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -77,8 +78,13 @@ export function TaskContext({
   const sameTime = !live && active === duration;
   const timeSplit = useMemo(() => {
     const parts: { label: string; ms: number; color: string }[] = [];
-    if (task.rounds.activeMs > 0) {
-      parts.push({ label: "Active", ms: task.rounds.activeMs, color: "var(--status-running-fg)" });
+    const toolsMs = timing?.tools != null && timing.tools > 0 ? Math.min(timing.tools, task.rounds.activeMs) : 0;
+    const execMs = Math.max(0, task.rounds.activeMs - toolsMs);
+    if (execMs > 0) {
+      parts.push({ label: "Active", ms: execMs, color: "var(--status-running-fg)" });
+    }
+    if (toolsMs > 0) {
+      parts.push({ label: "Tools", ms: toolsMs, color: "var(--usage-output)" });
     }
     if (timing?.wait != null && timing.wait > 0) {
       parts.push({ label: "Idle", ms: timing.wait, color: "var(--status-idle-fg)" });
@@ -86,8 +92,26 @@ export function TaskContext({
     if (timing?.queue != null && timing.queue > 0) {
       parts.push({ label: "Before claim", ms: timing.queue, color: "var(--border-strong)" });
     }
-    return parts.length >= 2 ? parts : null;
-  }, [task.rounds.activeMs, timing?.queue, timing?.wait]);
+    if (parts.length < 2) return null;
+    const totalMs = parts.reduce((sum, p) => sum + p.ms, 0);
+    const TICK_COUNT = 28;
+    const ticks: string[] = [];
+    let assigned = 0;
+    parts.forEach((p, idx) => {
+      const share = idx === parts.length - 1
+        ? Math.max(1, TICK_COUNT - assigned)
+        : Math.max(1, Math.round((p.ms / totalMs) * TICK_COUNT));
+      const count = Math.min(share, TICK_COUNT - assigned);
+      for (let i = 0; i < count; i++) ticks.push(p.color);
+      assigned += count;
+    });
+    return {
+      totalMs,
+      ticks,
+      parts: parts.map((p) => ({ ...p, pct: Math.round((p.ms / totalMs) * 100) })),
+    };
+  }, [task.rounds.activeMs, timing?.queue, timing?.tools, timing?.wait]);
+  const highContextPressure = task.rounds.observed >= 6 || pressure(overviewRounds);
   const online = task.workerOnline && m.worker.online !== false;
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
@@ -307,21 +331,16 @@ export function TaskContext({
               </dl>
               {timeSplit && (
                 <div className="context-time-split" aria-label="Observed time breakdown">
-                  <div className="context-time-split-bar" aria-hidden="true">
-                    {timeSplit.map(({ label, ms, color }) => (
-                      <span
-                        key={label}
-                        style={{ flexGrow: ms, background: color }}
-                        title={`${label} · ${formatDurationMs(ms)}`}
-                      />
+                  <div className="context-time-ticks" aria-hidden="true">
+                    {timeSplit.ticks.map((color, idx) => (
+                      <i key={idx} style={{ background: color }} />
                     ))}
                   </div>
-                  <ul className="context-time-split-legend">
-                    {timeSplit.map(({ label, ms, color }) => (
-                      <li key={label} title={`${label} · ${formatDurationMs(ms)}`}>
-                        <i style={{ background: color }} aria-hidden="true" />
-                        <span>{label}</span>
-                        {label !== "Active" && <strong>{formatDurationMs(ms)}</strong>}
+                  <ul className="context-time-split-cols">
+                    {timeSplit.parts.map(({ label, ms, pct, color }) => (
+                      <li key={label} style={{ borderColor: color }} title={`${label} · ${formatDurationMs(ms)} (${pct}%)`}>
+                        <strong className="mono">{formatDurationMs(ms)}</strong>
+                        <span>{label} {pct}%</span>
                       </li>
                     ))}
                   </ul>
@@ -337,7 +356,14 @@ export function TaskContext({
                   {usageSummary}
                 </span>
               </div>
-              <TokenBar usage={task.rounds.usage} />
+              <div className="context-token-wrap" data-pressure={highContextPressure || undefined}>
+                <TokenBar usage={task.rounds.usage} />
+              </div>
+              {highContextPressure && (
+                <div className="context-pressure-note">
+                  High context pressure · consider rotating session
+                </div>
+              )}
             </SurfaceCard>
           )}
           {execChips.length > 0 && (

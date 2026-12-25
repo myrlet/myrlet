@@ -205,6 +205,10 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
     }
     return map;
   }, [hours, messages, since, now]);
+  const mix = slotMix(workers, tasks);
+  const waitingCount = tasks.filter(t => !t.archivedAtMs && (t.status === "queued" || t.status === "held")).length;
+  const [previewTaskId, setPreviewTaskId] = useState<string | null>(null);
+  const previewTask = hours && previewTaskId ? byId.get(previewTaskId) ?? null : null;
   return <section className="slot-timeline" aria-label="Slot timeline" data-timed={!!hours || undefined}>
     <div className="timeline-tools">
       <button aria-pressed={!hours} onClick={() => setTimelineWindow(0)}>Slots</button>
@@ -219,8 +223,15 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
         {hasPoints && <span className="timeline-stale">○ Start only · end unknown</span>}
         <span className="timeline-key">{["Running", "Idle", "Failed"].map(state =>
           intervals.some(row => !row.point && row.state === state) && <i key={state} data-key={state}>{state}</i>)}</span></>}
+      {(waitingCount > 0 || mix.slots > 0) && (
+        <span className="timeline-queue-strip tabular" aria-label="Queue and slot summary">
+          {waitingCount > 0 && <span>Waiting <strong>{waitingCount}</strong></span>}
+          {mix.slots > 0 && <span>Slots <strong>{mix.occupied}/{mix.slots}</strong></span>}
+        </span>
+      )}
     </div>
-    <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={slotMix(workers, tasks).slots} since={since} now={now}>
+    <div className="timeline-body-wrap" data-has-preview={!!previewTask || undefined}>
+    <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={mix.slots} since={since} now={now}>
       <div className="timeline-axis">
         {!hours ? <span className="timeline-slots-head">
           <span>Slot · Task</span><span className="dock-updated">Last update</span>
@@ -260,7 +271,8 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
             }
             return <div className="timeline-lane" key={key} data-task-id={claim?.id} data-status={claim?.status}
               ref={claim ? observeCard : undefined} data-relation={claim && relation?.(claim.id)}
-              onMouseEnter={() => onHover?.(claim?.id ?? null)} onMouseLeave={() => onHover?.(null)}>
+              onMouseEnter={() => { onHover?.(claim?.id ?? null); if (hours && claim) setPreviewTaskId(claim.id); }}
+              onMouseLeave={() => onHover?.(null)}>
               <span className="timeline-label">
                 {claim ? <button type="button" className="slot-open" aria-pressed={claim.id === selectedTaskId}
                   onFocus={() => onHover?.(claim.id)} onBlur={() => onHover?.(null)} onClick={() => onOpen?.(claim.id, order)}>
@@ -289,5 +301,21 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
         </section>;
       })}
     </TimelinePlot>
+    {previewTask && (
+      <aside className="timeline-side-preview" aria-label="Task quick preview">
+        <div className="timeline-preview-head">
+          <strong className="truncate">{previewTask.title}</strong>
+          <button type="button" className="timeline-preview-close" aria-label="Close preview" onClick={() => setPreviewTaskId(null)}>×</button>
+        </div>
+        <div className="timeline-preview-meta tabular">
+          <span>{previewTask.handle ? `@${previewTask.handle}` : `#${previewTask.id.slice(-6)}`}</span>
+          {previewTask.slotId && <span>{slotLabel(previewTask.slotId)}</span>}
+          {previewTask.rounds.knownSteps > 0 && <span>{previewTask.rounds.completedSteps}/{previewTask.rounds.knownSteps} steps</span>}
+        </div>
+        <div className="timeline-preview-updated tabular">Updated {formatCompactDateTime(previewTask.updatedAtMs)}</div>
+        <button type="button" className="timeline-preview-open" onClick={() => onOpen?.(previewTask.id)}>Open Workbench ↗</button>
+      </aside>
+    )}
+    </div>
   </section>;
 }

@@ -87,11 +87,42 @@ export function SchedulesModal({
     ? `myrlet update schedule:${selected.id} --schedule-enabled ${selected.enabled ? "false" : "true"}\nmyrlet delete schedule:${selected.id}`
     : `myrlet create schedule --name "Nightly audit" --file task.json --next-trigger-at-ms "<ms>"`;
 
+  const upcoming24h = useMemo(() => {
+    const now = Date.now();
+    const horizon = 24 * 3600_000;
+    return schedules
+      .filter((s) => s.enabled && s.nextTriggerAtMs >= now && s.nextTriggerAtMs <= now + horizon)
+      .map((s) => ({
+        schedule: s,
+        pct: Math.max(2, Math.min(98, ((s.nextTriggerAtMs - now) / horizon) * 100)),
+      }));
+  }, [schedules]);
+
   return (
     <SettingsDialog wide label="Schedules" icon={<CalendarClock size={16} aria-hidden />}
       description="Read-only monitoring · Create, pause, resume, or delete standalone Schedules with the CLI or an Owner Agent."
       onClose={onClose} returnFocus={returnFocusRef} error={error} busy={loading} onRefresh={() => void loadAll()}
       compact={!loading && !schedules.length}>
+      {upcoming24h.length > 0 && (
+        <div className="schedule-ruler-24h" aria-label="Upcoming 24 hours schedule triggers">
+          <span className="schedule-ruler-label mono">Now</span>
+          <div className="schedule-ruler-track">
+            {upcoming24h.map(({ schedule, pct }) => (
+              <button
+                key={schedule.id}
+                type="button"
+                className="schedule-ruler-dot"
+                data-selected={schedule.id === selectedId || undefined}
+                style={{ left: `${pct}%` }}
+                title={`${schedule.name} · ${formatCompactDateTime(schedule.nextTriggerAtMs)}`}
+                aria-label={`${schedule.name} at ${formatCompactDateTime(schedule.nextTriggerAtMs)}`}
+                onClick={() => setSelectedId(schedule.id)}
+              />
+            ))}
+          </div>
+          <span className="schedule-ruler-label mono">+24h</span>
+        </div>
+      )}
       <MasterDetail>
         <aside className="settings-rail" aria-label="Schedule list">
           {loading && schedules.length === 0 ? (

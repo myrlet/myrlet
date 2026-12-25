@@ -1,6 +1,7 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { IconButton } from "../../shared/ui/Button";
+import { GlidingPill } from "../../shared/ui/GlidingPill";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, Server, WifiOff } from "lucide-react";
 import { useRef } from "react";
@@ -22,6 +23,7 @@ import { TASK_STATUS_META, formatCount } from "../../format";
 import { Kbd } from "../Kbd";
 import { TaskStatusIcon } from "../StatusBadge";
 import { SpacePicker } from "../SpacePicker";
+import { RunningNowPill } from "./RunningNowPill";
 import { TelemetryRibbon } from "./TelemetryRibbon";
 
 const FINDER_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
@@ -232,6 +234,7 @@ export function WorkspaceChrome({
           data-active-projection={documentsOpen || historyOpen ? undefined : projection}
           onKeyDown={onProjectionKeyDown}
         >
+          <GlidingPill activeKey={documentsOpen || historyOpen ? null : projection} />
           <button
             ref={(element) => {
               if (element === null) projectionRefs.current.delete("topology");
@@ -271,6 +274,7 @@ export function WorkspaceChrome({
           </button>
         </div>
         <div className="workspace-bar-right">
+          <RunningNowPill tasks={scopedTasks} scope={scope} />
           <button
             type="button"
             className="workspace-bar-action fleet-trigger tabular"

@@ -415,4 +415,54 @@
   .slot-timeline:not([data-timed]):has(.slot-decision) :is(.timeline-axis, .timeline-label) { grid-template-columns: minmax(0, 1fr) max(90px, 6rem); }
   .slot-timeline:not([data-timed]) .slot-open .task-card-status { min-width: 86px; }
 }
+
+/* AffectUI Agent Lanes, Queue strip & Side Preview */
+.timeline-queue-strip {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+.timeline-queue-strip strong { color: var(--text-primary); font-weight: 600; }
+.timeline-body-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+@container lanes (min-width: 1000px) {
+  .timeline-body-wrap[data-has-preview] { grid-template-columns: minmax(0, 1fr) 264px; }
+}
+.timeline-side-preview {
+  position: sticky;
+  top: calc(var(--workbench-row-min) + var(--space-3));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--type-fact);
+}
+.timeline-preview-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.timeline-preview-close {
+  border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+  width: 24px; height: 24px; border-radius: var(--radius-sm); font-size: 16px; line-height: 1;
+}
+.timeline-preview-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+.timeline-preview-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); font-size: var(--type-meta); color: var(--text-secondary); }
+.timeline-preview-updated { font-size: var(--type-meta); color: var(--text-muted); }
+.timeline-preview-open {
+  margin-top: var(--space-1);
+  height: var(--control-compact);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-well);
+  color: var(--text-primary);
+  font-size: var(--type-fact);
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+.timeline-preview-open:hover { border-color: var(--accent); color: var(--accent); }
+.slot-timeline[data-timed] .timeline-strip { border-radius: var(--radius-sm); }
+.slot-timeline[data-timed] .timeline-strip > span[data-state="Running"] { border-radius: var(--radius-sm); }
 }

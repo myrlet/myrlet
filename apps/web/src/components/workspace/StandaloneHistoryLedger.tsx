@@ -158,6 +158,23 @@ export function StandaloneHistoryLedger({
     document.addEventListener("keydown", escape);
     return () => document.removeEventListener("keydown", escape);
   }, [open, toggleOpen]);
+  const waveBuckets = useMemo(() => {
+    if (finishedRows.length < 3) return null;
+    const times = finishedRows.map(t => t.finishedAtMs ?? t.updatedAtMs);
+    const minT = Math.min(...times);
+    const maxT = Math.max(...times);
+    const span = Math.max(1, maxT - minT);
+    const N = 12;
+    const buckets = Array.from({ length: N }, () => ({ ok: 0, failed: 0 }));
+    for (const t of finishedRows) {
+      const ts = t.finishedAtMs ?? t.updatedAtMs;
+      const idx = Math.min(N - 1, Math.floor(((ts - minT) / span) * N));
+      if (t.status === "failed") buckets[idx].failed += 1;
+      else buckets[idx].ok += 1;
+    }
+    const peak = Math.max(1, ...buckets.map(b => b.ok + b.failed));
+    return { buckets, peak };
+  }, [finishedRows]);
   if (totalCount === 0) {
     return null;
   }
@@ -262,6 +279,28 @@ export function StandaloneHistoryLedger({
                 </div>
               </header>
               <div className="history-ledger-body" ref={scrollRef}>
+                {waveBuckets && (
+                  <div className="history-wave-strip" aria-hidden="true">
+                    <div className="history-wave-bars">
+                      {waveBuckets.buckets.map((b, i) => {
+                        const total = b.ok + b.failed;
+                        const h = total === 0 ? 3 : Math.max(6, Math.round((total / waveBuckets.peak) * 28));
+                        return (
+                          <span
+                            key={i}
+                            className="history-wave-bar"
+                            data-failed={b.failed > 0 || undefined}
+                            style={{ height: `${h}px` }}
+                            title={total ? `${b.ok} finished${b.failed ? ` · ${b.failed} failed` : ""}` : "0"}
+                          />
+                        );
+                      })}
+                    </div>
+                    <span className="history-wave-caption tabular">
+                      {formatCount(finishedCount)} finished{failedCount > 0 ? ` · ${formatCount(failedCount)} failed` : ""}
+                    </span>
+                  </div>
+                )}
                 <div className="history-ledger-columns" aria-hidden="true">
                   <span/><span>Task</span><span>Worker</span><span>Steps</span><span>Duration</span><span>Updated</span>
                 </div>

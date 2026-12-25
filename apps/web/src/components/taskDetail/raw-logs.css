@@ -556,6 +556,131 @@
 }
 .log-stream .activity-row[aria-current="true"] > .log-line { background: var(--accent-soft); }
 
+/* AffectUI Tool Call Card polish */
+.log-stream .activity-row[data-kind="toolCall"] {
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.log-stream .activity-row[data-kind="toolCall"][data-expanded="true"] {
+  background: color-mix(in srgb, var(--bg-well) 65%, transparent);
+  border: 1px solid var(--border-subtle);
+  margin-block: 3px;
+}
+.log-stream .activity-row[data-kind="toolCall"][data-expanded="true"] .activity-detail {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-2);
+}
+
+/* AffectUI Run Detail Waterfall + Side Inspector */
+.activity-waterfall {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(240px, 0.75fr);
+  gap: var(--space-4);
+  align-items: start;
+  padding-block: var(--space-3);
+}
+@media (max-width: 768px) {
+  .activity-waterfall { grid-template-columns: 1fr; }
+}
+.activity-wf-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.activity-wf-axis {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) 52px;
+  gap: var(--space-2);
+  padding: 0 var(--space-2) var(--space-1);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.activity-wf-axis > :last-child { text-align: end; }
+.activity-wf-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 6px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--type-fact);
+  text-align: start;
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+.activity-wf-row:hover { background: var(--bg-hover); color: var(--text-primary); }
+.activity-wf-row[aria-selected="true"] { background: var(--bg-selected); color: var(--text-primary); }
+.activity-wf-name { font-weight: 500; }
+.activity-wf-track {
+  position: relative;
+  display: block;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--border-subtle) 65%, transparent);
+}
+.activity-wf-track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+.activity-wf-row[data-tone="reasoning"] .activity-wf-track i { background: var(--usage-output); }
+.activity-wf-row[data-tone="message"] .activity-wf-track i { background: var(--status-finished-fg); }
+.activity-wf-row[data-tone="error"] .activity-wf-track i { background: var(--status-cancelled-fg); }
+.activity-wf-row[data-tone="error"] .activity-wf-name,
+.activity-wf-row[data-tone="error"] .activity-wf-dur { color: var(--status-cancelled-fg); }
+.activity-wf-dur { text-align: end; font-size: var(--type-meta); color: var(--text-muted); }
+.activity-wf-inspector {
+  position: sticky;
+  top: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-well);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.activity-wf-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--type-fact);
+}
+.activity-wf-inspector-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--type-meta);
+  color: var(--text-muted);
+}
+.activity-wf-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.activity-wf-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.activity-wf-block pre {
+  margin: 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font: 11.5px/1.5 var(--font-mono);
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (pointer: coarse) {
   .tool-duration-item, .activity-util-btn { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
 }

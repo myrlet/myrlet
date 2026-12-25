@@ -193,6 +193,19 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
           {!canManage ? <span>Read only</span> : !history && <Button size="sm" onClick={() => edit(doc.markdown)}>Edit</Button>}
         </> : <Button size="sm" onClick={togglePreview}>{preview ? "Write" : "Preview"}</Button>}
       </div>
+      {!history && (!draftEditing || preview) && sections.length > 1 && (
+        <nav className="docs-section-chips" aria-label="Document sections">
+          {sections.slice(0, 10).map((heading, idx) => (
+            <button
+              key={`${heading.id || idx}`}
+              type="button"
+              onClick={() => heading.scrollIntoView?.({ behavior: "smooth", block: "start" })}
+            >
+              {heading.textContent?.trim()}
+            </button>
+          ))}
+        </nav>
+      )}
       {history ? <>
         {prior ? <>
           <div className="drawer-tools">

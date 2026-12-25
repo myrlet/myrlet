@@ -86,7 +86,12 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   return (
     <span className="triage-plan triage-progress" title={signal.ariaText}>
       {note && (
-        <span className="triage-focus" data-waiting={(!stale && !standby && idleMs != null && idleMs > 900000) || undefined} data-stale={stale || undefined}>
+        <span
+          className="triage-focus"
+          data-live={(m.status === "running" && !stale) || undefined}
+          data-waiting={(!stale && !standby && idleMs != null && idleMs > 900000) || undefined}
+          data-stale={stale || undefined}
+        >
           <span className="truncate" title={waiting ?? (idle && !stale ? signal.ariaText : note)}>{note}</span>
           {!stale && currentPlan && currentPlan.additional > 0 && ` +${currentPlan.additional}`}
           {expanded && !stale && currentPlan && <StepTiming plan={currentPlan} nowMs={m.nowMs} />}

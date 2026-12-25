@@ -37,11 +37,19 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const selected = useWorkspaceStore(state => state.locatedTaskId);
   const [filter, setFilter] = useState("All");
+  const [participant, setParticipant] = useState<string | null>(null);
   const messages = useMemo(() => feed.messages.map(msg => {
     const task = msg.taskId ? taskById.get(msg.taskId) : undefined;
     const deliveries = msg.deliveries.map(d => ({ ...d, ...chatTarget(msg, d.target, tasks) }));
-    return { msg, task, deliveries, header: chatHeader(msg.markdown) };
-  }), [feed.messages, taskById, tasks]);
+    const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
+    const senderLabel = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);
+    return { msg, task, deliveries, senderLabel, header: chatHeader(msg.markdown) };
+  }), [feed.messages, taskById, tasks, workerById]);
+  const participants = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const m of messages) counts.set(m.senderLabel, (counts.get(m.senderLabel) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name]) => name);
+  }, [messages]);
   const routes = useMemo(() => {
     const map = new Map<string, { from: string; to: string; id: string; pr?: string; status?: string }>();
     for (let n = messages.length - 1; n >= 0 && map.size < 3; n--) {
@@ -57,10 +65,14 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     return map;
   }, [messages]);
   const visible = useMemo(
-    () => messages.filter(({ task, deliveries, header }) => filter === "All" || (filter === "Handoffs"
-      ? header.status || deliveries.some(d => d.outcome === "appended")
-      : !!selected && (task?.id === selected || deliveries.some(d => d.task?.id === selected)))),
-    [messages, filter, selected],
+    () => messages.filter(({ task, deliveries, header, senderLabel }) => {
+      const okFilter = filter === "All" || (filter === "Handoffs"
+        ? header.status || deliveries.some(d => d.outcome === "appended")
+        : !!selected && (task?.id === selected || deliveries.some(d => d.task?.id === selected)));
+      const okParticipant = !participant || senderLabel === participant;
+      return okFilter && okParticipant;
+    }),
+    [messages, filter, selected, participant],
   );
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -175,6 +187,16 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       {["All", "Handoffs", "Selected task"].map(name => <button key={name} aria-pressed={filter === name}
         disabled={name === "Selected task" && !selected} onClick={() => { setLocated(true); follow.current = true; setFilter(name); }}>{name}</button>)}
     </div>}
+    {participants.length >= 2 && (
+      <div className="chat-participants" role="group" aria-label="Filter by participant">
+        <button type="button" aria-pressed={participant === null} onClick={() => setParticipant(null)}>Everyone</button>
+        {participants.map(name => (
+          <button key={name} type="button" aria-pressed={participant === name} onClick={() => setParticipant(p => (p === name ? null : name))}>
+            {name}
+          </button>
+        ))}
+      </div>
+    )}
     <div className="chat-feed" role="log" aria-label={`Messages in ${spaceId ?? "Space"}`} ref={log}
       onScroll={e => {
         const n = e.currentTarget;

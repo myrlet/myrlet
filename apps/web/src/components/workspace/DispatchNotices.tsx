@@ -19,29 +19,30 @@ function CatchUp() {
   const { since, until } = visit;
   const open = expanded === until;
   const during = (at?: number | null): at is number => at != null && at > since && at <= until;
-  const events: { at: number; label: string; id?: string }[] = [];
+  const events: { at: number; label: string; id?: string; tone: "failed" | "merged" | "done" }[] = [];
   let finished = 0, merged = 0, failed = 0, tokens = 0;
   for (const task of tasks) {
     if (during(task.finishedAtMs)) {
       finished++;
       const failure = factsById.get(task.id)?.failed;
       if (failure) failed++;
-      events.push({ at: task.finishedAtMs, label: `${failure ? "Failed run" : "Finished"} · ${task.title}`, id: task.id });
+      events.push({ at: task.finishedAtMs, label: `${failure ? "Failed run" : "Finished"} · ${task.title}`, id: task.id, tone: failure ? "failed" : "done" });
       if (during(task.createdAtMs)) { tokens += tokenCount(task.rounds.usage) ?? 0; continue; }
-    } else if (during(task.createdAtMs)) events.push({ at: task.createdAtMs, label: `Created · ${task.title}`, id: task.id });
+    } else if (during(task.createdAtMs)) events.push({ at: task.createdAtMs, label: `Created · ${task.title}`, id: task.id, tone: "done" });
     for (const r of observations.get(task.id)?.rounds ?? []) {
       if (!during(r.endedAtMs)) continue;
       if (during(r.startedAtMs)) tokens += tokenCount(r.usage) ?? 0;
-      if (!during(task.finishedAtMs)) events.push({ at: r.endedAtMs, label: `Round ${r.number} ended · ${task.title}`, id: task.id });
+      if (!during(task.finishedAtMs)) events.push({ at: r.endedAtMs, label: `Round ${r.number} ended · ${task.title}`, id: task.id, tone: "done" });
     }
   }
   for (const [key, review] of reviews) if (during(review.mergedAtMs)) {
     merged++;
-    events.push({ at: review.mergedAtMs, label: `Reported merged · ${key.replace("/pull/", "#")}` });
+    events.push({ at: review.mergedAtMs, label: `Reported merged · ${key.replace("/pull/", "#")}`, tone: "merged" });
   }
   if (!events.length) return null;
   const away = until - since;
   const elapsed = away >= 3600000 ? `${Math.floor(away / 3600000)}h` : `${Math.round(away / 60000)}m`;
+  const priority = (t: "failed" | "merged" | "done") => (t === "failed" ? 0 : t === "merged" ? 1 : 2);
   return <section className="digest">
     <div className="signal-strip">
       <span id="digest-label" className="digest-label">While you were away ({elapsed}) · {finished ? `${finished} finished` : `${events.length} milestones`}
@@ -54,10 +55,14 @@ function CatchUp() {
       <button onClick={() => dismiss(until)} aria-label="Dismiss digest"><X size={14} />Dismiss</button>
     </div>
     {open && <div className="digest-body"><p>Loaded Tasks and Space messages · Tokens from complete Tasks or Rounds within the interval</p>
-      {events.sort((a,b) => b.at - a.at).map((event, i) => <button key={i} disabled={!event.id} onClick={() => event.id && inspect?.(event.id)}>
-        <time dateTime={new Date(event.at).toISOString()}>{formatCompactDateTime(event.at)}</time>
-        <span>{event.label}</span>
-      </button>)}
+      {events.sort((a, b) => priority(a.tone) - priority(b.tone) || b.at - a.at).map((event, i) => (
+        <button key={i} className="digest-event-row" data-tone={event.tone} disabled={!event.id} onClick={() => event.id && inspect?.(event.id)}>
+          <i className="digest-event-dot" aria-hidden="true" />
+          <span className="digest-event-label">{event.label}</span>
+          <time dateTime={new Date(event.at).toISOString()}>{formatCompactDateTime(event.at)}</time>
+          {event.id && <span className="digest-event-action">{event.tone === "failed" ? "Inspect" : "Open"}</span>}
+        </button>
+      ))}
     </div>}
   </section>;
 }

@@ -96,6 +96,22 @@
   border-color: var(--status-running-border);
 }
 .triage[data-status="running"] .triage-focus { color: var(--text-primary); }
+.triage-focus[data-live]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--status-running-fg);
+  flex: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--status-running-fg) 22%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .triage-focus[data-live]::before { animation: live-focus-pulse 2.2s ease-in-out infinite; }
+}
+@keyframes live-focus-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
 .triage .triage-focus[data-stale] { color: var(--status-queued-fg); }
 .triage:has(.triage-progress) .triage-body { margin-top: auto; padding-top: var(--space-1); }
 .triage-progress .triage-line { font-weight: 500; }
@@ -310,6 +326,15 @@
 .triage-step-preview[data-status="blocked"] { color: var(--status-queued-fg); }
 .triage-step-preview[data-status="running"] { color: var(--status-running-fg); }
 .triage-step-preview .tabular { color: var(--text-muted); }
+.atlas-node[data-density="expanded"] .triage-step-preview {
+  padding-inline-start: 10px;
+  margin-inline-start: 4px;
+  border-inline-start: 1.5px solid color-mix(in srgb, var(--accent) 28%, var(--border-subtle));
+}
+.atlas-node[data-density="expanded"] .triage-step-preview[data-status="running"] {
+  border-inline-start-color: var(--status-running-fg);
+  font-weight: 500;
+}
 .triage-note { color: var(--text-secondary); }
 .triage-note svg { display: inline-block; width: 1em; height: 1em; vertical-align: -0.12em; margin-inline-end: .35em; }
 @media (prefers-reduced-motion: no-preference) {
