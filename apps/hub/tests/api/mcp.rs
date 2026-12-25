@@ -917,36 +917,6 @@ async fn full_mode_end_to_end_with_oauth_and_docs_and_chat() {
         serde_json::from_str(shown.body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(document["markdown"], "hello");
 
-    let searched = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            9,
-            "tools/call",
-            Some(json!({"name": "myrlet_search", "arguments": {"query": "hello"}})),
-        )),
-    )
-    .await;
-    assert_eq!(searched.status, 200, "{}", searched.body);
-    assert!(
-        searched.body["result"].get("isError").is_none(),
-        "{}",
-        searched.body
-    );
-    let hits: Value = serde_json::from_str(
-        searched.body["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(hits["results"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|hit| hit["kind"] == "doc" && hit["id"] == "hub:memory"));
-
     let chat = send(
         &hub,
         "POST",

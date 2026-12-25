@@ -60,10 +60,6 @@
             "path": "docs/architecture/collaboration.md"
           },
           {
-            "title": "Full-text search",
-            "path": "docs/architecture/search.md"
-          },
-          {
             "title": "Outbound webhooks",
             "path": "docs/architecture/webhooks.md"
           },
@@ -134,10 +130,6 @@
           {
             "title": "协作与 Space Chat",
             "path": "docs/architecture/collaboration.md"
-          },
-          {
-            "title": "全文本搜索",
-            "path": "docs/architecture/search.md"
           },
           {
             "title": "Outbound Webhooks",

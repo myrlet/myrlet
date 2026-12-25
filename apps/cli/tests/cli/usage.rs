@@ -43,7 +43,6 @@ const COMMANDS: &[&str] = &[
     "close",
     "watch",
     "stats",
-    "search",
     "context",
     "progress",
     "result",

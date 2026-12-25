@@ -266,7 +266,6 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
         "myrlet_list_workers",
         "myrlet_list_roles",
         "myrlet_owner_brief",
-        "myrlet_search",
         "myrlet_claim_task",
         "myrlet_report_progress",
         "myrlet_report_result",

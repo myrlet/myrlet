@@ -5,7 +5,7 @@
 //! an unknown tool name is a JSON-RPC Invalid Params error instead.
 
 use client::{Client, ClientError};
-use protocol::{parse_arguments, McpTool, SearchArgs, SearchArguments};
+use protocol::{parse_arguments, McpTool};
 use serde_json::Value;
 
 use super::super::{authorize, new_key, runtime, runtime_idempotent, Env};
@@ -54,7 +54,6 @@ pub(super) async fn call(
         McpTool::ListWorkers => observe::list_workers(env, parse_arguments(arguments)).await,
         McpTool::ListRoles => observe::list_roles(env, parse_arguments(arguments)).await,
         McpTool::OwnerBrief => observe::owner_brief(env, parse_arguments(arguments)).await,
-        McpTool::Search => search_tool(env, parse_arguments(arguments)).await,
         McpTool::ClaimTask => worker::claim_task(env, arguments).await,
         McpTool::ReportProgress => worker::report_progress(env, arguments).await,
         McpTool::ReportResult => worker::report_result(env, arguments).await,
@@ -62,20 +61,6 @@ pub(super) async fn call(
         McpTool::SettleTask => worker::settle_task(env, arguments).await,
     };
     result.map_err(CallError::Failed)
-}
-
-async fn search_tool(env: &Env<'_>, args: Result<SearchArgs, String>) -> Result<String, String> {
-    let args = args?;
-    let SearchArguments {
-        query,
-        space,
-        kind,
-        limit,
-    } = args.into_parts()?;
-    let client = connect(env).await?;
-    text(&hub(client
-        .search(&query, space.as_ref(), kind, limit.map(|n| n as u8))
-        .await)?)
 }
 
 pub(super) fn cli_message(error: CliError) -> String {

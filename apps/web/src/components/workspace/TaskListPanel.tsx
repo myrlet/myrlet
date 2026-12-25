@@ -3,15 +3,12 @@ import "./finder.css";
 /** The task finder preserves the filtered display order for workbench stepping. */
 
 import { WorkerMark } from "../workers/WorkerMark";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { ArchiveToggle } from "./ArchiveToggle";
 import type { ComponentProps, RefObject } from "react";
 import { ArrowUpRight, CalendarClock, ChevronRight, ChevronsDownUp, ChevronsUpDown, Search, X } from "lucide-react";
 
-import { useHubSearch, type SearchSession } from "../../state/useHubSearch";
-import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { SearchExcerpt, SearchHit } from "./SearchHit";
-import type { SearchResult, WorkerRecord } from "../../api/types";
+import type { WorkerRecord } from "../../api/types";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { useTaskClock } from "../../state/TaskClockContext";
@@ -20,7 +17,7 @@ import { useDispatchFacts } from "../../state/DispatchContext";
 import { formatCount, formatDuration, taskStateMeta } from "../../format";
 import { isTaskArchived } from "../../model/taskFilters";
 import { shortId } from "../../model/shortId";
-import { buildTaskTreeRows, type TreeRow } from "../../model/taskTree";
+import type { TreeRow } from "../../model/taskTree";
 import { workerLabel } from "../../model/workerPresence";
 import { Dialog } from "../../shared/ui/Dialog";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -28,22 +25,7 @@ import { Kbd } from "../Kbd";
 import { SearchTrail } from "../TrailAnt";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 
-const HUB_KINDS = [
-  [undefined, "All"], ["task", "Tasks & results"], ["message", "Chat"], ["doc", "Documents"],
-] as const;
-
-function hitKey(hit: SearchResult): string {
-  return hit.kind === "task" ? hit.id : `${hit.kind}:${hit.id}`;
-}
-
-interface FinderResult {
-  readonly key: string;
-  readonly hit: SearchResult;
-  readonly row?: TreeRow;
-}
-
 export interface FinderPosition {
-  readonly kind?: SearchResult["kind"];
   readonly query: string;
   readonly taskId: string;
   readonly top: number;
@@ -51,7 +33,6 @@ export interface FinderPosition {
 }
 
 export interface TaskListPanelProps {
-  readonly searchSession?: SearchSession;
   readonly positionRef?: RefObject<FinderPosition | null>;
   readonly rows: readonly TreeRow[];
   readonly getSearchRows?: () => readonly TreeRow[];
@@ -76,7 +57,6 @@ export interface TaskListPanelProps {
 
 export function TaskListPanel({
   positionRef,
-  searchSession,
   rows,
   getSearchRows,
   canvasTaskIds,
@@ -99,7 +79,6 @@ export function TaskListPanel({
 }: TaskListPanelProps) {
   const treeId = useId();
   const [saved] = useState(() => positionRef?.current);
-  const [kind, setKind] = useState(saved?.kind);
   const [query, setQuery] = useState(saved?.query ?? "");
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(saved?.taskId ?? selectedTaskId);
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -113,14 +92,10 @@ export function TaskListPanel({
 
   const facts = useTaskCardFacts();
   const nowMs = useTaskClock();
-  const { observations, byId } = useDispatchFacts();
+  const { observations } = useDispatchFacts();
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
-  // A query searches the whole Hub, including matches outside this Space's tree.
-  const archivedCount = useMemo(
-    () => searching && byId.size ? Array.from(byId.values()).filter(isTaskArchived).length : archiveToggle?.count ?? 0,
-    [searching, byId, archiveToggle?.count],
-  );
+  const archivedCount = archiveToggle?.count ?? 0;
   const searchRows = useMemo(
     () => searching && getSearchRows ? getSearchRows() : rows,
     [searching, getSearchRows, rows],
@@ -129,7 +104,6 @@ export function TaskListPanel({
     // Ancestors contextualize the tree, but never become search matches
     // themselves when the active status or perspective excludes them.
     if (!trimmed) return searchRows;
-    if (kind) return [];
     return searchRows.filter((row) => {
       if (filterActive && !row.matchesFilter) return false;
       const worker = row.task.claimedWorkerId ? workerById.get(row.task.claimedWorkerId) : undefined;
@@ -141,52 +115,15 @@ export function TaskListPanel({
       return [row.title, row.id, taskStateMeta(row).label, worker ? workerLabel(worker) : "", executor && harnessName(executor)]
         .join(" ").toLowerCase().includes(trimmed);
     });
-  }, [filterActive, searchRows, trimmed, workerById, facts.factsById, kind]);
+  }, [filterActive, searchRows, trimmed, workerById, facts.factsById]);
   const matches = filterActive ? visibleRows.filter(row => row.matchesFilter).length : visibleRows.length;
   const contextRows = visibleRows.length - matches;
 
-  const { results: hits, status } = useHubSearch(searchSession, query.trim(), kind);
-  // One task row model for local matches and Hub task hits. Enrich a match by ID
-  // from the loaded tree rows or Snapshot summary; never issue a second request.
-  const { resultItems, excerpts } = useMemo(() => {
-    const excerpts = new Map<string, string>();
-    const localIds = new Set(visibleRows.map(row => row.id));
-    const rowsById = new Map(searchRows.map(row => [row.id, row]));
-    const seenTasks = new Set<string>();
-    const resultItems: FinderResult[] = [];
-    for (const hit of hits) {
-      if (kind && hit.kind !== kind) continue;
-      if (hit.kind !== "task") {
-        resultItems.push({ key: hitKey(hit), hit });
-        continue;
-      }
-      const task = byId.get(hit.id);
-      const row = rowsById.get(hit.id) ?? (task ? buildTaskTreeRows([task], new Set())[0] : undefined);
-      const archive = task ?? row?.task;
-      if (archiveToggle?.included === false && archive && isTaskArchived(archive)) continue;
-      if (seenTasks.has(hit.id)) continue;
-      seenTasks.add(hit.id);
-      const title = row?.title;
-      const text = hit.snippet.replace(/<\/?mark>/g, "").replace(/^…|…$/g, "").trim();
-      if (title !== undefined && text && !title.includes(text)) excerpts.set(hit.id, hit.snippet);
-      if (localIds.has(hit.id)) continue;
-      resultItems.push({ key: hitKey(hit), hit, row });
-    }
-    return { resultItems, excerpts };
-  }, [hits, kind, visibleRows, searchRows, byId, archiveToggle?.included]);
-  const ids = [...visibleRows.map(row => row.id), ...resultItems.map(item => item.key)];
-  const orderedTaskIds = [
-    ...visibleRows.map(row => row.id),
-    ...resultItems.filter(item => item.hit.kind === "task").map(item => item.hit.id),
-  ];
+  const ids = visibleRows.map(row => row.id);
   const focused = focusedTaskId ?? selectedTaskId;
   const activeTaskId = (focused && ids.includes(focused) ? focused : undefined) ??
     (filterActive ? visibleRows.find(row => row.matchesFilter)?.id : undefined) ?? ids[0] ?? null;
-  const activeResultTask = activeTaskId
-    ? resultItems.find(item => item.key === activeTaskId && item.row)
-    : undefined;
-  const activeTaskKnown = !!activeTaskId &&
-    (visibleRows.some(row => row.id === activeTaskId) || !!activeResultTask);
+  const activeTaskKnown = !!activeTaskId && visibleRows.some(row => row.id === activeTaskId);
   const canLocate = !!activeTaskId && activeTaskKnown &&
     (!canvasTaskIds || canvasTaskIds.has(activeTaskId));
   const restoreHit = useRef(!!saved && !visibleRows.some(row => row.id === saved.taskId));
@@ -208,17 +145,6 @@ export function TaskListPanel({
     rowRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [saved]);
 
-  useLayoutEffect(() => {
-    const body = bodyRef.current;
-    if (!body || !saved || !restoreHit.current || !hits.length) return;
-    restoreHit.current = false;
-    const row = body.querySelector<HTMLElement>('[role="treeitem"][aria-selected="true"]');
-    if (!row || saved.taskId !== activeTaskId) return;
-    body.scrollTop = saved.top;
-    row.scrollIntoView?.({ block: "nearest" });
-    if (!saved.inSearch && document.activeElement === searchInputRef.current) row.focus({ preventScroll: true });
-  }, [hits.length, saved, activeTaskId]);
-
   function highlight(index: number, moveFocus: boolean): void {
     const id = ids[index];
     if (!id) return;
@@ -230,25 +156,18 @@ export function TaskListPanel({
 
   const activateTask = (taskId: string | null, openDetail: boolean): void => {
     if (!taskId) return;
-    const hit = hits.find(item => hitKey(item) === taskId);
-    if (hit && hit.kind !== "task") {
-      const term = /<mark>(.*?)<\/mark>/s.exec(hit.snippet)?.[1] ?? query.trim();
-      useWorkspaceStore.getState().openSource(hit.kind === "message" ? "chat" : "documents", hit.id, hit.spaceId, term);
-      return;
-    }
     if (openDetail && onOpenDetail) {
       if (positionRef) positionRef.current = {
-        query, kind, taskId, top: bodyRef.current?.scrollTop ?? 0,
+        query, taskId, top: bodyRef.current?.scrollTop ?? 0,
         inSearch: document.activeElement === searchInputRef.current,
       };
-      onOpenDetail(hit?.id ?? taskId, orderedTaskIds);
+      onOpenDetail(taskId, ids);
     } else {
-      onSelectTask(hit?.id ?? taskId);
+      onSelectTask(taskId);
     }
   };
 
   function clearSearch() {
-    setKind(undefined);
     setQuery("");
     searchInputRef.current?.focus({ preventScroll: true });
   }
@@ -293,9 +212,8 @@ export function TaskListPanel({
     }
   };
 
-  const renderTaskRow = (row: TreeRow, result = false) => {
+  const renderTaskRow = (row: TreeRow) => {
     const key = row.id;
-    const excerpt = excerpts.get(row.id);
     const selected = key === activeTaskId;
     const model = rowProjection?.models.get(row.id) ?? selectTaskPresentation(row.task, { ...facts, workerById });
     const progress = model.progress.knownSteps > 0
@@ -327,7 +245,7 @@ export function TaskListPanel({
           aria-expanded={!searching && !filterActive && row.hasChildren ? row.expanded : undefined}
           data-task-id={row.id}
           data-selected={selected ? "true" : undefined}
-          data-muted={!result && filterActive && !row.matchesFilter ? "true" : undefined}
+          data-muted={filterActive && !row.matchesFilter ? "true" : undefined}
           data-archived={isArchived ? "true" : undefined}
           className="list-panel-row"
           tabIndex={selected ? 0 : -1}
@@ -366,7 +284,6 @@ export function TaskListPanel({
               {searching && model.handle && `@${model.handle}`.toLowerCase().includes(trimmed) && (
                 <span className="list-panel-handle mono truncate">@{model.handle}</span>
               )}
-              {excerpt && <SearchExcerpt snippet={excerpt} />}
             </span>
             {isArchived ? (
               <span
@@ -445,7 +362,7 @@ export function TaskListPanel({
             : undefined}>{searching ? ids.length : matches}</span>
         </div>
         <div className="list-panel-actions">
-          {(!kind || kind === "task") && archiveToggle && <ArchiveToggle {...archiveToggle} count={archivedCount} />}
+          {archiveToggle && <ArchiveToggle {...archiveToggle} count={archivedCount} />}
           {hasTreeRows && !searching && !filterActive ? (
             <IconButton
               title={allExpanded ? "Collapse all subtasks" : "Expand all subtasks"}
@@ -465,7 +382,7 @@ export function TaskListPanel({
         </div>
       </header>
 
-      {!kind && filterActive && filterLabel && (
+      {filterActive && filterLabel && (
         <div className="list-panel-scope" onKeyDown={clearOnEscape}>
           <span className="truncate" title={filterLabel}>{filterLabel}</span>
           {contextRows > 0 && <span className="list-context-count">+{contextRows} {contextRows === 1 ? "parent" : "parents"}</span>}
@@ -475,7 +392,7 @@ export function TaskListPanel({
           }}>Clear filters</button>
         </div>
       )}
-      {!kind && focusWorkerName ? (
+      {focusWorkerName ? (
         <div className="list-panel-scope" onKeyDown={clearOnEscape}>
           <span className="truncate">Worker: {focusWorkerName}</span>
           {onClearWorkerFilter ? (
@@ -502,32 +419,16 @@ export function TaskListPanel({
             aria-controls={treeId}
             aria-activedescendant={activeDescendantId}
             className="list-panel-search-input"
-            placeholder="Task, @handle, ID, result, chat, document…"
-            aria-label="Search tasks and Hub content"
+            placeholder="Task, @handle, ID…"
+            aria-label="Search tasks"
             value={query}
             onChange={event => {
-              const value = event.target.value;
               restoreHit.current = false;
-              if (!value.trim()) setKind(undefined);
-              setQuery(value);
+              setQuery(event.target.value);
             }}
           />
         </label>
-        {visibleRows.length > 6 && resultItems.length > 0 && <Button size="sm" variant="ghost" onClick={() => highlight(visibleRows.length, true)}>
-          Jump to Hub
-        </Button>}
       </div>
-
-      {searching && searchSession?.clientRef.current && <div className="finder-kinds" role="group" aria-label="Search scope" onKeyDown={clearOnEscape}>
-        {HUB_KINDS.map(([value, label]) => <Button key={label} size="sm" variant="ghost"
-          aria-pressed={kind === value} onClick={() => {
-            restoreHit.current = false;
-            setFocusedTaskId(activeTaskId ?? focused);
-            setKind(value);
-            if (bodyRef.current) bodyRef.current.scrollTop = 0;
-            searchInputRef.current?.focus({ preventScroll: true });
-          }}>{label}</Button>)}
-      </div>}
 
       <div className="list-panel-body" ref={attachBody} onKeyDown={clearOnEscape}>
         {visibleRows.length > 0 && !searching && <div className="list-panel-col-head" aria-hidden="true">
@@ -546,7 +447,7 @@ export function TaskListPanel({
         {ids.length === 0 ? (
           <div className="list-panel-empty">
             {searching && <SearchTrail />}
-            <p role="status">{status ?? (searching ? "No matching tasks" : "No tasks in this view")}</p>
+            <p role="status">{searching ? "No matching tasks" : "No tasks in this view"}</p>
             {trimmed !== "" ? (
               <Button size="sm" onClick={clearSearch}>
                 Clear search
@@ -560,17 +461,6 @@ export function TaskListPanel({
         ) : (
           <ul id={treeId} className="list-panel-rows" data-searching={searching || undefined} data-pr={searching ? undefined : hasPr ? "true" : "false"} data-tree={hasTreeRows && !searching || undefined} role="tree" aria-label="Task list">
             {visibleRows.map(row => renderTaskRow(row))}
-            {status && <li role="none" className="finder-section"><span role="status">{status}</span></li>}
-            {hits.length === 20 && <li role="none" className="finder-section">Showing matches from the top 20 Hub results</li>}
-            {resultItems.map(item => item.hit.kind === "task" && item.row
-              ? renderTaskRow(item.row, true)
-              : <li key={item.key} role="none">
-                <div id={`${treeId}-row-${item.key}`} role="treeitem" aria-selected={activeTaskId === item.key}
-                  className="finder-hit" tabIndex={activeTaskId === item.key ? 0 : -1}
-                  onFocus={() => setFocusedTaskId(item.key)} onClick={() => activateTask(item.key, true)}>
-                  <SearchHit hit={item.hit} />
-                </div>
-              </li>)}
           </ul>
         )}
       </div>

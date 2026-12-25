@@ -325,7 +325,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
     expect(screen.getByRole("button", { name: /^History/ }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Ended visible")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Search Hub" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search tasks" }));
     const list = within(await screen.findByRole("dialog", { name: "Task list" }));
     expect(list.getByText("Include archived (1)").getAttribute("aria-pressed")).toBe("true");
     expect(list.getByText("Archived")).toBeTruthy();
@@ -349,7 +349,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     render(<Harness calls={[]} />);
 
     const listGroup = screen.getByRole("group", { name: "Task list panel" });
-    const listBtn = within(listGroup).getByRole("button", { name: "Search Hub" });
+    const listBtn = within(listGroup).getByRole("button", { name: "Search tasks" });
     expect(listBtn.getAttribute("aria-pressed")).toBe("false");
 
     openFilters();
@@ -468,7 +468,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("uses the finder hotkey and displays both platform shortcuts without a command palette", () => {
     render(<Harness calls={[]} />);
 
-    expect(screen.getByRole("button", { name: "Search Hub" }).textContent).toMatch(/⌘K|Ctrl\+K/);
+    expect(screen.getByRole("button", { name: "Search tasks" }).textContent).toMatch(/⌘K|Ctrl\+K/);
     expect(screen.queryByPlaceholderText(/search or jump/i)).toBeNull();
 
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
@@ -490,7 +490,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
 
 describe("AuthenticatedWorkspace finder keyboard flow", () => {
   async function showList() {
-    fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search Hub" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search tasks" }));
     await screen.findByRole("combobox");
   }
 
@@ -525,7 +525,7 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Close workbench" }));
     await waitFor(() =>
       expect(document.activeElement).toBe(
-        within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search Hub" }),
+        within(screen.getByRole("group", { name: "Task list panel" })).getByRole("button", { name: "Search tasks" }),
       ),
     );
   });
@@ -673,7 +673,7 @@ describe("AuthenticatedWorkspace Worker administration", () => {
 
   async function showList() {
     const viewSwitch = screen.getByRole("group", { name: "Task list panel" });
-    fireEvent.click(within(viewSwitch).getByRole("button", { name: "Search Hub" }));
+    fireEvent.click(within(viewSwitch).getByRole("button", { name: "Search tasks" }));
     await screen.findByRole("combobox");
   }
 
@@ -1072,24 +1072,15 @@ it("keeps a fixed Timeline range across projection changes, including fixed 12h"
   }
 });
 
-it("excludes archived Hub task hits from both search scopes while retaining other sources", async () => {
-  const client = new HubClient({ baseUrl: "" });
-  vi.spyOn(client, "listSpaceMessages").mockResolvedValue({ messages: [], nextCursor: null });
+it("filters archived tasks locally and includes them when the archive toggle is enabled", async () => {
   const archived = { ...ENDED, archivedAtMs: 10, title: "Markdown report" };
-  const hit = { kind: "task" as const, id: archived.id, spaceId: "general", timestampMs: 3, snippet: "Markdown report" };
-  vi.spyOn(client, "search").mockImplementation(async (_query, _signal, kind) => ({ results: kind === "task"
-    ? [hit, { ...hit, id: "outside" }] : [hit, { ...hit, kind: "doc", id: "hub:memory" }] }));
-  render(<Harness calls={[]} client={client} tasks={[OTHER, archived]} adminAuthorization="denied" />);
-  fireEvent.click(screen.getByRole("button", { name: "Search Hub" }));
+  render(<Harness calls={[]} tasks={[OTHER, archived]} adminAuthorization="denied" />);
+  fireEvent.click(screen.getByRole("button", { name: "Search tasks" }));
   const input = await screen.findByRole("combobox");
   fireEvent.change(input, { target: { value: "Markdown" } });
-  await screen.findByText("Hub memory");
-  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Tasks & results" }));
-  await screen.findByText("Archive status unknown");
-  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+  expect(screen.queryByRole("treeitem")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Include archived (1)" }));
-  expect(screen.getAllByRole("treeitem")).toHaveLength(2);
+  expect(screen.getAllByRole("treeitem")).toHaveLength(1);
   expect(screen.getByText("Archived")).toBeTruthy();
 });
 

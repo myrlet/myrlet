@@ -3,7 +3,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import type { SearchSession } from "../../state/useHubSearch";
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
 import { canvasSelection, useWorkspaceStore } from "../../state/useWorkspaceStore";
@@ -28,7 +27,6 @@ export function WorkspaceViewStack({
   atlasRef,
   listTriggerRef,
   relationTasks,
-  searchSession,
 }: {
   readonly history: TopologyPartition;
   readonly historyOpen: boolean;
@@ -39,8 +37,6 @@ export function WorkspaceViewStack({
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
   readonly atlasRef: RefObject<TaskGraphControls | null>;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
-  /** Every loaded Task, so selection focus can follow global relations. */
-  readonly searchSession?: SearchSession;
   readonly relationTasks?: readonly SnapshotTaskSummary[];
 }) {
   const selectedTaskId = useWorkspaceStore(canvasSelection);
@@ -180,9 +176,8 @@ export function WorkspaceViewStack({
             </div>
           </div>
           {!boardMode ? (
-            <Suspense fallback={<div className="surface-loading" role="status">Loading search…</div>}>
+            <Suspense fallback={<div className="surface-loading" role="status">Loading task list…</div>}>
               <TaskListPanel
-                searchSession={searchSession}
                 positionRef={finderPosition}
                 rows={rows}
                 getSearchRows={model.getSearchRows}

@@ -23,7 +23,6 @@ mod prune;
 mod restore;
 mod roles;
 mod schedules;
-mod search;
 mod setup;
 mod support;
 mod tasks;

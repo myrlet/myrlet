@@ -33,7 +33,6 @@ pub mod reports;
 pub mod roles;
 mod routes;
 pub mod schedules;
-pub mod search;
 pub mod settings;
 pub mod spaces;
 pub mod stats;

@@ -52,14 +52,9 @@ myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json rounds '<task-id>'
 
-# Read-only full-text search across Tasks, Space Chat, and coordinator Documents
-myrlet --json search 'auth refactor' --space general
-
 # Follow invalidations
 myrlet --json watch
 ```
-
-`search` is a read-only SQLite FTS5 query over Task titles and Results, Space Chat messages, and Coordinator Documents within your read visibility; `--space`, `--kind`, and `--limit` narrow the results.
 
 In the Web UI, **Overview** shows reported progress, deliverables and instructions. If a Task has no deliverables, the latest settled Round’s output, when available, is labeled separately. Open **Activity** to inspect all events or select a Round to read its plan, output and attributed events. Choose **All rounds** to return to the full timeline.
 

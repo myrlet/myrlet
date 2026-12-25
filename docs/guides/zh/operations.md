@@ -52,14 +52,9 @@ myrlet --json show '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json rounds '<task-id>'
 
-# 只读全文搜索：Task、Space Chat 与协调文档
-myrlet --json search 'auth refactor' --space general
-
 # 跟踪失效事件
 myrlet --json watch
 ```
-
-`search` 是只读的 SQLite FTS5 查询，覆盖你的读取可见范围内的 Task 标题与 Result、Space Chat 消息和协调文档；`--space`、`--kind` 和 `--limit` 可缩小结果范围。
 
 在 Web 界面中，**Overview** 显示已上报的进度、交付物和任务要求。没有交付物时，如果最近一次结算的轮次有输出，页面会单独标明其来源。打开 **Activity** 可以查看完整时间线，也可以选中一轮查看计划、输出和归属该轮的活动。选择 **All rounds** 返回完整时间线。
 

@@ -72,7 +72,6 @@ pub enum McpTool {
     AnswerMessage,
     ShowDoc,
     UpdateDoc,
-    Search,
     WatchAttention,
     Stats,
     ListWorkers,
@@ -121,7 +120,6 @@ const TOOL_DEFS: &[ToolDef] = tool_defs![
     (AnswerMessage, "myrlet_answer_message", LightActions, false),
     (ShowDoc, "myrlet_show_doc", ReadOnly, false),
     (UpdateDoc, "myrlet_update_doc", LightActions, false),
-    (Search, "myrlet_search", ReadOnly, false),
     (WatchAttention, "myrlet_watch_attention", ReadOnly, false),
     (Stats, "myrlet_stats", ReadOnly, false),
     (ListWorkers, "myrlet_list_workers", ReadOnly, false),
@@ -431,22 +429,6 @@ const TOOLS_JSON: &str = r#"[
     "annotations": {"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false}
   },
   {
-    "name": "myrlet_search",
-    "description": "Full-text search over Task titles and Results, Space Chat messages, and Coordinator Documents within the caller's visibility.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "query": {"type": "string"},
-        "space_id": {"type": "string"},
-        "kind": {"type": "string", "enum": ["task", "message", "doc"]},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 100}
-      },
-      "required": ["query"],
-      "additionalProperties": false
-    },
-    "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
-  },
-  {
     "name": "myrlet_watch_attention",
     "description": "Wait for high-signal Owner attention signals, returning observed signals on timeout.",
     "inputSchema": {
@@ -684,7 +666,6 @@ mod tests {
                 "myrlet_chat_list",
                 "myrlet_list_messages",
                 "myrlet_show_doc",
-                "myrlet_search",
                 "myrlet_watch_attention",
                 "myrlet_stats",
                 "myrlet_list_workers",
