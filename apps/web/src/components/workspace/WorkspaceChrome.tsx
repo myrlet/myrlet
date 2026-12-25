@@ -19,15 +19,13 @@ import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
-import { TASK_STATUS_META, formatCount } from "../../format";
+import { formatCount } from "../../format";
 import { Kbd } from "../Kbd";
-import { TaskStatusIcon } from "../StatusBadge";
 import { SpacePicker } from "../SpacePicker";
 import { RunningNowPill } from "./RunningNowPill";
 import { TelemetryRibbon } from "./TelemetryRibbon";
 
 const FINDER_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
-const QUICK_STATUSES = ["running", "held", "idle"] as const;
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   connected: "Hub live",
@@ -45,6 +43,8 @@ const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: 
 export interface WorkspaceChromeProps {
   readonly client?: HubClient | null;
   readonly canInspectWebhooks?: boolean;
+  readonly canManageSecurity?: boolean;
+  readonly readOnly?: boolean;
   readonly connection: ConnectionStatus;
   readonly workers: readonly WorkerRecord[];
   readonly theme: Theme;
@@ -89,6 +89,8 @@ export interface WorkspaceChromeProps {
 export function WorkspaceChrome({
   client,
   canInspectWebhooks,
+  canManageSecurity = true,
+  readOnly = false,
   connection,
   workers,
   theme,
@@ -179,7 +181,14 @@ export function WorkspaceChrome({
       <div className="workspace-bar">
         <div className="dock-scope">
         <div className="workspace-bar-left">
-          <LeftIsland />
+          <LeftIsland onReset={() => {
+            closeSurface();
+            onSelectProjection("topology");
+            if (perspective !== "all") onSelectPerspective("all");
+            if (statuses.size > 0) onClearStatuses();
+            if (workerToken !== null) onClearWorker();
+            if (isolated) onClearIsolation();
+          }} />
           <span className="workspace-nav-slash" aria-hidden="true">
             /
           </span>
@@ -193,23 +202,14 @@ export function WorkspaceChrome({
               onSelectSpace={onSelectSpace}
             />
           </div>
+          {readOnly && (
+            <span className="hub-pill" title="Read-only mode · mutations disabled">
+              Read-only
+            </span>
+          )}
         </div>
         {!workerSlotsActive && !documentsOpen && (
           <div className="workspace-quick" role="group" aria-label="Canvas filters">
-            {QUICK_STATUSES.map(status => {
-              const count = statusCounts[status];
-              const selected = statuses.has(status);
-              if (!count && !selected) return null;
-              const label = TASK_STATUS_META[status].label;
-              return (
-                <button key={status} type="button" className="quick-status" aria-pressed={selected}
-                  aria-label={`${label} ${formatCount(count)}`} onClick={() => onToggleStatus(status)}
-                  title={`${selected ? "Remove" : "Add"} ${label} filter`}>
-                  <TaskStatusIcon status={status} size={15} />
-                  {label} <strong>{formatCount(count)}</strong>
-                </button>
-              );
-            })}
             <FilterPopover
               perspective={perspective}
               activeCount={activeCount}
@@ -347,6 +347,7 @@ export function WorkspaceChrome({
           <RightIsland
             client={client}
             onOpenWebhooks={canInspectWebhooks ? () => openOverlay("webhooks") : undefined}
+            canManageSecurity={canManageSecurity}
             theme={theme}
             onChangeTheme={onChangeTheme}
             onDisconnect={onDisconnect}
@@ -360,7 +361,7 @@ export function WorkspaceChrome({
             onOpenDocuments={() => openOverlay("documents")}
             onOpenChat={() => openOverlay("chat")}
             onOpenCapabilities={() => openOverlay("capabilities")}
-            onOpenAdminAccess={() => openOverlay("adminAccess")}
+            onOpenAdminAccess={canInspectWebhooks ? () => openOverlay("adminAccess") : undefined}
             settings={settings}
             settingsBusy={settingsBusy}
             settingsError={settingsError}
@@ -374,7 +375,7 @@ export function WorkspaceChrome({
           {nonHealthy && (
             <span className="workspace-health" data-state={connection}>
               <WifiOff size={13} aria-hidden />
-              {CONNECTION_LABELS[connection]} Showing last known data
+              {CONNECTION_LABELS[connection]} · Showing last known data
             </span>
           )}
           {spacesError && (

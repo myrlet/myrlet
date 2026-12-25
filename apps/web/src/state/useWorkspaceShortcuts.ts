@@ -26,6 +26,12 @@ export function useWorkspaceShortcuts({
         state.closeSurface();
         return;
       }
+      const inDrawer = state.surface?.kind === "inbox" || state.surface?.kind === "chat" || state.surface?.kind === "documents";
+      if (finder && inDrawer && !document.querySelector('[aria-modal="true"]')) {
+        event.preventDefault();
+        state.openOverlay("list");
+        return;
+      }
       if (state.surface || document.querySelector('[role="dialog"], [role="menu"]')) return;
       if (finder) {
         event.preventDefault();

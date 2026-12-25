@@ -1,7 +1,7 @@
 import { Button, IconButton } from "../../shared/ui/Button";
 import "./chat.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, MessageSquare, RefreshCw, Send } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { SpaceMessage, WorkerRecord } from "../../api/types";
@@ -84,6 +84,11 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const match = useRef<HTMLElement>(null);
   const [located, setLocated] = useState(!focusMessageId);
   const pages = useRef(new Set<string>());
+  useEffect(() => {
+    pages.current.clear();
+    follow.current = !focusMessageId;
+    setLocated(!focusMessageId);
+  }, [focusMessageId]);
   useLayoutEffect(() => {
     if (located || !feed.ready || feed.error) return;
     if (match.current) {
@@ -110,16 +115,22 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   );
   const names = new Set(draft.match(mentions));
   const guard = names.has("@all") ? "@all is disabled. Mention specific Tasks." : names.size > 5 ? "Mention at most 5 targets." : "";
+  const filterKeyRef = useRef(`${filter}|${participant ?? ""}`);
   useLayoutEffect(() => {
     const node = log.current;
     if (!node) return;
-    const nextTail = feed.messages.at(-1)?.id;
+    const nextFilterKey = `${filter}|${participant ?? ""}`;
+    const nextTail = visible.at(-1)?.msg.id;
     const previousTail = tail.current;
-    const advanced = !!nextTail && !!previousTail && nextTail !== previousTail;
+    const filterChanged = filterKeyRef.current !== nextFilterKey;
+    filterKeyRef.current = nextFilterKey;
+    const advanced = !filterChanged && !!nextTail && !!previousTail && nextTail !== previousTail;
     if (advanced && !follow.current) {
-      const previousIndex = feed.messages.findIndex(message => message.id === previousTail);
-      const arrived = previousIndex >= 0 ? feed.messages.length - previousIndex - 1 : 1;
+      const previousIndex = visible.findIndex(item => item.msg.id === previousTail);
+      const arrived = previousIndex >= 0 ? visible.length - previousIndex - 1 : 1;
       setPending(count => count + Math.max(1, arrived));
+    } else if (filterChanged) {
+      setPending(0);
     }
     tail.current = nextTail;
     const scroll = () => { if (follow.current) node.scrollTop = node.scrollHeight; };
@@ -129,7 +140,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     const observer = new ResizeObserver(scroll);
     observer.observe(node.firstElementChild!);
     return () => observer.disconnect();
-  }, [feed.messages, filter]);
+  }, [visible, filter, participant]);
   async function send() {
     const client = clientRef.current;
     const text = draft.trim();
@@ -208,7 +219,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         {feed.cursor && <Button size="sm" disabled={feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</Button>}
         {!feed.error && !feed.messages.length && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
         {!!messages.length && !visible.length && <EmptyState>No matching messages on loaded pages.</EmptyState>}
-        {visible.map(({ msg, task, header, deliveries }) => {
+        {visible.map(({ msg, task, header, deliveries }, index) => {
           const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
           const sender = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);
           const decision = !msg.decision ? "In Inbox" : msg.answer ? "Decision answered" : msg.withdrawnAtMs ? "Decision withdrawn" : "Review decision";
@@ -217,26 +228,36 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           const destination = recipient?.task;
           const prose = destination && recipient && body.startsWith(`@${recipient.target} `) ? body.slice(recipient.target.length + 2) : body;
           const timestamp = formatCompactDateTime(msg.createdAtMs);
-          return <article key={msg.id} className="chat-message" data-status={status ?? undefined}
-            ref={msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
-            <header className="chat-msg-header">
-              {task && !isTaskTerminal(task)
-                ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
-                : <strong className="chat-sender truncate" title={sender}>{sender}</strong>}
-              {destination && recipient && <> → <button className="chat-link truncate" title={destination.title} aria-label={`Locate recipient ${recipient.label}`} onClick={() => onOpenTask(destination.id)}>{recipient.label}</button></>}
-              <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
-            </header>
-            {label && <div className="chat-verdict">
-              <span className="chat-status" data-status={status}>{label}</span>
-              {href ? <a className="chat-pr" href={href} title={href} rel="noopener noreferrer" target="_blank">PR #{pr}</a>
-                : pr && <span className="chat-pr">PR #{pr}</span>}
-              {sha && commitChip(sha)}
-            </div>}
-            {prose && <ChatBody markdown={prose} renderText={text => renderText(text, msg)} onToggle={() => { follow.current = false; }} />}
-            {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
-            {deliveries.filter(d => (d.outcome !== "inbox" || !msg.inInbox) && (!destination || d !== recipient || d.outcome !== "appended")).map(d =>
-              <span className="chat-receipt" key={d.target} data-outcome={d.outcome} title={d.task?.title}>{d.label} <span>{d.outcome.replaceAll("_", " ")}</span></span>)}
-          </article>;
+          const dayKey = new Date(msg.createdAtMs).toDateString();
+          const prevDayKey = index > 0 ? new Date(visible[index - 1].msg.createdAtMs).toDateString() : null;
+          const showDayDivider = index > 0 && dayKey !== prevDayKey;
+          return <div key={msg.id}>
+            {showDayDivider && (
+              <div className="chat-day-divider" role="separator">
+                <span>{new Date(msg.createdAtMs).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+              </div>
+            )}
+            <article className="chat-message" data-status={status ?? undefined}
+              ref={msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
+              <header className="chat-msg-header">
+                {task
+                  ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
+                  : <strong className="chat-sender truncate" title={sender}>{sender}</strong>}
+                {destination && recipient && <> → <button className="chat-link truncate" title={destination.title} aria-label={`Locate recipient ${recipient.label}`} onClick={() => onOpenTask(destination.id)}>{recipient.label}</button></>}
+                <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
+              </header>
+              {label && <div className="chat-verdict">
+                <span className="chat-status" data-status={status}>{label}</span>
+                {href ? <a className="chat-pr" href={href} title={href} rel="noopener noreferrer" target="_blank">PR #{pr}</a>
+                  : pr && <span className="chat-pr">PR #{pr}</span>}
+                {sha && commitChip(sha)}
+              </div>}
+              {prose && <ChatBody markdown={prose} renderText={text => renderText(text, msg)} onToggle={() => { follow.current = false; }} />}
+              {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
+              {deliveries.filter(d => (d.outcome !== "inbox" || !msg.inInbox) && (!destination || d !== recipient || d.outcome !== "appended")).map(d =>
+                <span className="chat-receipt" key={d.target} data-outcome={d.outcome} title={d.task?.title}>{d.label} <span>{d.outcome.replaceAll("_", " ")}</span></span>)}
+            </article>
+          </div>;
         })}
       </div>
       {pending > 0 && <button type="button" className="chat-latest" onClick={() => {

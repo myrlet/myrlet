@@ -37,6 +37,7 @@ export interface PromptsModalProps {
   readonly clientRef: RefObject<HubClient | null>;
   readonly spaces: readonly TaskSpaceSummary[];
   readonly workers: readonly WorkerRecord[];
+  readonly canManage?: boolean;
   readonly returnFocusRef?: RefObject<HTMLButtonElement | null>;
   readonly onClose: () => void;
   readonly onCopyText: (label: string, text: string) => void;
@@ -52,6 +53,7 @@ export function PromptsModal({
   clientRef,
   spaces,
   workers,
+  canManage = true,
   returnFocusRef,
   onClose,
   onCopyText,
@@ -437,6 +439,7 @@ export function PromptsModal({
           loading={detailLoading}
           error={detailError}
           saving={saving}
+          canManage={canManage}
           actionError={actionErrorForSelection}
           unsavedDraft={selectedId === null ? undefined : drafts.get(selectedId)}
           onDraftChange={(text) => {

@@ -362,10 +362,15 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       "myrlet update schedule:sched-1 --schedule-enabled false",
     );
     expect(document.body.textContent).toContain("myrlet delete schedule:sched-1");
-    fireEvent.click(view.getByRole("button", { name: "Copy Schedule commands" }));
+    fireEvent.click(view.getByRole("button", { name: "Copy pause command" }));
     expect(copy).toHaveBeenCalledWith(
-      "Schedule commands",
-      "myrlet update schedule:sched-1 --schedule-enabled false\nmyrlet delete schedule:sched-1",
+      "Pause Schedule command",
+      "myrlet update schedule:sched-1 --schedule-enabled false",
+    );
+    fireEvent.click(view.getByRole("button", { name: "Copy delete command" }));
+    expect(copy).toHaveBeenCalledWith(
+      "Delete Schedule command",
+      "myrlet delete schedule:sched-1",
     );
   });
 

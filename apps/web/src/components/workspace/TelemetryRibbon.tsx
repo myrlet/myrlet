@@ -2,28 +2,37 @@ import { ChartNoAxesColumn } from "lucide-react";
 import { Popover } from "../../shared/ui/Popover";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { useDispatchFacts } from "../../state/DispatchContext";
+import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { liveActiveMs, type Sample, type slotMix } from "../../model/dispatch";
 import { useTaskClock } from "../../state/TaskClockContext";
 
 /** Time is summed per execution. Cancelled work has no reliable end in older snapshots. */
-export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: number, observations?: ReadonlyMap<string, Sample>) {
-  let active = 0, wall = 0, read = 0, input = 0, done = 0, total = 0;
+export function scopeTelemetry(
+  tasks: readonly SnapshotTaskSummary[],
+  now: number,
+  observations?: ReadonlyMap<string, Sample>,
+  factsById?: ReadonlyMap<string, { readonly failed?: boolean; readonly updatedAtMs: number } | null>,
+) {
+  let active = 0, wall = 0, read = 0, input = 0, done = 0, failed = 0, total = 0;
   for (const task of tasks) {
     if (task.status === "draft") continue;
     total++;
-    if (task.status === "finished") done++;
+    const facts = factsById?.get(task.id);
+    const isFailed = task.status === "failed" || (task.status === "finished" && Boolean(facts?.failed && facts.updatedAtMs >= task.updatedAtMs));
+    if (isFailed) failed++;
+    else if (task.status === "finished") done++;
     const { usage } = task.rounds;
     const activeMs = liveActiveMs(task, observations?.get(task.id), now);
     if (usage?.inputTokens != null && usage.cacheReadTokens != null) {
       read += usage.cacheReadTokens;
       input += usage.inputTokens + usage.cacheReadTokens + (usage.cacheWriteTokens ?? 0);
     }
-    const end = task.status === "finished" || task.status === "cancelled" ? task.finishedAtMs : now;
+    const end = task.status === "finished" || task.status === "cancelled" || task.status === "failed" ? task.finishedAtMs : now;
     if (end == null || end < task.createdAtMs + activeMs) continue;
     wall += end - task.createdAtMs;
     active += activeMs;
   }
-  return { done, total, active: wall ? active / wall : null, cache: input ? read / input : null };
+  return { done, failed, total, active: wall ? active / wall : null, cache: input ? read / input : null };
 }
 
 function SlotTicks({ mix }: { mix: ReturnType<typeof slotMix> }) {
@@ -60,7 +69,8 @@ export function TelemetryRibbon(props: TelemetryProps) {
 
 // Only compute time and usage totals while the operator is reading them.
 function TelemetryDetails({ mix, tasks, scope, stale }: TelemetryProps) {
-  const { done, total, active, cache } = scopeTelemetry(tasks, useTaskClock(), useDispatchFacts().observations);
+  const { factsById } = useTaskCardFacts();
+  const { done, failed, total, active, cache } = scopeTelemetry(tasks, useTaskClock(), useDispatchFacts().observations, factsById);
   return <>
     {stale && <p className="telemetry-stale">Showing last reported data</p>}
     <section>
@@ -79,6 +89,11 @@ function TelemetryDetails({ mix, tasks, scope, stale }: TelemetryProps) {
         </svg>}
         <strong>{total ? `${done}/${total}` : "—"}</strong>
       </div>
+      {failed > 0 && (
+        <div className="telemetry-item">
+          Failed <strong>{failed}</strong>
+        </div>
+      )}
       <div className="telemetry-item" title="Measured Round active time divided by total Task wall time, including queue and idle waits">
         Active time
         {active != null && <span className="telemetry-split" aria-hidden><i style={{ width: `${active * 100}%` }} /></span>}

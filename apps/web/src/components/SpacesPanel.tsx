@@ -29,6 +29,7 @@ export interface SpacesPanelProps {
   readonly client: HubClient | null;
   /** Space catalog writes are Admin-only; the list itself is read-only otherwise. */
   readonly canManage: boolean;
+  readonly taskCountsBySpace?: ReadonlyMap<string, number>;
   readonly onMutated?: () => void;
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
@@ -57,6 +58,7 @@ export function SpacesPanel({
   onClose,
   client,
   canManage,
+  taskCountsBySpace,
   onMutated,
   returnFocusRef,
 }: SpacesPanelProps) {
@@ -335,6 +337,12 @@ export function SpacesPanel({
                           {space.name}{" "}
                           <span className="mono text-muted">{space.id}</span>
                           {isGeneral && <span className="lane-count">Default</span>}
+                          {taskCountsBySpace && (
+                            <span className="lane-count tabular">
+                              {taskCountsBySpace.get(space.id) ?? 0}{" "}
+                              {(taskCountsBySpace.get(space.id) ?? 0) === 1 ? "task" : "tasks"}
+                            </span>
+                          )}
                         </span>
                         {space.updatedAtMs > 0 && (
                           <span className="settings-row-created">

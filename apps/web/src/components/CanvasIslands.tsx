@@ -50,7 +50,20 @@ const THEME_ICONS: Readonly<Record<Theme, typeof Monitor>> = {
   dark: Moon,
 };
 
-export function LeftIsland() {
+export function LeftIsland({ onReset }: { readonly onReset?: () => void } = {}) {
+  if (onReset) {
+    return (
+      <button
+        type="button"
+        className="app-bar-brand workspace-brand border-0 bg-transparent p-0 cursor-pointer"
+        onClick={onReset}
+        title="Return to Topology & clear filters"
+      >
+        <BrandMark size={20} />
+        <span className="brand-name">Myrlet</span>
+      </button>
+    );
+  }
   return (
     <span className="app-bar-brand workspace-brand">
       <BrandMark size={20} />
@@ -209,9 +222,6 @@ export function FilterPopover(props: FilterPopoverProps) {
           </div>
         )}
 
-        {perspective === "active" && statuses.size > 1 && (
-          <button type="button" className="workspace-filter-clear" onClick={onClearStatuses}>Clear status filter</button>
-        )}
       </Popover>
     </div>
   );
@@ -232,6 +242,7 @@ function HubEnvironment({ client }: { client: HubClient }) {
 export interface RightIslandProps {
   readonly client?: HubClient | null;
   readonly onOpenWebhooks?: () => void;
+  readonly canManageSecurity?: boolean;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
   readonly onDisconnect: () => void;
@@ -246,7 +257,7 @@ export interface RightIslandProps {
   readonly onOpenDocuments: () => void;
   readonly onOpenChat: () => void;
   readonly onOpenCapabilities: () => void;
-  readonly onOpenAdminAccess: () => void;
+  readonly onOpenAdminAccess?: () => void;
   readonly settings: SecurityTrustSettings | null;
   readonly settingsBusy: boolean;
   readonly settingsError: string | null;
@@ -256,6 +267,7 @@ export interface RightIslandProps {
 
 export function RightIsland(props: RightIslandProps) {
   const {
+    canManageSecurity = true,
     theme,
     onChangeTheme,
     onDisconnect,
@@ -334,9 +346,9 @@ export function RightIsland(props: RightIslandProps) {
           <MenuCheckbox
             className="settings-menu-item"
             checked={settings?.requireWorkerApproval ?? false}
-            disabled={settings === null || settingsBusy}
+            disabled={!canManageSecurity || settings === null || settingsBusy}
             onClick={() => {
-              if (settings === null) return;
+              if (!canManageSecurity || settings === null) return;
               void onChangeSecurityTrust({
                 requireWorkerApproval: !settings.requireWorkerApproval,
               }).catch(() => undefined);
@@ -406,17 +418,18 @@ export function RightIsland(props: RightIslandProps) {
           <ChevronRight size={13} aria-hidden="true" />
         </MenuItem>
 
-        <MenuItem
-          className="settings-menu-item"
-
-          onClick={() => {
-            onOpenAdminAccess();
-          }}
-        >
-          <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span className="settings-menu-item-label">Admin access</span>
-          <ChevronRight size={13} aria-hidden="true" />
-        </MenuItem>
+        {onOpenAdminAccess && (
+          <MenuItem
+            className="settings-menu-item"
+            onClick={() => {
+              onOpenAdminAccess();
+            }}
+          >
+            <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className="settings-menu-item-label">Admin access</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </MenuItem>
+        )}
 
         {props.onOpenWebhooks && <MenuItem className="settings-menu-item" onClick={props.onOpenWebhooks}>
           <Webhook size={14} aria-hidden />

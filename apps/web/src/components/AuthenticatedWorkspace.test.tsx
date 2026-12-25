@@ -22,6 +22,7 @@ import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 afterEach(() => {
   cleanup();
   useWorkspaceStore.getState().resetWorkspaceUi();
+  window.history.replaceState(null, "", "/");
   vi.useRealTimers();
 });
 
@@ -380,33 +381,32 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Workspace statistics" })).toBeNull());
   });
 
-  it("shares quick status selections and counts with Filter and clears them with Escape", () => {
+  it("shares status selections and counts in Filter and clears them with Escape", () => {
     const tasks = [TARGET, makeSnapshot("waiting", { status: "held" }), ENDED];
     render(<Harness calls={[]} tasks={tasks} />);
-    const quick = within(screen.getByRole("group", { name: "Canvas filters" }));
-    const running = quick.getByRole("button", { name: "Running 1" });
-    const held = quick.getByRole("button", { name: "Held 1" });
-    expect(quick.queryByRole("button", { name: "Idle 0" })).toBeNull();
+    const filters = within(openFilters());
+    const running = filters.getByRole("button", { name: /Running/ });
+    const held = filters.getByRole("button", { name: /Held/ });
     fireEvent.click(running);
     expect(document.querySelector('[data-task-id="waiting"]')?.getAttribute("data-filtered")).toBe("out");
     fireEvent.click(held);
     expect(running.getAttribute("aria-pressed")).toBe("true");
     expect(held.getAttribute("aria-pressed")).toBe("true");
-    const filters = within(openFilters());
-    fireEvent.click(filters.getByRole("button", { name: /Running/, pressed: true }));
+    fireEvent.click(running);
     expect(running.getAttribute("aria-pressed")).toBe("false");
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(held.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector('[data-task-id="waiting"]')?.getAttribute("data-filtered")).toBeNull();
   });
 
-  it("keeps a selected zero-count shortcut available when a live task ends", () => {
+  it("keeps a selected zero-count status filter available when a live task ends", () => {
     const view = render(<Harness calls={[]} tasks={[TARGET]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Running 1" }));
+    const filters = within(openFilters());
+    fireEvent.click(filters.getByRole("button", { name: /Running/ }));
     view.rerender(<Harness calls={[]} tasks={[ENDED]} />);
-    const empty = screen.getByRole("button", { name: "Running 0", pressed: true });
+    const empty = filters.getByRole("button", { name: /Running/, pressed: true });
     fireEvent.click(empty);
-    expect(screen.queryByRole("button", { name: "Running 0" })).toBeNull();
+    expect(empty.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("hides the Filter popover in By Worker and states Hub, Worker, and slot facts", () => {

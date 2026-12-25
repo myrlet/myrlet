@@ -158,11 +158,12 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
             <span className="age-short">{presentation.relativeTime.replace(/ ago$/, "").replace("just now", "now")}</span>
           </span>
           {zoom && <button type="button" className="atlas-outcome-zoom" aria-label={props.onFit ? "Fit overview" : `Zoom to ${presentation.title}`}
+            onPointerDown={event => event.stopPropagation()}
             onClick={event => { event.stopPropagation(); zoom(); }}><Zoom size={16} aria-hidden /></button>}
         </div>
       </> : <>
         {open}
-        <TaskCard compactRun={cardHeightProp == null && task.status === "running"} tileSize={props.tileSize} presentation={presentation} summaryOnly={props.summaryOnly} density={density}
+        <TaskCard tileSize={props.tileSize} presentation={presentation} summaryOnly={props.summaryOnly} density={density}
           zoomed={!!props.onFit} onZoom={zoom} />
       </>}
       {relatedToSelection ? <span className="visually-hidden">Related to the selected Task</span> : null}

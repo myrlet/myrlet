@@ -164,6 +164,29 @@ export function ResultAndArtifacts({
   }
   return (
     <div className="bench-outputs">
+      {markdown && result && (
+        <DetailSection
+          className="bench-result"
+          title="Result"
+          label="Task Result"
+          actions={
+            <>
+              <time title={new Date(result.recordedAtMs).toLocaleString()}>
+                {formatRelativeTime(result.recordedAtMs)}
+              </time>
+              <button className="bench-copy" onClick={() => onCopyText?.("Task Result", markdown)}>
+                <Copy size={13} />
+                Copy
+              </button>
+              {sections.length > 1 && <ResultSections headings={sections} />}
+            </>
+          }
+        >
+          <div ref={report} tabIndex={-1} className="task-result-body">
+            <MarkdownText onCopyText={onCopyText} markdown={markdown} onSections={setSections} />
+          </div>
+        </DetailSection>
+      )}
       {!!links.length && (
         <DetailSection title="Links">
           <ul className="output-links" aria-label="Deliverable links">
@@ -232,29 +255,6 @@ export function ResultAndArtifacts({
               );
             })}
           </ul>
-        </DetailSection>
-      )}
-      {markdown && result && (
-        <DetailSection
-          className="bench-result"
-          title="Result"
-          label="Task Result"
-          actions={
-            <>
-              <time title={new Date(result.recordedAtMs).toLocaleString()}>
-                {formatRelativeTime(result.recordedAtMs)}
-              </time>
-              <button className="bench-copy" onClick={() => onCopyText?.("Task Result", markdown)}>
-                <Copy size={13} />
-                Copy
-              </button>
-              {sections.length > 1 && <ResultSections headings={sections} />}
-            </>
-          }
-        >
-          <div ref={report} tabIndex={-1} className="task-result-body">
-            <MarkdownText onCopyText={onCopyText} markdown={markdown} onSections={setSections} />
-          </div>
         </DetailSection>
       )}
     </div>

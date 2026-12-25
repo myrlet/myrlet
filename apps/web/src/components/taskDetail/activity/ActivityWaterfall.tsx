@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { ActivityItem } from "../../../api/types";
 import { formatDurationMs } from "../../../format";
+import { useCopyFeedback } from "../../../shared/hooks/useCopyFeedback";
 import { reportedError } from "../activityFacts";
 
 function itemDurationMs(item: ActivityItem): number | null {
@@ -41,7 +42,10 @@ function itemPayloadText(item: ActivityItem): { input?: string; output?: string 
     return { input, output };
   }
   if (item.kind === "message" || item.kind === "output") return { output: item.data.text };
-  if (item.kind === "error") return { output: item.data.message };
+  if (item.kind === "error") {
+    const output = item.data.code ? `[${item.data.code}] ${item.data.text}` : item.data.text;
+    return { output };
+  }
   if (item.kind === "reasoning") return { output: item.data.text || item.data.displaySummary || "No summary supplied" };
   return {};
 }
@@ -79,6 +83,8 @@ export function ActivityWaterfall({
   const [selectedSeq, setSelectedSeq] = useState<number | null>(() => spans[0]?.item.seq ?? null);
   const selected = spans.find((s) => s.item.seq === selectedSeq) ?? spans[0] ?? null;
   const payload = selected ? itemPayloadText(selected.item) : null;
+  const inputCopy = useCopyFeedback();
+  const outputCopy = useCopyFeedback();
 
   if (spans.length === 0) {
     return <p className="activity-empty text-muted" role="status">No spans to inspect in this filter.</p>;
@@ -137,13 +143,39 @@ export function ActivityWaterfall({
           </div>
           {payload?.input && (
             <div className="activity-wf-block">
-              <div className="activity-wf-label">Input</div>
+              <div className="activity-wf-label flex items-center justify-between gap-2">
+                <span>Input{payload.input.length > 1200 ? ` · showing first 1,200 of ${payload.input.length.toLocaleString()} chars` : ""}</span>
+                <button
+                  type="button"
+                  className="bench-copy"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(payload.input!).catch(() => undefined);
+                    inputCopy.flash();
+                  }}
+                >
+                  {inputCopy.copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
+                  {inputCopy.copied ? "Copied" : "Copy"}
+                </button>
+              </div>
               <pre>{payload.input.slice(0, 1200)}</pre>
             </div>
           )}
           {payload?.output && (
             <div className="activity-wf-block">
-              <div className="activity-wf-label">Output</div>
+              <div className="activity-wf-label flex items-center justify-between gap-2">
+                <span>Output{payload.output.length > 1600 ? ` · showing first 1,600 of ${payload.output.length.toLocaleString()} chars` : ""}</span>
+                <button
+                  type="button"
+                  className="bench-copy"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(payload.output!).catch(() => undefined);
+                    outputCopy.flash();
+                  }}
+                >
+                  {outputCopy.copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
+                  {outputCopy.copied ? "Copied" : "Copy"}
+                </button>
+              </div>
               <pre>{payload.output.slice(0, 1600)}</pre>
             </div>
           )}

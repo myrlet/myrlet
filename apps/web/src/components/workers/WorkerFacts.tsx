@@ -1,9 +1,9 @@
 import { Button } from "../../shared/ui/Button";
 import { ModelGlyph } from "./ModelGlyph";
 import type { WorkerApprovalStatus, WorkerDetail, WorkerRecord } from "../../api/types";
-import { EXECUTOR_KIND_LABELS, formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
+import { formatRelativeTime, formatTimestamp, isUnknownCapability } from "../../format";
 import { workerCapabilities, workerExecutors } from "../../model/workerInventory";
-import { HarnessGlyph } from "./WorkerInventory";
+import { HarnessGlyph, harnessName } from "./WorkerInventory";
 import type { WorkerDetailStatus } from "./useWorkerDetail";
 
 const APPROVAL_LABELS: Record<WorkerApprovalStatus, string> = {
@@ -50,7 +50,7 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
                   >
                     <HarnessGlyph kind={kind} />
                   </span>
-                  <span className="worker-backend-name">{EXECUTOR_KIND_LABELS[kind]}</span>
+                  <span className="worker-backend-name">{harnessName(kind)}</span>
                   {isDefault ? (
                     <span className="worker-backend-badge" data-tone="default">
                       Default

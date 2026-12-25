@@ -285,6 +285,77 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const { rotateWorker, revokeWorker, approveWorker, updateWorker, changeSecurityTrust, settingsBusy, settingsError } =
     useWorkerCommandNotices(hub, notify);
 
+  /* ------------------------------ URL Sync ----------------------------- */
+
+  const urlActionsRef = useRef({ changeSpace, openOverlay, setProjection });
+  urlActionsRef.current = { changeSpace, openOverlay, setProjection };
+  const [urlHydrated, setUrlHydrated] = useState(false);
+  const pendingUrlTaskRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const urlView = params.get("view");
+      if (urlView === "topology" || urlView === "workers") {
+        urlActionsRef.current.setProjection(urlView);
+      }
+      const urlSpace = params.get("space");
+      if (urlSpace) {
+        urlActionsRef.current.changeSpace(urlSpace);
+      }
+      const urlPanel = params.get("panel");
+      if (urlPanel === "chat" || urlPanel === "documents" || urlPanel === "inbox") {
+        urlActionsRef.current.openOverlay(urlPanel);
+      } else if (urlPanel === "workers") {
+        useWorkspaceStore.getState().openWorkersWorkbench();
+      }
+      const urlTask = params.get("task");
+      if (urlTask) {
+        pendingUrlTaskRef.current = urlTask;
+      }
+    } catch {
+      // Ignore malformed URLs in restricted environments.
+    }
+    setUrlHydrated(true);
+    return () => {
+      setUrlHydrated(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    const taskId = pendingUrlTaskRef.current;
+    if (!taskId || tasks.length === 0) return;
+    pendingUrlTaskRef.current = null;
+    if (tasks.some((t) => t.id === taskId)) {
+      navigation.open(taskId, projection === "workers" ? "By Worker" : "Topology");
+    }
+  }, [tasks, navigation, projection]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !urlHydrated) return;
+    try {
+      const url = new URL(window.location.href);
+      if (currentSpace && currentSpace !== ALL_TASKS) url.searchParams.set("space", currentSpace);
+      else url.searchParams.delete("space");
+      if (projection === "workers") url.searchParams.set("view", "workers");
+      else url.searchParams.delete("view");
+      if (reading?.id) url.searchParams.set("task", reading.id);
+      else url.searchParams.delete("task");
+      if (surface && ["chat", "documents", "inbox", "workers"].includes(surface)) {
+        url.searchParams.set("panel", surface);
+      } else {
+        url.searchParams.delete("panel");
+      }
+      const next = `${url.pathname}${url.search}${url.hash}`;
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next !== current) {
+        window.history.replaceState(null, "", next);
+      }
+    } catch {
+      // Ignore history errors in restricted environments.
+    }
+  }, [urlHydrated, currentSpace, projection, reading?.id, surface]);
+
   /* ------------------------------ Keyboard ----------------------------- */
 
   useWorkspaceShortcuts({ atlasRef, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
@@ -308,10 +379,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const workersPanel = workersOpen ? (
     <Suspense fallback={loading}>
       <WorkersWorkbench
-        /* Administration belongs to the Admin principal only. An Owner-tier
-           credential can hold a read-only session, and a transient policy-read
-           failure proves nothing: fail closed until the Admin-only read succeeds. */
-        canManage={hub.adminAuthorization === "confirmed"}
+        /* Administration belongs to the Admin principal only, and requires a live writable session. */
+        canManage={canWrite}
         returnFocusRef={settingsTriggerRef}
         spaces={spaces}
         fromTask={inspectingTask}
@@ -387,6 +456,8 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               historyOpen={historyOpen}
               client={hub.clientRef.current}
               canInspectWebhooks={hub.adminAuthorization === "confirmed" && !!hub.clientRef.current}
+              canManageSecurity={canWrite}
+              readOnly={readOnly}
               connection={hub.connection}
               workers={workers}
               theme={theme}

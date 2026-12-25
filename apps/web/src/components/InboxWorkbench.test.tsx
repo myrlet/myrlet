@@ -345,13 +345,13 @@ it("keeps an incoming answer visible until collapse and blocks stale submission"
   expect(screen.getByText("No pending decisions here")).toBeTruthy();
 });
 
-it("renders every supplied choice, without giving the third or later choice a numeric shortcut", () => {
+it("renders every supplied choice and supports numeric shortcuts 1-9", () => {
   const choices = Array.from({ length: 16 }, (_, i) => ({ id: `id-${i}`, label: `Choice ${i + 1} ${"x".repeat(225)}` }));
   const { answerMessage } = queue([{ ...pending, decision: { choices } }], { focusMessageId: pending.id });
   const radios = screen.getAllByRole("radio") as HTMLInputElement[];
   expect(radios).toHaveLength(16);
   fireEvent.keyDown(messageButtons()[0], { key: "3" });
-  expect(radios.some(r => r.checked)).toBe(false);
+  expect(radios[2].checked).toBe(true);
   fireEvent.click(radios[15]);
   expect(radios[15].checked).toBe(true);
   fireEvent.keyDown(radios[15], { key: "Enter", metaKey: true, isComposing: true });

@@ -49,7 +49,13 @@ export function StandaloneHistoryLedger({
   const context = useTaskCardFacts();
   const [internalOpen, setInternalOpen] = useState(false);
   const [cancelledChoice, setCancelledOpen] = useState<boolean | null>(null);
-  const failedCount = finished.filter(task => task.status === "failed").length;
+  const [failedOnly, setFailedOnly] = useState(false);
+  const isFailedTask = (task: SnapshotTaskSummary): boolean => {
+    if (task.status === "failed") return true;
+    const facts = context.factsById.get(task.id);
+    return task.status === "finished" && Boolean(facts?.failed && facts.updatedAtMs >= task.updatedAtMs);
+  };
+  const failedCount = finished.filter(isFailedTask).length;
   const finishedCount = finished.length - failedCount;
   const totalCount = finished.length + cancelled.length;
   const archivedCount = finished.filter(isTaskArchived).length + cancelled.filter(isTaskArchived).length;
@@ -81,9 +87,16 @@ export function StandaloneHistoryLedger({
   }
   const [archiveChoice, setIncluded] = useState<boolean | null>(null);
   const included = archiveChoice ?? onlyArchived;
+<<<<<<< HEAD
   const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, taskStateMeta(task.status).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
+=======
+  const matches = (task: SnapshotTaskSummary) =>
+    (included || !isTaskArchived(task)) &&
+    (!failedOnly || isFailedTask(task)) &&
+    (!term || [task.title, task.id, taskStateMeta(task).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
+>>>>>>> 793d1202 (fix(web): resolve PM x UI deep audit findings across all workspace panels)
   const finishedRows = finished.filter(matches);
-  const cancelledRows = cancelled.filter(matches);
+  const cancelledRows = failedOnly ? [] : cancelled.filter(matches);
   const matchesCount = finishedRows.length + cancelledRows.length;
   const displayed = term || cancelledOpen ? [...finishedRows, ...cancelledRows] : finishedRows;
   const openTask = (id: string) => {
@@ -169,7 +182,7 @@ export function StandaloneHistoryLedger({
     for (const t of finishedRows) {
       const ts = t.finishedAtMs ?? t.updatedAtMs;
       const idx = Math.min(N - 1, Math.floor(((ts - minT) / span) * N));
-      if (t.status === "failed") buckets[idx].failed += 1;
+      if (isFailedTask(t)) buckets[idx].failed += 1;
       else buckets[idx].ok += 1;
     }
     const peak = Math.max(1, ...buckets.map(b => b.ok + b.failed));
@@ -181,6 +194,7 @@ export function StandaloneHistoryLedger({
 
   function renderRow(task: SnapshotTaskSummary) {
     const cancelled = task.status === "cancelled";
+    const failed = isFailedTask(task);
     const warning = task.cancelState === "failed" || task.cancelState === "uncertain" ? task.cancelState : null;
     const model = selectTaskPresentation(task, context);
     const progress = model.progress.knownSteps > 0
@@ -190,15 +204,15 @@ export function StandaloneHistoryLedger({
       <button type="button" className="history-ledger-row" data-task-id={task.id} aria-current={task.id === readingId ? "true" : undefined}
         data-reading={task.id === readingId || undefined} data-returned={task.id === highlighted || undefined} data-selected={task.id === selectedTaskId || undefined}
         onFocus={() => setHighlighted(task.id)} onClick={() => openTask(task.id)}>
-        <span className="history-ledger-icon" data-tone={task.status} title={model.statusLabel}>
-          <TaskStatusIcon size={15} status={model.statusTone} />
-          {task.status !== "failed" && <span className="visually-hidden">{model.statusLabel}</span>}
+        <span className="history-ledger-icon" data-tone={failed ? "failed" : task.status} title={failed ? "Failed" : model.statusLabel}>
+          <TaskStatusIcon size={15} status={failed ? "failed" : model.statusTone} />
+          {!failed && <span className="visually-hidden">{model.statusLabel}</span>}
         </span>
         <span className="history-ledger-row-title" data-cancelled={cancelled || undefined}>
           {model.archived && <span className="history-archive" title="Archived">
             <Archive size={12} aria-hidden /><span className="visually-hidden">Archived </span>
           </span>}
-          {task.status === "failed" && <strong>Failed</strong>}
+          {failed && <strong>Failed</strong>}
           <span className="history-task-name" title={model.title}>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>
         <span className="history-ledger-worker" title={task.claimedWorkerId ?? undefined}>
@@ -260,6 +274,16 @@ export function StandaloneHistoryLedger({
                   <h2>History</h2><span>{matchesCount} of {totalCount}</span>
                 </div>
                 <div className="history-ledger-tools">
+                  {failedCount > 0 && (
+                    <button
+                      type="button"
+                      className={failedOnly ? "hub-pill hub-pill-accent" : "hub-pill"}
+                      aria-pressed={failedOnly}
+                      onClick={() => setFailedOnly(v => !v)}
+                    >
+                      Failed only ({formatCount(failedCount)})
+                    </button>
+                  )}
                   <ArchiveToggle count={archivedCount} included={included} onChange={setIncluded} />
                   {searchOpen && <input ref={searchField} autoFocus type="search" aria-label="Search history" placeholder="Task or worker…"
                     value={query} onChange={e => setQuery(e.target.value)}

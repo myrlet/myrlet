@@ -9,7 +9,7 @@
 import { Button } from "../shared/ui/Button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Plus, ShieldCheck } from "lucide-react";
+import { Check, Copy, Plus, ShieldCheck } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
@@ -18,6 +18,7 @@ import type {
   IssueAdminCredentialResponse,
 } from "../api/types";
 import { formatTimestamp } from "../format";
+import { useCopyFeedback } from "../shared/hooks/useCopyFeedback";
 import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { SettingsListSkeleton } from "../shared/ui/Skeleton";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
@@ -27,6 +28,8 @@ export interface AdminAccessPanelProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly client: HubClient | null;
+  readonly canManage?: boolean;
+  readonly onCopyText?: (label: string, text: string) => void;
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -47,12 +50,16 @@ export function AdminAccessPanel({
   open,
   onClose,
   client,
+  canManage = true,
+  onCopyText,
   returnFocusRef,
 }: AdminAccessPanelProps) {
 
   const [state, setState] = useState<AccessState>(EMPTY);
   const [issued, setIssued] = useState<IssueAdminCredentialResponse | null>(null);
+  const [confirmCloseIssued, setConfirmCloseIssued] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const { copied, flash } = useCopyFeedback();
   const {
     value: confirmRevokeId,
     cancelRef: cancelRevokeRef,
@@ -96,6 +103,7 @@ export function AdminAccessPanel({
     if (open) {
       closeRevokeConfirm();
       setIssued(null);
+      setConfirmCloseIssued(false);
       void load();
     }
     return () => { inFlight.current = null; };
@@ -149,8 +157,26 @@ export function AdminAccessPanel({
     }
   };
 
+  const requestClose = (): void => {
+    if (issued !== null) {
+      setConfirmCloseIssued(true);
+      return;
+    }
+    onClose();
+  };
+
+  const copyIssuedCredential = (): void => {
+    if (!issued) return;
+    if (onCopyText) {
+      onCopyText("Admin CLI credential", issued.credential);
+    } else {
+      void navigator.clipboard?.writeText(issued.credential).catch(() => undefined);
+    }
+    flash();
+  };
+
   return (
-    <SettingsDialog label="Admin access" onClose={onClose} returnFocus={returnFocusRef}
+    <SettingsDialog label="Admin access" onClose={requestClose} returnFocus={returnFocusRef}
       busy={state.loading} onRefresh={() => void load()}
       description="Issue a new per-device Admin CLI credential, or revoke an issued one. The secret is shown once; only its verifier is stored. The shared Web login credential is never shown.">
       <div className="dialog-body">
@@ -162,16 +188,42 @@ export function AdminAccessPanel({
 
         {issued ? (
           <section className="alert alert-info" role="status" aria-label="Issued Admin CLI credential">
-            <div>
+            <div className="flex flex-col gap-2">
               <strong>Store this credential now; it is not shown again.</strong>
               <p className="mono">Credential ID: {issued.credentialId}</p>
-              <p className="mono" data-testid="issued-admin-credential">{issued.credential}</p>
-              <Button
-                size="sm"
-                onClick={() => setIssued(null)}
-              >
-                Stored it
-              </Button>
+              <p className="mono break-all" data-testid="issued-admin-credential">{issued.credential}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="primary" onClick={copyIssuedCredential}>
+                  {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                  {copied ? "Copied" : "Copy credential"}
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setIssued(null);
+                    setConfirmCloseIssued(false);
+                  }}
+                >
+                  Stored it
+                </Button>
+              </div>
+              {confirmCloseIssued ? (
+                <div className="flex flex-wrap items-center gap-2 pt-1" role="alertdialog" aria-label="Confirm closing before storing credential">
+                  <span className="settings-hint">Closing now permanently hides this secret.</span>
+                  <Button size="sm" onClick={() => setConfirmCloseIssued(false)}>Keep open</Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      setIssued(null);
+                      setConfirmCloseIssued(false);
+                      onClose();
+                    }}
+                  >
+                    Close anyway
+                  </Button>
+                </div>
+              ) : null}
             </div>
           </section>
         ) : null}
@@ -179,14 +231,18 @@ export function AdminAccessPanel({
         <div className="settings-list-head">
           <ShieldCheck size={14} aria-hidden="true" />
           <span className="field-label">CLI credentials</span>
-          <Button
-            variant="primary" size="sm" className="ml-auto"
-            onClick={() => void issue()}
-            disabled={busy === "issue"}
-          >
-            <Plus size={12} aria-hidden="true" />
-            Issue credential
-          </Button>
+          {canManage ? (
+            <Button
+              variant="primary" size="sm" className="ml-auto"
+              onClick={() => void issue()}
+              disabled={busy === "issue"}
+            >
+              <Plus size={12} aria-hidden="true" />
+              Issue credential
+            </Button>
+          ) : (
+            <span className="settings-hint ml-auto">Read only</span>
+          )}
         </div>
         {state.credentials.length === 0 && state.loading ? (
           <SettingsListSkeleton label="Loading credentials…" />
@@ -204,37 +260,41 @@ export function AdminAccessPanel({
                     issued {formatTimestamp(credential.createdAtMs)}
                   </span>
                 </div>
-                <Button
-                  variant="ghost"
-                  style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
-                  onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
-                  disabled={busy === credential.credentialId}
-                >
-                  Revoke
-                </Button>
-                {confirmRevokeId === credential.credentialId ? (
-                  <div
-                    className="settings-row-confirm"
-                    role="group"
-                    aria-label={`Confirm revoke ${credential.credentialId}`}
-                    onKeyDown={revokeConfirmKeyDown}
-                  >
+                {canManage ? (
+                  <>
                     <Button
-                      ref={cancelRevokeRef}
-                      size="sm"
-                      onClick={cancelRevokeConfirm}
+                      variant="ghost"
+                      style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
+                      onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
                       disabled={busy === credential.credentialId}
                     >
-                      Cancel
+                      Revoke
                     </Button>
-                    <Button
-                      size="sm" variant="danger"
-                      onClick={() => void revoke(credential.credentialId)}
-                      disabled={busy === credential.credentialId}
-                    >
-                      Confirm revoke
-                    </Button>
-                  </div>
+                    {confirmRevokeId === credential.credentialId ? (
+                      <div
+                        className="settings-row-confirm"
+                        role="group"
+                        aria-label={`Confirm revoke ${credential.credentialId}`}
+                        onKeyDown={revokeConfirmKeyDown}
+                      >
+                        <Button
+                          ref={cancelRevokeRef}
+                          size="sm"
+                          onClick={cancelRevokeConfirm}
+                          disabled={busy === credential.credentialId}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          size="sm" variant="danger"
+                          onClick={() => void revoke(credential.credentialId)}
+                          disabled={busy === credential.credentialId}
+                        >
+                          Confirm revoke
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
                 ) : null}
               </li>
             ))}

@@ -1,6 +1,6 @@
 import { ArrowRight, Server } from "lucide-react";
 import type { TaskRecord } from "../../api/types";
-import { formatTimestamp } from "../../format";
+import { formatDurationMs, formatTimestamp } from "../../format";
 import { useEligibility } from "../../state/useAccessFacts";
 import type { WorkspaceHub } from "../../state/workspaceHub";
 
@@ -33,7 +33,11 @@ export function QueueDiagnostic({ task, hub, onInspect }: {
       <div className="queue-scope">
         <span title={spaceId}>{space}</span>
         {fresh === undefined && <span>Refreshing…</span>}
-        {queuedForMs != null && <span className="tabular">Created {formatTimestamp(task.createdAtMs)}</span>}
+        {queuedForMs != null && (
+          <span className="tabular" title={`Created ${formatTimestamp(task.createdAtMs)}`}>
+            Queued for {formatDurationMs(queuedForMs) ?? "0s"}
+          </span>
+        )}
       </div>
       {!value.claimable ? <p>This task is currently unavailable to claim.</p>
         : missingCapabilities.length ? <p>Missing capabilities · {missingCapabilities.join(", ")}</p>

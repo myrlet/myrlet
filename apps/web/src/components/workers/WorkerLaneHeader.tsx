@@ -32,11 +32,13 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
         : `${worker.activeTasks}/${slots} ${slots === 1 ? "slot" : "slots"}`;
   const offline = occupancy === "offline";
   const freeLabel = schedulable && free !== null
-    ? free === 0
-      ? worker.activeTasks <= (slots ?? 0)
-        ? "Full"
-        : null
-      : `${free} free`
+    ? slots === 0
+      ? "0 slots"
+      : free === 0
+        ? worker.activeTasks <= (slots ?? 0)
+          ? "Full"
+          : null
+        : `${free} free`
     : !schedulable && slots != null
       ? `${slots} ${slots === 1 ? "slot" : "slots"} last reported`
       : null;
@@ -78,7 +80,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
         </span>
 
         <span className="lane-capacity-group">
-          {(!offline || freeLabel) && <span className="lane-count tabular" data-full={schedulable && free === 0 ? "true" : undefined}>
+          {(!offline || freeLabel) && <span className="lane-count tabular" data-full={schedulable && (slots ?? 0) > 0 && free === 0 ? "true" : undefined}>
             {!offline && <span>{occupancy}</span>}
             {!offline && freeLabel && <span className="lane-sep" aria-hidden="true">·</span>}
             {freeLabel && <span className="lane-free-note">{freeLabel}</span>}
@@ -112,7 +114,7 @@ export function WorkerLaneHeader({ worker, claims, onSelect }: {
           )}
         </span>
 
-        {online && <span className="lane-telemetry-group" data-stale={stale || undefined}>
+        {online && <span className="lane-telemetry-group" data-stale={stale || undefined} data-alert={readings.some(r => r.level) || undefined}>
           {latest && <span className="lane-sample tabular">
             <span>{metricScopeLabel(latest.scope)}</span>
             {stale && <span className="lane-stale">Stale</span>}

@@ -4,7 +4,8 @@ import { MasterDetail } from "../shared/ui/PanelLayout";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
+import { workerLabel } from "../model/workerPresence";
 
 import type {
   RotateWorkerResponse,
@@ -77,6 +78,7 @@ export function WorkersView(props: WorkersViewProps) {
   } = props;
 
   const [requestedFilter, setFilter] = useState<WorkerFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
   const [selectedId, setSelectedId] = useState(() => {
@@ -89,9 +91,25 @@ export function WorkersView(props: WorkersViewProps) {
   const singleStatus = choices.length === 2 ? choices[1] : null;
   const listRef = useRef<HTMLDivElement>(null);
 
+  const normalizedQuery = searchQuery.trim().toLowerCase();
   const matches = useMemo(
-    () => sortWorkers(workers.filter((worker) => workerMatchesFilter(worker, filter))),
-    [workers, filter],
+    () =>
+      sortWorkers(
+        workers.filter((worker) => {
+          if (!workerMatchesFilter(worker, filter)) return false;
+          if (!normalizedQuery) return true;
+          const haystack = [
+            workerLabel(worker),
+            worker.workerId,
+            ...(worker.inventory?.capabilities ?? []),
+            ...(worker.inventory?.executors.map((e) => e.kind) ?? []),
+          ]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(normalizedQuery);
+        }),
+      ),
+    [workers, filter, normalizedQuery],
   );
 
   // A status change must not silently retarget an operation in the detail pane.
@@ -174,6 +192,19 @@ export function WorkersView(props: WorkersViewProps) {
             </Button>
           )}
         </header>
+        {workers.length > 3 && (
+          <label className="list-panel-search mx-2 mb-2">
+            <Search size={12} strokeWidth={1.75} aria-hidden="true" />
+            <input
+              type="search"
+              className="list-panel-search-input"
+              placeholder="Filter workers…"
+              aria-label="Filter workers"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </label>
+        )}
         {choices.length > 2 && <div className="fleet-filters" role="group" aria-label="Filter Workers by status">
           {choices.map(
             ({ value, label }) => (

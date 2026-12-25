@@ -69,34 +69,6 @@ export function TokenBar({ usage, compact }: { usage: TokenUsage; compact?: bool
   );
 }
 
-function TokenRing({ segments, total }: { segments: readonly UsagePart[]; total: number }) {
-  if (segments.length < 2 || total <= 0) return null;
-  let offset = 0;
-  return (
-    <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none">
-      {segments.map(({ label, value, color }) => {
-        const share = (100 * value) / total;
-        const start = offset;
-        offset += share;
-        return (
-          <circle
-            key={label}
-            cx="12"
-            cy="12"
-            r="9"
-            pathLength="100"
-            transform="rotate(-90 12 12)"
-            stroke={color}
-            strokeWidth="5"
-            strokeDasharray={`${share} ${100 - share}`}
-            strokeDashoffset={-start}
-          />
-        );
-      })}
-    </svg>
-  );
-}
-
 export function CardUsage({ usage, compact, activeMs }: { usage: TokenUsage | null; compact?: boolean; activeMs?: number }) {
   const total = tokenCount(usage);
   if (!usage || total === null) return null;
@@ -119,31 +91,5 @@ export function CardUsage({ usage, compact, activeMs }: { usage: TokenUsage | nu
       </span>}
       <span className="visually-hidden">{title}</span>
     </span></Tooltip>
-  );
-}
-
-export function RoundUsage({ usage }: { usage: TokenUsage | null }) {
-  const total = tokenCount(usage);
-  if (!usage || total === null) return <dd>Usage not reported</dd>;
-  const { segments } = parts(usage);
-  return (
-    <dd className="round-usage">
-      <span className="round-usage-total" title={`${NUMBER_FMT.format(total)} tokens`}>
-        <TokenRing segments={segments} total={total} />
-        {formatTokens(total)} tok
-      </span>
-      {segments.length > 1 && (
-        <span className="round-usage-key">
-          {segments.map(({ label, value, color, note }) => (
-            <span key={label} title={`${label} · ${NUMBER_FMT.format(value)} tokens${note ? ` (${note})` : ""}`}>
-              <i aria-hidden style={{ background: color }} />
-              {label}
-              <strong>{formatTokens(value)}</strong>
-              {note && <span className="text-muted">({note})</span>}
-            </span>
-          ))}
-        </span>
-      )}
-    </dd>
   );
 }

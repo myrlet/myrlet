@@ -107,6 +107,7 @@ export const TaskCard = memo(function TaskCard({
               data-state="pending"
               title={`${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} · Open in Inbox`}
               aria-label={`Open ${pendingDecisions} pending ${pendingDecisions === 1 ? "decision" : "decisions"} in Inbox`}
+              onPointerDown={e => e.stopPropagation()}
               onClick={openInbox}
             >
               {decisionLabel}
@@ -128,6 +129,7 @@ export const TaskCard = memo(function TaskCard({
               className="inbox-unread-pill inbox-card-action"
               title={`${unreadNotices} unread Inbox ${unreadNotices === 1 ? "notice" : "notices"} · Open in Inbox`}
               aria-label={`Open ${unreadNotices} unread Inbox ${unreadNotices === 1 ? "notice" : "notices"}`}
+              onPointerDown={e => e.stopPropagation()}
               onClick={openInbox}
             >
               <Mail size={11} aria-hidden="true" />
@@ -211,15 +213,14 @@ export const TaskCard = memo(function TaskCard({
           <span className="triage-actions">
             {onZoom && <Tooltip label={zoomed ? "Fit overview" : "Zoom to task"}>
               <button type="button" className="triage-zoom" aria-label={zoomed ? "Fit overview" : `Zoom to ${m.title}`}
+                onPointerDown={event => event.stopPropagation()}
                 onClick={event => { event.stopPropagation(); onZoom(); }}>
                 <ZoomIcon size={15} aria-hidden />
               </button>
             </Tooltip>}
-            <Tooltip label="Open workbench">
-              <button className="open-label whitespace-nowrap" type="button" tabIndex={-1} aria-label="Open workbench">
-                {onZoom ? null : "Open"} <ArrowUpRight size={onZoom ? 16 : 12} />
-              </button>
-            </Tooltip>
+            <span className="open-label whitespace-nowrap" aria-hidden="true">
+              {onZoom ? null : "Open"} <ArrowUpRight size={onZoom ? 16 : 12} />
+            </span>
           </span>
         </span>
       </div>

@@ -33,6 +33,7 @@ export interface PromptPreviewProps {
    * and Delete stay disabled until it settles, so one scope never has two writes.
    */
   readonly saving: boolean;
+  readonly canManage?: boolean;
   /** Inline error from the last save/delete attempt. */
   readonly actionError: string | null;
   /** In-memory unsaved draft for this scope, if any. */
@@ -101,6 +102,7 @@ export function PromptPreview(props: PromptPreviewProps) {
     loading,
     error,
     saving,
+    canManage = true,
     actionError,
     unsavedDraft,
     onDraftChange,
@@ -112,6 +114,7 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const [editing, setEditing] = useState(unsavedDraft !== undefined);
   const [draft, setDraft] = useState(unsavedDraft ?? "");
+  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const restoreTrigger = useRef(false);
@@ -127,6 +130,7 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   useEffect(() => {
     closeDeleteConfirm();
+    setConfirmDiscardEdit(false);
     if (unsavedDraft !== undefined) {
       setDraft(unsavedDraft);
       setEditing(true);
@@ -167,9 +171,12 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const pendingTitle = "Wait for the pending write to finish";
 
+  const isDirty = editing && draft !== (record?.text ?? "");
+
   const beginEdit = (): void => {
-    if (saving) return;
+    if (saving || !canManage) return;
     setDraft(unsavedDraft ?? record?.text ?? "");
+    setConfirmDiscardEdit(false);
     onDismissActionError();
     closeDeleteConfirm();
     setEditing(true);
@@ -177,10 +184,19 @@ export function PromptPreview(props: PromptPreviewProps) {
 
   const cancelEdit = (): void => {
     restoreTrigger.current = true;
+    setConfirmDiscardEdit(false);
     setEditing(false);
     setDraft(record?.text ?? "");
     onDraftChange?.(null);
     onDismissActionError();
+  };
+
+  const requestCancelEdit = (): void => {
+    if (isDirty) {
+      setConfirmDiscardEdit(true);
+      return;
+    }
+    cancelEdit();
   };
 
   const handleDraftChange = (nextText: string): void => {
@@ -250,31 +266,35 @@ export function PromptPreview(props: PromptPreviewProps) {
               <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
               <span>Copy</span>
             </button>
-            <button
-              type="button"
-              ref={editTrigger}
-              className="prompts-copy-btn"
-              onClick={beginEdit}
-              disabled={saving}
-              title={saving ? pendingTitle : "Edit Prompt"}
-            >
-              <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Edit</span>
-            </button>
-            <button
-              type="button"
-              className="prompts-copy-btn prompts-delete-btn"
-              onClick={(event) => {
-                if (saving) return;
-                onDismissActionError();
-                openDeleteConfirm(true, event.currentTarget);
-              }}
-              disabled={saving}
-              title={saving ? pendingTitle : "Delete Prompt"}
-            >
-              <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Delete</span>
-            </button>
+            {canManage ? (
+              <>
+                <button
+                  type="button"
+                  ref={editTrigger}
+                  className="prompts-copy-btn"
+                  onClick={beginEdit}
+                  disabled={saving}
+                  title={saving ? pendingTitle : "Edit Prompt"}
+                >
+                  <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  className="prompts-copy-btn prompts-delete-btn"
+                  onClick={(event) => {
+                    if (saving) return;
+                    onDismissActionError();
+                    openDeleteConfirm(true, event.currentTarget);
+                  }}
+                  disabled={saving}
+                  title={saving ? pendingTitle : "Delete Prompt"}
+                >
+                  <Trash2 size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -306,13 +326,27 @@ export function PromptPreview(props: PromptPreviewProps) {
             aria-describedby="prompts-editor-size"
             onChange={(event) => handleDraftChange(event.target.value)}
             onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !saving && localError === null) {
+                event.preventDefault();
+                void save();
+                return;
+              }
               if (event.key === "Escape" && !saving) {
                 event.preventDefault();
                 event.stopPropagation();
-                cancelEdit();
+                requestCancelEdit();
               }
             }}
           />
+          {confirmDiscardEdit ? (
+            <div className="prompts-confirm" role="alertdialog" aria-label="Discard unsaved Prompt draft">
+              <p className="prompts-confirm-text">Discard unsaved edits to {scopePhrase(selection)}?</p>
+              <div className="prompts-confirm-actions">
+                <Button size="sm" onClick={() => setConfirmDiscardEdit(false)}>Keep editing</Button>
+                <Button size="sm" variant="danger" onClick={cancelEdit}>Discard</Button>
+              </div>
+            </div>
+          ) : null}
           <div className="prompts-editor-foot">
             <span
               id="prompts-editor-size"
@@ -329,7 +363,7 @@ export function PromptPreview(props: PromptPreviewProps) {
             <span className="header-spacer" />
             <Button
               size="sm"
-              onClick={cancelEdit}
+              onClick={requestCancelEdit}
               disabled={saving}
             >
               Cancel
@@ -388,16 +422,18 @@ export function PromptPreview(props: PromptPreviewProps) {
               <p>
                 {scopePhrase(selection)} is empty. {emptyScopeHint(selection)}
               </p>
-              <Button
-                size="sm"
-                ref={editTrigger}
-                onClick={beginEdit}
-                disabled={saving}
-                title={saving ? pendingTitle : undefined}
-              >
-                <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-                <span>Create Prompt</span>
-              </Button>
+              {canManage ? (
+                <Button
+                  size="sm"
+                  ref={editTrigger}
+                  onClick={beginEdit}
+                  disabled={saving}
+                  title={saving ? pendingTitle : undefined}
+                >
+                  <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <span>Create Prompt</span>
+                </Button>
+              ) : null}
             </div>
           ) : (
             <Suspense fallback={<pre className="prompts-raw-text">{record.text}</pre>}>
@@ -413,7 +449,9 @@ export function PromptPreview(props: PromptPreviewProps) {
             ? "Applies to every Task claim."
             : selection.kind === "space"
               ? "Applies to Tasks claimed in this Space."
-              : "Applies to Tasks claimed by this Worker."}{" "}
+              : selection.kind === "named"
+                ? "Referenced explicitly by key; not injected automatically."
+                : "Applies to Tasks claimed by this Worker."}{" "}
           Limit {formatBytes(PROMPT_MAX_BYTES)}.
         </p>
       ) : null}

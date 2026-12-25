@@ -87,6 +87,7 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [preview, setPreview] = useState(false);
   const [history, showHistory] = useState(false);
   const [revisions, setRevisions] = useState<DocumentRevision[]>();
@@ -136,6 +137,7 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   const edit = (value: string | null) => {
     if (value !== null) editorScroll.current = reader.current?.scrollTop ?? 0;
     setDraft(value);
+    setConfirmCancel(false);
     setEditing(value !== null);
     setPreview(false);
     showHistory(false);
@@ -193,19 +195,6 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
           {!canManage ? <span>Read only</span> : !history && <Button size="sm" onClick={() => edit(doc.markdown)}>Edit</Button>}
         </> : <Button size="sm" onClick={togglePreview}>{preview ? "Write" : "Preview"}</Button>}
       </div>
-      {!history && (!draftEditing || preview) && sections.length > 1 && (
-        <nav className="docs-section-chips" aria-label="Document sections">
-          {sections.slice(0, 10).map((heading, idx) => (
-            <button
-              key={`${heading.id || idx}`}
-              type="button"
-              onClick={() => heading.scrollIntoView?.({ behavior: "smooth", block: "start" })}
-            >
-              {heading.textContent?.trim()}
-            </button>
-          ))}
-        </nav>
-      )}
       {history ? <>
         {prior ? <>
           <div className="drawer-tools">
@@ -219,7 +208,14 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
         </> : !error && <EmptyState>{revisions ? "No prior revisions." : "Loading revisions…"}</EmptyState>}
       </> : draft !== null && !preview ? (
         <textarea ref={editor} className="docs-editor mono" aria-label={`Edit ${id}`} disabled={saving || !canManage}
-          value={draft} onChange={e => setDraft(e.target.value)} placeholder="Write Markdown…" />
+          value={draft} onChange={e => setDraft(e.target.value)}
+          onKeyDown={e => {
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+              e.preventDefault();
+              void save();
+            }
+          }}
+          placeholder="Write Markdown…" />
       ) : (
         <div ref={reader} className="docs-reader" role="region" aria-label={`${id} content`} tabIndex={0} onScroll={e => { if (!preview) readerScroll.current = e.currentTarget.scrollTop; }}>
           {markdown ? <MarkdownText markdown={markdown} onCopyText={onCopyText} onSections={readerReady} /> : <p className="text-muted">No content yet.</p>}
@@ -227,8 +223,18 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
       )}
       {draft !== null && <div className="drawer-tools docs-footer">
         <span data-over={bytes > 65536 || undefined}>{bytes.toLocaleString()} / 65,536 bytes</span>
-        <Button size="sm" disabled={saving} onClick={() => edit(null)}>Cancel</Button>
-        <Button variant="primary" size="sm" disabled={!canManage || saving || bytes > 65536 || !dirty} aria-busy={saving} onClick={save}>Save rev {doc.revision + 1}</Button>
+        {confirmCancel ? (
+          <>
+            <span className="docs-draft" role="status">Discard unsaved changes?</span>
+            <Button size="sm" onClick={() => setConfirmCancel(false)}>Keep editing</Button>
+            <Button size="sm" variant="danger" onClick={() => edit(null)}>Discard</Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" disabled={saving} onClick={() => { if (dirty) setConfirmCancel(true); else edit(null); }}>Cancel</Button>
+            <Button variant="primary" size="sm" disabled={!canManage || saving || bytes > 65536 || !dirty} aria-busy={saving} onClick={save}>Save rev {doc.revision + 1}</Button>
+          </>
+        )}
       </div>}
     </>}
   </>;

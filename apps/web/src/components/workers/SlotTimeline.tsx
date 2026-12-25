@@ -207,8 +207,6 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
   }, [hours, messages, since, now]);
   const mix = slotMix(workers, tasks);
   const waitingCount = tasks.filter(t => !t.archivedAtMs && (t.status === "queued" || t.status === "held")).length;
-  const [previewTaskId, setPreviewTaskId] = useState<string | null>(null);
-  const previewTask = hours && previewTaskId ? byId.get(previewTaskId) ?? null : null;
   return <section className="slot-timeline" aria-label="Slot timeline" data-timed={!!hours || undefined}>
     <div className="timeline-tools">
       <button aria-pressed={!hours} onClick={() => setTimelineWindow(0)}>Slots</button>
@@ -230,7 +228,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
         </span>
       )}
     </div>
-    <div className="timeline-body-wrap" data-has-preview={!!previewTask || undefined}>
+    <div className="timeline-body-wrap">
     <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={mix.slots} since={since} now={now}>
       <div className="timeline-axis">
         {!hours ? <span className="timeline-slots-head">
@@ -271,7 +269,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
             }
             return <div className="timeline-lane" key={key} data-task-id={claim?.id} data-status={claim?.status}
               ref={claim ? observeCard : undefined} data-relation={claim && relation?.(claim.id)}
-              onMouseEnter={() => { onHover?.(claim?.id ?? null); if (hours && claim) setPreviewTaskId(claim.id); }}
+              onMouseEnter={() => onHover?.(claim?.id ?? null)}
               onMouseLeave={() => onHover?.(null)}>
               <span className="timeline-label">
                 {claim ? <button type="button" className="slot-open" aria-pressed={claim.id === selectedTaskId}
@@ -279,7 +277,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
                   <span className="slot-number">{label}</span>
                   {!hours && <span className="dock-identity truncate" aria-hidden="true">{claim.handle ? `@${claim.handle}` : `#${claim.id.slice(-6)}`}</span>}
                   <span className="slot-title" title={claim.title}>{claim.title || claim.id}</span>
-                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim.status} stale={worker.online && (!connected || !claim.workerOnline)} />}
+                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim.status} stale={!worker.online || !connected || !claim.workerOnline} />}
                   {!hours && <time className="dock-updated" dateTime={new Date(claim.updatedAtMs).toISOString()}>{formatCompactDateTime(claim.updatedAtMs)}</time>}
                 </button> : <SlotHistory label={label} intervals={intervals} onOpen={onOpen} />}
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"
@@ -301,21 +299,6 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
         </section>;
       })}
     </TimelinePlot>
-    {previewTask && (
-      <aside className="timeline-side-preview" aria-label="Task quick preview">
-        <div className="timeline-preview-head">
-          <strong className="truncate">{previewTask.title}</strong>
-          <button type="button" className="timeline-preview-close" aria-label="Close preview" onClick={() => setPreviewTaskId(null)}>×</button>
-        </div>
-        <div className="timeline-preview-meta tabular">
-          <span>{previewTask.handle ? `@${previewTask.handle}` : `#${previewTask.id.slice(-6)}`}</span>
-          {previewTask.slotId && <span>{slotLabel(previewTask.slotId)}</span>}
-          {previewTask.rounds.knownSteps > 0 && <span>{previewTask.rounds.completedSteps}/{previewTask.rounds.knownSteps} steps</span>}
-        </div>
-        <div className="timeline-preview-updated tabular">Updated {formatCompactDateTime(previewTask.updatedAtMs)}</div>
-        <button type="button" className="timeline-preview-open" onClick={() => onOpen?.(previewTask.id)}>Open Workbench ↗</button>
-      </aside>
-    )}
     </div>
   </section>;
 }

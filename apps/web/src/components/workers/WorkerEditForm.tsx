@@ -14,6 +14,7 @@ export interface WorkerEditFormProps {
   readonly onDraftNameChange: (value: string) => void;
   readonly draftTier: PermissionTier;
   readonly onDraftTierChange: (tier: PermissionTier) => void;
+  readonly dirty?: boolean;
   readonly busy: boolean;
   readonly onSubmit: () => void;
   readonly onCancel: () => void;
@@ -25,6 +26,7 @@ export function WorkerEditForm({
   onDraftNameChange,
   draftTier,
   onDraftTierChange,
+  dirty = true,
   busy,
   onSubmit,
   onCancel,
@@ -78,7 +80,7 @@ export function WorkerEditForm({
           type="submit"
           size="sm" variant="primary"
           aria-busy={busy ? "true" : undefined}
-          disabled={busy}
+          disabled={busy || !dirty}
         >
           {busy ? "Saving…" : "Save"}
         </Button>

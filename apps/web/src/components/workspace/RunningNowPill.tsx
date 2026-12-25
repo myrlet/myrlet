@@ -5,6 +5,7 @@ import { workerLabel } from "../../model/workerPresence";
 import { Popover } from "../../shared/ui/Popover";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 
 const ACTIVE_ORDER: Readonly<Record<string, number>> = {
   running: 0,
@@ -50,7 +51,7 @@ export function RunningNowPill({
         <button
           type="button"
           className="running-now-trigger tabular"
-          aria-label={`Running now · ${summaryParts.join(", ")}`}
+          aria-label={`Active tasks · ${summaryParts.join(", ")}`}
           title={`Active tasks in ${scope} · ${summaryParts.join(" · ")}`}
         >
           {runningCount > 0 && (
@@ -119,6 +120,17 @@ export function RunningNowPill({
           );
         })}
       </ul>
+      {active.length > 12 && (
+        <div className="running-now-head border-t border-subtle">
+          <button
+            type="button"
+            className="workspace-filter-clear"
+            onClick={() => useWorkspaceStore.getState().openOverlay("list")}
+          >
+            +{formatCount(active.length - 12)} more · Open task list
+          </button>
+        </div>
+      )}
     </Popover>
   );
 }

@@ -35,7 +35,7 @@ interface Props {
   onTaskContextChange?: (context: { returnFocusRef: RefObject<HTMLButtonElement | null>; question?: string } | null) => void;
 }
 
-const filters = ["All", "Unread", "Pending", "Failed", "Merged"] as const;
+const filters = ["All", "Unread", "Pending", "Blocked", "Failed", "Merged"] as const;
 type Filter = typeof filters[number];
 
 function messageRow(message: InboxMessage) {
@@ -73,10 +73,10 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   const machines = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const rows = useMemo(() => loaded.filter(m => !taskFilter || m.taskId === taskFilter).map(messageRow)
     .sort((a, b) => Number(b.state === "Pending") - Number(a.state === "Pending")), [loaded, taskFilter]);
-  const counts = { All: rows.length, Unread: 0, Pending: 0, Merged: 0, Failed: 0 };
+  const counts = { All: rows.length, Unread: 0, Pending: 0, Blocked: 0, Merged: 0, Failed: 0 };
   for (const { state, message } of rows) {
     if (message.readAtMs == null) counts.Unread++;
-    if (state === "Pending" || state === "Merged" || state === "Failed") counts[state]++;
+    if (state === "Pending" || state === "Blocked" || state === "Merged" || state === "Failed") counts[state]++;
   }
   // A remote read or answer should not remove the receipt being inspected.
   const visible = rows.filter(({ state, message }) => filter === "All" || message.id === open ||
@@ -194,7 +194,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           if (request.querySelector('button[type="submit"]:enabled')) request.requestSubmit();
           return;
         }
-        if (isPlainKey(event) && ["1", "2"].includes(event.key) && !target.closest('textarea, [contenteditable=true]')) {
+        if (isPlainKey(event) && /^[1-9]$/.test(event.key) && !target.closest('textarea, [contenteditable=true]')) {
           const choice = request.querySelectorAll<HTMLInputElement>('input[type="radio"]')[Number(event.key) - 1];
           if (choice) { event.preventDefault(); choice.focus(); choice.click(); }
           return;
@@ -285,7 +285,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
             </p>}
             {message.decision && <InboxDecision message={message} form={form} drafts={drafts} disabled={!canWrite || !answerMessage}
               submitting={decision?.kind === "answer" && !decision.error} error={decision?.error}
-              onAnswer={payload => void answerMessage?.(message, payload)} />}
+              onAnswer={payload => {
+                const nextPending = rows.find(r => r.state === "Pending" && r.message.id !== id);
+                void Promise.resolve(answerMessage?.(message, payload)).then(() => {
+                  if (nextPending) select(nextPending.message.id, true, true);
+                });
+              }} />}
           </article>}
         </div>;
       })}

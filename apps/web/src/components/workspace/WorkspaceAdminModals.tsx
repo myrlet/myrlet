@@ -40,6 +40,7 @@ export function WorkspaceAdminModals({
             clientRef={hub.clientRef}
             spaces={spaces}
             workers={hub.workers}
+            canManage={canWrite}
             returnFocusRef={settingsTriggerRef}
             onClose={onClose}
             onCopyText={onCopyText}
@@ -69,7 +70,8 @@ export function WorkspaceAdminModals({
             open
             onClose={onClose}
             capabilities={hub.capabilities}
-            canManage={hub.adminAuthorization === "confirmed"}
+            canManage={canWrite}
+            workers={hub.workers}
             returnFocusRef={settingsTriggerRef}
           />
         )}
@@ -80,7 +82,8 @@ export function WorkspaceAdminModals({
             open
             onClose={onClose}
             client={hub.clientRef.current}
-            canManage={hub.adminAuthorization === "confirmed"}
+            canManage={canWrite}
+            taskCountsBySpace={new Map(spaces.map((s) => [s.id, s.taskCount]))}
             onMutated={() => void hub.refreshSnapshot()}
             returnFocusRef={settingsTriggerRef}
           />
@@ -96,12 +99,14 @@ export function WorkspaceAdminModals({
           />
         )}
 
-        {surface === "adminAccess" && (
+        {surface === "adminAccess" && hub.adminAuthorization === "confirmed" && (
           <AdminAccessPanel
             revision={hub.accessRevision}
             open
             onClose={onClose}
             client={hub.clientRef.current}
+            canManage={canWrite}
+            onCopyText={onCopyText}
             returnFocusRef={settingsTriggerRef}
           />
         )}

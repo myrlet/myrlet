@@ -1,6 +1,8 @@
 import "./lanes.css";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { Button } from "../../shared/ui/Button";
+import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { cardRelationState, dependencyPeersOf } from "../../model/taskDependencyHighlight";
@@ -160,7 +162,15 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
           {workers.length > 0 && <SlotTimeline tasks={tasks} groups={lanes} selectedTaskId={selectedTaskId}
             onOpen={(id, history) => onSelectTask(id, history ?? (order.includes(id) ? order : [id]))}
             onHover={setHoveredId} relation={id => cardRelationState(id, hoveredId ?? selectedTaskId, peers)} />}
-          {!workers.length && <p className="worker-fleet-empty">No workers enrolled yet.</p>}
+          {!workers.length && (
+            <div className="worker-fleet-empty flex flex-col items-center gap-3">
+              <p className="m-0">No workers enrolled yet.</p>
+              <Button size="sm" variant="primary" onClick={() => useWorkspaceStore.getState().openWorkersWorkbench()}>
+                <Plus size={14} aria-hidden="true" />
+                Pair worker
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     </section>

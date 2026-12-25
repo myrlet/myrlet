@@ -20,7 +20,9 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
   inboxSummaryByTask?: ReadonlyMap<string, InboxTaskSummary>;
 }) {
   const expanded = density === "expanded";
-  const forecast = useDispatchFacts().estimates.get(m.id);
+  const dispatch = useDispatchFacts();
+  const forecast = dispatch.estimates.get(m.id);
+  const inspect = dispatch.inspect;
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;
   const excerpt = m.status === "cancelled" && m.cancelReason ? m.cancelReason : m.promptExcerpt;
   const { signal } = m;
@@ -60,20 +62,44 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
             {forecast.hops > 1 && `${forecast.hops} hops · `}~{minutes(forecast.unlock)}
           </span>}
         </div>
-        {blockers.slice(0, limit).map(task => (
-          <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
-            <span className={single && !expanded && !summaryOnly ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
-            {!shared && <span className="triage-condition">
-              {summaryOnly && task.condition === "idle" ? "Idle or finish" : DEPENDENCY_LABELS[task.condition]}
-            </span>}
-            {expanded && !!task.rounds?.knownSteps && (
-              <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
-                {formatRoundStepCounts(task.rounds)}
-              </span>
-            )}
-            <span>{taskStateMeta(task.status).label}</span>
-          </div>
-        ))}
+        {blockers.slice(0, limit).map(task => {
+          const content = (
+            <>
+              <span className={single && !expanded && !summaryOnly ? "line-clamp-2 wrap-anywhere font-medium" : "truncate"}>{task.title}</span>
+              {!shared && <span className="triage-condition">
+                {summaryOnly && task.condition === "idle" ? "Idle or finish" : DEPENDENCY_LABELS[task.condition]}
+              </span>}
+              {expanded && !!task.rounds?.knownSteps && (
+                <span className="triage-blocker-progress tabular" title="Reported steps across rounds">
+                  {formatRoundStepCounts(task.rounds)}
+                </span>
+              )}
+              <span>{taskStateMeta(task.status).label}</span>
+            </>
+          );
+          if (inspect) {
+            return (
+              <button
+                type="button"
+                className="triage-line border-0 bg-transparent p-0 text-left w-full cursor-pointer hover:text-accent"
+                key={task.id}
+                title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={e => {
+                  e.stopPropagation();
+                  inspect(task.id);
+                }}
+              >
+                {content}
+              </button>
+            );
+          }
+          return (
+            <div className="triage-line" key={task.id} title={`${task.title} · Requires ${DEPENDENCY_LABELS[task.condition].toLowerCase()}`}>
+              {content}
+            </div>
+          );
+        })}
       </div>
     );
   }

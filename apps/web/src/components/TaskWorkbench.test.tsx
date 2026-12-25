@@ -144,7 +144,7 @@ describe("Floating workbench", () => {
     expect(identity.getByText("Slot 2")).toBeTruthy();
     expect(identity.getByRole("img", { name: "Harness · Codex" })).toBeTruthy();
     expect(identity.getByRole("img", { name: "Model · test-model" })).toBeTruthy();
-    expect(context.getByText("1m 10s")).toBeTruthy();
+    expect(context.getAllByText("1m 10s").length).toBeGreaterThanOrEqual(1);
     expect(context.getByText(/^10m\b/)).toBeTruthy();
     expect(context.queryByRole("region", { name: "Round history" })).toBeNull();
     expect(await screen.findByText("Partial report")).toBeTruthy();

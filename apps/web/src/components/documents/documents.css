@@ -78,32 +78,4 @@
 /* Keep the overflow cue at the edge of the viewport as the table scrolls. */
 .docs-reader .result-table-scroll[data-scroll-end="false"] { mask-image: linear-gradient(to left, transparent, var(--text-primary) var(--space-5)); }
 .docs-pane .docs-meta { border-top: 0; min-height: var(--workbench-row-min); }
-.docs-section-chips {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--doc-inset);
-  border-bottom: 1px solid var(--border-subtle);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.docs-section-chips::-webkit-scrollbar { display: none; }
-.docs-section-chips button {
-  flex: none;
-  height: 24px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-secondary);
-  font: 500 var(--type-meta) var(--font-sans);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: var(--transition-control);
-}
-.docs-section-chips button:hover {
-  background: var(--bg-hover);
-  border-color: var(--border-default);
-  color: var(--text-primary);
-}
 }
