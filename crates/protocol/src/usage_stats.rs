@@ -101,7 +101,7 @@ impl TokenTotals {
         let cache_hit_rate = match (usage.input_tokens, usage.cache_read_tokens) {
             (Some(input), Some(cache_read)) => {
                 let total = u128::from(input) + u128::from(cache_read);
-                (total > 0).then(|| cache_read as f64 / total as f64)
+                (total > 0).then_some(cache_read as f64 / total as f64)
             }
             _ => None,
         };
