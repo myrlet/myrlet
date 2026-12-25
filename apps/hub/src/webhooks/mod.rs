@@ -268,12 +268,17 @@ impl Webhooks {
     }
 
     /// Synchronously send one `webhook.test` event to the named configured webhook, with
-    /// no queue and no retries. Returns `None` when the id is not configured.
+    /// no queue and no retries. Returns `Ok(None)` when the id is not configured; an
+    /// unreadable dynamic secret returns an explicit error rather than masquerading as a
+    /// missing webhook.
     ///
     /// The configured secret signs the exact body when present, and a configured bearer
     /// token adds `Authorization: Bearer <token>`. A disabled entry is still explicitly
     /// testable.
-    pub(crate) async fn test(&self, webhook_id: &str) -> Option<WebhookTestResponse> {
+    pub(crate) async fn test(
+        &self,
+        webhook_id: &str,
+    ) -> Result<Option<WebhookTestResponse>, store::StoreError> {
         let webhook = match self
             .webhooks
             .iter()
@@ -282,14 +287,18 @@ impl Webhooks {
         {
             Some(webhook) => webhook,
             None => {
-                let stored = match self.store.webhook_with_secrets(webhook_id.to_owned()).await {
-                    Ok(stored) => stored?,
-                    Err(error) => {
-                        tracing::warn!(%error, "dynamic webhook test lookup failed");
-                        return None;
-                    }
+                let Some(stored) = self
+                    .store
+                    .webhook_with_secrets(webhook_id.to_owned())
+                    .await?
+                else {
+                    return Ok(None);
                 };
-                dynamic_webhook(stored)?
+                dynamic_webhook(stored).ok_or_else(|| {
+                    store::StoreError::internal(
+                        "dynamic webhook secret material could not be opened",
+                    )
+                })?
             }
         };
         let event_id = format!("evt_{}", Uuid::new_v4().simple());
@@ -325,7 +334,7 @@ impl Webhooks {
             timestamp_ms: protocol::now_ms(),
             error: response.error.clone(),
         });
-        Some(response)
+        Ok(Some(response))
     }
 }
 

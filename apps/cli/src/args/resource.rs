@@ -1472,7 +1472,8 @@ fn parse_worker_config_executor_models(raw: &str) -> Result<WorkerConfigExecutor
         models
             .split(',')
             .map(|model| {
-                if model.trim().is_empty() {
+                let model = model.trim();
+                if model.is_empty() {
                     Err(usage("--set-executor-models model names must not be blank"))
                 } else {
                     Ok(model.to_owned())

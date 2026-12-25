@@ -13,8 +13,8 @@ use std::pin::Pin;
 
 use futures::stream::{FuturesUnordered, StreamExt};
 use protocol::{
-    cancelled_request_key, error_response, initialize_result, message_id, request_key,
-    success_response, tool_call_parameters, tool_result, MCP_NOTIFICATION_DISCLOSURE,
+    cancelled_request_key, error_response, initialize_result, logging_set_level, message_id,
+    request_key, success_response, tool_call_parameters, tool_result, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -364,6 +364,10 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
             Err((code, message)) => Action::Response(error_response(id, code, message)),
         },
         "ping" => Action::Response(success_response(id, json!({}))),
+        "logging/setLevel" => match logging_set_level(params) {
+            Ok(()) => Action::Response(success_response(id, json!({}))),
+            Err((code, message)) => Action::Response(error_response(id, code, message)),
+        },
         "tools/list" => Action::Response(success_response(
             id,
             json!({ "tools": protocol::mcp_tools() }),

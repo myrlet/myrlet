@@ -65,12 +65,30 @@ pub enum SecretUpdate {
     Set(Vec<u8>),
 }
 
+/// Partial update for one dynamic webhook's optional scope filter.
+///
+/// `None` keeps the current field, `Some(None)` clears it, and `Some(Some(raw))` validates
+/// and replaces it. Applying the patch inside the update transaction keeps concurrent
+/// partial filter PATCHes from overwriting each other.
+#[derive(Default)]
+pub struct WebhookFilterUpdate {
+    pub space_id: Option<Option<String>>,
+    pub task_id: Option<Option<String>>,
+    pub worker_id: Option<Option<String>>,
+}
+
+impl WebhookFilterUpdate {
+    pub fn is_empty(&self) -> bool {
+        self.space_id.is_none() && self.task_id.is_none() && self.worker_id.is_none()
+    }
+}
+
 /// Validated partial update for one dynamic webhook.
 #[derive(Default)]
 pub struct WebhookUpdate {
     pub url: Option<String>,
     pub events: Option<Vec<EventName>>,
-    pub filter: Option<EventFilter>,
+    pub filter: WebhookFilterUpdate,
     pub enabled: Option<bool>,
     pub secret: SecretUpdate,
     pub bearer_token: SecretUpdate,
@@ -80,7 +98,7 @@ impl WebhookUpdate {
     pub fn is_empty(&self) -> bool {
         self.url.is_none()
             && self.events.is_none()
-            && self.filter.is_none()
+            && self.filter.is_empty()
             && self.enabled.is_none()
             && matches!(self.secret, SecretUpdate::Keep)
             && matches!(self.bearer_token, SecretUpdate::Keep)
@@ -223,10 +241,15 @@ fn open_optional(
     ciphertext: Option<Vec<u8>>,
     open: OpenSecretFn,
     id: &str,
+    tolerate_unseal_failure: bool,
 ) -> Result<Option<Vec<u8>>, StoreError> {
     match (nonce, ciphertext) {
         (None, None) => Ok(None),
-        (Some(nonce), Some(ciphertext)) => Ok(open(keyring, &nonce, &ciphertext, id).ok()),
+        (Some(nonce), Some(ciphertext)) => match open(keyring, &nonce, &ciphertext, id) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(_) if tolerate_unseal_failure => Ok(None),
+            Err(error) => Err(error),
+        },
         _ => Err(StoreError::corrupt(
             "stored webhook secret material is incomplete",
         )),
@@ -237,6 +260,7 @@ fn read_with_secrets(
     conn: &Connection,
     keyring: &EventSecretKeyring,
     id: &str,
+    tolerate_unseal_failure: bool,
 ) -> Result<Option<StoredWebhookWithSecrets>, StoreError> {
     let Some(webhook) = load_meta(conn, id)? else {
         return Ok(None);
@@ -244,8 +268,22 @@ fn read_with_secrets(
     let Some((sn, sc, bn, bc)) = load_secret_pair(conn, id)? else {
         return Err(StoreError::corrupt("stored webhook is missing its row"));
     };
-    let secret = open_optional(keyring, sn, sc, EventSecretKeyring::open_webhook_secret, id)?;
-    let bearer_token = open_optional(keyring, bn, bc, EventSecretKeyring::open_webhook_bearer, id)?;
+    let secret = open_optional(
+        keyring,
+        sn,
+        sc,
+        EventSecretKeyring::open_webhook_secret,
+        id,
+        tolerate_unseal_failure,
+    )?;
+    let bearer_token = open_optional(
+        keyring,
+        bn,
+        bc,
+        EventSecretKeyring::open_webhook_bearer,
+        id,
+        tolerate_unseal_failure,
+    )?;
     Ok(Some(StoredWebhookWithSecrets {
         webhook,
         secret,
@@ -285,7 +323,7 @@ pub(crate) fn list_webhooks_with_secrets(
         .collect::<Vec<_>>();
     let mut loaded = Vec::with_capacity(ids.len());
     for id in ids {
-        if let Some(item) = read_with_secrets(conn, keyring, &id)? {
+        if let Some(item) = read_with_secrets(conn, keyring, &id, true)? {
             loaded.push(item);
         }
     }
@@ -298,7 +336,61 @@ pub(crate) fn get_webhook_with_secrets(
     id: &str,
     keyring: &EventSecretKeyring,
 ) -> Result<Option<StoredWebhookWithSecrets>, StoreError> {
-    read_with_secrets(conn, keyring, id)
+    read_with_secrets(conn, keyring, id, false)
+}
+
+fn parse_space_filter(raw: Option<&str>) -> Result<Option<SpaceId>, StoreError> {
+    match raw {
+        None => Ok(None),
+        Some(raw) => {
+            let parsed = SpaceId::new(raw);
+            if !parsed.is_canonical() {
+                return Err(StoreError::invalid("spaceId is not a canonical Space id"));
+            }
+            Ok(Some(parsed))
+        }
+    }
+}
+
+fn parse_task_filter(raw: Option<&str>) -> Result<Option<TaskId>, StoreError> {
+    match raw {
+        None => Ok(None),
+        Some(raw) => TaskId::new(raw)
+            .map(Some)
+            .map_err(|_| StoreError::invalid("taskId is not a canonical Task id")),
+    }
+}
+
+fn parse_worker_filter(raw: Option<&str>) -> Result<Option<WorkerId>, StoreError> {
+    match raw {
+        None => Ok(None),
+        Some(raw) => WorkerId::new(raw)
+            .map(Some)
+            .map_err(|_| StoreError::invalid("workerId is not a canonical Worker id")),
+    }
+}
+
+fn apply_filter_update(
+    current: &EventFilter,
+    update: &WebhookFilterUpdate,
+) -> Result<EventFilter, StoreError> {
+    let space_id = match &update.space_id {
+        None => current.space_id.clone(),
+        Some(raw) => parse_space_filter(raw.as_deref())?,
+    };
+    let task_id = match &update.task_id {
+        None => current.task_id.clone(),
+        Some(raw) => parse_task_filter(raw.as_deref())?,
+    };
+    let worker_id = match &update.worker_id {
+        None => current.worker_id.clone(),
+        Some(raw) => parse_worker_filter(raw.as_deref())?,
+    };
+    Ok(EventFilter {
+        space_id,
+        task_id,
+        worker_id,
+    })
 }
 
 fn seal_secret(
@@ -392,7 +484,7 @@ pub(crate) fn update_webhook(
     };
     let url = update.url.as_ref().unwrap_or(&current.url);
     let events = update.events.as_ref().unwrap_or(&current.events);
-    let filter = update.filter.as_ref().unwrap_or(&current.filter);
+    let filter = apply_filter_update(&current.filter, &update.filter)?;
     let enabled = update.enabled.unwrap_or(current.enabled);
     let (secret_nonce, secret_ciphertext) = match &update.secret {
         SecretUpdate::Keep => (sn, sc),

@@ -13,8 +13,9 @@ mod tools;
 
 use axum::http::HeaderMap;
 use protocol::{
-    error_response, initialize_result_with_capabilities, message_id, success_response,
-    tool_call_parameters, tool_result, McpMode, RuntimeSettings, MCP_NOTIFICATION_DISCLOSURE,
+    error_response, initialize_result_with_capabilities, logging_set_level, message_id,
+    success_response, tool_call_parameters, tool_result, McpMode, RuntimeSettings,
+    MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 
@@ -227,6 +228,10 @@ async fn handle_single(
             Err((code, message)) => Some(error_response(id, code, message)),
         },
         "ping" => Some(success_response(id, json!({}))),
+        "logging/setLevel" => match logging_set_level(params) {
+            Ok(()) => Some(success_response(id, json!({}))),
+            Err((code, message)) => Some(error_response(id, code, message)),
+        },
         "tools/list" => Some(success_response(
             id,
             json!({ "tools": protocol::mcp_tools_for_caller(mode, caller.is_worker()) }),

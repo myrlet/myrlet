@@ -131,6 +131,35 @@ pub fn tool_call_parameters(
     Ok((name.to_owned(), arguments))
 }
 
+/// Validate the minimal MCP `logging/setLevel` params shape. Both transports emit only
+/// `notifications/message` hints and keep no per-level filter, so a valid request is
+/// acknowledged with an empty result object.
+pub fn logging_set_level(params: Option<&Value>) -> Result<(), (i64, String)> {
+    let Some(Value::Object(params)) = params else {
+        return Err((
+            -32602,
+            "logging/setLevel params must be an object".to_owned(),
+        ));
+    };
+    let Some(level) = params.get("level").and_then(Value::as_str) else {
+        return Err((
+            -32602,
+            "logging/setLevel requires a string level".to_owned(),
+        ));
+    };
+    if !matches!(
+        level,
+        "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency"
+    ) {
+        return Err((
+            -32602,
+            "logging/setLevel level must be debug, info, notice, warning, error, critical, alert, or emergency"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn parse_arguments<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|error| format!("invalid arguments: {error}"))
 }
@@ -800,6 +829,35 @@ mod tests {
         assert_eq!(
             notice.into_request().unwrap_err(),
             "choices requires intent decision"
+        );
+    }
+
+    #[test]
+    fn logging_set_level_validates_params_and_levels() {
+        for level in [
+            "debug",
+            "info",
+            "notice",
+            "warning",
+            "error",
+            "critical",
+            "alert",
+            "emergency",
+        ] {
+            assert!(logging_set_level(Some(&serde_json::json!({"level": level}))).is_ok());
+        }
+        assert_eq!(logging_set_level(None).unwrap_err().0, -32602);
+        assert_eq!(
+            logging_set_level(Some(&serde_json::json!({"level": 1})))
+                .unwrap_err()
+                .0,
+            -32602
+        );
+        assert_eq!(
+            logging_set_level(Some(&serde_json::json!({"level": "verbose"})))
+                .unwrap_err()
+                .0,
+            -32602
         );
     }
 }

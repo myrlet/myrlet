@@ -281,8 +281,10 @@ fn bearer_header(token: &[u8]) -> reqwest::header::HeaderValue {
     let mut value = Vec::with_capacity(7 + token.len());
     value.extend_from_slice(b"Bearer ");
     value.extend_from_slice(token);
-    reqwest::header::HeaderValue::from_bytes(&value)
-        .expect("validated bearer token is a valid header value")
+    let mut header = reqwest::header::HeaderValue::from_bytes(&value)
+        .expect("validated bearer token is a valid header value");
+    header.set_sensitive(true);
+    header
 }
 
 fn classify_callback_error(error: CallbackError) -> AttemptOutcome {
@@ -298,5 +300,17 @@ fn classify_callback_error(error: CallbackError) -> AttemptOutcome {
         | CallbackError::ChallengeFailed
         | CallbackError::InvalidUrl(_)
         | CallbackError::HttpStatus(_) => AttemptOutcome::terminal_transport(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bearer_header;
+
+    #[test]
+    fn bearer_header_is_marked_sensitive() {
+        let header = bearer_header(b"cursor-token");
+        assert_eq!(header, "Bearer cursor-token");
+        assert!(header.is_sensitive());
     }
 }

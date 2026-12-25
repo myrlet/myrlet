@@ -41,34 +41,46 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
             if state.is_shutting_down() {
                 return;
             }
-            // Re-read the runtime override on every sweep so archiveRetentionDays changes
-            // take effect without a Hub restart.
-            let archive_retention_ms = match state.runtime_settings().await {
-                Ok(settings) => settings.archive_retention_days.value.map(|days| {
-                    i64::try_from(days.saturating_mul(24 * 60 * 60 * 1_000)).unwrap_or(i64::MAX)
-                }),
-                Err(error) => {
-                    tracing::warn!(%error, "runtime settings load failed; skipping retention sweep");
-                    continue;
-                }
-            };
-            if let Err(error) = state
-                .store
-                .prune_retained_with_archive(
-                    PAIRING_CODE_RETENTION_MS,
-                    IDEMPOTENCY_RETENTION_MS,
-                    artifacts_root.clone(),
-                    ARTIFACT_UPLOAD_RETENTION_MS,
-                    archives_root.clone(),
-                    archive_retention_ms,
-                    now_ms(),
-                )
-                .await
-            {
+            if let Err(error) = run_retention_sweep(&state, &artifacts_root, &archives_root).await {
                 tracing::warn!(%error, "retention sweep failed");
             }
         }
     })
+}
+
+/// Run one retention sweep. A runtime-settings read failure skips only the archive file
+/// retention interval for this sweep; the other bookkeeping and Artifact cleanup still run.
+async fn run_retention_sweep(
+    state: &HubState,
+    artifacts_root: &std::path::Path,
+    archives_root: &std::path::Path,
+) -> Result<store::RetentionSweep, store::StoreError> {
+    // Re-read the runtime override on every sweep so archiveRetentionDays changes
+    // take effect without a Hub restart.
+    let archive_retention_ms = match state.runtime_settings().await {
+        Ok(settings) => settings.archive_retention_days.value.map(|days| {
+            i64::try_from(days.saturating_mul(24 * 60 * 60 * 1_000)).unwrap_or(i64::MAX)
+        }),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "runtime settings load failed; skipping archive retention for this sweep"
+            );
+            None
+        }
+    };
+    state
+        .store
+        .prune_retained_with_archive(
+            PAIRING_CODE_RETENTION_MS,
+            IDEMPOTENCY_RETENTION_MS,
+            artifacts_root.to_path_buf(),
+            ARTIFACT_UPLOAD_RETENTION_MS,
+            archives_root.to_path_buf(),
+            archive_retention_ms,
+            now_ms(),
+        )
+        .await
 }
 
 /// Fire due Schedules. Selecting a candidate grants no authority; each fire rechecks the
@@ -101,5 +113,47 @@ async fn release_due(state: &HubState, cursor: &mut Option<DueScheduleCursor>) {
             }
             Err(error) => tracing::warn!(%id, %error, "scheduled Task release rolled back"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::HubConfig;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn runtime_settings_failure_skips_only_archive_retention() {
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig::load(Some(home.path())).unwrap();
+        let store = Arc::new(store::HubStore::open_in_memory().unwrap());
+        let state = HubState::new(config, store);
+        state
+            .store
+            .execute_test_sql(
+                "INSERT INTO enrollment_codes \
+                 (code_sha256, suggested_worker_id, expires_at_ms, consumed_at_ms, created_at_ms) \
+                 VALUES ('0000000000000000000000000000000000000000000000000000000000000000', NULL, 0, NULL, 0); \
+                 INSERT INTO idempotency_keys \
+                 (op, caller, key, request_sha256, response_json, created_at_ms) \
+                 VALUES ('test', 'caller', 'key', 'digest', '{}', 0); \
+                 UPDATE hub_settings SET mcp_oauth_allowed_subjects_json = 'not-json' WHERE singleton = 1;"
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        assert!(state.runtime_settings().await.is_err());
+
+        let sweep = run_retention_sweep(
+            &state,
+            &state.config.home.hub_artifacts_dir(),
+            &state.config.home.hub_archives_dir(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(sweep.pairing_codes, 1);
+        assert_eq!(sweep.idempotency_keys, 1);
+        assert_eq!(sweep.archives, 0);
     }
 }

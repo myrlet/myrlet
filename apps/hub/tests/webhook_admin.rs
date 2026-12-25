@@ -415,3 +415,100 @@ async fn admin_lists_sanitized_subscriptions_and_revokes_by_id() {
     );
     assert_eq!(hub.delete_admin("/v1/event-subscriptions/bad").await.0, 400);
 }
+
+#[tokio::test]
+async fn unreadable_dynamic_webhook_secret_is_an_internal_error_not_not_found() {
+    let hub = start_with_config(|_| {}).await;
+    let create_body = json!({
+        "id": "sealed",
+        "url": "https://hooks.example.test/sealed",
+        "events": ["task.failed"],
+        "secret": "top-secret",
+    })
+    .to_string();
+    let (status, body) = hub
+        .post_admin("/v1/webhooks", None, Some(&create_body))
+        .await;
+    assert_eq!(status, 201, "{body}");
+    hub.store()
+        .execute_test_sql(
+            "UPDATE webhooks SET secret_ciphertext = zeroblob(32) WHERE id = 'sealed'".to_owned(),
+        )
+        .await
+        .unwrap();
+
+    let (status, body) = hub.post_admin("/v1/webhooks/sealed/test", None, None).await;
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(body["error"], "InternalError", "{body}");
+    let (status, body) = hub
+        .post_admin("/v1/webhooks/missing/test", None, None)
+        .await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"], "NotFound", "{body}");
+}
+
+#[tokio::test]
+async fn partial_filter_patches_merge_without_clobbering_other_fields() {
+    let hub = start_with_config(|_| {}).await;
+    let create_body = json!({
+        "id": "dynamic",
+        "url": "https://hooks.example.test/dynamic",
+        "events": ["task.failed"],
+        "spaceId": "general",
+    })
+    .to_string();
+    let (status, body) = hub
+        .post_admin("/v1/webhooks", None, Some(&create_body))
+        .await;
+    assert_eq!(status, 201, "{body}");
+
+    let (status, body) = hub
+        .patch_admin(
+            "/v1/webhooks/dynamic",
+            Some(r#"{"taskId":"0000000000000001"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["spaceId"], "general");
+    assert_eq!(body["taskId"], "0000000000000001");
+
+    let (status, body) = hub
+        .patch_admin("/v1/webhooks/dynamic", Some(r#"{"spaceId":null}"#))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body["spaceId"].is_null());
+    assert_eq!(body["taskId"], "0000000000000001");
+
+    let (status, body) = hub
+        .patch_admin(
+            "/v1/webhooks/dynamic",
+            Some(r#"{"workerId":"0000000000000002"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["taskId"], "0000000000000001");
+    assert_eq!(body["workerId"], "0000000000000002");
+
+    let (status, body) = hub
+        .patch_admin("/v1/webhooks/dynamic", Some(r#"{"spaceId":"bad space"}"#))
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let (_, unchanged) = hub.get_admin("/v1/webhooks/dynamic").await;
+    assert_eq!(unchanged["taskId"], "0000000000000001");
+    assert_eq!(unchanged["workerId"], "0000000000000002");
+
+    let ((status_a, body_a), (status_b, body_b)) = tokio::join!(
+        hub.patch_admin("/v1/webhooks/dynamic", Some(r#"{"spaceId":"general"}"#),),
+        hub.patch_admin(
+            "/v1/webhooks/dynamic",
+            Some(r#"{"taskId":"0000000000000003"}"#),
+        )
+    );
+    assert_eq!(status_a, 200, "{body_a}");
+    assert_eq!(status_b, 200, "{body_b}");
+    let (status, merged) = hub.get_admin("/v1/webhooks/dynamic").await;
+    assert_eq!(status, 200, "{merged}");
+    assert_eq!(merged["spaceId"], "general");
+    assert_eq!(merged["taskId"], "0000000000000003");
+    assert_eq!(merged["workerId"], "0000000000000002");
+}

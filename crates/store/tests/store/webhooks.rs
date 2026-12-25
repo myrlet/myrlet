@@ -5,7 +5,10 @@ use std::os::unix::fs::PermissionsExt;
 
 use protocol::{EventFilter, EventName, EventPrincipalKind, WebhookSigningKey};
 use serde_json::json;
-use store::{HubStore, NewSubscription, NewWebhook, SecretUpdate, StoreError, WebhookUpdate};
+use store::{
+    HubStore, NewSubscription, NewWebhook, SecretUpdate, StoreError, WebhookFilterUpdate,
+    WebhookUpdate,
+};
 
 fn filter(space: &str) -> EventFilter {
     EventFilter::parse(EventName::TaskFailed, &json!({"space_id": space})).unwrap()
@@ -65,7 +68,10 @@ async fn dynamic_webhooks_crud_rotates_and_clears_secrets() {
             WebhookUpdate {
                 url: Some("https://hooks.example.test/v2".to_owned()),
                 events: Some(vec![EventName::WorkerOffline]),
-                filter: Some(filter("other")),
+                filter: WebhookFilterUpdate {
+                    space_id: Some(Some("other".to_owned())),
+                    ..WebhookFilterUpdate::default()
+                },
                 enabled: Some(false),
                 secret: SecretUpdate::Set(b"rotated-secret".to_vec()),
                 bearer_token: SecretUpdate::Clear,
@@ -252,4 +258,126 @@ async fn admin_lists_and_revokes_dynamic_mcp_event_subscriptions() {
             .unwrap(),
         None
     );
+}
+
+#[tokio::test]
+async fn webhook_partial_filter_updates_merge_and_validate_atomically() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .create_webhook(input("ops", "https://hooks.example.test/ops"), 10)
+        .await
+        .unwrap();
+
+    let updated = store
+        .update_webhook(
+            "ops".to_owned(),
+            WebhookUpdate {
+                filter: WebhookFilterUpdate {
+                    task_id: Some(Some("0000000000000001".to_owned())),
+                    ..WebhookFilterUpdate::default()
+                },
+                ..WebhookUpdate::default()
+            },
+            20,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        updated.filter.space_id.as_ref().unwrap().as_str(),
+        "general"
+    );
+    assert_eq!(
+        updated.filter.task_id.as_ref().unwrap().as_str(),
+        "0000000000000001"
+    );
+
+    let updated = store
+        .update_webhook(
+            "ops".to_owned(),
+            WebhookUpdate {
+                filter: WebhookFilterUpdate {
+                    space_id: Some(None),
+                    worker_id: Some(Some("0000000000000002".to_owned())),
+                    ..WebhookFilterUpdate::default()
+                },
+                ..WebhookUpdate::default()
+            },
+            30,
+        )
+        .await
+        .unwrap();
+    assert!(updated.filter.space_id.is_none());
+    assert_eq!(
+        updated.filter.task_id.as_ref().unwrap().as_str(),
+        "0000000000000001"
+    );
+    assert_eq!(
+        updated.filter.worker_id.as_ref().unwrap().as_str(),
+        "0000000000000002"
+    );
+
+    let error = store
+        .update_webhook(
+            "ops".to_owned(),
+            WebhookUpdate {
+                filter: WebhookFilterUpdate {
+                    task_id: Some(Some("not-a-task".to_owned())),
+                    ..WebhookFilterUpdate::default()
+                },
+                ..WebhookUpdate::default()
+            },
+            40,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)));
+
+    let unchanged = store.get_webhook("ops".to_owned()).await.unwrap().unwrap();
+    assert!(unchanged.filter.space_id.is_none());
+    assert_eq!(
+        unchanged.filter.task_id.as_ref().unwrap().as_str(),
+        "0000000000000001"
+    );
+    assert_eq!(
+        unchanged.filter.worker_id.as_ref().unwrap().as_str(),
+        "0000000000000002"
+    );
+}
+
+#[tokio::test]
+async fn unreadable_webhook_secret_fails_strict_read_but_list_tolerates() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = root.path().join("hub");
+    let db_path = hub_dir.join("hub.sqlite");
+    let store = HubStore::open(&db_path).unwrap();
+    store
+        .create_webhook(
+            NewWebhook {
+                id: "sealed".to_owned(),
+                url: "https://hooks.example.test/sealed".to_owned(),
+                events: vec![EventName::TaskFailed],
+                filter: EventFilter::default(),
+                enabled: true,
+                secret: Some(b"plaintext-secret".to_vec()),
+                bearer_token: None,
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    drop(store);
+
+    let key_path = hub_dir.join("mcp-events.key");
+    std::fs::write(&key_path, [7_u8; 32]).unwrap();
+    std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let store = HubStore::open(&db_path).unwrap();
+
+    let strict = store
+        .webhook_with_secrets("sealed".to_owned())
+        .await
+        .unwrap_err();
+    assert!(matches!(strict, StoreError::Internal(_)), "{strict:?}");
+    let listed = store.list_webhooks_with_secrets().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].secret, None);
 }

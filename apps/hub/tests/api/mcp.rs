@@ -2764,3 +2764,54 @@ async fn runtime_settings_change_closes_mcp_sse_streams_that_lose_authority() {
     let oauth_frames = common::collect_until_end(&mut oauth_stream, Duration::from_secs(5)).await;
     assert!(oauth_frames.is_empty(), "{oauth_frames:?}");
 }
+
+#[tokio::test]
+async fn remote_mcp_handles_logging_set_level_and_validates_params() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::ReadOnly,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let valid = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(
+            1,
+            "logging/setLevel",
+            Some(json!({"level": "warning"})),
+        )),
+    )
+    .await;
+    assert_eq!(valid.status, 200, "{}", valid.body);
+    assert_eq!(valid.body["result"], json!({}));
+
+    for (id, params) in [
+        (2, json!({})),
+        (3, json!({"level": "verbose"})),
+        (4, json!({"level": 1})),
+    ] {
+        let invalid = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(ADMIN),
+            Some(rpc(id, "logging/setLevel", Some(params))),
+        )
+        .await;
+        assert_eq!(invalid.status, 200, "{}", invalid.body);
+        assert_eq!(invalid.body["error"]["code"], -32602, "{}", invalid.body);
+    }
+    let missing = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(rpc(5, "logging/setLevel", None)),
+    )
+    .await;
+    assert_eq!(missing.body["error"]["code"], -32602, "{}", missing.body);
+}

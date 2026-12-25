@@ -665,7 +665,7 @@ async fn explicit_test_sends_signed_webhook_test_once_and_records_receipt() {
     )
     .await;
 
-    let response = running.webhooks.test("ops").await.unwrap();
+    let response = running.webhooks.test("ops").await.unwrap().unwrap();
     assert_eq!(response.webhook_id, "ops");
     assert!(response.event_id.starts_with("evt_"));
     assert_eq!(response.status_code, Some(500));
@@ -703,7 +703,7 @@ async fn explicit_test_sends_signed_webhook_test_once_and_records_receipt() {
     assert_eq!(receipt.status_code, Some(500));
     assert_eq!(receipt.attempts, 1);
     assert_eq!(receipt.error.as_deref(), Some("non-2xx response"));
-    assert!(running.webhooks.test("missing").await.is_none());
+    assert!(running.webhooks.test("missing").await.unwrap().is_none());
     running.stop().await;
 }
 
@@ -841,7 +841,7 @@ async fn explicit_test_sends_bearer_token_alone_and_with_signature() {
     )
     .await;
 
-    let response = running.webhooks.test("bearer-only").await.unwrap();
+    let response = running.webhooks.test("bearer-only").await.unwrap().unwrap();
     assert_eq!(response.status_code, Some(200));
     let captured = recv(&mut seen).await;
     assert_eq!(captured.path, "/hook/bearer");
@@ -853,7 +853,7 @@ async fn explicit_test_sends_bearer_token_alone_and_with_signature() {
     assert_eq!(captured.json()["name"], "webhook.test");
     assert_eq!(captured.json()["eventId"], response.event_id);
 
-    let response = running.webhooks.test("both").await.unwrap();
+    let response = running.webhooks.test("both").await.unwrap().unwrap();
     assert_eq!(response.status_code, Some(200));
     let captured = recv(&mut seen).await;
     assert_eq!(captured.path, "/hook/both");
@@ -958,7 +958,7 @@ async fn receipt_ring_keeps_only_the_most_recent_50_newest_first() {
     .await;
     let mut ids = Vec::new();
     for _ in 0..55 {
-        let response = running.webhooks.test("ops").await.unwrap();
+        let response = running.webhooks.test("ops").await.unwrap().unwrap();
         assert_eq!(response.status_code, Some(200));
         ids.push(response.event_id);
     }
