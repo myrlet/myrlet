@@ -23,9 +23,18 @@ pub(super) async fn execute<W: Write>(
         AuthCommand::Enroll {
             ttl_seconds,
             suggested_worker_id,
+            auto_approve,
         } => {
             let client = authorize(env, true).await?;
-            workers::enroll(&client, ttl_seconds, suggested_worker_id, json, stdout).await
+            workers::enroll(
+                &client,
+                ttl_seconds,
+                suggested_worker_id,
+                auto_approve,
+                json,
+                stdout,
+            )
+            .await
         }
         AuthCommand::ApproveWorker { id } => {
             let client = authorize(env, true).await?;

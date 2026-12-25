@@ -327,6 +327,8 @@ async fn run_hub<W: Write, E: Write>(
             request,
             secret_stdin,
             bearer_token_stdin,
+            header_stdin,
+            test,
         }) => {
             webhooks::create(
                 client,
@@ -335,7 +337,9 @@ async fn run_hub<W: Write, E: Write>(
                     line: stdin_line,
                     secret: secret_stdin,
                     bearer: bearer_token_stdin,
+                    header: header_stdin.as_deref(),
                 },
+                test,
                 json,
                 stdout,
             )
@@ -349,6 +353,7 @@ async fn run_hub<W: Write, E: Write>(
             request,
             secret_stdin,
             bearer_token_stdin,
+            header_stdin,
         }) => {
             webhooks::update(
                 client,
@@ -358,6 +363,7 @@ async fn run_hub<W: Write, E: Write>(
                     line: stdin_line,
                     secret: secret_stdin,
                     bearer: bearer_token_stdin,
+                    header: header_stdin.as_deref(),
                 },
                 json,
                 stdout,

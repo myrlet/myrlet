@@ -138,7 +138,8 @@ pub fn enrollment<W: Write>(
         out,
         "SuggestedWorkerId: {}",
         optional(response.suggested_worker_id.as_ref())
-    )
+    )?;
+    writeln!(out, "AutoApprove: {}", response.auto_approve)
 }
 
 /// Print a rotated Worker credential.

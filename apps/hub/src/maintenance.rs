@@ -149,7 +149,7 @@ mod tests {
             .unwrap();
         let enrollment = state
             .store
-            .create_enrollment_code(Some(600), None, seeded_at)
+            .create_enrollment_code(Some(600), None, false, seeded_at)
             .await
             .unwrap();
         let pair_request: protocol::PairWorkerRequest = serde_json::from_value(serde_json::json!({

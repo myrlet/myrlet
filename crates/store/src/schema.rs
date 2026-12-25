@@ -72,6 +72,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
             drop_legacy_search_schema(conn)?;
             cutover_legacy_coordination_rows(conn)?;
             cutover_admin_credential_columns(conn)?;
+            ensure_extension_columns(conn)?;
             apply(conn, "PRAGMA journal_mode = WAL")?;
         }
         return Ok(());
@@ -360,6 +361,36 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> 
         params![name],
         |row| row.get(0),
     )
+}
+
+fn column_exists(conn: &Connection, table: &str, column: &str) -> Result<bool, rusqlite::Error> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let columns = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in columns {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Add columns introduced after a pre-release database was created. Existing rows keep
+/// their data, and a current database is left unchanged.
+fn ensure_extension_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let tx = conn.unchecked_transaction()?;
+    if !column_exists(&tx, "enrollment_codes", "auto_approve")? {
+        tx.execute_batch(
+            "ALTER TABLE enrollment_codes ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0 \
+             CHECK (auto_approve IN (0, 1));",
+        )?;
+    }
+    if !column_exists(&tx, "webhooks", "headers_nonce")? {
+        tx.execute_batch("ALTER TABLE webhooks ADD COLUMN headers_nonce BLOB;")?;
+    }
+    if !column_exists(&tx, "webhooks", "headers_ciphertext")? {
+        tx.execute_batch("ALTER TABLE webhooks ADD COLUMN headers_ciphertext BLOB;")?;
+    }
+    tx.commit()
 }
 
 /// Current metadata-only `task_archives` DDL.
@@ -666,6 +697,7 @@ CREATE TABLE IF NOT EXISTS admin_credentials (
 CREATE TABLE IF NOT EXISTS enrollment_codes (
     code_sha256         TEXT PRIMARY KEY NOT NULL,
     suggested_worker_id TEXT,
+    auto_approve        INTEGER NOT NULL DEFAULT 0 CHECK (auto_approve IN (0, 1)),
     expires_at_ms       INTEGER NOT NULL,
     consumed_at_ms      INTEGER,
     created_at_ms       INTEGER NOT NULL
@@ -779,6 +811,8 @@ CREATE TABLE IF NOT EXISTS webhooks (
     secret_ciphertext  BLOB,
     bearer_nonce       BLOB,
     bearer_ciphertext  BLOB,
+    headers_nonce      BLOB,
+    headers_ciphertext BLOB,
     created_at_ms      INTEGER NOT NULL,
     updated_at_ms      INTEGER NOT NULL
 );
@@ -1431,5 +1465,64 @@ mod tests {
                 [],
             )
             .is_err());
+    }
+
+    #[test]
+    fn an_existing_webhook_and_enrollment_schema_gets_the_extension_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        let old_schema = SCHEMA.replace(
+            "    auto_approve        INTEGER NOT NULL DEFAULT 0 CHECK (auto_approve IN (0, 1)),\n",
+            "",
+        );
+        assert_ne!(old_schema, SCHEMA);
+        let old_webhooks = WEBHOOKS_SCHEMA
+            .replace("    headers_nonce      BLOB,\n", "")
+            .replace("    headers_ciphertext BLOB,\n", "");
+        assert_ne!(old_webhooks, WEBHOOKS_SCHEMA);
+        conn.execute_batch(&old_schema).unwrap();
+        conn.execute_batch(TASK_ARCHIVES_DDL).unwrap();
+        conn.execute_batch(&messages_schema_sql()).unwrap();
+        conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
+        conn.execute_batch(&old_webhooks).unwrap();
+        conn.execute(
+            "INSERT INTO enrollment_codes \
+             (code_sha256, suggested_worker_id, expires_at_ms, consumed_at_ms, created_at_ms) \
+             VALUES ('hash', NULL, 10, NULL, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO webhooks \
+             (id, url, events_json, space_id, task_id, worker_id, enabled, \
+              secret_nonce, secret_ciphertext, bearer_nonce, bearer_ciphertext, \
+              created_at_ms, updated_at_ms) \
+             VALUES ('legacy', 'https://example.com/h', '[\"task.failed\"]', NULL, NULL, \
+              NULL, 1, NULL, NULL, NULL, NULL, 1, 1)",
+            [],
+        )
+        .unwrap();
+
+        initialize(&conn, false).unwrap();
+        initialize(&conn, false).unwrap();
+
+        let enrollment_columns = table_columns(&conn, "enrollment_codes");
+        assert!(enrollment_columns.contains(&"auto_approve".to_string()));
+        let webhook_columns = table_columns(&conn, "webhooks");
+        assert!(webhook_columns.contains(&"headers_nonce".to_string()));
+        assert!(webhook_columns.contains(&"headers_ciphertext".to_string()));
+        let auto_approve: i64 = conn
+            .query_row(
+                "SELECT auto_approve FROM enrollment_codes WHERE code_sha256 = 'hash'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(auto_approve, 0);
+        let legacy: String = conn
+            .query_row("SELECT id FROM webhooks WHERE id = 'legacy'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(legacy, "legacy");
     }
 }

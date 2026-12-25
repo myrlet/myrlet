@@ -349,6 +349,7 @@ fn static_webhook_record(webhook: &Webhook) -> WebhookRecord {
         enabled: webhook.enabled,
         has_secret: webhook.secret.is_some(),
         has_bearer_token: webhook.bearer_token.is_some(),
+        header_names: webhook.headers.keys().cloned().collect(),
         source: WebhookSource::Static,
         created_at_ms: None,
         updated_at_ms: None,
@@ -360,9 +361,11 @@ fn dynamic_webhook(stored: StoredWebhookWithSecrets) -> Option<Webhook> {
         webhook,
         secret,
         bearer_token,
+        headers,
     } = stored;
     if (webhook.has_secret && secret.is_none())
         || (webhook.has_bearer_token && bearer_token.is_none())
+        || (webhook.has_headers && headers.is_empty())
     {
         tracing::warn!(
             webhook = %webhook.id,
@@ -375,6 +378,10 @@ fn dynamic_webhook(stored: StoredWebhookWithSecrets) -> Option<Webhook> {
         url: webhook.url,
         secret: secret.map(Secret::from_bytes),
         bearer_token: bearer_token.map(Secret::from_bytes),
+        headers: headers
+            .into_iter()
+            .map(|(name, value)| (name, Secret::from_bytes(value)))
+            .collect(),
         events: webhook.events,
         filter: webhook.filter,
         enabled: webhook.enabled,
@@ -393,6 +400,7 @@ pub(crate) fn stored_webhook_record(webhook: &StoredWebhook) -> WebhookRecord {
         enabled: webhook.enabled,
         has_secret: webhook.has_secret,
         has_bearer_token: webhook.has_bearer_token,
+        header_names: webhook.header_names.clone(),
         source: WebhookSource::Dynamic,
         created_at_ms: Some(webhook.created_at_ms),
         updated_at_ms: Some(webhook.updated_at_ms),

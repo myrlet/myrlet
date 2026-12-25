@@ -464,6 +464,8 @@ pub enum CreateCommand {
         request: Box<protocol::CreateWebhookRequest>,
         secret_stdin: bool,
         bearer_token_stdin: bool,
+        header_stdin: Option<String>,
+        test: bool,
     },
     /// A new per-device CLI/API credential; printed once.
     Credential {
@@ -543,6 +545,7 @@ pub enum UpdateCommand {
         request: Box<protocol::UpdateWebhookRequest>,
         secret_stdin: bool,
         bearer_token_stdin: bool,
+        header_stdin: Option<String>,
     },
     Role {
         name: String,
@@ -699,6 +702,7 @@ pub enum AuthCommand {
     Enroll {
         ttl_seconds: Option<u64>,
         suggested_worker_id: Option<String>,
+        auto_approve: bool,
     },
     ApproveWorker {
         id: String,

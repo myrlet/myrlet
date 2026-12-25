@@ -1575,6 +1575,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     "enrollmentCode": "enroll_1",
                     "expiresAtMs": 300,
                     "suggestedWorkerId": body.get("suggestedWorkerId").cloned().unwrap_or(Value::Null),
+                    "autoApprove": body.get("autoApprove").and_then(Value::as_bool).unwrap_or(false),
                 }))
             }),
         )
@@ -1734,6 +1735,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                             "enabled": true,
                             "hasSecret": true,
                             "hasBearerToken": false,
+                            "headerNames": ["X-API-Key"],
                             "source": "dynamic",
                             "createdAtMs": 10,
                             "updatedAtMs": 20
@@ -1748,6 +1750,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                             "enabled": false,
                             "hasSecret": false,
                             "hasBearerToken": true,
+                            "headerNames": [],
                             "source": "static",
                             "createdAtMs": null,
                             "updatedAtMs": null
@@ -1760,6 +1763,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let has_bearer = body
                     .get("bearerToken")
                     .is_some_and(|value| !value.is_null());
+                let header_names = webhook_header_names(&body);
                 (
                     StatusCode::CREATED,
                     Json(json!({
@@ -1772,6 +1776,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "enabled": body["enabled"],
                         "hasSecret": has_secret,
                         "hasBearerToken": has_bearer,
+                        "headerNames": header_names,
                         "source": "dynamic",
                         "createdAtMs": 10,
                         "updatedAtMs": 10
@@ -1792,6 +1797,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     "enabled": true,
                     "hasSecret": true,
                     "hasBearerToken": false,
+                    "headerNames": ["X-API-Key"],
                     "source": "dynamic",
                     "createdAtMs": 10,
                     "updatedAtMs": 20
@@ -1806,6 +1812,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let has_bearer = body
                         .get("bearerToken")
                         .is_some_and(|value| !value.is_null());
+                    let header_names = if body.get("headers").is_some()
+                        || body.get("headersPatch").is_some()
+                    {
+                        webhook_header_names(&body)
+                    } else {
+                        vec!["X-API-Key".to_owned()]
+                    };
                     Json(json!({
                         "id": id,
                         "url": body
@@ -1822,6 +1835,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "enabled": body.get("enabled").and_then(Value::as_bool).unwrap_or(true),
                         "hasSecret": has_secret,
                         "hasBearerToken": has_bearer,
+                        "headerNames": header_names,
                         "source": "dynamic",
                         "createdAtMs": 10,
                         "updatedAtMs": 30
@@ -1888,6 +1902,30 @@ pub(crate) fn router(hub: Hub) -> Router {
             }),
         )
         .layer(axum::middleware::from_fn_with_state(hub, capture))
+}
+
+fn webhook_header_names(body: &Value) -> Vec<String> {
+    let mut names: Vec<String> = body
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|headers| headers.keys().cloned().collect())
+        .unwrap_or_default();
+    if let Some(patch) = body.get("headersPatch").and_then(Value::as_object) {
+        if let Some(set) = patch.get("set").and_then(Value::as_object) {
+            names.extend(set.keys().cloned());
+        }
+        if let Some(clear) = patch.get("clear").and_then(Value::as_array) {
+            let cleared: Vec<String> = clear
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .collect();
+            names.retain(|name| !cleared.contains(&name.to_ascii_lowercase()));
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn receipt(status: &str) -> Value {

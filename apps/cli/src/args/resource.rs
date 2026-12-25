@@ -205,6 +205,12 @@ pub(super) struct CreateArgs {
     /// Read the webhook bearer token from standard input
     #[arg(long, help_heading = "Webhook")]
     bearer_token_stdin: bool,
+    /// Read one custom static webhook header value from standard input
+    #[arg(long, value_name = "NAME", help_heading = "Webhook")]
+    header_stdin: Option<String>,
+    /// Run a synchronous connectivity test immediately after creating the webhook
+    #[arg(long, help_heading = "Webhook")]
+    test: bool,
     /// Run as Hub-local Root (required for webtoken and password)
     #[arg(long)]
     local: bool,
@@ -273,6 +279,8 @@ impl CreateArgs {
             ("--enabled", self.enabled),
             ("--secret-stdin", self.secret_stdin),
             ("--bearer-token-stdin", self.bearer_token_stdin),
+            ("--header-stdin", self.header_stdin.is_some()),
+            ("--test", self.test),
         ];
         if !matches!(&self.target, Target::Webhook(_)) {
             reject("create", &webhook_only)?;
@@ -524,6 +532,17 @@ impl CreateArgs {
                 if self.events.is_empty() {
                     return Err(usage("`create webhook:<id>` requires --event <name>"));
                 }
+                let stdin_flags = usize::from(self.secret_stdin)
+                    + usize::from(self.bearer_token_stdin)
+                    + usize::from(self.header_stdin.is_some());
+                if stdin_flags > 1 {
+                    return Err(usage(
+                        "at most one of --secret-stdin, --bearer-token-stdin, or --header-stdin may be used",
+                    ));
+                }
+                if let Some(name) = &self.header_stdin {
+                    validate_webhook_header_name(name)?;
+                }
                 let request = protocol::CreateWebhookRequest {
                     id,
                     url: required(self.url, form, "--url")?,
@@ -534,11 +553,14 @@ impl CreateArgs {
                     enabled: !self.disabled,
                     secret: None,
                     bearer_token: None,
+                    headers: None,
                 };
                 Ok(CreateCommand::Webhook {
                     request: Box::new(request),
                     secret_stdin: self.secret_stdin,
                     bearer_token_stdin: self.bearer_token_stdin,
+                    header_stdin: self.header_stdin,
+                    test: self.test,
                 })
             }
             Target::Prompt(_) => Err(usage(
@@ -598,6 +620,20 @@ pub(super) struct WebhookUpdateArgs {
     /// Clear the webhook bearer token
     #[arg(long, help_heading = "Webhook")]
     clear_bearer_token: bool,
+    /// Read one custom static webhook header value from standard input
+    #[arg(
+        long,
+        value_name = "NAME",
+        help_heading = "Webhook",
+        conflicts_with_all = ["clear_header", "clear_headers"]
+    )]
+    header_stdin: Option<String>,
+    /// Clear one custom static webhook header by name (repeatable)
+    #[arg(long = "clear-header", value_name = "NAME", help_heading = "Webhook")]
+    clear_header: Vec<String>,
+    /// Clear every custom static webhook header
+    #[arg(long, help_heading = "Webhook", conflicts_with = "clear_header")]
+    clear_headers: bool,
 }
 
 /// Runtime settings update flags, flattened into `update settings`.
@@ -1070,6 +1106,9 @@ impl UpdateArgs {
                     ("--clear-secret", self.webhook.clear_secret),
                     ("--bearer-token-stdin", self.webhook.bearer_token_stdin),
                     ("--clear-bearer-token", self.webhook.clear_bearer_token),
+                    ("--header-stdin", self.webhook.header_stdin.is_some()),
+                    ("--clear-header", !self.webhook.clear_header.is_empty()),
+                    ("--clear-headers", self.webhook.clear_headers),
                 ],
             )?;
         }
@@ -1292,6 +1331,20 @@ impl UpdateArgs {
                         "--worker-id and --clear-worker-id cannot be combined",
                     ));
                 }
+                let stdin_flags = usize::from(webhook.secret_stdin)
+                    + usize::from(webhook.bearer_token_stdin)
+                    + usize::from(webhook.header_stdin.is_some());
+                if stdin_flags > 1 {
+                    return Err(usage(
+                        "at most one of --secret-stdin, --bearer-token-stdin, or --header-stdin may be used",
+                    ));
+                }
+                if let Some(name) = &webhook.header_stdin {
+                    validate_webhook_header_name(name)?;
+                }
+                for name in &webhook.clear_header {
+                    validate_webhook_header_name(name)?;
+                }
                 let space_id = if webhook.clear_space {
                     Some(None)
                 } else {
@@ -1328,6 +1381,12 @@ impl UpdateArgs {
                 } else {
                     Some(webhook.events.clone())
                 };
+                let headers = webhook.clear_headers.then_some(None);
+                let headers_patch =
+                    (!webhook.clear_header.is_empty()).then(|| protocol::WebhookHeadersPatch {
+                        set: std::collections::BTreeMap::new(),
+                        clear: webhook.clear_header.clone(),
+                    });
                 let request = protocol::UpdateWebhookRequest {
                     url: webhook.url.clone(),
                     events,
@@ -1337,14 +1396,19 @@ impl UpdateArgs {
                     enabled,
                     secret: webhook.clear_secret.then_some(None),
                     bearer_token: webhook.clear_bearer_token.then_some(None),
+                    headers,
+                    headers_patch,
                 };
-                let has_stdin = webhook.secret_stdin || webhook.bearer_token_stdin;
+                let has_stdin = webhook.secret_stdin
+                    || webhook.bearer_token_stdin
+                    || webhook.header_stdin.is_some();
                 if request.is_empty() && !has_stdin {
                     return Err(usage(
                         "update webhook:<id> requires at least one of --url, --event, --space, \
                          --task-id, --worker-id, --clear-space, --clear-task-id, \
                          --clear-worker-id, --enabled, --disabled, --secret-stdin, \
-                         --clear-secret, --bearer-token-stdin, or --clear-bearer-token",
+                         --clear-secret, --bearer-token-stdin, --clear-bearer-token, \
+                         --header-stdin, --clear-header, or --clear-headers",
                     ));
                 }
                 UpdateCommand::Webhook {
@@ -1352,6 +1416,7 @@ impl UpdateArgs {
                     request: Box::new(request),
                     secret_stdin: webhook.secret_stdin,
                     bearer_token_stdin: webhook.bearer_token_stdin,
+                    header_stdin: webhook.header_stdin,
                 }
             }
             Target::Prompt(id) => UpdateCommand::Prompt {
@@ -1569,6 +1634,15 @@ pub(super) fn revoke(target: Option<Target>, local: bool) -> Result<AuthCommand,
 }
 
 /// Refuse the first given flag that does not apply to the selected target.
+fn validate_webhook_header_name(raw: &str) -> Result<(), CliError> {
+    if !protocol::is_webhook_header_name(raw) || protocol::is_reserved_webhook_header_name(raw) {
+        return Err(usage(format!(
+            "a custom webhook header name must match [A-Za-z0-9-]+ and not be reserved, got {raw:?}"
+        )));
+    }
+    Ok(())
+}
+
 fn reject(form: &str, flags: &[(&str, bool)]) -> Result<(), CliError> {
     match flags.iter().find(|(_, given)| *given) {
         Some((flag, _)) => Err(usage(format!("{flag} does not apply to `{form}`"))),

@@ -46,7 +46,7 @@ async fn a_claim_commits_once_and_racing_claims_yield_one_winner() {
 
     // A different Worker still loses the race.
     let issued = store
-        .create_enrollment_code(Some(600), Some(other()), T0)
+        .create_enrollment_code(Some(600), Some(other()), false, T0)
         .await
         .unwrap();
     store
@@ -384,7 +384,7 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
     // Worker A reports `rust`, Worker B reports `docker`.
     async fn enroll(store: &HubStore, id: &str, capability: &str) {
         let issued = store
-            .create_enrollment_code(Some(600), None, T0)
+            .create_enrollment_code(Some(600), None, false, T0)
             .await
             .unwrap();
         let request: protocol::PairWorkerRequest = serde_json::from_value(serde_json::json!({

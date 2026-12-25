@@ -60,6 +60,7 @@ pub fn create_enrollment_code(
     conn: &Connection,
     ttl_secs: Option<u64>,
     suggested_worker_id: Option<&WorkerId>,
+    auto_approve: bool,
     now_ms: i64,
 ) -> Result<CreateEnrollmentCodeResponse, StoreError> {
     let ttl = ttl_secs.unwrap_or(DEFAULT_TTL_SECS).clamp(1, MAX_TTL_SECS);
@@ -67,11 +68,13 @@ pub fn create_enrollment_code(
     let expires_at_ms = now_ms + (ttl as i64) * 1_000;
     conn.execute(
         "INSERT INTO enrollment_codes \
-         (code_sha256, suggested_worker_id, expires_at_ms, consumed_at_ms, created_at_ms) \
-         VALUES (?1, ?2, ?3, NULL, ?4)",
+         (code_sha256, suggested_worker_id, auto_approve, expires_at_ms, consumed_at_ms, \
+          created_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, NULL, ?5)",
         params![
             sha256_hex(code.as_bytes()),
             suggested_worker_id.map(WorkerId::as_str),
+            i64::from(auto_approve),
             expires_at_ms,
             now_ms
         ],
@@ -80,6 +83,7 @@ pub fn create_enrollment_code(
         enrollment_code: code,
         expires_at_ms,
         suggested_worker_id: suggested_worker_id.cloned(),
+        auto_approve,
     })
 }
 
@@ -125,7 +129,7 @@ pub fn redeem_pairing_code(
     let tx = conn.transaction()?;
     let matched = {
         let mut stmt = tx.prepare(
-            "SELECT code_sha256, suggested_worker_id, expires_at_ms \
+            "SELECT code_sha256, suggested_worker_id, expires_at_ms, auto_approve \
              FROM enrollment_codes WHERE consumed_at_ms IS NULL",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -133,19 +137,20 @@ pub fn redeem_pairing_code(
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
             ))
         })?;
         let mut found = None;
         for row in rows {
-            let (stored_hash, suggested, expires_at_ms) = row?;
+            let (stored_hash, suggested, expires_at_ms, auto_approve) = row?;
             let equal: bool = stored_hash.as_bytes().ct_eq(code_sha256.as_bytes()).into();
             if equal {
-                found = Some((stored_hash, suggested, expires_at_ms));
+                found = Some((stored_hash, suggested, expires_at_ms, auto_approve));
             }
         }
         found
     };
-    let Some((matched_hash, suggested, expires_at_ms)) = matched else {
+    let Some((matched_hash, suggested, expires_at_ms, auto_approve)) = matched else {
         return Err(StoreError::Unauthorized);
     };
     if expires_at_ms <= now_ms {
@@ -171,10 +176,10 @@ pub fn redeem_pairing_code(
     if enrolled == Some(0) {
         return Err(StoreError::invalid("worker is already enrolled"));
     }
-    let approval = if load_settings(&tx)?.require_worker_approval {
-        WorkerApprovalStatus::Pending
-    } else {
+    let approval = if !load_settings(&tx)?.require_worker_approval || auto_approve != 0 {
         WorkerApprovalStatus::Approved
+    } else {
+        WorkerApprovalStatus::Pending
     };
     let credential = random_hex(CREDENTIAL_BYTES);
     tx.execute(

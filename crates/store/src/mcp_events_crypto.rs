@@ -25,6 +25,8 @@ const AAD_PREFIX: &[u8] = b"myrlet.mcp-events.subscription.secret.v1\0";
 const WEBHOOK_SECRET_AAD_PREFIX: &[u8] = b"myrlet.webhook.secret.v1\0";
 /// Domain separator binding dynamic webhook bearer-token ciphertext to its row.
 const WEBHOOK_BEARER_AAD_PREFIX: &[u8] = b"myrlet.webhook.bearer.v1\0";
+/// Domain separator binding dynamic webhook custom-header ciphertext to its row.
+const WEBHOOK_HEADERS_AAD_PREFIX: &[u8] = b"myrlet.webhook.headers.v1\0";
 
 /// Hub-local master key that seals and opens subscription signing keys.
 #[derive(Clone)]
@@ -130,6 +132,29 @@ impl EventSecretKeyring {
             nonce,
             ciphertext,
             &aad(WEBHOOK_BEARER_AAD_PREFIX, webhook_id),
+        )
+    }
+
+    /// Seal one dynamic webhook custom-header map for its row.
+    pub(crate) fn seal_webhook_headers(
+        &self,
+        plaintext: &[u8],
+        webhook_id: &str,
+    ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+        self.seal_with_aad(plaintext, &aad(WEBHOOK_HEADERS_AAD_PREFIX, webhook_id))
+    }
+
+    /// Open one stored dynamic webhook custom-header map for its row.
+    pub(crate) fn open_webhook_headers(
+        &self,
+        nonce: &[u8],
+        ciphertext: &[u8],
+        webhook_id: &str,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.open_with_aad(
+            nonce,
+            ciphertext,
+            &aad(WEBHOOK_HEADERS_AAD_PREFIX, webhook_id),
         )
     }
 

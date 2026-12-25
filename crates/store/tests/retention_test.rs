@@ -16,11 +16,11 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
     let store = HubStore::open_in_memory().unwrap();
     // One code expires immediately, one is redeemed, one stays live.
     store
-        .create_enrollment_code(Some(1), None, T0)
+        .create_enrollment_code(Some(1), None, false, T0)
         .await
         .unwrap();
     let consumed = store
-        .create_enrollment_code(Some(600), None, T0)
+        .create_enrollment_code(Some(600), None, false, T0)
         .await
         .unwrap();
     let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
@@ -34,7 +34,7 @@ async fn expired_and_consumed_pairing_codes_are_pruned() {
     // Worker ID lets the redemption's returned identity be checked exactly.
     let live_worker = WorkerId::new("2222222222220000").unwrap();
     let live = store
-        .create_enrollment_code(Some(600), Some(live_worker.clone()), later)
+        .create_enrollment_code(Some(600), Some(live_worker.clone()), false, later)
         .await
         .unwrap();
     let sweep = store
