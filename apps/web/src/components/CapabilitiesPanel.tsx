@@ -58,7 +58,6 @@ export function CapabilitiesPanel({
   const { capabilities: list, loading, error, reload, create, remove } = capabilities;
   const titleId = useId();
   const formErrorId = useId();
-  const nameHintId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   const [name, setName] = useState("");
@@ -154,12 +153,9 @@ export function CapabilitiesPanel({
                   maxLength={32}
                   disabled={busy}
                   aria-invalid={formError !== null ? "true" : undefined}
-                  aria-describedby={formError !== null ? `${nameHintId} ${formErrorId}` : nameHintId}
+                  aria-describedby={formError !== null ? formErrorId : undefined}
                   onChange={(event) => setName(event.target.value)}
                 />
-                <span id={nameHintId} className="field-hint">
-                  Lowercase letters, digits, and dashes; at most 32 characters.
-                </span>
               </label>
               <label className="field">
                 <span className="field-label">Description</span>
@@ -171,9 +167,6 @@ export function CapabilitiesPanel({
                   disabled={busy}
                   onChange={(event) => setDescription(event.target.value)}
                 />
-                <span className="field-hint">
-                  State what it means and how an operator can verify it.
-                </span>
               </label>
               <div className="capability-add-actions">
                 <Button

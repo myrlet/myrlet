@@ -16,9 +16,24 @@ import { ActivityTabView as Timeline, type ActivityTabViewProps } from "./Activi
 function ActivityTabView(props: ActivityTabViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!props.initialFilter) ref.current?.querySelector<HTMLButtonElement>('[data-filter="all"]')?.click();
+    if (!props.initialFilter) {
+      const select = ref.current?.querySelector<HTMLSelectElement>('select[aria-label="Filter Activity"]');
+      if (select && select.value !== "all") fireEvent.change(select, { target: { value: "all" } });
+    }
   }, []);
   return <div ref={ref}><Timeline {...props} /></div>;
+}
+
+function filterSelect(root: HTMLElement = document.body): HTMLSelectElement {
+  return within(root).getByRole("combobox", { name: "Filter Activity" }) as HTMLSelectElement;
+}
+
+function selectFilter(value: string, root: HTMLElement = document.body) {
+  fireEvent.change(filterSelect(root), { target: { value } });
+}
+
+function optionText(value: string, root: HTMLElement = document.body): string {
+  return filterSelect(root).querySelector<HTMLOptionElement>(`option[value="${value}"]`)?.textContent ?? "";
 }
 
 afterEach(cleanup);
@@ -130,13 +145,8 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
     );
 
-    // Only phones without a tab count display the unfiltered total here.
-    expect(container.querySelector(".activity-count")?.getAttribute("data-redundant")).toBe("true");
-    expect(container.querySelector(".activity-count")?.textContent).toBe(`${allKinds.length} events`);
-    expect(
-      within(screen.getByRole("group", { name: "Filter Activity" })).getByRole("button", { name: /^Errors/ })
-        .textContent,
-    ).toContain("2");
+    expect(optionText("errors")).toContain("2");
+    expect(screen.getByRole("button", { name: "2 errors" })).toBeTruthy();
 
     for (const item of allKinds) {
       const row = container.querySelector<HTMLElement>(`li[data-seq="${item.seq}"]`);
@@ -144,7 +154,6 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       expect(row?.getAttribute("data-kind")).toBe(item.kind);
     }
 
-    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
     const shownSeqs = (): string[] =>
       Array.from(
         container.querySelectorAll("li.activity-row"),
@@ -167,26 +176,20 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(toolRow?.textContent).toContain("Tool reported error");
 
     // Errors keeps the failed tool call and the Harness error.
-    fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
-    expect(filters.getByRole("button", { name: /^All\b/ }).getAttribute("aria-pressed")).toBe("false");
-    expect(filters.getAllByRole("button", { pressed: true })).toEqual([
-      filters.getByRole("button", { name: /^Errors/ }),
-    ]);
+    selectFilter("errors");
+    expect(filterSelect().value).toBe("errors");
     expect(shownSeqs()).toEqual(["1", "2"]);
-    // The count is the actual filtered rows over the full captured total.
-    expect(container.querySelector(".activity-count")?.textContent).toBe(`2/${allKinds.length}`);
-    expect(container.querySelector(".activity-count")?.getAttribute("data-redundant")).toBe("true");
 
     // Keep notices and active background work alongside messages and errors.
-    fireEvent.click(filters.getByRole("button", { name: "Key Milestones" }));
+    selectFilter("key");
     expect(shownSeqs()).toEqual(["0", "1", "2", "4", "6"]);
 
     // The compact toolbar always exposes the raw stream.
-    const filterNames = within(screen.getByRole("group", { name: "Filter Activity" }))
-      .getAllByRole("button")
-      .map((button) => button.textContent?.replace(/\d+/g, "").trim());
+    const filterNames = Array.from(filterSelect().options, (opt) =>
+      opt.textContent?.replace(/\s*\(\d+\)/g, "").trim(),
+    );
     expect(filterNames).toEqual(["Key Milestones", "Tools", "Errors", "Edits", "All"]);
-    expect(filters.queryByRole("button", { name: "Notifications" })).toBeNull();
+    expect(filterNames).not.toContain("Notifications");
   });
 
   it("renders a tool call generically from its native name, input, output and duration", () => {
@@ -328,7 +331,6 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
 
     fireEvent.change(search, { target: { value: "cargo" } });
     expect(shownSeqs()).toEqual(["1"]);
-    expect(container.querySelector(".activity-count")?.textContent).toBe(`1/${allKinds.length}`);
 
     fireEvent.change(search, { target: { value: "exit 101" } });
     expect(shownSeqs()).toEqual(["1"]);
@@ -340,16 +342,15 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   it("reports matches across categories and restores search focus when showing them", () => {
     const task = makeTaskRecord("search-category", { activityCount: allKinds.length });
     render(<ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Edits 0" }));
+    selectFilter("edits");
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const input = screen.getByRole("searchbox");
     fireEvent.change(input, { target: { value: "cargo" } });
-    expect(screen.getByRole("button", { name: "Edits 0" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByRole("button", { name: "Errors 1" })).toBeTruthy();
+    expect(filterSelect().value).toBe("edits");
+    expect(optionText("errors")).toContain("1");
     expect(screen.queryByRole("button", { name: "Bottom" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show 1 match" }));
     expect(document.activeElement).toBe(input);
-    expect(screen.queryByRole("slider")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close search" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search Activity" }));
   });
@@ -781,8 +782,8 @@ it("uses source time before Hub receipt time, identifies the source, and keeps s
   const outOfOrderClock = rows[4].querySelector("time")!;
   expect(outOfOrderClock.dateTime).toBe(new Date(1000).toISOString());
   expect(outOfOrderClock.dataset.timeSource).toBe("source");
-  // Non-monotonic displayed times never reorder the list or change the sequence scrubber.
-  expect(screen.getByRole("slider", { name: "Activity by sequence" })).toBeTruthy();
+  // Non-monotonic displayed times never reorder the list.
+  expect([...rows].map((r) => r.dataset.seq)).toEqual(["0", "1", "2", "3", "4"]);
 });
 
 it("keeps activity search available during loading and after filtering to zero events", () => {
@@ -796,24 +797,17 @@ it("keeps activity search available during loading and after filtering to zero e
   );
   const trigger = screen.getByRole("button", { name: "Search Activity" });
   view.rerender(<ActivityTabView task={task} activity={makeActivityState([allKinds[0]])} onCopyText={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: /^Errors/ }));
+  selectFilter("errors");
   expect(screen.getByRole("button", { name: "Search Activity" })).toBe(trigger);
   fireEvent.click(trigger);
   expect(screen.getByRole("searchbox", { name: "Search Activity" })).toBeTruthy();
 });
 
-it("lets keyboard users scrub in event order without inventing missing timestamps", () => {
+it("renders event order without inventing missing timestamps", () => {
   const view = render(
     <ActivityTabView task={makeTaskRecord("scrub")} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
   );
-  const slider = screen.getByRole("slider", { name: "Activity by sequence" });
   const target = view.container.querySelector<HTMLElement>('[data-seq="1"]')!;
-  target.scrollIntoView = vi.fn();
-  fireEvent.keyDown(slider, { key: "ArrowRight" });
-  expect(target.scrollIntoView).toHaveBeenCalledOnce();
-  expect(target.getAttribute("aria-current")).toBe("true");
-  expect(slider.querySelectorAll("[data-message]")).toHaveLength(1);
-  expect(slider.querySelectorAll("[data-error]")).toHaveLength(2);
   expect(target.querySelector("time")).toBeNull();
   expect(target.querySelector(".log-time")?.textContent).toBe("#001");
 });
@@ -851,8 +845,8 @@ it("shows optional Round provenance on each Activity item without reordering the
   const rows = document.querySelectorAll<HTMLElement>(".activity-row");
   expect([...rows].map((row) => row.dataset.seq)).toEqual(["0", "1", "2"]);
   expect([...rows].map(row => row.dataset.sourceRound)).toEqual(["1", undefined, "2"]);
-  expect(document.querySelectorAll(".activity-round")).toHaveLength(2);
-  expect(rows[1].closest(".activity-round")).toBeNull();
+  expect(document.querySelectorAll(".activity-round-trace")).toHaveLength(2);
+  expect(rows[1].closest(".activity-round-trace")).toBeNull();
 });
 
 it("folds history by time and reply, reveals search hits, and restores the original sections", async () => {
@@ -865,21 +859,12 @@ it("folds history by time and reply, reveals search hits, and restores the origi
     knownSteps: 0, completedSteps: 0, requestId: null, hasResult: false, usage: null }));
   const view = render(<div className="detail-body"><ActivityTabView task={task} rounds={rounds}
     activity={makeActivityState(items)} onCopyText={vi.fn()} /></div>);
-  const slider = screen.getByRole("slider");
-  Object.defineProperty(slider, "clientWidth", { value: 320 });
-  const port = view.container.firstElementChild!;
-  port.getBoundingClientRect = () => new DOMRect(0, 0, 320, 100);
-  const rows = view.container.querySelectorAll<HTMLElement>(".activity-list > li");
-  rows.forEach((row, i) => { row.getBoundingClientRect = () => new DOMRect(0, (i - 1) * 36, 320, 36); });
-  fireEvent.scroll(port);
-  await waitFor(() => expect(slider.getAttribute("aria-valuetext")).toContain("Round 9"));
-  const groups = () => [...view.container.querySelectorAll<HTMLDetailsElement>("details.activity-round")];
+  const groups = () => [...view.container.querySelectorAll<HTMLDetailsElement>("details.activity-round-trace")];
   expect(groups().map(group => group.open)).toEqual([false, true]);
-  const summary = groups()[0].querySelector("summary")!;
-  expect(summary.textContent).toContain("message 1");
-  expect(summary.textContent).toContain("30s");
-  expect(summary.textContent).not.toContain("Round");
-  expect(summary.getAttribute("aria-label")).toContain("Round 8");
+  const turn = view.container.querySelector(".activity-round-turn")!;
+  expect(turn.textContent).toContain("message 1");
+  expect(turn.textContent).toContain("30s");
+  expect(turn.textContent).toContain("Round 8");
   fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "message 0" } });
   expect(groups().map(group => group.open)).toEqual([true]);
@@ -890,7 +875,7 @@ it("folds history by time and reply, reveals search hits, and restores the origi
   expect(groups()[0].open).toBe(true);
 });
 
-it("keeps a live section open when a new Round starts and exposes nested jumps", () => {
+it("keeps a live section open when a new Round starts", () => {
   const items = [8, 8, 9, 10].map((roundNumber, seq): ActivityItem => ({
     seq, roundNumber, kind: "reasoning", data: { status: "completed" },
   }));
@@ -898,16 +883,10 @@ it("keeps a live section open when a new Round starts and exposes nested jumps",
     rounds: emptyRoundStats({ observed, current: observed, settled: observed - 1 }),
   })} activity={makeActivityState(items.slice(0, observed - 6))} onCopyText={vi.fn()} />;
   const view = render(timeline(9));
-  const groups = () => [...view.container.querySelectorAll<HTMLDetailsElement>("details.activity-round")];
+  const groups = () => [...view.container.querySelectorAll<HTMLDetailsElement>("details.activity-round-trace")];
   expect(groups().map(group => group.open)).toEqual([false, true]);
   view.rerender(timeline(10));
   expect(groups().map(group => group.open)).toEqual([false, true, true]);
-  const row = view.container.querySelector<HTMLElement>('[data-seq="0"]')!;
-  row.scrollIntoView = vi.fn();
-  fireEvent.keyDown(screen.getByRole("slider"), { key: "Home" });
-  expect(groups()[0].open).toBe(true);
-  expect(row.closest("details")?.open).toBe(true);
-  expect(row.scrollIntoView).toHaveBeenCalledOnce();
 });
 
 it("keeps bulk changes through a refresh and reopens the tail on Bottom", async () => {
@@ -917,7 +896,7 @@ it("keeps bulk changes through a refresh and reopens the tail on Bottom", async 
   const task = makeTaskRecord("bulk-rounds", { rounds: emptyRoundStats({ observed: 3 }) });
   const timeline = () => <ActivityTabView task={task} activity={makeActivityState([...items])} onCopyText={vi.fn()} />;
   const view = render(timeline());
-  const states = () => [...view.container.querySelectorAll<HTMLDetailsElement>(".activity-round")].map(group => group.open);
+  const states = () => [...view.container.querySelectorAll<HTMLDetailsElement>(".activity-round-trace")].map(group => group.open);
   expect(states()).toEqual([false, false, true]);
   fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
   expect(states()).toEqual([true, true, true]);
@@ -951,13 +930,6 @@ it("folds only consecutive plain turn boundaries in one known Round and preserve
   expect(groups[0].open).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
   expect(groups[0].open).toBe(false);
-  const slider = screen.getByRole("slider");
-  for (const seq of [2, 3]) {
-    view.container.querySelector<HTMLElement>(`[data-seq="${seq}"]`)!.scrollIntoView = vi.fn();
-    fireEvent.keyDown(slider, { key: "ArrowRight" });
-  }
-  expect(groups[0].open).toBe(true);
-  expect(slider.getAttribute("aria-valuetext")).toContain("Round 9 · #3");
   fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "turn" } });
   expect(view.container.querySelector(".turn-boundary")).toBeNull();
@@ -1033,11 +1005,10 @@ it("restores the unfiltered position after looking at errors or clearing a searc
   </div>);
   const port = view.container.firstElementChild as HTMLElement;
   port.scrollTop = 813;
-  const errors = screen.getByRole("button", { name: /^Errors/ });
-  fireEvent.click(errors);
+  selectFilter("errors");
   expect(port.scrollTop).toBe(0);
   port.scrollTop = 64;
-  fireEvent.click(screen.getByRole("button", { name: /^All\b/ }));
+  selectFilter("all");
   expect(port.scrollTop).toBe(813);
   fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
   const search = screen.getByRole("searchbox");
@@ -1048,7 +1019,7 @@ it("restores the unfiltered position after looking at errors or clearing a searc
   expect((search as HTMLInputElement).value).toBe("no such event");
   fireEvent.keyDown(search, { key: "Escape" });
   expect(port.scrollTop).toBe(813);
-  fireEvent.click(errors);
+  selectFilter("errors");
   expect(port.scrollTop).toBe(64);
 });
 
@@ -1070,9 +1041,9 @@ it("keeps a terminal empty timeline quiet and reveals controls on the first late
   );
   const view = render(timeline([]));
   expect(screen.getByRole("status").textContent).toBe("No Activity captured.");
-  expect(screen.queryByRole("group", { name: "Filter Activity" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Filter Activity" })).toBeNull();
   view.rerender(timeline([allKinds[0]]));
-  expect(screen.getByRole("group", { name: "Filter Activity" })).toBeTruthy();
+  expect(screen.getByRole("combobox", { name: "Filter Activity" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Search Activity" })).toBeTruthy();
 });
 
@@ -1129,17 +1100,14 @@ describe("ActivityTabView issue 355 presentation", () => {
     expect(row(1)?.textContent).toContain("failed");
     expect(row(1)?.textContent).toContain("2.5s");
 
-    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
-    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("2");
-    expect(screen.getByRole("slider").querySelectorAll("[data-error]")).toHaveLength(2);
-    fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
+    expect(optionText("errors")).toContain("2");
+    selectFilter("errors");
     expect(shownSeqs()).toEqual(["1", "4"]);
-    expect(container.querySelector(".activity-count")?.textContent).toBe("2/4");
     expect(screen.getAllByRole("button", { name: "View surrounding records" })).toHaveLength(1);
     fireEvent.click(row(4)?.querySelector(".activity-toggle") as Element);
     expect(screen.getAllByRole("button", { name: "View surrounding records" })).toHaveLength(2);
 
-    fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
+    selectFilter("all");
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     fireEvent.change(search, { target: { value: "timed_out" } });
@@ -1189,8 +1157,7 @@ describe("ActivityTabView issue 355 presentation", () => {
     expect(row(1)?.textContent).toContain("count: 2");
     expect(row(1)?.textContent).toContain("does not recognize this native event");
 
-    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
-    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+    expect(optionText("errors")).toContain("0");
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
@@ -1202,11 +1169,6 @@ describe("ActivityTabView issue 355 presentation", () => {
     fireEvent.change(search, { target: { value: "system" } });
     expect(shownSeqs()).toEqual(["1", "2"]);
     fireEvent.change(search, { target: { value: "" } });
-
-    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
-    fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(slider.getAttribute("aria-valuetext")).toContain("Unknown system event · system · task_progress");
-    expect(row(2)?.getAttribute("aria-current")).toBe("true");
   });
 
   it("compacts metadata-only reasoning without inventing summaries or exposing hidden fields", () => {
@@ -1262,11 +1224,8 @@ describe("ActivityTabView issue 355 presentation", () => {
     const summaryRow = container.querySelector<HTMLElement>('li[data-seq="3"]');
     expect(summaryRow?.closest(".activity-reasoning-group")).toBeNull();
     expect(summaryRow?.textContent).toContain("Provider summary");
-    expect(container.querySelector(".activity-count")?.textContent).toBe("4 events");
-
-    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
-    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
-    expect(filters.getByRole("button", { name: /^Edits/ }).textContent).toContain("0");
+    expect(optionText("errors")).toContain("0");
+    expect(optionText("edits")).toContain("0");
 
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
@@ -1274,16 +1233,9 @@ describe("ActivityTabView issue 355 presentation", () => {
       Array.from(container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
     fireEvent.change(search, { target: { value: "1.2s" } });
     expect(shownSeqs()).toEqual(["1"]);
-    expect(container.querySelector(".activity-count")?.textContent).toBe("1/4");
     fireEvent.change(search, { target: { value: "SECRET_THINKING" } });
     expect(shownSeqs()).toEqual([]);
     fireEvent.change(search, { target: { value: "" } });
-
-    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
-    fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(slider.getAttribute("aria-valuetext")).toContain(
-      "#2 Reasoning · No summary supplied · 800ms · ~10 tokens",
-    );
   });
 
   it("updates Errors, counts, search and sequence navigation across late arrivals and partial pages", () => {
@@ -1315,8 +1267,7 @@ describe("ActivityTabView issue 355 presentation", () => {
     const view = render(pane([message], true));
     const shownSeqs = (): string[] =>
       Array.from(view.container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
-    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
-    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+    expect(optionText("errors")).toContain("0");
 
     // A late system event arrives while more pages remain, then a late failed job.
     view.rerender(pane([message, unknown], true));
@@ -1324,31 +1275,24 @@ describe("ActivityTabView issue 355 presentation", () => {
     expect(view.container.querySelector<HTMLElement>('li[data-seq="2"]')?.textContent).toContain(
       "system · task_progress",
     );
-    fireEvent.click(filters.getByRole("button", { name: /^Errors/ }));
+    selectFilter("errors");
     expect(screen.getByRole("status").textContent).toContain("No reported errors in loaded events.");
     expect(screen.getByRole("button", { name: "Load more records" })).toBeTruthy();
 
     view.rerender(pane([message, unknown, failed], false));
-    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("1");
+    expect(optionText("errors")).toContain("1");
     expect(shownSeqs()).toEqual(["4"]);
-    expect(view.container.querySelector(".activity-count")?.textContent).toBe("1/3");
     expect(screen.queryByRole("button", { name: "Load more records" })).toBeNull();
 
-    fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
+    selectFilter("all");
     expect(shownSeqs()).toEqual(["1", "2", "4"]);
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     fireEvent.change(search, { target: { value: "task_progress" } });
     expect(shownSeqs()).toEqual(["2"]);
-    expect(view.container.querySelector(".activity-count")?.textContent).toBe("1/3");
     fireEvent.change(search, { target: { value: "Late failure" } });
     expect(shownSeqs()).toEqual(["4"]);
     fireEvent.change(search, { target: { value: "" } });
-
-    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
-    expect(slider.getAttribute("aria-valuemax")).toBe("3");
-    fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(slider.getAttribute("aria-valuetext")).toContain("Unknown system event · system · task_progress");
   });
 });
 
@@ -1405,15 +1349,12 @@ describe("ActivityTabView historical message placeholders", () => {
       );
 
     expect(shownSeqs()).toEqual(["1", "3"]);
-    expect(container.querySelector(".activity-count")?.textContent).toBe("2 events");
-    const filters = within(screen.getByRole("group", { name: "Filter Activity" }));
-    expect(filters.getByRole("button", { name: "Key Milestones" })).toBeTruthy();
-    expect(filters.getByRole("button", { name: /^Errors/ }).textContent).toContain("0");
+    expect(optionText("key")).toContain("Key Milestones");
+    expect(optionText("errors")).toContain("0");
 
-    fireEvent.click(filters.getByRole("button", { name: "Key Milestones" }));
+    selectFilter("key");
     expect(shownSeqs()).toEqual(["1", "3"]);
-    expect(container.querySelector(".activity-count")?.textContent).toContain("2/2");
-    fireEvent.click(filters.getByRole("button", { name: /^All\b/ }));
+    selectFilter("all");
 
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
@@ -1423,13 +1364,6 @@ describe("ActivityTabView historical message placeholders", () => {
     expect(shownSeqs()).toEqual(["3"]);
     fireEvent.change(search, { target: { value: "" } });
     expect(shownSeqs()).toEqual(["1", "3"]);
-
-    const slider = screen.getByRole("slider", { name: "Activity by sequence" });
-    expect(slider.getAttribute("aria-valuemax")).toBe("2");
-    fireEvent.keyDown(slider, { key: "ArrowRight" });
-    expect(
-      container.querySelector<HTMLElement>('li[data-seq="3"]')?.getAttribute("aria-current"),
-    ).toBe("true");
     expect(container.querySelector<HTMLElement>('li[data-seq="1"]')?.dataset.seq).toBe("1");
   });
 
@@ -1476,7 +1410,6 @@ describe("ActivityTabView historical message placeholders", () => {
     );
     expect(shownSeqs()).toEqual(["1", "3"]);
     expect(screen.queryByRole("button", { name: "Load more records" })).toBeNull();
-    expect(view.container.querySelector(".activity-count")?.textContent).toBe("2 events");
   });
 
   it("shows the quiet empty state when history contains only legacy message placeholders", () => {
@@ -1491,7 +1424,7 @@ describe("ActivityTabView historical message placeholders", () => {
 
     expect(container.querySelectorAll("li.activity-row")).toHaveLength(0);
     expect(screen.getByRole("status").textContent).toBe("No Activity captured.");
-    expect(screen.queryByRole("group", { name: "Filter Activity" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Filter Activity" })).toBeNull();
   });
 
   it("selects and expands a real row after hidden legacy placeholders", async () => {
@@ -1524,14 +1457,13 @@ it("defaults to milestones, jumps to errors and folds successful repeated tools 
     seq, kind: "toolCall" as const, data: { name: "Read", status: "completed" as const },
   })), { seq: 4, kind: "toolCall", data: { name: "Edit", status: "completed" } }];
   const view = render(<Timeline task={makeTaskRecord("story", { activityCount: 5 })} activity={makeActivityState(items)} onCopyText={vi.fn()} />);
-  expect(view.getByRole("button", { name: "Key Milestones" }).getAttribute("aria-pressed")).toBe("true");
+  expect(filterSelect(view.container).value).toBe("key");
   expect(view.getByText("Read 2 files").closest("details")?.open).toBe(false);
   expect(view.queryByLabelText("Jump to 1 error")).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Errors 1" }));
+  selectFilter("errors", view.container);
   expect(document.activeElement?.closest("[data-seq]")?.getAttribute("data-seq")).toBe("1");
-  expect(view.queryByRole("slider")).toBeNull();
   expect(view.container.querySelector('[data-seq="1"]')).toBeTruthy();
-  fireEvent.click(view.getByRole("button", { name: /^All / }));
+  selectFilter("all", view.container);
   fireEvent.click(view.getByText("Read 2 files"));
   expect(view.container.querySelector("details.activity-disclosure[open]")).toBeTruthy();
 });
@@ -1543,13 +1475,13 @@ it("keeps a Round's embedded log independent of the live reader's filter and fol
     <Timeline task={task} activity={activity} onCopyText={vi.fn()} round={round} />
   </ActivityUiCacheProvider>;
   const view = render(show());
-  fireEvent.click(view.getByRole("button", { name: "Errors 1" }));
+  selectFilter("errors", view.container);
   view.rerender(show(1));
-  expect(view.getByRole("button", { name: "All 2" }).getAttribute("aria-pressed")).toBe("true");
+  expect(filterSelect(view.container).value).toBe("all");
   expect(view.getByLabelText("Bottom").getAttribute("data-following")).toBeNull();
-  fireEvent.click(view.getByRole("button", { name: "Key Milestones" }));
+  selectFilter("key", view.container);
   view.rerender(show());
-  expect(view.getByRole("button", { name: "Errors 1" }).getAttribute("aria-pressed")).toBe("true");
+  expect(filterSelect(view.container).value).toBe("errors");
 });
 
 it("splits long exploration into bounded milestones while keeping every event expandable", () => {
@@ -1571,10 +1503,10 @@ it("returns from surrounding records to the same filtered error and search", () 
   const row = () => view.container.querySelector('[data-seq="1"] > .log-line')!;
   fireEvent.click(row());
   fireEvent.click(view.getByRole("button", { name: "View surrounding records" }));
-  expect(view.getByRole("button", { name: "All 3" }).getAttribute("aria-pressed")).toBe("true");
+  expect(filterSelect(view.container).value).toBe("all");
   expect(document.activeElement).toBe(row());
   fireEvent.click(view.getByRole("button", { name: "Back to errors" }));
-  expect(view.getByRole("button", { name: "Errors 1" }).getAttribute("aria-pressed")).toBe("true");
+  expect(filterSelect(view.container).value).toBe("errors");
   expect((view.getByRole("searchbox") as HTMLInputElement).value).toBe("cargo");
   expect(row().getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement).toBe(row());
@@ -1587,7 +1519,7 @@ it("locates a timed tool inside a collapsed batch, even when a different filter 
   const view = render(<Timeline task={makeTaskRecord("calls", { activityCount: items.length })}
     activity={makeActivityState(items)} onCopyText={vi.fn()} />);
   expect(view.queryByText("Timing")).toBeNull();
-  fireEvent.click(view.container.querySelector('[data-filter="errors"]')!);
+  selectFilter("errors", view.container);
   fireEvent.click(view.getByRole("button", { name: "Tool calls by duration" }));
   const ranked = await screen.findAllByRole("menuitem");
   expect(ranked.map(row => row.getAttribute("data-tool"))).toEqual(["3", "2", "1"]);
@@ -1615,10 +1547,10 @@ it("keeps outputs, nonterminal calls and normalized edits visible without hiding
   const rows = () => Array.from(view.container.querySelectorAll<HTMLElement>("li[data-seq]"), row => row.dataset.seq);
   expect(rows()).toEqual(["1", "3", "4"]);
   expect(view.getByText("Published build")).toBeTruthy();
-  fireEvent.click(view.getByRole("button", { name: "Edits 1" }));
+  selectFilter("edits", view.container);
   expect(rows()).toEqual(["1"]);
   expect(view.container.querySelector(".log-tool")?.textContent).toBe("NativePatch");
-  fireEvent.click(view.getByRole("button", { name: "All 4" }));
+  selectFilter("all", view.container);
   expect(rows()).toEqual(["1", "2", "3", "4"]);
 });
 
@@ -1661,13 +1593,13 @@ it("ranks all measured tools on demand, including zero, without reordering the t
     data: { name: "Bash", durationMs, status: "completed" } }));
   const view = render(<Timeline task={makeTaskRecord("timing-range", { activityCount: items.length })}
     activity={makeActivityState(items)} onCopyText={vi.fn()} />);
-  fireEvent.click(view.getByRole("button", { name: "Tools 8" }));
+  selectFilter("tools", view.container);
   fireEvent.click(view.getByRole("button", { name: "Tool calls by duration" }));
   const tools = await screen.findAllByRole("menuitem");
   expect(tools.map(row => row.dataset.tool)).toEqual(["2", "1", "4", "6", "3", "5", "0"]);
   fireEvent.click(view.getByRole("menuitem", { name: /Jump to Bash #0/ }));
   expect(view.container.querySelector('[data-seq="0"]')?.getAttribute("aria-current")).toBe("true");
-  expect(view.getByRole("button", { name: "All 8", pressed: true })).toBeTruthy();
+  expect(filterSelect(view.container).value).toBe("all");
 });
 
 it("scopes rows, errors, search and parent indentation to explicit round provenance across pages", () => {
@@ -1683,8 +1615,8 @@ it("scopes rows, errors, search and parent indentation to explicit round provena
   const activity = makeActivityState([...before, { ...allKinds[2], roundNumber: 2, parentSeq: 0 },
     { ...allKinds[3], roundNumber: 2, parentSeq: 2 }]);
   view.rerender(show(activity, 2));
-  expect(screen.getByRole("button", { name: "All 2" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Errors 1" })).toBeTruthy();
+  expect(optionText("all", view.container)).toContain("(2)");
+  expect(optionText("errors", view.container)).toContain("(1)");
   expect(view.container.querySelector('[data-seq="2"][data-native-child]')).toBeNull();
   expect(view.container.querySelector('[data-seq="4"][data-native-child]')).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
@@ -1693,5 +1625,5 @@ it("scopes rows, errors, search and parent indentation to explicit round provena
   view.rerender(show(activity, 3));
   expect(screen.getByText("No activity attributed to Round 3.")).toBeTruthy();
   view.rerender(show(activity));
-  expect(screen.getByRole("button", { name: "All 4" })).toBeTruthy();
+  expect(optionText("all", view.container)).toContain("(4)");
 });

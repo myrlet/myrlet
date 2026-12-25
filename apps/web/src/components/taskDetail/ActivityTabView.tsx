@@ -1,14 +1,14 @@
 import { Button, IconButton } from "../../shared/ui/Button";
 import { ToolDurations } from "./ToolDurations";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDownToLine, ArrowUpToLine, ArrowLeft, Activity, ChevronsDownUp, ChevronsUpDown, ChevronRight, Search, X } from "lucide-react";
 
+import type { HubClient } from "../../api/client";
 import type { RoundSummary, TaskRecord } from "../../api/types";
 import { activityDurationReferences } from "../../model/activityTiming";
 import { isTaskTerminal } from "../../model/taskState";
 import type { ActivityFilter } from "../../model/activityFilters";
 import { SearchTrail } from "../TrailAnt";
-import { SelectionLine } from "../../shared/ui/SelectionLine";
 import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
@@ -17,7 +17,6 @@ import { ActivityRounds } from "./activity/ActivityRounds";
 import { ReasoningGroupSummary, ToolGroupSummary } from "./activity/activityGroups";
 import { buildTimelineEntries, computeNativeChildren } from "./activity/activityTimelineModel";
 import { ActivityRow, isExpandable } from "./ActivityRow";
-import { ActivitySpark } from "./ActivitySpark";
 import {
   ACTIVITY_FILTERS,
   isMessagePlaceholder,
@@ -37,6 +36,8 @@ export interface ActivityTabViewProps {
   readonly focusSeq?: number | null;
   /** When set, the timeline is one Round's page and never claims a Task-wide total. */
   readonly round?: number | null;
+  readonly roundBar?: ReactNode;
+  readonly clientRef?: RefObject<HubClient | null>;
   /**
    * Mark items whose reported `parentSeq` is visible above them as native
    * children of that parent. Grouping is presentation only: seq order, counts,
@@ -58,6 +59,8 @@ function ActivityTimeline({
   focusSeq = null,
   initialFilter,
   round = null,
+  roundBar,
+  clientRef,
   groupNative = false,
 }: ActivityTabViewProps) {
   const roundScoped = round !== null;
@@ -107,7 +110,6 @@ function ActivityTimeline({
     following,
     beforeBulkToggle,
     beforeRowToggle,
-    revealEvent,
     locateEvent,
     pauseFollow,
     toggleSection,
@@ -361,75 +363,51 @@ function ActivityTimeline({
       return next;
     });
   }
-  function jump(seq: number, dragging = false) {
-    setLocated(seq);
-    const row = revealRow(seq);
-    // Returning to the last event may not move the viewport, so no scroll event
-    // would re-enable following. Do not equate a partial page with the live end.
-    if (!activity.hasMore && seq === shownItems.at(-1)?.seq) {
-      goToBottom();
-      return;
-    }
-    pauseFollow();
-    if (row) revealEvent(row, collapse, dragging || prefersReducedMotion());
-  }
   const complete = !activity.hasMore && (roundScoped || activity.items.length === task.activityCount);
-  const displayTotal = complete ? visibleItems.length : task.activityCount;
   const onlyPlaceholdersLoaded = items.length > 0 && visibleItems.length === 0;
-  const showTotal = !roundScoped && complete && filter === "all" && !trimmedQuery;
   return (
     <section className="detail-section detail-section-inline log-stream" data-pinned={following || undefined}>
       <div ref={controlsRef} className="activity-controls activity-controls-unified"
-        hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore}>
+        hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore && !roundBar}>
+        {roundBar}
         <div className="log-controls">
-          <div className="log-filters" role="group" aria-label="Filter Activity">
-            <SelectionLine value={filter} />
-            {ACTIVITY_FILTERS.map((entry) => (
+          <div className="log-controls-left">
+            {matches.errors.length > 0 && (
               <button
-                key={entry.id}
                 type="button"
-                aria-label={entry.id === "key" ? entry.label : undefined}
-                aria-pressed={filter === entry.id}
-                data-filter={entry.id}
-                onClick={() => selectFilter(entry.id)}
+                className="activity-error-pill tabular"
+                aria-pressed={filter === "errors"}
+                onClick={() => selectFilter(filter === "errors" ? "all" : "errors")}
               >
-                {entry.id === "key" ? <>Key<span className="milestone-suffix"> Milestones</span></> : entry.label}
-                {entry.id !== "key" && (
-                  <span className="tabular" data-zero={!matches[entry.id].length || undefined}> {matches[entry.id].length}</span>
-                )}
-                {entry.id === "all" && trimmedQuery && searchOpen && !roundScoped && (
-                  <span className="tabular activity-search-total">{trimmedQuery ? "/" : " "}{displayTotal}</span>
-                )}
+                {matches.errors.length} {matches.errors.length === 1 ? "error" : "errors"}
               </button>
-            ))}
-          </div>
-          {!complete && <span className="activity-scope text-muted tabular">{visibleItems.length} loaded</span>}
-          <span
-            className="activity-count tabular"
-            data-redundant={(!roundScoped && complete) || undefined}
-            title={
-              roundScoped
-                ? `Loaded ${visibleItems.length} entries from Round ${round}`
-                : `Loaded ${visibleItems.length} of ${displayTotal}`
-            }
-          >
-            {roundScoped
-              ? <>{shownItems.length} {shownItems.length === 1 ? "event" : "events"}<span className="visually-hidden"> in Round {round}</span></>
-              : showTotal ? `${shownItems.length} ${shownItems.length === 1 ? "event" : "events"}`
-              : following && activity.hasMore
-                ? `Loading ${visibleItems.length}/${displayTotal}`
-                : `${shownItems.length}/${displayTotal}`}
-          </span>
-          <div className="activity-toolbar-utilities">
-            <ToolDurations items={matches.tools} onLocate={seq => {
-              setExpanded(current => current.has(seq) ? current : new Set([...current, seq]));
-              showContext(seq);
-            }} />
+            )}
+            {!complete && <span className="activity-scope text-muted tabular">{visibleItems.length} loaded</span>}
             {errorOrigin && (
               <button type="button" className="bench-copy" onClick={returnToErrors}>
                 <ArrowLeft size={14} aria-hidden />Back to errors
               </button>
             )}
+          </div>
+          <div className="activity-toolbar-utilities">
+            <select
+              className="activity-filter-select tabular"
+              aria-label="Filter Activity"
+              value={filter}
+              onChange={(event) => selectFilter(event.target.value as ActivityFilter)}
+            >
+              {ACTIVITY_FILTERS.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.id === "key"
+                    ? entry.label
+                    : `${entry.label} (${matches[entry.id].length})`}
+                </option>
+              ))}
+            </select>
+            <ToolDurations items={matches.tools} onLocate={seq => {
+              setExpanded(current => current.has(seq) ? current : new Set([...current, seq]));
+              showContext(seq);
+            }} />
             {!searchOpen && (
               <button
                 ref={searchTriggerRef}
@@ -505,7 +483,6 @@ function ActivityTimeline({
             </button>
           </label>
         ) : null}
-        {shownItems.length > 1 && <ActivitySpark items={shownItems} listRef={listRef} onJump={jump} />}
       </div>
       {activity.error ? (
         <div className="alert alert-error" role="alert">
@@ -571,7 +548,7 @@ function ActivityTimeline({
             )
           ) : (
             <ul ref={listRef} className="activity-list" aria-label="Harness Activity timeline">
-              <ActivityRounds entries={timelineEntries} rounds={rounds} latest={roundScoped ? null : task.rounds.observed}
+              <ActivityRounds entries={timelineEntries} rounds={rounds} task={task} clientRef={clientRef} onCopyText={onCopyText} latest={roundScoped ? null : task.rounds.observed}
                 filtered={filter !== "all" || !!trimmedQuery} openBySeq={roundOpenBySeq} onToggleRound={handleToggleRound} toggleSection={toggleSection}>
                 {entry => entry.kind === "single" ? (
                   <ActivityRow

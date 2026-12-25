@@ -1,6 +1,6 @@
 import "./inbox.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowUpRight, ChevronUp, Info, Mail, MailOpen } from "lucide-react";
+import { ArrowUpRight, ChevronRight, ChevronUp, Info, Mail, MailOpen } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { compactInboxPreview, inboxSemantic } from "../model/triage";
@@ -11,6 +11,7 @@ import { Popover } from "../shared/ui/Popover";
 import { isPlainKey } from "../shared/ui/isPlainKey";
 import { WorkspaceDrawer } from "./workspace/WorkspaceDrawer";
 import { InboxDecision, type DecisionDraft } from "./InboxDecision";
+import { InboxListSkeleton } from "../shared/ui/Skeleton";
 import { WorkerMark } from "./workers/WorkerMark";
 import { MarkdownText } from "./taskDetail/MarkdownText";
 
@@ -253,7 +254,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
               <WorkerMark id={senderWorkerId} label={name} osFamily={worker && workerOsFamily(worker)} />
               <span className="truncate" title={senderWorkerId}>{name}</span>
               <time className="tabular" title={formatTimestamp(createdAtMs)}>{formatCompactDateTime(createdAtMs)}</time>
-              {expanded && <ChevronUp size={14} aria-hidden />}
+              {expanded ? <ChevronUp size={14} aria-hidden /> : <ChevronRight size={14} className="text-muted" aria-hidden />}
             </span>
             {!expanded && <span className="inbox-preview"><span className="inbox-task-short">#{taskId.slice(-6)}</span> {preview}</span>}
           </button>
@@ -288,11 +289,15 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           </article>}
         </div>;
       })}
-      {!current && error !== "refresh" && <p className="inbox-empty" role="status">
-        {findOlder ? filter === "Unread" ? "Finding unread messages…" : "Finding messages…" : loading ? "Loading messages…"
-          : filter === "Unread" ? hasMore ? "No unread messages here" : "No unread messages"
-          : filter === "Pending" ? "No pending decisions here" : "No messages yet"}
-      </p>}
+      {!current && error !== "refresh" && (loading && !findOlder ? (
+        <InboxListSkeleton />
+      ) : (
+        <p className="inbox-empty" role="status">
+          {findOlder ? filter === "Unread" ? "Finding unread messages…" : "Finding messages…"
+            : filter === "Unread" ? hasMore ? "No unread messages here" : "No unread messages"
+            : filter === "Pending" ? "No pending decisions here" : "No messages yet"}
+        </p>
+      ))}
       {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}
       {hasMore && !findOlder && <button type="button" className="inbox-more" aria-disabled={loading || undefined}
         onClick={event => {

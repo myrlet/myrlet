@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
 import type { RoundSummary, TaskRecord } from "../../api/types";
@@ -15,6 +15,7 @@ export interface InlineExecutionDetailsProps {
   readonly fallback?: { label: string; text: string; open: () => void };
   readonly activityHint?: ActivityHint | null;
   readonly round?: number;
+  readonly roundBar?: ReactNode;
   readonly initialFilter?: "all";
   readonly focusSeq?: number;
   readonly groupNative?: boolean;
@@ -28,6 +29,7 @@ export function InlineExecutionDetails({
   activityHint = null,
   fallback,
   round,
+  roundBar,
   initialFilter,
   focusSeq,
   groupNative = false,
@@ -60,6 +62,8 @@ export function InlineExecutionDetails({
         activity={activity}
         rounds={rounds}
         round={round}
+        roundBar={roundBar}
+        clientRef={clientRef}
         initialFilter={initialFilter}
         focusSeq={focusSeq}
         groupNative={groupNative}

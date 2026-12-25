@@ -19,10 +19,8 @@ import { TaskActions } from "./taskDetail/TaskActions";
 import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
 import { TaskOverview } from "./taskDetail/TaskOverview";
-import { useRoundDetail, useTaskRoundHistory } from "../state/useRoundHistory";
-import { RoundList } from "./taskDetail/RoundList";
+import { useTaskRoundHistory } from "../state/useRoundHistory";
 import { hasTaskInstructions, TaskInstructions } from "./taskDetail/TaskInstructions";
-import { RoundHistoryView } from "./taskDetail/RoundHistoryView";
 import { reportPosition, useReportPosition } from "./taskDetail/useReportPosition";
 import { TaskContext } from "./taskDetail/TaskContext";
 
@@ -123,21 +121,18 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const total = reading?.order.length ?? 0;
   const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task) } : null;
   const selectedRound = choice?.id === task?.id ? choice?.round : undefined;
-  const scoped = mode === "Activity" && selectedRound != null;
   const history = useTaskRoundHistory(task, clientRef);
-  const roundRead = useRoundDetail({
-    taskId: task?.id ?? null,
-    number: selectedRound || null,
-    clientRef,
-    active: scoped,
-    revision: task ? [task.updatedAtMs, task.rounds.settled, task.rounds.knownSteps, task.rounds.completedSteps].join(":") : 0,
-  });
-  const readerSelector = scoped ? ".round-history-detail"
-    : `.bench-reader[aria-label="${coordination ? "Coordination group" : mode}"]`;
-  const readingReport = mode === "Overview" || scoped;
-  const savedRound = choice?.roundPosition?.number === selectedRound ? choice?.roundPosition?.position : undefined;
-  useReportPosition(split, readingReport ? readerSelector : undefined, scoped ? savedRound : saved,
-    scoped ? `${task?.id}/${selectedRound}` : task?.id);
+  const readerSelector = `.bench-reader[aria-label="${coordination ? "Coordination group" : mode}"]`;
+  const readingReport = mode === "Overview";
+  useReportPosition(split, readingReport ? readerSelector : undefined, saved, task?.id);
+  useLayoutEffect(() => {
+    if (mode !== "Activity" || selectedRound == null || !split.current) return;
+    const section = split.current.querySelector<HTMLElement>(`[data-source-round="${selectedRound}"]`);
+    if (!section) return;
+    const details = section.querySelector<HTMLDetailsElement>("details.activity-round-trace");
+    if (details && !details.open) details.open = true;
+    section.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }, [mode, selectedRound]);
   function visitRelation(next: string) {
     if (!reading || reading.id === next) return;
     const pane = split.current;
@@ -166,18 +161,17 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     const position = restoring.current;
     const pane = split.current;
     if (switching || !pane || !position || task?.id !== position.id) return;
-    if (scoped && !roundRead.detail && !roundRead.error) return;
     restoring.current = null;
     const rail = pane.querySelector<HTMLElement>(".bench-context");
     if (rail) rail.scrollTop = position.contextTop;
     const trigger = Array.from(pane.querySelectorAll<HTMLButtonElement>("[data-relation-id]"))
       .find(button => button.dataset.relationId === position.target);
     trigger?.focus({ preventScroll: true });
-    if (mode === "Activity" && !scoped) return;
+    if (mode === "Activity") return;
     const body = pane.querySelector<HTMLElement>(readerSelector);
     if (body) body.scrollTop = position.readerTop;
     pane.scrollTop = position.sharedTop;
-  }, [switching, mode, task?.id, roundRead.detail, roundRead.error, scoped, readerSelector]);
+  }, [switching, mode, task?.id, readerSelector]);
   function changeMode(next: Mode, round: number | null = selectedRound ?? null, activityFilter?: "all") {
     if (!id || (mode === next && (selectedRound ?? null) === round && !activityFilter)) return;
     restoring.current = null;
@@ -185,10 +179,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     const reader = readingReport && next !== mode ? pane?.querySelector<HTMLElement>(readerSelector) : null;
     const position = reader && pane ? reportPosition(reader, pane) : undefined;
     const report = mode === "Overview" && position ? position : saved;
-    const roundPosition = scoped && position && round === selectedRound ? { number: selectedRound, position }
-      : round === selectedRound ? choice?.roundPosition : undefined;
     if (pane) pane.scrollTop = 0;
-    setChoice({ id, mode: next, round: round ?? undefined, report, roundPosition, activityFilter });
+    setChoice({ id, mode: next, round: round ?? undefined, report, activityFilter });
   }
   const planRound = task && cardRoundNumber(task, true);
   function openView(next: Mode, round?: number | null, filter?: "all") {
@@ -331,7 +323,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             cancellationInReader={mode === "Overview" && task.status === "cancelled"}
             compact={!coordination}
             onSelect={visitRelation}
-            onOpenPlan={planRound && !(scoped && selectedRound === planRound) ? () => openView("Activity", planRound) : undefined}
+            onOpenPlan={planRound ? () => openView("Activity", planRound) : undefined}
+            onSelectRound={round => openView("Activity", round)}
             onInspectWorkers={onInspectWorkers}
             overviewRounds={history.rounds}
           />
@@ -359,42 +352,22 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 </Activity>
               )}
               {mode === "Activity" && (
-                <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity" data-scoped={scoped || undefined}>
-                  {task.rounds.observed > 0 && (
-                    <div className="activity-round-strip">
-                      <RoundList
-                        task={task}
-                        history={history}
-                        active={scoped}
-                        selectedNumber={selectedRound ?? task.rounds.observed}
-                        selectedDetail={roundRead.detail}
-                        select={round => changeMode("Activity", round)}
-                        selectAll={() => changeMode("Activity", null)}
-                      />
-                    </div>
-                  )}
-                  {scoped ? (
-                    <RoundHistoryView task={task} read={roundRead} available={clientRef.current !== null}
-                      selectedNumber={selectedRound} rounds={history.rounds} clientRef={clientRef}
-                      activityHint={hub.activityHint} onLatest={() => openView("Activity", task.rounds.observed)}
-                      onCopyText={onCopyText} />
-                  ) : (
-                    <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-1 pb-6 md:px-8">
-                      <InlineExecutionDetails
-                        initialFilter={choice?.activityFilter}
-                        rounds={history.rounds}
-                        task={task}
-                        clientRef={clientRef}
-                        activityHint={hub.activityHint}
-                        fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
-                          label: hasOutput ? "View deliverables" : "View instructions",
-                          text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
-                          open: () => openView("Overview"),
-                        } : undefined}
-                        onCopyText={onCopyText}
-                      />
-                    </div>
-                  )}
+                <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity">
+                  <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
+                    <InlineExecutionDetails
+                      initialFilter={choice?.activityFilter}
+                      rounds={history.rounds}
+                      task={task}
+                      clientRef={clientRef}
+                      activityHint={hub.activityHint}
+                      fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
+                        label: hasOutput ? "View deliverables" : "View instructions",
+                        text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
+                        open: () => openView("Overview"),
+                      } : undefined}
+                      onCopyText={onCopyText}
+                    />
+                  </div>
                 </section>
               )}
             </>

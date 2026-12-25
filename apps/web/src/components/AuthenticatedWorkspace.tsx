@@ -20,7 +20,6 @@ import type { HubNotificationAlert } from "../model/hubNotifications";
 import type { ToastAction } from "../state/useToasts";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../model/workspaceMode";
-import { switchCanvasLayout } from "./workspace/switchCanvasLayout";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceAdminModals } from "./workspace/WorkspaceAdminModals";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
@@ -225,7 +224,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
         if (current !== next) setProjection(next);
         return;
       }
-      switchCanvasLayout(workspaceRef.current, next === current ? undefined : () => setProjection(next));
+      if (current !== next) setProjection(next);
     },
     [closeSurface, setProjection, currentSpace, historyChosenOpen],
   );
@@ -443,7 +442,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               </div>
             )}
 
-            <DispatchNotices connected={connection === "connected"} />
+            <DispatchNotices
+              connected={connection === "connected"}
+              showAttention={projection === "topology" && surface !== "documents" && !historyOpen}
+            />
           </div>
           <div className="workspace-stage">
             <WorkspaceViewStack

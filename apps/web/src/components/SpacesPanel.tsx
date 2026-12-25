@@ -19,6 +19,7 @@ import { HubApiError } from "../api/http";
 import type { Space } from "../api/types";
 import { formatTimestamp } from "../format";
 import { SettingsDialog } from "../shared/ui/SettingsDialog";
+import { SettingsListSkeleton } from "../shared/ui/Skeleton";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface SpacesPanelProps {
@@ -60,7 +61,6 @@ export function SpacesPanel({
   returnFocusRef,
 }: SpacesPanelProps) {
   const formErrorId = useId();
-  const idHintId = useId();
   const idInputRef = useRef<HTMLInputElement | null>(null);
 
   const [spaces, setSpaces] = useState<Space[]>([]);
@@ -229,13 +229,10 @@ export function SpacesPanel({
                   setNewId(event.target.value);
                   if (formError) setFormError(null);
                 }}
-                aria-describedby={formError ? `${idHintId} ${formErrorId}` : idHintId}
+                aria-describedby={formError ? formErrorId : undefined}
                 aria-invalid={formError ? true : undefined}
                 disabled={busy === "create"}
               />
-              <span id={idHintId} className="settings-hint">
-                Stable ASCII token up to 64 characters; immutable after creation.
-              </span>
             </div>
 
             <div className="field-group flex flex-col gap-2">
@@ -262,7 +259,7 @@ export function SpacesPanel({
               </p>
             ) : null}
 
-            <div>
+            <div className="flex justify-end">
               <Button type="submit" variant="primary" size="sm" disabled={busy === "create"}>
                 {busy === "create" ? "Adding…" : "Add space"}
               </Button>
@@ -279,7 +276,9 @@ export function SpacesPanel({
           <span className="field-label">Catalog ({spaces.length})</span>
         </div>
 
-        {spaces.length === 0 && !loading ? (
+        {spaces.length === 0 && loading ? (
+          <SettingsListSkeleton label="Loading spaces…" />
+        ) : spaces.length === 0 ? (
           <p className="settings-hint">No Spaces reported by the Hub.</p>
         ) : (
           <ul className="settings-rows">
@@ -407,12 +406,6 @@ export function SpacesPanel({
             })}
           </ul>
         )}
-      </div>
-
-      <div className="dialog-footer">
-        <Button onClick={onClose}>
-          Close
-        </Button>
       </div>
     </SettingsDialog>
   );

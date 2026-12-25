@@ -1,10 +1,8 @@
-import { Button, IconButton } from "../../shared/ui/Button";
-import { X } from "lucide-react";
+import { Button } from "../../shared/ui/Button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../../api/types";
 import { buildPairCommand, formatTimestamp } from "../../format";
 import { describeIssueError } from "../../api/errors";
-import { Dialog } from "../../shared/ui/Dialog";
 
 export interface PairingCardProps {
   readonly baseUrl: string;
@@ -16,19 +14,40 @@ export interface PairingCardProps {
 }
 
 /**
- * One-step pairing: a native modal `<dialog>` that issues a single-use
- * enrollment code and shows the copy-ready `myrlet pair` command once.
- * The issued code is session state owned above, so the form locks while it is
- * live; the card owns only the lifetime and suggested-ID inputs.
+ * One-step pairing: an inline panel inside WorkersWorkbench that issues a
+ * single-use enrollment code and shows the copy-ready `myrlet pair` command
+ * once. Escape closes this panel and returns focus to its opener without
+ * dismissing the outer Workers workbench.
  */
 export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onCopyText, onClose }: PairingCardProps) {
   const lifetimeRef = useRef<HTMLInputElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
+  );
   const [lifetime, setLifetime] = useState("600");
   const [suggestedId, setSuggestedId] = useState("");
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const seenCode = useRef(false);
+  useEffect(() => {
+    const opener = openerRef.current;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      if (opener?.isConnected) {
+        queueMicrotask(() => {
+          if (opener.isConnected) opener.focus({ preventScroll: true });
+        });
+      }
+    };
+  }, [onClose]);
   useEffect(() => {
     if (!issued) return;
     seenCode.current = true;
@@ -38,7 +57,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
       const current = Date.now();
       setNow(current);
       /* The code is dead once this fires; stop counting instead of leaving a
-         forever interval behind while the dialog stays open. */
+         forever interval behind while the panel stays open. */
       if (current >= expiresAtMs) window.clearInterval(timer);
     };
     tick();
@@ -52,10 +71,9 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
     const control = showCode ? copyRef : lifetimeRef;
     control.current?.focus();
   }, [showCode]);
-  return <Dialog label="Pair a Worker" className="worker-pair-dialog" onClose={onClose} initialFocus={showCode ? copyRef : lifetimeRef}>
+  return <section role="region" aria-label="Pair a Worker" className="worker-pair-panel">
     <div className="pairing-card">
-      <header className="pair-dialog-heading"><h2 id="pair-dialog-title" className="pairing-title">Pair a Worker</h2>
-        <IconButton label="Close pairing dialog" onClick={onClose}><X size={16}/></IconButton></header>
+      <header className="pair-dialog-heading"><h2 id="pair-dialog-title" className="pairing-title">Pair a Worker</h2></header>
       {issued && command && showCode ? <div className="pairing-result">
         <span className="field-label">Pairing code</span><div className="pairing-code-line"><strong className="pair-code">{issued.enrollmentCode}</strong>
         <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span></div>
@@ -69,12 +87,12 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         try { await onCreateEnrollmentCode({ttlSeconds, suggestedWorkerId: suggestedId.trim() || null}); }
         catch (reason) { setError(describeIssueError(reason)); }
       }}>
-        <p className="pairing-description">{seenCode.current ? "The previous code expired. Generate another to pair this host." : "Generate a single-use pairing code for a new host."}</p>
+        {seenCode.current && <p className="pairing-description">The previous code expired. Generate another to pair this host.</p>}
         <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="ABCDEFGHJKMNPQRT" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         <div className="pairing-action"><Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</Button></div>
       </form>}
     </div>
-  </Dialog>;
+  </section>;
 }

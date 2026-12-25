@@ -65,11 +65,15 @@ export function WorkerEditForm({
             </button>
           ))}
         </div>
-        <span className="field-hint">
-          The <span className="mono">admin</span> tier is never assigned to a Worker.
-        </span>
       </div>
       <div className="worker-edit-actions">
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
         <Button
           type="submit"
           size="sm" variant="primary"
@@ -77,13 +81,6 @@ export function WorkerEditForm({
           disabled={busy}
         >
           {busy ? "Saving…" : "Save"}
-        </Button>
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Cancel
         </Button>
       </div>
     </form>

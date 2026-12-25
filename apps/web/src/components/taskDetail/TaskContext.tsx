@@ -5,7 +5,7 @@ import { PriorityMark } from "../TaskCard";
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatCount, formatDurationMs, formatTimestamp, slotLabel } from "../../format";
+import { formatCount, formatDuration, formatDurationMs, formatTimestamp, RUN_END_OUTCOME_LABELS, slotLabel } from "../../format";
 import { CalendarClock, ChevronDown, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { RoundSummary, TaskRecord } from "../../api/types";
 import { TaskStatusBadge } from "../StatusBadge";
@@ -28,6 +28,7 @@ export function TaskContext({
   onCopyText,
   onSelect,
   onOpenPlan,
+  onSelectRound,
   overviewRounds,
   blockersInReader,
   queueInReader,
@@ -42,6 +43,7 @@ export function TaskContext({
   onCopyText: (label: string, text: string) => void;
   onSelect: (id: string) => void;
   onOpenPlan?: () => void;
+  onSelectRound?: (roundNumber: number) => void;
   overviewRounds?: readonly RoundSummary[];
   blockersInReader: boolean;
   queueInReader: boolean;
@@ -91,11 +93,19 @@ export function TaskContext({
   const slot = holdsClaim(task) ? slotLabel(task.slotId) : null;
   const roleTag = task.task.tags?.find((tag) => tag.startsWith("role:"))?.slice("role:".length) ?? null;
   const handle = task.task.handle ?? null;
+  const sessionId = task.run?.sessionId?.trim() || null;
   const tokens = tokenCount(task.rounds.usage);
   const hasCache = task.rounds.usage?.cacheReadTokens != null || task.rounds.usage?.cacheWriteTokens != null;
   const usageSummary = tokens === null ? (hasCache ? "Cache only" : null) : `${formatTokens(tokens)} tok`;
   const showTimesCard = (live || m.duration) && (active || duration);
   const showUsageCard = task.kind === "execution" && !!usageSummary && !!task.rounds.usage;
+  const execChips = [
+    task.run?.endOutcome ? { label: "Outcome", value: RUN_END_OUTCOME_LABELS[task.run.endOutcome] } : null,
+    timing?.tools != null && timing.tools > 0 ? { label: "Tool time", value: formatDurationMs(timing.tools)! } : null,
+    m.timeout ? { label: "Timeout", value: m.timeout } : null,
+    task.task.execution?.preferredModel ? { label: "Pref model", value: task.task.execution.preferredModel, mono: true } : null,
+    m.requiredCapabilities.length > 0 ? { label: "Cap", value: m.requiredCapabilities.join(", "), mono: true } : null,
+  ].filter((x): x is { label: string; value: string; mono?: boolean } => x !== null);
   return (
     <aside className="bench-context bg-canvas" aria-label="Task context">
       <div className="context-top">
@@ -182,6 +192,21 @@ export function TaskContext({
             )}
           </div>
         )}
+        {sessionId && (
+          <div className="context-session-row">
+            <span className="context-session-label">Session</span>
+            <button
+              type="button"
+              className="bench-copy context-session-copy mono"
+              aria-label="Copy harness session ID"
+              title={sessionId}
+              onClick={() => onCopyText("Harness session ID", sessionId)}
+            >
+              <span className="truncate">{sessionId}</span>
+              <Copy size={11} aria-hidden />
+            </button>
+          </div>
+        )}
         {task.status === "draft" && <div className="draft-timing">
           <CalendarClock size={15} aria-hidden />
           Manual trigger
@@ -191,10 +216,42 @@ export function TaskContext({
         )}
         {overviewRounds && !plan?.knownSteps && task.rounds.knownSteps > 0 && (
           <div className="context-plan context-plan-total">
-            <span className="context-plan-head tabular"><span>All rounds</span>
+            <span className="context-plan-head tabular">
+              <span>{task.rounds.observed > 1 ? `${task.rounds.observed} rounds` : "Plan"}</span>
               <span>{task.rounds.completedSteps}/{task.rounds.knownSteps} steps</span>
             </span>
             <ProgressMeter completed={task.rounds.completedSteps} known={task.rounds.knownSteps} label="Reported steps across rounds" />
+          </div>
+        )}
+        {task.rounds.observed > 1 && overviewRounds && overviewRounds.length > 0 && (
+          <div className="context-rounds" aria-label="Rounds">
+            {plan?.knownSteps ? (
+              <span className="context-plan-head tabular">
+                <span>{task.rounds.observed} rounds</span>
+                {task.rounds.knownSteps > 0 && <span>{task.rounds.completedSteps}/{task.rounds.knownSteps} steps</span>}
+              </span>
+            ) : null}
+            <ul className="context-round-list">
+              {[...overviewRounds].reverse().map(round => {
+                const dur = round.endedAtMs == null ? "Running" : formatDuration(round.startedAtMs, round.endedAtMs);
+                const steps = round.knownSteps > 0 ? `${round.completedSteps}/${round.knownSteps}` : null;
+                return (
+                  <li key={round.number}>
+                    <button
+                      type="button"
+                      className="context-round-row tabular"
+                      data-open={round.endedAtMs === null || undefined}
+                      onClick={() => onSelectRound?.(round.number)}
+                    >
+                      <span className="context-round-dot" aria-hidden />
+                      <span className="context-round-name">Round {round.number}</span>
+                      {steps && <span className="context-round-steps">{steps}</span>}
+                      <span className="context-round-dur">{dur}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </header>
@@ -232,10 +289,10 @@ export function TaskContext({
         onSelectTask={onSelect}
       />
       </div>
-      {(showTimesCard || showUsageCard) && (
+      {(showTimesCard || showUsageCard || execChips.length > 0) && (
         <div className="context-bottom">
           {showTimesCard && (
-            <SurfaceCard tone="elevated" className="context-metric-card" label="Execution timing">
+            <SurfaceCard tone="flat" className="context-metric-card" label="Execution timing">
               <dl className="context-times tabular">
                 {active && <div title={sameTime ? "Active time and recorded duration at display precision" : "Measured execution across rounds"}>
                   <dt><Timer size={13} aria-hidden /> {sameTime ? "Active time & duration" : "Active time"}</dt>
@@ -273,7 +330,7 @@ export function TaskContext({
             </SurfaceCard>
           )}
           {showUsageCard && task.rounds.usage && (
-            <SurfaceCard tone="elevated" className="context-metric-card" label="Token usage">
+            <SurfaceCard tone="flat" className="context-metric-card" label="Token usage">
               <div className="context-metric-head">
                 <span className="context-metric-label">Token usage</span>
                 <span className="context-metric-total mono tabular" title={tokens === null ? undefined : `${formatCount(tokens)} tokens`}>
@@ -282,6 +339,16 @@ export function TaskContext({
               </div>
               <TokenBar usage={task.rounds.usage} />
             </SurfaceCard>
+          )}
+          {execChips.length > 0 && (
+            <dl className="context-exec-facts tabular" aria-label="Execution details">
+              {execChips.map(chip => (
+                <div key={`${chip.label}:${chip.value}`}>
+                  <dt>{chip.label}</dt>
+                  <dd className={chip.mono ? "mono" : undefined}>{chip.value}</dd>
+                </div>
+              ))}
+            </dl>
           )}
         </div>
       )}
