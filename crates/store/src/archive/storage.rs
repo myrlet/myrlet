@@ -1,4 +1,4 @@
-//! Private archive-file layout, atomic installation, legacy BLOB cutover, and retention.
+//! Private archive-file layout, atomic installation, and retention.
 
 use std::fs;
 use std::io::Write;
@@ -10,14 +10,6 @@ use tempfile::TempPath;
 
 use super::ArchiveFile;
 use crate::error::{stored_id, StoreError};
-
-const LEGACY_COLUMNS: &[&str] = &[
-    "task_id",
-    "data",
-    "raw_length",
-    "raw_sha256",
-    "confirmed_at_ms",
-];
 
 /// `hub/archives/<taskId>.gz`: the one canonical relative storage name for a Task archive.
 pub(super) fn relative_name(task_id: &TaskId) -> String {
@@ -149,109 +141,6 @@ pub(crate) fn cleanup_partials(root: &Path) {
             let _ = fs::remove_file(item.path());
         }
     }
-}
-
-fn archive_columns(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    let exists: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='task_archives')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !exists {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare("PRAGMA table_info(task_archives)")?;
-    let columns = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(columns)
-}
-
-/// Cut an immediately preceding BLOB-backed `task_archives` table over to disk metadata.
-///
-/// Files are written atomically first; the SQLite table is replaced in the same transaction.
-/// On any failure the transaction rolls back and files written by this cutover are removed,
-/// leaving the old schema and BLOB rows intact for operator recovery.
-pub(crate) fn migrate_legacy_blobs(conn: &mut Connection, root: &Path) -> Result<(), StoreError> {
-    let columns = archive_columns(conn)?;
-    if columns.is_empty() {
-        return Ok(());
-    }
-    if columns.iter().any(|column| column == "storage_path") {
-        return Ok(());
-    }
-    let legacy_shape = columns.len() == LEGACY_COLUMNS.len()
-        && LEGACY_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !legacy_shape {
-        return Ok(());
-    }
-    let mut written = Vec::new();
-    let result = migrate_legacy_blobs_inner(conn, root, &mut written);
-    if result.is_err() {
-        for path in written {
-            let _ = fs::remove_file(path);
-        }
-    }
-    result
-}
-
-fn migrate_legacy_blobs_inner(
-    conn: &mut Connection,
-    root: &Path,
-    written: &mut Vec<PathBuf>,
-) -> Result<(), StoreError> {
-    let tx = conn.transaction()?;
-    let rows: Vec<(String, Vec<u8>, i64, String, i64)> = {
-        let mut stmt = tx.prepare(
-            "SELECT task_id, data, raw_length, raw_sha256, confirmed_at_ms FROM task_archives",
-        )?;
-        let mapped = stmt.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, Vec<u8>>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?;
-        mapped.collect::<Result<Vec<_>, _>>()?
-    };
-    ensure_root(root)?;
-    tx.execute_batch(&crate::schema::task_archives_ddl("task_archives_new"))?;
-    for (raw_id, data, raw_length, raw_sha256, confirmed_at_ms) in rows {
-        let task_id: TaskId = stored_id("task_archives.task_id", raw_id)?;
-        let raw_length = u64::try_from(raw_length)
-            .map_err(|_| StoreError::corrupt("legacy archive raw length is invalid"))?;
-        let compressed_length = data.len() as u64;
-        if raw_length > protocol::MAX_ARCHIVE_UNCOMPRESSED_BYTES
-            || compressed_length > protocol::MAX_ARCHIVE_COMPRESSED_BYTES
-        {
-            return Err(StoreError::ArchiveTooLarge);
-        }
-        write_atomic_bytes(root, &task_id, &data)?;
-        written.push(final_path(root, &task_id));
-        tx.execute(
-            "INSERT INTO task_archives_new(task_id,storage_path,compressed_length,raw_length, \
-             raw_sha256,confirmed_at_ms,updated_at_ms,pruned_at_ms) \
-             VALUES (?1,?2,?3,?4,?5,?6,?6,NULL)",
-            params![
-                task_id.as_str(),
-                relative_name(&task_id),
-                compressed_length as i64,
-                raw_length as i64,
-                raw_sha256,
-                confirmed_at_ms
-            ],
-        )?;
-    }
-    tx.execute_batch(
-        "DROP TABLE task_archives; \
-         ALTER TABLE task_archives_new RENAME TO task_archives;",
-    )?;
-    tx.commit()?;
-    Ok(())
 }
 
 /// Load one confirmed, unpruned archive's metadata row.

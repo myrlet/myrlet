@@ -1,4 +1,4 @@
-//! Disk-backed Task archives: private atomic files, legacy BLOB cutover, and retention.
+//! Disk-backed Task archives: private atomic files and retention.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -127,75 +127,6 @@ async fn a_ten_megabyte_archive_stays_in_a_private_file_and_barely_grows_sqlite(
     assert_eq!(compressed_length as u64, compressed_len);
 
     let download = store.read_archive(task_id).await.unwrap().unwrap();
-    assert_eq!(download.bytes, raw);
-}
-
-/// A legacy BLOB row is cut over to a private disk file on first open, and the old data
-/// column is removed. Reopening an already migrated database is idempotent.
-#[tokio::test]
-async fn legacy_blob_archives_cut_over_to_disk_and_reopen_idempotently() {
-    let dir = tempfile::tempdir().unwrap();
-    let hub = dir.path().join("hub");
-    std::fs::create_dir(&hub).unwrap();
-    std::fs::set_permissions(&hub, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let db = hub.join("hub.sqlite");
-    let raw = b"legacy raw\nsecond line";
-    let compressed = gzip(raw);
-    let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
-    {
-        let conn = Connection::open(&db).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE tasks (id TEXT PRIMARY KEY NOT NULL); \
-             CREATE TABLE task_archives ( \
-                 task_id TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, \
-                 data BLOB NOT NULL, \
-                 raw_length INTEGER NOT NULL, \
-                 raw_sha256 TEXT NOT NULL, \
-                 confirmed_at_ms INTEGER NOT NULL);",
-        )
-        .unwrap();
-        conn.execute("INSERT INTO tasks(id) VALUES (?1)", [task_id.as_str()])
-            .unwrap();
-        conn.execute(
-            "INSERT INTO task_archives(task_id,data,raw_length,raw_sha256,confirmed_at_ms) \
-             VALUES (?1,?2,?3,?4,?5)",
-            rusqlite::params![
-                task_id.as_str(),
-                compressed,
-                raw.len() as i64,
-                sha256_hex(raw),
-                T0 + 1
-            ],
-        )
-        .unwrap();
-    }
-    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-    let store = HubStore::open(&db).unwrap();
-    let archive = store
-        .archives_root()
-        .join(format!("{}.gz", task_id.as_str()));
-    assert_eq!(mode_of(&archive), 0o600);
-    assert_eq!(std::fs::read(&archive).unwrap(), compressed);
-    let conn = Connection::open(&db).unwrap();
-    let columns: Vec<String> = conn
-        .prepare("SELECT name FROM pragma_table_info('task_archives') ORDER BY name")
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert!(
-        !columns.iter().any(|column| column == "data"),
-        "{columns:?}"
-    );
-    drop(conn);
-    let download = store.read_archive(task_id.clone()).await.unwrap().unwrap();
-    assert_eq!(download.bytes, raw);
-    drop(store);
-
-    let reopened = HubStore::open(&db).unwrap();
-    let download = reopened.read_archive(task_id).await.unwrap().unwrap();
     assert_eq!(download.bytes, raw);
 }
 

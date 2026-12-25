@@ -3,7 +3,7 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use protocol::DEFAULT_HUB_PROMPT;
 
@@ -14,16 +14,20 @@ pub(crate) const REQUIRED_TABLES: &[&str] = &[
     "admin_credentials",
     "capabilities",
     "document_revisions",
+    "document_search",
     "documents",
     "enrollment_codes",
     "hub_settings",
     "idempotency_keys",
     "inbox_answers",
+    "mcp_event_subscriptions",
+    "message_search",
     "messages",
     "prompts",
     "roles",
     "schedule_occurrences",
     "schedules",
+    "search_state",
     "space_worker_grants",
     "spaces",
     "task_activity",
@@ -33,30 +37,25 @@ pub(crate) const REQUIRED_TABLES: &[&str] = &[
     "task_dependencies",
     "task_links",
     "task_rounds",
+    "task_search",
     "tasks",
     "web_admin_sessions",
+    "webhooks",
     "workers",
 ];
 
-/// Apply the connection pragmas, create the current schema on an empty database, or migrate
-/// the immediately preceding shapes in place.
+/// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
 /// a database that cannot accept the schema fails without leaving a partially created catalog
 /// or seed row behind. A fresh installation seeds the editable Hub Prompt in that same
 /// transaction and sets the persistent WAL journal mode.
 ///
-/// An existing database with the preceding `task_rounds` shape is migrated in one transaction
-/// to the typed derived Round Summary columns, backfilling from the stored JSON before
-/// dropping `usage_json`. An existing database with a preceding Tasks shape gains the missing
-/// dedicated `handle` and `priority` columns (and the `roles` table and partial handle index
-/// when `handle` was absent), and has the duplicated definition fields removed in one
-/// transaction so the dedicated columns are the single authoritative source. A failed
-/// migration rolls back and leaves the old database untouched. Any other non-empty database
-/// is opened as-is: no schema is created, migrated, or validated, so an incompatible
-/// pre-release or foreign database fails at first use and must be exported and recreated by
-/// the operator. An existing recognized Myrlet database is switched to WAL journal mode;
-/// a foreign file is not rewritten.
+/// An existing non-empty database is never migrated. An existing database carrying the full
+/// current Myrlet table fingerprint is switched to WAL journal mode and completes any pending
+/// search-index rebuild before serving; a foreign or incompatible pre-release database is not
+/// rewritten, including its journal mode, fails at first use, and must be exported and
+/// recreated by the operator.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -71,25 +70,8 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         apply(conn, pragma)?;
     }
     if !empty {
-        migrate_worker_draining_column(conn)?;
-        migrate_hub_settings_runtime_columns(conn)?;
-        migrate_round_summary_columns(conn)?;
-        migrate_round_tool_columns(conn)?;
-        migrate_task_definition_payload(conn)?;
-        migrate_task_failure_diagnostic_column(conn)?;
-        migrate_failed_handle_index(conn)?;
-        migrate_messages_table(conn)?;
-        migrate_search_index(conn)?;
-        migrate_mcp_events_tables(conn)?;
-        migrate_webhooks_table(conn)?;
-        if table_exists(conn, "search_state")?
-            && table_exists(conn, "task_search")?
-            && table_exists(conn, "message_search")?
-            && table_exists(conn, "document_search")?
-        {
-            recover_pending_search_rebuild(conn)?;
-        }
         if is_myrlet_database(conn)? {
+            recover_pending_search_rebuild(conn)?;
             apply(conn, "PRAGMA journal_mode = WAL")?;
         }
         return Ok(());
@@ -115,250 +97,6 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     tx.commit()
 }
 
-/// Columns of the immediately preceding `workers` shape before the Hub-side `draining`
-/// operational switch was added.
-const PRECEDING_WORKERS_COLUMNS: &[&str] = &[
-    "worker_id",
-    "token_sha256",
-    "revoked",
-    "approval",
-    "permission_tier",
-    "name",
-    "inventory_json",
-    "last_seen_at_ms",
-    "created_at_ms",
-    "rotated_at_ms",
-];
-
-/// Add the Hub-side `draining` switch to a database carrying the immediately preceding
-/// `workers` shape. Every existing Worker starts non-draining.
-fn migrate_worker_draining_column(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let columns = table_columns(conn, "workers")?;
-    if columns.is_empty() || columns.iter().any(|present| present == "draining") {
-        return Ok(());
-    }
-    let is_preceding_shape = columns.len() == PRECEDING_WORKERS_COLUMNS.len()
-        && PRECEDING_WORKERS_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !is_preceding_shape {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(
-        "ALTER TABLE workers ADD COLUMN draining INTEGER NOT NULL DEFAULT 0 \
-         CHECK (draining IN (0, 1));",
-    )?;
-    tx.commit()
-}
-
-const TASKS_TABLE_COLUMNS: &[&str] = &[
-    "id",
-    "parent_task_id",
-    "root_task_id",
-    "depth",
-    "source_task_id",
-    "space_id",
-    "handle",
-    "priority",
-    "title",
-    "definition_json",
-    "status",
-    "owner_worker_id",
-    "created_by_worker_id",
-    "cancel_state",
-    "cancel_reason",
-    "deliverable_result_markdown",
-    "deliverable_result_sha256",
-    "deliverable_result_observed_at_ms",
-    "deliverable_result_recorded_at_ms",
-    "created_at_ms",
-    "updated_at_ms",
-    "finished_at_ms",
-    "terminal_at_ms",
-    "archived_at_ms",
-];
-
-/// Read every column name of one table in physical order; empty when the table is absent.
-fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, rusqlite::Error> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
-    rows.collect()
-}
-
-/// Dedicated Task columns added after the original definition-only shape. A preceding Tasks
-/// table differs from the current one only by the ones it lacks.
-const ADDED_TASK_COLUMNS: &[&str] = &["handle", "priority"];
-
-/// Complete the dedicated Task/`roles` columns, ensure the claim-order index exists, and
-/// remove Task-definition fields that are also written to dedicated Task columns from older
-/// stored JSON payloads. The update is idempotent and runs only for a Tasks table shape this
-/// cutover completes, so foreign databases are left untouched; malformed JSON errors and
-/// rolls back. A migrated database does not run the fresh-install schema batch, so the
-/// `idx_tasks_queued_order` index is created here as well.
-fn migrate_task_definition_payload(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let columns = table_columns(conn, "tasks")?;
-    let missing: Vec<&str> = ADDED_TASK_COLUMNS
-        .iter()
-        .copied()
-        .filter(|column| !columns.iter().any(|present| present == column))
-        .collect();
-    let matches_shape = columns.len() == TASKS_TABLE_COLUMNS.len() - missing.len()
-        && TASKS_TABLE_COLUMNS.iter().all(|column| {
-            missing.contains(column) || columns.iter().any(|present| present == column)
-        });
-    if !matches_shape {
-        return Ok(());
-    }
-    let legacy_keys = "json_type(definition_json, '$.title') IS NOT NULL \
-         OR json_type(definition_json, '$.spaceId') IS NOT NULL \
-         OR json_type(definition_json, '$.parentTaskId') IS NOT NULL \
-         OR json_type(definition_json, '$.sourceTaskId') IS NOT NULL \
-         OR json_type(definition_json, '$.dependencies') IS NOT NULL \
-         OR json_type(definition_json, '$.handle') IS NOT NULL \
-         OR json_type(definition_json, '$.priority') IS NOT NULL";
-    let tx = conn.unchecked_transaction()?;
-    if missing.contains(&"handle") {
-        tx.execute_batch(
-            "ALTER TABLE tasks ADD COLUMN handle TEXT; \
-             CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle \
-                 ON tasks(space_id, handle) \
-                 WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled'); \
-             CREATE TABLE IF NOT EXISTS roles ( \
-                 name TEXT PRIMARY KEY NOT NULL, \
-                 description TEXT NOT NULL DEFAULT '', \
-                 prompt_key TEXT, \
-                 space_id TEXT REFERENCES spaces(id), \
-                 priority INTEGER NOT NULL DEFAULT 1, \
-                 tags_json TEXT NOT NULL DEFAULT '[]', \
-                 routing_json TEXT NOT NULL DEFAULT '{}', \
-                 execution_json TEXT NOT NULL DEFAULT '{}', \
-                 created_at_ms INTEGER NOT NULL, \
-                 updated_at_ms INTEGER NOT NULL \
-             );",
-        )?;
-    }
-    if missing.contains(&"priority") {
-        tx.execute_batch(
-            "ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 1 \
-             CHECK (priority IN (0, 1, 2));",
-        )?;
-    }
-    tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_tasks_queued_order \
-         ON tasks(status, priority DESC, created_at_ms, id);",
-    )?;
-    let roles_columns = table_columns(&tx, "roles")?;
-    if !roles_columns.is_empty() && !roles_columns.iter().any(|column| column == "priority") {
-        tx.execute_batch("ALTER TABLE roles ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;")?;
-    }
-    tx.execute(
-        &format!(
-            "UPDATE tasks SET definition_json = json_remove(definition_json, \
-             '$.dependencies', '$.title', '$.spaceId', '$.parentTaskId', '$.sourceTaskId', \
-             '$.handle', '$.priority') \
-             WHERE {legacy_keys}"
-        ),
-        [],
-    )
-    .map_err(|error| migration_error(format!("stored Task definition is unreadable: {error}")))?;
-    tx.commit()
-}
-
-/// Add the nullable Task failure diagnostic column to a database carrying the immediately
-/// preceding complete Tasks shape. The fresh schema already includes it.
-fn migrate_task_failure_diagnostic_column(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let columns = table_columns(conn, "tasks")?;
-    if columns.is_empty() || columns.iter().any(|column| column == "failure_diagnostic") {
-        return Ok(());
-    }
-    let is_preceding_shape = columns.len() == TASKS_TABLE_COLUMNS.len()
-        && TASKS_TABLE_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !is_preceding_shape {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch("ALTER TABLE tasks ADD COLUMN failure_diagnostic TEXT;")?;
-    tx.commit()
-}
-
-/// Rebuild the active-handle partial index on a database created before `failed` was a
-/// terminal status. The old predicate still treated a failed Task's handle as active, so the
-/// index must be replaced in place; a fresh database already has the current predicate.
-fn migrate_failed_handle_index(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let sql: Option<String> = conn
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tasks_space_active_handle'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(sql) = sql else {
-        return Ok(());
-    };
-    if sql.contains("failed") {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(
-        "DROP INDEX IF EXISTS idx_tasks_space_active_handle; \
-         CREATE UNIQUE INDEX idx_tasks_space_active_handle \
-             ON tasks(space_id, handle) \
-             WHERE handle IS NOT NULL AND status NOT IN ('finished', 'failed', 'cancelled');",
-    )?;
-    tx.commit()
-}
-
-/// Columns of the immediately preceding `hub_settings` shape before runtime overrides
-/// were added.
-const PRECEDING_HUB_SETTINGS_COLUMNS: &[&str] = &[
-    "singleton",
-    "require_worker_approval",
-    "web_admin_token_hash",
-];
-
-const RUNTIME_HUB_SETTINGS_COLUMNS: &[&str] = &[
-    "archive_retention_days",
-    "mcp_mode",
-    "mcp_allow_admin_token",
-    "mcp_oauth_allowed_subjects_json",
-    "mcp_oauth_allowed_emails_json",
-];
-
-/// Add the nullable runtime-override columns to a database carrying the immediately
-/// preceding `hub_settings` shape. Every existing override starts NULL (hub.yaml default).
-fn migrate_hub_settings_runtime_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let columns = table_columns(conn, "hub_settings")?;
-    if columns.is_empty()
-        || columns
-            .iter()
-            .any(|present| RUNTIME_HUB_SETTINGS_COLUMNS.contains(&present.as_str()))
-    {
-        return Ok(());
-    }
-    let is_preceding_shape = columns.len() == PRECEDING_HUB_SETTINGS_COLUMNS.len()
-        && PRECEDING_HUB_SETTINGS_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !is_preceding_shape {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(
-        "ALTER TABLE hub_settings ADD COLUMN archive_retention_days INTEGER \
-             CHECK (archive_retention_days IS NULL OR archive_retention_days > 0); \
-         ALTER TABLE hub_settings ADD COLUMN mcp_mode TEXT \
-             CHECK (mcp_mode IS NULL OR mcp_mode IN ('read_only', 'light_actions', 'full')); \
-         ALTER TABLE hub_settings ADD COLUMN mcp_allow_admin_token INTEGER \
-             CHECK (mcp_allow_admin_token IS NULL OR mcp_allow_admin_token IN (0, 1)); \
-         ALTER TABLE hub_settings ADD COLUMN mcp_oauth_allowed_subjects_json TEXT; \
-         ALTER TABLE hub_settings ADD COLUMN mcp_oauth_allowed_emails_json TEXT;",
-    )?;
-    tx.commit()
-}
-
 /// The wall-clock stamp for a row created by this initialization.
 fn initialization_timestamp_ms() -> i64 {
     std::time::SystemTime::now()
@@ -376,269 +114,6 @@ fn apply(conn: &Connection, sql: &str) -> Result<(), rusqlite::Error> {
     while rows.next()?.is_some() {}
     Ok(())
 }
-
-const OLD_TASK_ROUND_COLUMNS: &[&str] = &[
-    "task_id",
-    "number",
-    "started_at_ms",
-    "ended_at_ms",
-    "settled_received_at_ms",
-    "reason",
-    "request_id",
-    "usage_json",
-    "progress_json",
-    "progress_observed_at_ms",
-    "progress_first_accepted_at_ms",
-    "progress_received_at_ms",
-    "result_text",
-    "result_observed_at_ms",
-    "usage_observed_at_ms",
-];
-
-/// The immediately preceding `task_rounds` shape before per-Round tool metrics.
-const PRECEDING_TASK_ROUND_COLUMNS: &[&str] = &[
-    "task_id",
-    "number",
-    "started_at_ms",
-    "ended_at_ms",
-    "settled_received_at_ms",
-    "reason",
-    "request_id",
-    "progress_json",
-    "progress_known_steps",
-    "progress_completed_steps",
-    "progress_observed_at_ms",
-    "progress_first_accepted_at_ms",
-    "progress_received_at_ms",
-    "result_text",
-    "has_result",
-    "result_observed_at_ms",
-    "has_usage",
-    "usage_input_tokens",
-    "usage_output_tokens",
-    "usage_cache_read_tokens",
-    "usage_cache_write_tokens",
-    "usage_reasoning_tokens",
-    "usage_observed_at_ms",
-];
-
-const ROUND_TOOL_METRIC_COLUMNS: &[&str] = &[
-    "tool_duration_ms",
-    "tool_call_count",
-    "tool_error_count",
-    "tool_observed_at_ms",
-];
-
-const ROUND_TOOL_METRIC_DDL: &str = r#"
-ALTER TABLE task_rounds ADD COLUMN tool_duration_ms INTEGER CHECK (tool_duration_ms >= 0);
-ALTER TABLE task_rounds ADD COLUMN tool_call_count INTEGER CHECK (tool_call_count >= 0);
-ALTER TABLE task_rounds ADD COLUMN tool_error_count INTEGER CHECK (tool_error_count >= 0);
-ALTER TABLE task_rounds ADD COLUMN tool_observed_at_ms INTEGER;
-"#;
-
-const DERIVED_TASK_ROUND_COLUMNS: &[&str] = &[
-    "progress_known_steps",
-    "progress_completed_steps",
-    "has_result",
-    "has_usage",
-    "usage_input_tokens",
-    "usage_output_tokens",
-    "usage_cache_read_tokens",
-    "usage_cache_write_tokens",
-    "usage_reasoning_tokens",
-];
-
-const ROUND_DERIVED_DDL: &str = r#"
-ALTER TABLE task_rounds ADD COLUMN progress_known_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_known_steps >= 0);
-ALTER TABLE task_rounds ADD COLUMN progress_completed_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_completed_steps >= 0);
-ALTER TABLE task_rounds ADD COLUMN has_result INTEGER NOT NULL DEFAULT 0 CHECK (has_result IN (0, 1));
-ALTER TABLE task_rounds ADD COLUMN has_usage INTEGER NOT NULL DEFAULT 0 CHECK (has_usage IN (0, 1));
-ALTER TABLE task_rounds ADD COLUMN usage_input_tokens INTEGER;
-ALTER TABLE task_rounds ADD COLUMN usage_output_tokens INTEGER;
-ALTER TABLE task_rounds ADD COLUMN usage_cache_read_tokens INTEGER;
-ALTER TABLE task_rounds ADD COLUMN usage_cache_write_tokens INTEGER;
-ALTER TABLE task_rounds ADD COLUMN usage_reasoning_tokens INTEGER;
-"#;
-
-struct LegacyRoundRow {
-    task_id: String,
-    number: i64,
-    progress_json: Option<String>,
-    result_text: Option<String>,
-    usage_json: Option<String>,
-}
-
-fn task_round_columns(conn: &Connection) -> Result<Vec<String>, rusqlite::Error> {
-    let mut stmt = conn.prepare("PRAGMA table_info(task_rounds)")?;
-    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
-    rows.collect()
-}
-
-fn migrate_round_summary_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let columns = task_round_columns(conn)?;
-    if columns.is_empty() {
-        return Ok(());
-    }
-    let has_derived = DERIVED_TASK_ROUND_COLUMNS
-        .iter()
-        .all(|column| columns.iter().any(|present| present == column));
-    if has_derived && !columns.iter().any(|column| column == "usage_json") {
-        return Ok(());
-    }
-    let is_old_shape = columns.len() == OLD_TASK_ROUND_COLUMNS.len()
-        && OLD_TASK_ROUND_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !is_old_shape {
-        return Ok(());
-    }
-
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(ROUND_DERIVED_DDL)?;
-    let rows: Vec<LegacyRoundRow> = {
-        let mut stmt = tx.prepare(
-            "SELECT task_id, number, progress_json, result_text, usage_json FROM task_rounds",
-        )?;
-        let mapped = stmt.query_map([], |row| {
-            Ok(LegacyRoundRow {
-                task_id: row.get(0)?,
-                number: row.get(1)?,
-                progress_json: row.get(2)?,
-                result_text: row.get(3)?,
-                usage_json: row.get(4)?,
-            })
-        })?;
-        let mut rows = Vec::new();
-        for row in mapped {
-            rows.push(row?);
-        }
-        rows
-    };
-    for LegacyRoundRow {
-        task_id,
-        number,
-        progress_json,
-        result_text,
-        usage_json,
-    } in rows
-    {
-        let (known_steps, completed_steps) = match progress_json.as_deref() {
-            None => (0_i64, 0_i64),
-            Some(raw) => {
-                let document: protocol::ProgressFileDocument =
-                    serde_json::from_str(raw).map_err(|error| {
-                        migration_error(format!(
-                            "stored Round {task_id}/{number} progress is unreadable: {error}"
-                        ))
-                    })?;
-                let known = i64::try_from(document.progress.len()).map_err(|_| {
-                    migration_error("stored Round step count is out of range".into())
-                })?;
-                let completed = i64::try_from(
-                    document
-                        .progress
-                        .iter()
-                        .filter(|step| step.status.is_terminal())
-                        .count(),
-                )
-                .map_err(|_| migration_error("stored Round step count is out of range".into()))?;
-                (known, completed)
-            }
-        };
-        let has_result = if result_text
-            .as_deref()
-            .is_some_and(|text| !text.trim().is_empty())
-        {
-            1_i64
-        } else {
-            0_i64
-        };
-        let usage = usage_json
-            .as_deref()
-            .map(|raw| {
-                serde_json::from_str::<protocol::Usage>(raw).map_err(|error| {
-                    migration_error(format!(
-                        "stored Round {task_id}/{number} usage is unreadable: {error}"
-                    ))
-                })
-            })
-            .transpose()?;
-        let (
-            has_usage,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            reasoning_tokens,
-        ) = match usage {
-            Some(usage) => (
-                1_i64,
-                usage.input_tokens.map(|value| value as i64),
-                usage.output_tokens.map(|value| value as i64),
-                usage.cache_read_tokens.map(|value| value as i64),
-                usage.cache_write_tokens.map(|value| value as i64),
-                usage.reasoning_tokens.map(|value| value as i64),
-            ),
-            None => (0_i64, None, None, None, None, None),
-        };
-        tx.execute(
-            "UPDATE task_rounds SET progress_known_steps = ?1, progress_completed_steps = ?2, \
-             has_result = ?3, has_usage = ?4, usage_input_tokens = ?5, usage_output_tokens = ?6, \
-             usage_cache_read_tokens = ?7, usage_cache_write_tokens = ?8, \
-             usage_reasoning_tokens = ?9 WHERE task_id = ?10 AND number = ?11",
-            params![
-                known_steps,
-                completed_steps,
-                has_result,
-                has_usage,
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                cache_write_tokens,
-                reasoning_tokens,
-                task_id,
-                number,
-            ],
-        )?;
-    }
-    tx.execute_batch("ALTER TABLE task_rounds DROP COLUMN usage_json")?;
-    tx.commit()
-}
-
-/// Add the nullable per-Round tool-metric columns to the immediately preceding
-/// `task_rounds` shape. Existing rows keep unknown (`NULL`) metrics; any other database
-/// shape is left untouched.
-fn migrate_round_tool_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let columns = task_round_columns(conn)?;
-    if columns.is_empty()
-        || columns
-            .iter()
-            .any(|column| ROUND_TOOL_METRIC_COLUMNS.contains(&column.as_str()))
-    {
-        return Ok(());
-    }
-    let is_preceding_shape = columns.len() == PRECEDING_TASK_ROUND_COLUMNS.len()
-        && PRECEDING_TASK_ROUND_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !is_preceding_shape {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(ROUND_TOOL_METRIC_DDL)?;
-    tx.commit()
-}
-
-const LEGACY_INBOX_COLUMNS: &[&str] = &[
-    "id",
-    "sender_worker_id",
-    "task_id",
-    "markdown",
-    "decision_json",
-    "created_at_ms",
-    "read_at_ms",
-    "withdrawn_at_ms",
-];
 
 const MESSAGES_TABLE_DDL: &str = r#"
 CREATE TABLE IF NOT EXISTS messages (
@@ -831,72 +306,6 @@ fn recover_pending_search_rebuild(conn: &Connection) -> Result<(), rusqlite::Err
     Ok(())
 }
 
-/// Create and backfill the full-text search index for a database carrying the preceding
-/// schema shape (Tasks, unified `messages`, and `documents` present, FTS tables absent).
-///
-/// Existing Space Chat rows are indexed only when `visibility = 'space'`; `inbox_only`
-/// rows remain outside the index. Reopening an already migrated database is idempotent.
-fn migrate_search_index(conn: &Connection) -> Result<(), rusqlite::Error> {
-    if !table_exists(conn, "tasks")?
-        || !table_exists(conn, "messages")?
-        || !table_exists(conn, "documents")?
-    {
-        return Ok(());
-    }
-    let has_columns = |table: &str, expected: &[&str]| -> Result<bool, rusqlite::Error> {
-        let columns = table_columns(conn, table)?;
-        Ok(expected
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column)))
-    };
-    if !has_columns(
-        "tasks",
-        &[
-            "id",
-            "space_id",
-            "title",
-            "deliverable_result_markdown",
-            "updated_at_ms",
-        ],
-    )? || !has_columns(
-        "messages",
-        &["id", "space_id", "markdown", "visibility", "created_at_ms"],
-    )? || !has_columns(
-        "documents",
-        &["id", "space_id", "markdown", "updated_at_ms"],
-    )? {
-        return Ok(());
-    }
-    let task_missing = !table_exists(conn, "task_search")?;
-    let message_missing = !table_exists(conn, "message_search")?;
-    let document_missing = !table_exists(conn, "document_search")?;
-    let state_missing = !table_exists(conn, "search_state")?;
-    if !task_missing && !message_missing && !document_missing && !state_missing {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(SEARCH_SCHEMA)?;
-    if task_missing {
-        tx.execute_batch(
-            "INSERT INTO task_search(rowid, title, deliverable_result_markdown) \
-             SELECT rowid, title, deliverable_result_markdown FROM tasks;",
-        )?;
-    }
-    if message_missing {
-        tx.execute_batch(
-            "INSERT INTO message_search(rowid, markdown) \
-             SELECT rowid, markdown FROM messages WHERE visibility = 'space';",
-        )?;
-    }
-    if document_missing {
-        tx.execute_batch(
-            "INSERT INTO document_search(rowid, markdown) \
-             SELECT rowid, markdown FROM documents;",
-        )?;
-    }
-    tx.commit()
-}
-
 /// Whether an existing database carries the full Myrlet table fingerprint. A foreign or
 /// unsupported database is left untouched, including its journal mode.
 fn is_myrlet_database(conn: &Connection) -> Result<bool, rusqlite::Error> {
@@ -916,77 +325,8 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> 
     )
 }
 
-// Migrate the immediately preceding inbox_messages shape into the unified messages
-// table in one transaction. Legacy Inbox rows become task-originated, inbox-only rows and
-// keep their answers; any row whose originating Task is unavailable rolls the whole
-// cutover back so operator data is never guessed or dropped.
-fn migrate_messages_table(conn: &Connection) -> Result<(), rusqlite::Error> {
-    if table_exists(conn, "messages")? || !table_exists(conn, "inbox_messages")? {
-        return Ok(());
-    }
-    let mut stmt = conn.prepare("PRAGMA table_info(inbox_messages)")?;
-    let columns: Vec<String> = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<Result<Vec<_>, _>>()?;
-    drop(stmt);
-    let matching_shape = columns.len() == LEGACY_INBOX_COLUMNS.len()
-        && LEGACY_INBOX_COLUMNS
-            .iter()
-            .all(|column| columns.iter().any(|present| present == column));
-    if !matching_shape {
-        return Ok(());
-    }
-    let orphaned: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM inbox_messages m LEFT JOIN tasks t ON t.id = m.task_id \
-         WHERE t.id IS NULL",
-        [],
-        |row| row.get(0),
-    )?;
-    if orphaned > 0 {
-        return Err(migration_error(
-            "stored Inbox message has no originating Task; export and recreate the database".into(),
-        ));
-    }
-    let has_answers = table_exists(conn, "inbox_answers")?;
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(MESSAGES_TABLE_DDL)?;
-    tx.execute_batch(MESSAGES_INDEXES_DDL)?;
-    tx.execute_batch(
-        "INSERT INTO messages (id, space_id, sender_kind, sender_worker_id, task_id, markdown, \
-         decision_json, mentions_json, deliveries_json, in_inbox, visibility, created_at_ms, \
-         read_at_ms, withdrawn_at_ms) \
-         SELECT m.id, t.space_id, 'task', m.sender_worker_id, m.task_id, m.markdown, \
-         m.decision_json, '[]', '[]', 1, 'inbox_only', m.created_at_ms, m.read_at_ms, \
-         m.withdrawn_at_ms FROM inbox_messages m JOIN tasks t ON t.id = m.task_id",
-    )?;
-    if has_answers {
-        tx.execute_batch(&inbox_answers_ddl("inbox_answers_new"))?;
-        tx.execute_batch(
-            "INSERT INTO inbox_answers_new SELECT * FROM inbox_answers; \
-             DROP TABLE inbox_answers; \
-             DROP TABLE inbox_messages; \
-             ALTER TABLE inbox_answers_new RENAME TO inbox_answers;",
-        )?;
-    } else {
-        tx.execute_batch(&inbox_answers_ddl("inbox_answers"))?;
-        tx.execute_batch("DROP TABLE inbox_messages;")?;
-    }
-    tx.commit()
-}
-
-fn migration_error(message: String) -> rusqlite::Error {
-    rusqlite::Error::FromSqlConversionFailure(
-        0,
-        rusqlite::types::Type::Text,
-        Box::new(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            message,
-        )),
-    )
-}
-
-/// Current metadata-only `task_archives` DDL, also used by the legacy BLOB cutover.
-pub(crate) fn task_archives_ddl(table: &str) -> String {
+/// Current metadata-only `task_archives` DDL.
+fn task_archives_ddl(table: &str) -> String {
     format!(
         r#"
 CREATE TABLE {table} (
@@ -1387,18 +727,6 @@ CREATE INDEX IF NOT EXISTS idx_mcp_event_subscriptions_principal
     ON mcp_event_subscriptions(principal_kind, principal_id);
 "#;
 
-/// Create the MCP Events subscription table and drop the superseded delivery outbox for an
-/// existing recognized Myrlet database. A foreign or unsupported database is left untouched.
-fn migrate_mcp_events_tables(conn: &Connection) -> Result<(), rusqlite::Error> {
-    if !is_myrlet_database(conn)? {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch("DROP TABLE IF EXISTS mcp_event_deliveries;")?;
-    tx.execute_batch(MCP_EVENTS_SCHEMA)?;
-    tx.commit()
-}
-
 /// Dynamic outbound webhook definitions (`webhooks.md`). Static `hub.yaml` webhooks stay in
 /// configuration; only SQLite-managed entries live here. Secret and bearer material are
 /// sealed with the shared Hub-local AES-256-GCM master key.
@@ -1420,15 +748,6 @@ CREATE TABLE IF NOT EXISTS webhooks (
 );
 "#;
 
-/// Create the dynamic webhooks table for an existing recognized Myrlet database. A foreign
-/// or unsupported database is left untouched.
-fn migrate_webhooks_table(conn: &Connection) -> Result<(), rusqlite::Error> {
-    if !is_myrlet_database(conn)? {
-        return Ok(());
-    }
-    conn.execute_batch(WEBHOOKS_SCHEMA)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1441,6 +760,203 @@ mod tests {
             .unwrap()
             .map(Result::unwrap)
             .collect()
+    }
+
+    fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, true).unwrap();
+        initialize(&conn, false).unwrap();
+        assert!(table_names(&conn).contains(&"spaces".to_string()));
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 0, "initialization writes no format marker");
+        let general: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM spaces WHERE id = 'general'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(general, 1);
+        let prompt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM prompts WHERE id = 'hub'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(prompt, 1);
+        let names = table_names(&conn);
+        for expected in [
+            "documents",
+            "document_revisions",
+            "schedules",
+            "schedule_occurrences",
+            "tasks",
+            "task_rounds",
+            "task_claims",
+            "messages",
+            "inbox_answers",
+            "admin_credentials",
+            "mcp_event_subscriptions",
+            "webhooks",
+            "search_state",
+            "task_search",
+            "message_search",
+            "document_search",
+        ] {
+            assert!(
+                names.contains(&expected.to_string()),
+                "missing {expected}: {names:?}"
+            );
+        }
+        for removed in [
+            "admin_device_requests",
+            "worker_metric_samples",
+            "mcp_event_deliveries",
+            "inbox_messages",
+        ] {
+            assert!(
+                !names.contains(&removed.to_string()),
+                "removed table {removed} remains: {names:?}"
+            );
+        }
+        let task_columns = table_columns(&conn, "tasks");
+        for removed in ["trigger_at_ms", "repeat_every_seconds"] {
+            assert!(!task_columns.contains(&removed.to_string()), "{removed}");
+        }
+        for expected in [
+            "created_by_worker_id",
+            "handle",
+            "priority",
+            "failure_diagnostic",
+        ] {
+            assert!(
+                task_columns.contains(&expected.to_string()),
+                "missing Task column {expected}: {task_columns:?}"
+            );
+        }
+        let message_columns = table_columns(&conn, "messages");
+        assert!(!message_columns.contains(&"updated_at_ms".to_string()));
+        for expected in [
+            "space_id",
+            "sender_kind",
+            "mentions_json",
+            "deliveries_json",
+            "in_inbox",
+            "visibility",
+            "read_at_ms",
+            "decision_json",
+            "withdrawn_at_ms",
+        ] {
+            assert!(
+                message_columns.contains(&expected.to_string()),
+                "{expected}"
+            );
+        }
+        let messages_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            messages_sql.contains("'task'")
+                && messages_sql.contains("'owner'")
+                && messages_sql.contains("'admin'")
+        );
+        assert!(messages_sql.contains("'space'") && messages_sql.contains("'inbox_only'"));
+        let grants_sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'space_worker_grants'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(grants_sql.contains("'read'") && grants_sql.contains("'collaborate'"));
+        assert!(!grants_sql.contains("'execute'"), "{grants_sql}");
+        let round_columns = table_columns(&conn, "task_rounds");
+        for expected in [
+            "progress_known_steps",
+            "progress_completed_steps",
+            "has_result",
+            "has_usage",
+            "usage_input_tokens",
+            "usage_output_tokens",
+            "usage_cache_read_tokens",
+            "usage_cache_write_tokens",
+            "usage_reasoning_tokens",
+            "tool_duration_ms",
+            "tool_call_count",
+            "tool_error_count",
+            "tool_observed_at_ms",
+        ] {
+            assert!(
+                round_columns.contains(&expected.to_string()),
+                "missing Round column {expected}: {round_columns:?}"
+            );
+        }
+        assert!(!round_columns.contains(&"usage_json".to_string()));
+        let hub_columns = table_columns(&conn, "hub_settings");
+        for expected in [
+            "archive_retention_days",
+            "mcp_mode",
+            "mcp_allow_admin_token",
+            "mcp_oauth_allowed_subjects_json",
+            "mcp_oauth_allowed_emails_json",
+        ] {
+            assert!(
+                hub_columns.contains(&expected.to_string()),
+                "missing hub_settings column {expected}: {hub_columns:?}"
+            );
+        }
+        assert!(table_columns(&conn, "workers").contains(&"draining".to_string()));
+        let archive_columns = table_columns(&conn, "task_archives");
+        assert!(!archive_columns.contains(&"data".to_string()));
+        for expected in [
+            "storage_path",
+            "compressed_length",
+            "raw_length",
+            "raw_sha256",
+            "confirmed_at_ms",
+            "updated_at_ms",
+            "pruned_at_ms",
+        ] {
+            assert!(
+                archive_columns.contains(&expected.to_string()),
+                "missing task_archives column {expected}: {archive_columns:?}"
+            );
+        }
+        let handle_index: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' \
+                 AND name = 'idx_tasks_space_active_handle'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(handle_index.contains("failed"), "{handle_index}");
+        let queued_index: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' \
+                 AND name = 'idx_tasks_queued_order'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(queued_index.contains("priority DESC"), "{queued_index}");
+        assert!(is_myrlet_database(&conn).unwrap());
     }
 
     #[test]
@@ -1502,116 +1018,67 @@ mod tests {
     }
 
     #[test]
-    fn a_recognized_pre_events_database_gains_the_mcp_events_tables() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
-        conn.execute_batch(&task_archives_ddl("task_archives"))
-            .unwrap();
-        conn.execute_batch(&messages_schema_sql()).unwrap();
-        conn.execute_batch(SEARCH_SCHEMA).unwrap();
-        assert!(is_myrlet_database(&conn).unwrap());
-        assert!(!table_exists(&conn, "mcp_event_subscriptions").unwrap());
-        conn.execute(
-            "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
-             VALUES ('kept', 'Kept', 1, 1)",
-            [],
-        )
-        .unwrap();
-
-        initialize(&conn, false).unwrap();
-        assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
-        assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
-        assert!(table_exists(&conn, "webhooks").unwrap());
-        let kept: String = conn
-            .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(kept, "Kept");
-        // Reopening a migrated database is idempotent.
-        initialize(&conn, false).unwrap();
-        let names = table_names(&conn);
-        assert!(names.contains(&"mcp_event_subscriptions".to_string()));
-        assert!(!names.contains(&"mcp_event_deliveries".to_string()));
-        assert!(names.contains(&"webhooks".to_string()));
-    }
-
-    #[test]
-    fn a_recognized_pre_webhooks_database_gains_the_webhooks_table_without_losing_rows() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
-        conn.execute_batch(&task_archives_ddl("task_archives"))
-            .unwrap();
-        conn.execute_batch(&messages_schema_sql()).unwrap();
-        conn.execute_batch(SEARCH_SCHEMA).unwrap();
-        conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
-        assert!(is_myrlet_database(&conn).unwrap());
-        assert!(!table_exists(&conn, "webhooks").unwrap());
-        conn.execute(
-            "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
-             VALUES ('kept', 'Kept', 1, 1)",
-            [],
-        )
-        .unwrap();
-        initialize(&conn, false).unwrap();
-        assert!(table_exists(&conn, "webhooks").unwrap());
-        let kept: String = conn
-            .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        assert_eq!(kept, "Kept");
-        initialize(&conn, false).unwrap();
-        assert!(table_exists(&conn, "webhooks").unwrap());
-    }
-
-    #[test]
-    fn a_preceding_mcp_events_database_drops_the_delivery_outbox_and_keeps_subscriptions() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
-        conn.execute_batch(&task_archives_ddl("task_archives"))
-            .unwrap();
-        conn.execute_batch(&messages_schema_sql()).unwrap();
-        conn.execute_batch(SEARCH_SCHEMA).unwrap();
-        conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE mcp_event_deliveries ( \
-                subscription_id TEXT NOT NULL, event_id TEXT NOT NULL, body BLOB NOT NULL, \
-                PRIMARY KEY (subscription_id, event_id)); \
-             INSERT INTO mcp_event_subscriptions \
-                (id, principal_kind, principal_id, event_name, filter_json, callback_url, \
-                 secret_nonce, secret_ciphertext, secret_version, created_at_ms, \
-                 updated_at_ms, expires_at_ms, revoked_at_ms) \
-                VALUES ('sub_kept', 'admin', 'adm_1', 'task.failed', '{}', \
-                        'https://example.test/hook', X'01', X'02', 1, 1, 1, 9999999999999, NULL); \
-             INSERT INTO mcp_event_deliveries VALUES ('sub_kept', 'evt_old', X'7b7d');",
-        )
-        .unwrap();
-        assert!(is_myrlet_database(&conn).unwrap());
-        initialize(&conn, false).unwrap();
-        assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
-        assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
-        let kept: String = conn
-            .query_row(
-                "SELECT id FROM mcp_event_subscriptions WHERE id = 'sub_kept'",
+    fn an_incompatible_pre_release_database_is_opened_as_is_without_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        {
+            let conn = Connection::open(&path).unwrap();
+            initialize(&conn, false).unwrap();
+            conn.execute_batch("DROP TABLE webhooks; PRAGMA journal_mode = DELETE;")
+                .unwrap();
+            conn.execute(
+                "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
+                 VALUES ('kept', 'Kept', 1, 1)",
                 [],
-                |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(kept, "sub_kept");
-        // Reopening is idempotent.
+        }
+        let before = std::fs::read(&path).unwrap();
+        let conn = Connection::open(&path).unwrap();
         initialize(&conn, false).unwrap();
-        assert!(!table_exists(&conn, "mcp_event_deliveries").unwrap());
-        assert!(table_exists(&conn, "mcp_event_subscriptions").unwrap());
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+        assert!(!table_exists(&conn, "webhooks").unwrap());
+        let kept: String = conn
+            .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, "Kept");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "an incompatible pre-release database must not be migrated or rewritten"
+        );
     }
 
     #[test]
-    fn an_existing_myrlet_database_switches_to_wal_mode() {
+    fn a_corrupt_database_file_is_rejected_without_rewriting() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hub.sqlite");
+        std::fs::write(&path, b"not a sqlite database").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        let error = initialize(&conn, false).unwrap_err();
+        assert!(error.to_string().contains("not a database"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn an_existing_myrlet_database_switches_to_wal_mode_and_reopens_idempotently() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("hub.sqlite");
         {
             let conn = Connection::open(&path).unwrap();
             initialize(&conn, true).unwrap();
+            conn.execute(
+                "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
+                 VALUES ('kept', 'Kept', 1, 1)",
+                [],
+            )
+            .unwrap();
             // A restored or VACUUM INTO copy can reopen in rollback-journal mode.
             let mode: String = conn
                 .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
@@ -1619,6 +1086,7 @@ mod tests {
             assert_eq!(mode.to_ascii_lowercase(), "delete");
         }
         let conn = Connection::open(&path).unwrap();
+        initialize(&conn, false).unwrap();
         initialize(&conn, false).unwrap();
         let mode: String = conn
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
@@ -1632,741 +1100,19 @@ mod tests {
             )
             .unwrap();
         assert_eq!(general, 1);
-    }
-
-    #[test]
-    fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
-        let conn = Connection::open_in_memory().unwrap();
-        initialize(&conn, false).unwrap();
-        initialize(&conn, true).unwrap();
-        assert!(table_names(&conn).contains(&"spaces".to_string()));
-        let version: i64 = conn
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(version, 0, "initialization writes no format marker");
-        let general: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM spaces WHERE id = 'general'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(general, 1);
-        let names = table_names(&conn);
-        for expected in [
-            "documents",
-            "document_revisions",
-            "schedules",
-            "schedule_occurrences",
-            "tasks",
-            "task_rounds",
-            "task_claims",
-            "messages",
-            "inbox_answers",
-            "admin_credentials",
-            "mcp_event_subscriptions",
-            "webhooks",
-        ] {
-            assert!(
-                names.contains(&expected.to_string()),
-                "missing {expected}: {names:?}"
-            );
-        }
-        for removed in [
-            "admin_device_requests",
-            "worker_metric_samples",
-            "mcp_event_deliveries",
-        ] {
-            assert!(
-                !names.contains(&removed.to_string()),
-                "removed table {removed} remains: {names:?}"
-            );
-        }
-        let task_columns: Vec<String> = conn
-            .prepare("SELECT name FROM pragma_table_info('tasks') ORDER BY name")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        for removed in ["trigger_at_ms", "repeat_every_seconds"] {
-            assert!(!task_columns.contains(&removed.to_string()), "{removed}");
-        }
-        assert!(task_columns.contains(&"created_by_worker_id".to_string()));
-        let message_columns: Vec<String> = conn
-            .prepare("SELECT name FROM pragma_table_info('messages') ORDER BY name")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert!(!message_columns.contains(&"updated_at_ms".to_string()));
-        for expected in [
-            "space_id",
-            "sender_kind",
-            "mentions_json",
-            "deliveries_json",
-            "in_inbox",
-            "visibility",
-            "read_at_ms",
-            "decision_json",
-            "withdrawn_at_ms",
-        ] {
-            assert!(
-                message_columns.contains(&expected.to_string()),
-                "{expected}"
-            );
-        }
-        assert!(!names.contains(&"inbox_messages".to_string()));
-        let messages_sql: String = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(
-            messages_sql.contains("'task'")
-                && messages_sql.contains("'owner'")
-                && messages_sql.contains("'admin'")
-        );
-        assert!(messages_sql.contains("'space'") && messages_sql.contains("'inbox_only'"));
-        let grants_sql: String = conn
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'space_worker_grants'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(grants_sql.contains("'read'") && grants_sql.contains("'collaborate'"));
-        assert!(!grants_sql.contains("'execute'"), "{grants_sql}");
-        let round_columns = task_round_columns(&conn).unwrap();
-        for expected in DERIVED_TASK_ROUND_COLUMNS {
-            assert!(
-                round_columns.contains(&expected.to_string()),
-                "missing Round column {expected}: {round_columns:?}"
-            );
-        }
-        assert!(!round_columns.contains(&"usage_json".to_string()));
-    }
-
-    const OLD_TASK_ROUNDS_DDL: &str = r#"
-CREATE TABLE task_rounds (
-    task_id                  TEXT NOT NULL,
-    number                   INTEGER NOT NULL,
-    started_at_ms            INTEGER NOT NULL,
-    ended_at_ms              INTEGER,
-    settled_received_at_ms   INTEGER,
-    reason                   TEXT,
-    request_id               TEXT,
-    usage_json               TEXT,
-    progress_json            TEXT,
-    progress_observed_at_ms  INTEGER,
-    progress_first_accepted_at_ms INTEGER,
-    progress_received_at_ms  INTEGER,
-    result_text              TEXT,
-    result_observed_at_ms    INTEGER,
-    usage_observed_at_ms     INTEGER,
-    PRIMARY KEY (task_id, number),
-    CHECK (number > 0)
-);
-"#;
-
-    #[test]
-    fn the_preceding_round_schema_migrates_with_typed_derived_columns() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(OLD_TASK_ROUNDS_DDL).unwrap();
-        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
-        let progress = r#"{"progress":[
-            {"index":1,"title":"a","status":"done","estimateMin":1},
-            {"index":2,"title":"b","status":"running","estimateMin":2},
-            {"index":3,"title":"c","status":"skipped","estimateMin":1}
-        ]}"#;
-        let usage = r#"{"inputTokens":18446744073709551615,
-            "outputTokens":9223372036854775808,"cacheReadTokens":0,
-            "cacheWriteTokens":null,"reasoningTokens":7}"#;
-        conn.execute(
-            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
-             progress_json, progress_observed_at_ms, progress_first_accepted_at_ms, \
-             progress_received_at_ms, result_text, result_observed_at_ms, usage_json, \
-             usage_observed_at_ms) VALUES (?1, 1, 100, 300, 'idle', ?2, 10, 10, 20, 'final', 20, ?3, 30)",
-            params![id.as_str(), progress, usage],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO task_rounds (task_id, number, started_at_ms, result_text) \
-             VALUES (?1, 2, 500, '   ')",
-            params![id.as_str()],
-        )
-        .unwrap();
-
-        initialize(&conn, false).unwrap();
-        let columns = task_round_columns(&conn).unwrap();
-        assert!(!columns.iter().any(|column| column == "usage_json"));
-        for expected in DERIVED_TASK_ROUND_COLUMNS {
-            assert!(
-                columns.iter().any(|column| column == expected),
-                "missing migrated column {expected}: {columns:?}"
-            );
-        }
-        // A migrated database is already current and reopens idempotently.
-        initialize(&conn, false).unwrap();
-
-        let first = crate::rounds::read_round_detail(&conn, &id, 1).unwrap();
-        assert_eq!(first.summary.completed_steps, 2);
-        assert_eq!(first.summary.known_steps, 3);
-        assert!(first.summary.has_result);
-        assert_eq!(first.result.as_deref(), Some("final"));
-        assert_eq!(
-            first.summary.usage,
-            Some(protocol::Usage {
-                input_tokens: Some(u64::MAX),
-                output_tokens: Some(i64::MAX as u64 + 1),
-                cache_read_tokens: Some(0),
-                cache_write_tokens: None,
-                reasoning_tokens: Some(7),
-            })
-        );
-        assert_eq!(first.progress.as_ref().unwrap().len(), 3);
-
-        let second = crate::rounds::read_round_detail(&conn, &id, 2).unwrap();
-        assert_eq!(second.summary.completed_steps, 0);
-        assert_eq!(second.summary.known_steps, 0);
-        assert!(!second.summary.has_result);
-        assert!(second.summary.usage.is_none());
-        assert!(second.result.is_none());
-    }
-
-    const PRECEDING_TASK_ROUNDS_DDL: &str = r#"
-CREATE TABLE task_rounds (
-    task_id                  TEXT NOT NULL,
-    number                   INTEGER NOT NULL,
-    started_at_ms            INTEGER NOT NULL,
-    ended_at_ms              INTEGER,
-    settled_received_at_ms   INTEGER,
-    reason                   TEXT,
-    request_id               TEXT,
-    progress_json            TEXT,
-    progress_known_steps     INTEGER NOT NULL DEFAULT 0 CHECK (progress_known_steps >= 0),
-    progress_completed_steps INTEGER NOT NULL DEFAULT 0 CHECK (progress_completed_steps >= 0),
-    progress_observed_at_ms  INTEGER,
-    progress_first_accepted_at_ms INTEGER,
-    progress_received_at_ms  INTEGER,
-    result_text              TEXT,
-    has_result               INTEGER NOT NULL DEFAULT 0 CHECK (has_result IN (0, 1)),
-    result_observed_at_ms    INTEGER,
-    has_usage                INTEGER NOT NULL DEFAULT 0 CHECK (has_usage IN (0, 1)),
-    usage_input_tokens       INTEGER,
-    usage_output_tokens      INTEGER,
-    usage_cache_read_tokens  INTEGER,
-    usage_cache_write_tokens INTEGER,
-    usage_reasoning_tokens   INTEGER,
-    usage_observed_at_ms     INTEGER,
-    PRIMARY KEY (task_id, number),
-    CHECK (number > 0)
-);
-"#;
-
-    #[test]
-    fn the_preceding_round_schema_gains_nullable_tool_metric_columns() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(PRECEDING_TASK_ROUNDS_DDL).unwrap();
-        let id = protocol::TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
-        conn.execute(
-            "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason, \
-             has_result, result_text) VALUES (?1, 1, 100, 300, 'idle', 1, 'done')",
-            params![id.as_str()],
-        )
-        .unwrap();
-
-        initialize(&conn, false).unwrap();
-        let columns = task_round_columns(&conn).unwrap();
-        for expected in ROUND_TOOL_METRIC_COLUMNS {
-            assert!(
-                columns.iter().any(|column| column == expected),
-                "missing migrated column {expected}: {columns:?}"
-            );
-        }
-        let row = crate::rounds::load_round(&conn, &id, 1).unwrap();
-        assert_eq!(row.tool_duration_ms, None);
-        assert_eq!(row.tool_call_count, None);
-        assert_eq!(row.tool_error_count, None);
-        assert_eq!(row.result_text.as_deref(), Some("done"));
-        // Reopening a migrated database is idempotent.
-        initialize(&conn, false).unwrap();
-    }
-
-    const TASKS_DDL: &str = r#"
-CREATE TABLE tasks (
-    id                     TEXT PRIMARY KEY NOT NULL,
-    parent_task_id         TEXT,
-    root_task_id           TEXT NOT NULL,
-    depth                  INTEGER NOT NULL,
-    source_task_id         TEXT,
-    space_id               TEXT NOT NULL,
-    title                  TEXT NOT NULL,
-    definition_json        TEXT NOT NULL,
-    status                 TEXT,
-    owner_worker_id        TEXT,
-    created_by_worker_id   TEXT,
-    cancel_state           TEXT,
-    cancel_reason          TEXT,
-    deliverable_result_markdown TEXT,
-    deliverable_result_sha256 TEXT,
-    deliverable_result_observed_at_ms INTEGER,
-    deliverable_result_recorded_at_ms INTEGER,
-    created_at_ms          INTEGER NOT NULL,
-    updated_at_ms          INTEGER NOT NULL,
-    finished_at_ms         INTEGER,
-    terminal_at_ms         INTEGER,
-    archived_at_ms         INTEGER
-);
-"#;
-
-    fn insert_task_definition_row(conn: &Connection, id: &str, definition_json: &str) {
-        conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
-             created_at_ms, updated_at_ms) VALUES (?1, ?1, 1, 'general', 'title', ?2, 1, 1)",
-            params![id, definition_json],
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn the_preceding_task_definition_json_migrates_to_columns_only_payload() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(TASKS_DDL).unwrap();
-        let legacy = r#"{"title":"Old","prompt":"p","spaceId":"general",
-            "parentTaskId":null,"sourceTaskId":null,"dependencies":[],
-            "tags":["a"],"metadata":{}}"#;
-        insert_task_definition_row(&conn, "ABCDEFGHJKMNPQRS", legacy);
-
-        initialize(&conn, false).unwrap();
-        let raw: String = conn
-            .query_row(
-                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
-        for removed in [
-            "title",
-            "spaceId",
-            "parentTaskId",
-            "sourceTaskId",
-            "dependencies",
-        ] {
-            assert!(value.get(removed).is_none(), "{removed} remains in {value}");
-        }
-        assert_eq!(value["prompt"], "p");
-        assert_eq!(value["tags"][0], "a");
-
-        // Reopening an already migrated database is idempotent.
-        initialize(&conn, false).unwrap();
-        let after: String = conn
-            .query_row(
-                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(after, raw);
-    }
-
-    #[test]
-    fn a_failed_task_definition_migration_rolls_back_and_preserves_legacy_json() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(TASKS_DDL).unwrap();
-        let legacy = r#"{"title":"Old","prompt":"p","spaceId":"general"}"#;
-        insert_task_definition_row(&conn, "ABCDEFGHJKMNPQRS", legacy);
-        insert_task_definition_row(&conn, "ABCDEFGHJKMNPQRT", "not json");
-
-        let error = initialize(&conn, false).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("stored Task definition is unreadable"),
-            "{error}"
-        );
         let kept: String = conn
-            .query_row(
-                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT name FROM spaces WHERE id = 'kept'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
-        assert_eq!(
-            kept, legacy,
-            "the valid row was rolled back with the failure"
-        );
-        let corrupt: String = conn
-            .query_row(
-                "SELECT definition_json FROM tasks WHERE id = 'ABCDEFGHJKMNPQRT'",
-                [],
-                |row| row.get(0),
-            )
+        assert_eq!(kept, "Kept");
+        let prompt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM prompts WHERE id = 'hub'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
-        assert_eq!(corrupt, "not json");
-    }
-
-    const LEGACY_INBOX_DDL: &str = r#"
-CREATE TABLE spaces (
-    id TEXT PRIMARY KEY NOT NULL,
-    name TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
-INSERT INTO spaces VALUES ('general', 'General', 0, 0);
-CREATE TABLE workers (
-    worker_id TEXT PRIMARY KEY NOT NULL,
-    token_sha256 TEXT NOT NULL,
-    revoked INTEGER NOT NULL DEFAULT 0,
-    approval TEXT NOT NULL DEFAULT 'pending',
-    permission_tier TEXT NOT NULL DEFAULT 'worker',
-    name TEXT,
-    inventory_json TEXT,
-    last_seen_at_ms INTEGER,
-    created_at_ms INTEGER NOT NULL,
-    rotated_at_ms INTEGER
-);
-INSERT INTO workers (worker_id, token_sha256, created_at_ms)
-VALUES ('0000000000000000', 'hash', 1);
-CREATE TABLE tasks (
-    id TEXT PRIMARY KEY NOT NULL,
-    space_id TEXT NOT NULL
-);
-INSERT INTO tasks VALUES ('ABCDEFGHJKMNPQRS', 'general');
-CREATE TABLE inbox_messages (
-    id               TEXT PRIMARY KEY NOT NULL,
-    sender_worker_id TEXT NOT NULL REFERENCES workers(worker_id),
-    task_id          TEXT NOT NULL REFERENCES tasks(id),
-    markdown         TEXT NOT NULL,
-    decision_json    TEXT,
-    created_at_ms    INTEGER NOT NULL,
-    read_at_ms       INTEGER,
-    withdrawn_at_ms  INTEGER
-);
-CREATE INDEX idx_inbox_created ON inbox_messages(created_at_ms, id);
-CREATE TABLE inbox_answers (
-    message_id          TEXT PRIMARY KEY NOT NULL REFERENCES inbox_messages(id) ON DELETE CASCADE,
-    choice_id           TEXT,
-    text                TEXT,
-    responder_kind      TEXT NOT NULL CHECK (responder_kind IN ('admin', 'worker')),
-    responder_worker_id TEXT REFERENCES workers(worker_id),
-    answered_at_ms      INTEGER NOT NULL,
-    append_json         TEXT NOT NULL,
-    CHECK ((choice_id IS NOT NULL) + (text IS NOT NULL) = 1),
-    CHECK (
-        (responder_kind = 'admin' AND responder_worker_id IS NULL)
-        OR (responder_kind = 'worker' AND responder_worker_id IS NOT NULL)
-    )
-);
-"#;
-
-    #[test]
-    fn the_preceding_inbox_messages_shape_migrates_to_unified_messages() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(LEGACY_INBOX_DDL).unwrap();
-        conn.execute(
-            "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, decision_json, \
-             created_at_ms, read_at_ms) VALUES ('msg_00000000000000000000000000000001', \
-             '0000000000000000', 'ABCDEFGHJKMNPQRS', 'hello', '{\"choices\":[]}', 10, 20)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO inbox_answers (message_id, choice_id, responder_kind, answered_at_ms, \
-             append_json) VALUES ('msg_00000000000000000000000000000001', 'go', 'admin', 30, '{}')",
-            [],
-        )
-        .unwrap();
-
-        initialize(&conn, false).unwrap();
-        let names = table_names(&conn);
-        assert!(names.contains(&"messages".to_string()));
-        assert!(!names.contains(&"inbox_messages".to_string()));
-        let row: (String, String, String, i64, String) = conn
-            .query_row(
-                "SELECT space_id, sender_kind, visibility, in_inbox, markdown FROM messages \
-                 WHERE id = 'msg_00000000000000000000000000000001'",
-                [],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                    ))
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            row,
-            (
-                "general".into(),
-                "task".into(),
-                "inbox_only".into(),
-                1,
-                "hello".into()
-            )
-        );
-        let answer: (String, String) = conn
-            .query_row(
-                "SELECT choice_id, responder_kind FROM inbox_answers",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(answer, ("go".into(), "admin".into()));
-        // Reopening an already migrated database is idempotent.
-        initialize(&conn, false).unwrap();
-    }
-
-    #[test]
-    fn an_orphaned_legacy_inbox_message_rolls_back_the_messages_cutover() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(LEGACY_INBOX_DDL).unwrap();
-        conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
-        conn.execute(
-            "INSERT INTO inbox_messages (id, sender_worker_id, task_id, markdown, created_at_ms) \
-             VALUES ('msg_00000000000000000000000000000001', '0000000000000000', \
-             'ABCDEFGHJKMNPQRT', 'orphan', 10)",
-            [],
-        )
-        .unwrap();
-        let error = initialize(&conn, false).unwrap_err();
-        assert!(error.to_string().contains("no originating Task"), "{error}");
-        let names = table_names(&conn);
-        assert!(names.contains(&"inbox_messages".to_string()));
-        assert!(!names.contains(&"messages".to_string()));
-    }
-
-    #[test]
-    fn a_failed_round_migration_rolls_back_to_the_old_schema_and_data() {
-        for (progress, usage, needle) in [
-            ("{not json", None, "progress is unreadable"),
-            (
-                r#"{"progress":[]}"#,
-                Some("{not json"),
-                "usage is unreadable",
-            ),
-        ] {
-            let conn = Connection::open_in_memory().unwrap();
-            conn.execute_batch(OLD_TASK_ROUNDS_DDL).unwrap();
-            conn.execute(
-                "INSERT INTO task_rounds (task_id, number, started_at_ms, progress_json, usage_json) \
-                 VALUES (?1, 1, 100, ?2, ?3)",
-                params![
-                    protocol::TaskId::new("ABCDEFGHJKMNPQRS")
-                        .unwrap()
-                        .as_str(),
-                    progress,
-                    usage
-                ],
-            )
-            .unwrap();
-            let error = initialize(&conn, false).unwrap_err();
-            assert!(error.to_string().contains(needle), "{error}");
-            let columns = task_round_columns(&conn).unwrap();
-            assert!(columns.iter().any(|column| column == "usage_json"));
-            assert!(!columns
-                .iter()
-                .any(|column| column == "progress_known_steps"));
-            let kept: Option<String> = conn
-                .query_row("SELECT usage_json FROM task_rounds", [], |row| row.get(0))
-                .unwrap();
-            assert_eq!(kept.as_deref(), usage);
-        }
-    }
-
-    const PRECEDING_PRIORITY_DDL: &str = r#"
-CREATE TABLE spaces (
-    id            TEXT PRIMARY KEY NOT NULL,
-    name          TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
-INSERT INTO spaces (id, name, created_at_ms, updated_at_ms)
-VALUES ('general', 'General', 1, 1);
-CREATE TABLE tasks (
-    id                     TEXT PRIMARY KEY NOT NULL,
-    parent_task_id         TEXT,
-    root_task_id           TEXT NOT NULL,
-    depth                  INTEGER NOT NULL,
-    source_task_id         TEXT REFERENCES tasks(id),
-    space_id               TEXT NOT NULL REFERENCES spaces(id),
-    handle                 TEXT,
-    title                  TEXT NOT NULL,
-    definition_json        TEXT NOT NULL,
-    status                 TEXT,
-    owner_worker_id        TEXT,
-    created_by_worker_id   TEXT,
-    cancel_state           TEXT,
-    cancel_reason          TEXT,
-    deliverable_result_markdown TEXT,
-    deliverable_result_sha256 TEXT,
-    deliverable_result_observed_at_ms INTEGER,
-    deliverable_result_recorded_at_ms INTEGER,
-    created_at_ms          INTEGER NOT NULL,
-    updated_at_ms          INTEGER NOT NULL,
-    finished_at_ms         INTEGER,
-    terminal_at_ms         INTEGER,
-    archived_at_ms         INTEGER
-);
-CREATE TABLE roles (
-    name          TEXT PRIMARY KEY NOT NULL,
-    description   TEXT NOT NULL DEFAULT '',
-    prompt_key    TEXT,
-    space_id      TEXT REFERENCES spaces(id),
-    tags_json     TEXT NOT NULL DEFAULT '[]',
-    routing_json  TEXT NOT NULL DEFAULT '{}',
-    execution_json TEXT NOT NULL DEFAULT '{}',
-    created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
-"#;
-
-    /// A database at the immediately preceding Tasks/`roles` shape (with `handle`, without
-    /// `priority`) gains both `priority` columns in one transaction, defaulting existing
-    /// rows to `normal` (rank 1), and reopens idempotently.
-    #[test]
-    fn the_preceding_tasks_and_roles_gain_priority_columns_with_normal_default() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(PRECEDING_PRIORITY_DDL).unwrap();
-        conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
-             status, created_at_ms, updated_at_ms) \
-             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'old', \
-             '{\"prompt\":\"p\"}', 'queued', 1, 1)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO roles (name, description, created_at_ms, updated_at_ms) \
-             VALUES ('reviewer', '', 1, 1)",
-            [],
-        )
-        .unwrap();
-
-        initialize(&conn, false).unwrap();
-        let columns = table_columns(&conn, "tasks").unwrap();
-        assert!(
-            columns.iter().any(|column| column == "priority"),
-            "{columns:?}"
-        );
-        let roles_columns = table_columns(&conn, "roles").unwrap();
-        assert!(
-            roles_columns.iter().any(|column| column == "priority"),
-            "{roles_columns:?}"
-        );
-        let task_rank: i64 = conn
-            .query_row(
-                "SELECT priority FROM tasks WHERE id = 'ABCDEFGHJKMNPQRS'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(task_rank, 1, "existing Tasks default to normal");
-        let role_rank: i64 = conn
-            .query_row(
-                "SELECT priority FROM roles WHERE name = 'reviewer'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(role_rank, 1, "existing Roles default to normal");
-        let queued_index: Option<String> = conn
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type = 'index' \
-                 AND name = 'idx_tasks_queued_order'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()
-            .unwrap();
-        assert!(
-            queued_index
-                .as_deref()
-                .is_some_and(|sql| sql.contains("priority DESC")),
-            "the migrated database gains the claim-order index: {queued_index:?}"
-        );
-
-        // Reopening an already migrated database is idempotent.
-        initialize(&conn, false).unwrap();
-    }
-
-    #[test]
-    fn the_preceding_schema_backfills_the_search_index_and_reopens_idempotently() {
-        let conn = Connection::open_in_memory().unwrap();
-        initialize(&conn, false).unwrap();
-        conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
-             status, created_at_ms, updated_at_ms) \
-             VALUES ('ABCDEFGHJKMNPQRS', 'ABCDEFGHJKMNPQRS', 1, 'general', 'Legacy task title', \
-             '{}', 'queued', 1, 1)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
-             created_at_ms) VALUES ('msg_00000000000000000000000000000001', 'general', 'admin', \
-             'Legacy space message', 0, 'space', 2)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO messages (id, space_id, sender_kind, markdown, in_inbox, visibility, \
-             created_at_ms) VALUES ('msg_00000000000000000000000000000002', 'general', 'admin', \
-             'Hidden inbox term', 1, 'inbox_only', 3)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO documents (id, space_id, markdown, revision, updated_by_kind, \
-             updated_at_ms) VALUES ('hub:memory', NULL, 'Legacy hub document', 1, 'admin', 4)",
-            [],
-        )
-        .unwrap();
-
-        // Remove the search index to model the immediately preceding database shape.
-        conn.execute_batch(
-            "DROP TRIGGER task_search_ai; DROP TRIGGER task_search_ad; DROP TRIGGER task_search_au; \
-             DROP TRIGGER message_search_ai; DROP TRIGGER message_search_ad; \
-             DROP TRIGGER message_search_au; DROP TRIGGER document_search_ai; \
-             DROP TRIGGER document_search_ad; DROP TRIGGER document_search_au; \
-             DROP TABLE task_search; DROP TABLE message_search; DROP TABLE document_search;",
-        )
-        .unwrap();
-
-        initialize(&conn, false).unwrap();
-        let count = |table: &str, term: &str| -> i64 {
-            conn.query_row(
-                &format!("SELECT COUNT(*) FROM {table} WHERE {table} MATCH '{term}'"),
-                [],
-                |row| row.get(0),
-            )
-            .unwrap()
-        };
-        assert_eq!(count("task_search", "legacy"), 1);
-        assert_eq!(count("message_search", "legacy"), 1);
-        assert_eq!(count("message_search", "hidden"), 0);
-        assert_eq!(count("document_search", "legacy"), 1);
-
-        // The recreated triggers keep indexing subsequent writes, and reopening is idempotent.
-        conn.execute(
-            "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
-             status, created_at_ms, updated_at_ms) \
-             VALUES ('ABCDEFGHJKMNPQRT', 'ABCDEFGHJKMNPQRT', 1, 'general', 'Fresh trigger title', \
-             '{}', 'queued', 5, 5)",
-            [],
-        )
-        .unwrap();
-        assert_eq!(count("task_search", "trigger"), 1);
-        initialize(&conn, false).unwrap();
-        assert_eq!(count("task_search", "legacy"), 1);
-        assert_eq!(count("task_search", "trigger"), 1);
+        assert_eq!(prompt, 1);
+        assert!(is_myrlet_database(&conn).unwrap());
     }
 
     #[test]
@@ -2475,96 +1221,5 @@ CREATE TABLE roles (
                 .unwrap();
             assert_eq!(matched, 1, "{table} must be aligned after recovery");
         }
-    }
-
-    #[test]
-    fn the_active_handle_index_is_rebuilt_for_failed_terminals() {
-        let conn = Connection::open_in_memory().unwrap();
-        initialize(&conn, false).unwrap();
-        conn.execute_batch(
-            "DROP INDEX idx_tasks_space_active_handle; \
-             CREATE UNIQUE INDEX idx_tasks_space_active_handle ON tasks(space_id, handle) \
-             WHERE handle IS NOT NULL AND status NOT IN ('finished', 'cancelled');",
-        )
-        .unwrap();
-        initialize(&conn, false).unwrap();
-        let sql: String = conn
-            .query_row(
-                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_tasks_space_active_handle'",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(sql.contains("failed"), "{sql}");
-    }
-
-    #[test]
-    fn the_preceding_hub_settings_shape_gains_nullable_runtime_columns() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE hub_settings ( \
-                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1), \
-                require_worker_approval INTEGER NOT NULL, \
-                web_admin_token_hash TEXT \
-             ); \
-             INSERT INTO hub_settings VALUES (1, 0, 'kept-verifier');",
-        )
-        .unwrap();
-        initialize(&conn, false).unwrap();
-        let columns = table_columns(&conn, "hub_settings").unwrap();
-        for expected in [
-            "archive_retention_days",
-            "mcp_mode",
-            "mcp_allow_admin_token",
-            "mcp_oauth_allowed_subjects_json",
-            "mcp_oauth_allowed_emails_json",
-        ] {
-            assert!(
-                columns.iter().any(|column| column == expected),
-                "{expected}"
-            );
-        }
-        type HubSettingsRow = (
-            i64,
-            String,
-            Option<i64>,
-            Option<String>,
-            Option<i64>,
-            Option<String>,
-            Option<String>,
-        );
-        let row: HubSettingsRow = conn
-            .query_row(
-                "SELECT require_worker_approval, web_admin_token_hash, archive_retention_days, \
-                        mcp_mode, mcp_allow_admin_token, mcp_oauth_allowed_subjects_json, \
-                        mcp_oauth_allowed_emails_json \
-                 FROM hub_settings WHERE singleton = 1",
-                [],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        row.get(1)?,
-                        row.get(2)?,
-                        row.get(3)?,
-                        row.get(4)?,
-                        row.get(5)?,
-                        row.get(6)?,
-                    ))
-                },
-            )
-            .unwrap();
-        assert_eq!(row.0, 0);
-        assert_eq!(row.1, "kept-verifier");
-        assert_eq!(row.2, None);
-        assert_eq!(row.3, None);
-        assert_eq!(row.4, None);
-        assert_eq!(row.5, None);
-        assert_eq!(row.6, None);
-        // Reopening is idempotent.
-        initialize(&conn, false).unwrap();
-        assert_eq!(
-            table_columns(&conn, "hub_settings").unwrap().len(),
-            columns.len()
-        );
     }
 }
