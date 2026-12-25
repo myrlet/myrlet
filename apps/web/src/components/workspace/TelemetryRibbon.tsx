@@ -9,7 +9,7 @@ import { useTaskClock } from "../../state/TaskClockContext";
 export function scopeTelemetry(tasks: readonly SnapshotTaskSummary[], now: number, observations?: ReadonlyMap<string, Sample>) {
   let active = 0, wall = 0, read = 0, input = 0, done = 0, total = 0;
   for (const task of tasks) {
-    if (task.kind !== "execution" || task.status === "draft") continue;
+    if (task.status === "draft") continue;
     total++;
     if (task.status === "finished") done++;
     const { usage } = task.rounds;

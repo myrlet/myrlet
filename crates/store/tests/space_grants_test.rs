@@ -245,8 +245,8 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         .unwrap_err();
     assert!(matches!(error, StoreError::NotFound), "{error:?}");
     assert_eq!(
-        store.get_task(task_id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(task_id.clone()).await.unwrap().status,
+        TaskStatus::Queued
     );
 
     // A read grant still does not admit a claim; collaborate does.
@@ -334,10 +334,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         .await
         .unwrap();
     let finished = store.get_task(task_id.clone()).await.unwrap();
-    assert_eq!(
-        finished.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(finished.status, TaskStatus::Finished);
     assert!(store
         .worker_task_read(worker.clone(), task_id.clone())
         .await
@@ -358,8 +355,8 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
         .unwrap_err();
     assert!(matches!(error, StoreError::NotFound), "{error:?}");
     assert_eq!(
-        store.get_task(next).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(next).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 

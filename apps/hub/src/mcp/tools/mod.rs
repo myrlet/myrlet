@@ -1,7 +1,7 @@
 //! In-process execution of the shared MCP tool catalog against Hub state.
 //!
 //! Admin/OAuth tools run directly against the Hub store and service helpers with an Admin
-//! coordination principal; Worker-execution tools live in [`worker`] and run with the
+//! management principal; Worker-execution tools live in [`worker`] and run with the
 //! authenticated Worker principal. `mcp.mode` controls which tools are reachable.
 //! Validation failures become `isError: true` tool results, matching the stdio MCP server.
 

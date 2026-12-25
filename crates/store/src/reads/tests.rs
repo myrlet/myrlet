@@ -428,7 +428,7 @@ fn task_rows_are_read_by_column_name_not_position() {
         .query_row(&sql, [id.as_str()], crate::task_row::task_row)
         .unwrap();
     assert_eq!(row.id, id);
-    assert_eq!(row.status, Some(TaskStatus::Queued));
+    assert_eq!(row.status, TaskStatus::Queued);
     assert_eq!(row.title, "seeded");
 }
 
@@ -804,7 +804,7 @@ fn summary_reads_select_only_the_narrow_projection() {
 }
 
 /// The three wire projections share one derived Task view: common fields, ordering, and
-/// coordination state agree across list/snapshot summaries, full records, and related reads.
+/// status agree across list/snapshot summaries, full records, and related reads.
 #[test]
 fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     let conn = Connection::open_in_memory().unwrap();
@@ -854,7 +854,7 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     assert_eq!(summary.parent_task_id, record.task.parent_task_id);
     assert_eq!(summary.depth, record.depth);
     assert_eq!(summary.title, record.task.title);
-    assert_eq!(summary.state, record.state);
+    assert_eq!(summary.status, record.status);
     assert_eq!(summary.dependencies, record.task.dependencies);
     assert_eq!(summary.blocked_by, record.blocked_by);
     assert_eq!(summary.created_at_ms, record.created_at_ms);
@@ -864,7 +864,7 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     assert_eq!(related.parent_task_id, record.task.parent_task_id);
     assert_eq!(related.depth, record.depth);
     assert_eq!(related.title, record.task.title);
-    assert_eq!(related.state, record.state);
+    assert_eq!(related.status, record.status);
     assert_eq!(related.dependencies, record.task.dependencies);
     assert_eq!(related.blocked_by, record.blocked_by);
 }

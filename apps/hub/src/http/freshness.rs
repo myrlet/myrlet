@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskRecord, TaskState, WorkerId};
+use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskRecord, TaskStatus, WorkerId};
 
 use crate::state::HubState;
 
@@ -32,7 +32,7 @@ impl TaskFreshness {
             task.claimed_worker_id.as_ref(),
             &task.id,
             task.claim_released_at_ms,
-            task.state,
+            task.status,
         );
     }
 
@@ -42,7 +42,7 @@ impl TaskFreshness {
             summary.claimed_worker_id.as_ref(),
             &summary.id,
             summary.claim_released_at_ms,
-            summary.state,
+            summary.status,
         );
     }
 
@@ -71,13 +71,13 @@ impl TaskFreshness {
         claimed_worker: Option<&WorkerId>,
         task_id: &TaskId,
         claim_released_at_ms: Option<i64>,
-        state: TaskState,
+        status: TaskStatus,
     ) -> (bool, bool) {
         let Some(worker) = claimed_worker else {
             return (false, false);
         };
         let online = self.online.contains(worker);
-        let actionable = claim_released_at_ms.is_none() && !state.is_terminal();
+        let actionable = claim_released_at_ms.is_none() && !status.is_terminal();
         let control = actionable && self.live.contains(&(worker.clone(), task_id.clone()));
         (online, control)
     }

@@ -128,55 +128,12 @@ impl<'de> Deserialize<'de> for TaskHandle {
     }
 }
 
-/// Submission chooses the kind once. Parentage never determines it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TaskKind {
-    #[default]
-    Execution,
-    Coordination,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CoordinationState {
-    Pending,
-    Active,
-    Finished,
-}
-
-/// Flattened onto each read projection. Only executions have a lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "status", rename_all = "camelCase")]
-pub enum TaskState {
-    Execution(TaskStatus),
-    Coordination(CoordinationState),
-}
-
-impl TaskState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Execution(status) => status.as_str(),
-            Self::Coordination(CoordinationState::Pending) => "pending",
-            Self::Coordination(CoordinationState::Active) => "active",
-            Self::Coordination(CoordinationState::Finished) => "finished",
-        }
-    }
-    pub fn is_terminal(self) -> bool {
-        match self {
-            Self::Execution(status) => status.is_terminal(),
-            Self::Coordination(state) => state == CoordinationState::Finished,
-        }
-    }
-}
-
 /// The ten Hub-owned Task states. `finished` is ordinary completion, `failed` is an abnormal
 /// termination, and `cancelled` is explicit cancellation; none is a success/failure verdict.
 ///
 /// `draft | held | queued` are the unclaimed lifecycle; `starting | running | idle |
 /// closing` are the claimed execution lifecycle, each backed by a serialized Worker
-/// lifecycle report; `finished | failed | cancelled` are terminal. Coordination groups keep their
-/// own derived state and never enter this enum's execution states.
+/// lifecycle report; `finished | failed | cancelled` are terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskStatus {
@@ -611,8 +568,6 @@ impl TaskDefinitionPresence {
     bound(deserialize = "R: serde::de::DeserializeOwned")
 )]
 struct TaskDefinitionSeed<R> {
-    #[serde(default)]
-    kind: TaskKind,
     client_ref: Option<String>,
     parent_task_id: Option<R>,
     source_task_id: Option<TaskId>,
@@ -667,7 +622,6 @@ impl<R> TaskDefinitionSeed<R> {
             })
             .transpose()?;
         Ok(TaskDefinition {
-            kind: self.kind,
             client_ref: self.client_ref,
             parent_task_id: self.parent_task_id,
             source_task_id: self.source_task_id,
@@ -697,8 +651,6 @@ impl<R> TaskDefinitionSeed<R> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", bound(serialize = "R: Serialize"))]
 pub struct TaskDefinition<R = TaskId> {
-    #[serde(default)]
-    pub kind: TaskKind,
     pub client_ref: Option<String>,
     pub parent_task_id: Option<R>,
     pub source_task_id: Option<TaskId>,
@@ -753,10 +705,8 @@ impl<R> TaskDefinition<R> {
     /// Executor kind. Shared by wakeup, claim admission, eligibility diagnostics and the
     /// Admin `claimableTaskIds` projection so they can never disagree.
     pub fn is_supported_by(&self, inventory: &WorkerInventory) -> bool {
-        self.kind == TaskKind::Execution
-            && self
-                .routing
-                .is_supported_by(inventory, self.execution.completion_policy)
+        self.routing
+            .is_supported_by(inventory, self.execution.completion_policy)
     }
 }
 
@@ -862,17 +812,7 @@ fn remove_absent(map: &mut serde_json::Map<String, serde_json::Value>, key: &str
 
 impl<R: AsRef<str>> TaskDefinition<R> {
     fn validate_executable(&self) -> Result<(), TaskValidationError> {
-        if self.kind == TaskKind::Coordination
-            && (!self.dependencies.is_empty()
-                || self.priority != TaskPriority::Normal
-                || self.execution != TaskExecution::default()
-                || self.routing != TaskRouting::default()
-                || self.role.is_some()
-                || self.handle.is_some())
-        {
-            return Err(TaskValidationError::InvalidCoordination);
-        }
-        self.validate_common(self.kind == TaskKind::Execution)
+        self.validate_common(true)
     }
 
     fn validate_common(&self, require_prompt: bool) -> Result<(), TaskValidationError> {
@@ -942,11 +882,7 @@ impl<R: AsRef<str>> TaskDefinition<R> {
 impl TaskDefinition<TaskId> {
     /// The definition for a business retry: a brand-new Task repeating `source` without its
     /// submission-only `clientRef`, `role`, or `handle`, linked back through `sourceTaskId`.
-    /// A Coordination Task is never retryable.
     pub fn retry_from(source: Self, source_task_id: TaskId) -> Result<Self, &'static str> {
-        if source.kind == TaskKind::Coordination {
-            return Err("retry requires an execution task");
-        }
         Ok(Self {
             client_ref: None,
             source_task_id: Some(source_task_id),
@@ -964,18 +900,11 @@ impl TaskDefinition<TaskId> {
     /// Validate a draft definition: every bound applies, but a draft may keep a blank prompt
     /// until it is triggered. A triggered draft requires the complete executable definition.
     pub fn validate_draft(&self) -> Result<(), TaskValidationError> {
-        if self.kind == TaskKind::Coordination {
-            return Err(TaskValidationError::InvalidCoordination);
-        }
         self.validate_common(false)
     }
 
-    /// Validate a standalone Schedule template: a Schedule releases ordinary execution
-    /// Tasks, so coordination definitions are not valid fireable templates.
+    /// Validate a standalone Schedule template.
     pub fn validate_schedule(&self) -> Result<(), TaskValidationError> {
-        if self.kind != TaskKind::Execution {
-            return Err(TaskValidationError::ScheduleRequiresExecution);
-        }
         self.validate()
     }
 }
@@ -983,9 +912,9 @@ impl TaskDefinition<TaskId> {
 impl TaskDefinition<TaskReference> {
     /// Validate one raw bundle task before local `clientRef` resolution.
     pub fn validate_bundle(&self) -> Result<(), TaskValidationError> {
-        if self.role.is_some() && self.kind != TaskKind::Coordination {
+        if self.role.is_some() {
             // Role resolution may compose the Named Prompt before the Hub validates the
-            // resolved executable snapshot. Coordination Tasks still cannot use a Role.
+            // resolved executable snapshot.
             self.validate_common(false)
         } else {
             self.validate_executable()
@@ -1012,10 +941,6 @@ pub fn default_space_id() -> SpaceId {
 /// Rejection reasons for an invalid [`TaskDefinition`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TaskValidationError {
-    #[error("coordination tasks cannot specify dependencies, routing, or execution")]
-    InvalidCoordination,
-    #[error("schedules require an execution task definition")]
-    ScheduleRequiresExecution,
     #[error("title must not be empty")]
     EmptyTitle,
     #[error("title exceeds the maximum length")]
@@ -1088,8 +1013,7 @@ pub struct TaskRecord {
     pub id: TaskId,
     pub root_task_id: TaskId,
     pub depth: u8,
-    #[serde(flatten)]
-    pub state: TaskState,
+    pub status: TaskStatus,
     /// Stored owner; `null` for a Task submitted by the Admin.
     pub owner_worker_id: Option<WorkerId>,
     /// Immutable audit provenance: the Worker that created the Task, or `null` for Admin.
@@ -1162,7 +1086,7 @@ pub struct TaskRecord {
 
 /// Limited one-hop projection of a Task related to a Worker's assigned Task.
 ///
-/// It carries only coordination identifiers, title, status, and hierarchy/dependency
+/// It carries only relationship identifiers, title, status, and hierarchy/dependency
 /// relationships. A worker-tier read never receives the related Task's prompt, input,
 /// metadata, claim, Progress, Result, Summary, run record, or Activity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1176,8 +1100,7 @@ pub struct RelatedTaskSummary {
     #[serde(default)]
     pub blocked_by: Vec<BlockingDependency>,
     pub title: String,
-    #[serde(flatten)]
-    pub state: TaskState,
+    pub status: TaskStatus,
 }
 
 /// `task.owner_changed` event payload, written on every takeover.
@@ -1221,7 +1144,6 @@ mod tests {
     #[test]
     fn draft_definitions_accept_a_title_only_but_executable_ones_do_not() {
         let draft = TaskDefinition {
-            kind: Default::default(),
             title: "Center the empty canvas".into(),
             prompt: String::new(),
             client_ref: None,
@@ -1257,15 +1179,13 @@ mod tests {
     }
 
     #[test]
-    fn schedule_templates_require_an_execution_definition() {
+    fn schedule_templates_require_a_complete_definition() {
         let execution = definition();
         assert_eq!(execution.validate_schedule(), Ok(()));
-        let coordination: TaskDefinition =
-            serde_json::from_str(r#"{"kind":"coordination","title":"Group"}"#).unwrap();
-        assert_eq!(coordination.validate(), Ok(()));
+        let draft: TaskDefinition = serde_json::from_str(r#"{"title":"Group"}"#).unwrap();
         assert_eq!(
-            coordination.validate_schedule(),
-            Err(TaskValidationError::ScheduleRequiresExecution)
+            draft.validate_schedule(),
+            Err(TaskValidationError::EmptyPrompt)
         );
     }
 
@@ -1283,14 +1203,19 @@ mod tests {
         assert_eq!(retry.handle, None);
         assert_eq!(retry.title, "Verify the build");
         assert_eq!(retry.prompt, "Run the test suite.");
+    }
 
-        let coordination: TaskDefinition =
-            serde_json::from_str(r#"{"title":"group","kind":"coordination"}"#).unwrap();
-        let other = TaskId::new("ABCDEFGHJKMNPQRT").unwrap();
-        assert_eq!(
-            TaskDefinition::retry_from(coordination, other).unwrap_err(),
-            "retry requires an execution task"
-        );
+    #[test]
+    fn removed_coordination_kind_is_rejected_on_the_wire() {
+        for raw in [
+            r#"{"kind":"execution","title":"t","prompt":"p"}"#,
+            r#"{"kind":"coordination","title":"t","prompt":"p"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<TaskDefinition>(raw).is_err(),
+                "{raw}"
+            );
+        }
     }
 
     #[test]

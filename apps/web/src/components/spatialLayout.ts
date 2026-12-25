@@ -100,7 +100,7 @@ function draftGroup(
     return { rootId, root: anchor, tasks: layoutOrder, ended, collapsed, nodes: [], width: NODE_WIDTH, height: ENDED_ROW_HEIGHT };
   }
   if (collapsed) {
-    const anchorHeight = nodeHeightFor(anchor);
+    const anchorHeight = nodeHeightFor(anchor.status);
     return {
       ended, collapsed, rootId: anchor.id,
       root: anchor,
@@ -140,17 +140,17 @@ function draftGroup(
     const middle = Math.ceil(layer.length / 2);
     return [ordered.slice(0, middle), ordered.slice(middle)];
   });
-  const stackHeight = spread ? Math.max(...lanes.map(lane => lane.length * (Math.max(...lane.map(nodeHeightFor)) + TREE_GAP_Y))) : 0;
+  const stackHeight = spread ? Math.max(...lanes.map(lane => lane.length * (Math.max(...lane.map(task => nodeHeightFor(task.status))) + TREE_GAP_Y))) : 0;
   const nodes: AtlasNode[] = [];
   let contentHeight = 0;
   lanes.forEach((layer, column) => {
     const x = GROUP_PADDING + column * (NODE_WIDTH + TREE_GAP_X);
     // The aligned row gaps carry links past the second lane. Centre the
     // upstream and downstream stacks on their shared branch point.
-    const rowHeight = Math.max(...layer.map(nodeHeightFor));
+    const rowHeight = Math.max(...layer.map(task => nodeHeightFor(task.status)));
     let y = spread ? Math.max(0, (stackHeight - layer.length * (rowHeight + TREE_GAP_Y)) / 2) : 0;
     for (const task of layer) {
-      const height = nodeHeightFor(task);
+      const height = nodeHeightFor(task.status);
       const top = y + (spread ? (rowHeight - height) / 2 : 0);
       nodes.push({ task, x, y: GROUP_HEADER_HEIGHT + GROUP_PADDING / 2 + top });
       contentHeight = Math.max(contentHeight, top + height);
@@ -179,8 +179,8 @@ function draftGroup(
  * the card in its existing slot, including a Worker moving in and out of Idle. */
 export function placementPriority(task: SnapshotTaskSummary): number {
   switch (task.status) {
-    case "running": case "starting": case "closing": case "active": return 0;
-    case "queued": case "held": case "pending": return 1;
+    case "running": case "starting": case "closing": return 0;
+    case "queued": case "held": return 1;
     case "idle": return 2;
     case "finished": case "cancelled": return 4;
     default: return 3;
@@ -266,7 +266,7 @@ export function buildSpatialLayout(
     for (const run of separate ? runs : [standalone]) {
       for (let i = 0; i < run.length; i += used) {
         const tasks = run.slice(i, i + used);
-        grid.push({ tasks, height: Math.max(...tasks.map(nodeHeightFor)) });
+        grid.push({ tasks, height: Math.max(...tasks.map(task => nodeHeightFor(task.status))) });
       }
     }
     return grid;

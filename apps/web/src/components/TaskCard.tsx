@@ -93,11 +93,10 @@ export const TaskCard = memo(function TaskCard({
       data-density={density}
       data-reading={readout ? true : undefined}
       data-status={m.status}
-      data-kind={m.kind}
       data-arrival={pulses.has(m.id) || undefined}
     >
       <div className="triage-head">
-        <TaskCardStatus state={m} stale={m.signal.tone === "stale"} />
+        <TaskCardStatus state={m.status} stale={m.signal.tone === "stale"} />
         {!compactRun && <RoundNumber model={m} />}
         <PriorityMark priority={m.priority} />
         {pendingDecisions > 0 && (
@@ -183,7 +182,7 @@ export const TaskCard = memo(function TaskCard({
       {!compactRun && showMetrics && <CardMetrics model={m} detailed={detailed} planShown={planShown} />}
       <div className="triage-footer flex items-center gap-1 text-muted">
         <CardCopy id={m.id} handle={m.handle} />
-        {!compactRun && !showOutputs && m.kind === "execution" && (status !== "finished" || summaryOnly) && (
+        {!compactRun && !showOutputs && (status !== "finished" || summaryOnly) && (
           <CardPullRequests links={m.links} compactReview={!expanded} limit={expanded && !tileSize ? 4 : 1} />
         )}
         {!compactRun && source && inspect && <button type="button" className="retry-link truncate" onPointerDown={e => e.stopPropagation()}

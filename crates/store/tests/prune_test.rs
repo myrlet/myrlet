@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use protocol::{
     sha256_hex, ArchiveMetadata, CancelTaskRequest, CreateSpaceRequest, Dependency, LifecycleEvent,
     LifecycleReport, LocalAdminCommand, PruneSummary, PutDocumentRequest, PutPromptRequest,
-    PutRoleRequest, RoleName, RoundEndReason, SpaceId, TaskId, TaskState, TaskStatus, WorkerId,
+    PutRoleRequest, RoleName, RoundEndReason, SpaceId, TaskId, TaskStatus, WorkerId,
     WorkerInventory,
 };
 use rusqlite::{Connection, OptionalExtension};
@@ -361,8 +361,8 @@ async fn dry_run_reports_eligible_work_without_any_side_effect() {
         );
     }
     assert_eq!(
-        store.get_task(fresh).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Queued)
+        store.get_task(fresh).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -513,28 +513,28 @@ async fn real_prune_cleans_old_terminal_archives_and_protects_active_tasks() {
     }
 
     assert_eq!(
-        store.get_task(running.clone()).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Running)
+        store.get_task(running.clone()).await.unwrap().status,
+        TaskStatus::Running
     );
     assert_eq!(
-        store.get_task(idle_task.clone()).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Idle)
+        store.get_task(idle_task.clone()).await.unwrap().status,
+        TaskStatus::Idle
     );
     assert_eq!(
-        store.get_task(queued.clone()).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Queued)
+        store.get_task(queued.clone()).await.unwrap().status,
+        TaskStatus::Queued
     );
     assert_eq!(
-        store.get_task(held.clone()).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Held)
+        store.get_task(held.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     assert_eq!(
-        store.get_task(old_failed.clone()).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Failed)
+        store.get_task(old_failed.clone()).await.unwrap().status,
+        TaskStatus::Failed
     );
     assert_eq!(
-        store.get_task(old_cancelled.clone()).await.unwrap().state,
-        TaskState::Execution(TaskStatus::Cancelled)
+        store.get_task(old_cancelled.clone()).await.unwrap().status,
+        TaskStatus::Cancelled
     );
 
     let rerun = store.prune(OLDER_THAN_MS, false, PRUNE_NOW).await.unwrap();

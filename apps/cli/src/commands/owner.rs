@@ -1,4 +1,4 @@
-//! Owner coordination primitives.
+//! Owner Task management primitives.
 
 use std::io::Write;
 

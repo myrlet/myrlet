@@ -1,7 +1,9 @@
 //! Worker-scoped Task reads: the one-hop authorization boundary, deterministic bounded
 //! related summaries, and the indexes that keep the lookup cheap.
 
-use protocol::{CreateSpaceRequest, PermissionTier, SpaceId, TaskId, TaskReadResponse, WorkerId};
+use protocol::{
+    CreateSpaceRequest, PermissionTier, SpaceId, TaskId, TaskReadResponse, TaskStatus, WorkerId,
+};
 use store::HubStore;
 
 #[path = "common/mod.rs"]
@@ -199,10 +201,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .unwrap()
         .expect("a finished claim still assigns the Task");
     let TaskReadResponse::Full { task, .. } = after_finish;
-    assert_eq!(
-        task.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Finished)
-    );
+    assert_eq!(task.status, TaskStatus::Finished);
 }
 
 #[tokio::test]

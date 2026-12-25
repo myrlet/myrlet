@@ -75,7 +75,7 @@ describe("Relations completeness", () => {
     expect(screen.queryByText(/Standalone task/i)).toBeNull();
   });
 
-  it("labels a coordination parent with its served group state", () => {
+  it("labels a parent with its served status", () => {
     const child = makeTaskRecord("EEEEEE0000000005", {
       status: "running",
       task: { parentTaskId: "FFFFFF0000000006" },
@@ -84,10 +84,10 @@ describe("Relations completeness", () => {
       <Relations
         task={child}
         tree={null}
-        snapshotTasks={[makeSnapshot("FFFFFF0000000006", { kind: "coordination", status: "active", title: "Release" })]}
+        snapshotTasks={[makeSnapshot("FFFFFF0000000006", { status: "running", title: "Release" })]}
       />,
     );
-    expect(screen.getByRole("button", { name: "Open parent Task Release · FFFFFF0000000006 (Group active)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open parent Task Release · FFFFFF0000000006 (Running)" })).toBeTruthy();
   });
 });
 

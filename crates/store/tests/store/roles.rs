@@ -168,10 +168,8 @@ async fn submit_resolves_role_defaults_into_an_immutable_task_snapshot() {
         .await
         .unwrap()
         .0
-        .status
-        .as_ref()
-        .map(|_| ());
-    assert!(record.is_some());
+        .status;
+    assert_eq!(record, TaskStatus::Queued);
     let task = store.list_tasks(list_limit(1)).await.unwrap().tasks;
     assert_eq!(task.len(), 1);
     let record = store.get_task(task[0].id.clone()).await.unwrap();
@@ -346,7 +344,7 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
         .await
         .unwrap()
         .0;
-    assert_eq!(other.status, Some(TaskStatus::Queued));
+    assert_eq!(other.status, TaskStatus::Queued);
 
     // Cancellation frees the handle for reuse in the same Space.
     store
@@ -370,52 +368,8 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
         .await
         .unwrap()
         .0;
-    assert_eq!(reused.status, Some(TaskStatus::Queued));
+    assert_eq!(reused.status, TaskStatus::Queued);
     let _ = ops;
-}
-
-#[tokio::test]
-async fn coordination_tasks_reject_handle_and_role() {
-    let store = HubStore::open_in_memory().unwrap();
-    create_reviews_space(&store).await;
-    store
-        .put_role(
-            RoleName::new("reviewer").unwrap(),
-            role_request(serde_json::json!({"description": "valid"})),
-            T0,
-        )
-        .await
-        .unwrap();
-
-    for (key, body) in [
-        (
-            "coord-handle",
-            serde_json::json!({"kind": "coordination", "title": "Group", "handle": "grp"}),
-        ),
-        (
-            "coord-role",
-            serde_json::json!({"kind": "coordination", "title": "Group", "role": "reviewer"}),
-        ),
-        (
-            "coord-role-handle",
-            serde_json::json!({
-                "kind": "coordination",
-                "title": "Group",
-                "role": "reviewer",
-                "handle": "grp"
-            }),
-        ),
-    ] {
-        let definition: TaskDefinition = serde_json::from_value(body).unwrap();
-        let error = store
-            .create_task(key.into(), definition, Coordinator::Admin, T0)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, StoreError::InvalidInput(_)),
-            "{key}: {error:?}"
-        );
-    }
 }
 
 #[tokio::test]

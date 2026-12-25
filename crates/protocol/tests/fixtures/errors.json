@@ -20,23 +20,15 @@
     }
   },
   {
-    "request": "POST /v1/tasks with kind coordination and dependencies, routing or execution; POST /v1/tasks/drafts with kind coordination",
+    "request": "POST /v1/tasks or PATCH /v1/tasks/{id} naming a non-sibling in dependencies",
     "status": 400,
     "body": {
       "error": "InvalidInput",
-      "message": "coordination tasks cannot specify dependencies, routing, or execution"
+      "message": "dependencies must be siblings"
     }
   },
   {
-    "request": "POST /v1/tasks or PATCH /v1/tasks/{id} naming a coordination Task or a non-sibling in dependencies",
-    "status": 400,
-    "body": {
-      "error": "InvalidInput",
-      "message": "dependencies must be execution siblings"
-    }
-  },
-  {
-    "request": "POST /v1/tasks/{id}/cancel, /trigger or /control on a coordination Task",
+    "request": "POST /v1/tasks/{id}/cancel, /trigger or /control on a Task in a non-terminal-disallowed state",
     "status": 409,
     "body": {
       "error": "InvalidTransition",

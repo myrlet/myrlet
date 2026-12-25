@@ -39,8 +39,8 @@ const EMPTY_PLAN: TaskProgressPresentation = {
 };
 
 /**
- * `status` is the execution status; a coordination Task passes `null` and
- * reports no Progress. `rounds` is the Hub's derived statistics for the Task.
+ * `status` is the Task status, or `null` when no status is available. `rounds`
+ * is the Hub's derived statistics for the Task.
  */
 export function progressPresentation(
   rounds: RoundStats | null,

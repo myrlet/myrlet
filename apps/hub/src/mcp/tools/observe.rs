@@ -7,7 +7,7 @@ use protocol::{
     build_owner_brief, is_inbox_attention, mentions_owner_or_admin, Document, DocumentSlot,
     EmptyArgs, EventName, InboxCursor, InboxMessage, OwnerBriefArgs, OwnerBriefInboxScan,
     OwnerBriefInboxStep, SnapshotWorker, SpaceId, SpaceMessage, SpaceMessageCursor, TaskId,
-    TaskState, TaskStatus, WatchAttentionArgs, WatchChatMention, WatchDecision, WatchInboxMessage,
+    TaskStatus, WatchAttentionArgs, WatchChatMention, WatchDecision, WatchInboxMessage,
     WatchTerminal, WatchWorkerTracker, WorkerListResponse, MAX_INBOX_LIMIT,
     MAX_SPACE_MESSAGE_LIMIT, MAX_TASK_LIST_LIMIT, OWNER_BRIEF_INBOX_TIME_BUDGET_MS,
 };
@@ -136,7 +136,7 @@ impl AttentionWatcher {
         let terminals: Vec<WatchTerminal> = current_failed
             .iter()
             .filter(|id| !self.failed.contains(*id))
-            .map(|id| WatchTerminal::task(id.to_string(), TaskState::Execution(TaskStatus::Failed)))
+            .map(|id| WatchTerminal::task(id.to_string(), TaskStatus::Failed))
             .collect();
         self.failed = current_failed;
 

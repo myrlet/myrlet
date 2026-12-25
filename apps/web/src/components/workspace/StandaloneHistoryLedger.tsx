@@ -81,7 +81,7 @@ export function StandaloneHistoryLedger({
   }
   const [archiveChoice, setIncluded] = useState<boolean | null>(null);
   const included = archiveChoice ?? onlyArchived;
-  const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, taskStateMeta(task).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
+  const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, taskStateMeta(task.status).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
   const finishedRows = finished.filter(matches);
   const cancelledRows = cancelled.filter(matches);
   const matchesCount = finishedRows.length + cancelledRows.length;
@@ -181,9 +181,6 @@ export function StandaloneHistoryLedger({
           {model.archived && <span className="history-archive" title="Archived">
             <Archive size={12} aria-hidden /><span className="visually-hidden">Archived </span>
           </span>}
-          {task.kind === "coordination" && (
-            <span className="list-panel-archived-tag" title={taskStateMeta(task).description}>Group</span>
-          )}
           {task.status === "failed" && <strong>Failed</strong>}
           <span className="history-task-name" title={model.title}>{model.title}</span> {warning && <small className="history-ledger-warn" title={CANCEL_STATE_LABELS[warning]}>{warning === "uncertain" ? "Uncertain" : "Failed"}</small>}
         </span>

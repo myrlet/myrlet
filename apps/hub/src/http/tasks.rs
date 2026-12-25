@@ -41,7 +41,7 @@ pub async fn create_task(
                 .create_task(key, definition, owner, now_ms())
                 .await?;
             state.publish_events(events);
-            let eligible = record.status == Some(TaskStatus::Queued);
+            let eligible = record.status == TaskStatus::Queued;
             if eligible {
                 request_wakeup(&state);
             }

@@ -4,7 +4,6 @@
       "id": "ABCDEFGHJKMNPQ02",
       "rootTaskId": "ABCDEFGHJKMNPQ00",
       "depth": 2,
-      "kind": "execution",
       "status": "idle",
       "ownerWorkerId": null,
       "createdByWorkerId": null,
@@ -14,7 +13,6 @@
       "archivedAtMs": null,
       "finishedAtMs": null,
       "task": {
-        "kind": "execution",
         "clientRef": "verify",
         "parentTaskId": "ABCDEFGHJKMNPQ00",
         "sourceTaskId": null,
@@ -102,8 +100,7 @@
         "dependencies": [],
         "blockedBy": [],
         "title": "Release 0.1.0",
-        "kind": "coordination",
-        "status": "active"
+        "status": "finished"
       },
       {
         "id": "ABCDEFGHJKMNPQ01",
@@ -112,7 +109,6 @@
         "dependencies": [],
         "blockedBy": [],
         "title": "Build release artifacts",
-        "kind": "execution",
         "status": "finished"
       },
       {
@@ -133,7 +129,6 @@
           }
         ],
         "title": "Publish release notes",
-        "kind": "execution",
         "status": "held"
       }
     ],

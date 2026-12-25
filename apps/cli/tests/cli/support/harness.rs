@@ -1251,7 +1251,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                             StatusCode::FORBIDDEN,
                             Json(json!({
                                 "error": "Forbidden",
-                                "message": "the owner or admin tier is required for coordination",
+                                "message": "the owner or admin tier is required for Task management",
                                 "requiredTier": "owner",
                                 "currentTier": "worker",
                             })),
@@ -1480,7 +1480,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                             StatusCode::FORBIDDEN,
                             Json(json!({
                                 "error": "Forbidden",
-                                "message": "the owner or admin tier is required for coordination",
+                                "message": "the owner or admin tier is required for Task management",
                                 "requiredTier": "owner",
                                 "currentTier": "worker",
                             })),

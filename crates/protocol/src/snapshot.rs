@@ -8,7 +8,7 @@ use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
 use crate::round::RoundStats;
-use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskPriority};
+use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskPriority, TaskStatus};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
 
 /// One Worker as it appears in the Global Snapshot and the Worker list.
@@ -74,8 +74,7 @@ pub struct SnapshotTaskSummary {
     #[serde(default)]
     pub priority: TaskPriority,
     pub title: String,
-    #[serde(flatten)]
-    pub state: crate::TaskState,
+    pub status: TaskStatus,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
     pub finished_at_ms: Option<i64>,
@@ -222,7 +221,7 @@ mod tests {
             space_id: SpaceId::new("general"),
             priority: crate::TaskPriority::Normal,
             title: "t".into(),
-            state: crate::TaskState::Execution(crate::TaskStatus::Running),
+            status: TaskStatus::Running,
             created_at_ms: 1,
             updated_at_ms: 2,
             finished_at_ms: None,

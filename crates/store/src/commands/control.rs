@@ -23,7 +23,7 @@ pub struct ControlTarget {
 
 /// Recheck the caller's live-control authority and read the claim facts.
 ///
-/// Admin and any unrevoked `owner`-tier Worker hold coordination authority. A Worker
+/// Admin and any unrevoked `owner`-tier Worker hold Task management authority. A Worker
 /// credential also qualifies when it holds `collaborate` on the Task's Space. A Task outside
 /// the Worker's read visibility is concealed as `NotFound`, matching read APIs; a visible Task
 /// without collaborate is refused with `NotTaskOwner`.
@@ -51,7 +51,7 @@ pub fn control_target(
         }
     }
     Ok(ControlTarget {
-        status: row.status.ok_or(StoreError::InvalidTransition)?,
+        status: row.status,
         claimed_worker_id: row
             .claim
             .as_ref()

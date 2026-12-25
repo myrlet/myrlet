@@ -437,8 +437,8 @@ async fn activity_round_provenance_is_optional_immutable_and_task_global() {
         ActivityData::Message(data) if data.text == "round one revised"
     ));
     assert_eq!(
-        store.get_task(record.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Running)
+        store.get_task(record.id.clone()).await.unwrap().status,
+        TaskStatus::Running
     );
     assert_eq!(
         store
@@ -501,8 +501,8 @@ async fn activity_round_provenance_is_optional_immutable_and_task_global() {
     assert_eq!(page.items[1].round_number, None);
     assert_eq!(page.items[2].round_number, Some(2));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Running)
+        store.get_task(record.id).await.unwrap().status,
+        TaskStatus::Running
     );
 }
 

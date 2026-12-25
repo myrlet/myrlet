@@ -1,5 +1,6 @@
 //! Hub-side Worker `draining` switch: a draining Worker claims no new Task while its
 //! existing claims keep reporting and settling, and clearing the switch resumes claims.
+use protocol::TaskStatus;
 
 use std::collections::HashSet;
 
@@ -156,10 +157,7 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
         .unwrap();
     let settled = store.get_task(active.id.clone()).await.unwrap();
     assert_eq!(settled.claimed_worker_id, Some(worker_id.clone()));
-    assert_eq!(
-        settled.state,
-        protocol::TaskState::Execution(protocol::TaskStatus::Idle)
-    );
+    assert_eq!(settled.status, TaskStatus::Idle);
 
     // Repeating the same switch emits no event; clearing it restores claims at once.
     let (_, no_event) = store
@@ -331,10 +329,7 @@ async fn draining_replays_an_owned_claim_explicitly_and_through_claim_next() {
         .await
         .unwrap();
     let detail = store.get_task(first.task_id).await.unwrap();
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(detail.status, TaskStatus::Finished);
     assert_eq!(detail.claim_released_at_ms, Some(T0 + 5));
 }
 
@@ -379,8 +374,8 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(task.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
+        store.get_task(task.id.clone()).await.unwrap().status,
+        TaskStatus::Cancelled
     );
 
     // The lost claim-next acknowledgement is recoverable by both routes while the claim is

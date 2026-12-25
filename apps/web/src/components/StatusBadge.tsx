@@ -2,14 +2,13 @@
  * Shared Task status presentation for every surface.
  *
  * Task cards pair the same static mark and English label at every density.
- * A group keeps its own label even when its tone matches an execution.
  * Idle is between rounds. Finished indicates an endpoint, never a verdict.
  *
  * Worker connectivity keeps its own hairline dot and pill frame.
  */
 
 import { StatusBadge } from "../shared/ui/StatusBadge";
-import type { TaskState, TaskStatus, WorkerApprovalStatus } from "../api/types";
+import type { TaskStatus, WorkerApprovalStatus } from "../api/types";
 import { taskStateMeta } from "../format";
 
 const marks = {
@@ -85,10 +84,10 @@ const marks = {
 } satisfies Record<TaskStatus, React.ReactElement>;
 
 /** One state marker for canvas cards, Worker slots and compact rows. */
-export function TaskCardStatus({ state, stale }: { readonly state: TaskState; readonly stale?: boolean }) {
+export function TaskCardStatus({ state, stale }: { readonly state: TaskStatus; readonly stale?: boolean }) {
   const { label, tone, description } = taskStateMeta(state);
   return (
-    <span className="task-card-status" data-status={tone} data-kind={state.kind} data-stale={stale || undefined}
+    <span className="task-card-status" data-status={tone} data-stale={stale || undefined}
       aria-label={stale ? `Last observed · ${label}` : label} title={stale ? `Last observed · ${label}` : description}>
       <TaskStatusIcon status={tone} size={16} />
       {stale ? `Last observed · ${label}` : label}
@@ -123,8 +122,8 @@ export function TaskStatusIcon({
 }
 
 export interface TaskStatusBadgeProps {
-  /** The served pair; a coordination state reuses its tone's mark with a group label. */
-  state: TaskState;
+  /** The served Task status. */
+  state: TaskStatus;
   /**
    * `labeled` pairs the icon with the visible English label; `icon` renders a
    * 16px icon whose English name lives in `aria-label` and `title`.
@@ -143,7 +142,7 @@ export function TaskStatusBadge({
 
   return (
     <StatusBadge label={meta.label} tone={meta.tone} variant={variant} compact={compact}
-      data-terminal={meta.terminal} data-kind={state.kind}
+      data-terminal={meta.terminal}
       title={variant === "icon" ? `${meta.label} — ${meta.description}` : meta.description}>
       <TaskStatusIcon status={meta.tone} />
     </StatusBadge>

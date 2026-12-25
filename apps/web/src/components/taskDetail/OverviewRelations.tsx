@@ -13,12 +13,11 @@
  * related read resolved. Nothing here invents a relationship.
  */
 
-import type { DependencyCondition, SnapshotTaskSummary, TaskRecord, TaskState, TaskTreeResponse } from "../../api/types";
+import type { DependencyCondition, SnapshotTaskSummary, TaskRecord, TaskStatus, TaskTreeResponse } from "../../api/types";
 import { DEPENDENCY_LABELS, taskStateMeta } from "../../format";
 import { taskDisplayTitle } from "../../model/taskDisplay";
 import { buildTaskRelationIndex } from "../../model/taskRelations";
 import type { TaskGraphRow, TaskRelationIndex } from "../../model/taskRelations";
-import { taskStateOf } from "../../model/taskState";
 import { TaskStatusBadge } from "../StatusBadge";
 import { DetailSection } from "./DetailSection";
 
@@ -30,12 +29,12 @@ interface RelationRow {
   readonly condition?: DependencyCondition;
   readonly id: string;
   readonly title: string;
-  /** The served pair; `null` when no read returned the related Task. */
-  readonly state: TaskState | null;
+  /** The served status; `null` when no read returned the related Task. */
+  readonly status: TaskStatus | null;
 }
 
 function relationRow(row: TaskGraphRow): RelationRow {
-  return { id: row.id, title: row.title, state: taskStateOf(row) };
+  return { id: row.id, title: row.title, status: row.status };
 }
 
 /**
@@ -83,13 +82,13 @@ function RelationGroup({
               onClick={() => onSelectTask?.(row.id)}
               disabled={onSelectTask === undefined}
               aria-label={`Open ${title.toLowerCase()} Task ${taskDisplayTitle(row)} · ${row.id}${
-                row.state === null ? "" : ` (${taskStateMeta(row.state).label})`
+                row.status === null ? "" : ` (${taskStateMeta(row.status).label})`
               }`}
               aria-description={row.condition && `Dependency · ${DEPENDENCY_LABELS[row.condition]}`}
               title={`${taskDisplayTitle(row)} · ${row.id}`}
             >
               <span className="dep-card-title">{taskDisplayTitle(row)}</span>
-              {row.state === null ? <span className="cell-empty">—</span> : <TaskStatusBadge state={row.state} />}
+              {row.status === null ? <span className="cell-empty">—</span> : <TaskStatusBadge state={row.status} />}
               {(row.title.trim() || row.condition) && <span className="dep-card-id">
                 {row.title.trim() && <span className="mono">#{row.id.slice(-6)}</span>}
                 {row.condition && <span>{row.title.trim() && " · "}{DEPENDENCY_LABELS[row.condition]}</span>}
@@ -149,12 +148,11 @@ export function Relations({
     if (fromTree !== undefined) {
       return relationRow(fromTree);
     }
-    // Dependencies only ever name executions.
     const blocked = blockedStatusById.get(id);
     return {
       id,
       title: taskLabels?.get(id) ?? "",
-      state: blocked === undefined ? null : { kind: "execution", status: blocked },
+      status: blocked ?? null,
     };
   };
 

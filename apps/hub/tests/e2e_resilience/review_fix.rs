@@ -215,7 +215,7 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
     clear_trust_gates(&admin);
 
     // A separate Owner home holds the owner-tier Worker credential, with no Admin token:
-    // every read and coordination write below is authorized by Task ownership alone.
+    // every read and Task management write below is authorized by Task ownership alone.
     let worker_id = crate::harness::worker_json(&admin)["workerId"]
         .as_str()
         .expect("worker id")

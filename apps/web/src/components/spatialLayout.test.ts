@@ -274,7 +274,7 @@ describe("wide workflow layout", () => {
 
   it("carries distant links through open row gaps, including after a sibling finishes", () => {
     const updated = members.map(task => task.id === branches[5].id
-      ? makeSnapshot(task.id, { ...task, kind: "execution", status: "finished" }) : task);
+      ? makeSnapshot(task.id, { ...task, status: "finished" }) : task);
     const { positions } = buildSpatialLayout(updated, new Set(), 4, desktop);
     const edges = computeAtlasEdges(updated, positions);
     expect(edges).toHaveLength(12);

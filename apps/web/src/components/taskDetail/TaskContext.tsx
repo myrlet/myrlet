@@ -59,7 +59,7 @@ export function TaskContext({
   const executor = task.run?.executorKind ?? m.executorKind;
   const preferredHarness = executor && !task.executorKind && !task.run?.executorKind;
   const assigned = m.worker.kind === "assigned" && m.worker.workerId;
-  const showWorker = m.worker.kind !== "none" && !(task.status === "draft" && m.worker.kind === "unclaimed");
+  const showWorker = !(task.status === "draft" && m.worker.kind === "unclaimed");
   const runModel = task.run?.model?.trim();
   const harness = executor ? `${preferredHarness ? "Preferred harness" : "Harness"} · ${harnessName(executor)}` : undefined;
   const harnessIcon = executor && (
@@ -69,7 +69,7 @@ export function TaskContext({
   );
   const plan = m.lastRound ?? (connected && task.workerOnline ? m.currentPlan : null);
   const timing = overviewRounds && taskTiming(task, overviewRounds, m.nowMs);
-  const live = task.kind === "execution" ? isLiveStatus(task.status) : false;
+  const live = isLiveStatus(task.status);
   // Share the displayed value only at the current precision, never while the
   // wall clock is ticking. Neither measure substitutes for missing telemetry.
   const active = m.activeTime !== "—" ? m.activeTime : null;
@@ -98,7 +98,7 @@ export function TaskContext({
   const hasCache = task.rounds.usage?.cacheReadTokens != null || task.rounds.usage?.cacheWriteTokens != null;
   const usageSummary = tokens === null ? (hasCache ? "Cache only" : null) : `${formatTokens(tokens)} tok`;
   const showTimesCard = (live || m.duration) && (active || duration);
-  const showUsageCard = task.kind === "execution" && !!usageSummary && !!task.rounds.usage;
+  const showUsageCard = !!usageSummary && !!task.rounds.usage;
   const execChips = [
     task.run?.endOutcome ? { label: "Outcome", value: RUN_END_OUTCOME_LABELS[task.run.endOutcome] } : null,
     timing?.tools != null && timing.tools > 0 ? { label: "Tool time", value: formatDurationMs(timing.tools)! } : null,
@@ -112,7 +112,7 @@ export function TaskContext({
       <header>
         <h2>{m.title}</h2>
         <div className="bench-facts">
-          <TaskStatusBadge state={m} />
+          <TaskStatusBadge state={m.status} />
           <PriorityMark priority={m.priority} />
           {task.task.sourceTaskId && <button type="button" className="bench-copy" onClick={() => onSelect(task.task.sourceTaskId!)} title={task.task.sourceTaskId}>
             Retry of #{task.task.sourceTaskId.slice(-6)}

@@ -8,7 +8,7 @@ use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskState};
+use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse};
 
 use super::fleet_scan::{hub_watermark, TaskScan, TaskStep};
 use super::resume::{self, Check, ResumeDriver, ResumeInterest};
@@ -360,10 +360,7 @@ pub(super) fn settled_candidates(
 fn idle_candidates(tasks: &[SnapshotTaskSummary]) -> Vec<String> {
     tasks
         .iter()
-        .filter(|task| {
-            matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
-                && task.control_available
-        })
+        .filter(|task| matches!(task.status, protocol::TaskStatus::Idle) && task.control_available)
         .map(|task| task.id.to_string())
         .collect()
 }
@@ -409,10 +406,9 @@ async fn verify_idle(
     let task_id = crate::commands::parse_task_id(id)?;
     match tokio::time::timeout_at(end, client.get_task(&task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if matches!(task.state, TaskState::Execution(protocol::TaskStatus::Idle))
-                && task.control_available =>
+            if matches!(task.status, protocol::TaskStatus::Idle) && task.control_available =>
         {
-            Ok(Some(WatchTerminal::task(task.id.to_string(), task.state)))
+            Ok(Some(WatchTerminal::task(task.id.to_string(), task.status)))
         }
         Ok(Ok(_)) => Ok(None),
         Ok(Err(error)) if error.is_retryable() || is_not_found(&error) => Ok(None),

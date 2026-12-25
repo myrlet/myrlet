@@ -3,6 +3,8 @@
 //! `storage.md#tables` is the contract: there is no Delivery table, the claim, Result,
 //! owner, activity summary, and run record live on the Task row itself.
 
+use std::collections::{HashMap, HashSet};
+
 use rusqlite::{params, Connection};
 
 use protocol::DEFAULT_HUB_PROMPT;
@@ -47,11 +49,11 @@ pub(crate) const REQUIRED_TABLES: &[&str] = &[
 /// or seed row behind. A fresh installation seeds the editable Hub Prompt in that same
 /// transaction and sets the persistent WAL journal mode.
 ///
-/// An existing non-empty database is never migrated. An existing database carrying the full
-/// current Myrlet table fingerprint drops any obsolete full-text search tables and triggers,
-/// then switches to WAL journal mode; a foreign or incompatible pre-release database is not
-/// rewritten, including its journal mode, fails at first use, and must be exported and
-/// recreated by the operator.
+/// An existing database carrying the full current Myrlet table fingerprint drops any obsolete
+/// full-text search tables and triggers, cuts over legacy Coordination Group shell rows, then
+/// switches to WAL journal mode. Any other non-empty database is left untouched, including its
+/// journal mode; a foreign or incompatible pre-release database fails at first use and must be
+/// exported and recreated by the operator.
 pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
@@ -68,6 +70,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     if !empty {
         if is_myrlet_database(conn)? {
             drop_legacy_search_schema(conn)?;
+            cutover_legacy_coordination_rows(conn)?;
             apply(conn, "PRAGMA journal_mode = WAL")?;
         }
         return Ok(());
@@ -209,6 +212,119 @@ fn is_myrlet_database(conn: &Connection) -> Result<bool, rusqlite::Error> {
     Ok(true)
 }
 
+/// Remove legacy Coordination Group shell rows (`status IS NULL`) from an existing Hub
+/// database in one transaction, promoting their children to the nearest surviving ancestor.
+///
+/// Coordination Groups had no execution state, claim, Round, dependency, or deliverable, so
+/// deleting the shell rows and recomputing the surviving children's tree position is enough
+/// to keep the Task Tree consistent under the unified ten-status model.
+fn cutover_legacy_coordination_rows(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let has_legacy: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM tasks WHERE status IS NULL)",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_legacy {
+        return Ok(());
+    }
+    struct StoredTask {
+        parent: Option<String>,
+        root: String,
+        depth: i64,
+        legacy: bool,
+    }
+    fn effective_parent(
+        mut parent: Option<String>,
+        tasks: &HashMap<String, StoredTask>,
+    ) -> Option<String> {
+        let mut seen = HashSet::new();
+        while let Some(id) = parent {
+            if !seen.insert(id.clone()) {
+                return None;
+            }
+            match tasks.get(&id) {
+                Some(task) if task.legacy => parent = task.parent.clone(),
+                Some(_) => return Some(id),
+                None => return None,
+            }
+        }
+        None
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut tasks: HashMap<String, StoredTask> = HashMap::new();
+    {
+        let mut stmt = tx
+            .prepare("SELECT id, parent_task_id, root_task_id, depth, status IS NULL FROM tasks")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (id, parent, root, depth, legacy) = row?;
+            tasks.insert(
+                id,
+                StoredTask {
+                    parent,
+                    root,
+                    depth,
+                    legacy,
+                },
+            );
+        }
+    }
+    let survivors: Vec<String> = tasks
+        .iter()
+        .filter(|(_, task)| !task.legacy)
+        .map(|(id, _)| id.clone())
+        .collect();
+    let new_parents: HashMap<String, Option<String>> = survivors
+        .iter()
+        .map(|id| {
+            (
+                id.clone(),
+                effective_parent(tasks[id].parent.clone(), &tasks),
+            )
+        })
+        .collect();
+    for id in &survivors {
+        let mut root = id.clone();
+        let mut depth = 1_i64;
+        let mut seen = HashSet::from([id.clone()]);
+        let mut parent = new_parents.get(id).cloned().flatten();
+        while let Some(parent_id) = parent {
+            if !seen.insert(parent_id.clone()) {
+                root = id.clone();
+                depth = 1;
+                break;
+            }
+            root = parent_id.clone();
+            depth += 1;
+            parent = new_parents.get(&parent_id).cloned().flatten();
+        }
+        let task = &tasks[id];
+        let parent = new_parents.get(id).cloned().flatten();
+        if task.parent == parent && task.root == root && task.depth == depth {
+            continue;
+        }
+        tx.execute(
+            "UPDATE tasks SET parent_task_id = ?1, root_task_id = ?2, depth = ?3 WHERE id = ?4",
+            params![parent, root, depth, id],
+        )?;
+    }
+    tx.execute(
+        "UPDATE tasks SET source_task_id = NULL \
+         WHERE source_task_id IN (SELECT id FROM tasks WHERE status IS NULL)",
+        [],
+    )?;
+    tx.execute("DELETE FROM tasks WHERE status IS NULL", [])?;
+    tx.commit()
+}
+
 fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
@@ -313,7 +429,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     priority               INTEGER NOT NULL DEFAULT 1 CHECK (priority IN (0, 1, 2)),
     title                  TEXT NOT NULL,
     definition_json        TEXT NOT NULL,
-    status                 TEXT,
+    status                 TEXT NOT NULL,
     owner_worker_id        TEXT,
     created_by_worker_id   TEXT,
     cancel_state           TEXT,
@@ -1092,6 +1208,155 @@ mod tests {
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
             .unwrap();
         assert_eq!(mode.to_ascii_lowercase(), "wal");
+        assert!(is_myrlet_database(&conn).unwrap());
+    }
+
+    fn legacy_database_with_nullable_task_status() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        let legacy_schema = SCHEMA.replace(
+            "    status                 TEXT NOT NULL,",
+            "    status                 TEXT,",
+        );
+        assert_ne!(legacy_schema, SCHEMA);
+        conn.execute_batch(&legacy_schema).unwrap();
+        conn.execute_batch(&task_archives_ddl("task_archives"))
+            .unwrap();
+        conn.execute_batch(&messages_schema_sql()).unwrap();
+        conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
+        conn.execute_batch(WEBHOOKS_SCHEMA).unwrap();
+        conn
+    }
+
+    fn insert_legacy_task(
+        conn: &Connection,
+        id: &str,
+        parent: Option<&str>,
+        root: &str,
+        depth: i64,
+        status: Option<&str>,
+        source: Option<&str>,
+    ) {
+        conn.execute(
+            "INSERT INTO tasks (id, parent_task_id, root_task_id, depth, source_task_id, \
+             space_id, title, definition_json, status, created_at_ms, updated_at_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 'general', ?1, ?6, ?7, 1, 1)",
+            params![
+                id,
+                parent,
+                root,
+                depth,
+                source,
+                serde_json::json!({ "title": id, "prompt": "p" }).to_string(),
+                status
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn legacy_coordination_shell_rows_are_cut_over_and_children_reparented() {
+        let conn = legacy_database_with_nullable_task_status();
+        insert_legacy_task(
+            &conn,
+            "PARENT0000000001",
+            None,
+            "PARENT0000000001",
+            1,
+            Some("finished"),
+            None,
+        );
+        insert_legacy_task(
+            &conn,
+            "GROUP00000000002",
+            Some("PARENT0000000001"),
+            "PARENT0000000001",
+            2,
+            None,
+            None,
+        );
+        insert_legacy_task(
+            &conn,
+            "CHILD00000000003",
+            Some("GROUP00000000002"),
+            "PARENT0000000001",
+            3,
+            Some("queued"),
+            None,
+        );
+        insert_legacy_task(
+            &conn,
+            "EMPTY00000000004",
+            None,
+            "EMPTY00000000004",
+            1,
+            None,
+            None,
+        );
+        insert_legacy_task(
+            &conn,
+            "ROOTCHLD00000005",
+            Some("EMPTY00000000004"),
+            "EMPTY00000000004",
+            2,
+            Some("finished"),
+            None,
+        );
+        insert_legacy_task(
+            &conn,
+            "SOURCE0000000006",
+            None,
+            "SOURCE0000000006",
+            1,
+            Some("finished"),
+            Some("EMPTY00000000004"),
+        );
+
+        initialize(&conn, false).unwrap();
+        initialize(&conn, false).unwrap();
+
+        let legacy: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE status IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy, 0);
+        let group_gone: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tasks WHERE id = 'GROUP00000000002' OR id = 'EMPTY00000000004'", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(group_gone, 0);
+
+        let (parent, root, depth): (Option<String>, String, i64) = conn
+            .query_row(
+                "SELECT parent_task_id, root_task_id, depth FROM tasks WHERE id = 'CHILD00000000003'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(parent.as_deref(), Some("PARENT0000000001"));
+        assert_eq!(root, "PARENT0000000001");
+        assert_eq!(depth, 2);
+
+        let (parent, root, depth): (Option<String>, String, i64) = conn
+            .query_row(
+                "SELECT parent_task_id, root_task_id, depth FROM tasks WHERE id = 'ROOTCHLD00000005'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(parent, None);
+        assert_eq!(root, "ROOTCHLD00000005");
+        assert_eq!(depth, 1);
+
+        let source: Option<String> = conn
+            .query_row(
+                "SELECT source_task_id FROM tasks WHERE id = 'SOURCE0000000006'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(source, None);
         assert!(is_myrlet_database(&conn).unwrap());
     }
 }

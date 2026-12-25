@@ -119,7 +119,7 @@ async fn claim_task(
         .claim_lifecycle_state(worker_id.clone(), response.task_id.clone())
         .await
         .map_err(store_error)?;
-    if lifecycle.seq == 0 && lifecycle.task_status == Some(protocol::TaskStatus::Starting) {
+    if lifecycle.seq == 0 && lifecycle.task_status == protocol::TaskStatus::Starting {
         let now = now_ms();
         let report = LifecycleReport {
             seq: 1,
@@ -309,7 +309,7 @@ async fn settle_task(
                 && lifecycle.latest_round_reason == Some(protocol::RoundEndReason::Idle)
                 && matches!(
                     lifecycle.task_status,
-                    Some(protocol::TaskStatus::Idle | protocol::TaskStatus::Closing)
+                    protocol::TaskStatus::Idle | protocol::TaskStatus::Closing
                 ) =>
         {
             let receipts = duplicate_receipts(vec![lifecycle.seq]);
@@ -322,7 +322,7 @@ async fn settle_task(
         "finished"
             if !lifecycle.active
                 && lifecycle.seq > 0
-                && lifecycle.task_status == Some(protocol::TaskStatus::Finished) =>
+                && lifecycle.task_status == protocol::TaskStatus::Finished =>
         {
             let settled_with_round = lifecycle.latest_round_ended_at_ms.is_some()
                 && lifecycle.latest_round_ended_at_ms == lifecycle.released_at_ms;
@@ -338,7 +338,7 @@ async fn settle_task(
         "failed"
             if !lifecycle.active
                 && lifecycle.seq >= 2
-                && lifecycle.task_status == Some(protocol::TaskStatus::Failed) =>
+                && lifecycle.task_status == protocol::TaskStatus::Failed =>
         {
             let receipts = duplicate_receipts(vec![lifecycle.seq - 1, lifecycle.seq]);
             return text(&json!({
@@ -358,7 +358,7 @@ async fn settle_task(
     let events_to_send = protocol::settle_lifecycle_events(
         outcome,
         open_round,
-        lifecycle.task_status,
+        Some(lifecycle.task_status),
         args.diagnostic,
     )
     .map_err(str::to_owned)?;

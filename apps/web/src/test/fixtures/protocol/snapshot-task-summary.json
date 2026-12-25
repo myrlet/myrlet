@@ -9,7 +9,6 @@
   "spaceId": "general",
   "priority": "normal",
   "title": "Cross-check the Web wire fixtures",
-  "kind": "execution",
   "status": "running",
   "createdAtMs": 1764000000000,
   "updatedAtMs": 1764000300000,

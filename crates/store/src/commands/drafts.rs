@@ -95,7 +95,7 @@ pub fn trigger_task(
         return Ok((response, Vec::new(), true));
     }
     let row = load_task(&tx, task_id)?;
-    if row.status != Some(TaskStatus::Draft) {
+    if row.status != TaskStatus::Draft {
         return Err(StoreError::InvalidTransition);
     }
     // Trigger authorizes execution: validate the complete executable definition exactly as
@@ -125,7 +125,7 @@ pub(super) fn release_draft(
 ) -> Result<(TriggerTaskResponse, Vec<HubEventEnvelope>), StoreError> {
     let status = crate::tasks::released_status(tx, &row.id)?;
     transition_task(tx, row, status, now_ms)?;
-    let events = task_status_events(&row.id, Some(status), now_ms);
+    let events = task_status_events(&row.id, status, now_ms);
     Ok((
         TriggerTaskResponse {
             task_id: row.id.clone(),

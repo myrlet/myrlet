@@ -77,9 +77,9 @@ struct Filter {
     values: Vec<Value>,
 }
 
-/// Execution Tasks (status not NULL; coordination groups are excluded) matching the cohort.
+/// Tasks matching the cohort.
 fn filter(query: &UsageStatsQuery) -> Filter {
-    let mut clauses = vec!["t.status IS NOT NULL".to_string()];
+    let mut clauses = Vec::new();
     let mut values = Vec::new();
     if let Some(space_id) = &query.space_id {
         clauses.push("t.space_id = ?".to_string());
@@ -90,7 +90,11 @@ fn filter(query: &UsageStatsQuery) -> Filter {
         values.push(Value::Integer(since_ms));
     }
     Filter {
-        clause: clauses.join(" AND "),
+        clause: if clauses.is_empty() {
+            "1".to_string()
+        } else {
+            clauses.join(" AND ")
+        },
         values,
     }
 }

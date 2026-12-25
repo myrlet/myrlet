@@ -49,7 +49,7 @@ function AtlasGroupFramesView({
     <>
       {groups.map((group) => {
         const { summary } = statusDistribution(group);
-        const jobs = group.tasks.filter(t => t.kind === "execution");
+        const jobs = group.tasks;
         const duration = jobs.reduce((sum,t) => sum + liveActiveMs(t, observations.get(t.id), now), 0);
         const links = new Set(jobs.flatMap(t => prs.get(t.id) ?? [])).size;
         const compact = group.ended && group.collapsed;

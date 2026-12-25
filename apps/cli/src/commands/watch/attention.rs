@@ -16,7 +16,7 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::{
     is_inbox_attention, InboxMessage, SnapshotTaskSummary, SpaceId, TaskId, TaskReadResponse,
-    TaskState, TaskStatus,
+    TaskStatus,
 };
 
 use super::attention_chat::{ChatPoll, ChatWatch};
@@ -790,7 +790,7 @@ impl FailedWatch {
         deadline: Option<Instant>,
     ) -> Result<Vec<WatchTerminal>, CliError> {
         for task in tasks {
-            if matches!(task.state, TaskState::Execution(TaskStatus::Failed))
+            if matches!(task.status, TaskStatus::Failed)
                 && !self.historical.contains(&task.id)
                 && !self.pending.contains(&task.id)
             {
@@ -844,11 +844,11 @@ async fn verify_failed(
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
+            if matches!(task.status, TaskStatus::Failed) =>
         {
             match task.terminal_at_ms {
                 Some(terminal_at_ms) if terminal_at_ms >= watermark => Ok(FailedCheck::New(
-                    WatchTerminal::task(task.id.to_string(), task.state),
+                    WatchTerminal::task(task.id.to_string(), task.status),
                 )),
                 Some(_) => Ok(FailedCheck::Historical),
                 None => Ok(FailedCheck::Pending),

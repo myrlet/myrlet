@@ -2,8 +2,8 @@
 use protocol::{
     CancelTaskRequest, ControlOperation, ControlOutcome, ControlReason, ErrorResponse,
     PendingTaskUpdate, SubmitTaskResponse, TaskBundleImportRequest, TaskBundleImportResponse,
-    TaskControlReply, TaskControlRequest, TaskDefinition, TaskId, TaskKind, TaskReceipt,
-    TaskStatus, TaskValidationError, TriggerTaskResponse,
+    TaskControlReply, TaskControlRequest, TaskDefinition, TaskId, TaskReceipt, TaskStatus,
+    TaskValidationError, TriggerTaskResponse,
 };
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value;
@@ -47,24 +47,20 @@ fn load<T: Serialize + DeserializeOwned>(name: &str) -> T {
 fn command_receipts_are_minimal() {
     let receipts = example("receipts.json");
     let part = |key: &str| member(&receipts, key);
-    assert_eq!(receipts.as_object().expect("an object").len(), 8);
+    assert_eq!(receipts.as_object().expect("an object").len(), 7);
 
     let submit: SubmitTaskResponse = round_trip("submit", part("submit"));
-    assert_eq!(submit.task.status, Some(TaskStatus::Held));
+    assert_eq!(submit.task.status, TaskStatus::Held);
     assert!(!submit.eligible);
-    // A group has no stored status; its derived state is read, never frozen in a receipt.
-    let group: SubmitTaskResponse = round_trip("group", part("submitCoordination"));
-    assert_eq!(group.task.status, None);
-    assert!(!group.eligible);
 
     let draft: TaskReceipt = round_trip("draft", part("draft"));
-    assert_eq!(draft.status, Some(TaskStatus::Draft));
+    assert_eq!(draft.status, TaskStatus::Draft);
     let patch: TaskReceipt = round_trip("patch", part("patch"));
-    assert_eq!(patch.status, Some(TaskStatus::Held));
+    assert_eq!(patch.status, TaskStatus::Held);
     let cancel: TaskReceipt = round_trip("cancel", part("cancel"));
-    assert_eq!(cancel.status, Some(TaskStatus::Cancelled));
+    assert_eq!(cancel.status, TaskStatus::Cancelled);
     let owner: TaskReceipt = round_trip("owner", part("takeOwnership"));
-    assert_eq!(owner.status, None);
+    assert_eq!(owner.status, TaskStatus::Finished);
     assert!(owner.owner_worker_id.is_some());
 
     let trigger: TriggerTaskResponse = round_trip("trigger", part("trigger"));
@@ -73,11 +69,11 @@ fn command_receipts_are_minimal() {
 
     let import: TaskBundleImportResponse = round_trip("import", part("bundleImport"));
     assert_eq!(import.tasks.len(), import.client_ref_to_task_id.len());
-    assert_eq!(import.tasks[0].status, None);
+    assert_eq!(import.tasks[0].status, TaskStatus::Queued);
     for id in &import.eligible_task_ids {
         let receipt = import.tasks.iter().find(|receipt| &receipt.id == id);
         let receipt = receipt.expect("an eligible ID names a receipt");
-        assert_eq!(receipt.status, Some(TaskStatus::Queued));
+        assert_eq!(receipt.status, TaskStatus::Queued);
     }
 }
 
@@ -85,22 +81,9 @@ fn command_receipts_are_minimal() {
 fn request_examples_decode_and_validate() {
     let requests = example("requests.json");
     let part = |key: &str| member(&requests, key);
-    assert_eq!(requests.as_object().expect("an object").len(), 7);
+    assert_eq!(requests.as_object().expect("an object").len(), 6);
 
-    let group: TaskDefinition = decode("group", part("submitCoordination"));
-    assert_eq!(group.kind, TaskKind::Coordination);
-    assert_eq!(group.validate(), Ok(()));
-    let invalid = Err(TaskValidationError::InvalidCoordination);
-    assert_eq!(group.validate_draft(), invalid);
-    let mut dependent = group.clone();
-    dependent.dependencies = vec![protocol::Dependency::finished(
-        TaskId::new("ABCDEFGHJKMNPQ01").unwrap(),
-    )];
-    assert_eq!(dependent.validate(), invalid);
-
-    // `kind` defaults to `execution`.
     let task: TaskDefinition = decode("execution", part("submitExecution"));
-    assert_eq!(task.kind, TaskKind::Execution);
     assert_eq!(task.validate(), Ok(()));
 
     let draft: TaskDefinition = decode("draft", part("draft"));
@@ -121,8 +104,8 @@ fn request_examples_decode_and_validate() {
     assert_eq!(limits.timeout_seconds, Some(Some(1800)));
     assert_eq!(limits.preferred_model, None);
     assert_eq!(patches[3].input, Some(None));
-    // The kind, identity, and relationships are immutable.
-    for field in ["kind", "parentTaskId", "sourceTaskId", "clientRef"] {
+    // The identity and relationships are immutable.
+    for field in ["parentTaskId", "sourceTaskId", "clientRef"] {
         let body = format!(r#"{{"{field}":null}}"#);
         assert!(serde_json::from_str::<PendingTaskUpdate>(&body).is_err());
     }
@@ -132,7 +115,6 @@ fn request_examples_decode_and_validate() {
 
     let import: TaskBundleImportRequest = decode("import", part("bundleImport"));
     assert_eq!(import.validate(), Ok(()));
-    assert_eq!(import.tasks[0].kind, TaskKind::Coordination);
 
     let controls: Vec<TaskControlRequest> = round_trip("control", part("control"));
     assert_eq!(controls[0].operation(), ControlOperation::Append);
@@ -202,8 +184,7 @@ fn control_replies_use_the_current_vocabulary() {
 #[test]
 fn error_examples_use_the_stable_body() {
     let errors = example("errors.json");
-    let expected = TaskValidationError::InvalidCoordination.to_string();
-    let mut coordination_seen = false;
+    let mut messages = Vec::new();
     for entry in errors.as_array().expect("an errors array") {
         let status = entry["status"].as_u64().expect("an HTTP status");
         assert!((400..500).contains(&status));
@@ -211,9 +192,11 @@ fn error_examples_use_the_stable_body() {
         let body: ErrorResponse = round_trip("error body", member(entry, "body"));
         // A `4xx` never carries `requestId`.
         assert_eq!(body.request_id, None);
-        coordination_seen |= body.message == expected;
+        messages.push(body.message);
     }
-    assert!(coordination_seen, "the coordination message drifted");
+    assert!(messages
+        .iter()
+        .any(|message| message == "dependencies must be siblings"));
 }
 
 #[test]

@@ -7,11 +7,10 @@
  * no formatting, no transport — `format.ts` stays a fact-wording module.
  */
 
-import type { TaskRecord, TaskState, TaskStatus } from "../api/types";
+import type { TaskRecord, TaskStatus } from "../api/types";
 import { isTaskActive, statusSetIncludes, taskComparator, type TaskPerspective } from "./taskFilters";
 import { indexTasks, taskParentId } from "./taskIndex";
 import type { TaskTreeSource } from "./taskIndex";
-import { taskStateOf } from "./taskState";
 
 export interface TaskFilter {
   /** A multi-select status set; empty or absent means no status narrowing. */
@@ -20,8 +19,8 @@ export interface TaskFilter {
   readonly perspective?: TaskPerspective;
 }
 
-/** One outline row; it carries the record's served `kind` and `status` pair. */
-export type TreeRow = TreeRowFields & TaskState;
+/** One outline row with the record's served status. */
+export type TreeRow = TreeRowFields & { readonly status: TaskStatus };
 
 interface TreeRowFields {
   /** The underlying wire record (Snapshot summary or full Task record). */
@@ -163,7 +162,7 @@ export function buildTaskTreeRows(
       id: task.id,
       parentTaskId: taskParentId(task),
       title: taskTitle(task),
-      ...taskStateOf(task),
+      status: task.status,
       depth,
       hasChildren: allChildren.length > 0,
       childCount: allChildren.length,

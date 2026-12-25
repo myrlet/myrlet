@@ -11,7 +11,7 @@ use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::inbox::{InboxDecision, InboxMessage};
 use crate::snapshot::SnapshotWorker;
-use crate::task::{TaskState, TaskStatus};
+use crate::task::TaskStatus;
 use crate::trust::WorkerApprovalStatus;
 
 /// Whether a targeted wait ended on a matched condition, an impossible one, or its deadline.
@@ -45,8 +45,7 @@ impl WatchOutcome {
 
 /// One Task observed to have reached the requested condition.
 ///
-/// A Task match carries its `kind`/`status` from [`TaskState`]; a Round match carries
-/// `round` instead and no state.
+/// A Task match carries its `status`; a Round match carries `round` instead and no state.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchTerminal {
@@ -59,18 +58,18 @@ pub struct WatchTerminal {
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum WatchCondition {
-    /// A full or one-hop Task state, flattened as `kind`/`status`.
-    Task(TaskState),
+    /// A Task status, flattened as `status`.
+    Task { status: TaskStatus },
     /// A Round whose settlement was observed.
     Round { round: u32 },
 }
 
 impl WatchTerminal {
-    /// A Task observed in one authoritative state.
-    pub fn task(id: String, state: TaskState) -> Self {
+    /// A Task observed in one authoritative status.
+    pub fn task(id: String, status: TaskStatus) -> Self {
         Self {
             id,
-            condition: WatchCondition::Task(state),
+            condition: WatchCondition::Task { status },
         }
     }
 
@@ -85,7 +84,7 @@ impl WatchTerminal {
     /// Human label describing what was observed.
     pub fn describe(&self) -> String {
         match &self.condition {
-            WatchCondition::Task(state) => state.as_str().to_string(),
+            WatchCondition::Task { status } => status.as_str().to_string(),
             WatchCondition::Round { round } => format!("round {round} settled"),
         }
     }
@@ -220,8 +219,10 @@ impl WatchDecision {
     /// A wait that matched at least one target, with the condition that matched it.
     pub fn matched(terminal: Vec<WatchTerminal>, remaining: Vec<String>) -> Self {
         let outcome = match &terminal[0].condition {
-            WatchCondition::Task(TaskState::Execution(TaskStatus::Idle)) => WatchOutcome::Idle,
-            WatchCondition::Task(_) => WatchOutcome::Terminal,
+            WatchCondition::Task {
+                status: TaskStatus::Idle,
+            } => WatchOutcome::Idle,
+            WatchCondition::Task { .. } => WatchOutcome::Terminal,
             WatchCondition::Round { .. } => WatchOutcome::Round,
         };
         Self {

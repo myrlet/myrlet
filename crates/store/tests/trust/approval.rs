@@ -55,8 +55,8 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
     let refused = store.claim_task(worker(), claim(&record.id), T0).await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(record.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -84,8 +84,12 @@ async fn approval_alone_admits_a_claim() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(claimed.task_id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Starting)
+        store
+            .get_task(claimed.task_id.clone())
+            .await
+            .unwrap()
+            .status,
+        TaskStatus::Starting
     );
 }
 

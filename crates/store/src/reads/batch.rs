@@ -14,8 +14,7 @@ use rusqlite::{params_from_iter, Connection};
 use protocol::{
     ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, Dependency,
     DependencyCondition, ExecutorKind, LinkMetadata, RelatedTaskSummary, SlotId,
-    SnapshotTaskSummary, SpaceId, SubtreeCounts, TaskId, TaskRecord, TaskState, TaskStatus,
-    WorkerId,
+    SnapshotTaskSummary, SpaceId, SubtreeCounts, TaskId, TaskRecord, TaskStatus, WorkerId,
 };
 
 use crate::error::{stored_id, StoreError};
@@ -26,7 +25,6 @@ use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
 pub(crate) struct Derived {
-    groups: HashMap<TaskId, protocol::CoordinationState>,
     dependencies: HashMap<TaskId, Vec<Dependency>>,
     blocked_by: HashMap<TaskId, Vec<BlockingDependency>>,
     /// Aggregated Round totals, never the Round Progress or Result documents.
@@ -47,7 +45,7 @@ pub(crate) enum Projection {
 
 /// The shared Task projection every read shape is built from, derived once per row from its
 /// stored columns and batched relations. The three wire DTOs keep their own shapes while
-/// sharing these authoritative fields, ordering, and coordination state.
+/// sharing these authoritative fields and ordering.
 struct TaskProjection {
     id: TaskId,
     parent_task_id: Option<TaskId>,
@@ -57,7 +55,7 @@ struct TaskProjection {
     space_id: SpaceId,
     priority: protocol::TaskPriority,
     title: String,
-    state: TaskState,
+    status: TaskStatus,
     dependencies: Vec<Dependency>,
     blocked_by: Vec<BlockingDependency>,
     claimed_worker_id: Option<WorkerId>,
@@ -84,7 +82,6 @@ impl Derived {
         let is_record = matches!(projection, Projection::Record);
         let is_related = matches!(projection, Projection::Related);
         Ok(Self {
-            groups: coordination_states(conn, rows)?,
             dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
             round_stats: if is_related {
@@ -118,7 +115,7 @@ impl Derived {
     /// Project the shared fields of one stored Task row and its batched relations.
     fn project(&mut self, row: &TaskRow) -> TaskProjection {
         let id = &row.id;
-        let state = state(row, &self.groups);
+        let status = row.status;
         let dependencies = self.dependencies.remove(id).unwrap_or_default();
         let blocked_by = self.blocked_by.remove(id).unwrap_or_default();
         TaskProjection {
@@ -130,7 +127,7 @@ impl Derived {
             space_id: row.space_id.clone(),
             priority: row.priority,
             title: row.title.clone(),
-            state,
+            status,
             dependencies,
             blocked_by,
             claimed_worker_id: row.claimed_worker_id().cloned(),
@@ -160,7 +157,7 @@ impl Derived {
             space_id,
             priority,
             title,
-            state,
+            status,
             dependencies,
             blocked_by,
             claimed_worker_id,
@@ -183,7 +180,7 @@ impl Derived {
             space_id,
             priority,
             title,
-            state,
+            status,
             created_at_ms,
             updated_at_ms,
             finished_at_ms,
@@ -219,7 +216,7 @@ impl Derived {
             id,
             root_task_id,
             depth,
-            state,
+            status,
             dependencies,
             blocked_by,
             claimed_worker_id,
@@ -232,7 +229,7 @@ impl Derived {
             id,
             root_task_id,
             depth,
-            state,
+            status,
             owner_worker_id: row.owner_worker_id.clone(),
             created_by_worker_id: row.created_by_worker_id.clone(),
             created_at_ms: row.created_at_ms,
@@ -274,7 +271,7 @@ impl Derived {
             parent_task_id,
             depth,
             title,
-            state,
+            status,
             dependencies,
             blocked_by,
             ..
@@ -286,7 +283,7 @@ impl Derived {
             dependencies,
             blocked_by,
             title,
-            state,
+            status,
         }
     }
 }
@@ -637,63 +634,6 @@ fn load_links(
         }
     }
     Ok(map)
-}
-
-fn state(
-    row: &TaskRow,
-    groups: &HashMap<TaskId, protocol::CoordinationState>,
-) -> protocol::TaskState {
-    match row.status {
-        Some(status) => protocol::TaskState::Execution(status),
-        None => protocol::TaskState::Coordination(
-            groups
-                .get(&row.id)
-                .copied()
-                .unwrap_or(protocol::CoordinationState::Pending),
-        ),
-    }
-}
-
-/// Follow only coordination parents. An execution child contributes its own
-/// lifecycle even when it has children. Empty nested groups block completion.
-fn coordination_states(
-    conn: &Connection,
-    rows: &[TaskRow],
-) -> Result<HashMap<TaskId, protocol::CoordinationState>, StoreError> {
-    use protocol::CoordinationState;
-    let ids: Vec<_> = rows
-        .iter()
-        .filter(|r| r.status.is_none())
-        .map(|r| r.id.as_str())
-        .collect();
-    let mut groups = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let marks = placeholders(chunk.len());
-        let mut stmt = conn.prepare(&format!("WITH RECURSIVE branch(root,id,status) AS (
-            SELECT parent_task_id,id,status FROM tasks WHERE parent_task_id IN ({marks})
-            UNION ALL SELECT b.root,t.id,t.status FROM branch b JOIN tasks t ON t.parent_task_id=b.id WHERE b.status IS NULL
-        ) SELECT root, COALESCE(MAX(status IN ('starting','running','idle','closing')), 0), MIN(COALESCE(status IN ('finished','failed','cancelled'),0)) FROM branch b
-          WHERE status IS NOT NULL OR NOT EXISTS (SELECT 1 FROM tasks t WHERE t.parent_task_id=b.id)
-          GROUP BY root"))?;
-        let values = stmt.query_map(params_from_iter(chunk), |r| {
-            let state = if r.get::<_, bool>(1)? {
-                CoordinationState::Active
-            } else if r.get::<_, bool>(2)? {
-                CoordinationState::Finished
-            } else {
-                CoordinationState::Pending
-            };
-            Ok((
-                stored_id("coordination_states.root_id", r.get::<_, String>(0)?)?,
-                state,
-            ))
-        })?;
-        for item in values {
-            let (id, state) = item?;
-            groups.insert(id, state);
-        }
-    }
-    Ok(groups)
 }
 
 /// Subtree counts for every requested root in one recursive query per ID chunk.

@@ -21,7 +21,6 @@ import type {
   ActivityKind,
   CancelState,
   CapabilityListResponse,
-  CoordinationState,
   ErrorResponse,
   ExecutorKind,
   GlobalSnapshot,
@@ -70,7 +69,6 @@ import spaceListFixture from "./fixtures/protocol/space-list.json";
 import taskEligibilityFixture from "./fixtures/protocol/task-eligibility.json";
 import taskListFixture from "./fixtures/protocol/task-list.json";
 import taskReadFixtures from "./fixtures/protocol/task-read.json";
-import coordinationFixture from "./fixtures/protocol/task-record-coordination.json";
 import taskRecordFixture from "./fixtures/protocol/task-record.json";
 import workerDetailFixture from "./fixtures/protocol/worker-detail.json";
 import workerInventoryFixture from "./fixtures/protocol/worker-inventory.json";
@@ -91,7 +89,6 @@ type WireShape<T> = T extends string
 // Compile-time assignments: a required Web field missing from the fixture, or a
 // fixture whose nesting no longer matches the interface, fails `tsc`.
 const activityPage: WireShape<TaskActivityResponse> = activityFixture;
-const group: WireShape<TaskRecord> = coordinationFixture;
 const page: WireShape<TaskListResponse> = taskListFixture;
 const taskRecord: WireShape<TaskRecord> = taskRecordFixture;
 const snapshotTaskSummary: WireShape<SnapshotTaskSummary> = snapshotTaskSummaryFixture;
@@ -186,8 +183,6 @@ const TASK_STATUSES: Record<TaskStatus, true> = {
   failed: true,
   cancelled: true,
 };
-
-const GROUP_STATES: Record<CoordinationState, true> = { pending: true, active: true, finished: true };
 
 const CANCEL_STATES: Record<CancelState, true> = {
   confirmed: true,
@@ -287,7 +282,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "executorKind",
       "finishedAtMs",
       "id",
-      "kind",
       "lastRejectedRequestId",
       "ownerWorkerId",
       "rootTaskId",
@@ -308,7 +302,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "expectedOutput",
       "externalReferences",
       "input",
-      "kind",
       "metadata",
       "parentTaskId",
       "prompt",
@@ -346,16 +339,10 @@ describe("protocol fixtures match the Web wire interfaces", () => {
     expect(taskRecord.archivedAtMs).not.toBeNull();
   });
 
-  it("distinguishes a derived group from an execution and preserves paging", () => {
-    expect(taskRecord.kind).toBe("execution");
-    expect(group.kind).toBe("coordination");
-    expect(group.task.kind).toBe(group.kind);
-    expect(group.status).toBe("finished");
-    expect(group.terminalAtMs).toBeNull();
-    expect(group.subtree.cancelled).toBeGreaterThan(0);
+  it("keeps every Task status inside the Web union and preserves paging", () => {
+    expect(taskRecord.status).toBe("finished");
     for (const task of snapshot.tasks) {
-      if (task.kind === "coordination") expectLiteral(GROUP_STATES, task.status, "coordination status");
-      else expectLiteral(TASK_STATUSES, task.status, "execution status");
+      expectLiteral(TASK_STATUSES, task.status, "Task status");
     }
     expect(page.truncated).toBe(true);
     expect(page.nextCursor).toBeTruthy();
@@ -413,7 +400,6 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "executorKind",
       "finishedAtMs",
       "id",
-      "kind",
       "parentTaskId",
       "priority",
       "rootTaskId",

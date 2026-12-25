@@ -65,7 +65,7 @@ function RoundDetailView({
   const plan = (
     <PlanSection
       steps={detail.progress}
-      status={task.kind === "execution" ? task.status : "finished"}
+      status={task.status}
       roundNumber={detail.number}
       live={open}
     />

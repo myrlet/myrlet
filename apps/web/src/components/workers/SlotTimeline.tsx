@@ -267,7 +267,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
                   <span className="slot-number">{label}</span>
                   {!hours && <span className="dock-identity truncate" aria-hidden="true">{claim.handle ? `@${claim.handle}` : `#${claim.id.slice(-6)}`}</span>}
                   <span className="slot-title" title={claim.title}>{claim.title || claim.id}</span>
-                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim} stale={worker.online && (!connected || !claim.workerOnline)} />}
+                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim.status} stale={worker.online && (!connected || !claim.workerOnline)} />}
                   {!hours && <time className="dock-updated" dateTime={new Date(claim.updatedAtMs).toISOString()}>{formatCompactDateTime(claim.updatedAtMs)}</time>}
                 </button> : <SlotHistory label={label} intervals={intervals} onOpen={onOpen} />}
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"

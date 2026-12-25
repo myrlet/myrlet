@@ -351,7 +351,7 @@ describe("TaskGraphView relation groups", () => {
 
   it("keeps a fully ended canvas navigable and opens it for a finder flight", async () => {
     const controls = { current: null } as MutableRefObject<TaskGraphControls | null>;
-    const ended = [dependentPair[0], makeSnapshot("task-dependent", { ...dependentPair[1], kind: "execution", status: "cancelled" })];
+    const ended = [dependentPair[0], makeSnapshot("task-dependent", { ...dependentPair[1], status: "cancelled" })];
     const view = renderGraph(ended, controls, { selectedTaskId: null });
     stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
     fireEvent(window, new Event("resize"));

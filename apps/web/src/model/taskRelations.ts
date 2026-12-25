@@ -1,10 +1,9 @@
-import type { DependencyCondition, RoundStats, TaskState } from "../api/types";
+import type { DependencyCondition, RoundStats, TaskStatus } from "../api/types";
 import { taskDisplayTitle } from "./taskDisplay";
 import { taskParentId, type TaskTreeSource } from "./taskIndex";
 import { shortId } from "./shortId";
-import { taskStateOf } from "./taskState";
 
-/** One Task as it appears in a relationship list, with its served state pair. */
+/** One Task as it appears in a relationship list, with its served status. */
 export type TaskGraphRow = {
   readonly rounds?: RoundStats;
   readonly updatedAtMs?: number;
@@ -13,7 +12,8 @@ export type TaskGraphRow = {
   readonly blockedBy?: TaskTreeSource["blockedBy"];
   readonly id: string;
   readonly title: string;
-} & TaskState;
+  readonly status: TaskStatus;
+};
 
 export type DependencyRow = TaskGraphRow & { readonly condition: DependencyCondition };
 
@@ -45,7 +45,7 @@ function sourceSourceTaskId(task: TaskTreeSource): string | null {
 
 function rowFor(task: TaskTreeSource): TaskGraphRow {
   return {
-    id: task.id, title: sourceTitle(task), ...taskStateOf(task), rounds: task.rounds,
+    id: task.id, title: sourceTitle(task), status: task.status, rounds: task.rounds,
     updatedAtMs: task.updatedAtMs, claimedWorkerId: task.claimedWorkerId,
     workerOnline: task.workerOnline, blockedBy: task.blockedBy,
   };
@@ -57,7 +57,7 @@ function rowFor(task: TaskTreeSource): TaskGraphRow {
  */
 export function buildTaskRelationIndex(
   tasks: readonly TaskTreeSource[],
-  relatedRows: readonly ({ readonly id: string; readonly title: string } & TaskState)[] = [],
+  relatedRows: readonly { readonly id: string; readonly title: string; readonly status: TaskStatus }[] = [],
 ): TaskRelationIndex {
   const byId = new Map<string, TaskGraphRow>();
   const childrenByParent = new Map<string, TaskGraphRow[]>();
@@ -102,7 +102,7 @@ export function buildTaskRelationIndex(
   }
 
   for (const related of relatedRows) {
-    addRow({ id: related.id, title: taskDisplayTitle(related), ...taskStateOf(related) });
+    addRow({ id: related.id, title: taskDisplayTitle(related), status: related.status });
   }
 
   return { byId, childrenByParent, dependedOnBy, dependenciesById, parentOf, sourceOf, sourcedBy };
@@ -137,6 +137,6 @@ export function relatedTaskIds(index: TaskRelationIndex, selectedTaskId: string 
 export function blockingTasksOf(task: TaskTreeSource, graph?: TaskRelationIndex): DependencyRow[] {
   return task.blockedBy.map(({ taskId: id, status, condition }) => {
     const row = graph?.byId.get(id);
-    return { id, title: row?.title ?? shortId(id), kind: "execution", status, condition, rounds: row?.rounds };
+    return { id, title: row?.title ?? shortId(id), status, condition, rounds: row?.rounds };
   });
 }

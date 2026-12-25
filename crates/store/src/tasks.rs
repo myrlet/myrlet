@@ -89,10 +89,8 @@ pub fn place_new_task(
     };
     for dependency in &def.dependencies {
         let dep = load_task(tx, &dependency.task_id)?;
-        if dep.status.is_none() || dep.parent_task_id != def.parent_task_id {
-            return Err(StoreError::invalid(
-                "dependencies must be execution siblings",
-            ));
+        if dep.parent_task_id != def.parent_task_id {
+            return Err(StoreError::invalid("dependencies must be siblings"));
         }
         if dep.space_id != def.space_id {
             return Err(StoreError::invalid(
@@ -174,7 +172,7 @@ pub(crate) fn insert_task_row(
             def.priority.rank(),
             def.title,
             definition_payload(def)?,
-            (def.kind == protocol::TaskKind::Execution).then(|| status.as_str()),
+            status.as_str(),
             owner_worker_id.map(WorkerId::as_str),
             created_by_worker_id.map(WorkerId::as_str),
             now_ms
@@ -300,10 +298,7 @@ pub fn transition_task(
     next: TaskStatus,
     now_ms: i64,
 ) -> Result<(), StoreError> {
-    if !row
-        .status
-        .is_some_and(|status| status.can_transition_to(next))
-    {
+    if !row.status.can_transition_to(next) {
         return Err(StoreError::InvalidTransition);
     }
     write_task_state(tx, row, next, now_ms)
@@ -365,11 +360,11 @@ pub fn recompute_readiness(
     row: &TaskRow,
     now_ms: i64,
 ) -> Result<TaskRow, StoreError> {
-    if !matches!(row.status, Some(TaskStatus::Held | TaskStatus::Queued)) {
+    if !matches!(row.status, TaskStatus::Held | TaskStatus::Queued) {
         return Ok(row.clone());
     }
     let target = released_status(tx, &row.id)?;
-    if Some(target) == row.status {
+    if target == row.status {
         return Ok(row.clone());
     }
     // Readiness is a lifecycle transition like any other, so it must pass the same

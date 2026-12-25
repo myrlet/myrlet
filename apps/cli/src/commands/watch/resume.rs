@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use client::{Client, ClientError};
 use protocol::{
-    HubStreamEvent, InboxCursor, InboxMessage, TaskId, TaskReadResponse, TaskState, TaskStatus,
+    HubStreamEvent, InboxCursor, InboxMessage, TaskId, TaskReadResponse, TaskStatus,
     WorkerApprovalStatus, WorkerId, EVENT_RESYNC_REQUIRED, MAX_INBOX_LIMIT,
 };
 use tokio::sync::mpsc;
@@ -704,12 +704,11 @@ pub(super) async fn failed_task(
     }
     match tokio::time::timeout_at(end, client.get_task(task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
-            if task.archived_at_ms.is_none()
-                && matches!(task.state, TaskState::Execution(TaskStatus::Failed)) =>
+            if task.archived_at_ms.is_none() && matches!(task.status, TaskStatus::Failed) =>
         {
             Ok(Check::Resolved(Some(WatchTerminal::task(
                 task.id.to_string(),
-                task.state,
+                task.status,
             ))))
         }
         Ok(Ok(_)) => Ok(Check::Resolved(None)),

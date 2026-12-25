@@ -150,7 +150,7 @@ async fn cancel_surfaces_the_hub_forbidden_response() {
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(
         err.contains(
-            "Hub returned 403 (Forbidden): the owner or admin tier is required for coordination"
+            "Hub returned 403 (Forbidden): the owner or admin tier is required for Task management"
         ),
         "{err}"
     );

@@ -6,23 +6,21 @@
  * module decides which of those facts a view shows, never what they mean.
  *
  * Three honest perspectives:
- * - `active` narrows to the claimed execution states where a Worker holds the
- *   Task (`starting`, `running`, `idle`, `closing`) plus the waiting states
- *   (`held`, `queued`) and unfinished coordination groups (`pending`, `active`).
+ * - `active` narrows to the claimed states where a Worker holds the Task
+ *   (`starting`, `running`, `idle`, `closing`) plus the waiting states
+ *   (`held`, `queued`).
  * - `recent` (default) shows every unarchived Task (active, draft, and terminal
  *   Tasks not yet stamped Archived).
  * - `all` shows every loaded Task, including archived history.
  * The status set narrows within the perspective; an empty set means "no status
- * narrowing", never "nothing". Like the Hub's status filter, it selects
- * executions only.
+ * narrowing", never "nothing".
  */
 
-import type { CoordinationState, SnapshotTaskSummary, TaskState, TaskStatus } from "../api/types";
+import type { SnapshotTaskSummary, TaskStatus } from "../api/types";
 import { toggleIn } from "../shared/toggleIn";
 import type { TaskTreeSource } from "./taskIndex";
-import { executionStatusOf } from "./taskState";
 
-/** States where an execution is still moving or waiting. Terminal states stay out. */
+/** States where a Task is still moving or waiting. Terminal states stay out. */
 export const ACTIVE_STATUSES: readonly TaskStatus[] = [
   "held",
   "queued",
@@ -32,15 +30,17 @@ export const ACTIVE_STATUSES: readonly TaskStatus[] = [
   "closing",
 ];
 
-/** Still moving or waiting: an Active execution status, or an unfinished group. */
-export function isTaskActive(task: TaskState): boolean {
-  return task.kind === "coordination" ? task.status !== "finished" : ACTIVE_STATUSES.includes(task.status);
+/** Still moving or waiting: an Active status. */
+export function isTaskActive(task: { readonly status: TaskStatus }): boolean {
+  return ACTIVE_STATUSES.includes(task.status);
 }
 
-/** Whether a status set admits a Task; a non-empty set never admits a group. */
-export function statusSetIncludes(statuses: ReadonlySet<TaskStatus>, task: TaskState): boolean {
-  const status = executionStatusOf(task);
-  return status !== null && statuses.has(status);
+/** Whether a status set admits a Task. */
+export function statusSetIncludes(
+  statuses: ReadonlySet<TaskStatus>,
+  task: { readonly status: TaskStatus },
+): boolean {
+  return statuses.has(task.status);
 }
 
 export type TaskPerspective = "active" | "recent" | "all";
@@ -59,15 +59,8 @@ const STATUS_RANK: Readonly<Record<TaskStatus, number>> = {
   failed: 9,
 };
 
-/** A group sorts beside the execution state that shares its attention level. */
-const COORDINATION_RANK: Readonly<Record<CoordinationState, number>> = {
-  pending: 1,
-  active: 3,
-  finished: 8,
-};
-
-function stateRank(task: TaskState): number {
-  return task.kind === "coordination" ? COORDINATION_RANK[task.status] : STATUS_RANK[task.status];
+function stateRank(task: { readonly status: TaskStatus }): number {
+  return STATUS_RANK[task.status];
 }
 
 export interface TaskFilterSelection {
@@ -95,7 +88,7 @@ export function toggleStatus(
 /** Whether a perspective contains a Task (status + archive lifecycle). */
 function perspectiveIncludes(
   perspective: TaskPerspective,
-  task: TaskState & Pick<SnapshotTaskSummary, "archivedAtMs">,
+  task: { readonly status: TaskStatus } & Pick<SnapshotTaskSummary, "archivedAtMs">,
 ): boolean {
   if (perspective === "active") {
     return isTaskActive(task);

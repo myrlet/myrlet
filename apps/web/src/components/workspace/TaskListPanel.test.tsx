@@ -45,21 +45,6 @@ it("expands and collapses a subtree from the row control", () => {
   expect(toggle).toHaveBeenCalledWith(parent.id);
 });
 
-it("distinguishes finished groups and executions on their own rows", () => {
-  const groupRows = buildTaskTreeRows(
-    [
-      makeSnapshot("done", { status: "finished", title: "Done execution" }),
-      makeSnapshot("group", { kind: "coordination", status: "finished", title: "Done group" }),
-    ],
-    new Set(),
-  );
-  render(<TaskListPanel rows={groupRows} workers={[]} selectedTaskId={null} allExpanded={false}
-    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onToggleExpand={vi.fn()}
-    onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={vi.fn()} />);
-  const labels = screen.getAllByRole("treeitem").map(row => row.querySelector(".status-label")?.textContent);
-  expect(labels).toEqual(["Finished", "Group finished"]);
-});
-
 it("keeps a held child under its idle parent and reports measured time independently of steps", () => {
   const parent = makeSnapshot("parent", {
     status: "idle", title: "Build release",

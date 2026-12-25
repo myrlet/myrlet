@@ -15,7 +15,7 @@ Use an owner-tier Worker credential or an Admin token. If you still need a paire
 ```bash
 export MYRLET_HUB_URL='https://hub.example.com'
 export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker credential
-# or, for Admin-level coordination and Worker administration, issue a per-device credential
+# or, for Admin-level Task management and Worker administration, issue a per-device credential
 # and pipe it to `myrlet login` on the operator machine.
 ```
 
@@ -97,7 +97,7 @@ Keep your own Owner turn open while coordination work remains and the user has n
 
 Subscribe with `myrlet --json watch`. It prints a fresh Snapshot each time a connection opens, then live invalidations carrying `eventSeq` and `epochId`. Re-read tracked Tasks on each connection and before acting. Within one invocation, automatic reconnects resume the same stream from the last observed event without duplicates and forward the observed `epochId`, so an evicted cursor or Hub restart yields an explicit `resyncRequired` event and a fresh Snapshot for reconciliation. Save the last `eventSeq`/`epochId` in your own notes when an unattended Owner may restart, then pass `--after-event <seq>` to replay retained missed invalidations. A fresh invocation supplies only that sequence, so if the Hub may have restarted since the cursor, the old epoch cannot be verified and earlier events in the new epoch can be skipped; reconcile full current state instead of assuming replay covered the gap.
 
-For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is terminal (`finished`, `failed`, or `cancelled`; a coordination group when derived `finished`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
+For a known batch, wait with `myrlet --json watch '<task-a>' '<task-b>' --timeout 600`. It prints one decision object when any named Task is terminal (`finished`, `failed`, or `cancelled`), exits `0`, and leaves every unverified ID in `remaining`. Reaching the deadline exits `8` with `outcome: "timeout"`. Exact modes are in the [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 
 For interaction boundaries, wait on the fact you actually need instead of polling an ephemeral state. Omit Task IDs to watch the visible fleet, so a Task or Round you did not know up front still wakes the wait:
 
@@ -167,8 +167,7 @@ Use `rounds.current`, `rounds.observed`, `rounds.settled`, `rounds.completedStep
 
 ### 8. Follow up or retry
 
-- Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
-- Task owner assignment is coordination metadata, not an authorization boundary: Owner-tier Workers and the Admin coordinate any Task, and `createdByWorkerId` is immutable creator provenance. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
+- Task owner assignment is ownership metadata, not an authorization boundary: Owner-tier Workers and the Admin may manage any Task, and `createdByWorkerId` is immutable creator provenance. Take ownership with `myrlet take <task-id>`; see [Task ownership](../architecture/authorization.md#task-ownership).
 - Keep the collaboration in one Task across Rounds when it is the same ongoing work. Use a new `submit --source-task-id <task-id>` only for deliberately separate work with fresh native execution; use `myrlet retry <task-id>` to rerun the exact same definition. Copying or retrying never cancels or overwrites the source Task.
 - After a Task is `finished`, `failed`, or `cancelled`, verify `claimReleasedAtMs` before assuming the Slot is reusable. `cancelled` and `failed` retain the claim until the Worker confirms Finish.
 - Never assume a disconnected Worker stopped executing.

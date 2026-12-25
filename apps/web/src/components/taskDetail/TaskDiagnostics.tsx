@@ -95,7 +95,7 @@ export function BlockerDiagnostic({ task, tree, snapshots, labels, onSelect, con
         return <button className="blocker-link" type="button" data-relation-id={id} key={id} title={id}
           disabled={!onSelect} onClick={() => onSelect?.(id)}>
           <span className="blocker-main">
-            <TaskStatusBadge state={{ kind: "execution", status }} compact />
+            <TaskStatusBadge state={status} compact />
             <span className="blocker-name">{name || shortId(id)}</span>
             {!shared && <span className="blocker-condition">Requires {DEPENDENCY_LABELS[condition]}</span>}
             {(progress || latest?.executorKind) && <span className="blocker-progress tabular">

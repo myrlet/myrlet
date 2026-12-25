@@ -1,6 +1,6 @@
 //! Task ownership: unconditional takeover, recorded as one `task.owner_changed` event.
 //!
-//! `ownerWorkerId` is coordination and attribution metadata only. Changing the Task Owner
+//! `ownerWorkerId` is ownership and attribution metadata only. Changing the Task Owner
 //! grants or revokes no access; authorization comes from the Admin / Owner tier or a Space
 //! grant.
 

@@ -152,7 +152,7 @@ async fn poll_append(
             )));
         }
     }
-    if task.state.is_terminal() {
+    if task.status.is_terminal() {
         // Cancellation is terminal immediately, but a still-protected claim means the Worker
         // may yet report and settle work it accepted before cancellation. Keep waiting under
         // the caller's bound instead of ending the wait early; a released claim proves the
@@ -165,7 +165,7 @@ async fn poll_append(
         }
         return Ok(Observation::Impossible(Impossible::Terminal(format!(
             "the Task reached {} without settling Round {number}",
-            task.state.as_str()
+            task.status.as_str()
         ))));
     }
     Ok(Observation::Pending)

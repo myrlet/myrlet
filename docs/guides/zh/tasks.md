@@ -6,7 +6,7 @@ Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owne
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 一个 Task 在多个 Round 之间保留其 ID、所有权、依赖、claim、Slot 和实时原生执行。Round 是一段连续的实际工作时间，从 1 开始编号。相邻两个 Round 之间必须有 Worker 实际观测到的 Idle 边界；没有 Idle 分隔的连续跟进输入属于同一个 Round。被拒绝的输入不会创建 Round。
 
-你需要 owner 层级的 Worker 凭据或 Admin token 才能协调任务。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
+你需要 owner 层级的 Worker 凭据或 Admin token 才能管理任务。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
 
 ## 创建草稿并手动触发
 
@@ -244,7 +244,7 @@ myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。`kind`、`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同 Space 同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
+省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同 Space 同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
 
 任务一旦进入 `starting`、`running`、`idle` 或 `closing` 就已领取，该 claim 期间定义固定不变。此后应使用控制操作，而不是编辑。
 
@@ -263,7 +263,6 @@ myrlet --json retry '<task-id>'
 - `cancelled` 对任务而言立即成为终态。之后的结算或 Finish 报告绝不覆盖它，取消也不证明远程进程已停止。之前已接受的、有序的生命周期报告仍会继续流入作为证据，但无法把任务移出 `cancelled`。
 - 仍在运行的 claim 会保留到领取 Worker 确认 Finish。`claimReleasedAtMs` 是权威的释放事实；仅 `cancelled` 并不意味着 Slot 空闲。
 - 只有当 Worker 证明进程已消失，或证明它确实从未启动时，才会报告 Finish。心跳缺失、断开连接或 idle 采样都不是证明。
-- 用 `myrlet --json submit --file group.json` 提交 `{"kind":"coordination","title":"验证"}`。协调任务的状态由子任务决定，执行任务由领取它的 Worker 报告结束。
 - 重试会创建新任务，绝不取消或替换源任务。参见[业务重试](../../architecture/task-model.md#business-retry)。
 
 ## 向运行中或空闲的 Task 发送消息
@@ -374,7 +373,7 @@ myrlet --json watch --until attention --space '<space-id>' --timeout 600
 myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space-id>' --timeout 600
 ```
 
-- 默认定向等待只关心终态：`finished`、`failed` 或 `cancelled`（协调任务为派生的 `finished`）。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
+- 默认定向等待只关心终态：`finished`、`failed` 或 `cancelled`。它不会因 Progress、Activity 或终态以外的状态变化而唤醒。
 - `--until idle` 等待当前连接证明存在可用的实时控制通道，并把该任务列入其交互式执行。它只使用 `liveTaskIds` 新鲜度数据，绝不使用存储或由心跳推断的执行状态。旧的 idle 采样或陈旧连接绝不满足它。该规则由 [Worker 协议](../../architecture/worker-protocol.md)定义。
 - `--round <n>` 只在该 Round 持久结算后唤醒。它是在读取 Round Result 并决定 Review/Fix 输入之前正确的边界。
 - 省略任务 ID 并结合 `--until idle`、`--until settled` 或 `--round <n>` 时，每轮都会重新读取可见的非归档任务集合，因此等待开始后创建或变化的任务也会纳入。`--until settled` 以第一次成功读取的集合结算基线为准，只在更新的 Round 结算后唤醒；`--round <n>` 在任一可见任务的 Round `n` 持久结算后唤醒。打印决策前会重新权威读取候选任务，SSE 丢失不会隐藏唤醒。集合等待的决策带有 `remaining: []`。
@@ -436,4 +435,4 @@ GitHub 仍是 pull request 与 review 证据的权威；把链接作为普通的
 | `failed` | 通过有序生命周期路径记录的已观测异常终止（`terminated`）；立即成为终态，不证明远程进程或副作用已停止。 |
 | `cancelled` | 立即成为终态；不证明远程进程已停止，也不证明 Slot 已释放。 |
 
-`starting`、`running`、`idle` 和 `closing` 是已领取状态，不能与连接性混为一谈。协调组（`kind: "coordination"`）则显示由子任务派生的 `pending`、`active` 或 `finished`，因此先读 `kind` 再读 `status`。
+`starting`、`running`、`idle` 和 `closing` 是已领取状态，不能与连接性混为一谈。

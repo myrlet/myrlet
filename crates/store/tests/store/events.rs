@@ -31,17 +31,18 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
         .unwrap()
         .0;
     assert_eq!(
-        store.get_task(claimed.task_id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Starting)
+        store
+            .get_task(claimed.task_id.clone())
+            .await
+            .unwrap()
+            .status,
+        TaskStatus::Starting
     );
     let mut dependent_definition = child("dependent", &root.id);
     dependent_definition.dependencies =
         vec![protocol::Dependency::finished(prerequisite.id.clone())];
     let dependent = submit(&store, "dependent", dependent_definition).await;
-    assert_eq!(
-        dependent.state,
-        protocol::TaskState::Execution(TaskStatus::Held)
-    );
+    assert_eq!(dependent.status, TaskStatus::Held);
 
     let (_, finish_events) = store
         .report_lifecycle(worker(), claimed.task_id.clone(), finish_at(1, T0), T0)
@@ -144,10 +145,7 @@ async fn a_cancellation_report_for_a_finished_task_is_authoritatively_declined()
     .await;
     settle(&store, &record.id, T0 + 1).await;
     let finished = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(
-        finished.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(finished.status, TaskStatus::Finished);
     let report = TaskCancelledPayload {
         task_id: record.id.clone(),
         state: protocol::CancelState::Confirmed,
@@ -164,10 +162,7 @@ async fn a_cancellation_report_for_a_finished_task_is_authoritatively_declined()
     );
     assert!(event.is_none(), "a declined answer emits no event");
     let task = store.get_task(record.id).await.unwrap();
-    assert_eq!(
-        task.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(task.status, TaskStatus::Finished);
     assert_eq!(task.cancel_state, None);
     assert_eq!(task.cancel_reason, None);
     assert_eq!(task.claim_released_at_ms, finished.claim_released_at_ms);
@@ -200,10 +195,7 @@ async fn a_cancellation_report_for_a_failed_task_is_authoritatively_declined() {
         .await
         .unwrap();
     let failed = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(
-        failed.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(failed.status, TaskStatus::Failed);
     let report = TaskCancelledPayload {
         task_id: record.id.clone(),
         state: protocol::CancelState::Uncertain,
@@ -220,10 +212,7 @@ async fn a_cancellation_report_for_a_failed_task_is_authoritatively_declined() {
     );
     assert!(event.is_none(), "a declined answer emits no event");
     let task = store.get_task(record.id).await.unwrap();
-    assert_eq!(
-        task.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(task.status, TaskStatus::Failed);
     assert_eq!(task.cancel_state, None);
     assert_eq!(task.cancel_reason, None);
     assert_eq!(task.claim_released_at_ms, None);
@@ -255,10 +244,7 @@ async fn a_cancellation_report_for_a_non_cancelled_task_is_not_recorded() {
     );
     assert!(event.is_none(), "an ignored answer emits no event");
     let task = store.get_task(record.id).await.unwrap();
-    assert_eq!(
-        task.state,
-        protocol::TaskState::Execution(TaskStatus::Running)
-    );
+    assert_eq!(task.status, TaskStatus::Running);
     assert_eq!(
         task.cancel_state, None,
         "the stored cancellation answer is untouched"
@@ -270,10 +256,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let record = submit(&store, "unclaimed", definition("unclaimed")).await;
-    assert_eq!(
-        record.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(record.status, TaskStatus::Queued);
     assert_eq!(record.claimed_worker_id, None);
 
     let reason = "operator stopped the queued Task";
@@ -295,7 +278,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
         "the unclaimed Task has no Worker to notify"
     );
     assert_eq!(event.unwrap().kind, "task.cancelled");
-    assert_eq!(cancelled.status, Some(TaskStatus::Cancelled));
+    assert_eq!(cancelled.status, TaskStatus::Cancelled);
 
     let stored = store.get_task(record.id).await.unwrap();
     assert_eq!(
@@ -325,8 +308,8 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
     assert!(matches!(rejected, Err(StoreError::InvalidInput(_))));
     let unchanged = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(
-        unchanged.state,
-        protocol::TaskState::Execution(TaskStatus::Queued),
+        unchanged.status,
+        TaskStatus::Queued,
         "validation precedes every durable mutation"
     );
     assert_eq!(unchanged.cancel_reason, None);

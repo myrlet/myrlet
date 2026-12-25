@@ -65,7 +65,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   } = props;
 
   const resolvedWidth = cardWidth ?? NODE_WIDTH;
-  const cardHeight = cardHeightProp ?? nodeHeightFor(task);
+  const cardHeight = cardHeightProp ?? nodeHeightFor(task.status);
   const base = useTaskPresentation(task, worker);
   const { observeCard, factsById, inboxSummaryByTask } = useTaskCardFacts();
   const presentation = mixedPreview(base, density === "expanded" ? 4 : 2, inboxSummaryByTask);
@@ -77,12 +77,10 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const claimedWorkerOffline =
     isLiveState(task) && task.claimedWorkerId !== null && presentation.worker.online === false;
 
-  // Subtree counts cover executions only: an execution counts itself, a group does not.
-  const execution = task.kind === "execution";
-  const descendantCount = Math.max(0, task.subtree.total - (execution ? 1 : 0));
+  const descendantCount = Math.max(0, task.subtree.total - 1);
   const descendantFinished = Math.max(
     0,
-    task.subtree.finished - (execution && task.status === "finished" ? 1 : 0),
+    task.subtree.finished - (task.status === "finished" ? 1 : 0),
   );
   const dependencyCount = task.dependencies.length;
   const accessibleParts = taskCardAriaParts(presentation, {
@@ -92,7 +90,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     slotLabel: slot,
   });
 
-  const finished = execution && task.status === "finished";
+  const finished = task.status === "finished";
   const facts = factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const outcome = failed ? "failed" : presentation.signal.tone === "blocked" ? "blocked" : finished ? "done" : undefined;
@@ -116,7 +114,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
     className: "atlas-node",
     "data-task-id": task.id,
     "data-status": task.status,
-    "data-kind": task.kind,
 
     "data-worker-offline": claimedWorkerOffline ? "true" : undefined,
     "data-archived": presentation.archived ? "true" : undefined,
@@ -146,7 +143,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   };
 
   return (
-    <div {...commonProps} ref={execution ? observe : undefined} inert={filteredOut || undefined}>
+    <div {...commonProps} ref={observe} inert={filteredOut || undefined}>
       {finished ? <>
         <Tooltip label={<span className="atlas-outcome-tip">{accessibleParts.join(" · ")}</span>}>{open}</Tooltip>
         <div className="atlas-outcome-title">
@@ -169,7 +166,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
           zoomed={!!props.onFit} onZoom={zoom} />
       </>}
       {relatedToSelection ? <span className="visually-hidden">Related to the selected Task</span> : null}
-      {task.kind === "execution" && task.status === "cancelled" ? (
+      {task.status === "cancelled" ? (
         <span className="atlas-cancel-label visually-hidden">
           {task.cancelState === "uncertain" ? "Uncertain" : "Cancelled"}
         </span>

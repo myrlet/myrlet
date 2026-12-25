@@ -36,7 +36,7 @@ pub struct RetentionSweep {
 
 store_facade! {
     conn,
-    // Task coordination.
+    // Task management.
     create_task(idempotency_key: String, task: TaskDefinition, owner: Coordinator, now_ms: i64)
         -> TaskMutation
     {

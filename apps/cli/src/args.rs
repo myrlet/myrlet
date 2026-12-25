@@ -355,7 +355,7 @@ enum Verb {
         #[command(subcommand)]
         command: ChatVerb,
     },
-    /// Owner coordination primitives
+    /// Owner Task management primitives
     ///
     /// `owner brief` prints one compact cross-Space operational snapshot for an Owner
     /// Agent: connected and offline Workers with slot usage, operational Tasks grouped by

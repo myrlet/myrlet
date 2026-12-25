@@ -114,7 +114,7 @@ export function RoundList({ task, history, active, selectedNumber, selectedDetai
   // rows have summaries only, so never infer their step order or estimates.
   const detail = active && selectedDetail?.taskId === taskId && selectedDetail.number === selectedNumber
     ? selectedDetail : null;
-  const report = detail && stepReport(detail.progress, task.kind === "execution" ? task.status : "finished", detail.endedAtMs === null);
+  const report = detail && stepReport(detail.progress, task.status, detail.endedAtMs === null);
   const rounds = detail ? summaries.map(round => round.number === selectedNumber ? detail : round) : summaries;
   // A live tail must never inherit the settled rows' shared outcome.
   const maxDuration = Math.max(1, ...rounds.map(r => (r.endedAtMs ?? r.startedAtMs) - r.startedAtMs));

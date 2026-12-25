@@ -109,12 +109,12 @@ pub(crate) async fn enrolled(store: &HubStore) -> (WorkerId, String) {
     crate::common::worker::enrolled_with(store, &["shell"]).await
 }
 
-/// Pair a second Worker so a test can exercise two distinct coordination callers.
+/// Pair a second Worker so a test can exercise two distinct Task callers.
 pub(crate) async fn enrolled_other(store: &HubStore) -> (WorkerId, String) {
     pair_as(store, OTHER).await
 }
 
-/// Promote a Worker to the `owner` tier Task coordination requires.
+/// Promote a Worker to the `owner` tier Task management requires.
 pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
     store
         .update_worker_attributes(

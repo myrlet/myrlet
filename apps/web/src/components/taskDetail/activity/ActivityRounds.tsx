@@ -48,7 +48,7 @@ function RoundInlineSummary({
       {detail.progress && detail.progress.length > 0 && (
         <PlanSection
           steps={detail.progress}
-          status={task.kind === "execution" ? task.status : "finished"}
+          status={task.status}
           roundNumber={detail.number}
           live={open}
         />

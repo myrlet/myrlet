@@ -93,7 +93,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const [pending, setPending] = useState(0);
   const sendingKey = useRef<{ text: string; key: string } | null>(null);
   const targets = useMemo(
-    () => tasks.filter(t => t.spaceId === spaceId && t.kind === "execution" && !isTaskTerminal(t)),
+    () => tasks.filter(t => t.spaceId === spaceId && !isTaskTerminal(t)),
     [spaceId, tasks],
   );
   const names = new Set(draft.match(mentions));

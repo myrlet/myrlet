@@ -6,7 +6,7 @@ Myrlet is CLI-first: these commands are usually run by your own coding Harness a
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** A Task keeps its ID, ownership, dependencies, claim, Slot, and live native execution across Rounds. A Round is one contiguous interval of actual work, numbered from 1. Two successive Rounds are separated by a real Worker-observed Idle boundary; running Steers without an intervening Idle stay in the same Round. A rejected input creates no Round.
 
-You need an owner-tier Worker credential or an Admin token for Task coordination. See [Owner Agent guide](agent-integration.md#authenticate).
+You need an owner-tier Worker credential or an Admin token for Task management. See [Owner Agent guide](agent-integration.md#authenticate).
 
 ## Create a draft and trigger it manually
 
@@ -246,7 +246,7 @@ myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates same-Space sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
+Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates same-Space sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 
 Once a Task is `starting`, `running`, `idle`, or `closing` it is claimed; its definition is fixed for that claim. Use control operations, not edits.
 
@@ -265,7 +265,6 @@ myrlet --json retry '<task-id>'
 - `cancelled` is terminal for the Task immediately. A later settle or Finish report never overwrites it, and cancellation is not proof that a remote process stopped. Previously accepted ordered lifecycle reports still drain for evidence, but they cannot move the Task out of `cancelled`.
 - A live claim is retained until the claiming Worker confirms Finish. `claimReleasedAtMs` is the authoritative release fact; `cancelled` alone does not mean the Slot is free.
 - Finish is reported only when the Worker proves the process is gone or that it definitely never launched. A missing heartbeat, a disconnect, or an idle sample is not proof.
-- Submit `{"kind":"coordination","title":"Verify"}` with `myrlet --json submit --file group.json`. A group reflects its children. An execution parent ends through its own Worker report.
 - A retry creates a new Task and never cancels or replaces the source. See [Business retry](../architecture/task-model.md#business-retry).
 
 ## Message a running or idle Task
@@ -377,7 +376,7 @@ myrlet --json watch --until attention --space '<space-id>' --timeout 600
 myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space-id>' --timeout 600
 ```
 
-- The default targeted wait is terminal-only: `finished`, `failed`, or `cancelled` (a coordination group when derived `finished`). It does not wake on Progress, Activity, or a non-terminal status change.
+- The default targeted wait is terminal-only: `finished`, `failed`, or `cancelled`. It does not wake on Progress, Activity, or a non-terminal status change.
 - `--until idle` waits for the current connection to prove a usable live control channel and report this Task among its live interactive executions. It uses only `liveTaskIds` freshness data, never a stored or heartbeat-inferred execution state. A previous idle sample or a stale connection never satisfies it. The rule is owned by [Worker protocol](../architecture/worker-protocol.md).
 - `--round <n>` wakes only after that Round has a durable settlement. It is the right boundary before reading a Round Result and deciding on Review/Fix input.
 - Omitting Task IDs with `--until idle`, `--until settled`, or `--round <n>` polls the visible non-archived fleet fresh on every round, so Tasks created or changing after the wait starts are included. `--until settled` uses the first successful fleet read as its settled-Round baseline and wakes only on a newer settlement; `--round <n>` wakes on any visible Task whose Round `n` is durably settled. Candidates are re-read authoritatively before the decision is printed, and SSE loss cannot hide the wake-up. A fleet decision has `remaining: []`.
@@ -439,4 +438,4 @@ Use `myrlet show <task-id>` for the current status. The values and their legal t
 | `failed` | Observed abnormal termination (`terminated`) recorded through the ordered lifecycle path; terminal immediately and not proof that a remote process or side effect stopped. |
 | `cancelled` | Terminal immediately; not proof that a remote process stopped or the Slot is free. |
 
-`starting`, `running`, `idle`, and `closing` are the claimed statuses; they are not interchangeable with connectivity. A coordination group (`kind: "coordination"`) instead shows `pending`, `active`, or `finished` derived from its children, so read `kind` before `status`.
+`starting`, `running`, `idle`, and `closing` are the claimed statuses; they are not interchangeable with connectivity.

@@ -18,7 +18,7 @@ pub(crate) use subscriptions::{
 pub use subscriptions::{NewSubscription, StoredSubscription};
 
 /// Whether every resource named by one subscription filter is currently readable by the
-/// global Admin/OAuth coordination principal.
+/// global Admin/OAuth management principal.
 pub(crate) fn filter_targets_visible(
     conn: &Connection,
     filter: &EventFilter,

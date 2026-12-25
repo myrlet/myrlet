@@ -16,7 +16,6 @@ import { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import type { HubNotificationAlert } from "../model/hubNotifications";
 import { makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from "../test/fixtures";
-import { taskStateOf } from "../model/taskState";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { AuthenticatedWorkspace } from "./AuthenticatedWorkspace";
 
@@ -92,7 +91,7 @@ function Harness({
     workers,
     spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
     selectedTask: selectedTaskId ? makeTaskRecord(selectedTaskId, selection && {
-      ...taskStateOf(selection),
+      status: selection.status,
       archivedAtMs: selection.archivedAtMs,
     }) : null,
     selectedTree: null,

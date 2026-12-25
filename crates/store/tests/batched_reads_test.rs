@@ -412,8 +412,5 @@ async fn identical_result_content_with_a_newer_stamp_advances_the_watermark() {
             .map(|r| r.markdown.as_str()),
         Some("# Answer")
     );
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Starting)
-    );
+    assert_eq!(detail.status, TaskStatus::Starting);
 }

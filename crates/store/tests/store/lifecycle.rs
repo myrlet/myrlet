@@ -113,10 +113,7 @@ async fn a_lost_finish_ack_is_recoverable_after_the_claim_is_released() {
         .0;
     assert!(!first.duplicate);
     let detail = store.get_task(record.id.clone()).await.unwrap();
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(detail.status, TaskStatus::Finished);
     assert_eq!(detail.claim_released_at_ms, Some(T0));
 
     // The ACK was lost: replaying the exact same report must still succeed as a duplicate and
@@ -151,10 +148,7 @@ async fn rejected_idle_input_creates_no_round_and_returns_to_idle() {
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
-    );
+    assert_eq!(detail.status, TaskStatus::Idle);
     assert_eq!(detail.last_rejected_request_id.as_deref(), Some("req-1"));
     let rounds = store.task_rounds(id, None, 20).await.unwrap();
     assert_eq!(rounds.rounds.len(), 1, "rejected input opens no Round");
@@ -180,10 +174,7 @@ async fn a_second_round_requires_an_accepted_idle_start() {
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Running)
-    );
+    assert_eq!(detail.status, TaskStatus::Running);
     let round = store.task_round(id.clone(), 2).await.unwrap();
     assert_eq!(round.summary.request_id.as_deref(), Some("req-2"));
     // A duplicate Begin for an already open Round is refused by the numbering rule.
@@ -213,10 +204,7 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         .await
         .unwrap();
     let detail = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
-    );
+    assert_eq!(detail.status, TaskStatus::Closing);
     store
         .report_lifecycle(
             worker(),
@@ -227,8 +215,8 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing),
+        store.get_task(id.clone()).await.unwrap().status,
+        TaskStatus::Closing,
         "a Close drain never exposes idle"
     );
     store
@@ -236,8 +224,8 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
+        store.get_task(id).await.unwrap().status,
+        TaskStatus::Finished
     );
 }
 
@@ -287,13 +275,10 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
         )
         .await
         .unwrap();
-    assert_eq!(outcome.0.status, Some(TaskStatus::Cancelled));
+    assert_eq!(outcome.0.status, TaskStatus::Cancelled);
     // Cancellation keeps the protective claim, so the Slot stays busy.
     let detail = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(
-        detail.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(detail.status, TaskStatus::Cancelled);
     assert_eq!(detail.claim_released_at_ms, None);
     // No new input can be accepted after cancellation.
     let begin_after = store
@@ -316,18 +301,15 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
+        store.get_task(id.clone()).await.unwrap().status,
+        TaskStatus::Cancelled
     );
     store
         .report_lifecycle(worker(), id.clone(), finish_at(3, T0), T0)
         .await
         .unwrap();
     let after = store.get_task(id).await.unwrap();
-    assert_eq!(
-        after.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(after.status, TaskStatus::Cancelled);
     assert_eq!(
         after.claim_released_at_ms,
         Some(T0),
@@ -477,8 +459,8 @@ async fn a_cancelled_claim_still_blocks_its_slot_until_finish() {
         "a protective claim retains its Slot: {refused:?}"
     );
     assert_eq!(
-        store.get_task(other.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(other.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -550,7 +532,7 @@ async fn zero_round_idle_task_begins_round_one_with_accepted_idle_input() {
         .await
         .unwrap();
     let idle = store.get_task(task.id.clone()).await.unwrap();
-    assert_eq!(idle.state, protocol::TaskState::Execution(TaskStatus::Idle));
+    assert_eq!(idle.status, TaskStatus::Idle);
     assert_eq!(idle.rounds.observed, 0);
 
     // Round 1 from a zero-Round Idle Task requires the accepted idle request id.
@@ -568,10 +550,7 @@ async fn zero_round_idle_task_begins_round_one_with_accepted_idle_input() {
         .await
         .unwrap();
     let running = store.get_task(task.id.clone()).await.unwrap();
-    assert_eq!(
-        running.state,
-        protocol::TaskState::Execution(TaskStatus::Running)
-    );
+    assert_eq!(running.status, TaskStatus::Running);
     let round = store.task_round(task.id, 1).await.unwrap();
     assert_eq!(round.summary.request_id.as_deref(), Some("req-first"));
 }
@@ -601,8 +580,8 @@ async fn close_before_queued_idle_append_begin_drains_to_finish() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(task.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
+        store.get_task(task.id.clone()).await.unwrap().status,
+        TaskStatus::Closing
     );
 
     store
@@ -616,8 +595,8 @@ async fn close_before_queued_idle_append_begin_drains_to_finish() {
         .unwrap();
     let draining = store.get_task(task.id.clone()).await.unwrap();
     assert_eq!(
-        draining.state,
-        protocol::TaskState::Execution(TaskStatus::Closing),
+        draining.status,
+        TaskStatus::Closing,
         "draining Begin must not change the Closing status"
     );
     let round = store.task_round(task.id.clone(), 1).await.unwrap();
@@ -633,18 +612,15 @@ async fn close_before_queued_idle_append_begin_drains_to_finish() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(task.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
+        store.get_task(task.id.clone()).await.unwrap().status,
+        TaskStatus::Closing
     );
     store
         .report_lifecycle(worker(), task.id.clone(), finish_at(5, T0 + 5), T0 + 5)
         .await
         .unwrap();
     let finished = store.get_task(task.id).await.unwrap();
-    assert_eq!(
-        finished.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(finished.status, TaskStatus::Finished);
     assert_eq!(finished.claim_released_at_ms, Some(T0 + 5));
 }
 
@@ -677,10 +653,7 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
         .await
         .unwrap();
     let cancelled = store.get_task(task.id.clone()).await.unwrap();
-    assert_eq!(
-        cancelled.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(cancelled.status, TaskStatus::Cancelled);
     assert_eq!(cancelled.claim_released_at_ms, None);
 
     // The Begin was already queued locally before Hub cancellation committed.
@@ -695,8 +668,8 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
         .unwrap();
     let draining = store.get_task(task.id.clone()).await.unwrap();
     assert_eq!(
-        draining.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled),
+        draining.status,
+        TaskStatus::Cancelled,
         "draining Begin must preserve cancellation"
     );
     let round = store.task_round(task.id.clone(), 1).await.unwrap();
@@ -713,10 +686,7 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
         .await
         .unwrap();
     let done = store.get_task(task.id).await.unwrap();
-    assert_eq!(
-        done.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(done.status, TaskStatus::Cancelled);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 5));
 
     // The released claim frees the Slot for another Task.
@@ -761,8 +731,12 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(closing_task.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
+        store
+            .get_task(closing_task.id.clone())
+            .await
+            .unwrap()
+            .status,
+        TaskStatus::Closing
     );
     store
         .report_lifecycle(
@@ -783,10 +757,7 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
         .await
         .unwrap();
     let done = store.get_task(closing_task.id).await.unwrap();
-    assert_eq!(
-        done.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(done.status, TaskStatus::Finished);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 4));
 
     let cancelled = submit(
@@ -819,8 +790,8 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(cancelled.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
+        store.get_task(cancelled.id.clone()).await.unwrap().status,
+        TaskStatus::Cancelled
     );
     store
         .report_lifecycle(
@@ -841,10 +812,7 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
         .await
         .unwrap();
     let done = store.get_task(cancelled.id).await.unwrap();
-    assert_eq!(
-        done.state,
-        protocol::TaskState::Execution(TaskStatus::Cancelled)
-    );
+    assert_eq!(done.status, TaskStatus::Cancelled);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 14));
 }
 
@@ -860,8 +828,8 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
     })
     .await;
     assert_eq!(
-        store.get_task(dependent.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held)
+        store.get_task(dependent.id.clone()).await.unwrap().status,
+        TaskStatus::Held
     );
     store
         .claim_task(worker(), claim(&prereq.id), T0)
@@ -883,8 +851,8 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
         .unwrap();
     let closing = store.get_task(prereq.id.clone()).await.unwrap();
     assert_eq!(
-        closing.state,
-        protocol::TaskState::Execution(TaskStatus::Closing),
+        closing.status,
+        TaskStatus::Closing,
         "auto completion settles idle but closes without exposing Task status idle"
     );
     assert!(
@@ -894,10 +862,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
     let round = store.task_round(prereq.id.clone(), 1).await.unwrap();
     assert_eq!(round.summary.reason, Some(RoundEndReason::Idle));
     let promoted = store.get_task(dependent.id.clone()).await.unwrap();
-    assert_eq!(
-        promoted.state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
-    );
+    assert_eq!(promoted.status, TaskStatus::Queued);
     assert!(promoted.blocked_by.is_empty());
     assert!(
         events.iter().any(|event| {
@@ -910,10 +875,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
         .await
         .unwrap();
     let finished = store.get_task(prereq.id).await.unwrap();
-    assert_eq!(
-        finished.state,
-        protocol::TaskState::Execution(TaskStatus::Finished)
-    );
+    assert_eq!(finished.status, TaskStatus::Finished);
     assert_eq!(finished.claim_released_at_ms, Some(T0 + 3));
 }
 
@@ -944,7 +906,7 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
         .await
         .unwrap();
     let idle = store.get_task(auto.id.clone()).await.unwrap();
-    assert_eq!(idle.state, protocol::TaskState::Execution(TaskStatus::Idle));
+    assert_eq!(idle.status, TaskStatus::Idle);
     assert!(
         idle.claim_released_at_ms.is_none(),
         "Interrupted keeps the live claim and Slot"
@@ -967,8 +929,8 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(auto.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Running)
+        store.get_task(auto.id.clone()).await.unwrap().status,
+        TaskStatus::Running
     );
     // A normal Closed settlement of an Auto Task moves to Closing.
     store
@@ -988,8 +950,8 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(auto.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
+        store.get_task(auto.id.clone()).await.unwrap().status,
+        TaskStatus::Closing
     );
     // The Hub rejects new Appends locally while closing; a Begin can only come from
     // already-accepted work draining through the Worker.
@@ -1058,8 +1020,8 @@ async fn interrupted_does_not_satisfy_an_idle_dependency() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(dependent.id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Held),
+        store.get_task(dependent.id.clone()).await.unwrap().status,
+        TaskStatus::Held,
         "Interrupted does not satisfy an idle dependency"
     );
     // Starting another Round and settling it as Idle satisfies the idle dependency.
@@ -1089,8 +1051,8 @@ async fn interrupted_does_not_satisfy_an_idle_dependency() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(dependent.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Queued)
+        store.get_task(dependent.id).await.unwrap().status,
+        TaskStatus::Queued
     );
 }
 
@@ -1129,10 +1091,7 @@ async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
         .await
         .unwrap();
     let failed = store.get_task(crashed.id.clone()).await.unwrap();
-    assert_eq!(
-        failed.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(failed.status, TaskStatus::Failed);
     assert_eq!(failed.terminal_at_ms, Some(T0 + 10));
     assert_eq!(failed.finished_at_ms, None);
     assert_eq!(
@@ -1151,8 +1110,8 @@ async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
     for dependent in [finished_dep.id.clone(), idle_dep.id.clone()] {
         let held = store.get_task(dependent.clone()).await.unwrap();
         assert_eq!(
-            held.state,
-            protocol::TaskState::Execution(TaskStatus::Held),
+            held.status,
+            TaskStatus::Held,
             "a failed prerequisite never releases its dependents"
         );
         assert_eq!(held.blocked_by.len(), 1);
@@ -1178,8 +1137,8 @@ async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
     );
     let after_finish = store.get_task(crashed.id).await.unwrap();
     assert_eq!(
-        after_finish.state,
-        protocol::TaskState::Execution(TaskStatus::Failed),
+        after_finish.status,
+        TaskStatus::Failed,
         "Finish releases the claim without overwriting the failed status"
     );
     assert_eq!(after_finish.terminal_at_ms, Some(T0 + 10));
@@ -1224,10 +1183,7 @@ async fn zero_round_terminated_marks_task_failed_and_blocks_dependents() {
         .await
         .unwrap();
     let failed = store.get_task(crashed.id.clone()).await.unwrap();
-    assert_eq!(
-        failed.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(failed.status, TaskStatus::Failed);
     assert_eq!(failed.terminal_at_ms, Some(T0 + 5));
     assert_eq!(failed.finished_at_ms, None);
     assert_eq!(
@@ -1250,7 +1206,7 @@ async fn zero_round_terminated_marks_task_failed_and_blocks_dependents() {
         .is_empty());
 
     let held = store.get_task(dependent.id).await.unwrap();
-    assert_eq!(held.state, protocol::TaskState::Execution(TaskStatus::Held));
+    assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by[0].status, TaskStatus::Failed);
 
     store
@@ -1258,10 +1214,7 @@ async fn zero_round_terminated_marks_task_failed_and_blocks_dependents() {
         .await
         .unwrap();
     let after_finish = store.get_task(crashed.id).await.unwrap();
-    assert_eq!(
-        after_finish.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(after_finish.status, TaskStatus::Failed);
     assert_eq!(after_finish.finished_at_ms, None);
     assert_eq!(after_finish.claim_released_at_ms, Some(T0 + 6));
     assert_eq!(
@@ -1314,8 +1267,8 @@ async fn zero_round_terminated_requires_no_open_round_and_a_bounded_diagnostic()
         .await;
     assert!(matches!(oversized, Err(StoreError::InvalidInput(_))));
     assert_eq!(
-        store.get_task(claimed.id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Starting)
+        store.get_task(claimed.id).await.unwrap().status,
+        TaskStatus::Starting
     );
 }
 
@@ -1360,10 +1313,7 @@ async fn zero_round_terminated_is_rejected_after_any_round_opened() {
         .await;
     assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
     let after = store.get_task(manual_idle).await.unwrap();
-    assert_eq!(
-        after.state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
-    );
+    assert_eq!(after.status, TaskStatus::Idle);
     assert_eq!(after.failure_diagnostic, None);
 
     // Auto ordinary settlement -> closing, then zero-round Terminated must be refused.
@@ -1405,8 +1355,8 @@ async fn zero_round_terminated_is_rejected_after_any_round_opened() {
         .await;
     assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(auto_closing).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
+        store.get_task(auto_closing).await.unwrap().status,
+        TaskStatus::Closing
     );
 
     // Interrupted Round -> idle, then zero-round Terminated must be refused.
@@ -1452,8 +1402,8 @@ async fn zero_round_terminated_is_rejected_after_any_round_opened() {
         .await;
     assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(interrupted).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
+        store.get_task(interrupted).await.unwrap().status,
+        TaskStatus::Idle
     );
 }
 
@@ -1470,8 +1420,8 @@ async fn true_zero_round_idle_and_closing_accept_terminated() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(idle.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
+        store.get_task(idle.clone()).await.unwrap().status,
+        TaskStatus::Idle
     );
     store
         .report_lifecycle(
@@ -1489,10 +1439,7 @@ async fn true_zero_round_idle_and_closing_accept_terminated() {
         .await
         .unwrap();
     let failed_idle = store.get_task(idle).await.unwrap();
-    assert_eq!(
-        failed_idle.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(failed_idle.status, TaskStatus::Failed);
     assert_eq!(failed_idle.rounds.observed, 0);
     assert_eq!(
         failed_idle.failure_diagnostic.as_deref(),
@@ -1513,8 +1460,8 @@ async fn true_zero_round_idle_and_closing_accept_terminated() {
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(closing.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Closing)
+        store.get_task(closing.clone()).await.unwrap().status,
+        TaskStatus::Closing
     );
     store
         .report_lifecycle(
@@ -1532,10 +1479,7 @@ async fn true_zero_round_idle_and_closing_accept_terminated() {
         .await
         .unwrap();
     let failed_closing = store.get_task(closing).await.unwrap();
-    assert_eq!(
-        failed_closing.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(failed_closing.status, TaskStatus::Failed);
     assert_eq!(failed_closing.rounds.observed, 0);
     assert_eq!(
         failed_closing.failure_diagnostic.as_deref(),
@@ -1560,8 +1504,8 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(id.clone()).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Idle)
+        store.get_task(id.clone()).await.unwrap().status,
+        TaskStatus::Idle
     );
     store
         .record_round_result(
@@ -1599,10 +1543,7 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
         .await
         .unwrap();
     let failed = store.get_task(id.clone()).await.unwrap();
-    assert_eq!(
-        failed.state,
-        protocol::TaskState::Execution(TaskStatus::Failed)
-    );
+    assert_eq!(failed.status, TaskStatus::Failed);
     assert_eq!(failed.terminal_at_ms, Some(T0 + 3));
     assert_eq!(failed.finished_at_ms, None);
     let round_one = store.task_round(id.clone(), 1).await.unwrap();
@@ -1618,8 +1559,8 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
         "retry records the failed Task as sourceTaskId"
     );
     assert_eq!(
-        store.get_task(id).await.unwrap().state,
-        protocol::TaskState::Execution(TaskStatus::Failed),
+        store.get_task(id).await.unwrap().status,
+        TaskStatus::Failed,
         "retry never mutates the failed source"
     );
 }
@@ -1666,8 +1607,8 @@ async fn legacy_closing_terminated_task_finishes_as_failed() {
         .unwrap();
     let after = store.get_task(id).await.unwrap();
     assert_eq!(
-        after.state,
-        protocol::TaskState::Execution(TaskStatus::Failed),
+        after.status,
+        TaskStatus::Failed,
         "finishing a legacy closing Task whose latest Round terminated records failed"
     );
     assert_eq!(after.terminal_at_ms, Some(T0 + 10));

@@ -38,7 +38,7 @@ pub struct UsageStatsResponse {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageTaskCounts {
-    /// Execution Tasks in the cohort, in any status. Coordination groups are not counted.
+    /// Tasks in the cohort, in any status.
     pub total: u64,
     pub finished: u64,
     pub failed: u64,

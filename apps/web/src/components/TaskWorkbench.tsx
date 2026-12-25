@@ -20,7 +20,7 @@ import { DetailErrorNotice } from "./taskDetail/DetailErrorNotice";
 import { InlineExecutionDetails } from "./taskDetail/InlineExecutionDetails";
 import { TaskOverview } from "./taskDetail/TaskOverview";
 import { useTaskRoundHistory } from "../state/useRoundHistory";
-import { hasTaskInstructions, TaskInstructions } from "./taskDetail/TaskInstructions";
+import { hasTaskInstructions } from "./taskDetail/TaskInstructions";
 import { reportPosition, useReportPosition } from "./taskDetail/useReportPosition";
 import { TaskContext } from "./taskDetail/TaskContext";
 
@@ -77,8 +77,6 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     holdView();
     nav.step(delta);
   }
-  // A coordination Task has no Activity, Rounds, or Deliverable content to read.
-  const coordination = task?.kind === "coordination";
   const hasInstructions = task && hasTaskInstructions(task);
   const [choice, setChoice] = useState<{
     id: string;
@@ -97,7 +95,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const restoring = useRef<RelationPosition | null>(null);
   // Choose once per task. A new result or status update must not switch tabs.
   useLayoutEffect(() => {
-    if (!task || task.kind === "coordination") {
+    if (!task) {
       setChoice(null);
       return;
     }
@@ -119,10 +117,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const blockersInReader = mode === "Overview" && task?.status === "held" && task.blockedBy.length > 0;
   const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
   const total = reading?.order.length ?? 0;
-  const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task) } : null;
+  const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task.status) } : null;
   const selectedRound = choice?.id === task?.id ? choice?.round : undefined;
   const history = useTaskRoundHistory(task, clientRef);
-  const readerSelector = `.bench-reader[aria-label="${coordination ? "Coordination group" : mode}"]`;
+  const readerSelector = `.bench-reader[aria-label="${mode}"]`;
   const readingReport = mode === "Overview";
   useReportPosition(split, readingReport ? readerSelector : undefined, saved, task?.id);
   useLayoutEffect(() => {
@@ -254,7 +252,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
               <span>{identity.state.label} · {identity.title}</span>
             </h2>
           )}
-          {!coordination && <div
+          <div
             className="bench-modes"
             role="tablist"
             inert={switching}
@@ -290,7 +288,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 {item === "Activity" && task && task.activityCount > 0 && <span className="tabular text-muted">{task.activityCount}</span>}
               </button>
             ))}
-          </div>}
+          </div>
           {decisionQuestion && reading?.origin === "Inbox" && !reading.stack.length && !switching && (
             <p
               className="bench-question col-span-full order-5 m-0 max-h-none min-w-0 basis-full truncate bg-transparent p-0 text-[length:var(--type-fact)] leading-snug"
@@ -311,7 +309,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
           onDismiss={task ? hub.clearDetailError : clearSelection}
         />
       )}
-      {task && (mode || coordination) ? (
+      {task && mode ? (
         <div ref={split} className="bench-split" key={task.id} inert={switching} aria-busy={switching || undefined}>
           <TaskContext
             task={task}
@@ -321,56 +319,41 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             queueInReader={queueInReader}
             initiallyExpanded={choice?.expanded}
             cancellationInReader={mode === "Overview" && task.status === "cancelled"}
-            compact={!coordination}
+            compact
             onSelect={visitRelation}
             onOpenPlan={planRound ? () => openView("Activity", planRound) : undefined}
             onSelectRound={round => openView("Activity", round)}
             onInspectWorkers={onInspectWorkers}
             overviewRounds={history.rounds}
           />
-          {coordination ? (
-            <section className="bench-reader detail-body" aria-label="Coordination group">
-              <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 py-6 md:px-8">
-                <p className="reading-empty" role="status">
-                  {task.subtree.total === 0
-                    ? "No execution tasks in this group."
-                    : `${task.subtree.total} execution ${task.subtree.total === 1 ? "task" : "tasks"} · ${task.subtree.finished} finished · ${task.subtree.cancelled} cancelled`}
-                </p>
-                {hasInstructions && <TaskInstructions task={task} onCopyText={onCopyText} />}
+          {(mode === "Overview" || saved) && (
+            <Activity mode={mode === "Overview" ? "visible" : "hidden"}>
+              <section className="bench-reader detail-body" role="tabpanel" aria-label="Overview">
+                <TaskOverview task={task} hub={hub} active={mode === "Overview"} hasOutput={!!hasOutput}
+                  rounds={history.rounds}
+                  onCopyText={onCopyText} onSelect={visitRelation} onInspectWorkers={onInspectWorkers}
+                  openActivity={round => openView("Activity", round ?? null, "all")} />
+              </section>
+            </Activity>
+          )}
+          {mode === "Activity" && (
+            <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity">
+              <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
+                <InlineExecutionDetails
+                  initialFilter={choice?.activityFilter}
+                  rounds={history.rounds}
+                  task={task}
+                  clientRef={clientRef}
+                  activityHint={hub.activityHint}
+                  fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
+                    label: hasOutput ? "View deliverables" : "View instructions",
+                    text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
+                    open: () => openView("Overview"),
+                  } : undefined}
+                  onCopyText={onCopyText}
+                />
               </div>
             </section>
-          ) : (
-            <>
-              {(mode === "Overview" || saved) && (
-                <Activity mode={mode === "Overview" ? "visible" : "hidden"}>
-                  <section className="bench-reader detail-body" role="tabpanel" aria-label="Overview">
-                    <TaskOverview task={task} hub={hub} active={mode === "Overview"} hasOutput={!!hasOutput}
-                      rounds={history.rounds}
-                      onCopyText={onCopyText} onSelect={visitRelation} onInspectWorkers={onInspectWorkers}
-                      openActivity={round => openView("Activity", round ?? null, "all")} />
-                  </section>
-                </Activity>
-              )}
-              {mode === "Activity" && (
-                <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity">
-                  <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
-                    <InlineExecutionDetails
-                      initialFilter={choice?.activityFilter}
-                      rounds={history.rounds}
-                      task={task}
-                      clientRef={clientRef}
-                      activityHint={hub.activityHint}
-                      fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
-                        label: hasOutput ? "View deliverables" : "View instructions",
-                        text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
-                        open: () => openView("Overview"),
-                      } : undefined}
-                      onCopyText={onCopyText}
-                    />
-                  </div>
-                </section>
-              )}
-            </>
           )}
         </div>
       ) : (

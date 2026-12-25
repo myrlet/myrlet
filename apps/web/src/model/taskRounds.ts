@@ -12,12 +12,7 @@
  * - `unknown` usage is `null`, never `0`.
  */
 
-import type {
-  RoundEndReason,
-  RoundStats,
-  TaskState,
-  TaskStatus,
-} from "../api/types";
+import type { RoundEndReason, RoundStats, TaskStatus } from "../api/types";
 import { ROUND_END_REASON_LABELS, formatDuration } from "../format";
 import { isLiveStatus } from "./taskState";
 
@@ -75,14 +70,13 @@ export interface RoundStateFacts {
  * not prove the execution ended.
  */
 export function roundStateFacts(
-  state: TaskState,
+  state: { readonly status: TaskStatus },
   facts: {
     readonly workerOnline: boolean | null;
     readonly controlAvailable: boolean | null;
     readonly roundNumber: number | null;
   },
 ): RoundStateFacts | null {
-  if (state.kind !== "execution") return null;
   const { roundNumber, workerOnline, controlAvailable } = facts;
   const roundText = roundNumber === null ? "" : ` · Round ${roundNumber}`;
   switch (state.status) {

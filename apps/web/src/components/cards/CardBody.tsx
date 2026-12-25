@@ -24,7 +24,7 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
   const result = expanded || density === "detail" ? m.resultPreview : m.resultExcerpt;
   const excerpt = m.status === "cancelled" && m.cancelReason ? m.cancelReason : m.promptExcerpt;
   const { signal } = m;
-  const status = m.kind === "execution" ? m.status : null;
+  const status = m.status;
   if (status === "draft") {
     return <>
       <div className="triage-line draft-trigger tabular" title={signal.ariaText}>
@@ -71,7 +71,7 @@ export function TriageBody({ model: m, density, suppressResult, summaryOnly, inb
                 {formatRoundStepCounts(task.rounds)}
               </span>
             )}
-            <span>{taskStateMeta(task).label}</span>
+            <span>{taskStateMeta(task.status).label}</span>
           </div>
         ))}
       </div>

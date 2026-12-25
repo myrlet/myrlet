@@ -1,4 +1,4 @@
-//! Hub HTTP DTOs for Task coordination and fleet reads (`camelCase` on the wire).
+//! Hub HTTP DTOs for Task management and fleet reads (`camelCase` on the wire).
 //!
 //! Task mutations are serialized by the single SQLite writer, which checks preconditions
 //! inside each transaction, plus the unique claim.
@@ -104,12 +104,12 @@ impl fmt::Debug for PairWorkerRequest {
     }
 }
 
-/// Outcome at commit time. Group state is derived on reads, never frozen in a receipt.
+/// Outcome at commit time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskReceipt {
     pub id: TaskId,
-    pub status: Option<TaskStatus>,
+    pub status: TaskStatus,
     pub owner_worker_id: Option<WorkerId>,
 }
 
@@ -666,7 +666,6 @@ mod tests {
                     "dependencies": [],
                     "blockedBy": [],
                     "title": "Related",
-                    "kind": "execution",
                     "status": "queued"
                 }
             }))

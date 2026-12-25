@@ -79,7 +79,7 @@ it("shares one Round read with the reader, then drops it on Idle and rejects an 
     reads.update([], new Set(), "run", task, []);
     await waitFor(() => expect(plans.get("run")?.focus).toBe("Verify"));
     expect(getTaskRound).toHaveBeenCalledTimes(1);
-    reads.update([], new Set(), "run", { ...task, kind: "execution", status: "idle", updatedAtMs: 3 }, []);
+    reads.update([], new Set(), "run", { ...task, status: "idle", updatedAtMs: 3 }, []);
     await waitFor(() => expect(plans.size).toBe(0));
     reads.update([running(3)], new Set(), "run", null, []);
     await vi.waitFor(() => expect(getTaskRound).toHaveBeenCalledTimes(2));

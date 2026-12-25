@@ -17,11 +17,11 @@ Harness Sessions and Harness-managed Workspaces are private to the Harness and a
 - Dependency satisfaction is a deterministic readiness check, not a DAG workflow engine. It is **monotonic**: once an `idle` condition is satisfied by a durable idle Round, later Rounds or cancellation never unsatisfy it. If a prerequisite is cancelled before its condition is met, dependents stay `held`. A prerequisite that already settled an idle Round and is later cancelled still satisfies `idle`.
 - The Hub recomputes dependent readiness when a Round settles with reason `idle` and when a prerequisite Task finishes. When every dependency is satisfied, a `held` dependent atomically becomes `queued` and the Hub requests normal Worker wakeup.
 - A dependency is not a Space access grant; see [Spaces — Worker Space grants](spaces.md#worker-space-grants).
-- An execution parent ends through its own Worker report regardless of its children. [Coordination Tasks](#coordination-only-parents) derive their display from children.
+- A parent ends through its own Worker report regardless of its children; `parentTaskId` records hierarchy only and never derives status.
 
 ## Ownership
 
-A Task records `ownerWorkerId` as coordination metadata and `createdByWorkerId` as immutable creator provenance. Ownership is not an authorization boundary; takeover, coordination authority, and denial are owned by [Authorization — Task ownership](authorization.md#task-ownership).
+A Task records `ownerWorkerId` as ownership metadata and `createdByWorkerId` as immutable creator provenance. Ownership is not an authorization boundary; takeover, Task management authority, and denial are owned by [Authorization — Task ownership](authorization.md#task-ownership).
 
 ## Submission and Readiness
 
@@ -38,7 +38,7 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 ### Edits to an unclaimed Task
 
-While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by an Owner-tier Worker or the Admin, except `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. A Worker-tier credential is refused with a tier denial; Task owner assignment is coordination metadata and never gates an edit.
+While a Task is `draft`, `held`, or `queued` (unclaimed), any `TaskDefinition` field or `dependencies` may be edited (`PATCH /v1/tasks/{id}`) by an Owner-tier Worker or the Admin, except `parentTaskId`, `sourceTaskId`, and `clientRef`, which are immutable. A Worker-tier credential is refused with a tier denial; Task owner assignment is ownership metadata and never gates an edit.
 
 ## Task Priority
 
@@ -49,7 +49,6 @@ A Task has one claim-order **priority**: `high`, `normal`, or `low`. `normal` is
 - **No aging or guarantees**: there is no priority aging, weighted score, deadline, reservation, starvation bound, or per-Space priority. A queued `low` Task waits while any eligible `high` or `normal` Task is ahead of it.
 - **Editing**: `priority` is an ordinary editable `TaskDefinition` field while the Task is unclaimed (`PATCH /v1/tasks/{id}`), and fixed once the Task is claimed. A draft keeps its priority when triggered; a business retry copies it with the rest of the definition.
 - **Role default**: a [Role](collaboration.md#roles-and-readable-handles) may set a default `priority`; submit-time resolution applies it only when the submitted Task omits `priority`. An explicit submit value (including explicit `normal`) wins.
-- **Coordination**: a coordination group has no scheduling priority; a non-`normal` `priority` on `kind: "coordination"` is `400 InvalidInput`.
 
 ## Draft Capture and Manual Trigger
 
@@ -57,7 +56,7 @@ A `draft` is a normal Task row with a stable Task ID and the stored `draft` stat
 
 - **Visibility and counts**: a draft appears in the Space, `GET /v1/tasks` (including `?status=draft`), Task detail and tree reads, the Snapshot, and `GET /v1/stats` as its own `tasks.draft` count. It is excluded from the active/queued backlog, `queued.count`, claim admission, and eligibility claimability.
 - **No implicit release**: available Workers, free Slots, and satisfied dependencies never release a draft. A draft waits for an explicit manual trigger.
-- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and Owner-tier or Admin coordination authority. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. The trigger releases the existing Task ID: it sets `queued` when every dependency condition is already satisfied, otherwise `held`, and returns `{ taskId, status }`. No copy or successor Task is created.
+- **Trigger**: `POST /v1/tasks/{id}/trigger` requires `Idempotency-Key` and Owner-tier or Admin authority. It validates the complete executable definition, the listed required capabilities, the referenced Space, and dependency validity before writing. The trigger releases the existing Task ID: it sets `queued` when every dependency condition is already satisfied, otherwise `held`, and returns `{ taskId, status }`. No copy or successor Task is created.
 - **Eligible statuses**: only a `draft` can be triggered. A `held`, `queued`, `starting`, `running`, `idle`, `closing`, `finished`, `failed`, or `cancelled` Task returns `409 InvalidTransition`; a cancelled draft is terminal. An incomplete definition is `400 InvalidInput` and leaves the draft unchanged.
 - **Replay**: a duplicate `Idempotency-Key` returns the original committed response. A different key against an already released draft is a conflict. Safety comes from the single SQLite writer checking status and preconditions inside the transaction.
 
@@ -65,7 +64,7 @@ A `draft` is a normal Task row with a stable Task ID and the stored `draft` stat
 
 A **Schedule** is a standalone record that creates ordinary Tasks on a due instant. It is not a Task, not a Draft, and has no successor-Draft chain. The TaskDefinition used as the Schedule template is stored on the Schedule row, and each released occurrence creates a normal `queued` (or `held` per dependency readiness) Task with its own immutable creator provenance.
 
-- **Record**: each Schedule has a canonical 16-character `id`, a required `name` (at most 256 characters), an enabled flag, optional UTC Unix millisecond `nextTriggerAtMs`, optional positive whole-second `repeatEverySeconds` (at most 365 days), a TaskDefinition template, and creation/update timestamps. Create, read, list, update, and delete are exposed under `/v1/schedules` and require Owner-tier Worker or Admin coordination authority.
+- **Record**: each Schedule has a canonical 16-character `id`, a required `name` (at most 256 characters), an enabled flag, optional UTC Unix millisecond `nextTriggerAtMs`, optional positive whole-second `repeatEverySeconds` (at most 365 days), a TaskDefinition template, and creation/update timestamps. Create, read, list, update, and delete are exposed under `/v1/schedules` and require Owner-tier Worker or Admin authority.
 - **Pause and resume**: `enabled: false` pauses a Schedule without deleting it or touching any Task or Draft; `enabled: true` resumes it. Retiming sets or clears `nextTriggerAtMs`; clearing `repeatEverySeconds` makes a Schedule one-shot. A disabled Schedule is never due.
 - **Occurrences and dedup**: firing a Schedule is one SQLite transaction that inserts the Task, inserts a `schedule_occurrences` row keyed by `(schedule_id, occurrence_at_ms)`, and advances or clears `nextTriggerAtMs` on the Schedule. The occurrence identity is unique, so a retried, restarted, or concurrent due scan cannot create a second Task for one occurrence. A replay or stale trigger for an already recorded occurrence creates nothing and emits no duplicate event.
 - **Recurrence**: a one-shot Schedule clears `nextTriggerAtMs` after firing. A repeating Schedule advances from the scheduled instant by whole intervals to the first occurrence strictly after the firing time, coalescing downtime into one release rather than replaying missed occurrences.
@@ -75,7 +74,7 @@ A **Schedule** is a standalone record that creates ordinary Tasks on a due insta
 
 ## Lifecycle
 
-A Task is the unit of work; a [Round](#rounds) is the unit of interaction. Every Execution Task has one Hub-owned `status` from ten values:
+A Task is the unit of work; a [Round](#rounds) is the unit of interaction. Every Task has one Hub-owned `status` from ten values:
 
 | Status | Meaning |
 | --- | --- |
@@ -137,9 +136,8 @@ Archived is a lifecycle attribute, not an eleventh status; the ten `status` valu
 
 ## Task Definition
 
-Client-supplied fields may be changed only by the pending edits above. `kind`, `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
+Client-supplied fields may be changed only by the pending edits above. `parentTaskId`, `sourceTaskId`, and `clientRef` are always immutable.
 
-- **Kind**: `kind` (`execution` by default, or `coordination`; see [Coordination-only Parents](#coordination-only-parents)).
 - **Relationships**: `parentTaskId`, `sourceTaskId`, `dependencies` (structured sibling edges `{ taskId, condition }`, each condition `finished` or `idle`).
 - **Classification**: `spaceId` (stable identifier of an existing [Space](spaces.md), default `"general"`, retrieval/filter and Prompt scope), optional claim-order `priority` (`high`/`normal`/`low`, default `normal`; see [Task Priority](#task-priority)), `tags` (unchanged, independent free-form labels), optional readable `handle` (1–32 lowercase ASCII letters, digits, or `-`, beginning and ending alphanumeric; reserved words `owner`, `admin`, `all`, and `task` are invalid input; unique per Space across non-terminal Tasks).
 - **Role blueprint**: optional submit-time `role` names a [Role](collaboration.md#roles-and-readable-handles); the Hub resolves its defaults into this definition before persistence. The resulting Task is an ordinary immutable snapshot, and later Role edits or deletion never mutate it.
@@ -173,17 +171,10 @@ Task mutations (draft creation, submit, edit, manual trigger, cancel) accept an 
 
 ## Task Bundle Import
 
-- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction. Each execution entry may name a [Role](collaboration.md#roles-and-readable-handles); the Hub resolves its defaults and Named Prompt into that entry before local reference resolution and persistence. Explicit entry fields win over the corresponding Role defaults, including an explicit `normal` priority, and the Role's automatic tag joins the entry's tags. Coordination entries cannot name a `role`. Each resolved Task is validated as an executable immutable snapshot. Each Task is authorized with the same readiness rules: those whose dependency conditions are all satisfied after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every resolved `spaceId` must reference an existing [Space](spaces.md).
-- **Bundle-local references**: Bundle `parentTaskId` and dependency `taskId` values may name a `clientRef`, or `@<handle>` for another entry in the Bundle that has that `handle` in the referencing Task's resolved Space. A canonical 16-character Hub Task ID in a reference names an existing Task rather than a bundle-local `clientRef`; a `clientRef` that is itself a canonical Hub Task ID is rejected before persistence. Local references resolve after Role defaults and before persistence. An unmatched `@<handle>`, a handle present only outside the referencing Task's Space, a duplicate handle in that Space, a resolved duplicate dependency, or a parent or dependency cycle is invalid input. Every dependency uses the structured `{ taskId, condition }` shape and must name an execution sibling in the same resolved Space.
+- **Task Bundle Import**: A single atomic endpoint `POST /v1/task-bundles/import` submits up to 100 Tasks in one SQLite transaction. Each entry may name a [Role](collaboration.md#roles-and-readable-handles); the Hub resolves its defaults and Named Prompt into that entry before local reference resolution and persistence. Explicit entry fields win over the corresponding Role defaults, including an explicit `normal` priority, and the Role's automatic tag joins the entry's tags. Each resolved Task is validated as an immutable snapshot. Each Task is authorized with the same readiness rules: those whose dependency conditions are all satisfied after the transaction become `queued` (and appear in `eligibleTaskIds`); the rest stay `held`. It never picks a Worker and never claims a Task. Every resolved `spaceId` must reference an existing [Space](spaces.md).
+- **Bundle-local references**: Bundle `parentTaskId` and dependency `taskId` values may name a `clientRef`, or `@<handle>` for another entry in the Bundle that has that `handle` in the referencing Task's resolved Space. A canonical 16-character Hub Task ID in a reference names an existing Task rather than a bundle-local `clientRef`; a `clientRef` that is itself a canonical Hub Task ID is rejected before persistence. Local references resolve after Role defaults and before persistence. An unmatched `@<handle>`, a handle present only outside the referencing Task's Space, a duplicate handle in that Space, a resolved duplicate dependency, or a parent or dependency cycle is invalid input. Every dependency uses the structured `{ taskId, condition }` shape and must name a sibling in the same resolved Space.
 
 ## Business Retry
 
-A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. It may retry a `finished`, `failed`, or `cancelled` execution Task. Copying or retrying never cancels, replaces, or overwrites the source Task. Every Task starts a fresh native Session; cross-Task continuation passes context explicitly through the Task Result, Artifacts, Links, `sourceTaskId`, and scoped Prompts.
+A business retry creates a new `held`/`queued` Task linked via `sourceTaskId` and submits it explicitly. It may retry a `finished`, `failed`, or `cancelled` Task. Copying or retrying never cancels, replaces, or overwrites the source Task. Every Task starts a fresh native Session; cross-Task continuation passes context explicitly through the Task Result, Artifacts, Links, `sourceTaskId`, and scoped Prompts.
 
-## Coordination-only Parents
-
-Submit or import a Task with immutable `kind: "coordination"` and a title. `kind` defaults to `execution`. Either kind can be a root or child under the same ownership and coordination rules. The shell has no claim, Slot, Worker report, terminal stamp, draft, cancellation, routing, execution options, readable `handle`, `role`, or manual Finish. It may hold descriptive fields including an optional prompt. Any Owner-tier Worker or the Admin may edit those fields at any time.
-
-Read `kind` and `status` together. A nonempty group whose children are all terminal displays `finished`. A child in `starting`, `running`, `idle` or `closing`, or an active nested group, makes it `active`. All other groups, including empty ones, display `pending`. A failed or cancelled child counts as terminal and stays visible in subtree counts. Coordination completion requires every child to be terminal, so a `failed` child also lets a nonempty group display `finished` while its own failure stays visible in the child status and counts. Follow only coordination children recursively. An execution child contributes its own state even if it has children. New unfinished children change the projection immediately. No parent writes or scheduling occur.
-
-Status filters, fleet status totals and subtree counters count executions only. Unfiltered lists and snapshots include both kinds. Coordination groups have no terminal timestamp, so archival sweeps leave them in place even when all children have been archived. `archived=only` selects executions. Only execution siblings in the same Space can depend on each other. Name the individual known prerequisite IDs explicitly. Adding more children never changes those edges. A failed or cancelled execution still blocks dependents unless a durable idle Round already satisfied an `idle` condition. Keep already claimed work as execution and use an explicit follow-up sibling when useful.
