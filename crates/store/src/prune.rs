@@ -96,9 +96,7 @@ fn prune(
     tx.commit()?;
 
     if hub_dir.is_some() {
-        crate::schema::mark_search_rebuild_pending(conn)?;
         reclaim_sqlite(conn)?;
-        crate::schema::finish_search_rebuild(conn)?;
         checkpoint_truncate(conn)?;
     }
     let database_bytes_after = hub_dir.map_or(0, sqlite_disk_bytes);

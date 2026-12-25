@@ -7,7 +7,7 @@ use axum::Router;
 
 use super::{
     auth, capabilities, chat, context, control, documents, downloads, event_subscriptions, events,
-    inbox, mcp, prometheus, reports, roles, schedules, search, settings, spaces, stats, tasks, ui,
+    inbox, mcp, prometheus, reports, roles, schedules, settings, spaces, stats, tasks, ui,
     usage_stats, webhooks, workers,
 };
 use crate::{error::ApiError, state::HubState};
@@ -82,7 +82,6 @@ define_routes! { auth::same_origin_guard;
         "/v1/snapshot" => get(events::snapshot),
         "/v1/stats" => get(stats::stats),
         "/v1/stats/usage" => get(usage_stats::usage_stats),
-        "/v1/search" => get(search::search),
         "/metrics" => get(prometheus::metrics),
         "/v1/events" => get(events::events),
         "/v1/inbox" => get(inbox::list_messages).post(inbox::create_message),

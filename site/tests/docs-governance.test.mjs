@@ -603,8 +603,6 @@ test('the MCP tool catalog matches architecture and Owner guides', async () => {
     assert.deepEqual(missing, [], `${relative}: missing MCP tools ${missing.join(', ')}`);
   }
 
-  const platform = await readFile(path.join(repoRoot, 'docs/architecture/platform.md'), 'utf8');
-  assert.match(platform, /myrlet_search/, 'platform.md must name the shipped search MCP tool');
 });
 
 test('removed OpenAPI spec references do not remain in documentation or the landing page', async () => {
@@ -652,7 +650,7 @@ test('owner guides and landing page cover read-only Schedules and CLI maintenanc
 
   for (const file of ['docs/guides/operations.md', 'docs/guides/zh/operations.md']) {
     const text = await readFile(path.join(repoRoot, file), 'utf8');
-    for (const term of ['doctor', 'version', 'search']) {
+    for (const term of ['doctor', 'version']) {
       assert.ok(text.includes(term), `${file}: missing ${term}`);
     }
   }
@@ -664,7 +662,7 @@ test('owner guides and landing page cover read-only Schedules and CLI maintenanc
 
   const readme = await readFile(path.join(repoRoot, 'README.md'), 'utf8');
   const landing = await readFile(path.join(repoRoot, 'site/index.html'), 'utf8');
-  for (const term of ['OAuth 2.1', 'doctor', 'version', 'search', 'prune', 'restore']) {
+  for (const term of ['OAuth 2.1', 'doctor', 'version', 'prune', 'restore']) {
     assert.ok(readme.includes(term), `README.md: missing ${term}`);
     assert.ok(landing.includes(term), `site/index.html: missing ${term}`);
   }

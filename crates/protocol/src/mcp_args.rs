@@ -13,7 +13,6 @@ use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::inbox::{AnswerMessageRequest, InboxChoice, InboxCursor, InboxDecision};
 use crate::mcp::{MCP_LATEST_PROTOCOL_VERSION, MCP_SUPPORTED_PROTOCOL_VERSIONS};
 use crate::progress::ProgressStep;
-use crate::search::{SearchKind, MAX_SEARCH_LIMIT};
 use crate::task::{
     Dependency, TaskDefinition, TaskDefinitionPresence, TaskExecution, TaskHandle, TaskPriority,
     TaskRouting, TaskStatus,
@@ -590,35 +589,6 @@ impl UpdateDocArgs {
                 expected_revision: self.expected_revision,
             },
         ))
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
-pub struct SearchArgs {
-    pub query: String,
-    pub space_id: Option<String>,
-    pub kind: Option<SearchKind>,
-    pub limit: Option<u8>,
-}
-
-pub struct SearchArguments {
-    pub query: String,
-    pub space: Option<SpaceId>,
-    pub kind: Option<SearchKind>,
-    pub limit: Option<usize>,
-}
-
-impl SearchArgs {
-    pub fn into_parts(self) -> Result<SearchArguments, String> {
-        let space = self.space_id.as_deref().map(parse_space).transpose()?;
-        bounded_limit(self.limit.map(usize::from), 1, MAX_SEARCH_LIMIT, "limit")?;
-        Ok(SearchArguments {
-            query: self.query,
-            space,
-            kind: self.kind,
-            limit: self.limit.map(usize::from),
-        })
     }
 }
 

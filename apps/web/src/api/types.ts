@@ -1044,15 +1044,6 @@ export interface RoleListResponse {
   roles: RoleRecord[];
 }
 
-/** Bounded search snippets contain plain text and paired <mark> delimiters. */
-export interface SearchResult {
-  kind: "task" | "message" | "doc";
-  id: string;
-  spaceId: string | null;
-  snippet: string;
-  timestampMs: number;
-}
-
 export interface WebhookTestResponse {
   webhookId: string;
   eventId: string;

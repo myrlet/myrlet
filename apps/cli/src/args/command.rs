@@ -99,13 +99,6 @@ pub enum Command {
         space_id: Option<protocol::SpaceId>,
         since: Option<String>,
     },
-    /// Search Tasks, Space Chat messages, and Coordinator Documents.
-    Search {
-        query: String,
-        space_id: Option<protocol::SpaceId>,
-        kind: Option<protocol::SearchKind>,
-        limit: Option<u8>,
-    },
     Watch {
         limit: Option<usize>,
         /// Bare Task IDs to wait for; empty follows the global event stream unless a wait
@@ -154,7 +147,6 @@ impl Command {
             | Self::Show(_)
             | Self::Download(_)
             | Self::Stats { .. }
-            | Self::Search { .. }
             | Self::Watch { .. }
             | Self::Doctor
             | Self::Completions(_)

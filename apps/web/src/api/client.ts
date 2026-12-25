@@ -38,7 +38,6 @@ import type {
   RoundDetail,
   RoundPage,
   ScheduleListResponse,
-  SearchResult,
   SecurityTrustSettings,
   WebhookDeliveryReceipt,
   WebhookTestResponse,
@@ -95,10 +94,6 @@ export class HubClient {
 
   constructor(options: HubClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
-  }
-
-  search(q: string, signal?: AbortSignal, kind?: SearchResult["kind"]): Promise<{ results: SearchResult[] }> {
-    return this.request("GET", "/v1/search", { query: { q, kind, limit: 20 }, signal });
   }
 
   listWebhookDeliveries(signal?: AbortSignal): Promise<{ deliveries: WebhookDeliveryReceipt[] }> {

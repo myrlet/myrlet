@@ -294,12 +294,12 @@ export function WorkspaceChrome({
               ref={listTriggerRef}
               type="button"
               className="mode-switch-btn mode-switch-list"
-              aria-label="Search Hub"
+              aria-label="Search tasks"
               aria-keyshortcuts="Meta+k Control+k"
               aria-haspopup="dialog"
               data-active={listOpen}
               aria-pressed={listOpen}
-              title={`${listOpen ? "Close task list" : "Search tasks, results, chats and documents"} (${FINDER_SHORTCUT})`}
+              title={`${listOpen ? "Close task list" : "Search tasks"} (${FINDER_SHORTCUT})`}
               onClick={() => listOpen ? closeSurface() : openOverlay("list")}
             >
               <Search size={14} strokeWidth={1.9} aria-hidden="true" />

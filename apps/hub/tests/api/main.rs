@@ -27,7 +27,6 @@ mod reads;
 mod reports;
 mod roles;
 mod rounds;
-mod search;
 mod sessions;
 mod spaces;
 mod trust;

@@ -146,6 +146,57 @@ async fn backup_restore_roundtrip_restores_verified_files_and_wal_database() {
 }
 
 #[tokio::test]
+async fn backup_restore_of_a_legacy_search_database_succeeds_and_open_drops_legacy_tables() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    {
+        let conn = Connection::open(hub_dir.join("hub.sqlite")).unwrap();
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE task_search USING fts5(title); \
+             CREATE VIRTUAL TABLE message_search USING fts5(markdown); \
+             CREATE VIRTUAL TABLE document_search USING fts5(markdown); \
+             CREATE TABLE search_state (singleton INTEGER PRIMARY KEY NOT NULL, \
+                 rebuild_pending INTEGER NOT NULL DEFAULT 0); \
+             CREATE TRIGGER task_search_ai AFTER INSERT ON tasks BEGIN \
+                 INSERT INTO task_search(rowid, title) VALUES (new.rowid, new.title); END;",
+        )
+        .unwrap();
+    }
+    let backup = root.path().join("legacy-search-backup.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "restored-legacy-hub");
+    restore_backup(&backup, &target, false).unwrap();
+
+    let store = HubStore::open(&target.join("hub.sqlite")).unwrap();
+    drop(store);
+    let conn = Connection::open(target.join("hub.sqlite")).unwrap();
+    for table in [
+        "task_search",
+        "message_search",
+        "document_search",
+        "search_state",
+    ] {
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0, "legacy table {table} remains after open");
+    }
+    let triggers: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' \
+             AND name LIKE 'task_search_%'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(triggers, 0, "legacy search trigger remains after open");
+}
+
+#[tokio::test]
 async fn non_empty_target_needs_force_and_force_removes_stale_state() {
     let root = tempfile::tempdir().unwrap();
     let hub_dir = sample_hub(root.path()).await;

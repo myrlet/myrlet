@@ -15,7 +15,6 @@ use crate::state::HubState;
 
 mod collab;
 mod observe;
-mod search;
 mod tasks;
 pub(super) mod worker;
 
@@ -63,7 +62,6 @@ pub(super) async fn call(
         McpTool::ListWorkers => observe::list_workers(state, parse_arguments(arguments)).await,
         McpTool::ListRoles => observe::list_roles(state, parse_arguments(arguments)).await,
         McpTool::OwnerBrief => observe::owner_brief(state, parse_arguments(arguments)).await,
-        McpTool::Search => search::search(state, parse_arguments(arguments)).await,
         _ => return Err(CallError::UnknownTool(name.to_owned())),
     };
     result.map_err(CallError::Failed)

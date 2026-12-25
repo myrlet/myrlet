@@ -6,12 +6,11 @@
 use std::collections::HashSet;
 
 use protocol::{
-    InboxCursor, InboxSummaryCursor, SearchKind, SpaceId, SpaceMessageCursor, TaskArchiveFilter,
-    TaskCursor, TaskListQuery, TaskStatus, TaskTreeDirection, UsageStatsQuery, DEFAULT_INBOX_LIMIT,
-    DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT, DEFAULT_SEARCH_LIMIT,
-    DEFAULT_SPACE_MESSAGE_LIMIT, DEFAULT_TASK_LIST_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
-    MAX_ROUNDS_LIMIT, MAX_SEARCH_LIMIT, MAX_SEARCH_QUERY_BYTES, MAX_SPACE_MESSAGE_LIMIT,
-    MAX_TASK_LIST_LIMIT, MAX_TREE_DEPTH,
+    InboxCursor, InboxSummaryCursor, SpaceMessageCursor, TaskArchiveFilter, TaskCursor,
+    TaskListQuery, TaskStatus, TaskTreeDirection, UsageStatsQuery, DEFAULT_INBOX_LIMIT,
+    DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT, DEFAULT_SPACE_MESSAGE_LIMIT,
+    DEFAULT_TASK_LIST_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT, MAX_ROUNDS_LIMIT,
+    MAX_SPACE_MESSAGE_LIMIT, MAX_TASK_LIST_LIMIT, MAX_TREE_DEPTH,
 };
 
 use crate::error::ApiError;
@@ -33,63 +32,6 @@ pub(crate) struct TreeQuery {
 pub(crate) struct ActivityQuery {
     pub after: Option<u64>,
     pub limit: usize,
-}
-
-/// One parsed `GET /v1/search` request.
-pub(crate) struct SearchQuery {
-    pub query: String,
-    pub space_id: Option<SpaceId>,
-    pub kind: Option<SearchKind>,
-    pub limit: usize,
-}
-
-/// Parse `q`, optional `spaceId` and `kind`, and `limit` for `GET /v1/search`.
-pub(crate) fn search(query: Vec<(String, String)>) -> Result<SearchQuery, ApiError> {
-    let mut text = None;
-    let mut space_id = None;
-    let mut kind = None;
-    let mut limit = DEFAULT_SEARCH_LIMIT;
-    for (name, value) in unique_pairs(query)? {
-        match name.as_str() {
-            "q" => text = Some(value),
-            "spaceId" => space_id = Some(ids::space_id(value)?),
-            "kind" => {
-                kind = Some(SearchKind::parse(&value).ok_or_else(|| {
-                    ApiError::invalid_param(
-                        "kind",
-                        format!("kind must be task, message, or doc, got {value}"),
-                        "pass kind=task, kind=message, or kind=doc",
-                    )
-                })?)
-            }
-            "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_SEARCH_LIMIT)?,
-            _ => return Err(unknown_query_parameter(&name)),
-        }
-    }
-    let text = text.ok_or_else(|| {
-        ApiError::invalid_param("q", "q is required", "pass q with one or more search terms")
-    })?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err(ApiError::invalid_param(
-            "q",
-            "q must not be blank",
-            "pass one or more search terms",
-        ));
-    }
-    if trimmed.len() > MAX_SEARCH_QUERY_BYTES {
-        return Err(ApiError::invalid_param(
-            "q",
-            format!("q must be at most {MAX_SEARCH_QUERY_BYTES} bytes"),
-            format!("keep the search query within {MAX_SEARCH_QUERY_BYTES} UTF-8 bytes"),
-        ));
-    }
-    Ok(SearchQuery {
-        query: trimmed.to_owned(),
-        space_id,
-        kind,
-        limit,
-    })
 }
 
 /// Optional resume position for `GET /v1/events`.

@@ -459,7 +459,6 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               atlasRef={atlasRef}
               listTriggerRef={listTriggerRef}
               relationTasks={tasks}
-              searchSession={hub}
             />
             <Suspense fallback={loading}>
               {chatOpen && (

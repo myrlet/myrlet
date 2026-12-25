@@ -85,8 +85,6 @@ pub mod rounds;
 pub mod schedules;
 mod schema;
 pub mod scoped;
-pub mod search;
-pub mod search_api;
 pub mod settings;
 pub mod space;
 pub mod space_api;
