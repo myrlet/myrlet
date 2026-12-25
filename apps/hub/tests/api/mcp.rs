@@ -719,6 +719,105 @@ fn tool_names(body: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
+    let hub = start_mcp(McpConfig {
+        enabled: true,
+        mode: McpMode::Full,
+        allow_admin_token: true,
+        oauth: None,
+    })
+    .await;
+    let issue = |tier| {
+        let store = hub.store().clone();
+        async move {
+            let (reply, _) = store
+                .run_local_admin(
+                    protocol::LocalAdminCommand::CredentialIssue { tier, label: None },
+                    protocol::now_ms(),
+                )
+                .await
+                .unwrap();
+            reply.admin_credential.unwrap().credential
+        }
+    };
+    let readonly = issue(protocol::ApiCredentialTier::Readonly).await;
+    let owner = issue(protocol::ApiCredentialTier::Owner).await;
+
+    // Readonly sees only read-only tools even when mcp.mode is full.
+    let listed = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&readonly),
+        Some(rpc(1, "tools/list", None)),
+    )
+    .await;
+    assert_eq!(listed.status, 200, "{}", listed.body);
+    let names = tool_names(&listed.body);
+    assert!(names.contains(&"myrlet_list_tasks".to_owned()));
+    assert!(!names.contains(&"myrlet_submit_task".to_owned()));
+    assert!(!names.contains(&"myrlet_append_task".to_owned()));
+
+    for (id, name, arguments) in [
+        (2, "myrlet_submit_task", json!({"title":"T","prompt":"p"})),
+        (
+            3,
+            "myrlet_append_task",
+            json!({"task_id":"0000000000000000","message":"x"}),
+        ),
+    ] {
+        let denied = send(
+            &hub,
+            "POST",
+            "/mcp",
+            Some(&readonly),
+            Some(rpc(
+                id,
+                "tools/call",
+                Some(json!({"name": name, "arguments": arguments})),
+            )),
+        )
+        .await;
+        assert_eq!(denied.status, 200, "{}", denied.body);
+        assert!(denied.body.get("error").is_some(), "{}", denied.body);
+    }
+
+    // Readonly cannot create events subscriptions; owner may pass the principal check.
+    let denied_events = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&readonly),
+        Some(rpc(4, "events/subscribe", None)),
+    )
+    .await;
+    assert_eq!(denied_events.status, 200, "{}", denied_events.body);
+    assert!(
+        denied_events.body.get("error").is_some(),
+        "{}",
+        denied_events.body
+    );
+    assert_eq!(
+        denied_events.body["error"]["message"],
+        "MCP Events are not available to this principal"
+    );
+
+    // Owner keeps the full catalog and normal light/full actions.
+    let owner_list = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(&owner),
+        Some(rpc(5, "tools/list", None)),
+    )
+    .await;
+    assert_eq!(owner_list.status, 200, "{}", owner_list.body);
+    let owner_names = tool_names(&owner_list.body);
+    assert!(owner_names.contains(&"myrlet_submit_task".to_owned()));
+    assert!(owner_names.contains(&"myrlet_append_task".to_owned()));
+}
+
+#[tokio::test]
 async fn mode_enforcement_on_tools_list_and_call() {
     let admin_only = |mode| McpConfig {
         enabled: true,
@@ -2447,7 +2546,10 @@ async fn revoking_admin_credential_closes_mcp_stream() {
     let (reply, _) = hub
         .store()
         .run_local_admin(
-            protocol::LocalAdminCommand::CredentialIssue,
+            protocol::LocalAdminCommand::CredentialIssue {
+                tier: protocol::ApiCredentialTier::Admin,
+                label: None,
+            },
             protocol::now_ms(),
         )
         .await

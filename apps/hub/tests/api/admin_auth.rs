@@ -833,7 +833,10 @@ async fn the_first_remote_admin_can_be_issued_through_web_admin_with_the_ui_disa
     let (reply, _) = hub
         .store()
         .run_local_admin(
-            protocol::LocalAdminCommand::CredentialIssue,
+            protocol::LocalAdminCommand::CredentialIssue {
+                tier: protocol::ApiCredentialTier::Admin,
+                label: None,
+            },
             protocol::now_ms(),
         )
         .await

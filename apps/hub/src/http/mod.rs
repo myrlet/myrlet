@@ -68,7 +68,7 @@ pub(crate) async fn task_write_credential(
     state: &HubState,
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
-    let caller = crate::auth::require_global_reader(state, headers).await?;
+    let caller = crate::auth::require_global_writer(state, headers).await?;
     caller_proof(caller, headers)
 }
 
@@ -81,7 +81,20 @@ pub(crate) async fn control_credential(
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
     let caller = crate::auth::authenticate(state, headers).await?;
+    reject_readonly(&caller)?;
     caller_proof(caller, headers)
+}
+
+/// Refuse any write from a readonly API/CLI credential with a tier denial.
+pub(crate) fn reject_readonly(caller: &crate::auth::Caller) -> Result<(), ApiError> {
+    if caller.is_readonly() {
+        return Err(ApiError::forbidden(
+            "the owner or admin tier is required for this write",
+            caller.tier_label(),
+            "owner",
+        ));
+    }
+    Ok(())
 }
 
 fn caller_proof(
@@ -89,7 +102,7 @@ fn caller_proof(
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
     match caller {
-        crate::auth::Caller::Admin(_) => Ok(store::access::Coordinator::Admin),
+        crate::auth::Caller::Api(_) => Ok(store::access::Coordinator::Admin),
         crate::auth::Caller::Worker { worker_id, .. } => {
             let bearer = crate::auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
             Ok(store::access::Coordinator::worker(worker_id, bearer))
@@ -190,7 +203,33 @@ pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
         }
         buffer.extend_from_slice(&chunk);
     }
-    match serde_json::from_slice(&buffer) {
+    decode_json(&buffer)
+}
+
+/// Buffer and decode one bounded JSON body that may be absent or empty.
+pub(crate) async fn read_optional_bounded_json<T: DeserializeOwned + Default>(
+    body: Body,
+    max_bytes: usize,
+) -> Result<T, ApiError> {
+    let mut stream = body.into_data_stream();
+    let mut buffer = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk =
+            chunk.map_err(|_| ApiError::bad_request("the request body could not be read"))?;
+        if buffer.len() + chunk.len() > max_bytes {
+            return Err(ApiError::payload_too_large());
+        }
+        buffer.extend_from_slice(&chunk);
+    }
+    if buffer.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    decode_json(&buffer)
+}
+
+/// Decode one already-bounded JSON request body.
+fn decode_json<T: DeserializeOwned>(buffer: &[u8]) -> Result<T, ApiError> {
+    match serde_json::from_slice(buffer) {
         Ok(value) => Ok(value),
         Err(error) => {
             let message = error.to_string();
@@ -198,9 +237,6 @@ pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
                 "the request body is not valid JSON: {}",
                 truncate_message(&message)
             ));
-            // serde names the offending key for an unknown or missing field; other decode
-            // failures (for example a wrong type) carry no path without serde_path_to_error,
-            // which the Hub deliberately does not use.
             if let Some(field) = serde_field_name(&message) {
                 api = api.with_field(field);
             }

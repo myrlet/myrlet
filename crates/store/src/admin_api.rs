@@ -38,13 +38,24 @@ store_facade! {
 }
 
 impl crate::HubStore {
-    /// Issue one new per-device Admin CLI credential; the secret is returned once.
+    /// Issue one new per-device CLI/API credential; the secret is returned once.
     pub async fn issue_admin_credential(
         &self,
         now_ms: i64,
     ) -> Result<(protocol::IssueAdminCredentialResponse, HubEventEnvelope), StoreError> {
+        self.issue_admin_credential_with(protocol::ApiCredentialTier::Admin, None, now_ms)
+            .await
+    }
+
+    /// Issue one new per-device CLI/API credential with an explicit tier and label.
+    pub async fn issue_admin_credential_with(
+        &self,
+        tier: protocol::ApiCredentialTier,
+        label: Option<String>,
+        now_ms: i64,
+    ) -> Result<(protocol::IssueAdminCredentialResponse, HubEventEnvelope), StoreError> {
         self.db
-            .call(move |conn| admin::issue_admin_credential(conn, now_ms))
+            .call(move |conn| admin::issue_admin_credential_with(conn, now_ms, tier, label))
             .await
     }
 

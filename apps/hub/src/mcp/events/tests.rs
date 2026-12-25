@@ -214,6 +214,7 @@ async fn test_state_with(webhooks: Vec<Webhook>, timing: Timing, timeout: Durati
         .0;
     let admin = McpCaller::AdminBearer {
         credential_id: issued.credential_id.clone(),
+        tier: protocol::ApiCredentialTier::Admin,
     };
     let webhook_task = crate::spawn_webhook_loop(&state);
     TestState {

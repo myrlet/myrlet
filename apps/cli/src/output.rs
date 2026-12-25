@@ -25,7 +25,8 @@ mod webhooks;
 mod workers;
 
 pub use self::auth::{
-    local_admin_reply, login_complete, logout, revoked_credential, rotated_web_token, status,
+    issued_credential, local_admin_reply, login_complete, logout, revoked_credential,
+    rotated_web_token, status,
 };
 pub use self::control::{
     append_wait, control_outcome, task_control, AppendOutcome, AppendWaitReceipt,

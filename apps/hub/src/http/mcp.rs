@@ -152,7 +152,7 @@ impl McpStreamAuth {
     fn from_caller(headers: &HeaderMap, caller: &crate::mcp::McpCaller) -> Option<McpStreamAuth> {
         let token = extract_bearer(headers)?.to_owned();
         match caller {
-            crate::mcp::McpCaller::AdminBearer { credential_id } => {
+            crate::mcp::McpCaller::AdminBearer { credential_id, .. } => {
                 Some(Self::Admin(AdminCredential::Cli {
                     credential_id: credential_id.clone(),
                     token,

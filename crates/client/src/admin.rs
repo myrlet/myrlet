@@ -6,7 +6,8 @@
 //! and is never attached to an unauthenticated request.
 
 use protocol::{
-    AdminCredentialListResponse, IssueAdminCredentialResponse, RotateWebAdminTokenResponse,
+    AdminCredentialListResponse, IssueAdminCredentialRequest, IssueAdminCredentialResponse,
+    RotateWebAdminTokenResponse,
 };
 
 use crate::error::ClientError;
@@ -37,10 +38,17 @@ impl HubAdmin {
         })
     }
 
-    /// Issue one new per-device Admin CLI credential; the secret is returned once.
-    pub async fn issue_credential(&self) -> Result<IssueAdminCredentialResponse, ClientError> {
-        let body = self.post_empty("/v1/admin/credentials").await?;
-        decode_direct(&body)
+    /// Issue one new per-device CLI/API credential; the secret is returned once.
+    pub async fn issue_credential(
+        &self,
+        request: &IssueAdminCredentialRequest,
+    ) -> Result<IssueAdminCredentialResponse, ClientError> {
+        let body = serde_json::to_vec(request)
+            .map_err(|error| ClientError::InvalidArgument(error.to_string()))?;
+        let response = self
+            .exchange(reqwest::Method::POST, "/v1/admin/credentials", Some(body))
+            .await?;
+        decode_direct(&response)
     }
 
     /// Issued Admin CLI credentials.

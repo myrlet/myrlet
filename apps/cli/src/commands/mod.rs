@@ -190,6 +190,11 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
         Command::List(ListCommand::Credentials { local: false }) => {
             admin::credentials_list(env, json, stdout).await
         }
+        Command::Create(CreateCommand::Credential {
+            tier,
+            label,
+            local: false,
+        }) => admin::create_credential(env, tier, label, json, stdout).await,
         Command::Tasks(TasksCommand::Import {
             file,
             variables,

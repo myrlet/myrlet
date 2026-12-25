@@ -6,6 +6,8 @@
 
 use std::io::Write;
 
+use protocol::{ApiCredentialTier, IssueAdminCredentialRequest};
+
 use super::{authorize, authorize_admin, render, render_result, runtime, workers, Env};
 use crate::args::AuthCommand;
 use crate::output;
@@ -61,6 +63,25 @@ pub(super) async fn execute<W: Write>(
             "internal error: auth command was not dispatched over the Hub".into(),
         )),
     }
+}
+
+/// `create credential` over HTTP as an authenticated Admin.
+pub(super) async fn create_credential<W: Write>(
+    env: &Env<'_>,
+    tier: ApiCredentialTier,
+    label: Option<String>,
+    json: bool,
+    stdout: &mut W,
+) -> Result<(), CliError> {
+    let admin = authorize_admin(env).await?;
+    let request = IssueAdminCredentialRequest {
+        tier: Some(tier),
+        label,
+    };
+    let issued = admin.issue_credential(&request).await.map_err(runtime)?;
+    render(stdout, &issued, json, |out| {
+        output::issued_credential(out, &issued)
+    })
 }
 
 /// `list credentials`: issued Admin CLI credentials.

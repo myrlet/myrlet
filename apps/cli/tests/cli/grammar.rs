@@ -79,7 +79,7 @@ fn label(command: &Command) -> &'static str {
         Command::Create(CreateCommand::Capability { .. }) => "create capability",
         Command::Create(CreateCommand::WebToken) => "create webtoken",
         Command::Create(CreateCommand::Password) => "create password",
-        Command::Create(CreateCommand::Credential) => "create credential",
+        Command::Create(CreateCommand::Credential { .. }) => "create credential",
         Command::Update(UpdateCommand::Task { .. }) => "update task",
         Command::Update(UpdateCommand::Role { .. }) => "update role",
         Command::Update(UpdateCommand::Worker { .. }) => "update worker",

@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use protocol::{LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdate};
+use protocol::{
+    ApiCredentialTier, LocalAdminCommand, LocalCommand, PermissionTier, TaskRoutingUpdate,
+};
 
 use super::locator::{canonical_space, canonical_task, canonical_worker, tokens};
 
@@ -159,7 +161,8 @@ impl Command {
                 | CreateCommand::Message { .. }
                 | CreateCommand::Schedule { .. },
             ) => false,
-            Self::Create(CreateCommand::Password | CreateCommand::Credential) => false,
+            Self::Create(CreateCommand::Password) => false,
+            Self::Create(CreateCommand::Credential { local, .. }) => !local,
             Self::Create(_) => true,
             Self::Update(
                 UpdateCommand::Task { .. }
@@ -199,7 +202,14 @@ impl Command {
                 Some(LocalAdminCommand::CredentialsList)
             }
             Self::Create(CreateCommand::WebToken) => Some(LocalAdminCommand::WebTokenCreate),
-            Self::Create(CreateCommand::Credential) => Some(LocalAdminCommand::CredentialIssue),
+            Self::Create(CreateCommand::Credential {
+                tier,
+                label,
+                local: true,
+            }) => Some(LocalAdminCommand::CredentialIssue {
+                tier: *tier,
+                label: label.clone(),
+            }),
             Self::Backup { output } => Some(LocalAdminCommand::Backup {
                 output: output.clone(),
             }),
@@ -455,8 +465,12 @@ pub enum CreateCommand {
         secret_stdin: bool,
         bearer_token_stdin: bool,
     },
-    /// A new per-device Admin CLI credential; always Hub-local Root, printed once.
-    Credential,
+    /// A new per-device CLI/API credential; printed once.
+    Credential {
+        tier: ApiCredentialTier,
+        label: Option<String>,
+        local: bool,
+    },
     Space {
         id: String,
         name: String,

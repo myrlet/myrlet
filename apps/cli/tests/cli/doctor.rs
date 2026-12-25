@@ -315,6 +315,7 @@ impl TestHome {
         let credentials = AdminCredentials {
             hub_origin: protocol::canonical_origin(hub_url).unwrap(),
             credential_id: credential_id.to_string(),
+            tier: None,
             token: token.to_string(),
         };
         save_admin_credentials(&self.home.admin_credentials(), &credentials).unwrap();
@@ -710,6 +711,29 @@ async fn doctor_validates_admin_token_admin_file_and_owner_tier() {
         [Some("Bearer worker-owner-secret".to_string())]
     );
     assert_no_secret(&[&out, &err], &["worker-owner-secret"]);
+}
+
+#[tokio::test]
+async fn doctor_reports_a_scoped_readonly_credential_tier() {
+    let (url, _seen) = start_stub(StubConfig::healthy(Some(http_date_now()), StatsReply::Ok)).await;
+    let home = TestHome::new();
+    protocol::save_admin_credentials(
+        &home.home.admin_credentials(),
+        &AdminCredentials {
+            hub_origin: protocol::canonical_origin(&url).unwrap(),
+            credential_id: "adm_ro_doctor".to_string(),
+            tier: Some(protocol::ApiCredentialTier::Readonly),
+            token: "readonly-secret-token".to_string(),
+        },
+    )
+    .unwrap();
+    let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let report = parse_json(&out);
+    let auth = check(&report, "auth");
+    assert_eq!(auth["data"]["permissionTier"], "readonly", "{auth}");
+    assert_eq!(auth["data"]["valid"], true, "{auth}");
+    assert!(!out.contains("readonly-secret-token"));
 }
 
 #[tokio::test]

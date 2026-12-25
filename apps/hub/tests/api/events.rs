@@ -348,7 +348,10 @@ async fn an_unaffected_stream_keeps_receiving_while_another_is_revoked() {
         let (reply, _) = hub
             .store()
             .run_local_admin(
-                protocol::LocalAdminCommand::CredentialIssue,
+                protocol::LocalAdminCommand::CredentialIssue {
+                    tier: protocol::ApiCredentialTier::Admin,
+                    label: None,
+                },
                 protocol::now_ms(),
             )
             .await

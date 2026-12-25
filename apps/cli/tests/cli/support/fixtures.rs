@@ -370,6 +370,7 @@ pub(crate) fn save_admin(home: &std::path::Path, hub_origin: &str, credential_id
     let credentials = protocol::AdminCredentials {
         hub_origin: hub_origin.to_string(),
         credential_id: credential_id.to_string(),
+        tier: None,
         token: "stored-admin-token".to_string(),
     };
     protocol::save_admin_credentials(&home.join("credentials.json"), &credentials).unwrap();

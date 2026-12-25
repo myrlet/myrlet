@@ -23,7 +23,8 @@ pub use auth::{
 };
 pub use credentials::{
     create_web_admin_session, delete_web_admin_session, issue_admin_credential,
-    list_admin_credentials, revoke_admin_credential, revoke_all_admin_credentials,
-    rotate_web_admin_token, set_web_admin_password, set_web_admin_token,
+    issue_admin_credential_with, list_admin_credentials, revoke_admin_credential,
+    revoke_all_admin_credentials, rotate_web_admin_token, set_web_admin_password,
+    set_web_admin_token,
 };
 pub use local::run_local_admin;

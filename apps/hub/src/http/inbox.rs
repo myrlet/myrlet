@@ -26,13 +26,23 @@ use crate::http::query;
 use crate::http::{idempotency_key, ids, read_bounded_json, run_command};
 use crate::state::{now_ms, HubState};
 
-async fn authorize(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
-    super::caller_proof(auth::authenticate(state, headers).await?, headers)
+async fn authorize_write(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
+    let caller = auth::authenticate(state, headers).await?;
+    super::reject_readonly(&caller)?;
+    super::caller_proof(caller, headers)
 }
 
 /// Require Admin or Owner-tier Worker for shared Inbox access.
 async fn authorize_shared(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     let caller = auth::require_global_reader(state, headers).await?;
+    super::caller_proof(caller, headers)
+}
+
+async fn authorize_shared_write(
+    state: &HubState,
+    headers: &HeaderMap,
+) -> Result<Coordinator, ApiError> {
+    let caller = auth::require_global_writer(state, headers).await?;
     super::caller_proof(caller, headers)
 }
 
@@ -87,7 +97,7 @@ pub async fn create_message(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = authorize(&state, &headers).await?;
+    let caller = authorize_write(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
     run_command(
         state.clone(),
@@ -116,13 +126,24 @@ pub async fn update_message(
     Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = authorize(&state, &headers).await?;
+    let auth_caller = auth::authenticate(&state, &headers).await?;
+    super::reject_readonly(&auth_caller)?;
+    let api_non_admin = auth_caller.is_api() && !auth_caller.is_admin();
+    let current_tier = auth_caller.tier_label();
+    let caller = super::caller_proof(auth_caller, &headers)?;
     let key = idempotency_key(&headers)?;
     run_command(
         state.clone(),
         body,
         MAX_BODY_BYTES,
         move |request: UpdateMessageRequest| async move {
+            if api_non_admin && matches!(request, UpdateMessageRequest::Read(_)) {
+                return Err(ApiError::forbidden(
+                    "the admin tier is required",
+                    current_tier,
+                    "admin",
+                ));
+            }
             let id = ids::message_id(id)?;
             let withdraw = matches!(&request, UpdateMessageRequest::Withdraw(_));
             let _gate = if withdraw {
@@ -180,7 +201,7 @@ pub async fn answer_message(
     Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = authorize_shared(&state, &headers).await?;
+    let caller = authorize_shared_write(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
     let id = ids::message_id(id)?;
 

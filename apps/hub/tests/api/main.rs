@@ -27,6 +27,7 @@ mod reads;
 mod reports;
 mod roles;
 mod rounds;
+mod scoped_credentials;
 mod sessions;
 mod spaces;
 mod trust;

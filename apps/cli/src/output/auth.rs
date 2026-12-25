@@ -5,7 +5,7 @@
 
 use std::io::{self, Write};
 
-use protocol::{LocalAdminReply, RotateWebAdminTokenResponse};
+use protocol::{IssueAdminCredentialResponse, LocalAdminReply, RotateWebAdminTokenResponse};
 
 use super::to_json;
 
@@ -14,17 +14,24 @@ pub fn login_complete<W: Write>(
     out: &mut W,
     origin: &str,
     credential_id: &str,
+    tier: Option<&str>,
     json: bool,
 ) -> io::Result<()> {
     if json {
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "hubOrigin": origin,
             "credentialId": credential_id,
         });
+        if let Some(tier) = tier {
+            payload["tier"] = serde_json::Value::String(tier.to_owned());
+        }
         return to_json(out, &payload);
     }
-    writeln!(out, "Admin credential stored for {origin}")?;
+    writeln!(out, "CLI/API credential stored for {origin}")?;
     writeln!(out, "  Credential ID: {credential_id}")?;
+    if let Some(tier) = tier {
+        writeln!(out, "  Tier:          {tier}")?;
+    }
     writeln!(out, "  Stored at:     $MYRLET_HOME/credentials.json (0600)")
 }
 
@@ -35,6 +42,7 @@ pub fn status<W: Write>(
     credential_source: &str,
     credential_id: Option<&str>,
     worker_id: Option<&str>,
+    tier: Option<&str>,
 ) -> io::Result<()> {
     writeln!(out, "Hub origin:    {hub_origin}")?;
     writeln!(out, "Credential:    {credential_source}")?;
@@ -43,6 +51,9 @@ pub fn status<W: Write>(
     }
     if let Some(worker_id) = worker_id {
         writeln!(out, "Worker ID:     {worker_id}")?;
+    }
+    if let Some(tier) = tier {
+        writeln!(out, "Tier:          {tier}")?;
     }
     Ok(())
 }
@@ -67,12 +78,16 @@ pub fn credential_list<W: Write>(
     if credentials.is_empty() {
         return writeln!(out, "No Admin CLI credentials are issued.");
     }
-    writeln!(out, "CREDENTIAL ID | CREATED AT (MS)")?;
+    writeln!(out, "CREDENTIAL ID | TIER | LABEL | CREATED AT (MS)")?;
     for credential in credentials {
+        let label = credential.label.as_deref().unwrap_or("-");
         writeln!(
             out,
-            "{}  {}",
-            credential.credential_id, credential.created_at_ms
+            "{}  {}  {}  {}",
+            credential.credential_id,
+            credential.tier.as_str(),
+            super::sanitize_terminal(label),
+            credential.created_at_ms
         )?;
     }
     Ok(())
@@ -106,22 +121,33 @@ pub fn rotated_web_token<W: Write>(
     )
 }
 
+/// Print one newly issued credential exactly once, including a copy-paste login command.
+pub fn issued_credential<W: Write>(
+    out: &mut W,
+    issued: &IssueAdminCredentialResponse,
+) -> io::Result<()> {
+    writeln!(out, "Credential issued (shown once; store it now):")?;
+    writeln!(out)?;
+    writeln!(out, "  Credential ID: {}", issued.credential_id)?;
+    writeln!(out, "  Tier:          {}", issued.tier.as_str())?;
+    if let Some(label) = &issued.label {
+        writeln!(out, "  Label:         {}", super::sanitize_terminal(label))?;
+    }
+    writeln!(out, "  Credential:    {}", issued.credential)?;
+    writeln!(out)?;
+    writeln!(out, "Store it with:")?;
+    writeln!(
+        out,
+        "  printf '%s\\n' '{}' | myrlet login",
+        issued.credential
+    )?;
+    Ok(())
+}
+
 /// A Hub-local Root reply, including a one-time issued token.
 pub fn local_admin_reply<W: Write>(out: &mut W, reply: &LocalAdminReply) -> io::Result<()> {
     if let Some(issued) = &reply.admin_credential {
-        writeln!(
-            out,
-            "Admin CLI credential issued (shown once; store it now):"
-        )?;
-        writeln!(out)?;
-        writeln!(out, "  Credential ID: {}", issued.credential_id)?;
-        writeln!(out, "  Credential:    {}", issued.credential)?;
-        writeln!(out)?;
-        writeln!(
-            out,
-            "Store it at $MYRLET_HOME/credentials.json (0600), or pipe it to: myrlet login --credential-id <id>"
-        )?;
-        return Ok(());
+        return issued_credential(out, issued);
     }
     if let Some(token) = reply.issued_token() {
         writeln!(out, "Web Admin Token (shown once; store it now):")?;

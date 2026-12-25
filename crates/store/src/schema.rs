@@ -71,6 +71,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
         if is_myrlet_database(conn)? {
             drop_legacy_search_schema(conn)?;
             cutover_legacy_coordination_rows(conn)?;
+            cutover_admin_credential_columns(conn)?;
             apply(conn, "PRAGMA journal_mode = WAL")?;
         }
         return Ok(());
@@ -210,6 +211,34 @@ fn is_myrlet_database(conn: &Connection) -> Result<bool, rusqlite::Error> {
         }
     }
     Ok(true)
+}
+
+/// Add the scoped-credential columns to a recognized database created by the immediately
+/// preceding pre-release schema. Both additions happen in one transaction, so an error
+/// never leaves a half-migrated `admin_credentials` table.
+fn cutover_admin_credential_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let mut columns = HashSet::new();
+    {
+        let mut stmt = conn.prepare("PRAGMA table_info(admin_credentials)")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        for row in rows {
+            columns.insert(row?);
+        }
+    }
+    if columns.contains("tier") && columns.contains("label") {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    if !columns.contains("tier") {
+        tx.execute_batch(
+            "ALTER TABLE admin_credentials ADD COLUMN tier TEXT NOT NULL DEFAULT 'admin' \
+             CHECK (tier IN ('admin', 'owner', 'readonly'))",
+        )?;
+    }
+    if !columns.contains("label") {
+        tx.execute_batch("ALTER TABLE admin_credentials ADD COLUMN label TEXT")?;
+    }
+    tx.commit()
 }
 
 /// Remove legacy Coordination Group shell rows (`status IS NULL`) from an existing Hub
@@ -623,11 +652,14 @@ CREATE TABLE IF NOT EXISTS web_admin_sessions (
     created_at_ms  INTEGER NOT NULL
 );
 
--- Independently revocable remote Admin CLI credentials: one SHA-256 verifier each,
+-- Independently revocable remote CLI/API credentials: one SHA-256 verifier each,
 -- never plaintext. Local Root is an OS capability and has no row here.
 CREATE TABLE IF NOT EXISTS admin_credentials (
     credential_id TEXT PRIMARY KEY NOT NULL,
     token_sha256  TEXT NOT NULL,
+    tier          TEXT NOT NULL DEFAULT 'admin'
+                  CHECK (tier IN ('admin', 'owner', 'readonly')),
+    label         TEXT,
     created_at_ms INTEGER NOT NULL
 );
 
@@ -1353,5 +1385,51 @@ mod tests {
             .unwrap();
         assert_eq!(source, None);
         assert!(is_myrlet_database(&conn).unwrap());
+    }
+
+    #[test]
+    fn cutover_adds_tier_and_label_to_the_preceding_admin_credentials_table() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn, false).unwrap();
+        conn.execute_batch(
+            "DROP TABLE admin_credentials; \
+             CREATE TABLE admin_credentials ( \
+                 credential_id TEXT PRIMARY KEY NOT NULL, \
+                 token_sha256  TEXT NOT NULL, \
+                 created_at_ms INTEGER NOT NULL \
+             ); \
+             INSERT INTO admin_credentials VALUES ('adm_legacy', 'hash', 7);",
+        )
+        .unwrap();
+        initialize(&conn, false).unwrap();
+        initialize(&conn, false).unwrap();
+
+        let mut stmt = conn
+            .prepare("PRAGMA table_info(admin_credentials)")
+            .unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(columns.contains(&"tier".to_string()), "{columns:?}");
+        assert!(columns.contains(&"label".to_string()), "{columns:?}");
+        let (tier, label): (String, Option<String>) = conn
+            .query_row(
+                "SELECT tier, label FROM admin_credentials WHERE credential_id = 'adm_legacy'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(tier, "admin");
+        assert_eq!(label, None);
+        assert!(conn
+            .execute(
+                "INSERT INTO admin_credentials \
+                 (credential_id, token_sha256, tier, created_at_ms) \
+                 VALUES ('adm_bad', 'hash', 'superuser', 8)",
+                [],
+            )
+            .is_err());
     }
 }

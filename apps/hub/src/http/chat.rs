@@ -157,7 +157,9 @@ pub async fn create_message(
     Path(space_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = authorize(&state, &headers).await?;
+    let auth_caller = auth::authenticate(&state, &headers).await?;
+    super::reject_readonly(&auth_caller)?;
+    let caller = super::caller_proof(auth_caller, &headers)?;
     let key = idempotency_key(&headers)?;
     let space_id = ids::space_id(space_id)?;
     if state.is_shutting_down() {
