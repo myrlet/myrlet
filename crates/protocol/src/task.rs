@@ -1206,6 +1206,19 @@ mod tests {
     }
 
     #[test]
+    fn removed_coordination_kind_is_rejected_on_the_wire() {
+        for raw in [
+            r#"{"kind":"execution","title":"t","prompt":"p"}"#,
+            r#"{"kind":"coordination","title":"t","prompt":"p"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<TaskDefinition>(raw).is_err(),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
     fn retired_schedule_fields_are_rejected_on_the_wire() {
         for raw in [
             r#"{"title":"t","prompt":"p","triggerAtMs":1000}"#,

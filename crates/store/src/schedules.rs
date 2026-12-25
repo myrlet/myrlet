@@ -35,9 +35,19 @@ const OP_DELETE: &str = "schedules.delete";
 const COLUMNS: &str = "id, name, definition_json, next_trigger_at_ms, repeat_every_seconds, \
                        enabled, created_by_worker_id, created_at_ms, updated_at_ms";
 
+fn parse_stored_schedule_definition(raw: &str) -> Result<TaskDefinition, serde_json::Error> {
+    let mut value: serde_json::Value = serde_json::from_str(raw)?;
+    // Pre-release stored definitions carried the removed `kind` discriminator. The wire
+    // contract still rejects `kind`; only stored payloads ignore this legacy key.
+    if let Some(object) = value.as_object_mut() {
+        object.remove("kind");
+    }
+    serde_json::from_value(value)
+}
+
 fn parse_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
     let definition_json: String = row.get(2)?;
-    let definition: TaskDefinition = serde_json::from_str(&definition_json).map_err(|error| {
+    let definition = parse_stored_schedule_definition(&definition_json).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(error))
     })?;
     Ok(Schedule {

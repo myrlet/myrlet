@@ -69,7 +69,7 @@ Stop Workers first, then the Hub. Retain a consistent private backup of the comp
 
 ## Schema changes
 
-Initialization does not write a format or schema version marker. It creates the schema for an empty database; an existing database that carries the full current Myrlet table fingerprint is opened and switched to WAL journal mode. A foreign or incompatible database is opened as-is without migration or validation, and is neither rewritten nor deleted; it fails at first use and must be exported and recreated by the operator. The authoritative schema policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
+Initialization does not write a format or schema version marker. It creates the schema for an empty database; an existing database that carries the full current Myrlet table fingerprint is opened and switched to WAL journal mode. That open cutover removes legacy Coordination Group shell rows and reparents their children, and legacy stored `kind` keys are ignored when reading existing Task/Schedule definitions; new wire requests still reject `kind`. A foreign or incompatible database is opened as-is without migration or validation, and is neither rewritten nor deleted; it fails at first use and must be exported and recreated by the operator. The authoritative schema policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
 
 To start on the current schema, export what you need and use fresh data roots:
 

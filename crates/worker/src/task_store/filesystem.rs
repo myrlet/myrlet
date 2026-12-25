@@ -55,8 +55,21 @@ pub(super) fn load_record(
             })
         }
     };
-    let record: LocalTaskRecord =
+    let mut value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
+            path: record_path.clone(),
+            source,
+        })?;
+    // Pre-release records stored TaskDefinition.kind. The wire contract still rejects it;
+    // only this persisted local definition drops the legacy discriminator before decoding.
+    if let Some(definition) = value
+        .get_mut("taskDefinition")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        definition.remove("kind");
+    }
+    let record: LocalTaskRecord =
+        serde_json::from_value(value).map_err(|source| StoreError::Record {
             path: record_path.clone(),
             source,
         })?;

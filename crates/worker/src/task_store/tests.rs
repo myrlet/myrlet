@@ -476,3 +476,29 @@ fn record_layout_stays_version_three_with_optional_executor_name() {
     let decoded: LocalTaskRecord = serde_json::from_value(value).expect("named record");
     assert_eq!(decoded.executor_name.as_deref(), Some("dsh"));
 }
+
+#[test]
+fn legacy_task_definition_kind_is_ignored_when_loading_local_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let definition: protocol::TaskDefinition =
+        serde_json::from_value(serde_json::json!({ "title": "Legacy", "prompt": "p" })).unwrap();
+    store
+        .update(&task_id, |record| {
+            record.task_definition = Some(definition);
+        })
+        .unwrap();
+    drop(store);
+    let path = dir.join("task.json");
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    value["taskDefinition"]
+        .as_object_mut()
+        .unwrap()
+        .insert("kind".to_owned(), serde_json::json!("execution"));
+    protocol::write_private_file_atomic(&path, &serde_json::to_vec(&value).unwrap()).unwrap();
+
+    let reopened = TaskStore::open(dir.parent().unwrap().to_owned()).unwrap();
+    let loaded = reopened.get(&task_id).unwrap();
+    assert_eq!(loaded.task_definition.unwrap().title, "Legacy");
+}

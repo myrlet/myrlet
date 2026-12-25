@@ -202,6 +202,9 @@ pub(crate) fn stored_definition(
     let Some(object) = value.as_object_mut() else {
         return serde_json::from_value::<TaskDefinition>(value).map_err(StoreError::from);
     };
+    // Pre-release stored definitions carried the removed `kind` discriminator. The wire
+    // contract still rejects `kind`; only stored payloads ignore this legacy key.
+    object.remove("kind");
     object.insert(
         "title".to_string(),
         serde_json::Value::String(title.to_owned()),
