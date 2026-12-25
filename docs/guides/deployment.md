@@ -45,18 +45,17 @@ Hub Local Root is the first-Admin path and the recovery path. It is available on
 
 ```bash
 # On the Hub host, issue a per-device Admin CLI credential over Local Root; it prints the
-# credential ID and secret once:
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet --json create credential --local
+# single-token credential (`<credentialId>.<secret>`) once plus a copy-paste login command:
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 
-# On another trusted operator machine, set the Hub URL and the data root that will hold the
-# credential, then store the issued secret from stdin (never a command argument):
-export MYRLET_HOME="$HOME/.local/share/myrlet"     # trusted operator path, not a Worker root
-export MYRLET_HUB_URL='https://hub.example.invalid'
-install -d -m 0700 "$MYRLET_HOME"
-printf '%s\n' '<secret>' | myrlet login --credential-id '<credential-id>'
+# On another trusted operator machine, store the issued credential from stdin (or paste
+# interactively with echo disabled). `myrlet login` defaults `MYRLET_HOME` to
+# `$XDG_CONFIG_HOME/myrlet` (or `$HOME/.config/myrlet`), creates it with mode `0700`,
+# and remembers `--hub-url` as the default Hub for future CLI commands:
+printf '%s\n' '<credentialId>.<secret>' | myrlet login --hub-url 'https://hub.example.invalid'
 ```
 
-`myrlet login` requires `MYRLET_HOME` because it writes the per-device credential there (`$MYRLET_HOME/credentials.json`, `0600`); unset, the command exits with a usage error. Never point that root at a Worker or Harness environment. The credential is validated against the configured Hub and stored bound to its origin. When browser access is wanted, create the one shared Web login credential on the Hub host — either a passphrase (entered twice, echo disabled) or a random token (printed once):
+To keep a separate operator root instead of the default `$XDG_CONFIG_HOME/myrlet`, export `MYRLET_HOME` first. Never point that root at a Worker or Harness environment. The credential is validated against the configured Hub and stored bound to its origin (`$MYRLET_HOME/credentials.json`, `0600`). When browser access is wanted, create the one shared Web login credential on the Hub host — either a passphrase (entered twice, echo disabled) or a random token (printed once):
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local

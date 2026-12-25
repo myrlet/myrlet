@@ -88,10 +88,12 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. Open the Admin access dialog and click **Issue credential** to mint a one-time per-device Admin CLI credential; copy the secret immediately. On the operator machine (terminal 2), store it bound to the Hub origin:
+Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. Open the Admin access dialog and click **Issue credential** (or run `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local` directly in terminal 3) to mint a one-time per-device CLI credential (`<credentialId>.<secret>`). On the operator machine (terminal 2), store it bound to the Hub origin — `myrlet login` automatically creates `$MYRLET_HOME` (`0700`, defaulting to `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet` when unset), infers `--credential-id` from the token, and remembers the Hub URL for later commands:
 
 ```bash
-printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '<credential-id>'
+"$REPO/target/release/myrlet" login --hub-url 'http://127.0.0.1:4140'
+# Or pipe non-interactively:
+printf '%s\n' '<credentialId>.<secret>' | "$REPO/target/release/myrlet" login --hub-url 'http://127.0.0.1:4140'
 ```
 
 Each CLI device gets its own independently revocable credential the same way; the secret is always read from stdin, never a command argument. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead. The Web UI is a Task and Schedule monitor plus operator console (Space Chat, Inbox, coordinator Documents, shipped Roles, Workers, Spaces and grants, capabilities, scoped Prompts, Security & Trust, and Admin CLI credential issuance). Task submission, workflow authoring, standalone Schedule authoring, and direct live Harness control stay on `myrlet`; Space Chat can route explicit Admin mentions of `@task`, `@role`, or `@handle` through the ordinary Task `append` path to wake a live Task. The Hub keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser.

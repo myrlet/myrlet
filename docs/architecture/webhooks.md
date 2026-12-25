@@ -13,14 +13,17 @@ Events subscriptions ([Unified Notifications, MCP Events, and Shared Attention](
 
 ## Configuration
 
-`webhooks` is an optional static list in [`hub/hub.yaml`](storage.md#hubyaml). Static entries
-are read at Hub startup only and are read-only through the Admin API and CLI. Dynamic entries
-are stored in the `webhooks` SQLite table and managed through the Admin routes
-(`GET`/`POST /v1/webhooks`, `GET`/`PATCH`/`DELETE /v1/webhooks/{id}`) or the flat CLI commands
-(`myrlet list webhooks`, `show webhook:<id>`, `create webhook:<id>`, `update webhook:<id>`,
-`delete webhook:<id>`). A dynamic create, update, or delete takes effect immediately in the
-unified dispatcher without restarting the Hub. Unknown `hub.yaml` keys and invalid entries
-still fail Hub startup.
+**Dynamic CLI management is the recommended default path** for adding, testing, and rotating
+webhooks without restarting the Hub. Dynamic entries are stored in the `webhooks` SQLite table
+and managed through the Admin routes (`GET`/`POST /v1/webhooks`, `GET`/`PATCH`/`DELETE
+/v1/webhooks/{id}`) or the flat CLI commands (`myrlet list webhooks`, `show webhook:<id>`,
+`create webhook:<id>`, `update webhook:<id>`, `delete webhook:<id>`). A dynamic create, update,
+or delete takes effect immediately in the unified dispatcher without restarting the Hub.
+
+`webhooks` in [`hub/hub.yaml`](storage.md#hubyaml) remains available for immutable /
+infrastructure-as-code deployments. Static entries are read at Hub startup only and are
+read-only through the Admin API and CLI. Unknown `hub.yaml` keys and invalid entries fail Hub
+startup.
 
 Both static and dynamic entries use the same fields and validation rules:
 
@@ -30,23 +33,28 @@ Both static and dynamic entries use the same fields and validation rules:
 | `url` | Absolute `https://` URL, or `http://` only for a loopback host (`localhost`, `127.0.0.0/8`, `::1`). No embedded credentials. At most 2048 UTF-8 bytes. |
 | `secret` | Optional Standard Webhooks signing secret (`whsec_<base64>` decoding to 24–64 bytes, or operator-chosen UTF-8 secret 1..=256 bytes). |
 | `bearerToken` | Optional `Authorization: Bearer` token: 1..=512 UTF-8 bytes with no control characters, so CR/LF header injection is rejected. Sent automatically as `Authorization: Bearer <token>`; may be used alone or alongside `secret`. |
+| `headers` | Optional map of up to **2** custom static HTTP headers (e.g., `X-API-Key`). Each header name matches `[A-Za-z0-9-]+` (1..=64 bytes, case-insensitively unique) and must not collide with reserved headers (`Host`, `Content-Type`, `Content-Length`, `Authorization`, `webhook-id`, `webhook-timestamp`, `webhook-signature`, `X-MCP-Subscription-Id`). Each value is 1..=512 UTF-8 bytes with no control characters. |
 | `events` | Nonempty, duplicate-free list from [Events](#events). |
 | `spaceId` / `taskId` / `workerId` | Optional scope filters limiting which notifications match this entry. |
 | `enabled` | Optional boolean, default `true`. A disabled entry is validated and receives no automatic deliveries; an explicit connectivity test may still target it. |
 
 For a dynamic `PATCH`, omitted fields stay unchanged, and an explicit JSON `null` clears an
-optional filter (`spaceId`/`taskId`/`workerId`) or secret (`secret`/`bearerToken`). The CLI
-exposes the same operations as `--clear-space`, `--clear-task-id`, `--clear-worker-id`,
-`--clear-secret`, and `--clear-bearer-token`, and reads replacement secrets only from standard
-input through `--secret-stdin` or `--bearer-token-stdin`; secrets are never command arguments,
-logged, or rendered.
+optional filter (`spaceId`/`taskId`/`workerId`), secret (`secret`/`bearerToken`), or custom
+header map (`headers`). A non-null `headers` object replaces the stored custom header map. The
+CLI exposes the same operations as `--clear-space`, `--clear-task-id`, `--clear-worker-id`,
+`--clear-secret`, `--clear-bearer-token`, `--clear-header <Name>`, and `--clear-headers`, and
+reads secret or custom header values only from standard input through `--secret-stdin`,
+`--bearer-token-stdin`, or `--header-stdin <Name>` (at most one `*-stdin` flag per invocation;
+run `update webhook:<id>` to add a second secret or header). Secrets and custom header values
+are never command arguments, logged, or rendered.
 
-Static `secret` and `bearerToken` values come from `hub.yaml`. Dynamic signing secrets and
-bearer tokens are sealed in SQLite with AES-256-GCM under the existing Hub-local
-`$MYRLET_HOME/hub/mcp-events.key` master key. Neither secret nor bearer token is ever logged,
-returned by any Hub route (including `/v1/health`), or included in a delivery receipt; Admin
-responses expose only `hasSecret`/`hasBearerToken` booleans and render `<redacted>` in
-diagnostics. Bounds are listed under [Fixed constants](storage.md#fixed-constants).
+Static `secret`, `bearerToken`, and `headers` values come from `hub.yaml`. Dynamic signing
+secrets, bearer tokens, and custom static header maps are sealed in SQLite with AES-256-GCM
+under the existing Hub-local `$MYRLET_HOME/hub/mcp-events.key` master key. None of these values
+are ever logged, returned by any Hub route (including `/v1/health`), or included in a delivery
+receipt; Admin responses expose only `hasSecret`, `hasBearerToken`, and `headerNames` (sorted
+custom header names) and render `<redacted>` in diagnostics. Bounds are listed under
+[Fixed constants](storage.md#fixed-constants).
 
 ### Static and dynamic conflict rules
 
@@ -79,15 +87,14 @@ webhooks:
     events: [inbox.attention_required]
 ```
 
-Dynamic example:
+Dynamic example (recommended):
 
 ```sh
 printf '%s\n' "$SIGNING_SECRET" | myrlet create webhook:ops-dynamic \
   --url https://hooks.example.com/myrlet \
   --event task.failed --event task.finished \
-  --secret-stdin
-myrlet update webhook:ops-dynamic --enabled
-myrlet webhook test ops-dynamic
+  --secret-stdin --test
+printf '%s\n' "$API_KEY" | myrlet update webhook:ops-dynamic --header-stdin X-API-Key
 myrlet delete webhook:ops-dynamic
 ```
 
@@ -125,6 +132,8 @@ one in-memory Standard Webhooks dispatcher:
   - `webhook-timestamp`: Unix timestamp in seconds for the current attempt.
   - `Authorization`: for a static or dynamic webhook with a `bearerToken`,
     `Bearer <token>` sent on every attempt.
+  - Custom static headers: any configured `headers` entries (at most 2) sent on every attempt;
+    never forwarded to redirects.
   - `webhook-signature`: when a `secret` is configured, `v1,<base64>` computed as
     HMAC-SHA256 over `"<eventId>.<timestamp>.<exact raw body bytes>"`. A webhook without a
     `secret` omits `webhook-signature`.
@@ -153,9 +162,11 @@ store or replay API. Receivers that require completeness must reconcile against 
 `myrlet webhook test <id>` (`POST /v1/webhooks/{id}/test`, Admin only) sends one
 `webhook.test` notification synchronously to the named static `hub.yaml` or dynamic SQLite
 webhook using the same Standard Webhooks body, headers, optional `Authorization: Bearer`
-header, optional `webhook-signature`, 10 s timeout, and transport policy. It is allowed for a
-disabled entry, makes exactly one attempt with no retries, and bypasses the background queue
-and in-flight budget.
+header, optional custom static headers, optional `webhook-signature`, 10 s timeout, and
+transport policy. It is allowed for a disabled entry, makes exactly one attempt with no
+retries, and bypasses the background queue and in-flight budget. Passing `--test` to
+`myrlet create webhook:<id>` runs this connectivity test immediately after creation and prints
+both the created webhook record and the test result in one step.
 
 The response is `200` with `{ webhookId, eventId, statusCode, latencyMs, error }`:
 
