@@ -5,10 +5,11 @@
 
 use std::io::Write;
 
-use client::HubAdmin;
+use client::{ClientError, HubAdmin};
 use protocol::{
     clear_admin_credentials, load_admin_credentials, load_worker_credentials,
-    save_admin_credentials, send_local_admin, AdminCredentials, LocalAdminCommand, MyrletHome,
+    save_admin_credentials, send_local_admin, split_self_identifying_credential, AdminCredentials,
+    ApiCredentialTier, LocalAdminCommand, MyrletHome,
 };
 
 use super::credential::{configured_origin, resolve_home, CredentialMode};
@@ -66,22 +67,79 @@ async fn login<W: Write>(
         }
         None => read_stdin_token()?,
     };
-    // Validate the credential against the configured Hub before storing it. The
-    // authenticated list response names the credential ID the bearer itself represents, so
-    // --credential-id is optional.
-    let admin = HubAdmin::new(&origin, secret.clone(), ca).map_err(runtime)?;
-    let listed = admin.list_credentials().await.map_err(runtime)?;
-    let credential_id = credential_id
-        .or(listed.current_credential_id)
-        .ok_or_else(|| {
+    // A self-identifying `<credentialId>.<secret>` token infers its ID automatically;
+    // bare secrets with --credential-id remain accepted.
+    let inferred_id = split_self_identifying_credential(&secret)
+        .and_then(|(id, _)| id.starts_with("adm_").then(|| id.to_string()));
+    if let (Some(given), Some(inferred)) = (&credential_id, &inferred_id) {
+        if given != inferred {
+            return Err(CliError::Usage(format!(
+                "the credential token identifies {inferred}, not the supplied --credential-id {given}"
+            )));
+        }
+    }
+    let self_identifying = inferred_id.is_some();
+    let supplied_id = credential_id.or(inferred_id);
+
+    // Validate the credential against the configured Hub before storing it. Admin
+    // credentials use the credential list; a scoped owner/readonly API credential receives
+    // a tier denial there, which identifies its tier. A Worker credential (including an
+    // owner-tier Worker) must be refused: a bare Worker token is proved not to be an API
+    // credential by retrying with a synthetic `<credentialId>.<secret>` form, which only an
+    // admin_credentials row can authenticate.
+    let first = list_with_bearer(&origin, &secret, ca).await;
+    let mut listed = None;
+    let mut scoped_tier = None;
+    match first {
+        Ok(response) => listed = Some(response),
+        Err(ref error) if self_identifying && scoped_tier_of(error).is_some() => {
+            scoped_tier = scoped_tier_of(error);
+        }
+        Err(ref error)
+            if !self_identifying
+                && supplied_id.is_some()
+                && (matches!(error, ClientError::Unauthorized(_))
+                    || scoped_tier_of(error).is_some()) =>
+        {
+            let constructed = format!("{}.{}", supplied_id.as_deref().unwrap(), secret);
+            match list_with_bearer(&origin, &constructed, ca).await {
+                Ok(response) => listed = Some(response),
+                Err(error) => match scoped_tier_of(&error) {
+                    Some(tier) => scoped_tier = Some(tier),
+                    None => return Err(runtime(error)),
+                },
+            }
+        }
+        Err(error) => return Err(runtime(error)),
+    }
+
+    let (credential_id, tier) = if let Some(listed) = listed {
+        let credential_id = supplied_id
+            .or(listed.current_credential_id)
+            .ok_or_else(|| {
+                CliError::Runtime(
+                    "the Hub did not identify this credential; pass --credential-id <id>"
+                        .to_string(),
+                )
+            })?;
+        let tier = listed
+            .credentials
+            .iter()
+            .find(|credential| credential.credential_id == credential_id)
+            .map(|credential| credential.tier);
+        (credential_id, tier)
+    } else {
+        let credential_id = supplied_id.ok_or_else(|| {
             CliError::Runtime(
                 "the Hub did not identify this credential; pass --credential-id <id>".to_string(),
             )
         })?;
-    let (credential_id, secret) = (credential_id, secret);
+        (credential_id, scoped_tier)
+    };
     let stored = AdminCredentials {
         hub_origin: origin.clone(),
         credential_id: credential_id.clone(),
+        tier,
         token: secret,
     };
     save_admin_credentials(&home.admin_credentials(), &stored)
@@ -90,8 +148,37 @@ async fn login<W: Write>(
         stdout,
         &origin,
         &credential_id,
+        tier.map(ApiCredentialTier::as_str),
         json,
     ))
+}
+
+async fn list_with_bearer(
+    origin: &str,
+    token: &str,
+    ca: Option<&std::path::Path>,
+) -> Result<protocol::AdminCredentialListResponse, ClientError> {
+    HubAdmin::new(origin, token.to_string(), ca)?
+        .list_credentials()
+        .await
+}
+
+/// A 403 on the Admin-only credential listing identifies an owner/readonly API token; a
+/// Worker credential must not be accepted as a CLI credential merely from that status.
+fn scoped_tier_of(error: &ClientError) -> Option<ApiCredentialTier> {
+    let ClientError::Http {
+        status: 403,
+        detail: Some(detail),
+        ..
+    } = error
+    else {
+        return None;
+    };
+    detail
+        .current_tier
+        .as_deref()
+        .and_then(ApiCredentialTier::parse)
+        .filter(|tier| matches!(tier, ApiCredentialTier::Owner | ApiCredentialTier::Readonly))
 }
 
 /// Read one Admin CLI credential from standard input (one line, trimmed). On a terminal
@@ -122,6 +209,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
             "worker/credentials.json",
             None,
             Some(worker.worker_id.as_str()),
+            None,
             json,
         );
     }
@@ -130,6 +218,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
             stdout,
             &configured_origin(env.hub_url)?,
             "MYRLET_ADMIN_TOKEN",
+            None,
             None,
             None,
             json,
@@ -146,6 +235,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
                     "credentials.json",
                     Some(&admin.credential_id),
                     None,
+                    admin.tier.map(ApiCredentialTier::as_str),
                     json,
                 );
             }
@@ -157,6 +247,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
                         "worker/credentials.json",
                         None,
                         Some(worker.worker_id.as_str()),
+                        None,
                         json,
                     );
                 }
@@ -164,7 +255,7 @@ fn whoami<W: Write>(env: &Env<'_>, json: bool, stdout: &mut W) -> Result<(), Cli
             Err(_) => {}
         }
     }
-    render_status(stdout, &origin, "none", None, None, json)
+    render_status(stdout, &origin, "none", None, None, None, json)
 }
 
 /// `logout`: clear the local Admin credential; server-side revocation is separate.
@@ -311,6 +402,8 @@ struct AuthStatusView<'a> {
     credential_source: &'a str,
     credential_id: Option<&'a str>,
     worker_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tier: Option<&'a str>,
 }
 
 /// Render `whoami` without sending the credential anywhere.
@@ -320,6 +413,7 @@ fn render_status<W: Write>(
     source: &str,
     credential_id: Option<&str>,
     worker_id: Option<&str>,
+    tier: Option<&str>,
     json: bool,
 ) -> Result<(), CliError> {
     let view = AuthStatusView {
@@ -327,6 +421,7 @@ fn render_status<W: Write>(
         credential_source: source,
         credential_id,
         worker_id,
+        tier,
     };
     render(stdout, &view, json, |out| {
         output::status(
@@ -335,6 +430,7 @@ fn render_status<W: Write>(
             view.credential_source,
             view.credential_id,
             view.worker_id,
+            view.tier,
         )
     })
 }

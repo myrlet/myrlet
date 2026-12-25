@@ -125,6 +125,15 @@ pub(crate) async fn handle(
     method: &str,
     params: Option<&Value>,
 ) -> Value {
+    if matches!(caller, McpCaller::AdminBearer { tier, .. } if tier.is_readonly())
+        && matches!(method, "events/subscribe" | "events/unsubscribe")
+    {
+        let error = EventRpcError::forbidden();
+        return match error.data {
+            Some(data) => error_response_with_data(id, error.code, error.message, data),
+            None => error_response(id, error.code, error.message),
+        };
+    }
     let result = match method {
         "events/list" => list(caller, params),
         "events/subscribe" => subscribe(state, caller, params).await,
@@ -146,7 +155,7 @@ pub(crate) async fn handle(
 
 fn principal_for(caller: &McpCaller) -> Result<(EventPrincipalKind, String), EventRpcError> {
     match caller {
-        McpCaller::AdminBearer { credential_id } => {
+        McpCaller::AdminBearer { credential_id, .. } => {
             Ok((EventPrincipalKind::Admin, credential_id.clone()))
         }
         McpCaller::OAuth(subject) => Ok((EventPrincipalKind::OAuth, subject.principal_id.clone())),

@@ -7,9 +7,9 @@
 use clap::builder::BoolishValueParser;
 use clap::Args;
 use protocol::{
-    CompletionPolicy, ExecutorKind, InboxChoice, InboxDecision, McpMode, PermissionTier,
-    PutRoleRequest, RuntimeSettingUpdate, SpaceAccessLevel, SpaceId, TaskExecution, TaskPriority,
-    TaskRouting, WorkerId, MAX_WORKER_CAPABILITIES,
+    ApiCredentialTier, CompletionPolicy, ExecutorKind, InboxChoice, InboxDecision, McpMode,
+    PermissionTier, PutRoleRequest, RuntimeSettingUpdate, SpaceAccessLevel, SpaceId, TaskExecution,
+    TaskPriority, TaskRouting, WorkerId, MAX_ADMIN_CREDENTIAL_LABEL_BYTES, MAX_WORKER_CAPABILITIES,
 };
 
 use super::locator::{
@@ -214,6 +214,12 @@ pub(super) struct CreateArgs {
     /// Run as Hub-local Root (required for webtoken and password)
     #[arg(long)]
     local: bool,
+    /// Credential tier: admin (default), owner, or readonly
+    #[arg(long, value_name = "TIER", value_parser = tokens(&["admin", "owner", "readonly"], ApiCredentialTier::parse))]
+    tier: Option<ApiCredentialTier>,
+    /// Optional credential display label (at most 64 UTF-8 bytes)
+    #[arg(long, allow_hyphen_values = true)]
+    label: Option<String>,
 }
 
 impl CreateArgs {
@@ -348,6 +354,15 @@ impl CreateArgs {
                 &[("--idempotency-key", self.idempotency_key.is_some())],
             )?;
         }
+        if !matches!(&self.target, Target::CredentialIssue) {
+            reject(
+                "create",
+                &[
+                    ("--tier", self.tier.is_some()),
+                    ("--label", self.label.is_some()),
+                ],
+            )?;
+        }
         match self.target {
             Target::Role(id) => {
                 reject("create role:<name>", &[("--title", self.title.is_some()), ("--prompt", self.prompt.is_some()), name, local])?;
@@ -464,7 +479,7 @@ impl CreateArgs {
                     )?,
                 })
             }
-            target @ (Target::WebToken | Target::Password | Target::CredentialIssue) => {
+            target @ (Target::WebToken | Target::Password) => {
                 let form = format!("create {}", target.label());
                 reject(&form, &task)?;
                 reject(&form, &schedule)?;
@@ -474,8 +489,27 @@ impl CreateArgs {
                 }
                 Ok(match target {
                     Target::WebToken => CreateCommand::WebToken,
-                    Target::CredentialIssue => CreateCommand::Credential,
                     _ => CreateCommand::Password,
+                })
+            }
+            Target::CredentialIssue => {
+                let form = "create credential";
+                reject(form, &task)?;
+                reject(form, &schedule)?;
+                reject(form, &[name, description])?;
+                if self
+                    .label
+                    .as_deref()
+                    .is_some_and(|label| label.len() > MAX_ADMIN_CREDENTIAL_LABEL_BYTES)
+                {
+                    return Err(usage(format!(
+                        "--label must be at most {MAX_ADMIN_CREDENTIAL_LABEL_BYTES} UTF-8 bytes"
+                    )));
+                }
+                Ok(CreateCommand::Credential {
+                    tier: self.tier.unwrap_or_default(),
+                    label: self.label,
+                    local: self.local,
                 })
             }
             Target::Webhook(id) => {

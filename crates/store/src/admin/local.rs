@@ -8,7 +8,7 @@ use crate::error::StoreError;
 
 use super::auth::web_credential_verifier;
 use super::credentials::{
-    delete_credential, issue_admin_credential, list_admin_credentials,
+    delete_credential, issue_admin_credential_with, list_admin_credentials,
     revoke_all_admin_credentials, set_web_admin_password, set_web_admin_token,
 };
 
@@ -26,8 +26,8 @@ pub fn run_local_admin(
             reply.web_credential_exists = web_credential_verifier(conn)?.is_some();
             reply.message = "admin credentials".to_string();
         }
-        LocalAdminCommand::CredentialIssue => {
-            let (issued, event) = issue_admin_credential(conn, now_ms)?;
+        LocalAdminCommand::CredentialIssue { tier, label } => {
+            let (issued, event) = issue_admin_credential_with(conn, now_ms, *tier, label.clone())?;
             events.push(event);
             reply.admin_credential = Some(issued);
             reply.message =

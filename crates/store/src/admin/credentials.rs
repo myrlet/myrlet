@@ -4,7 +4,8 @@
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
-    sha256_hex, AdminCredentialSummary, HubEventEnvelope, IssueAdminCredentialResponse,
+    self_identifying_credential, sha256_hex, validate_admin_credential_label,
+    AdminCredentialSummary, ApiCredentialTier, HubEventEnvelope, IssueAdminCredentialResponse,
 };
 
 use crate::error::StoreError;
@@ -19,18 +20,28 @@ pub fn list_admin_credentials(
     conn: &Connection,
 ) -> Result<Vec<AdminCredentialSummary>, StoreError> {
     let mut stmt = conn.prepare(
-        "SELECT credential_id, created_at_ms FROM admin_credentials \
+        "SELECT credential_id, tier, label, created_at_ms FROM admin_credentials \
          ORDER BY created_at_ms DESC, credential_id ASC",
     )?;
     let rows = stmt.query_map([], |row| {
-        Ok(AdminCredentialSummary {
-            credential_id: row.get(0)?,
-            created_at_ms: row.get(1)?,
-        })
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, i64>(3)?,
+        ))
     })?;
     let mut credentials = Vec::new();
     for row in rows {
-        credentials.push(row?);
+        let (credential_id, raw_tier, label, created_at_ms) = row?;
+        let tier = ApiCredentialTier::parse(&raw_tier)
+            .ok_or_else(|| StoreError::corrupt("stored credential tier is invalid"))?;
+        credentials.push(AdminCredentialSummary {
+            credential_id,
+            tier,
+            label,
+            created_at_ms,
+        });
     }
     Ok(credentials)
 }
@@ -96,13 +107,33 @@ pub fn issue_admin_credential(
     conn: &mut Connection,
     now_ms: i64,
 ) -> Result<(IssueAdminCredentialResponse, HubEventEnvelope), StoreError> {
+    issue_admin_credential_with(conn, now_ms, ApiCredentialTier::Admin, None)
+}
+
+/// Issue one new per-device CLI/API credential with an explicit server-stored tier and
+/// optional display label. Only the secret portion's SHA-256 verifier is stored.
+pub fn issue_admin_credential_with(
+    conn: &mut Connection,
+    now_ms: i64,
+    tier: ApiCredentialTier,
+    label: Option<String>,
+) -> Result<(IssueAdminCredentialResponse, HubEventEnvelope), StoreError> {
+    validate_admin_credential_label(label.as_deref()).map_err(StoreError::invalid)?;
     let credential_id = protocol::random_credential_id();
-    let credential = random_hex(super::CREDENTIAL_BYTES);
+    let secret = random_hex(super::CREDENTIAL_BYTES);
+    let credential = self_identifying_credential(&credential_id, &secret);
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO admin_credentials (credential_id, token_sha256, created_at_ms) \
-         VALUES (?1, ?2, ?3)",
-        params![credential_id, sha256_hex(credential.as_bytes()), now_ms],
+        "INSERT INTO admin_credentials \
+         (credential_id, token_sha256, tier, label, created_at_ms) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            credential_id,
+            sha256_hex(secret.as_bytes()),
+            tier.as_str(),
+            label,
+            now_ms
+        ],
     )?;
     let event = invalidation(
         EVENT_ADMIN_CREDENTIAL_ISSUED,
@@ -114,6 +145,8 @@ pub fn issue_admin_credential(
         IssueAdminCredentialResponse {
             credential_id,
             credential,
+            tier,
+            label,
         },
         event,
     ))

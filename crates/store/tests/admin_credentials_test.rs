@@ -4,7 +4,7 @@
 //! Every operation runs through the same single-writer facade the Hub uses, so these tests
 //! exercise the real serialization and verifier handling rather than a parallel model.
 
-use protocol::LocalAdminCommand;
+use protocol::{ApiCredentialTier, LocalAdminCommand};
 use store::{HubStore, StoreError};
 
 const T0: i64 = 1_764_070_000_000;
@@ -243,7 +243,13 @@ async fn credential_list_reports_whether_the_web_login_credential_exists() {
 async fn local_root_issues_one_time_credentials_distinct_from_web_rotation() {
     let store = store().await;
     let (reply, events) = store
-        .run_local_admin(LocalAdminCommand::CredentialIssue, T0)
+        .run_local_admin(
+            LocalAdminCommand::CredentialIssue {
+                tier: protocol::ApiCredentialTier::Admin,
+                label: None,
+            },
+            T0,
+        )
         .await
         .unwrap();
     assert!(reply.ok);
@@ -328,4 +334,86 @@ async fn logging_out_one_session_emits_an_invalidation_and_spares_the_others() {
         .unwrap();
     assert!(!again);
     assert!(event.is_none());
+}
+
+#[tokio::test]
+async fn scoped_credentials_use_self_identifying_tokens_and_list_tier_and_label() {
+    let store = store().await;
+    let (issued, _) = store
+        .issue_admin_credential_with(ApiCredentialTier::Owner, Some("ci bot".to_string()), T0)
+        .await
+        .unwrap();
+    assert_eq!(issued.tier, ApiCredentialTier::Owner);
+    assert_eq!(issued.label.as_deref(), Some("ci bot"));
+    assert!(issued.credential_id.starts_with("adm_"));
+    let prefix = format!("{}.", issued.credential_id);
+    assert!(
+        issued.credential.starts_with(&prefix),
+        "{}",
+        issued.credential
+    );
+    let (_, secret) = protocol::split_self_identifying_credential(&issued.credential).unwrap();
+
+    let full = store
+        .authenticate_admin_bearer(issued.credential.clone())
+        .await
+        .unwrap()
+        .expect("full self-identifying credential authenticates");
+    assert_eq!(
+        full.credential_id.as_deref(),
+        Some(issued.credential_id.as_str())
+    );
+    assert_eq!(full.tier, ApiCredentialTier::Owner);
+    let bare = store
+        .authenticate_admin_bearer(secret.to_string())
+        .await
+        .unwrap()
+        .expect("bare secret with credential ID also authenticates");
+    assert_eq!(bare.credential_id, full.credential_id);
+    assert_eq!(bare.tier, ApiCredentialTier::Owner);
+    assert!(store
+        .authenticate_admin_bearer(format!("{}.wrong", issued.credential_id))
+        .await
+        .unwrap()
+        .is_none());
+
+    let listed = store.list_admin_credentials().await.unwrap();
+    let entry = listed
+        .iter()
+        .find(|entry| entry.credential_id == issued.credential_id)
+        .expect("issued credential is listed");
+    assert_eq!(entry.tier, ApiCredentialTier::Owner);
+    assert_eq!(entry.label.as_deref(), Some("ci bot"));
+    let encoded = serde_json::to_string(&listed).unwrap();
+    assert!(!encoded.contains(&issued.credential));
+    assert!(!encoded.contains(secret));
+
+    assert!(store
+        .issue_admin_credential_with(ApiCredentialTier::Readonly, Some("x".repeat(65)), T0 + 1,)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn local_root_issues_scoped_credentials_with_tier_and_label() {
+    let store = store().await;
+    let (reply, _) = store
+        .run_local_admin(
+            LocalAdminCommand::CredentialIssue {
+                tier: ApiCredentialTier::Readonly,
+                label: Some("monitor".to_string()),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let issued = reply.admin_credential.expect("issued credential");
+    assert_eq!(issued.tier, ApiCredentialTier::Readonly);
+    assert_eq!(issued.label.as_deref(), Some("monitor"));
+    let authenticated = store
+        .authenticate_admin_bearer(issued.credential)
+        .await
+        .unwrap()
+        .expect("issued readonly credential authenticates");
+    assert_eq!(authenticated.tier, ApiCredentialTier::Readonly);
 }

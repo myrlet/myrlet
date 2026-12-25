@@ -10,7 +10,7 @@ use std::path::Path;
 
 use protocol::{
     canonical_origin, load_admin_credentials, load_worker_credentials, AdminCredentialsError,
-    MyrletHome,
+    ApiCredentialTier, MyrletHome,
 };
 
 use crate::CliError;
@@ -23,6 +23,7 @@ pub enum SelectedCredential {
         token: String,
         origin: String,
         credential_id: Option<String>,
+        tier: Option<ApiCredentialTier>,
     },
     /// The Worker's own Hub-issued credential.
     Worker { token: String },
@@ -76,7 +77,12 @@ pub async fn select(
         return select_worker(source, &configured_origin, requires_admin);
     }
     if let Some(token) = source.admin_token {
-        return Ok(bind_admin(&configured_origin, token.to_string(), None));
+        return Ok(bind_admin(
+            &configured_origin,
+            token.to_string(),
+            None,
+            None,
+        ));
     }
     let Some(home) = source.home else {
         if requires_admin {
@@ -96,6 +102,7 @@ pub async fn select(
                 &configured_origin,
                 admin.token,
                 Some(admin.credential_id),
+                admin.tier,
             ))
         }
         Err(error) if error.may_fall_back() && !requires_admin => {
@@ -157,11 +164,13 @@ fn bind_admin(
     configured_origin: &str,
     token: String,
     credential_id: Option<String>,
+    tier: Option<ApiCredentialTier>,
 ) -> SelectedCredential {
     SelectedCredential::Admin {
         token,
         origin: configured_origin.to_string(),
         credential_id,
+        tier,
     }
 }
 

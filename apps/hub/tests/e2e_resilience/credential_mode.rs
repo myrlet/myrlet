@@ -200,6 +200,7 @@ async fn shared_home_harness_uses_worker_identity_and_never_falls_back_to_admin(
         &protocol::AdminCredentials {
             hub_origin: hub_url.clone(),
             credential_id: "adm_test".to_owned(),
+            tier: None,
             token: ADMIN_TOKEN.to_owned(),
         },
     )

@@ -5,9 +5,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use client::{normalize_http_url, validate_http_url, Client, ClientError};
+use client::{normalize_http_url, validate_http_url, Client, ClientError, HubAdmin};
 use execution::WorkerConfig;
-use protocol::{load_worker_credentials, MyrletHome};
+use protocol::{load_worker_credentials, ApiCredentialTier, MyrletHome};
 use serde_json::Value;
 
 use super::credential::{CredentialMode, SelectedCredential};
@@ -470,10 +470,11 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
         }
     };
 
-    let (token, source, kind, credential_id, worker_id) = match selected {
+    let (token, source, kind, credential_id, worker_id, known_tier) = match selected {
         SelectedCredential::Admin {
             token,
             credential_id,
+            tier,
             ..
         } => {
             let source = if credential_id.is_some() {
@@ -481,7 +482,7 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
             } else {
                 "MYRLET_ADMIN_TOKEN"
             };
-            (token, source, "admin", credential_id, None)
+            (token, source, "admin", credential_id, None, tier)
         }
         SelectedCredential::Worker { token } => {
             let worker_id = env.home.and_then(|home| {
@@ -490,12 +491,19 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
                     .ok()
                     .map(|worker| worker.worker_id.as_str().to_string())
             });
-            (token, "worker/credentials.json", "worker", None, worker_id)
+            (
+                token,
+                "worker/credentials.json",
+                "worker",
+                None,
+                worker_id,
+                None,
+            )
         }
     };
 
     let (status, detail, permission_tier, valid) =
-        match probe_credential(&origin, &token, env.hub_ca_file, kind).await {
+        match probe_credential(&origin, &token, env.hub_ca_file, kind, known_tier).await {
             CredentialProbe::Valid { tier } => (
                 CheckStatus::Ok,
                 format!("{kind} credential is valid (tier {tier})"),
@@ -536,6 +544,7 @@ async fn probe_credential(
     token: &str,
     ca_file: Option<&str>,
     kind: &str,
+    known_tier: Option<ApiCredentialTier>,
 ) -> CredentialProbe {
     let client = match Client::new_with_ca(origin, token, ca_file.map(Path::new)) {
         Ok(client) => client,
@@ -543,7 +552,11 @@ async fn probe_credential(
     };
     match client.stats().await {
         Ok(_) => CredentialProbe::Valid {
-            tier: if kind == "admin" { "admin" } else { "owner" }.to_string(),
+            tier: if kind == "admin" {
+                probe_api_tier(origin, token, ca_file, known_tier).await
+            } else {
+                "owner".to_string()
+            },
         },
         Err(ClientError::Unauthorized(_)) => CredentialProbe::Invalid(
             "the Hub rejected the credential as missing, unknown, or revoked".to_string(),
@@ -570,6 +583,47 @@ async fn probe_credential(
             }
         }
         Err(error) => CredentialProbe::Unverified(super::client_error_message(&error)),
+    }
+}
+
+/// Resolve the effective tier of a valid API/CLI credential. Stored credentials carry the
+/// tier learned at login; an override token is probed against the read-only admin credential
+/// listing, where a 403 names the caller's current tier.
+async fn probe_api_tier(
+    origin: &str,
+    token: &str,
+    ca_file: Option<&str>,
+    known: Option<ApiCredentialTier>,
+) -> String {
+    if let Some(tier) = known {
+        return tier.as_str().to_string();
+    }
+    let Ok(admin) = HubAdmin::new(origin, token, ca_file.map(Path::new)) else {
+        return "admin".to_string();
+    };
+    match admin.list_credentials().await {
+        Ok(list) => list
+            .current_credential_id
+            .as_deref()
+            .and_then(|current| {
+                list.credentials
+                    .iter()
+                    .find(|credential| credential.credential_id == current)
+            })
+            .map_or_else(
+                || "admin".to_string(),
+                |credential| credential.tier.as_str().to_string(),
+            ),
+        Err(ClientError::Http {
+            status: 403,
+            detail: Some(detail),
+            ..
+        }) => detail
+            .current_tier
+            .filter(|tier| matches!(tier.as_ref(), "admin" | "owner" | "readonly"))
+            .map(|tier| tier.to_string())
+            .unwrap_or_else(|| "admin".to_string()),
+        Err(_) => "admin".to_string(),
     }
 }
 

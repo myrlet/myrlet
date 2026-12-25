@@ -3,17 +3,27 @@
 use rusqlite::{Connection, OptionalExtension};
 use subtle::ConstantTimeEq;
 
-use protocol::sha256_hex;
+use protocol::{sha256_hex, split_self_identifying_credential, ApiCredentialTier};
 
 use crate::error::StoreError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticatedAdmin {
-    /// `None` for the shared Web credential, `Some` for a per-device CLI credential.
+    /// `None` for the shared Web credential, `Some` for a per-device CLI/API credential.
     pub credential_id: Option<String>,
+    /// The server-stored tier. The shared Web credential always authenticates as `admin`.
+    pub tier: ApiCredentialTier,
 }
 
-/// Authenticate an Admin CLI bearer credential in constant time.
+fn stored_tier(raw: &str) -> Result<ApiCredentialTier, StoreError> {
+    ApiCredentialTier::parse(raw)
+        .ok_or_else(|| StoreError::corrupt("stored credential tier is invalid"))
+}
+
+/// Authenticate a CLI/API bearer credential in constant time.
+///
+/// A self-identifying `<credentialId>.<secret>` token looks up its row by ID before the
+/// constant-time verifier comparison; a bare token scans all rows constant-time.
 pub fn authenticate_admin_bearer(
     conn: &Connection,
     token: &str,
@@ -21,18 +31,45 @@ pub fn authenticate_admin_bearer(
     if token.is_empty() {
         return Ok(None);
     }
+    if let Some((credential_id, secret)) = split_self_identifying_credential(token) {
+        let row: Option<(String, String)> = conn
+            .query_row(
+                "SELECT token_sha256, tier FROM admin_credentials WHERE credential_id = ?1",
+                [credential_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((stored, raw_tier)) = row {
+            let presented = sha256_hex(secret.as_bytes());
+            let equal: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
+            if equal {
+                return Ok(Some(AuthenticatedAdmin {
+                    credential_id: Some(credential_id.to_owned()),
+                    tier: stored_tier(&raw_tier)?,
+                }));
+            }
+        }
+        // A bare legacy token may itself contain a dot; fall through to the constant-time
+        // all-row comparison using the complete presented value.
+    }
     let presented = sha256_hex(token.as_bytes());
-    let mut stmt = conn.prepare("SELECT credential_id, token_sha256 FROM admin_credentials")?;
+    let mut stmt =
+        conn.prepare("SELECT credential_id, token_sha256, tier FROM admin_credentials")?;
     let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
     })?;
     let mut matched = None;
     for row in rows {
-        let (credential_id, stored) = row?;
+        let (credential_id, stored, raw_tier) = row?;
         let equal: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
         if equal {
             matched = Some(AuthenticatedAdmin {
                 credential_id: Some(credential_id),
+                tier: stored_tier(&raw_tier)?,
             });
         }
     }
@@ -84,6 +121,7 @@ pub fn authenticate_web_session(
         .is_some_and(|stored| stored.as_bytes().ct_eq(presented.as_bytes()).into());
     Ok(matched.then_some(AuthenticatedAdmin {
         credential_id: None,
+        tier: ApiCredentialTier::Admin,
     }))
 }
 

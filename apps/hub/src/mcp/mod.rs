@@ -14,8 +14,8 @@ mod tools;
 use axum::http::HeaderMap;
 use protocol::{
     error_response, initialize_result_with_capabilities, logging_set_level, message_id,
-    success_response, tool_call_parameters, tool_result, McpMode, RuntimeSettings,
-    MCP_NOTIFICATION_DISCLOSURE,
+    success_response, tool_call_parameters, tool_result, ApiCredentialTier, McpMode,
+    RuntimeSettings, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 
@@ -28,6 +28,7 @@ use crate::state::HubState;
 pub(crate) enum McpCaller {
     AdminBearer {
         credential_id: String,
+        tier: ApiCredentialTier,
     },
     OAuth(jwt::AuthenticatedSubject),
     Worker {
@@ -68,6 +69,19 @@ impl McpCaller {
         matches!(self, Self::Worker { .. })
     }
 
+    fn is_readonly(&self) -> bool {
+        matches!(self, Self::AdminBearer { tier, .. } if tier.is_readonly())
+    }
+
+    /// Readonly API credentials see only read-only MCP tools regardless of `mcp.mode`.
+    fn effective_mode(&self, mode: McpMode) -> McpMode {
+        if self.is_readonly() {
+            McpMode::ReadOnly
+        } else {
+            mode
+        }
+    }
+
     /// Credential proof for a Worker bearer, or `None` for Admin/OAuth callers.
     pub(crate) fn worker_proof(&self) -> Option<store::access::WorkerProof> {
         match self {
@@ -102,7 +116,10 @@ pub(crate) async fn authenticate(
         {
             Ok(Some(admin)) => {
                 let credential_id = admin.credential_id.ok_or_else(ApiError::unauthorized)?;
-                return Ok(McpCaller::AdminBearer { credential_id });
+                return Ok(McpCaller::AdminBearer {
+                    credential_id,
+                    tier: admin.tier,
+                });
             }
             Ok(None) | Err(store::StoreError::Unauthorized) => {}
             Err(error) => return Err(ApiError::from(error)),
@@ -237,7 +254,7 @@ async fn handle_single(
         },
         "tools/list" => Some(success_response(
             id,
-            json!({ "tools": protocol::mcp_tools_for_caller(mode, caller.is_worker()) }),
+            json!({ "tools": protocol::mcp_tools_for_caller(caller.effective_mode(mode), caller.is_worker()) }),
         )),
         "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
         "events/list" | "events/subscribe" | "events/unsubscribe" => {
@@ -276,6 +293,7 @@ async fn tool_call(
     if !protocol::mcp_tool_exists(&name) {
         return error_response(id, -32602, format!("Unknown tool: {name}"));
     }
+    let mode = caller.effective_mode(mode);
     let is_worker_tool = protocol::mcp_worker_tool(&name);
     if is_worker_tool != caller.is_worker() {
         return error_response(

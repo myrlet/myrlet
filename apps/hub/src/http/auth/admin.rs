@@ -1,16 +1,19 @@
 //! Admin credential management routes (credentials, Web token rotation).
 
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    AdminCredentialListResponse, IssueAdminCredentialResponse, RotateWebAdminTokenResponse,
+    AdminCredentialListResponse, IssueAdminCredentialRequest, IssueAdminCredentialResponse,
+    RotateWebAdminTokenResponse,
 };
 
 use crate::auth::{self, AdminCredential};
+use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::run_bounded;
+use crate::http::{read_optional_bounded_json, run_bounded};
 use crate::state::{now_ms, HubState};
 
 /// `POST /v1/admin/credentials`: issue one new per-device Admin CLI credential.
@@ -19,10 +22,23 @@ use crate::state::{now_ms, HubState};
 pub async fn issue_credential(
     State(state): State<HubState>,
     headers: HeaderMap,
+    body: Body,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
     run_bounded(state.clone(), async move {
-        let (issued, event) = state.store.issue_admin_credential(now_ms()).await?;
+        let request: IssueAdminCredentialRequest =
+            read_optional_bounded_json(body, MAX_BODY_BYTES).await?;
+        let (tier, label) = request.into_parts().map_err(|message| {
+            ApiError::invalid_field(
+                "label",
+                message,
+                "shorten the label to at most 64 UTF-8 bytes",
+            )
+        })?;
+        let (issued, event) = state
+            .store
+            .issue_admin_credential_with(tier, label, now_ms())
+            .await?;
         state.publish_event(Some(event));
         Ok((
             StatusCode::CREATED,

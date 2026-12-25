@@ -105,9 +105,10 @@ pub async fn get_worker(
                 worker_id,
                 state.online_map(),
                 state.metrics.all(),
-                match caller {
-                    auth::Caller::Admin(_) => store::access::WorkerView::Admin,
-                    auth::Caller::Worker { .. } => store::access::WorkerView::Owner,
+                if caller.is_admin() {
+                    store::access::WorkerView::Admin
+                } else {
+                    store::access::WorkerView::Owner
                 },
                 CLAIMABLE_LIMIT,
             )

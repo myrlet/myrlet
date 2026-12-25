@@ -378,11 +378,38 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/admin/credentials",
-            get(|| async {
-                Json(json!({
-                    "credentials": [{ "credentialId": "adm_1", "createdAtMs": 1 }],
-                    "currentCredentialId": "adm_1"
-                }))
+            get(|headers: axum::http::HeaderMap| async move {
+                let bearer = headers
+                    .get("authorization")
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("");
+                let denied = |tier: &str| {
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({
+                            "error": "Forbidden",
+                            "message": "the admin tier is required",
+                            "requiredTier": "admin",
+                            "currentTier": tier
+                        })),
+                    )
+                        .into_response()
+                };
+                match bearer {
+                    "Bearer adm_owner.owner-api-secret" => denied("owner"),
+                    "Bearer adm_ro.readonly-api-secret" => denied("readonly"),
+                    "Bearer owner-worker-secret" => denied("owner"),
+                    "Bearer adm_worker.owner-worker-secret" => (
+                        StatusCode::UNAUTHORIZED,
+                        Json(json!({ "error": "Unauthorized", "message": "unknown credential" })),
+                    )
+                        .into_response(),
+                    _ => Json(json!({
+                        "credentials": [{ "credentialId": "adm_1", "createdAtMs": 1 }],
+                        "currentCredentialId": "adm_1"
+                    }))
+                    .into_response(),
+                }
             })
             .post(|| async {
                 (

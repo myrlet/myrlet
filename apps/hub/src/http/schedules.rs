@@ -17,7 +17,7 @@ use crate::state::{now_ms, HubState};
 async fn caller(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     let caller = auth::authenticate(state, headers).await?;
     Ok(match caller {
-        auth::Caller::Admin(_) => Coordinator::Admin,
+        auth::Caller::Api(_) => Coordinator::Admin,
         auth::Caller::Worker { worker_id, .. } => {
             let bearer = auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
             Coordinator::worker(worker_id, bearer)

@@ -71,7 +71,7 @@ pub async fn events(
     }
     let query = query::events(query)?;
     let credential = match caller {
-        auth::Caller::Admin(credential) => StreamAuth::Admin(credential),
+        auth::Caller::Api(api) => StreamAuth::Admin(api.credential),
         auth::Caller::Worker { worker_id, .. } => StreamAuth::Worker {
             worker_id,
             token: auth::extract_bearer(&headers)

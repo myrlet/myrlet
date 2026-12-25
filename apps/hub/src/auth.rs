@@ -8,7 +8,7 @@
 //! ever authenticate as Admin and never as a Worker.
 
 use axum::http::{header::AUTHORIZATION, HeaderMap};
-use protocol::{PermissionTier, WorkerId, WEB_ADMIN_COOKIE};
+use protocol::{ApiCredentialTier, PermissionTier, WorkerId, WEB_ADMIN_COOKIE};
 use store::{AuthenticatedAdmin, AuthenticatedWorker, StoreError};
 
 use crate::error::ApiError;
@@ -21,9 +21,17 @@ const BEARER_PREFIX: &str = "Bearer ";
 /// The tier always comes from server-controlled state: a remote Admin cannot become a
 /// Worker principal, and a Worker credential cannot choose its own tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiCaller {
+    /// How the CLI/API credential authenticated.
+    pub credential: AdminCredential,
+    /// Server-stored tier: `admin`, `owner`, or `readonly`.
+    pub tier: ApiCredentialTier,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Caller {
-    /// A remote Admin: a per-device CLI credential, or a browser session cookie.
-    Admin(AdminCredential),
+    /// A remote CLI/API credential or a browser session cookie.
+    Api(ApiCaller),
     Worker {
         worker_id: WorkerId,
         tier: PermissionTier,
@@ -54,10 +62,10 @@ impl AdminCredential {
 }
 
 impl Caller {
-    /// The Worker identity of a Worker principal, or `None` for the Admin principal.
+    /// The Worker identity of a Worker principal, or `None` for an API caller.
     pub fn worker_id(&self) -> Option<&WorkerId> {
         match self {
-            Self::Admin(_) => None,
+            Self::Api(_) => None,
             Self::Worker { worker_id, .. } => Some(worker_id),
         }
     }
@@ -65,31 +73,51 @@ impl Caller {
     /// Whether the caller may read global Tasks, Workers, and the event stream.
     pub fn is_global(&self) -> bool {
         match self {
-            Self::Admin(_) => true,
+            Self::Api(api) => api.tier.is_global_reader(),
             Self::Worker { tier, .. } => tier.is_global(),
         }
     }
 
-    /// The `worker` / `owner` / `admin` label used in authorization errors.
+    /// Whether this caller is a readonly API/CLI credential.
+    pub fn is_readonly(&self) -> bool {
+        matches!(self, Self::Api(api) if api.tier.is_readonly())
+    }
+
+    /// Whether this caller is an API/CLI credential (including a Web session).
+    pub fn is_api(&self) -> bool {
+        matches!(self, Self::Api(_))
+    }
+
+    /// Whether this caller is the Admin principal (Admin CLI or Web session).
+    pub fn is_admin(&self) -> bool {
+        matches!(self, Self::Api(api) if api.tier.is_admin())
+    }
+
+    /// Whether this caller may perform ordinary global Task/Schedule/Document/Chat writes.
+    pub fn can_write_global(&self) -> bool {
+        match self {
+            Self::Api(api) => api.tier.may_write(),
+            Self::Worker { tier, .. } => tier.is_global(),
+        }
+    }
+
+    /// The `worker` / `owner` / `readonly` / `admin` label used in authorization errors.
     pub fn tier_label(&self) -> &'static str {
         match self {
-            Self::Admin(_) => "admin",
+            Self::Api(api) => api.tier.as_str(),
             Self::Worker { tier, .. } => tier.as_str(),
         }
     }
 
     /// The Worker identity of a Worker principal, or an internal error for a global caller.
-    ///
-    /// Worker-scoped handlers never receive a global caller, so `None` here is a
-    /// programming error rather than a caller-supplied condition.
     pub fn worker_scope(&self) -> Result<WorkerId, ApiError> {
         self.worker_id().cloned().ok_or_else(ApiError::internal)
     }
 
-    /// The remote Admin credential, when this caller is the Admin principal.
+    /// The remote API credential, when this caller is an API/CLI/Web principal.
     pub fn admin_credential(&self) -> Option<&AdminCredential> {
         match self {
-            Self::Admin(credential) => Some(credential),
+            Self::Api(api) => Some(&api.credential),
             Self::Worker { .. } => None,
         }
     }
@@ -142,21 +170,24 @@ pub(crate) fn web_cookie_token(headers: &HeaderMap) -> Option<&str> {
     None
 }
 
-/// Resolve the remote Admin principal from a CLI bearer token.
-async fn cli_admin(state: &HubState, token: &str) -> Result<Option<AdminCredential>, ApiError> {
+/// Resolve a CLI/API credential from its bearer token.
+async fn cli_admin(state: &HubState, token: &str) -> Result<Option<ApiCaller>, ApiError> {
     let found = state
         .store
         .authenticate_admin_bearer(token.to_string())
         .await
         .map_err(ApiError::from)?;
-    Ok(found.map(|admin| AdminCredential::Cli {
-        credential_id: admin.credential_id.unwrap_or_default(),
-        token: token.to_owned(),
+    Ok(found.map(|admin| ApiCaller {
+        credential: AdminCredential::Cli {
+            credential_id: admin.credential_id.unwrap_or_default(),
+            token: token.to_owned(),
+        },
+        tier: admin.tier,
     }))
 }
 
 /// Resolve the remote Admin principal from the Web cookie's browser session.
-async fn web_admin(state: &HubState, session: &str) -> Result<Option<AdminCredential>, ApiError> {
+async fn web_admin(state: &HubState, session: &str) -> Result<Option<ApiCaller>, ApiError> {
     // With the Web UI disabled, the browser surface does not authenticate at all, even with
     // a previously issued cookie or the still-provisioned Web credential.
     if !state.config.ui_enabled {
@@ -167,8 +198,11 @@ async fn web_admin(state: &HubState, session: &str) -> Result<Option<AdminCreden
         .authenticate_web_session(session.to_string())
         .await
         .map_err(ApiError::from)?;
-    Ok(found.map(|_| AdminCredential::Web {
-        session: session.to_owned(),
+    Ok(found.map(|_| ApiCaller {
+        credential: AdminCredential::Web {
+            session: session.to_owned(),
+        },
+        tier: ApiCredentialTier::Admin,
     }))
 }
 
@@ -210,7 +244,7 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
     match bearer_token(headers) {
         Ok(token) => {
             if let Some(credential) = cli_admin(state, token).await? {
-                return Ok(Caller::Admin(credential));
+                return Ok(Caller::Api(credential));
             }
             let worker = authenticate_worker(state, token).await?;
             Ok(Caller::Worker {
@@ -221,7 +255,7 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
         // A missing or malformed bearer may still be a browser session.
         Err(bearer_error) => match web_cookie_token(headers) {
             Some(token) => match web_admin(state, token).await? {
-                Some(credential) => Ok(Caller::Admin(credential)),
+                Some(credential) => Ok(Caller::Api(credential)),
                 None => Err(ApiError::unauthorized()),
             },
             None => Err(bearer_error),
@@ -236,15 +270,22 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
 pub async fn require_admin(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
     if let Some(token) = extract_bearer(headers) {
         if let Some(credential) = cli_admin(state, token).await? {
-            return Ok(Caller::Admin(credential));
+            if credential.tier.is_admin() {
+                return Ok(Caller::Api(credential));
+            }
+            return Err(ApiError::forbidden(
+                "the admin tier is required",
+                credential.tier.as_str(),
+                "admin",
+            ));
         }
-        // A bearer that is not an Admin credential falls through to the Worker check so a
+        // A bearer that is not an API credential falls through to the Worker check so a
         // valid Worker credential receives `403`, not `401`.
         return worker_or_forbidden(state, token).await;
     }
     if let Some(token) = web_cookie_token(headers) {
         if let Some(credential) = web_admin(state, token).await? {
-            return Ok(Caller::Admin(credential));
+            return Ok(Caller::Api(credential));
         }
         return Err(ApiError::unauthorized());
     }
@@ -280,7 +321,7 @@ pub async fn require_admin_cli(state: &HubState, headers: &HeaderMap) -> Result<
     }
 }
 
-/// Require a global reader: the Admin principal or an `owner`-tier Worker.
+/// Require a global reader: any API/CLI credential (including readonly) or an `owner`-tier Worker.
 pub async fn require_global_reader(
     state: &HubState,
     headers: &HeaderMap,
@@ -291,6 +332,23 @@ pub async fn require_global_reader(
     }
     Err(ApiError::forbidden(
         "the owner or admin tier is required for global reads",
+        caller.tier_label(),
+        "owner",
+    ))
+}
+
+/// Require an ordinary global writer: Admin/owner API/CLI credentials or an owner-tier Worker.
+/// A readonly API/CLI credential is refused with a tier denial.
+pub async fn require_global_writer(
+    state: &HubState,
+    headers: &HeaderMap,
+) -> Result<Caller, ApiError> {
+    let caller = authenticate(state, headers).await?;
+    if caller.can_write_global() {
+        return Ok(caller);
+    }
+    Err(ApiError::forbidden(
+        "the owner or admin tier is required for this write",
         caller.tier_label(),
         "owner",
     ))

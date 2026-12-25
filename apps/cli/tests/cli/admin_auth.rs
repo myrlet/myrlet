@@ -423,6 +423,203 @@ async fn credentials_list_shows_issued_credentials_and_revoke_uses_the_listed_id
 }
 
 #[tokio::test]
+async fn create_credential_remote_sends_tier_and_label_and_prints_once() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    save_admin(home.path(), &url, "adm_saved");
+    let (code, out, err) = run_with_home(
+        &[
+            "--json",
+            "create",
+            "credential",
+            "--tier",
+            "owner",
+            "--label",
+            "ci bot",
+        ],
+        &url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let receipt: Value = serde_json::from_str(out.trim()).expect("JSON receipt");
+    assert_eq!(receipt["credentialId"], "adm_issued");
+    assert_eq!(receipt["credential"], "issued-admin-token");
+    let recorded = hub.all().pop().expect("recorded request");
+    assert_eq!(recorded.method, "POST");
+    assert_eq!(recorded.path, "/v1/admin/credentials");
+    assert_eq!(recorded.body["tier"], "owner");
+    assert_eq!(recorded.body["label"], "ci bot");
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some("Bearer stored-admin-token")
+    );
+}
+
+#[tokio::test]
+async fn create_credential_local_sends_tier_and_label_and_prints_a_login_command() {
+    let url = "http://127.0.0.1:1";
+    let home = short_worker_home("worker-bearer", url);
+    let reply = json!({
+        "operation": "credential_issue",
+        "ok": true,
+        "message": "issued",
+        "adminCredential": {
+            "credentialId": "adm_local",
+            "credential": "adm_local.secret",
+            "tier": "readonly",
+            "label": "monitor",
+        },
+    });
+    let server = serve_one_local_admin_request(home.path(), reply);
+    let (code, out, err) = run_with_home(
+        &[
+            "create",
+            "credential",
+            "--tier",
+            "readonly",
+            "--label",
+            "monitor",
+            "--local",
+        ],
+        url,
+        None,
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let request: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+    assert_eq!(request["operation"], "credential_issue");
+    assert_eq!(request["tier"], "readonly");
+    assert_eq!(request["label"], "monitor");
+    assert!(out.contains("Tier:          readonly"), "{out}");
+    assert!(out.contains("adm_local.secret"), "{out}");
+    assert!(out.contains("myrlet login"), "{out}");
+}
+
+#[tokio::test]
+async fn list_credentials_human_output_shows_tier_and_label() {
+    let url = "http://127.0.0.1:1";
+    let home = short_worker_home("worker-bearer", url);
+    let reply = json!({
+        "operation": "credentials_list",
+        "ok": true,
+        "message": "admin credentials",
+        "credentials": [{
+            "credentialId": "adm_1",
+            "tier": "owner",
+            "label": "ci bot",
+            "createdAtMs": 1,
+        }],
+    });
+    let server = serve_one_local_admin_request(home.path(), reply);
+    let (code, out, err) =
+        run_with_home(&["list", "credentials", "--local"], url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let _request = server.join().unwrap();
+    assert!(out.contains("adm_1"), "{out}");
+    assert!(out.contains("owner"), "{out}");
+    assert!(out.contains("ci bot"), "{out}");
+}
+
+#[tokio::test]
+async fn login_infers_the_credential_id_from_a_self_identifying_token() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let (code, _out, err) = run_with_stdin(
+        &["--json", "login"],
+        &url,
+        home.path(),
+        "adm_1.issued-secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let stored = protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
+    assert_eq!(stored.credential_id, "adm_1");
+    assert_eq!(stored.token, "adm_1.issued-secret");
+    assert_eq!(stored.tier, Some(protocol::ApiCredentialTier::Admin));
+}
+
+#[tokio::test]
+async fn whoami_reports_a_stored_credential_tier_without_printing_the_secret() {
+    let url = "https://hub.example";
+    let home = short_worker_home("worker-bearer", url);
+    protocol::save_admin_credentials(
+        &home.path().join("credentials.json"),
+        &protocol::AdminCredentials {
+            hub_origin: url.to_string(),
+            credential_id: "adm_ro".to_string(),
+            tier: Some(protocol::ApiCredentialTier::Readonly),
+            token: "super-secret-readonly-token".to_string(),
+        },
+    )
+    .unwrap();
+    let (code, out, err) = run_with_home(&["--json", "whoami"], url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["tier"], "readonly", "{out}");
+    assert!(!out.contains("super-secret-readonly-token"));
+    let (code, out, err) = run_with_home(&["whoami"], url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(out.contains("Tier:          readonly"), "{out}");
+    assert!(!out.contains("super-secret-readonly-token"));
+}
+
+#[tokio::test]
+async fn login_validates_scoped_owner_and_readonly_api_tokens_without_the_admin_list() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    for (token, expected_id, expected_tier) in [
+        ("adm_owner.owner-api-secret", "adm_owner", "owner"),
+        ("adm_ro.readonly-api-secret", "adm_ro", "readonly"),
+    ] {
+        let home = short_worker_home("worker-bearer", &url);
+        let (code, out, err) = run_with_stdin(
+            &["--json", "login"],
+            &url,
+            home.path(),
+            &format!("{token}\n"),
+        )
+        .await;
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        let receipt: Value = serde_json::from_str(out.trim()).expect("JSON receipt");
+        assert_eq!(receipt["credentialId"], expected_id);
+        assert_eq!(receipt["tier"], expected_tier);
+        let stored =
+            protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
+        assert_eq!(stored.credential_id, expected_id);
+        assert_eq!(
+            stored.tier,
+            Some(protocol::ApiCredentialTier::parse(expected_tier).unwrap())
+        );
+        assert_eq!(stored.token, token);
+        assert!(!out.contains(token) && !err.contains(token));
+    }
+}
+
+#[tokio::test]
+async fn login_rejects_an_owner_tier_worker_token_even_with_a_credential_id() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let (code, _out, err) = run_with_stdin(
+        &["--json", "login", "--credential-id", "adm_worker"],
+        &url,
+        home.path(),
+        "owner-worker-secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(
+        !home.path().join("credentials.json").exists(),
+        "a Worker credential must never be stored as a CLI/API credential"
+    );
+}
+
+#[tokio::test]
 async fn enroll_auto_approve_forwards_the_single_use_flag() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

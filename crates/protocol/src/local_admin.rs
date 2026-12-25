@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::admin::{AdminCredentialSummary, IssueAdminCredentialResponse};
+use crate::admin::{AdminCredentialSummary, ApiCredentialTier, IssueAdminCredentialResponse};
 
 /// Bound on one local Root reply, matching the fixed command request bound.
 pub const MAX_LOCAL_ADMIN_REPLY_BYTES: usize = 1024 * 1024;
@@ -31,8 +31,13 @@ pub const LOCAL_ADMIN_TIMEOUT: Duration = Duration::from_secs(30);
     rename_all_fields = "camelCase"
 )]
 pub enum LocalAdminCommand {
-    /// Issue one new per-device Admin CLI credential; the secret is returned once.
-    CredentialIssue,
+    /// Issue one new per-device CLI/API credential; the secret is returned once.
+    CredentialIssue {
+        #[serde(default)]
+        tier: ApiCredentialTier,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
     /// Revoke one Admin CLI credential.
     CredentialRevoke { credential_id: String },
     /// Revoke every remote Admin credential and clear the Web Admin Token.
@@ -67,7 +72,7 @@ impl LocalAdminCommand {
     /// Stable operation label used in replies and `--json` output.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::CredentialIssue => "credential_issue",
+            Self::CredentialIssue { .. } => "credential_issue",
             Self::CredentialRevoke { .. } => "credential_revoke",
             Self::RevokeAll => "revoke_all",
             Self::CredentialsList => "credentials_list",

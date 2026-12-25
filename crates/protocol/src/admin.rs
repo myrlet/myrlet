@@ -18,19 +18,100 @@ use crate::paths::{open_root_private_read, write_root_private_file_atomic, PathE
 
 /// Random bytes behind one Admin CLI credential.
 pub const ADMIN_CREDENTIAL_BYTES: usize = 32;
+/// Maximum accepted display label for a per-device CLI/API credential, in UTF-8 bytes.
+pub const MAX_ADMIN_CREDENTIAL_LABEL_BYTES: usize = 64;
 /// Random bytes behind the shared Web Admin Token.
 pub const WEB_ADMIN_TOKEN_BYTES: usize = 32;
 /// Browser cookie carrying the Web Admin Token.
 pub const WEB_ADMIN_COOKIE: &str = "myrlet_admin";
 /// Browser persistence of that cookie: 365 days.
 pub const WEB_ADMIN_COOKIE_MAX_AGE_SECONDS: u64 = 365 * 24 * 60 * 60;
-/// `POST /v1/admin/credentials` response: a newly issued per-device Admin CLI credential.
+
+/// Server-stored tier of one per-device CLI/API credential.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ApiCredentialTier {
+    #[default]
+    Admin,
+    Owner,
+    Readonly,
+}
+
+impl ApiCredentialTier {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Owner => "owner",
+            Self::Readonly => "readonly",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "admin" => Some(Self::Admin),
+            "owner" => Some(Self::Owner),
+            "readonly" => Some(Self::Readonly),
+            _ => None,
+        }
+    }
+
+    pub const fn is_admin(self) -> bool {
+        matches!(self, Self::Admin)
+    }
+
+    pub const fn is_readonly(self) -> bool {
+        matches!(self, Self::Readonly)
+    }
+
+    /// Every CLI/API credential tier may read global state; readonly is the least privilege.
+    pub const fn is_global_reader(self) -> bool {
+        true
+    }
+
+    /// Whether this tier may perform ordinary global Task/Schedule/Document/Chat/Inbox writes.
+    pub const fn may_write(self) -> bool {
+        !self.is_readonly()
+    }
+}
+
+/// Validate an optional credential display label bound.
+pub fn validate_admin_credential_label(label: Option<&str>) -> Result<(), &'static str> {
+    match label {
+        Some(label) if label.len() > MAX_ADMIN_CREDENTIAL_LABEL_BYTES => {
+            Err("label must be at most 64 UTF-8 bytes")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `POST /v1/admin/credentials` request body; both fields are optional.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IssueAdminCredentialRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<ApiCredentialTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl IssueAdminCredentialRequest {
+    pub fn into_parts(self) -> Result<(ApiCredentialTier, Option<String>), &'static str> {
+        validate_admin_credential_label(self.label.as_deref())?;
+        Ok((self.tier.unwrap_or_default(), self.label))
+    }
+}
+
+/// `POST /v1/admin/credentials` response: a newly issued per-device CLI/API credential.
 /// The secret is returned once and only its verifier is stored.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueAdminCredentialResponse {
     pub credential_id: String,
     pub credential: String,
+    #[serde(default)]
+    pub tier: ApiCredentialTier,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl fmt::Debug for IssueAdminCredentialResponse {
@@ -39,15 +120,21 @@ impl fmt::Debug for IssueAdminCredentialResponse {
             .debug_struct("IssueAdminCredentialResponse")
             .field("credential_id", &self.credential_id)
             .field("credential", &"<redacted>")
+            .field("tier", &self.tier)
+            .field("label", &self.label)
             .finish()
     }
 }
 
-/// One issued Admin CLI credential; never carries token material.
+/// One issued CLI/API credential; never carries token material.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminCredentialSummary {
     pub credential_id: String,
+    #[serde(default)]
+    pub tier: ApiCredentialTier,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub created_at_ms: i64,
 }
 
@@ -87,6 +174,9 @@ pub struct AdminCredentials {
     /// `scheme://host[:port]`, as the Hub origin that issued the credential.
     pub hub_origin: String,
     pub credential_id: String,
+    /// Server-stored tier learned at login, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<ApiCredentialTier>,
     pub token: String,
 }
 
@@ -96,6 +186,7 @@ impl fmt::Debug for AdminCredentials {
             .debug_struct("AdminCredentials")
             .field("hub_origin", &self.hub_origin)
             .field("credential_id", &self.credential_id)
+            .field("tier", &self.tier)
             .field("token", &"<redacted>")
             .finish()
     }
@@ -233,6 +324,20 @@ pub fn random_credential_id() -> String {
     format!("adm_{}", random_secret(16))
 }
 
+/// Compose the self-identifying `<credentialId>.<secret>` token returned once at issuance.
+pub fn self_identifying_credential(credential_id: &str, secret: &str) -> String {
+    format!("{credential_id}.{secret}")
+}
+
+/// Split a self-identifying `<credentialId>.<secret>` token, if it has that shape.
+pub fn split_self_identifying_credential(token: &str) -> Option<(&str, &str)> {
+    let (credential_id, secret) = token.split_once('.')?;
+    if credential_id.is_empty() || secret.is_empty() || credential_id.contains('.') {
+        return None;
+    }
+    Some((credential_id, secret))
+}
+
 fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -253,6 +358,27 @@ mod tests {
         assert_eq!(secret.len(), 64);
         assert!(secret.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert!(random_credential_id().starts_with("adm_"));
+    }
+
+    #[test]
+    fn self_identifying_tokens_split_and_labels_are_bounded_in_utf8_bytes() {
+        assert_eq!(
+            split_self_identifying_credential("adm_abc.secret"),
+            Some(("adm_abc", "secret"))
+        );
+        assert_eq!(split_self_identifying_credential("bare-secret"), None);
+        assert_eq!(split_self_identifying_credential("adm_abc."), None);
+        assert_eq!(split_self_identifying_credential(".secret"), None);
+        assert_eq!(
+            self_identifying_credential("adm_abc", "secret"),
+            "adm_abc.secret"
+        );
+        assert!(validate_admin_credential_label(Some(&"x".repeat(64))).is_ok());
+        assert!(validate_admin_credential_label(Some(&"x".repeat(65))).is_err());
+        // Multi-byte characters count by UTF-8 bytes, not scalar count.
+        assert!(validate_admin_credential_label(Some(&"é".repeat(32))).is_ok());
+        assert!(validate_admin_credential_label(Some(&"é".repeat(33))).is_err());
+        assert!(validate_admin_credential_label(None).is_ok());
     }
 
     #[test]
@@ -278,12 +404,16 @@ mod tests {
         let issued = IssueAdminCredentialResponse {
             credential_id: "adm_1".into(),
             credential: "secret".into(),
+            tier: ApiCredentialTier::Owner,
+            label: Some("ci bot".into()),
         };
         assert_eq!(
             serde_json::to_value(&issued).unwrap(),
             serde_json::json!({
                 "credentialId": "adm_1",
                 "credential": "secret",
+                "tier": "owner",
+                "label": "ci bot",
             })
         );
         assert!(!format!("{issued:?}").contains("secret"));
@@ -298,6 +428,7 @@ mod tests {
         let credentials = AdminCredentials {
             hub_origin: "https://hub.example".into(),
             credential_id: "adm_1".into(),
+            tier: Some(ApiCredentialTier::Readonly),
             token: "secret".into(),
         };
         assert!(credentials.is_complete());
