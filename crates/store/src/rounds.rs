@@ -76,12 +76,12 @@ impl RoundRow {
     }
 }
 
-const ROUND_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, settled_received_at_ms, \
-     reason, request_id, has_usage, usage_input_tokens, usage_output_tokens, \
-     usage_cache_read_tokens, usage_cache_write_tokens, usage_reasoning_tokens, \
-     tool_duration_ms, tool_call_count, tool_error_count, \
-     progress_json, progress_observed_at_ms, progress_known_steps, progress_completed_steps, \
-     result_text, has_result";
+const ROUND_SUMMARY_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms, \
+     settled_received_at_ms, reason, request_id, has_usage, usage_input_tokens, \
+     usage_output_tokens, usage_cache_read_tokens, usage_cache_write_tokens, \
+     usage_reasoning_tokens, tool_duration_ms, tool_call_count, tool_error_count, \
+     progress_known_steps, progress_completed_steps, has_result";
+const ROUND_DETAIL_COLUMNS: &str = "progress_json, progress_observed_at_ms, result_text";
 
 fn unsigned_to_sql(value: u64) -> i64 {
     value as i64
@@ -247,7 +247,8 @@ pub fn open_round(conn: &Connection, task_id: &TaskId) -> Result<Option<RoundRow
     Ok(conn
         .query_row(
             &format!(
-                "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND ended_at_ms IS NULL"
+                "SELECT {ROUND_SUMMARY_COLUMNS}, {ROUND_DETAIL_COLUMNS} FROM task_rounds \
+                 WHERE task_id = ?1 AND ended_at_ms IS NULL"
             ),
             params![task_id.as_str()],
             round_row,
@@ -474,11 +475,15 @@ pub fn record_round_result(
             params![task_id.as_str(), i64::from(number)],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?;
+    let result_text = report
+        .text
+        .as_deref()
+        .filter(|text| !text.trim().is_empty());
     let apply_text = field_applies(
         report.observed_at_ms,
         report.text.is_some(),
         result_stamp,
-        report.text.as_ref() == row.result_text.as_ref(),
+        result_text == row.result_text.as_deref(),
     )?;
     let apply_usage = field_applies(
         report.observed_at_ms,
@@ -505,10 +510,6 @@ pub fn record_round_result(
     if !apply_text && !apply_usage && !apply_tools {
         return Ok(false);
     }
-    let has_result = report
-        .text
-        .as_deref()
-        .is_some_and(|text| !text.trim().is_empty());
     let [input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens] =
         usage_sql_values(if apply_usage {
             report.usage.as_ref()
@@ -522,24 +523,23 @@ pub fn record_round_result(
         "UPDATE task_rounds SET \
          result_text = CASE WHEN ?1 THEN ?2 ELSE result_text END, \
          result_observed_at_ms = CASE WHEN ?1 THEN ?3 ELSE result_observed_at_ms END, \
-         has_result = CASE WHEN ?1 THEN ?4 ELSE has_result END, \
-         has_usage = CASE WHEN ?5 THEN 1 ELSE has_usage END, \
-         usage_input_tokens = CASE WHEN ?5 THEN ?6 ELSE usage_input_tokens END, \
-         usage_output_tokens = CASE WHEN ?5 THEN ?7 ELSE usage_output_tokens END, \
-         usage_cache_read_tokens = CASE WHEN ?5 THEN ?8 ELSE usage_cache_read_tokens END, \
-         usage_cache_write_tokens = CASE WHEN ?5 THEN ?9 ELSE usage_cache_write_tokens END, \
-         usage_reasoning_tokens = CASE WHEN ?5 THEN ?10 ELSE usage_reasoning_tokens END, \
-         usage_observed_at_ms = CASE WHEN ?5 THEN ?3 ELSE usage_observed_at_ms END, \
-         tool_duration_ms = CASE WHEN ?11 THEN ?12 ELSE tool_duration_ms END, \
-         tool_call_count = CASE WHEN ?11 THEN ?13 ELSE tool_call_count END, \
-         tool_error_count = CASE WHEN ?11 THEN ?14 ELSE tool_error_count END, \
-         tool_observed_at_ms = CASE WHEN ?11 THEN ?3 ELSE tool_observed_at_ms END \
-         WHERE task_id = ?15 AND number = ?16",
+         has_result = CASE WHEN ?1 THEN ?2 IS NOT NULL ELSE has_result END, \
+         has_usage = CASE WHEN ?4 THEN 1 ELSE has_usage END, \
+         usage_input_tokens = CASE WHEN ?4 THEN ?5 ELSE usage_input_tokens END, \
+         usage_output_tokens = CASE WHEN ?4 THEN ?6 ELSE usage_output_tokens END, \
+         usage_cache_read_tokens = CASE WHEN ?4 THEN ?7 ELSE usage_cache_read_tokens END, \
+         usage_cache_write_tokens = CASE WHEN ?4 THEN ?8 ELSE usage_cache_write_tokens END, \
+         usage_reasoning_tokens = CASE WHEN ?4 THEN ?9 ELSE usage_reasoning_tokens END, \
+         usage_observed_at_ms = CASE WHEN ?4 THEN ?3 ELSE usage_observed_at_ms END, \
+         tool_duration_ms = CASE WHEN ?10 THEN ?11 ELSE tool_duration_ms END, \
+         tool_call_count = CASE WHEN ?10 THEN ?12 ELSE tool_call_count END, \
+         tool_error_count = CASE WHEN ?10 THEN ?13 ELSE tool_error_count END, \
+         tool_observed_at_ms = CASE WHEN ?10 THEN ?3 ELSE tool_observed_at_ms END \
+         WHERE task_id = ?14 AND number = ?15",
         params![
             apply_text,
-            report.text.as_deref(),
+            result_text,
             report.observed_at_ms,
-            has_result,
             apply_usage,
             input_tokens,
             output_tokens,
@@ -587,7 +587,10 @@ pub fn load_round(
     number: u32,
 ) -> Result<RoundRow, StoreError> {
     conn.query_row(
-        &format!("SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND number = ?2"),
+        &format!(
+            "SELECT {ROUND_SUMMARY_COLUMNS}, {ROUND_DETAIL_COLUMNS} FROM task_rounds \
+             WHERE task_id = ?1 AND number = ?2"
+        ),
         params![task_id.as_str(), i64::from(number)],
         round_row,
     )
@@ -606,7 +609,9 @@ pub fn read_rounds(
     let after = after.unwrap_or(0);
     let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(&format!(
-        "SELECT {ROUND_COLUMNS} FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
+        "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
+         NULL AS progress_observed_at_ms, NULL AS result_text \
+         FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
          ORDER BY number ASC LIMIT ?3"
     ))?;
     let rows = stmt.query_map(
@@ -840,11 +845,13 @@ mod tests {
         assert_eq!(row.result_text.as_deref(), Some("final"));
         assert_eq!(row.usage, Some(usage));
 
-        // A whitespace-only result is present on disk but not a canonical result.
+        // A whitespace-only result normalizes to NULL.
         record_round_result(&conn, &id, 1, &report(30, Some("   "), None)).unwrap();
         let detail = read_round_detail(&conn, &id, 1).unwrap();
         assert!(!detail.summary.has_result);
         assert!(detail.result.is_none());
+        let row = load_round(&conn, &id, 1).unwrap();
+        assert!(row.result_text.is_none() && !row.has_result);
         assert_eq!(
             detail.summary.usage,
             Some(usage),
@@ -856,6 +863,21 @@ mod tests {
         let detail = read_round_detail(&conn, &id, 1).unwrap();
         assert_eq!(detail.summary.usage, Some(Usage::default()));
         assert!(!detail.summary.has_result);
+    }
+
+    #[test]
+    fn round_list_projection_skips_detail_columns() {
+        let (conn, id) = task_connection();
+        insert_open_round(&conn, &id, 1, None, 100).unwrap();
+        record_round_result(&conn, &id, 1, &report(150, Some("final"), None)).unwrap();
+        conn.execute(
+            "UPDATE task_rounds SET result_text = CAST(x'FF' AS TEXT), \
+             progress_json = 'not-json' WHERE task_id = ?1",
+            params![id.as_str()],
+        )
+        .unwrap();
+        assert_eq!(read_rounds(&conn, &id, None, 20).unwrap().rounds.len(), 1);
+        assert!(read_round_detail(&conn, &id, 1).is_err());
     }
 
     #[test]

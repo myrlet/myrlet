@@ -563,7 +563,7 @@ impl<R: std::fmt::Display> std::fmt::Display for Dependency<R> {
 ///
 /// These are never serialized and compare equal so a stored definition reconstructed from
 /// JSON equals the submitted definition it came from.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TaskDefinitionPresence {
     pub space_id: bool,
     pub priority: bool,
@@ -603,48 +603,14 @@ impl TaskDefinitionPresence {
     }
 }
 
-/// Deserialize a present field as the non-null inner type; an explicit null is rejected.
-fn present_non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RawTaskRouting {
-    #[serde(default, deserialize_with = "present_non_null")]
-    required_capabilities: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "crate::api::present_preferred_worker_id")]
-    preferred_worker_id: Option<Option<WorkerId>>,
-    #[serde(default, deserialize_with = "crate::api::present")]
-    preferred_executor_kind: Option<Option<ExecutorKind>>,
-    #[serde(default, deserialize_with = "crate::api::present")]
-    preferred_executor_name: Option<Option<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RawTaskExecution {
-    #[serde(default, deserialize_with = "crate::api::present")]
-    preferred_model: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::api::present")]
-    timeout_seconds: Option<Option<u64>>,
-    #[serde(default, deserialize_with = "present_non_null")]
-    completion_policy: Option<CompletionPolicy>,
-    #[serde(default, deserialize_with = "present_non_null")]
-    parameters: Option<serde_json::Map<String, serde_json::Value>>,
-}
-
+/// A concrete wire definition; field presence is captured separately from the raw JSON keys.
 #[derive(Deserialize)]
 #[serde(
     rename_all = "camelCase",
     deny_unknown_fields,
-    bound(deserialize = "R: Deserialize<'de>")
+    bound(deserialize = "R: serde::de::DeserializeOwned")
 )]
-struct TaskDefinitionWire<R> {
+struct TaskDefinitionSeed<R> {
     #[serde(default)]
     kind: TaskKind,
     client_ref: Option<String>,
@@ -652,8 +618,8 @@ struct TaskDefinitionWire<R> {
     source_task_id: Option<TaskId>,
     #[serde(default)]
     dependencies: Vec<Dependency<R>>,
-    #[serde(default, deserialize_with = "present_non_null")]
-    space_id: Option<SpaceId>,
+    #[serde(default = "default_space_id")]
+    space_id: SpaceId,
     #[serde(default)]
     priority: Option<TaskPriority>,
     #[serde(default)]
@@ -665,16 +631,63 @@ struct TaskDefinitionWire<R> {
     expected_output: Option<serde_json::Value>,
     #[serde(default)]
     external_references: Vec<String>,
-    #[serde(default, deserialize_with = "present_non_null")]
-    routing: Option<RawTaskRouting>,
-    #[serde(default, deserialize_with = "present_non_null")]
-    execution: Option<RawTaskExecution>,
+    #[serde(default)]
+    routing: TaskRouting,
+    #[serde(default)]
+    execution: TaskExecution,
     #[serde(default)]
     metadata: serde_json::Map<String, serde_json::Value>,
-    #[serde(default)]
     role: Option<String>,
-    #[serde(default)]
     handle: Option<TaskHandle>,
+}
+
+fn presence_from_value(value: &serde_json::Value) -> TaskDefinitionPresence {
+    let field = |key| value.get(key).is_some();
+    let nested = |parent, key| value.get(parent).and_then(|value| value.get(key)).is_some();
+    TaskDefinitionPresence {
+        space_id: field("spaceId"),
+        priority: value.get("priority").is_some_and(|value| !value.is_null()),
+        routing_required_capabilities: nested("routing", "requiredCapabilities"),
+        routing_preferred_worker_id: nested("routing", "preferredWorkerId"),
+        routing_preferred_executor_kind: nested("routing", "preferredExecutorKind"),
+        routing_preferred_executor_name: nested("routing", "preferredExecutorName"),
+        execution_preferred_model: nested("execution", "preferredModel"),
+        execution_timeout_seconds: nested("execution", "timeoutSeconds"),
+        execution_completion_policy: nested("execution", "completionPolicy"),
+        execution_parameters: nested("execution", "parameters"),
+    }
+}
+
+impl<R> TaskDefinitionSeed<R> {
+    fn resolve(self, presence: TaskDefinitionPresence) -> Result<TaskDefinition<R>, String> {
+        let role = self
+            .role
+            .map(|raw| {
+                crate::role::RoleName::new(raw).map_err(|error| format!("invalid `role`: {error}"))
+            })
+            .transpose()?;
+        Ok(TaskDefinition {
+            kind: self.kind,
+            client_ref: self.client_ref,
+            parent_task_id: self.parent_task_id,
+            source_task_id: self.source_task_id,
+            dependencies: self.dependencies,
+            space_id: self.space_id,
+            priority: self.priority.unwrap_or_default(),
+            tags: self.tags,
+            title: self.title,
+            prompt: self.prompt,
+            input: self.input,
+            expected_output: self.expected_output,
+            external_references: self.external_references,
+            routing: self.routing,
+            execution: self.execution,
+            metadata: self.metadata,
+            role,
+            handle: self.handle,
+            presence,
+        })
+    }
 }
 
 /// Immutable client-supplied fields; Hub owns identity, status, and timestamps.
@@ -723,81 +736,14 @@ pub struct TaskDefinition<R = TaskId> {
 
 impl<'de, R> Deserialize<'de> for TaskDefinition<R>
 where
-    R: Deserialize<'de>,
+    R: serde::de::DeserializeOwned,
 {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let wire = TaskDefinitionWire::<R>::deserialize(deserializer)?;
-        let role = wire
-            .role
-            .map(|raw| {
-                crate::role::RoleName::new(raw)
-                    .map_err(|error| serde::de::Error::custom(format!("invalid `role`: {error}")))
-            })
-            .transpose()?;
-        let mut presence = TaskDefinitionPresence {
-            space_id: wire.space_id.is_some(),
-            priority: wire.priority.is_some(),
-            ..Default::default()
-        };
-        let mut routing = TaskRouting::default();
-        if let Some(raw) = wire.routing {
-            if let Some(value) = raw.required_capabilities {
-                routing.required_capabilities = value;
-                presence.routing_required_capabilities = true;
-            }
-            if let Some(value) = raw.preferred_worker_id {
-                routing.preferred_worker_id = value;
-                presence.routing_preferred_worker_id = true;
-            }
-            if let Some(value) = raw.preferred_executor_kind {
-                routing.preferred_executor_kind = value;
-                presence.routing_preferred_executor_kind = true;
-            }
-            if let Some(value) = raw.preferred_executor_name {
-                routing.preferred_executor_name = value;
-                presence.routing_preferred_executor_name = true;
-            }
-        }
-        let mut execution = TaskExecution::default();
-        if let Some(raw) = wire.execution {
-            if let Some(value) = raw.preferred_model {
-                execution.preferred_model = value;
-                presence.execution_preferred_model = true;
-            }
-            if let Some(value) = raw.timeout_seconds {
-                execution.timeout_seconds = value;
-                presence.execution_timeout_seconds = true;
-            }
-            if let Some(value) = raw.completion_policy {
-                execution.completion_policy = value;
-                presence.execution_completion_policy = true;
-            }
-            if let Some(value) = raw.parameters {
-                execution.parameters = value;
-                presence.execution_parameters = true;
-            }
-        }
-        Ok(Self {
-            kind: wire.kind,
-            client_ref: wire.client_ref,
-            parent_task_id: wire.parent_task_id,
-            source_task_id: wire.source_task_id,
-            dependencies: wire.dependencies,
-            space_id: wire.space_id.unwrap_or_else(default_space_id),
-            priority: wire.priority.unwrap_or_default(),
-            tags: wire.tags,
-            title: wire.title,
-            prompt: wire.prompt,
-            input: wire.input,
-            expected_output: wire.expected_output,
-            external_references: wire.external_references,
-            routing,
-            execution,
-            metadata: wire.metadata,
-            role,
-            handle: wire.handle,
-            presence,
-        })
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let presence = presence_from_value(&value);
+        let seed: TaskDefinitionSeed<R> =
+            serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+        seed.resolve(presence).map_err(serde::de::Error::custom)
     }
 }
 
@@ -826,12 +772,10 @@ impl<R: Serialize> TaskDefinition<R> {
         let Some(object) = value.as_object_mut() else {
             return value;
         };
-        if !self.presence.space_id {
-            object.remove("spaceId");
-        }
+        remove_absent(object, "spaceId", self.presence.space_id);
         if self.presence.priority {
             object.insert(
-                "priority".to_string(),
+                "priority".into(),
                 serde_json::Value::String(self.priority.as_str().to_string()),
             );
         } else {
@@ -842,16 +786,26 @@ impl<R: Serialize> TaskDefinition<R> {
             .and_then(serde_json::Value::as_object_mut)
         {
             Some(routing) => {
-                if !self.presence.routing_required_capabilities {
-                    routing.remove("requiredCapabilities");
-                }
-                if !self.presence.routing_preferred_worker_id {
-                    routing.remove("preferredWorkerId");
-                }
-                if !self.presence.routing_preferred_executor_kind {
-                    routing.remove("preferredExecutorKind");
-                }
-                if !self.presence.routing_preferred_executor_name {
+                remove_absent(
+                    routing,
+                    "requiredCapabilities",
+                    self.presence.routing_required_capabilities,
+                );
+                remove_absent(
+                    routing,
+                    "preferredWorkerId",
+                    self.presence.routing_preferred_worker_id,
+                );
+                remove_absent(
+                    routing,
+                    "preferredExecutorKind",
+                    self.presence.routing_preferred_executor_kind,
+                );
+                if self.presence.routing_preferred_executor_name {
+                    if self.routing.preferred_executor_name.is_none() {
+                        routing.insert("preferredExecutorName".into(), serde_json::Value::Null);
+                    }
+                } else {
                     routing.remove("preferredExecutorName");
                 }
                 routing.is_empty()
@@ -867,21 +821,15 @@ impl<R: Serialize> TaskDefinition<R> {
         {
             Some(execution) => {
                 if self.presence.execution_preferred_model {
-                    execution.insert(
-                        "preferredModel".to_string(),
-                        self.execution
-                            .preferred_model
-                            .as_ref()
-                            .map_or(serde_json::Value::Null, |model| {
-                                serde_json::Value::String(model.clone())
-                            }),
-                    );
+                    if self.execution.preferred_model.is_none() {
+                        execution.insert("preferredModel".into(), serde_json::Value::Null);
+                    }
                 } else {
                     execution.remove("preferredModel");
                 }
                 if self.presence.execution_completion_policy {
                     execution.insert(
-                        "completionPolicy".to_string(),
+                        "completionPolicy".into(),
                         serde_json::Value::String(
                             self.execution.completion_policy.as_str().to_string(),
                         ),
@@ -889,12 +837,12 @@ impl<R: Serialize> TaskDefinition<R> {
                 } else {
                     execution.remove("completionPolicy");
                 }
-                if !self.presence.execution_timeout_seconds {
-                    execution.remove("timeoutSeconds");
-                }
-                if !self.presence.execution_parameters {
-                    execution.remove("parameters");
-                }
+                remove_absent(
+                    execution,
+                    "timeoutSeconds",
+                    self.presence.execution_timeout_seconds,
+                );
+                remove_absent(execution, "parameters", self.presence.execution_parameters);
                 execution.is_empty()
             }
             None => false,
@@ -903,6 +851,12 @@ impl<R: Serialize> TaskDefinition<R> {
             object.remove("execution");
         }
         value
+    }
+}
+
+fn remove_absent(map: &mut serde_json::Map<String, serde_json::Value>, key: &str, present: bool) {
+    if !present {
+        map.remove(key);
     }
 }
 
@@ -1792,10 +1746,27 @@ mod tests {
     }
 
     #[test]
+    fn non_null_role_fields_reject_explicit_null() {
+        for raw in [
+            r#"{"title":"t","prompt":"p","spaceId":null}"#,
+            r#"{"title":"t","prompt":"p","routing":null}"#,
+            r#"{"title":"t","prompt":"p","execution":null}"#,
+            r#"{"title":"t","prompt":"p","routing":{"requiredCapabilities":null}}"#,
+            r#"{"title":"t","prompt":"p","execution":{"completionPolicy":null}}"#,
+            r#"{"title":"t","prompt":"p","execution":{"parameters":null}}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<TaskDefinition>(raw).is_err(),
+                "{raw}"
+            );
+        }
+    }
+
+    #[test]
     fn submission_json_keeps_only_explicit_role_fields() {
         let sparse: TaskDefinition = serde_json::from_str(
             r#"{"title":"t","prompt":"p","role":"reviewer","spaceId":"general",
-                "routing":{"preferredExecutorKind":null},
+                "routing":{"preferredExecutorKind":null,"preferredExecutorName":null},
                 "execution":{"completionPolicy":"auto","preferredModel":null}}"#,
         )
         .unwrap();
@@ -1803,6 +1774,10 @@ mod tests {
         assert_eq!(value["spaceId"], "general");
         assert_eq!(
             value["routing"]["preferredExecutorKind"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            value["routing"]["preferredExecutorName"],
             serde_json::Value::Null
         );
         assert!(value["routing"].get("requiredCapabilities").is_none());

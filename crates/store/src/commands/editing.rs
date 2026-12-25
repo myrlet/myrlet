@@ -69,34 +69,11 @@ fn submit_digest(def: &TaskDefinition) -> Result<String, StoreError> {
     #[derive(Serialize)]
     struct SubmitDigest<'a> {
         definition: &'a TaskDefinition,
-        presence: [bool; 10],
+        presence: &'a TaskDefinitionPresence,
     }
-    let presence = TaskDefinitionPresence {
-        space_id: def.presence.space_id,
-        priority: def.presence.priority,
-        routing_required_capabilities: def.presence.routing_required_capabilities,
-        routing_preferred_worker_id: def.presence.routing_preferred_worker_id,
-        routing_preferred_executor_kind: def.presence.routing_preferred_executor_kind,
-        routing_preferred_executor_name: def.presence.routing_preferred_executor_name,
-        execution_preferred_model: def.presence.execution_preferred_model,
-        execution_timeout_seconds: def.presence.execution_timeout_seconds,
-        execution_completion_policy: def.presence.execution_completion_policy,
-        execution_parameters: def.presence.execution_parameters,
-    };
     digest_request(&SubmitDigest {
         definition: def,
-        presence: [
-            presence.space_id,
-            presence.priority,
-            presence.routing_required_capabilities,
-            presence.routing_preferred_worker_id,
-            presence.routing_preferred_executor_kind,
-            presence.routing_preferred_executor_name,
-            presence.execution_preferred_model,
-            presence.execution_timeout_seconds,
-            presence.execution_completion_policy,
-            presence.execution_parameters,
-        ],
+        presence: &def.presence,
     })
 }
 
