@@ -207,6 +207,23 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
     assert_eq!(pong["id"], "ping-2");
     assert_eq!(pong["result"], json!({}));
 
+    // The advertised logging capability accepts a minimal setLevel request.
+    let set_level = mcp
+        .request(
+            json!("log-1"),
+            "logging/setLevel",
+            Some(json!({"level": "info"})),
+        )
+        .await;
+    assert_eq!(set_level["id"], "log-1");
+    assert_eq!(set_level["result"], json!({}));
+    for params in [json!({}), json!({"level": "verbose"}), json!({"level": 1})] {
+        let invalid_level = mcp
+            .request(json!("log-invalid"), "logging/setLevel", Some(params))
+            .await;
+        assert_eq!(invalid_level["error"]["code"], -32602, "{invalid_level}");
+    }
+
     // The negotiated 2025-03-26 protocol requires receiving JSON-RPC batches.
     mcp.send(&json!([
         { "jsonrpc": "2.0", "id": "batch-ping", "method": "ping" },

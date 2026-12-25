@@ -662,7 +662,7 @@ fn update_worker_config_edits_inventory_atomically_and_preserves_connection_fiel
             "--add-executor",
             "acp:dsh",
             "--set-executor-models",
-            "process=shell-a,shell-b",
+            "process= shell-a , shell-b ",
             "--set-executor-models",
             "dsh=deepseek-chat",
         ],

@@ -11,7 +11,7 @@ use axum::Json;
 use protocol::{
     CreateWebhookRequest, DeleteWebhookResponse, UpdateWebhookRequest, WebhookListResponse,
 };
-use store::{NewWebhook, SecretUpdate, WebhookUpdate};
+use store::{NewWebhook, SecretUpdate, WebhookFilterUpdate, WebhookUpdate};
 
 use crate::auth::require_admin;
 use crate::config::MAX_BODY_BYTES;
@@ -152,11 +152,6 @@ pub async fn update_webhook(
         if request.is_empty() {
             return Err(invalid("webhook update must change at least one field"));
         }
-        let current = state
-            .store
-            .get_webhook(id.clone())
-            .await?
-            .ok_or_else(ApiError::not_found)?;
         let url = match request.url {
             Some(url) => {
                 validate_dynamic_url(&url).map_err(invalid)?;
@@ -168,40 +163,12 @@ pub async fn update_webhook(
             Some(events) => Some(parse_events_for_webhook(&events).map_err(invalid)?),
             None => None,
         };
-        let filter = if request.space_id.is_some()
-            || request.task_id.is_some()
-            || request.worker_id.is_some()
-        {
-            let space = match request.space_id {
-                Some(value) => value,
-                None => current
-                    .filter
-                    .space_id
-                    .as_ref()
-                    .map(|id| id.as_str().to_owned()),
-            };
-            let task = match request.task_id {
-                Some(value) => value,
-                None => current
-                    .filter
-                    .task_id
-                    .as_ref()
-                    .map(|id| id.as_str().to_owned()),
-            };
-            let worker = match request.worker_id {
-                Some(value) => value,
-                None => current
-                    .filter
-                    .worker_id
-                    .as_ref()
-                    .map(|id| id.as_str().to_owned()),
-            };
-            Some(
-                parse_filter_parts(space.as_deref(), task.as_deref(), worker.as_deref())
-                    .map_err(invalid)?,
-            )
-        } else {
-            None
+        // The Store reads the current filter and validates/applies this patch inside the
+        // same transaction, so concurrent partial PATCHes cannot overwrite each other.
+        let filter = WebhookFilterUpdate {
+            space_id: request.space_id,
+            task_id: request.task_id,
+            worker_id: request.worker_id,
         };
         let secret = secret_update(request.secret, false)?;
         let bearer_token = secret_update(request.bearer_token, true)?;
@@ -280,7 +247,7 @@ pub async fn test_webhook(
         let response = state
             .webhooks
             .test(&id)
-            .await
+            .await?
             .ok_or_else(ApiError::not_found)?;
         Ok(Json(response).into_response())
     })

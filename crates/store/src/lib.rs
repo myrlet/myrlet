@@ -108,7 +108,8 @@ pub use enrollment::AuthenticatedWorker;
 pub use error::StoreError;
 pub use mcp_events::{NewSubscription, StoredSubscription};
 pub use webhooks::{
-    NewWebhook, SecretUpdate, StoredWebhook, StoredWebhookWithSecrets, WebhookUpdate,
+    NewWebhook, SecretUpdate, StoredWebhook, StoredWebhookWithSecrets, WebhookFilterUpdate,
+    WebhookUpdate,
 };
 
 use blocking::BlockingSqlite;
