@@ -161,13 +161,12 @@ impl HubStore {
         ensure_private_dir(parent)?;
         verify_sqlite_sidecars(db_path)?;
         let existed = std::fs::symlink_metadata(db_path).is_ok();
-        let mut connection = Connection::open(db_path)?;
+        let connection = Connection::open(db_path)?;
         if !existed {
             restrict_database_mode(db_path)?;
         }
         schema::initialize(&connection, !existed)?;
         let archives_root = parent.join("archives");
-        archive::migrate_legacy_blobs(&mut connection, &archives_root)?;
         archive::cleanup_partials(&archives_root);
         let mcp_event_keyring = mcp_events_crypto::EventSecretKeyring::load_or_create(parent)?;
         Ok(Self {

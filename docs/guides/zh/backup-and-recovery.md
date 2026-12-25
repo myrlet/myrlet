@@ -69,7 +69,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-初始化不写入格式或 schema 版本标记。它只为空数据库创建 schema，并在单个事务中就地迁移每一种受支持的紧邻旧结构：`workers` 的 draining 列、可空失败诊断、`task_rounds` 的派生 Summary 列与工具指标列（并删除旧的 JSON Usage）、Tasks 定义/handle/Role/priority 切换、统一 `messages` 切换、`task_archives` 文件切换，以及搜索索引创建与回填。迁移失败时旧数据库保持不变。其他已有非空数据库按原样打开，不迁移也不校验。不兼容或外来的数据库会在首次使用时失败，必须由操作者导出并重新创建；旧数据库既不会被重写，也不会被删除。权威切换清单与 schema 策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+初始化不写入格式或 schema 版本标记。它只为空数据库创建 schema；带有完整当前 Myrlet 表指纹的已有数据库会被正常打开并切换到 WAL 日志模式。外来或不兼容的数据库按原样打开，不迁移也不校验，既不会被重写，也不会被删除；它会在首次使用时失败，必须由操作者导出并重新创建。权威 schema 策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
 
 要切换到当前 schema，请先导出所需内容并使用全新的数据根：
 

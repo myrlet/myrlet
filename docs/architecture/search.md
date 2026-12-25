@@ -31,10 +31,8 @@ SQLite triggers maintain each index inside the same transaction as the owning wr
   cascade deletes remove the Space's message and Document index entries through the same
   delete triggers.
 
-There is no background reconciler, queue, or manual reindex route. An existing database at
-the preceding schema shape gains the three FTS5 tables, their triggers, and a one-transaction
-backfill of existing rows; the backfill indexes only `visibility = 'space'` messages. A
-maintenance `VACUUM` performed by Hub-local retention pruning first persists a pending-rebuild
+There is no background reconciler, queue, or manual reindex route. A maintenance `VACUUM`
+performed by Hub-local retention pruning first persists a pending-rebuild
 marker in `search_state`; after `VACUUM`, one transaction rebuilds `task_search` and
 `document_search`, clears and repopulates `message_search` only from `visibility = 'space'`
 rows, and clears the marker. Hub initialization completes any pending rebuild before serving

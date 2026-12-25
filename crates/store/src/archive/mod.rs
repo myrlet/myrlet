@@ -3,9 +3,7 @@
 
 mod storage;
 
-pub(crate) use storage::{
-    cleanup_partials, load_metadata, migrate_legacy_blobs, open_verified, prune_archives,
-};
+pub(crate) use storage::{cleanup_partials, load_metadata, open_verified, prune_archives};
 
 use crate::{events::invalidation, StoreError};
 use protocol::{
