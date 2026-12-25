@@ -143,14 +143,12 @@ pub(super) enum Impossible {
     Rejected(String),
     /// The Task became terminal without the requested start or settlement.
     Terminal(String),
-    /// The read cannot prove the condition (for example, a one-hop related summary).
-    Unavailable(String),
 }
 
 impl Impossible {
     pub(super) fn reason(&self) -> &str {
         match self {
-            Self::Rejected(reason) | Self::Terminal(reason) | Self::Unavailable(reason) => reason,
+            Self::Rejected(reason) | Self::Terminal(reason) => reason,
         }
     }
 }

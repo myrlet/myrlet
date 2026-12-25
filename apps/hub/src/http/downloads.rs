@@ -9,7 +9,7 @@ use std::future::Future;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::Response;
-use protocol::{TaskId, TaskReadResponse};
+use protocol::TaskId;
 
 use crate::auth::authenticate;
 use crate::error::ApiError;
@@ -94,13 +94,13 @@ where
 {
     if !caller.is_global() {
         let worker_id = caller.worker_scope()?;
-        match state
+        if state
             .store
             .worker_task_read(worker_id, task_id.clone())
             .await?
+            .is_none()
         {
-            Some(TaskReadResponse::Full { .. }) => {}
-            _ => return Err(ApiError::not_found()),
+            return Err(ApiError::not_found());
         }
     }
     let (download, permit) = run_download(state.clone(), load(state.clone(), task_id)).await?;

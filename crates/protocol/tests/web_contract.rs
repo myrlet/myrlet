@@ -130,22 +130,16 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
 }
 
 #[test]
-fn task_read_fixtures_match_the_untagged_union() {
+fn task_read_fixture_matches_the_full_task_shape() {
     let reads: Vec<TaskReadResponse> = assert_round_trip("task-read.json");
-    assert_eq!(reads.len(), 2);
+    assert_eq!(reads.len(), 1);
     let active = TaskState::Coordination(CoordinationState::Active);
-    let TaskReadResponse::Full { task, related, .. } = &reads[0] else {
-        panic!("expected full Task")
-    };
+    let TaskReadResponse::Full { task, related, .. } = &reads[0];
     assert_eq!(task.state, TaskState::Execution(TaskStatus::Idle));
     // Live control availability is a record fact now, not a separately sampled state.
     assert!(task.control_available);
     assert!(task.worker_online);
     assert_eq!(related[0].state, active);
-    let TaskReadResponse::Related { summary } = &reads[1] else {
-        panic!("expected related Task")
-    };
-    assert_eq!(summary.state, active);
 }
 
 #[test]

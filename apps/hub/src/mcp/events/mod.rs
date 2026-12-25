@@ -47,7 +47,7 @@ impl McpEvents {
     }
 
     #[cfg(test)]
-    pub(crate) fn for_test(attempt_timeout: Duration) -> Self {
+    fn for_test(attempt_timeout: Duration) -> Self {
         Self {
             callback: CallbackSender::local_http(),
             verification: VerificationCache::new(),

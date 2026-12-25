@@ -184,12 +184,9 @@ impl HubReporter {
         if !status.is_success() {
             return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
         }
-        let read: TaskReadResponse = serde_json::from_slice(&bytes)
+        let TaskReadResponse::Full { task, .. } = serde_json::from_slice(&bytes)
             .map_err(|error| ReportError::Decode(format!("invalid task read: {error}")))?;
-        Ok(match read {
-            TaskReadResponse::Full { task, .. } => Some(task),
-            TaskReadResponse::Related { .. } => None,
-        })
+        Ok(Some(task))
     }
 
     async fn post<B: Serialize>(

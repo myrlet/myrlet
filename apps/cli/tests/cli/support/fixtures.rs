@@ -297,21 +297,6 @@ pub(crate) fn worker_detail_value() -> Value {
     })
 }
 
-pub(crate) fn summary_only_read(id: &str) -> Value {
-    json!({
-        "summary": {
-            "id": id,
-            "parentTaskId": null,
-            "depth": 1,
-            "dependencies": [],
-            "blockedBy": [],
-            "title": "Related work",
-            "kind":"execution", "status": "queued",
-        },
-        "related": []
-    })
-}
-
 fn temp_fixture(name: &str, suffix: &str, contents: &str) -> tempfile::NamedTempFile {
     let mut file = tempfile::Builder::new()
         .prefix(&format!("myrlet-{name}-"))

@@ -227,8 +227,8 @@ impl Client {
 
     /// Read one Task within the credential's visibility (`GET /v1/tasks/{id}`).
     ///
-    /// A global reader receives the full record; a `worker`-tier Worker may receive a
-    /// one-hop related summary instead.
+    /// A global reader receives the full record and an empty `related` list; a `worker`-tier
+    /// Worker receives the full record plus one-hop related summaries in readable Spaces.
     pub async fn get_task(&self, id: &TaskId) -> Result<TaskReadResponse, ClientError> {
         decode_direct(&self.get(&format!("/v1/tasks/{id}")).await?)
     }

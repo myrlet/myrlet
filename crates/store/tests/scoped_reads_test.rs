@@ -90,10 +90,7 @@ async fn one_hop_visibility_covers_all_four_directions() {
         related,
         related_truncated,
         ..
-    } = &assigned
-    else {
-        panic!("the claimed Task reads in full");
-    };
+    } = &assigned;
     assert_eq!(task.id, graph.assigned);
     assert!(!related_truncated);
 
@@ -128,9 +125,7 @@ async fn one_hop_visibility_covers_all_four_directions() {
             .await
             .unwrap()
             .unwrap_or_else(|| panic!("{id} should be visible"));
-        let TaskReadResponse::Full { task, .. } = read else {
-            panic!("{id} must be a full record");
-        };
+        let TaskReadResponse::Full { task, .. } = read;
         assert_eq!(task.id, *id);
     }
 
@@ -153,9 +148,7 @@ async fn one_hop_visibility_covers_all_four_directions() {
         .await
         .unwrap()
         .unwrap();
-    let TaskReadResponse::Full { related, .. } = read else {
-        panic!("the claimed Task reads in full");
-    };
+    let TaskReadResponse::Full { related, .. } = read;
     assert!(!related.iter().any(|task| task.id == private_child));
     assert!(store
         .worker_task_read(worker_id, private_child)
@@ -181,9 +174,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .await
         .unwrap()
         .unwrap();
-    let TaskReadResponse::Full { related, .. } = from_dependency else {
-        panic!("the claimed Task reads in full");
-    };
+    let TaskReadResponse::Full { related, .. } = from_dependency;
     let related: Vec<&str> = related.iter().map(|t| t.id.as_str()).collect();
     assert!(related.contains(&assigned.as_str()), "{related:?}");
 
@@ -193,9 +184,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .await
         .unwrap()
         .expect("a direct dependent is visible");
-    let TaskReadResponse::Full { task, .. } = dependent else {
-        panic!("a readable dependent reads in full");
-    };
+    let TaskReadResponse::Full { task, .. } = dependent;
     assert_eq!(task.id, assigned);
 
     // A finished claim still authorizes reads. The dependency was claimed but never began a
@@ -209,9 +198,7 @@ async fn a_declared_dependency_is_visible_in_both_directions() {
         .await
         .unwrap()
         .expect("a finished claim still assigns the Task");
-    let TaskReadResponse::Full { task, .. } = after_finish else {
-        panic!("a finished claim still reads in full");
-    };
+    let TaskReadResponse::Full { task, .. } = after_finish;
     assert_eq!(
         task.state,
         protocol::TaskState::Execution(protocol::TaskStatus::Finished)
@@ -250,10 +237,7 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
         related,
         related_truncated,
         ..
-    } = &read
-    else {
-        panic!("the claimed Task reads in full");
-    };
+    } = &read;
     assert!(*related_truncated, "an oversized page reports truncation");
     assert_eq!(related.len(), limit);
     let again = store
@@ -264,10 +248,7 @@ async fn related_summaries_are_bounded_and_ordered_deterministically() {
     let TaskReadResponse::Full {
         related: again_related,
         ..
-    } = &again
-    else {
-        panic!("the claimed Task reads in full");
-    };
+    } = &again;
     let ids: Vec<&str> = related.iter().map(|t| t.id.as_str()).collect();
     let again_ids: Vec<&str> = again_related.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, again_ids);
@@ -291,10 +272,7 @@ async fn zero_related_tasks_is_an_empty_untruncated_page() {
         related,
         related_truncated,
         ..
-    } = read
-    else {
-        panic!("the claimed Task reads in full");
-    };
+    } = read;
     assert!(related.is_empty());
     assert!(!related_truncated);
 }
@@ -366,9 +344,7 @@ async fn a_large_claim_history_keeps_the_authorization_boundary_intact() {
         .await
         .unwrap()
         .expect("a direct child is visible");
-    let TaskReadResponse::Full { task, .. } = reachable else {
-        panic!("a general Task reads in full");
-    };
+    let TaskReadResponse::Full { task, .. } = reachable;
     assert_eq!(task.id, neighbor);
 
     store

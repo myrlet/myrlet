@@ -114,7 +114,8 @@ pub struct NewTask<'a> {
 }
 
 /// Insert one Task as `held` with the given owner and sibling dependencies.
-pub fn insert_task(
+#[cfg(test)]
+pub(crate) fn insert_task(
     tx: &Transaction<'_>,
     new: &NewTask<'_>,
     def: &TaskDefinition,
@@ -324,18 +325,6 @@ pub fn release_claim(
         params![now_ms, task_id.as_str()],
     )?;
     Ok(())
-}
-
-/// Whether the Task's claim is still occupying its Slot.
-pub fn claim_is_active(conn: &Connection, task_id: &TaskId) -> Result<bool, StoreError> {
-    Ok(conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM task_claims WHERE task_id = ?1 AND released_at_ms IS NULL)",
-            params![task_id.as_str()],
-            |row| row.get::<_, bool>(0),
-        )
-        .optional()?
-        .unwrap_or(false))
 }
 
 /// Declared dependencies whose condition is not yet satisfied, with status and condition.

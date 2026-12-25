@@ -275,15 +275,6 @@ impl ActivityTailer {
         }
     }
 
-    /// Merge incoming collectors without ever revising an observed start or attribution.
-    pub fn sync_collectors(&mut self, incoming: Vec<ActivityRoundCollector>) {
-        for collector in incoming {
-            self.merge_collector(collector);
-        }
-        self.round_collectors
-            .sort_by_key(|collector| (collector.start_offset, collector.round_number));
-    }
-
     fn close_collector(&mut self, task_id: &TaskId, round_number: u32, end_offset: u64) {
         if self.task_id.as_ref().is_some_and(|bound| bound != task_id) {
             return;

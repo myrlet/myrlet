@@ -436,9 +436,7 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
         .await
         .unwrap()
         .unwrap();
-    let protocol::TaskReadResponse::Full { related, .. } = read else {
-        panic!("a general Task reads in full");
-    };
+    let protocol::TaskReadResponse::Full { related, .. } = read;
     assert!(related.iter().any(|task| task.id == general_child));
     assert!(!related.iter().any(|task| task.id == ops_child));
     assert!(store
@@ -600,9 +598,7 @@ async fn space_read_predicate_agrees_across_list_spaces_list_tasks_and_related_r
         .await
         .unwrap()
         .expect("explicit grant opens the restricted Task");
-    let protocol::TaskReadResponse::Full { related, .. } = read else {
-        panic!("a readable Task reads in full");
-    };
+    let protocol::TaskReadResponse::Full { related, .. } = read;
     assert!(
         related.is_empty(),
         "a pending Worker has no implicit general related visibility: {related:?}"
@@ -636,9 +632,7 @@ async fn space_read_predicate_agrees_across_list_spaces_list_tasks_and_related_r
         .await
         .unwrap()
         .expect("approved Worker reads general");
-    let protocol::TaskReadResponse::Full { related, .. } = read else {
-        panic!("a readable Task reads in full");
-    };
+    let protocol::TaskReadResponse::Full { related, .. } = read;
     assert!(
         related.iter().any(|task| task.id == ops_child),
         "explicitly granted related Space stays visible: {related:?}"

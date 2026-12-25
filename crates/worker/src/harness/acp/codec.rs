@@ -481,7 +481,7 @@ fn decline(method: &str, id: &Value) -> Vec<u8> {
 
 /// Assistant text from a content block, used by tests.
 #[cfg(test)]
-pub(super) fn content_text(block: &Value) -> Option<&str> {
+fn content_text(block: &Value) -> Option<&str> {
     if text(block, "type") != Some("text") {
         return None;
     }

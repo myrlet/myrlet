@@ -52,24 +52,21 @@ Admin CLI bearer credentials and the Web Admin cookie authenticate the same dist
 
 ### Task read responses
 
-`GET /v1/tasks/{id}` returns `TaskReadResponse`, an untagged union with the `Full` variant and the compatible limited-summary `Related` shape:
+`GET /v1/tasks/{id}` returns `TaskReadResponse`, carrying the complete `task` record and the bounded `related` one-hop summaries:
 
 ```json
-// Full: Owner, Admin, the claiming Worker, or a Worker with read access to the Task's Space
+// Owner, Admin, the claiming Worker, or a Worker with read access to the Task's Space
 { "task": { ... }, "related": [ ... ], "relatedTruncated": false }
-
-// Related: compatible limited-summary shape
-{ "summary": { ... } }
 ```
 
-- The full variant carries the complete `task` record and the bounded `related` list; it has **no** `summary` key.
-- The current Task read routes return `Full` for a claimed Task or a Task in a Space the Worker may read, and `404 NotFound` otherwise. The `Related` variant remains in the wire type for a limited summary projection; edges never bypass the Space grant and a directly related Task is not returned as `Related` when it is concealed.
+- The response carries the complete `task` record and the bounded `related` list; it has **no** `summary` key.
+- The current Task read routes return `TaskReadResponse` for a claimed Task or a Task in a Space the Worker may read, and `404 NotFound` otherwise. Edges never bypass the Space grant and a directly related Task is not returned when it is concealed.
 - `related` carries one-hop relatives in readable Spaces as limited summaries (identifiers, `parentTaskId`, `depth`, `title`, `kind`, `status`, `dependencies`, `blockedBy`) — never the prompt, input, expected output, external references, metadata, claim, Round data or outputs, Deliverable, run record, or Activity.
 - `related` is bounded to `200` entries ordered by `(createdAtMs, id)`, read through the parent and reverse-dependency indexes. When a Task has more direct relatives than that page, `relatedTruncated` is `true`; the response is never silently short.
 - Owner/Admin global Task reads return `related: []` and `relatedTruncated: false`; global readers already enumerate every Task, so the Hub does not run a second relation query. The bounded relation page is populated only for a Worker-scoped read and is filtered to Spaces the Worker may read.
 - Visibility anchors on the claimed Task or readable Space and never expands recursively from a related Task.
 
-Full Task records and Snapshot Task summaries carry one `rounds` projection, `RoundStats`. Related-only reads omit it. It holds only derived aggregate facts and is never an independent source of truth:
+Full Task records and Snapshot Task summaries carry one `rounds` projection, `RoundStats`. Related summaries omit it. It holds only derived aggregate facts and is never an independent source of truth:
 
 ```json
 {

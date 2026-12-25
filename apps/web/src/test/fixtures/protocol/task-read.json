@@ -18,16 +18,25 @@
         "clientRef": "verify",
         "parentTaskId": "ABCDEFGHJKMNPQ00",
         "sourceTaskId": null,
-        "dependencies": [{"taskId": "ABCDEFGHJKMNPQ01", "condition": "finished"}],
+        "dependencies": [
+          {
+            "taskId": "ABCDEFGHJKMNPQ01",
+            "condition": "finished"
+          }
+        ],
         "spaceId": "general",
-        "tags": ["release"],
+        "tags": [
+          "release"
+        ],
         "title": "Verify release artifacts",
         "prompt": "Verify the packaged release.",
         "input": null,
         "expectedOutput": null,
         "externalReferences": [],
         "routing": {
-          "requiredCapabilities": ["shell"],
+          "requiredCapabilities": [
+            "shell"
+          ],
           "preferredWorkerId": null,
           "preferredExecutorKind": null
         },
@@ -110,25 +119,24 @@
         "id": "ABCDEFGHJKMNPQ03",
         "parentTaskId": "ABCDEFGHJKMNPQ00",
         "depth": 2,
-        "dependencies": [{"taskId": "ABCDEFGHJKMNPQ02", "condition": "finished"}],
-        "blockedBy": [{ "taskId": "ABCDEFGHJKMNPQ02", "status": "idle", "condition": "finished" }],
+        "dependencies": [
+          {
+            "taskId": "ABCDEFGHJKMNPQ02",
+            "condition": "finished"
+          }
+        ],
+        "blockedBy": [
+          {
+            "taskId": "ABCDEFGHJKMNPQ02",
+            "status": "idle",
+            "condition": "finished"
+          }
+        ],
         "title": "Publish release notes",
         "kind": "execution",
         "status": "held"
       }
     ],
     "relatedTruncated": false
-  },
-  {
-    "summary": {
-      "id": "ABCDEFGHJKMNPQ00",
-      "parentTaskId": null,
-      "depth": 1,
-      "dependencies": [],
-      "blockedBy": [],
-      "title": "Release 0.1.0",
-      "kind": "coordination",
-      "status": "active"
-    }
   }
 ]

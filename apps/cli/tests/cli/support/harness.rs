@@ -1269,9 +1269,6 @@ pub(crate) fn router(hub: Hub) -> Router {
                     if let Some(delay) = delay {
                         tokio::time::sleep(delay).await;
                     }
-                    if id == "QD4DP96DK78W5V6Z" {
-                        return Json(summary_only_read(&id)).into_response();
-                    }
                     if forbidden_tasks.lock().unwrap().contains(&id) {
                         return (
                             StatusCode::FORBIDDEN,

@@ -466,11 +466,6 @@ async fn retry_resubmits_the_source_definition_as_a_new_linked_task() {
             .any(|request| request.path.ends_with("/cancel") || request.path.ends_with("/finish")),
         "a retry never cancels or replaces the source"
     );
-
-    // A related-Task summary carries no definition, so the retry refuses locally.
-    let (code, _, err) = ok_err(&["retry", "QD4DP96DK78W5V6Z"], &url).await;
-    assert_eq!(code, ExitCode::from(1u8));
-    assert!(err.contains("not readable in full"), "{err}");
 }
 
 #[tokio::test]

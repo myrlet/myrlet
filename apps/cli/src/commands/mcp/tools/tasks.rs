@@ -81,15 +81,7 @@ pub(super) async fn retry_task(
 ) -> Result<String, String> {
     let args = args?;
     let client = connect(env).await?;
-    let read = hub(client.get_task(&args.task_id).await)?;
-    let source =
-        match read {
-            TaskReadResponse::Full { task, .. } => task,
-            TaskReadResponse::Related { .. } => return Err(
-                "the source Task is not readable in full; a business retry needs its definition"
-                    .to_owned(),
-            ),
-        };
+    let TaskReadResponse::Full { task: source, .. } = hub(client.get_task(&args.task_id).await)?;
     let definition =
         TaskDefinition::retry_from(source.task, args.task_id).map_err(str::to_owned)?;
     let key = args.idempotency_key.unwrap_or_else(new_key_text);

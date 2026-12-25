@@ -84,7 +84,6 @@ pub(crate) async fn wait_for_append(
                 let outcome = match reason {
                     Impossible::Rejected(_) => AppendOutcome::Rejected,
                     Impossible::Terminal(_) => AppendOutcome::Terminal,
-                    Impossible::Unavailable(_) => AppendOutcome::Unavailable,
                 };
                 return Ok(AppendWaitResult {
                     outcome,
@@ -125,12 +124,7 @@ async fn poll_append(
         Err(error) if error.is_retryable() => return Ok(Observation::Retry),
         Err(error) => return Err(runtime(error)),
     };
-    let TaskReadResponse::Full { task, .. } = read else {
-        return Ok(Observation::Impossible(Impossible::Unavailable(
-            "the Task is readable only as a one-hop summary, so no Round can be correlated"
-                .to_string(),
-        )));
-    };
+    let TaskReadResponse::Full { task, .. } = read;
     // Durable proof that this exact input was rejected without starting work.
     if task.last_rejected_request_id.as_deref() == Some(request_id) {
         return Ok(Observation::Impossible(Impossible::Rejected(format!(
