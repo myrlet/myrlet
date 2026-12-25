@@ -312,8 +312,12 @@
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--selection-ring);
 }
-.workspace-bar .telemetry-trigger { padding-inline: var(--space-1); width: var(--control-default); justify-content: center; }
-.workspace-bar .telemetry-trigger span { display: none; }
+.workspace-bar .telemetry-trigger {
+  font-size: var(--text-xs);
+  padding-inline: var(--space-2);
+  gap: var(--space-1);
+  white-space: nowrap;
+}
 
 .workspace-bar .fleet-trigger {
   font-size: var(--text-xs);

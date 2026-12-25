@@ -27,7 +27,7 @@ export function RunningNowPill({
   const workerMap = new Map(workers.map((w) => [w.workerId, w]));
 
   const active = tasks
-    .filter((t) => !t.archivedAtMs && t.kind === "execution" && t.status in ACTIVE_ORDER)
+    .filter((t) => !t.archivedAtMs && t.status in ACTIVE_ORDER)
     .sort((a, b) => (ACTIVE_ORDER[a.status] ?? 9) - (ACTIVE_ORDER[b.status] ?? 9));
 
   if (active.length === 0) return null;

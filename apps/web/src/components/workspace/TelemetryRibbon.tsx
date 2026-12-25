@@ -1,4 +1,5 @@
-import { ChartNoAxesColumn } from "lucide-react";
+import { ArrowUpRight, ChartNoAxesColumn, Server } from "lucide-react";
+import { Button } from "../../shared/ui/Button";
 import { Popover } from "../../shared/ui/Popover";
 import type { SnapshotTaskSummary } from "../../api/types";
 import { useDispatchFacts } from "../../state/DispatchContext";
@@ -49,17 +50,37 @@ interface TelemetryProps {
   readonly tasks: readonly SnapshotTaskSummary[];
   readonly scope: string;
   readonly stale: boolean;
+  readonly workerSummary?: string;
+  readonly workerAriaSummary?: string;
+  readonly workerState?: "online" | "offline" | "unknown";
+  readonly workerTooltip?: string;
+  readonly onManageWorkers?: () => void;
 }
 
 export function TelemetryRibbon(props: TelemetryProps) {
-  const { mix, stale } = props;
+  const { mix, stale, workerSummary, workerAriaSummary, workerState, workerTooltip } = props;
   const slots = mix.slots ? `${mix.occupied}/${mix.slots} slots` : "Slots —";
+  const ariaWorker = workerAriaSummary ?? workerSummary;
+  const ariaLabel = ariaWorker
+    ? `Workspace statistics · ${slots} · ${ariaWorker}${stale ? " · Last reported" : ""}`
+    : `Workspace statistics · ${slots}${stale ? " · Last reported" : ""}`;
   return (
     <Popover label="Workspace statistics" className="telemetry-panel" trigger={
-      <button type="button" className="telemetry-trigger" title="Workspace statistics"
-        aria-label={`Workspace statistics · ${slots}${stale ? " · Last reported" : ""}`}>
-        <ChartNoAxesColumn size={16} aria-hidden />
-        <span>{slots}</span>
+      <button type="button" className="telemetry-trigger tabular" title={workerTooltip ?? "Workspace statistics"}
+        aria-label={ariaLabel}>
+        {workerSummary ? (
+          <>
+            <span className="connection-dot" data-state={workerState ?? "unknown"} />
+            <Server className="fleet-trigger-icon" size={13} aria-hidden />
+            <span>{workerSummary}</span>
+            {mix.slots > 0 && <span className="text-muted">· {slots}</span>}
+          </>
+        ) : (
+          <>
+            <ChartNoAxesColumn size={16} aria-hidden />
+            <span>{slots}</span>
+          </>
+        )}
       </button>
     }>
       <TelemetryDetails {...props} />
@@ -68,13 +89,20 @@ export function TelemetryRibbon(props: TelemetryProps) {
 }
 
 // Only compute time and usage totals while the operator is reading them.
-function TelemetryDetails({ mix, tasks, scope, stale }: TelemetryProps) {
+function TelemetryDetails({ mix, tasks, scope, stale, onManageWorkers }: TelemetryProps) {
   const { factsById } = useTaskCardFacts();
   const { done, failed, total, active, cache } = scopeTelemetry(tasks, useTaskClock(), useDispatchFacts().observations, factsById);
   return <>
     {stale && <p className="telemetry-stale">Showing last reported data</p>}
     <section>
-      <h2>All schedulable Workers</h2>
+      <div className="flex items-center justify-between gap-2">
+        <h2>All schedulable Workers</h2>
+        {onManageWorkers && (
+          <Button size="sm" variant="ghost" onClick={onManageWorkers}>
+            Manage workers <ArrowUpRight size={12} aria-hidden />
+          </Button>
+        )}
+      </div>
       {mix.slots ? <>
         <div className="telemetry-item">Slots occupied <SlotTicks mix={mix} /><strong>{mix.occupied}/{mix.slots}</strong></div>
         <p>{mix.label}</p>

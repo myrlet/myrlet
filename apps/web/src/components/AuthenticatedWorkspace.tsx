@@ -459,6 +459,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               canManageSecurity={canWrite}
               readOnly={readOnly}
               connection={hub.connection}
+              onReconnect={() => void hub.refreshSnapshot()}
               workers={workers}
               theme={theme}
               onChangeTheme={onChangeTheme}
@@ -556,6 +557,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
                   fallbackRef={inboxTriggerRef}
                   onReturnToHistory={historyOpen ? returnFromInbox : undefined}
                   onOpenTask={id => navigation.open(id, "Inbox")}
+                  onOpenChat={(messageId, spaceId) => useWorkspaceStore.getState().openSource("chat", messageId, spaceId ?? drawerSpace, "")}
                   onClose={closeSurface}
                   taskOpen={fromInbox && !fromWorkers && !!reading}
                   onTaskContextChange={setInboxTaskContext}

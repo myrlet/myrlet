@@ -1,6 +1,6 @@
 import "./inbox.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowUpRight, ChevronRight, ChevronUp, Info, Mail, MailOpen } from "lucide-react";
+import { ArrowUpRight, ChevronRight, ChevronUp, Info, Mail, MailOpen, MessageSquare } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { compactInboxPreview, inboxSemantic } from "../model/triage";
@@ -29,6 +29,7 @@ interface Props {
   focusTaskId?: string | null;
   fallbackRef: RefObject<HTMLButtonElement | null>;
   onOpenTask: (id: string) => void;
+  onOpenChat?: (messageId: string, spaceId?: string) => void;
   onReturnToHistory?: () => void;
   onClose: () => void;
   taskOpen?: boolean;
@@ -53,7 +54,7 @@ function messageRow(message: InboxMessage) {
   return { message, state, markdown, preview: compactInboxPreview(markdown) || markdown.slice(0, 240) };
 }
 
-export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onReturnToHistory, onClose, taskOpen, onTaskContextChange }: Props) {
+export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onOpenChat, onReturnToHistory, onClose, taskOpen, onTaskContextChange }: Props) {
   const { messages: loaded, marker, loading, error, hasMore, load, toggleRead, decisionAction, answerMessage } = inbox;
   const initialFilter = useRef<Filter>(pendingFirst ? "Pending" : "All");
   const [filter, setFilter] = useState<Filter>(initialFilter.current);
@@ -264,6 +265,17 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
               <button ref={taskLink} type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={() => onOpenTask(taskId)}>
                 <span><b>#{taskId.slice(-6)}</b> {title} <ArrowUpRight size={13} aria-hidden /></span>
               </button>
+              {onOpenChat && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Open in Space Chat"
+                  title="Open in Space Chat"
+                  onClick={() => onOpenChat(id, tasks.find(t => t.id === taskId)?.spaceId)}
+                >
+                  <MessageSquare size={14} aria-hidden />
+                </button>
+              )}
               <Popover label="Message details" className="inbox-details" trigger={
                 <button type="button" className="icon-button" aria-label="Message details"><Info size={14} /></button>
               }>

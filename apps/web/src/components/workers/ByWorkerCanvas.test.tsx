@@ -69,18 +69,18 @@ describe("ByWorkerCanvas", () => {
     // Staging starts collapsed so Workers own the primary viewport.
     const stagingToggle = screen.getByRole("button", { name: /Staging/i });
     expect(stagingToggle.getAttribute("aria-expanded")).toBe("false");
-    expect(within(stagingToggle).getByText("1 held · 1 queued")).toBeTruthy();
+    expect(within(stagingToggle).getByText("2 waiting")).toBeTruthy();
     expect(screen.queryByText("Publish artifacts")).toBeNull();
     expect(screen.getByText("Run integration suite")).toBeTruthy();
     expect(container.querySelectorAll(".worker-section")).toHaveLength(1);
 
-    // Expanding Staging reveals held and queued task cards with their full status body.
+    // Expanding Staging reveals compact held and queued task rows with their status reason.
     fireEvent.click(stagingToggle);
     expect(stagingToggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Publish artifacts")).toBeTruthy();
     expect(screen.getByText("Wait for a slot")).toBeTruthy();
-    const heldCard = container.querySelector<HTMLElement>('.worker-staging-grid [data-task-id="t_held"]');
-    expect(heldCard?.querySelector(".triage-body")).not.toBeNull();
+    const heldRow = container.querySelector<HTMLElement>('.worker-staging-list [data-task-id="t_held"]');
+    expect(heldRow?.querySelector(".staging-row-reason")).not.toBeNull();
 
     // Worker header carries identity, single capacity expression, ready harnesses, and active status counts.
     expect(screen.getByText("mac-studio")).toBeTruthy();

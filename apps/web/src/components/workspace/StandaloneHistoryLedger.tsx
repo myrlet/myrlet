@@ -16,7 +16,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "
 import { Archive, ChevronRight, Clock3, History, ListChecks, Search, SearchX, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
-import { CANCEL_STATE_LABELS, formatCount, taskStateMeta } from "../../format";
+import { CANCEL_STATE_LABELS, formatCompactDateTime, formatCount, taskStateMeta } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { shortId } from "../../model/shortId";
 import { selectTaskPresentation } from "../../model/taskPresentation";
@@ -87,14 +87,10 @@ export function StandaloneHistoryLedger({
   }
   const [archiveChoice, setIncluded] = useState<boolean | null>(null);
   const included = archiveChoice ?? onlyArchived;
-<<<<<<< HEAD
-  const matches = (task: SnapshotTaskSummary) => (included || !isTaskArchived(task)) && (!term || [task.title, task.id, taskStateMeta(task.status).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
-=======
   const matches = (task: SnapshotTaskSummary) =>
     (included || !isTaskArchived(task)) &&
     (!failedOnly || isFailedTask(task)) &&
-    (!term || [task.title, task.id, taskStateMeta(task).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
->>>>>>> 793d1202 (fix(web): resolve PM x UI deep audit findings across all workspace panels)
+    (!term || [task.title, task.id, taskStateMeta(task.status).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
   const finishedRows = finished.filter(matches);
   const cancelledRows = failedOnly ? [] : cancelled.filter(matches);
   const matchesCount = finishedRows.length + cancelledRows.length;
@@ -186,7 +182,7 @@ export function StandaloneHistoryLedger({
       else buckets[idx].ok += 1;
     }
     const peak = Math.max(1, ...buckets.map(b => b.ok + b.failed));
-    return { buckets, peak };
+    return { buckets, peak, minT, maxT };
   }, [finishedRows]);
   if (totalCount === 0) {
     return null;
@@ -321,7 +317,7 @@ export function StandaloneHistoryLedger({
                       })}
                     </div>
                     <span className="history-wave-caption tabular">
-                      {formatCount(finishedCount)} finished{failedCount > 0 ? ` · ${formatCount(failedCount)} failed` : ""}
+                      {formatCompactDateTime(waveBuckets.minT)} → {formatCompactDateTime(waveBuckets.maxT)} · {formatCount(finishedCount)} finished{failedCount > 0 ? ` · ${formatCount(failedCount)} failed` : ""}
                     </span>
                   </div>
                 )}

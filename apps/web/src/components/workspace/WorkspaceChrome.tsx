@@ -3,7 +3,7 @@
 import { IconButton } from "../../shared/ui/Button";
 import { GlidingPill } from "../../shared/ui/GlidingPill";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, Server, WifiOff } from "lucide-react";
+import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -46,6 +46,7 @@ export interface WorkspaceChromeProps {
   readonly canManageSecurity?: boolean;
   readonly readOnly?: boolean;
   readonly connection: ConnectionStatus;
+  readonly onReconnect?: () => void;
   readonly workers: readonly WorkerRecord[];
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
@@ -92,6 +93,7 @@ export function WorkspaceChrome({
   canManageSecurity = true,
   readOnly = false,
   connection,
+  onReconnect,
   workers,
   theme,
   onChangeTheme,
@@ -275,23 +277,18 @@ export function WorkspaceChrome({
         </div>
         <div className="workspace-bar-right">
           <RunningNowPill tasks={scopedTasks} scope={scope} />
-          <button
-            type="button"
-            className="workspace-bar-action fleet-trigger tabular"
-            title={workerTooltip}
-            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
-            aria-haspopup="dialog"
-            onClick={onToggleWorkers}
-          >
-            <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
-            <Server className="fleet-trigger-icon" size={13} aria-hidden />
-            {offlineCount && !nonHealthy ? <>{offlineCount} <span className="fleet-label">{offlineCount === 1 ? "worker" : "workers"} offline</span></> : <><span>Workers</span> {workerTotalLabel}</>}
-          </button>
           <TelemetryRibbon
             mix={mix}
             tasks={scopedTasks}
             scope={scope}
             stale={nonHealthy}
+            workerSummary={offlineCount && !nonHealthy
+              ? `${offlineCount} ${offlineCount === 1 ? "worker" : "workers"} offline`
+              : `Workers ${workerTotalLabel}`}
+            workerAriaSummary={`Workers ${workerTotalLabel}`}
+            workerState={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"}
+            workerTooltip={workerTooltip}
+            onManageWorkers={onToggleWorkers}
           />
           <div className="mode-switch" role="group" aria-label="Task list panel">
             <button
@@ -376,6 +373,11 @@ export function WorkspaceChrome({
             <span className="workspace-health" data-state={connection}>
               <WifiOff size={13} aria-hidden />
               {CONNECTION_LABELS[connection]} · Showing last known data
+              {connection === "disconnected" && onReconnect && (
+                <button type="button" className="bench-copy ml-2" onClick={onReconnect}>
+                  Reconnect
+                </button>
+              )}
             </span>
           )}
           {spacesError && (

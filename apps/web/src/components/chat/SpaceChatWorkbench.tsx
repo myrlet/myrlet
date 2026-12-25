@@ -197,17 +197,20 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     {!!messages.length && <div className="chat-filters" role="group" aria-label="Filter messages">
       {["All", "Handoffs", "Selected task"].map(name => <button key={name} aria-pressed={filter === name}
         disabled={name === "Selected task" && !selected} onClick={() => { setLocated(true); follow.current = true; setFilter(name); }}>{name}</button>)}
+      {participants.length >= 2 && (
+        <select
+          className="chat-participant-select"
+          aria-label="Filter by participant"
+          value={participant ?? ""}
+          onChange={(e) => setParticipant(e.target.value || null)}
+        >
+          <option value="">Everyone</option>
+          {participants.map(name => (
+            <option key={name} value={name}>{name}</option>
+          ))}
+        </select>
+      )}
     </div>}
-    {participants.length >= 2 && (
-      <div className="chat-participants" role="group" aria-label="Filter by participant">
-        <button type="button" aria-pressed={participant === null} onClick={() => setParticipant(null)}>Everyone</button>
-        {participants.map(name => (
-          <button key={name} type="button" aria-pressed={participant === name} onClick={() => setParticipant(p => (p === name ? null : name))}>
-            {name}
-          </button>
-        ))}
-      </div>
-    )}
     <div className="chat-feed" role="log" aria-label={`Messages in ${spaceId ?? "Space"}`} ref={log}
       onScroll={e => {
         const n = e.currentTarget;

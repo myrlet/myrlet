@@ -10,17 +10,17 @@ import "../shared/ui/settings-dialog.css";
  * stated plainly; the list is never edited locally, only re-read from the Hub.
  */
 
-import { Button, IconButton } from "../shared/ui/Button";
+import { Button } from "../shared/ui/Button";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { RefreshCw, X } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 
 import { HubApiError } from "../api/http";
 import { describeHubError } from "../api/errors";
 import type { Capability, WorkerRecord } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
-import { Dialog } from "../shared/ui/Dialog";
+import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface CapabilitiesPanelProps {
@@ -58,7 +58,6 @@ export function CapabilitiesPanel({
   returnFocusRef,
 }: CapabilitiesPanelProps) {
   const { capabilities: list, loading, error, reload, create, remove } = capabilities;
-  const titleId = useId();
   const formErrorId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -126,35 +125,16 @@ export function CapabilitiesPanel({
   };
 
   return (
-    <Dialog label="Capabilities" onClose={onClose} initialFocus={nameRef} returnFocus={returnFocusRef}>
-        <div className="dialog-header">
-          <div className="dialog-heading">
-            <h2 className="dialog-title" id={titleId}>
-              Capabilities
-            </h2>
-            <p className="dialog-description">
-              A capability names an environment constraint a Harness cannot remove by itself.
-              Tasks may require a listed name; Workers report the ones they provide.
-            </p>
-          </div>
-          <div className="flex items-center gap-1">
-            <IconButton
-              label="Refresh capabilities"
-              title="Refresh capabilities"
-              disabled={loading}
-              onClick={() => void reload()}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-            </IconButton>
-            <IconButton
-              label="Close capabilities"
-              onClick={onClose}
-            >
-              <X size={16} aria-hidden="true" />
-            </IconButton>
-          </div>
-        </div>
-
+    <SettingsDialog
+      label="Capabilities"
+      icon={<SlidersHorizontal size={15} aria-hidden="true" />}
+      description="A capability names an environment constraint a Harness cannot remove by itself. Tasks may require a listed name; Workers report the ones they provide."
+      onClose={onClose}
+      onRefresh={() => void reload()}
+      busy={loading}
+      initialFocus={canManage ? nameRef : undefined}
+      returnFocus={returnFocusRef}
+    >
         <div className="dialog-body">
           {canManage ? (
             <form
@@ -258,7 +238,7 @@ export function CapabilitiesPanel({
             </ul>
           )}
         </div>
-    </Dialog>
+    </SettingsDialog>
   );
 }
 

@@ -100,10 +100,11 @@ interface TimelineProps {
   selectedTaskId?: string | null;
   onOpen?: (id: string, history?: string[]) => void;
   onHover?: (id: string | null) => void;
+  onToggleWaiting?: () => void;
   relation?: (id: string) => string | undefined;
 }
 
-export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, relation }: TimelineProps) {
+export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, onToggleWaiting, relation }: TimelineProps) {
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const { connected, observations, timelineWindow, setTimelineWindow, byId, messages = [] } = useDispatchFacts();
@@ -223,7 +224,13 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
           intervals.some(row => !row.point && row.state === state) && <i key={state} data-key={state}>{state}</i>)}</span></>}
       {(waitingCount > 0 || mix.slots > 0) && (
         <span className="timeline-queue-strip tabular" aria-label="Queue and slot summary">
-          {waitingCount > 0 && <span>Waiting <strong>{waitingCount}</strong></span>}
+          {waitingCount > 0 && (onToggleWaiting ? (
+            <button type="button" className="timeline-waiting-btn" onClick={onToggleWaiting}>
+              Waiting <strong>{waitingCount}</strong>
+            </button>
+          ) : (
+            <span>Waiting <strong>{waitingCount}</strong></span>
+          ))}
           {mix.slots > 0 && <span>Slots <strong>{mix.occupied}/{mix.slots}</strong></span>}
         </span>
       )}

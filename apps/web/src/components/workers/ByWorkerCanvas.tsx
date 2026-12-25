@@ -6,11 +6,11 @@ import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { cardRelationState, dependencyPeersOf } from "../../model/taskDependencyHighlight";
-import { holdsClaim, isTaskTerminal } from "../../model/taskState";
+import { holdsClaim } from "../../model/taskState";
 import { useTaskCardFacts, useTaskPresentation } from "../../state/TaskCardFacts";
-import { NODE_HEIGHT, NODE_HEIGHT_COMPACT } from "../workAtlasLayout";
-import { slotLabel } from "../../format";
-import { TaskCard, taskCardAriaParts } from "../TaskCard";
+import { TaskCardStatus } from "../StatusBadge";
+import { formatCompactDateTime, slotLabel } from "../../format";
+import { taskCardAriaParts } from "../TaskCard";
 import { SlotTimeline } from "./SlotTimeline";
 import { sortWorkers } from "./workerFilters";
 
@@ -22,7 +22,7 @@ interface Props {
   onSelectTask: (taskId: string, order: string[]) => void;
 }
 
-function LaneTask({
+function StagingTaskRow({
   task,
   selected,
   relation,
@@ -38,32 +38,38 @@ function LaneTask({
   const presentation = useTaskPresentation(task);
   const { observeCard } = useTaskCardFacts();
   const slot = slotLabel(task.slotId);
+  const reason = task.status === "draft"
+    ? "Manual trigger"
+    : presentation.signal.text || (task.status === "held" ? "Blocked" : "Queued");
   return (
     <div
       ref={observeCard}
-      className="slot-task-card worker-card"
-      style={{ minHeight: isTaskTerminal(task) ? NODE_HEIGHT_COMPACT : NODE_HEIGHT }}
+      className="staging-row"
       data-task-id={task.id}
       data-status={task.status}
       data-relation={relation}
       onMouseEnter={() => onHover(task.id)}
       onMouseLeave={() => onHover(null)}
-      onClick={(event) => {
-        // Text and metrics share the card hit area. Always restore focus to
-        // this card after closing a workbench opened from any of them.
-        event.currentTarget.querySelector<HTMLElement>(".triage-open")?.focus({ preventScroll: true });
-        onOpen();
-      }}
     >
       <button
-        className="triage-open"
+        className="staging-row-btn"
         type="button"
         aria-pressed={selected}
         aria-label={taskCardAriaParts(presentation, { slotLabel: slot }).join(" — ")}
         onFocus={() => onHover(task.id)}
         onBlur={() => onHover(null)}
-      />
-      <TaskCard presentation={presentation} slot={slot} density="regular" suppressResult />
+        onClick={onOpen}
+      >
+        <TaskCardStatus state={task.status} />
+        <span className="dock-identity truncate" aria-hidden="true">
+          {task.handle ? `@${task.handle}` : `#${task.id.slice(-6)}`}
+        </span>
+        <span className="slot-title truncate" title={task.title}>{task.title || task.id}</span>
+        <span className="staging-row-reason truncate" title={presentation.signal.ariaText || reason}>{reason}</span>
+        <time className="dock-updated tabular" dateTime={new Date(task.updatedAtMs).toISOString()}>
+          {formatCompactDateTime(task.updatedAtMs)}
+        </time>
+      </button>
     </div>
   );
 }
@@ -73,8 +79,10 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
   const [stagingOpen, setStagingOpen] = useState(false);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const peers = useMemo(() => dependencyPeersOf(hoveredId ?? selectedTaskId, relationTasks ?? tasks), [hoveredId, selectedTaskId, relationTasks, tasks]);
-  const { staging, lanes, order } = useMemo(() => {
-    const staging = ["held", "queued", "draft"].flatMap((status) => tasks.filter((task) => task.status === status));
+  const { waiting, drafts, staging, lanes, order } = useMemo(() => {
+    const waiting = ["held", "queued"].flatMap((status) => tasks.filter((task) => task.status === status));
+    const drafts = tasks.filter((task) => task.status === "draft");
+    const staging = [...waiting, ...drafts];
     const active = new Map<string, SnapshotTaskSummary[]>();
     // Idle and closing Tasks still occupy a Slot, so they stay in the Worker's section.
     for (const task of tasks) {
@@ -88,18 +96,18 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
       claims: (active.get(worker.workerId) ?? []).sort(compareSlotOrder),
     }));
     const order = [...staging, ...lanes.flatMap((l) => l.claims)].map((t) => t.id);
-    return { staging, lanes, order };
+    return { waiting, drafts, staging, lanes, order };
   }, [tasks, workers]);
 
   useEffect(() => {
     if (!selectedTaskId) return;
     if (staging.some(t => t.id === selectedTaskId) && !stagingOpen) return setStagingOpen(true);
-    const card = sections.current?.querySelector<HTMLElement>('.triage-open[aria-pressed="true"], .slot-open[aria-pressed="true"]');
+    const card = sections.current?.querySelector<HTMLElement>('.staging-row-btn[aria-pressed="true"], .slot-open[aria-pressed="true"]');
     card?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
   }, [selectedTaskId, staging, stagingOpen]);
 
-  const card = (task: SnapshotTaskSummary) => (
-    <LaneTask
+  const row = (task: SnapshotTaskSummary) => (
+    <StagingTaskRow
       key={task.id}
       task={task}
       selected={task.id === selectedTaskId}
@@ -109,11 +117,10 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
     />
   );
 
-  const counts = ["held", "queued", "draft"]
-    .map((status) => {
-      const count = staging.filter((t) => t.status === status).length;
-      return count ? `${count} ${status}` : null;
-    })
+  const counts = [
+    waiting.length > 0 ? `${waiting.length} waiting` : null,
+    drafts.length > 0 ? `${drafts.length} draft` : null,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -150,8 +157,12 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
               <div className="worker-staging-collapse" data-open={stagingOpen || undefined}>
                 <div className="worker-staging-collapse-inner">
                   {stagingOpen && (
-                    <div className="worker-task-grid worker-staging-grid">
-                      {staging.map(card)}
+                    <div className="worker-staging-list">
+                      {waiting.map(row)}
+                      {drafts.length > 0 && waiting.length > 0 && (
+                        <div className="worker-staging-divider">Drafts ({drafts.length})</div>
+                      )}
+                      {drafts.map(row)}
                     </div>
                   )}
                 </div>
@@ -161,7 +172,9 @@ export function ByWorkerCanvas({ tasks, workers, relationTasks, selectedTaskId, 
 
           {workers.length > 0 && <SlotTimeline tasks={tasks} groups={lanes} selectedTaskId={selectedTaskId}
             onOpen={(id, history) => onSelectTask(id, history ?? (order.includes(id) ? order : [id]))}
-            onHover={setHoveredId} relation={id => cardRelationState(id, hoveredId ?? selectedTaskId, peers)} />}
+            onHover={setHoveredId}
+            onToggleWaiting={staging.length > 0 ? () => setStagingOpen((open) => !open) : undefined}
+            relation={id => cardRelationState(id, hoveredId ?? selectedTaskId, peers)} />}
           {!workers.length && (
             <div className="worker-fleet-empty flex flex-col items-center gap-3">
               <p className="m-0">No workers enrolled yet.</p>

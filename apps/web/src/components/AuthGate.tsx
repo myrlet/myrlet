@@ -36,6 +36,8 @@ const SIGNED_IN_QUERY = "signed-in=1";
 const FAILED_QUERY = "sign-in=failed";
 const SIGN_IN_FAILED_MESSAGE = "Sign-in failed. Check the credential and try again.";
 
+const POST_LOGIN_SEARCH_KEY = "myrlet:post-login-search";
+
 export function AuthGate(props: AuthGateProps) {
   const { error, theme, onChangeTheme, onSignedIn } = props;
   const signedInHandled = useRef(false);
@@ -46,8 +48,17 @@ export function AuthGate(props: AuthGateProps) {
   );
 
   useEffect(() => {
-    if (window.location.search.includes(FAILED_QUERY)) {
+    const search = window.location.search;
+    if (search.includes(FAILED_QUERY)) {
       window.history.replaceState(null, "", window.location.pathname);
+      return;
+    }
+    if (search && !search.includes(SIGNED_IN_QUERY)) {
+      try {
+        window.sessionStorage?.setItem(POST_LOGIN_SEARCH_KEY, search);
+      } catch {
+        // Ignore storage errors in private browsing.
+      }
     }
   }, []);
 
@@ -59,7 +70,14 @@ export function AuthGate(props: AuthGateProps) {
     }
     if (window.location.search.includes(SIGNED_IN_QUERY)) {
       signedInHandled.current = true;
-      window.history.replaceState(null, "", window.location.pathname);
+      let restored = "";
+      try {
+        restored = window.sessionStorage?.getItem(POST_LOGIN_SEARCH_KEY) ?? "";
+        window.sessionStorage?.removeItem(POST_LOGIN_SEARCH_KEY);
+      } catch {
+        // Ignore storage errors.
+      }
+      window.history.replaceState(null, "", `${window.location.pathname}${restored}`);
       void onSignedIn();
     }
   }, [onSignedIn]);
