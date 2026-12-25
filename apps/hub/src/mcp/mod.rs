@@ -228,6 +228,9 @@ async fn handle_single(
             Err((code, message)) => Some(error_response(id, code, message)),
         },
         "ping" => Some(success_response(id, json!({}))),
+        "logging/setLevel" if caller.is_worker() => {
+            Some(error_response(id, -32601, "Method not found"))
+        }
         "logging/setLevel" => match logging_set_level(params) {
             Ok(()) => Some(success_response(id, json!({}))),
             Err((code, message)) => Some(error_response(id, code, message)),

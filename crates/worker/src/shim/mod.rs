@@ -48,11 +48,7 @@ impl ShimProgram {
 
     fn resolve(current: &Path, path: Option<&OsStr>) -> Self {
         let worker = worker_program_from(current);
-        if let Some(sibling) = worker
-            .parent()
-            .map(|directory| directory.join(MYRLET_SHIM))
-            .filter(|candidate| is_executable_file(candidate))
-        {
+        if let Some(sibling) = worker.parent().and_then(shim_in_directory) {
             return Self::Binary(sibling);
         }
         if let Some(found) = path.and_then(find_on_path) {
@@ -92,10 +88,18 @@ fn worker_program_from(current: &Path) -> PathBuf {
     current.to_path_buf()
 }
 
+fn shim_in_directory(directory: &Path) -> Option<PathBuf> {
+    // An empty PATH segment or missing current_exe parent means the current directory;
+    // never resolve a relative `./myrlet-shim` from there.
+    if directory.as_os_str().is_empty() {
+        return None;
+    }
+    let candidate = directory.join(MYRLET_SHIM);
+    is_executable_file(&candidate).then_some(candidate)
+}
+
 fn find_on_path(path: &OsStr) -> Option<PathBuf> {
-    std::env::split_paths(path)
-        .map(|directory| directory.join(MYRLET_SHIM))
-        .find(|candidate| is_executable_file(candidate))
+    std::env::split_paths(path).find_map(|directory| shim_in_directory(&directory))
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -107,8 +111,13 @@ fn is_executable_file(path: &Path) -> bool {
     }
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c_path) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: `c_path` is a valid NUL-terminated path and `access` only reads it.
+        unsafe { libc::access(c_path.as_ptr(), libc::X_OK) == 0 }
     }
     #[cfg(not(unix))]
     {
@@ -359,7 +368,45 @@ mod tests {
         }
         assert_eq!(
             ShimProgram::resolve(&worker, None),
-            ShimProgram::WorkerSubcommand(worker)
+            ShimProgram::WorkerSubcommand(worker.clone())
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Root may execute a file carrying only another execute bit; this regression
+            // targets the ordinary non-root Worker identity.
+            // SAFETY: `geteuid` only reads the current process effective UID.
+            if unsafe { libc::geteuid() } != 0 {
+                std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o001))
+                    .expect("chmod other-executable only");
+                assert_eq!(
+                    ShimProgram::resolve(&worker, None),
+                    ShimProgram::WorkerSubcommand(worker.clone())
+                );
+
+                let path_directory = tempfile::tempdir().expect("path dir");
+                let path_shim = path_directory.path().join(MYRLET_SHIM);
+                executable(&path_shim);
+                assert_eq!(
+                    ShimProgram::resolve(&worker, Some(path_directory.path().as_os_str())),
+                    ShimProgram::Binary(path_shim)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skips_empty_directory_segments_when_resolving_myrlet_shim() {
+        let empty = Path::new("");
+        assert_eq!(super::shim_in_directory(empty), None);
+
+        let path_directory = tempfile::tempdir().expect("path dir");
+        let path_shim = path_directory.path().join(MYRLET_SHIM);
+        executable(&path_shim);
+        let path = std::env::join_paths([empty, path_directory.path()]).expect("join PATH");
+        assert_eq!(
+            ShimProgram::resolve(Path::new(WORKER_PROGRAM), Some(path.as_os_str()),),
+            ShimProgram::Binary(path_shim)
         );
     }
 }

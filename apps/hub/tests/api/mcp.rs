@@ -1596,6 +1596,24 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
         "{}",
         worker_initialize.body
     );
+    let worker_logging = send(
+        &admin_hub,
+        "POST",
+        "/mcp",
+        Some(&credential),
+        Some(rpc(
+            9,
+            "logging/setLevel",
+            Some(json!({"level": "warning"})),
+        )),
+    )
+    .await;
+    assert_eq!(worker_logging.status, 200, "{}", worker_logging.body);
+    assert_eq!(
+        worker_logging.body["error"]["code"], -32601,
+        "{}",
+        worker_logging.body
+    );
     for (index, method) in ["events/list", "events/subscribe", "events/unsubscribe"]
         .into_iter()
         .enumerate()

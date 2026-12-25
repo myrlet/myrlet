@@ -78,7 +78,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     apply(conn, "PRAGMA journal_mode = WAL")?;
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
-    tx.execute_batch(&task_archives_ddl("task_archives"))?;
+    tx.execute_batch(TASK_ARCHIVES_DDL)?;
     tx.execute_batch(&messages_schema_sql())?;
     tx.execute_batch(MCP_EVENTS_SCHEMA)?;
     tx.execute_batch(WEBHOOKS_SCHEMA)?;
@@ -334,10 +334,8 @@ fn table_exists(conn: &Connection, name: &str) -> Result<bool, rusqlite::Error> 
 }
 
 /// Current metadata-only `task_archives` DDL.
-fn task_archives_ddl(table: &str) -> String {
-    format!(
-        r#"
-CREATE TABLE {table} (
+const TASK_ARCHIVES_DDL: &str = r#"
+CREATE TABLE task_archives (
     task_id           TEXT PRIMARY KEY NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
     storage_path      TEXT NOT NULL,
     compressed_length INTEGER NOT NULL,
@@ -347,9 +345,7 @@ CREATE TABLE {table} (
     updated_at_ms     INTEGER NOT NULL,
     pruned_at_ms      INTEGER
 );
-"#
-    )
-}
+"#;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS spaces (
@@ -1181,8 +1177,8 @@ mod tests {
         let triggers: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'trigger' \
-                 AND name LIKE 'task_search_%' OR name LIKE 'message_search_%' \
-                 OR name LIKE 'document_search_%'",
+                 AND (name LIKE 'task_search_%' OR name LIKE 'message_search_%' \
+                 OR name LIKE 'document_search_%')",
                 [],
                 |row| row.get(0),
             )
@@ -1219,8 +1215,7 @@ mod tests {
         );
         assert_ne!(legacy_schema, SCHEMA);
         conn.execute_batch(&legacy_schema).unwrap();
-        conn.execute_batch(&task_archives_ddl("task_archives"))
-            .unwrap();
+        conn.execute_batch(TASK_ARCHIVES_DDL).unwrap();
         conn.execute_batch(&messages_schema_sql()).unwrap();
         conn.execute_batch(MCP_EVENTS_SCHEMA).unwrap();
         conn.execute_batch(WEBHOOKS_SCHEMA).unwrap();

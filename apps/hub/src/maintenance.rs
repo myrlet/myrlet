@@ -125,9 +125,96 @@ mod tests {
     #[tokio::test]
     async fn runtime_settings_failure_skips_only_archive_retention() {
         let home = tempfile::tempdir().unwrap();
-        let config = HubConfig::load(Some(home.path())).unwrap();
-        let store = Arc::new(store::HubStore::open_in_memory().unwrap());
+        let mut config = HubConfig::load(Some(home.path())).unwrap();
+        config.archive_retention_days = Some(1);
+        let store = Arc::new(store::HubStore::open(&config.home.hub_database()).unwrap());
         let state = HubState::new(config, store);
+        let seeded_at = now_ms();
+
+        // Seed a real expired archive that retention would delete if runtime settings loaded.
+        let definition: protocol::TaskDefinition = serde_json::from_value(serde_json::json!({
+            "title": "Archive settings failure",
+            "prompt": "keep this archive when settings fail"
+        }))
+        .unwrap();
+        let (task, _, _) = state
+            .store
+            .create_task(
+                "archive-task".to_owned(),
+                definition,
+                store::access::Coordinator::Admin,
+                seeded_at,
+            )
+            .await
+            .unwrap();
+        let enrollment = state
+            .store
+            .create_enrollment_code(Some(600), None, seeded_at)
+            .await
+            .unwrap();
+        let pair_request: protocol::PairWorkerRequest = serde_json::from_value(serde_json::json!({
+            "enrollmentCode": enrollment.enrollment_code,
+        }))
+        .unwrap();
+        let (paired, _) = state
+            .store
+            .redeem_pairing_code(pair_request, seeded_at)
+            .await
+            .unwrap();
+        let inventory: protocol::WorkerInventory = serde_json::from_value(serde_json::json!({
+            "slots": 1,
+            "capabilities": [],
+            "executors": [{"kind": "claude", "models": []}],
+        }))
+        .unwrap();
+        state
+            .store
+            .record_inventory(paired.worker_id.clone(), inventory, seeded_at)
+            .await
+            .unwrap();
+        state
+            .store
+            .approve_worker(paired.worker_id.clone(), seeded_at)
+            .await
+            .unwrap();
+        let claim: protocol::ClaimTaskRequest = serde_json::from_value(serde_json::json!({
+            "taskId": task.id,
+        }))
+        .unwrap();
+        state
+            .store
+            .claim_task(paired.worker_id.clone(), claim, seeded_at)
+            .await
+            .unwrap();
+        let raw = b"expired archive bytes";
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, raw).unwrap();
+        let verified = store::archive::VerifiedArchive::verify(
+            encoder.finish().unwrap(),
+            protocol::ArchiveMetadata {
+                raw_length: raw.len() as u64,
+                raw_sha256: protocol::sha256_hex(raw),
+            },
+        )
+        .unwrap();
+        let expired_at = seeded_at - 2 * 24 * 60 * 60 * 1_000;
+        state
+            .store
+            .publish_archive(
+                paired.worker_id.clone(),
+                task.id.clone(),
+                verified,
+                expired_at,
+            )
+            .await
+            .unwrap();
+        let archive_path = state
+            .config
+            .home
+            .hub_archives_dir()
+            .join(format!("{}.gz", task.id.as_str()));
+        assert!(archive_path.exists(), "seeded archive file exists");
+
         state
             .store
             .execute_test_sql(
@@ -155,5 +242,34 @@ mod tests {
         assert_eq!(sweep.pairing_codes, 1);
         assert_eq!(sweep.idempotency_keys, 1);
         assert_eq!(sweep.archives, 0);
+        assert!(
+            archive_path.exists(),
+            "settings failure must not delete archive"
+        );
+        assert!(state
+            .store
+            .open_archive(task.id.clone())
+            .await
+            .unwrap()
+            .is_some());
+
+        // Once settings read succeeds, the same planted archive is eligible and pruned.
+        state
+            .store
+            .execute_test_sql(
+                "UPDATE hub_settings SET mcp_oauth_allowed_subjects_json = '[]' WHERE singleton = 1;"
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        let sweep = run_retention_sweep(
+            &state,
+            &state.config.home.hub_artifacts_dir(),
+            &state.config.home.hub_archives_dir(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(sweep.archives, 1);
+        assert!(!archive_path.exists(), "expired archive is pruned normally");
     }
 }
