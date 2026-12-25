@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,7 +24,7 @@ use crate::process_group::{
 };
 #[cfg(unix)]
 use crate::process_group::{probe_identity, terminate_foreign_group, Probe};
-use crate::shim::{ControlInput, ShimClient, ShimResponse, SOCKET_NAME};
+use crate::shim::{ControlInput, ShimClient, ShimProgram, ShimResponse, SOCKET_NAME};
 
 /// How often a leader-exited group is re-checked for surviving descendants.
 const GROUP_POLL: Duration = Duration::from_millis(25);
@@ -84,9 +83,9 @@ pub struct Spawned {
 #[derive(Debug, Default, Clone)]
 pub struct ProcessRunner {
     active: Arc<Mutex<HashMap<ExecutionRef, CancelHandle>>>,
-    /// Worker executable used for the internal `worker shim` subcommand on interactive
-    /// executions. Absent keeps the direct process pipe path used by isolated unit tests.
-    shim_program: Option<PathBuf>,
+    /// Resolved shim launcher for interactive executions. Absent keeps the direct process
+    /// pipe path used by isolated unit tests.
+    shim_program: Option<ShimProgram>,
 }
 
 impl ProcessRunner {
@@ -94,7 +93,7 @@ impl ProcessRunner {
         Self::default()
     }
 
-    pub fn with_shim(shim_program: PathBuf) -> Self {
+    pub fn with_shim(shim_program: ShimProgram) -> Self {
         Self {
             active: Arc::default(),
             shim_program: Some(shim_program),
@@ -350,7 +349,7 @@ impl ProcessRunner {
         task_id: &TaskId,
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
-        shim_program: &Path,
+        shim_program: &ShimProgram,
     ) -> Result<Spawned, AdapterError> {
         let spawn_error = |source: std::io::Error| AdapterError::Spawn {
             executor: executor.to_owned(),
@@ -363,11 +362,13 @@ impl ProcessRunner {
             ))
         })?;
         let socket_path = task_dir.join(SOCKET_NAME);
-        let mut command = Command::new(shim_program);
+        let mut command = Command::new(shim_program.program());
         command.env_remove("MYRLET_ADMIN_TOKEN");
         command.env("MYRLET_CREDENTIAL_MODE", "worker");
+        if shim_program.uses_worker_subcommand() {
+            command.arg("shim");
+        }
         command
-            .arg("shim")
             .arg("--socket")
             .arg(&socket_path)
             .arg("--stdout")

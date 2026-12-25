@@ -299,7 +299,7 @@ pub fn build_adapters(
                     kind,
                     path,
                     args,
-                    crate::shim::worker_program(),
+                    crate::shim::shim_program(),
                 )),
                 None => Arc::new(ProcessAdapter::new(path, args)),
             };

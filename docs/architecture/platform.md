@@ -4,7 +4,7 @@ This document owns the Cargo workspace layout, crate boundaries, shipped binarie
 
 ## Cargo Workspace Layout and Crate Boundaries
 
-The Cargo workspace `[workspace.package].version` is the single canonical project release version shared by Hub, Worker, CLI, and every crate. There are no independent storage, record, snapshot, HTTP API, or Worker protocol versions. Myrlet uses single-word directory names under `crates/` and `apps/`, shipping three binaries over six shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
+The Cargo workspace `[workspace.package].version` is the single canonical project release version shared by Hub, Worker, CLI, and every crate. There are no independent storage, record, snapshot, HTTP API, or Worker protocol versions. Myrlet uses single-word directory names under `crates/` and `apps/`, shipping four binaries over six shared crates with strict one-way dependencies (zero duplicated domain vs. wire structs):
 
 ```text
 crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safety)
@@ -16,7 +16,7 @@ crates/protocol (protocol: canonical Task, IDs, enums, HTTP/WSS DTOs & path safe
          ▲
          └── apps/
              ├── apps/hub    (pkg: hub,    bin: hub)
-             ├── apps/worker (pkg: worker, bin: worker) — the daemon entrypoint over `execution` and `worker-sdk`
+             ├── apps/worker (pkg: worker, bins: worker and myrlet-shim) — the daemon entrypoint over `execution` and `worker-sdk`, plus the standalone lightweight per-Task shim
              └── apps/cli    (pkg: myrlet, bin: myrlet) — depends on `client`, `execution`, and `worker-sdk`
 
 crates/transport (http-transport: shared native HTTP/TLS policy — verified TLS and CA trust, no environment proxy or redirects, fixed timeouts, bounded reads, and sanitized transport errors)
@@ -35,13 +35,15 @@ crates/transport (http-transport: shared native HTTP/TLS policy — verified TLS
 
 ## Binaries and Images
 
-Binary names (`hub`, `worker`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Dockerfile) build targets, so a release never ships a container whose entrypoint disagrees with its package. Three images are published from those targets:
+Binary names (`hub`, `worker`, `myrlet-shim`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Dockerfile) build targets and platform release assets, so a release never ships a container whose entrypoint disagrees with its package. Three images are published from those targets:
 
 | Image | Contents |
 | --- | --- |
 | `ghcr.io/myrlet/hub` | Hub plus the built-in Web UI, and `myrlet` for in-container administration. |
-| `ghcr.io/myrlet/worker` | Worker only, plus `myrlet` for Harnesses running inside the container. |
-| `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, built-in Web UI, and an auto-paired local Worker. |
+| `ghcr.io/myrlet/worker` | Worker only, plus `myrlet-shim` for per-Task interactive Harness control and `myrlet` for Harnesses running inside the container. |
+| `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, built-in Web UI, an auto-paired local Worker, and `myrlet-shim`. |
+
+`myrlet-shim` is a standalone lightweight per-Task shim executable with no Hub, WSS, HTTP, or SQLite client. A Worker prefers a sibling or `PATH` `myrlet-shim` and falls back to its internal `worker shim` subcommand; the shim protocol and fallback rule are owned by [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown).
 
 ## Embedded Web UI
 
@@ -64,7 +66,7 @@ New Web UI features must satisfy this boundary: prefer clear observability and m
 
 All clients are thin presentation/automation shells over the Hub HTTP/SSE API; none owns a second Task state machine or scheduler. The Hub evaluates the credential's actual permission tier for every operation.
 
-Release `0.1.0` ships the three pure-Rust binaries above, the same-origin Web UI compiled into `hub`, and one Agent Skill.
+Release `0.1.0` ships the four pure-Rust binaries above, the same-origin Web UI compiled into `hub`, and one Agent Skill.
 
 | Surface | Binary / Crate | Scope |
 | --- | --- | --- |

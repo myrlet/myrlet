@@ -63,7 +63,7 @@ impl RoundToolAggregate {
     fn error_rate(&self) -> Option<f64> {
         let errors = self.error_count?;
         let calls = self.call_count?;
-        (calls > 0).then(|| errors as f64 / calls as f64)
+        (calls > 0).then_some(errors as f64 / calls as f64)
     }
 }
 

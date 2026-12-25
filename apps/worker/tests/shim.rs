@@ -1,4 +1,5 @@
-//! Integration tests for the internal `worker shim` subcommand and `shim.sock` protocol.
+//! Integration tests for the standalone `myrlet-shim` binary, the compatible `worker shim`
+//! subcommand, and the `shim.sock` protocol.
 
 #![cfg(unix)]
 
@@ -18,19 +19,33 @@ struct Shim {
     ready: Value,
 }
 
-fn worker_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_worker")
+#[derive(Clone, Copy, Debug)]
+enum ShimBinary {
+    Standalone,
+    WorkerSubcommand,
 }
 
-async fn spawn_shim(script: &str) -> Shim {
+impl ShimBinary {
+    fn command(self) -> tokio::process::Command {
+        match self {
+            Self::Standalone => tokio::process::Command::new(env!("CARGO_BIN_EXE_myrlet-shim")),
+            Self::WorkerSubcommand => {
+                let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_worker"));
+                command.arg("shim");
+                command
+            }
+        }
+    }
+}
+
+async fn spawn_shim_with(binary: ShimBinary, script: &str) -> Shim {
     let temp = tempfile::tempdir().expect("temp dir");
     let dir = temp.path().join("task");
     std::fs::create_dir(&dir).expect("task dir");
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
     let socket = dir.join("shim.sock");
-    let mut command = tokio::process::Command::new(worker_bin());
+    let mut command = binary.command();
     command
-        .arg("shim")
         .arg("--socket")
         .arg(&socket)
         .arg("--stdout")
@@ -95,7 +110,17 @@ async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
 
 #[tokio::test]
 async fn shim_holds_stdin_across_disconnects_and_closes_gracefully() {
-    let mut shim = spawn_shim(
+    holds_stdin_across_disconnects_and_closes_gracefully(ShimBinary::WorkerSubcommand).await;
+}
+
+#[tokio::test]
+async fn standalone_myrlet_shim_holds_stdin_across_disconnects_and_closes_gracefully() {
+    holds_stdin_across_disconnects_and_closes_gracefully(ShimBinary::Standalone).await;
+}
+
+async fn holds_stdin_across_disconnects_and_closes_gracefully(binary: ShimBinary) {
+    let mut shim = spawn_shim_with(
+        binary,
         "while IFS= read -r line; do printf '%s\\n' \"$line\" >> stdin.log; done; \
          printf 'done\\n'; printf 'err\\n' >&2",
     )
@@ -162,7 +187,17 @@ async fn shim_holds_stdin_across_disconnects_and_closes_gracefully() {
 
 #[tokio::test]
 async fn shim_cancel_terminates_the_harness_process_group() {
-    let mut shim = spawn_shim("trap '' TERM; sleep 30 & echo $! > child.pid; wait").await;
+    cancel_terminates_the_harness_process_group(ShimBinary::WorkerSubcommand).await;
+}
+
+#[tokio::test]
+async fn standalone_myrlet_shim_cancel_terminates_the_harness_process_group() {
+    cancel_terminates_the_harness_process_group(ShimBinary::Standalone).await;
+}
+
+async fn cancel_terminates_the_harness_process_group(binary: ShimBinary) {
+    let mut shim =
+        spawn_shim_with(binary, "trap '' TERM; sleep 30 & echo $! > child.pid; wait").await;
     let pgid = shim.ready["status"]["pgid"].as_u64().expect("pgid") as u32;
     wait_until("background descendant", || {
         std::fs::read_to_string(shim.dir.join("child.pid"))

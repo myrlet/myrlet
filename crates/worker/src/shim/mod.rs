@@ -7,8 +7,9 @@
 //! `shim.sock`. Clients may disconnect and reconnect at any time; disconnecting never closes
 //! the Harness stdin. The shim exits only after the Harness exits, after removing its socket.
 
+use std::ffi::OsStr;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -21,21 +22,98 @@ pub use server::run_cli;
 /// Name of the per-Task shim socket inside `worker/tasks/<taskId>/`.
 pub(crate) const SOCKET_NAME: &str = "shim.sock";
 
-/// The Worker executable supports the internal `worker shim` subcommand. Resolve it from the
-/// running executable, or locate the built `worker` binary in an ancestor output directory
-/// when an integration test harness executes from Cargo's build output.
-pub(crate) fn worker_program() -> PathBuf {
-    let current = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("worker"));
-    if current.file_name().and_then(|name| name.to_str()) == Some("worker") {
-        return current;
+/// The standalone shim binary name.
+const MYRLET_SHIM: &str = "myrlet-shim";
+/// The Worker executable name.
+const WORKER_PROGRAM: &str = "worker";
+
+/// How the Worker launches the per-Task shim. A standalone `myrlet-shim` keeps the running
+/// shim's on-disk executable unchanged across Worker upgrades (preserving macOS Local
+/// Network permission); the `worker shim` subcommand remains the fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShimProgram {
+    /// Standalone `myrlet-shim` executable invoked directly with shim arguments.
+    Binary(PathBuf),
+    /// Backward-compatible `worker shim` subcommand on the Worker executable.
+    WorkerSubcommand(PathBuf),
+}
+
+impl ShimProgram {
+    /// Resolve the shim executable for this process: a sibling `myrlet-shim` first, then one
+    /// on `PATH`, then the Worker's own `shim` subcommand.
+    pub fn for_current_process() -> Self {
+        let current = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(WORKER_PROGRAM));
+        Self::resolve(&current, std::env::var_os("PATH").as_deref())
+    }
+
+    fn resolve(current: &Path, path: Option<&OsStr>) -> Self {
+        let worker = worker_program_from(current);
+        if let Some(sibling) = worker
+            .parent()
+            .map(|directory| directory.join(MYRLET_SHIM))
+            .filter(|candidate| is_executable_file(candidate))
+        {
+            return Self::Binary(sibling);
+        }
+        if let Some(found) = path.and_then(find_on_path) {
+            return Self::Binary(found);
+        }
+        Self::WorkerSubcommand(worker)
+    }
+
+    pub(crate) fn program(&self) -> &Path {
+        match self {
+            Self::Binary(program) | Self::WorkerSubcommand(program) => program,
+        }
+    }
+
+    pub(crate) fn uses_worker_subcommand(&self) -> bool {
+        matches!(self, Self::WorkerSubcommand(_))
+    }
+}
+
+/// Resolve the shim program for the current Worker process.
+pub(crate) fn shim_program() -> ShimProgram {
+    ShimProgram::for_current_process()
+}
+
+/// Locate the built `worker` binary from the running executable, or from an ancestor output
+/// directory when an integration test harness executes from Cargo's build output.
+fn worker_program_from(current: &Path) -> PathBuf {
+    if current.file_name().and_then(|name| name.to_str()) == Some(WORKER_PROGRAM) {
+        return current.to_path_buf();
     }
     for ancestor in current.ancestors().skip(1).take(6) {
-        let candidate = ancestor.join("worker");
+        let candidate = ancestor.join(WORKER_PROGRAM);
         if candidate.is_file() {
             return candidate;
         }
     }
-    current
+    current.to_path_buf()
+}
+
+fn find_on_path(path: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .map(|directory| directory.join(MYRLET_SHIM))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -199,5 +277,89 @@ impl ControlInput {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ShimProgram, MYRLET_SHIM, WORKER_PROGRAM};
+    use std::path::Path;
+
+    fn executable(path: &Path) {
+        std::fs::write(path, b"#!/bin/sh\n").expect("write executable");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod executable");
+        }
+    }
+
+    #[test]
+    fn resolves_sibling_myrlet_shim_before_path_and_worker_subcommand_fallback() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let worker = directory.path().join(WORKER_PROGRAM);
+        executable(&worker);
+        let shim = directory.path().join(MYRLET_SHIM);
+        executable(&shim);
+
+        let path_directory = tempfile::tempdir().expect("path dir");
+        let path_shim = path_directory.path().join(MYRLET_SHIM);
+        executable(&path_shim);
+
+        assert_eq!(
+            ShimProgram::resolve(&worker, Some(path_directory.path().as_os_str())),
+            ShimProgram::Binary(shim.clone())
+        );
+
+        std::fs::remove_file(&shim).expect("remove sibling shim");
+        assert_eq!(
+            ShimProgram::resolve(&worker, Some(path_directory.path().as_os_str())),
+            ShimProgram::Binary(path_shim)
+        );
+
+        let empty_path = tempfile::tempdir().expect("empty path dir");
+        assert_eq!(
+            ShimProgram::resolve(&worker, Some(empty_path.path().as_os_str())),
+            ShimProgram::WorkerSubcommand(worker)
+        );
+    }
+
+    #[test]
+    fn resolves_sibling_myrlet_shim_next_to_built_worker_from_test_harness() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let debug = directory.path().join("target").join("debug");
+        std::fs::create_dir_all(&debug).expect("debug dir");
+        let worker = debug.join(WORKER_PROGRAM);
+        let shim = debug.join(MYRLET_SHIM);
+        executable(&worker);
+        executable(&shim);
+        let harness = debug.join("deps").join("runtime-test-binary");
+        std::fs::create_dir_all(harness.parent().unwrap()).expect("deps dir");
+        std::fs::write(&harness, b"").expect("write harness placeholder");
+
+        assert_eq!(
+            ShimProgram::resolve(&harness, None),
+            ShimProgram::Binary(shim)
+        );
+    }
+
+    #[test]
+    fn ignores_non_executable_myrlet_shim_files() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let worker = directory.path().join(WORKER_PROGRAM);
+        let shim = directory.path().join(MYRLET_SHIM);
+        executable(&worker);
+        std::fs::write(&shim, b"not executable").expect("write non-executable shim");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o644))
+                .expect("chmod non-executable");
+        }
+        assert_eq!(
+            ShimProgram::resolve(&worker, None),
+            ShimProgram::WorkerSubcommand(worker)
+        );
     }
 }

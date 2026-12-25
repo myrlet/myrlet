@@ -19,7 +19,7 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  BINARIES: hub worker myrlet
+  BINARIES: hub worker myrlet-shim myrlet
 
 jobs:
   changes:
@@ -371,7 +371,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$BINARY_BUILD_RESULT" == "success" ]]; then
-            for bin in hub worker myrlet; do
+            for bin in $BINARIES; do
               test -s ".ci-binaries/$bin"
             done
             echo "stage=prebuilt-binaries" >> "$GITHUB_OUTPUT"
@@ -722,9 +722,9 @@ jobs:
               tag: "edge",
             });
             const expected = new Set([
-              "hub-linux-amd64", "worker-linux-amd64", "myrlet-linux-amd64",
-              "hub-linux-arm64", "worker-linux-arm64", "myrlet-linux-arm64",
-              "hub-macos-arm64", "worker-macos-arm64", "myrlet-macos-arm64",
+              "hub-linux-amd64", "worker-linux-amd64", "myrlet-linux-amd64", "myrlet-shim-linux-amd64",
+              "hub-linux-arm64", "worker-linux-arm64", "myrlet-linux-arm64", "myrlet-shim-linux-arm64",
+              "hub-macos-arm64", "worker-macos-arm64", "myrlet-macos-arm64", "myrlet-shim-macos-arm64",
               "SHA256SUMS.txt",
             ]);
             for (const asset of release.data.assets) {

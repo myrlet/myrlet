@@ -168,7 +168,7 @@ fn tool_latency_share(round: &RoundSummary) -> Option<f64> {
 fn tool_error_rate(round: &RoundSummary) -> Option<f64> {
     let errors = round.tool_error_count?;
     let calls = round.tool_call_count?;
-    (calls > 0).then(|| errors as f64 / calls as f64)
+    (calls > 0).then_some(errors as f64 / calls as f64)
 }
 
 fn percent_or_dash(value: Option<f64>) -> String {
