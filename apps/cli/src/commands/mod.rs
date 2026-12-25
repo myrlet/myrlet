@@ -115,6 +115,7 @@ pub async fn execute_with_stdin<W: Write, E: Write>(
     match command {
         Command::Help(_) => Ok(()),
         Command::Version => version::execute(json, stdout),
+        Command::McpConfig { client } => mcp::config(env, client, stdout),
         Command::Doctor => doctor::execute(env, json, stdout).await,
         Command::Completions(shell) => completions::execute(shell, json, stdout),
         Command::CheckConfig => worker_setup::check_config(env, json, stdout),

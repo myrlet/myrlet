@@ -149,6 +149,62 @@ impl MyrletHome {
     }
 }
 
+/// Create the operator-supplied root directory (`0700`) and any missing parents if absent.
+///
+/// Existing ancestors and the root itself are accepted as directories without changing their
+/// owner or mode; a symlink or non-directory at the root fails closed.
+pub fn ensure_root_dir(path: &Path) -> Result<(), PathError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err(PathError::Symlink {
+                path: path.to_path_buf(),
+            })
+        }
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(PathError::NotDirectory {
+                path: path.to_path_buf(),
+            })
+        }
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(source) => return Err(io_error(path, source)),
+    }
+
+    let mut missing = vec![path.to_path_buf()];
+    let mut ancestor = path.parent();
+    while let Some(dir) = ancestor {
+        match fs::metadata(dir) {
+            Ok(metadata) if metadata.is_dir() => break,
+            Ok(_) => {
+                return Err(PathError::NotDirectory {
+                    path: dir.to_path_buf(),
+                })
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                missing.push(dir.to_path_buf());
+                ancestor = dir.parent();
+            }
+            Err(source) => return Err(io_error(dir, source)),
+        }
+    }
+    for dir in missing.iter().rev() {
+        match create_private_dir(dir) {
+            Ok(()) => {}
+            Err(PathError::Io { source, .. }) if source.kind() == ErrorKind::AlreadyExists => {
+                let metadata = fs::symlink_metadata(dir).map_err(|source| io_error(dir, source))?;
+                if metadata.file_type().is_symlink() {
+                    return Err(PathError::Symlink { path: dir.clone() });
+                }
+                if !metadata.is_dir() {
+                    return Err(PathError::NotDirectory { path: dir.clone() });
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
 /// Create a `0700` dir if absent, else verify it; symlinked, non-dir, or group/world-
 /// accessible dirs fail closed and are never `chmod`-ed. Always re-verifies.
 pub fn ensure_private_dir(path: &Path) -> Result<(), PathError> {

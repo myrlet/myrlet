@@ -28,8 +28,19 @@ pub(super) async fn execute<W: Write, E: Write>(
     _stderr: &mut E,
 ) -> Result<(), CliError> {
     match command {
-        AuthCommand::Login { credential_id } => {
-            login(env, credential_id, stdin_line, json, stdout).await
+        AuthCommand::Login {
+            hub_url,
+            credential_id,
+        } => {
+            login(
+                env,
+                hub_url.as_deref(),
+                credential_id,
+                stdin_line,
+                json,
+                stdout,
+            )
+            .await
         }
         AuthCommand::Whoami => whoami(env, json, stdout),
         AuthCommand::Logout => logout(env, json, stdout),
@@ -47,12 +58,13 @@ pub(super) async fn execute<W: Write, E: Write>(
 /// before being persisted `0600` bound to that origin. The secret is never printed.
 async fn login<W: Write>(
     env: &Env<'_>,
+    hub_url: Option<&str>,
     credential_id: Option<String>,
     stdin_line: Option<&str>,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let origin = configured_origin(env.hub_url)?;
+    let origin = configured_origin(hub_url.unwrap_or(env.hub_url))?;
     let ca = env.hub_ca_file.map(std::path::Path::new);
     let home = myrlet_home(env)?;
     let secret = match stdin_line {
@@ -142,6 +154,7 @@ async fn login<W: Write>(
         tier,
         token: secret,
     };
+    protocol::ensure_root_dir(home.root()).map_err(|error| CliError::Runtime(error.to_string()))?;
     save_admin_credentials(&home.admin_credentials(), &stored)
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     render_result(output::login_complete(
@@ -289,7 +302,7 @@ pub(super) fn run_local_admin<W: Write>(
 ) -> Result<(), CliError> {
     let command = resolve_backup_output(command)?;
     let home = local_admin_home(env)?;
-    send_local(&home, command, json, stdout)
+    send_local(&home, command, json, env.hub_url, stdout)
 }
 
 /// Resolve a relative backup destination against the CLI's cwd before sending it to the Hub,
@@ -349,7 +362,7 @@ pub(super) fn run_web_password<W: Write>(
     } else {
         LocalAdminCommand::WebPasswordRotate { verifier }
     };
-    send_local(&home, command, json, stdout)
+    send_local(&home, command, json, env.hub_url, stdout)
 }
 
 fn local_admin_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
@@ -365,11 +378,12 @@ fn send_local<W: Write>(
     home: &MyrletHome,
     command: LocalAdminCommand,
     json: bool,
+    hub_url: &str,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let reply = request_local(home, &command)?;
     render(stdout, &LocalReplyView(&reply), json, |out| {
-        output::local_admin_reply(out, &reply)
+        output::local_admin_reply(out, &reply, hub_url)
     })
 }
 

@@ -649,3 +649,218 @@ async fn enroll_auto_approve_forwards_the_single_use_flag() {
     let request = hub.all().pop().unwrap();
     assert_eq!(request.body["autoApprove"], false);
 }
+
+/// Run the in-process CLI with an explicit environment and injected stdin.
+async fn run_with_env_and_stdin(
+    args: &[&str],
+    env: &[(&str, &str)],
+    stdin: &str,
+) -> (ExitCode, String, String) {
+    let env: std::collections::HashMap<String, String> = env
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect();
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let code = myrlet::run_with_io_with_stdin(
+        &args,
+        |key| env.get(key).cloned(),
+        stdin,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await;
+    (
+        code,
+        String::from_utf8(stdout).unwrap(),
+        String::from_utf8(stderr).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn operator_commands_default_myrlet_home_to_xdg_then_home() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let xdg = private_tempdir();
+    let xdg_home = xdg.path().join("myrlet");
+    protocol::ensure_private_dir(&xdg_home).unwrap();
+    save_admin(&xdg_home, &url, "adm_xdg");
+    let stored_token = protocol::load_admin_credentials(&xdg_home.join("credentials.json"))
+        .unwrap()
+        .token;
+
+    // The stored hubOrigin is the default Hub URL when MYRLET_HUB_URL is unset.
+    let (code, _out, err) = run_with_env(
+        &["list", "tasks"],
+        &[("XDG_CONFIG_HOME", xdg.path().to_str().unwrap())],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let recorded = hub.all().pop().unwrap();
+    assert_eq!(recorded.path, "/v1/tasks");
+    assert_eq!(
+        recorded.authorization.as_deref(),
+        Some(format!("Bearer {stored_token}").as_str())
+    );
+
+    // Without XDG_CONFIG_HOME, the default is $HOME/.config/myrlet.
+    let user_home = private_tempdir();
+    let config_dir = user_home.path().join(".config");
+    let home_home = config_dir.join("myrlet");
+    protocol::ensure_private_dir(&config_dir).unwrap();
+    protocol::ensure_private_dir(&home_home).unwrap();
+    save_admin(&home_home, &url, "adm_home");
+    let (code, out, err) = run_with_env(
+        &["--json", "whoami"],
+        &[("HOME", user_home.path().to_str().unwrap())],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialSource"], "credentials.json");
+    assert_eq!(status["credentialId"], "adm_home");
+
+    // XDG_CONFIG_HOME takes precedence over HOME.
+    let (code, out, err) = run_with_env(
+        &["--json", "whoami"],
+        &[
+            ("XDG_CONFIG_HOME", xdg.path().to_str().unwrap()),
+            ("HOME", user_home.path().to_str().unwrap()),
+        ],
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let status: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(status["credentialId"], "adm_xdg");
+}
+
+#[tokio::test]
+async fn local_and_worker_setup_commands_still_require_explicit_myrlet_home() {
+    let xdg = private_tempdir();
+    let user_home = private_tempdir();
+    let env = [
+        ("XDG_CONFIG_HOME", xdg.path().to_str().unwrap()),
+        ("HOME", user_home.path().to_str().unwrap()),
+    ];
+    for args in [
+        vec!["check", "config"],
+        vec!["show", "worker-config"],
+        vec!["update", "worker-config", "--slots", "0"],
+        vec!["pair"],
+        vec!["list", "credentials", "--local"],
+        vec!["create", "credential", "--local"],
+    ] {
+        let (code, _, err) = run_with_env(&args, &env).await;
+        assert_eq!(code, ExitCode::from(2u8), "{args:?}: {err}");
+        assert!(err.contains("MYRLET_HOME"), "{args:?}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn login_hub_url_overrides_env_and_creates_default_homes() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    for (env_key, expected_home) in [("XDG_CONFIG_HOME", "myrlet"), ("HOME", ".config/myrlet")] {
+        let root = private_tempdir();
+        let (code, out, err) = run_with_env_and_stdin(
+            &["--json", "login", "--hub-url", &url],
+            &[
+                (env_key, root.path().to_str().unwrap()),
+                ("MYRLET_HUB_URL", "http://127.0.0.1:1"),
+            ],
+            "adm_1.issued-secret\n",
+        )
+        .await;
+        assert_eq!(code, ExitCode::SUCCESS, "{env_key}: {err}");
+        let receipt: Value = serde_json::from_str(out.trim()).unwrap();
+        assert_eq!(receipt["hubOrigin"], url);
+        assert_eq!(receipt["credentialId"], "adm_1");
+        assert!(!out.contains("issued-secret"));
+        let home = root.path().join(expected_home);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&home).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                std::fs::metadata(home.join("credentials.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        let stored = protocol::load_admin_credentials(&home.join("credentials.json")).unwrap();
+        assert_eq!(stored.hub_origin, url);
+        assert_eq!(stored.credential_id, "adm_1");
+        assert_eq!(stored.token, "adm_1.issued-secret");
+    }
+}
+
+#[tokio::test]
+async fn login_fails_closed_on_unsafe_roots_and_keeps_existing_credentials() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    // A symlinked root is refused and never written through.
+    let target = private_tempdir();
+    let links = private_tempdir();
+    let link = links.path().join("home");
+    std::os::unix::fs::symlink(target.path(), &link).unwrap();
+    let (code, _, err) = run_with_env_and_stdin(
+        &["login", "--hub-url", &url],
+        &[("MYRLET_HOME", link.to_str().unwrap())],
+        "adm_1.secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("symlink"), "{err}");
+    assert!(!target.path().join("credentials.json").exists());
+
+    // Parent traversal is refused.
+    let traversal = format!("{}/../outside", target.path().display());
+    let (code, _, err) = run_with_env_and_stdin(
+        &["login", "--hub-url", &url],
+        &[("MYRLET_HOME", traversal.as_str())],
+        "adm_1.secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains(".."), "{err}");
+
+    // A root inside a Git checkout is refused.
+    let repo = private_tempdir();
+    std::fs::create_dir(repo.path().join(".git")).unwrap();
+    let git_home = repo.path().join("home");
+    let (code, _, err) = run_with_env_and_stdin(
+        &["login", "--hub-url", &url],
+        &[("MYRLET_HOME", git_home.to_str().unwrap())],
+        "adm_1.secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("Git repository"), "{err}");
+    assert!(!git_home.exists());
+
+    // A permissive existing credential file fails closed without replacing it.
+    let home = private_tempdir();
+    save_admin(home.path(), &url, "adm_old");
+    let credentials = home.path().join("credentials.json");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&credentials, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let (code, _, err) = run_with_env_and_stdin(
+        &["login", "--hub-url", &url],
+        &[("MYRLET_HOME", home.path().to_str().unwrap())],
+        "adm_new.secret\n",
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    assert!(err.contains("accessible by group or others"), "{err}");
+}

@@ -99,6 +99,42 @@ fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
     ExitCode::from(exit_code)
 }
 
+/// Resolve the default operator `MYRLET_HOME` from `$XDG_CONFIG_HOME/myrlet` or
+/// `$HOME/.config/myrlet` when unset.
+fn default_operator_home<F: Fn(&str) -> Option<String>>(env: &F) -> Option<String> {
+    if let Some(config) = env("XDG_CONFIG_HOME").filter(|value| !value.trim().is_empty()) {
+        return Some(
+            std::path::Path::new(&config)
+                .join("myrlet")
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    env("HOME")
+        .filter(|value| !value.trim().is_empty())
+        .map(|home| {
+            std::path::Path::new(&home)
+                .join(".config")
+                .join("myrlet")
+                .to_string_lossy()
+                .into_owned()
+        })
+}
+
+/// Resolve the stored CLI credential's `hubOrigin` without exposing its token.
+fn stored_hub_origin(home: Option<&str>, command: &args::Command) -> Option<String> {
+    if command.requires_explicit_home()
+        || matches!(
+            command,
+            args::Command::Help(_) | args::Command::Version | args::Command::Completions(_)
+        )
+    {
+        return None;
+    }
+    let home = protocol::MyrletHome::resolve(Some(std::path::Path::new(home?))).ok()?;
+    protocol::load_admin_hub_origin(&home.admin_credentials())
+}
+
 /// Run the parsed command.
 ///
 /// Under `--json`, a command's *result* is a single JSON object on `stdout`, and a failure is
@@ -118,12 +154,21 @@ async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
             .write_all(text.as_bytes())
             .map_err(|error| CliError::Runtime(error.to_string()));
     }
-    let hub_url = env("MYRLET_HUB_URL")
-        .filter(|url| !url.trim().is_empty())
-        .unwrap_or_else(|| args::DEFAULT_HUB_URL.to_string());
+    let explicit_home = env("MYRLET_HOME").filter(|home| !home.trim().is_empty());
+    let home = if explicit_home.is_some() {
+        explicit_home
+    } else if parsed.command.requires_explicit_home() {
+        None
+    } else {
+        default_operator_home(&env)
+    };
+    let hub_url = match env("MYRLET_HUB_URL").filter(|url| !url.trim().is_empty()) {
+        Some(url) => url,
+        None => stored_hub_origin(home.as_deref(), &parsed.command)
+            .unwrap_or_else(|| args::DEFAULT_HUB_URL.to_string()),
+    };
     let hub_ca_file = env("MYRLET_HUB_CA_FILE").filter(|path| !path.trim().is_empty());
     let admin_token = env("MYRLET_ADMIN_TOKEN").filter(|token| !token.is_empty());
-    let home = env("MYRLET_HOME").filter(|home| !home.trim().is_empty());
     let credential_mode = env("MYRLET_CREDENTIAL_MODE").filter(|mode| !mode.is_empty());
     let environment = commands::Env {
         hub_url: &hub_url,

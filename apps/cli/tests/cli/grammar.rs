@@ -22,6 +22,7 @@ fn label(command: &Command) -> &'static str {
         Command::Doctor => "doctor",
         Command::Completions(_) => "completions",
         Command::Mcp => "mcp",
+        Command::McpConfig { .. } => "mcp config",
         Command::CheckConfig => "check config",
         Command::Pair { .. } => "pair",
         Command::ImportWorker { .. } => "import worker",
@@ -148,6 +149,8 @@ fn label(command: &Command) -> &'static str {
 fn every_command_parses_to_its_operation() {
     let cases: &[(&[&str], &str)] = &[
         (&["mcp"], "mcp"),
+        (&["mcp", "config"], "mcp config"),
+        (&["mcp", "config", "--client", "codex"], "mcp config"),
         (&["claim"], "claim"),
         (&["claim", "R1DX502S605EFK24"], "claim"),
         (&["finish", "R1DX502S605EFK24"], "finish"),

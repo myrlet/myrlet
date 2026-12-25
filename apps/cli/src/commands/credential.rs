@@ -60,7 +60,10 @@ pub struct CredentialSource<'a> {
 
 pub(super) fn configured_origin(url: &str) -> Result<String, CliError> {
     canonical_origin(url).ok_or_else(|| {
-        CliError::Usage("MYRLET_HUB_URL must be an absolute http(s) Hub URL".to_owned())
+        CliError::Usage(
+            "the Hub URL (MYRLET_HUB_URL or --hub-url) must be an absolute http(s) Hub URL"
+                .to_owned(),
+        )
     })
 }
 

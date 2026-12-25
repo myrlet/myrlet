@@ -21,8 +21,8 @@ mod task;
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
     CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, DownloadTarget, ExportCommand,
-    ExportFormat, ListCommand, ShowCommand, TasksCommand, UpdateCommand, WorkerConfigExecutor,
-    WorkerConfigExecutorModels, WorkerConfigUpdate,
+    ExportFormat, ListCommand, McpConfigClient, ShowCommand, TasksCommand, UpdateCommand,
+    WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 use locator::{
     canonical_space, canonical_task, task_target, tokens, webhook_id, worker_id, Target,
@@ -119,7 +119,10 @@ enum Verb {
     /// the existing Hub URL, credential selection, and server-side authorization.
     ///
     /// Credential: the selected Worker, Owner, or Admin credential for each tool call.
-    Mcp,
+    Mcp {
+        #[command(subcommand)]
+        command: Option<McpVerb>,
+    },
     /// Print package version and embedded git revision when available
     ///
     /// Read-only; never contacts the Hub, reads credentials, or requires MYRLET_HOME.
@@ -760,8 +763,11 @@ enum Verb {
     ///
     /// Credential: the issued credential itself.
     Login {
+        /// Hub URL to validate and bind the credential to (overrides MYRLET_HUB_URL)
+        #[arg(long, value_name = "URL")]
+        hub_url: Option<String>,
         /// Admin credential ID reported when the credential was issued (optional;
-        /// derived from the Hub when omitted)
+        /// derived from the Hub or a self-identifying token when omitted)
         #[arg(long, value_name = "ID")]
         credential_id: Option<String>,
     },
@@ -823,6 +829,22 @@ struct LocalTarget {
     /// Run as Hub-local Root over hub/admin.sock
     #[arg(long)]
     local: bool,
+}
+
+#[derive(Subcommand)]
+enum McpVerb {
+    /// Print a ready-to-paste stdio MCP client configuration snippet
+    ///
+    /// Read-only and offline: prints the resolved Hub URL and MYRLET_HOME for the
+    /// selected client, and never reads or prints secrets or tokens.
+    ///
+    /// Credential: none.
+    Config {
+        /// Target MCP client: claude, codex, or cursor (default claude)
+        #[arg(long, value_name = "CLIENT", default_value = "claude",
+              value_parser = tokens(&["claude", "codex", "cursor"], mcp_client))]
+        client: McpConfigClient,
+    },
 }
 
 #[derive(Subcommand)]
@@ -931,6 +953,15 @@ enum CheckTarget {
     ///
     /// Credential: none.
     Config,
+}
+
+fn mcp_client(raw: &str) -> Option<McpConfigClient> {
+    match raw {
+        "claude" => Some(McpConfigClient::Claude),
+        "codex" => Some(McpConfigClient::Codex),
+        "cursor" => Some(McpConfigClient::Cursor),
+        _ => None,
+    }
 }
 
 fn direction(raw: &str) -> Option<TaskTreeDirection> {
