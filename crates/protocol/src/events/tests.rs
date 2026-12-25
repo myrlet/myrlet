@@ -15,7 +15,7 @@ use crate::inbox::{InboxDecision, InboxMessage};
 
 use super::*;
 
-/// Extract the resource scope from one stored external body for delivery-time rechecks.
+/// Extract the resource scope from one serialized event body for stored-body coverage.
 fn event_scope_from_webhook_body(body: &[u8]) -> Result<(EventName, EventScope), String> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| "stored event body is not valid JSON".to_owned())?;

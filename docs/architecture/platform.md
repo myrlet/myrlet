@@ -35,7 +35,7 @@ crates/transport (http-transport: shared native HTTP/TLS policy — verified TLS
 
 ## Binaries and Images
 
-Binary names (`hub`, `worker`, `myrlet-shim`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Dockerfile) build targets and platform release assets, so a release never ships a container whose entrypoint disagrees with its package. Three images are published from those targets:
+Binary names (`hub`, `worker`, `myrlet-shim`, `myrlet`) map 1:1 to the [`Dockerfile`](../../Dockerfile) build outputs and platform release assets, so a release never ships a container whose entrypoint disagrees with its package. Three images are published from those binaries; `myrlet-shim` is packaged inside the `worker` and `myrlet` images:
 
 | Image | Contents |
 | --- | --- |

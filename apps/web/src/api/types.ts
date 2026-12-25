@@ -626,7 +626,6 @@ interface RelatedTaskSummaryFields {
 
 /**
  * `GET /v1/tasks/{id}` response: the Task within the caller's visibility.
- *
  * This mirrors the Rust `TaskReadResponse` DTO. Every successful Task read
  * carries the full `task` plus its one-hop `related` summaries.
  */
