@@ -26,7 +26,7 @@ use crate::harness::control::{NativeLaunch, NativeResume, Opened, Registry};
 use crate::harness::driver::replay_dead;
 use crate::harness::{self, recover::recover_surface, HarnessKind};
 use crate::process_group::{probe_identity, Probe, ProcessIdentity};
-use crate::shim::{ControlInput, ShimClient};
+use crate::shim::{ControlInput, ShimClient, ShimProgram};
 use crate::task_store::TaskPaths;
 
 /// How long `submit` waits for the driver to report whether the Session opened.
@@ -69,7 +69,7 @@ impl HarnessCliAdapter {
         kind: HarnessKind,
         program: Option<PathBuf>,
         args: Vec<String>,
-        shim_program: PathBuf,
+        shim_program: ShimProgram,
     ) -> Self {
         Self {
             kind,

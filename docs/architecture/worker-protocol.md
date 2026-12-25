@@ -209,17 +209,21 @@ A Worker that restarts after a crash (or a normal restart) runs recovery **befor
   layout, and retention gate are owned by [Storage — Worker per-Task directory](storage.md#worker-per-task-directory-and-taskjson).
 - **Per-Task shim socket** (`worker/tasks/<taskId>/shim.sock`, mode `0600`): each live
   interactive Harness runs under a minimal shim subprocess in its own session/process group,
-  launched by the Worker through the internal `worker shim` subcommand. The shim has no
-  business logic, Hub/network client, or SQLite; it spawns the Harness with stdout/stderr
-  appended directly to `events.jsonl` and `stderr.log`, retains the Harness stdin pipe, and
-  serves a newline-delimited JSON protocol on `shim.sock` for writing stdin bytes, closing
-  stdin, cancelling the Harness process group (`SIGTERM` then `SIGKILL`), and reporting
-  liveness, process-group identity/`executionRef`, and the exit code once exited. Disconnecting
-  clients, including Worker process exit, never closes the Harness stdin; the shim keeps running
-  until the Harness exits, then removes `shim.sock` and exits. New clients may reconnect
-  whenever the socket exists. The Worker records the shim socket path and PID in `task.json`
-  (`shimSocket`, `shimPid`) as local execution metadata; the plain `process` Executor does not
-  use the shim.
+  launched by the Worker through the standalone lightweight `myrlet-shim` binary when available:
+  the Worker prefers `myrlet-shim` in the same directory as the `worker` executable, then one on
+  `PATH`, and falls back to the internal `worker shim` subcommand when no standalone binary is
+  found. The shim has no business logic, Hub/network client, or SQLite; it spawns the Harness
+  with stdout/stderr appended directly to `events.jsonl` and `stderr.log`, retains the Harness
+  stdin pipe, and serves a newline-delimited JSON protocol on `shim.sock` for writing stdin
+  bytes, closing stdin, cancelling the Harness process group (`SIGTERM` then `SIGKILL`), and
+  reporting liveness, process-group identity/`executionRef`, and the exit code once exited.
+  Disconnecting clients, including Worker process exit, never closes the Harness stdin; the shim
+  keeps running until the Harness exits, then removes `shim.sock` and exits. New clients may
+  reconnect whenever the socket exists. Keeping the shim in its own executable means a Worker
+  upgrade overwrites only `worker`, leaving the running shim's on-disk executable and CDHash
+  unchanged so macOS Local Network permission stays intact and the preserved shim keeps network
+  access. The Worker records the shim socket path and PID in `task.json` (`shimSocket`,
+  `shimPid`) as local execution metadata; the plain `process` Executor does not use the shim.
 - **Local control socket** (`worker/control.sock`, mode `0600`): execution-local CLI commands write one JSON request line here and read one `LocalReply`. Every operation names its actual Task ID; the Worker resolves its own recorded Task and rejects an ID it never registered. `myrlet context <task-id>` returns the complete Hub, Space, Worker, and Task Context from the first-claim snapshot and the claimed definition; it never rereads mutable Hub state, never paginates, and rejects a reply over the fixed [local reply bound](storage.md#fixed-constants). The snapshot survives Worker restart and remains readable while the Hub is unreachable. Deliverable CLI operations use this same socket and LocalReply boundary; their command surface is owned by [Deliverables](deliverables.md). A late or duplicate command for an old Task therefore cannot affect a newer Task on the same Slot. The reply format and budget rules are owned by [Scoped Prompts and Context](context.md#context). `myrlet done <task-id> --close` uses the same socket: the Worker first reconciles the Task Result, then applies the existing `ControlOperation::Close` graceful latch to its local claimed execution and reports the Result-sync outcome plus `closeAccepted` in the `LocalReply` (idempotent when already closing or terminal; never force-kills an active turn).
 - On `SIGTERM` / `SIGINT`, Worker stops admitting claims, closes WSS, removes `worker/control.sock`, drains short local metadata writes up to `shutdownTimeoutMs` in `worker.yaml` (default 30 s per [Overridable defaults](storage.md#overridable-defaults)), and exits without fabricating `finished` reports. A live per-Task shim and its Harness process group are preserved: shutdown does not send `SIGTERM` or `SIGKILL` to them, so running and manual idle executions continue across a Worker restart or binary upgrade and the next Worker reconnects `shim.sock` per [Restart recovery](#restart-recovery). An explicit Hub `task.cancel` still terminates the target Harness process group through `shim.sock` `cancel` (or the proven process-group path where no shim exists); non-Harness owned process groups retain bounded shutdown cleanup.
 - If a critical runtime loop (session, local control socket, exit handling, reporting, Slot probe, maintenance, or archive transfer) stops, the Worker takes the same bounded drain and exits non-zero for its supervisor to restart. A metrics sampler failure only stops metrics.

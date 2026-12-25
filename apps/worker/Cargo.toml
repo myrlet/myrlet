@@ -9,6 +9,10 @@ repository.workspace = true
 name = "worker"
 path = "src/main.rs"
 
+[[bin]]
+name = "myrlet-shim"
+path = "src/bin/myrlet-shim.rs"
+
 [dependencies]
 futures.workspace = true
 libc.workspace = true

@@ -11,9 +11,11 @@
 #   hub    Hub only, plus the built-in Web UI (embedded at compile time) and the
 #          `myrlet` CLI for Owner Agents.
 #   worker Worker only (`worker.yaml` + paired credentials are mounted in),
-#          plus the `myrlet` CLI so in-container harnesses can act on Tasks.
+#          plus `myrlet-shim` for per-Task interactive Harness control and the
+#          `myrlet` CLI so in-container harnesses can act on Tasks.
 #   myrlet All-in-One image for local machine / homelab use: Hub + Web UI + an
-#          auto-paired local Worker, supervised by `docker/myrlet-start.sh`.
+#          auto-paired local Worker, `myrlet-shim`, supervised by
+#          `docker/myrlet-start.sh`.
 #
 # `myrlet` is the last stage, so a plain `docker build .` produces the local
 # all-in-one image. Runtime images hold only the release binaries,
@@ -53,7 +55,8 @@ COPY . .
 # The embedded Web UI bundle, built by `web-builder` from the very same sources.
 COPY --from=web-builder /src/apps/web/dist /src/apps/web/dist
 
-# Ship strictly the three headless binaries, one per published image target.
+# Ship strictly the headless binaries: hub, worker (with its standalone shim), and
+# the myrlet CLI.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
@@ -63,6 +66,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && install -m 0755 \
         target/release/hub \
         target/release/worker \
+        target/release/myrlet-shim \
         target/release/myrlet \
         /usr/local/bin/
 
@@ -72,6 +76,7 @@ FROM scratch AS prebuilt-binaries
 
 COPY --chmod=0755 .ci-binaries/hub /usr/local/bin/hub
 COPY --chmod=0755 .ci-binaries/worker /usr/local/bin/worker
+COPY --chmod=0755 .ci-binaries/myrlet-shim /usr/local/bin/myrlet-shim
 COPY --chmod=0755 .ci-binaries/myrlet /usr/local/bin/myrlet
 
 # Select either the normal source build or the platform binaries shared by CI.
@@ -118,6 +123,7 @@ ENTRYPOINT ["/usr/local/bin/hub"]
 FROM runtime-base AS worker
 
 COPY --from=binary-source /usr/local/bin/worker /usr/local/bin/worker
+COPY --from=binary-source /usr/local/bin/myrlet-shim /usr/local/bin/myrlet-shim
 # Harnesses launched inside this container act on Myrlet Tasks through this CLI.
 COPY --from=binary-source /usr/local/bin/myrlet /usr/local/bin/myrlet
 
@@ -141,6 +147,7 @@ RUN apt-get update \
 
 COPY --from=binary-source /usr/local/bin/hub /usr/local/bin/hub
 COPY --from=binary-source /usr/local/bin/worker /usr/local/bin/worker
+COPY --from=binary-source /usr/local/bin/myrlet-shim /usr/local/bin/myrlet-shim
 COPY --from=binary-source /usr/local/bin/myrlet /usr/local/bin/myrlet
 COPY --chmod=0755 docker/myrlet-start.sh /usr/local/bin/myrlet-start
 

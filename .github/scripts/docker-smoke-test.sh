@@ -73,6 +73,7 @@ case "$target" in
     ;;
 
   worker)
+    docker run --rm --entrypoint /bin/sh "$image" -c 'test -x /usr/local/bin/myrlet-shim'
     mkdir -p "$home/worker"
     cat > "$home/worker/worker.yaml" <<'YAML'
 hub: http://127.0.0.1:4140
@@ -90,6 +91,7 @@ YAML
     ;;
 
   myrlet)
+    docker run --rm --entrypoint /bin/sh "$image" -c 'test -x /usr/local/bin/myrlet-shim'
     prepare_home
 
     docker run --detach \
