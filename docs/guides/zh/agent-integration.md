@@ -13,13 +13,17 @@ Owner Agent 负责协调而不是执行：它不实现、审查代码、合并�
 ## 身份认证
 
 ```bash
+# 推荐用于外部 Owner Bot 或操作机（无需配对假 Worker）：
+# 通过 `myrlet create credential --tier owner` 签发 `owner` 层级（或 `admin` 层级）凭据并登录一次
+# （未设置 MYRLET_HOME 时默认落到 ~/.config/myrlet，并记住 --hub-url）：
+printf '%s\n' '<credentialId>.<secret>' | myrlet login --hub-url 'https://hub.example.com'
+
+# 或者，如果在已注册并提升为 `owner` 层级的 Worker 宿主机上运行：
 export MYRLET_HUB_URL='https://hub.example.com'
-export MYRLET_HOME='/var/lib/myrlet-agent'   # 提供 owner 层级的 Worker 凭据
-# 或者，为进行 Admin 级任务管理和 Worker 管理，由已认证的 Admin 签发一条每设备凭据，
-# 并在操作者机器上通过标准输入交给 `myrlet login` 保存。
+export MYRLET_HOME='/var/lib/myrlet-agent'
 ```
 
-Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级；没有单独的 Agent 凭据。必须提交和协调任务的 Agent 需要 `owner` 层级或 Admin token。行动前确认环境选择的凭据和 Hub：`myrlet whoami` 会报告所选凭据而不发送它。普通查找会报告已保存的 Admin 凭据，而 Worker 启动的 Harness 会设置 `MYRLET_CREDENTIAL_MODE=worker`，只报告其绑定的 Worker 凭据；该凭据缺失或不匹配时直接失败，不会回退到 Admin。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
+外部 Owner Bot 和只读自动化脚本应使用保存在 `$MYRLET_HOME/credentials.json` 的分级 CLI/API 凭据（`--tier owner` 或 `--tier readonly`），而不是配对一台假 Worker。托管 Worker 或在 Worker 宿主机上运行的 Harness 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的 `worker` 或 `owner` 层级。行动前确认环境选择的凭据、层级和 Hub：`myrlet whoami` 会报告所选凭据而不发送它。普通查找优先报告已保存的 CLI/API 凭据，而 Worker 启动的 Harness 会设置 `MYRLET_CREDENTIAL_MODE=worker`，只报告其绑定的 Worker 凭据；该凭据缺失或不匹配时直接失败，不会回退。绝不要把 token 放进命令参数、已提交文件、任务 Prompt 或日志中。
 
 ## 向操作员报告
 
@@ -254,6 +258,8 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 支持 MCP 的客户端可以直接启动 `myrlet mcp` 作为 stdio MCP Server，无需通过 bash 拼接 CLI。它通过标准输入/输出交换按行分隔的 JSON-RPC 2.0 消息；标准输出只承载 MCP 协议帧，诊断写入标准错误。每次工具调用都沿用与 CLI 相同的 `MYRLET_HUB_URL`、凭据选择和服务端授权，因此现有的 Worker/Owner/Admin 权限边界不变；Worker 启动的进程设置 `MYRLET_CREDENTIAL_MODE=worker` 时，仍只能使用绑定的 Worker 凭据。不要把 token 写入命令行或客户端 JSON；使用 `MYRLET_HOME`（Worker 凭据或已保存的 Admin 凭据）或客户端继承的环境变量。
 
 服务暴露 `myrlet_list_tasks`、`myrlet_show_task`、`myrlet_submit_task`（支持 `role`、`handle`、`depends_on`、`depends_on_idle`）、`myrlet_append_task`、`myrlet_close_task`、`myrlet_cancel_task`、`myrlet_retry_task`、`myrlet_chat_post`、`myrlet_chat_list`、`myrlet_list_messages`、`myrlet_answer_message`、`myrlet_show_doc`、`myrlet_update_doc`（带 `expected_revision`）、`myrlet_watch_attention`（`space_id` 与 `timeout_seconds`，默认 300）、`myrlet_stats`、`myrlet_list_workers`、`myrlet_list_roles`、`myrlet_owner_brief`，以及 Worker 执行工具 `myrlet_claim_task`、`myrlet_report_progress`、`myrlet_report_result`、`myrlet_register_link` 和 `myrlet_settle_task`（需要 Worker 凭据与直连 Hub HTTP）。参数名按 `tools/list` 的 schema 使用 `snake_case`。成功结果在文本内容中返回紧凑 JSON；Hub 或参数错误返回 `isError: true` 的错误文本，未知工具返回 JSON-RPC `-32602` 错误。`myrlet_watch_attention` 捕获到已确认的高信噪比信号时返回 `outcome: "attention"`；截止时没有信号则返回 `outcome: "timeout"`。工具调用与标准输入读取并发执行，长等待期间仍可响应 `ping`、其他请求和 `notifications/cancelled`。在 Worker Harness 内启动时，请在客户端环境中同时保留 `MYRLET_HOME` 与 `MYRLET_CREDENTIAL_MODE=worker`，避免共享 HOME 时错误选中 Admin 凭据而不是绑定的 Worker 凭据。本地服务器的 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态），并明确提示所有实时通知（标准 `notifications/message`）和等待唤醒均为尽力而为的提示（不保证送达或反映最新状态），行动前必须调用只读工具核实权威状态。
+
+要为当前 `MYRLET_HOME` 和 Hub URL 生成可直接粘贴的 stdio MCP 配置片段（不打印任何密钥），可运行 `myrlet mcp config --client claude|codex|cursor`。
 
 Claude Code（`.mcp.json`）：
 

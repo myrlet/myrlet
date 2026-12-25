@@ -4,29 +4,29 @@ By the end of this guide you will be able to pair and approve Workers, set permi
 
 Most write operations require an Admin credential. Reads of Worker status, Spaces, and Prompts are available to Owner and Admin unless noted; an approved Worker also discovers the Spaces it may read.
 
-## Authenticate as Admin
+## Authenticate CLI and external integrations
 
-On the operator machine, store a per-device Admin CLI credential issued once by an authenticated Admin (the Web Admin dialog, an existing Admin via `POST /v1/admin/credentials`, or, for the first Admin, on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local`):
+On the operator machine, store a per-device CLI/API credential issued once by an authenticated Admin (`myrlet create credential [--tier admin|owner|readonly] [--label <text>]`, the Web Admin dialog, or on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local`):
 
 ```bash
-export MYRLET_HUB_URL='https://hub.example.com'
-export MYRLET_HOME="$HOME/.local/share/myrlet"   # trusted operator root; login writes here
-install -d -m 0700 "$MYRLET_HOME"
-printf '%s\n' '<issued-secret>' | myrlet login --credential-id <credential-id>
+# Interactive (echo disabled) or piped from stdin; defaults MYRLET_HOME to ~/.config/myrlet
+# and remembers --hub-url for subsequent commands:
+printf '%s\n' '<credentialId>.<secret>' | myrlet login --hub-url 'https://hub.example.com'
 ```
 
-`myrlet login` needs `MYRLET_HOME` because it writes `$MYRLET_HOME/credentials.json` (`0600`); without it the command exits with a usage error. Never point that root at a Worker or Harness environment, and never place the secret in a command argument. The credential is validated against the Hub and bound to its origin. To revoke a lost device, list and revoke it from another Admin: `myrlet list credentials` and `myrlet revoke credential:<credential-id>`.
+For external cloud Owner bots or read-only monitoring/webhook scripts, issue a least-privilege credential with `--tier owner` or `--tier readonly` (with an optional `--label`) instead of pairing a dummy Worker. Never point an operator credential root at a Worker or Harness environment, and never place a secret in a command argument. To revoke a lost device or integration, list and revoke it from another Admin: `myrlet list credentials` and `myrlet revoke credential:<credential-id>`.
 
 ## Pair, approve, and inspect Workers
 
 ```bash
-# Issue a one-time code (deliver it privately)
+# Issue a one-time code (deliver it privately; add --auto-approve for a trusted machine
+# to approve this single Worker immediately without changing the Hub-wide policy)
 myrlet --json enroll
 
 # On the Worker host
 printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
 
-# Approve the pending Worker
+# Approve the pending Worker (skipped when enrolled with --auto-approve)
 myrlet --json list workers
 myrlet --json approve worker:<worker-id>
 myrlet --json show worker:<worker-id>

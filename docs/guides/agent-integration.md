@@ -13,13 +13,17 @@ Use an owner-tier Worker credential or an Admin token. If you still need a paire
 ## Authenticate
 
 ```bash
+# Recommended for external Owner bots or operator machines (no dummy Worker required):
+# issue an `owner`-tier (or `admin`-tier) credential via `myrlet create credential --tier owner`
+# and log in once (defaults MYRLET_HOME to ~/.config/myrlet and remembers --hub-url):
+printf '%s\n' '<credentialId>.<secret>' | myrlet login --hub-url 'https://hub.example.com'
+
+# Or, if running on an enrolled Worker promoted to the `owner` tier:
 export MYRLET_HUB_URL='https://hub.example.com'
-export MYRLET_HOME='/var/lib/myrlet-agent'   # supplies an owner-tier Worker credential
-# or, for Admin-level Task management and Worker administration, issue a per-device credential
-# and pipe it to `myrlet login` on the operator machine.
+export MYRLET_HOME='/var/lib/myrlet-agent'
 ```
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential. An Agent that must submit and coordinate Tasks needs the `owner` tier or the Admin token. Confirm the credential and Hub your environment selects before acting: `myrlet whoami` reports the selected credential without sending it. Ordinary lookup reports a stored Admin credential, while a Worker-launched Harness sets `MYRLET_CREDENTIAL_MODE=worker` and reports only its bound Worker credential, failing rather than falling back to Admin when that credential is missing or mismatched. Never place tokens in command arguments, committed files, Task prompts, or logs.
+External Owner bots and read-only automation scripts should use a scoped CLI/API credential (`--tier owner` or `--tier readonly`) stored at `$MYRLET_HOME/credentials.json`, rather than pairing a dummy Worker. A managed Worker or Harness running on a Worker host uses its Worker credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned `worker` or `owner` tier. Confirm the credential, tier, and Hub your environment selects before acting: `myrlet whoami` reports the selected credential without sending it. Ordinary lookup reports a stored CLI/API credential first, while a Worker-launched Harness sets `MYRLET_CREDENTIAL_MODE=worker` and reports only its bound Worker credential, failing rather than falling back when that credential is missing or mismatched. Never place tokens in command arguments, committed files, Task prompts, or logs.
 
 ## Report to the operator
 
@@ -259,6 +263,8 @@ Long-running Owner sessions quickly accumulate context when they wake on every R
 Instead of invoking the CLI through bash, an MCP-capable client can launch `myrlet mcp` as a stdio MCP server. It speaks newline-delimited JSON-RPC 2.0 on standard input/output; standard output carries only MCP frames and diagnostics go to standard error. Every tool call uses the same `MYRLET_HUB_URL`, credential selection, and server-side authorization as the CLI, so existing Worker/Owner/Admin boundaries apply unchanged and `MYRLET_CREDENTIAL_MODE=worker` still limits a Worker-launched process to its bound Worker credential. Do not put tokens in the command line or client JSON; use `MYRLET_HOME` (Worker credential or stored Admin credential) or the client's inherited environment.
 
 The server exposes `myrlet_list_tasks`, `myrlet_show_task`, `myrlet_submit_task` (including `role`, `handle`, `depends_on`, and `depends_on_idle`), `myrlet_append_task`, `myrlet_close_task`, `myrlet_cancel_task`, `myrlet_retry_task`, `myrlet_chat_post`, `myrlet_chat_list`, `myrlet_list_messages`, `myrlet_answer_message`, `myrlet_show_doc`, `myrlet_update_doc` (with `expected_revision`), `myrlet_watch_attention` (`space_id` and `timeout_seconds`, default 300), `myrlet_stats`, `myrlet_list_workers`, `myrlet_list_roles`, `myrlet_owner_brief`, plus the Worker-execution tools `myrlet_claim_task`, `myrlet_report_progress`, `myrlet_report_result`, `myrlet_register_link`, and `myrlet_settle_task` (which require a Worker credential and direct Hub HTTP). Arguments use `snake_case` as shown by `tools/list`. Successful results carry compact JSON in the text content; a Hub or argument failure returns `isError: true` with the error text, while an unknown tool is a JSON-RPC `-32602` error. `myrlet_watch_attention` returns `outcome: "attention"` when it captured confirmed high-signal signals; a deadline with no signal returns `outcome: "timeout"`. Tool calls run concurrently with stdin processing so `ping`, other requests, and `notifications/cancelled` remain responsive during a long wait. When launched inside a Worker Harness, preserve `MYRLET_CREDENTIAL_MODE=worker` in the client environment alongside `MYRLET_HOME` so a shared HOME never causes an Admin credential to be selected instead of the bound Worker credential. The local server's `initialize` result includes `instructions` directing clients to read `doc:space:<space>:memory` (standing operating contract) and `doc:space:<space>:board` (live state) before submitting Tasks or coordinating in a Space, and warning that all live notifications (`notifications/message`) and watch wakes are best-effort hints rather than guaranteed delivery or current state — always call authoritative read tools before acting.
+
+To generate a ready-to-paste stdio MCP config snippet for your current `MYRLET_HOME` and Hub URL (without printing secrets), run `myrlet mcp config --client claude|codex|cursor`.
 
 Claude Code (`.mcp.json`):
 
