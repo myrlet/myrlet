@@ -48,8 +48,7 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
       }
     };
   }, []);
-  const Panel = page ? "section" : "aside";
-  return <Panel ref={panel} role={page ? "region" : "dialog"} tabIndex={-1} aria-label={label}
+  return <section ref={panel} role={page ? "region" : "dialog"} tabIndex={-1} aria-label={label}
     data-left={left || undefined} data-folded={folded || undefined} data-read-only={reader?.readOnly || undefined}
     className={`bench ${page ? "workspace-page" : "workspace-drawer"} ${className}`}
     onKeyDown={event => {
@@ -74,5 +73,5 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
       </div> : header}
     </PanelHeader>
     {children}
-  </Panel>;
+  </section>;
 }

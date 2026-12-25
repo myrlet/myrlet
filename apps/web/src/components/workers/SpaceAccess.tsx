@@ -63,7 +63,26 @@ export function SpaceAccess({ worker, access }: { worker: WorkerRecord; access: 
 
   return (
     <section className="runtime-part worker-access" aria-label="Space access">
-      <header className="worker-section-head"><span className="worker-section-title">Space access</span></header>
+      <header className="worker-section-head">
+        <span className="worker-section-title">Space access</span>
+        {spaces.length > 1 && <span className="worker-section-note tabular">{spaces.length} spaces</span>}
+      </header>
+      {spaces.length > 1 && spaces.length <= 8 && (
+        <div className="flex flex-wrap gap-1 pb-2" role="group" aria-label="Quick switch Space">
+          {spaces.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={item.id === space.id ? "hub-pill hub-pill-accent cursor-pointer" : "hub-pill cursor-pointer"}
+              aria-pressed={item.id === space.id}
+              title={item.id}
+              onClick={() => onChange(item.id)}
+            >
+              {item.name}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="worker-grant">
         <DropdownMenu label="Space access" align="start" className="space-picker-menu" trigger={
           <button type="button" className="bench-copy" title={space.id}

@@ -3,9 +3,10 @@
 import { mixedPreview } from "./blockerSample";
 import { memo, useMemo } from "react";
 
-import { CircleCheck, CircleX, ZoomIn, ZoomOut } from "lucide-react";
+import { ZoomIn, ZoomOut } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { CardPullRequests } from "../CardOutputs";
+import { TaskStatusIcon } from "../StatusBadge";
 import { CardCopy, PriorityMark, TaskCard, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount, slotLabel } from "../../format";
@@ -94,7 +95,6 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const facts = factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
   const outcome = failed ? "failed" : presentation.signal.tone === "blocked" ? "blocked" : finished ? "done" : undefined;
-  const Marker = failed ? CircleX : CircleCheck;
   const Zoom = props.onFit ? ZoomOut : ZoomIn;
   const zoom = props.onFit ?? (props.onZoom ? () => props.onZoom?.(task.id, x + resolvedWidth / 2, y + cardHeight / 2) : undefined);
   if (failed) accessibleParts.push("Failed run");
@@ -147,7 +147,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
       {finished ? <>
         <Tooltip label={<span className="atlas-outcome-tip">{accessibleParts.join(" · ")}</span>}>{open}</Tooltip>
         <div className="atlas-outcome-title">
-          <Marker role="img" aria-label={failed ? "Failed" : "Finished"} />
+          <TaskStatusIcon status={failed ? "failed" : "finished"} size={15} label={failed ? "Failed" : "Finished"} />
           <span className="triage-title"><PriorityMark priority={presentation.priority} />{failed && <strong>Failed · </strong>}{presentation.title}</span>
         </div>
         <div className="triage-footer atlas-outcome-footer">

@@ -3,15 +3,14 @@ import { formatCompactDateTime } from "../../format";
 import { concurrency, runningAt } from "../../model/concurrency";
 
 /** Only the crosshair and readout change on pointer movement. The lane children stay mounted. */
-export function TimelinePlot({ plot, incomplete, since, now, capacity, children }: {
-  incomplete: boolean; plot: ReturnType<typeof concurrency>; since: number; now: number; capacity: number; children: ReactNode;
+export function TimelinePlot({ plot, hidden = false, partial = false, since, now, capacity, children }: {
+  hidden?: boolean; partial?: boolean; plot: ReturnType<typeof concurrency>; since: number; now: number; capacity: number; children: ReactNode;
 }) {
   const gradient = useId();
   const graph = useRef<SVGSVGElement>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const { points, peak } = plot;
-  // A start with no known end cannot contribute an honest concurrency count.
-  if (incomplete || !peak) return <div className="timeline-plot">{children}</div>;
+  if (hidden || !peak) return <div className="timeline-plot">{children}</div>;
   const ceiling = Math.max(1, capacity, peak);
   const y = (n: number) => 58 - 50 * n / ceiling;
   const path = "M0 58" + points.map(p => `H${1000 * (p.time - since) / (now - since)}V${y(p.running)}`).join("") + "H1000";
@@ -26,6 +25,7 @@ export function TimelinePlot({ plot, incomplete, since, now, capacity, children 
     <div className="timeline-wave">
       <div className="timeline-readout" title="Running slots from loaded intervals. Dashed line shows current schedulable capacity.">
         <strong>{time == null ? `Peak ${peak} running` : `${formatCompactDateTime(time, "second").slice(-8)} · ${runningAt(points, time)} running`}</strong>
+        {partial && <span className="timeline-stale">Partial</span>}
         {capacity > 0 && <span>{peak}/{capacity} capacity</span>}
       </div>
       <svg ref={graph} viewBox="0 0 1000 60" preserveAspectRatio="none" aria-hidden>

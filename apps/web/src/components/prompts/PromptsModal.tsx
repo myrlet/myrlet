@@ -121,6 +121,9 @@ export function PromptsModal({
   const [record, setRecord] = useState<PromptRecord | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [effectiveOpen, setEffectiveOpen] = useState(false);
+  const [effectiveLoading, setEffectiveLoading] = useState(false);
+  const [effectiveParts, setEffectiveParts] = useState<readonly { label: string; promptName: string; text: string }[] | null>(null);
 
   /** Prompt IDs with a save or delete in flight; navigation stays open. */
   const [pendingWrites, setPendingWrites] = useState<ReadonlySet<string>>(
@@ -265,11 +268,53 @@ export function PromptsModal({
   useEffect(() => {
     if (selection === null) return;
     const controller = new AbortController();
-    if (lastScope.current !== selection.id) setRecord(null);
+    if (lastScope.current !== selection.id) {
+      setRecord(null);
+      setEffectiveOpen(false);
+      setEffectiveParts(null);
+    }
     lastScope.current = selection.id;
     void loadDetail(selection, controller.signal);
     return () => controller.abort();
   }, [loadDetail, selection, refreshRevision]);
+
+  useEffect(() => {
+    if (!effectiveOpen || !selection || (selection.kind !== "space" && selection.kind !== "worker")) {
+      setEffectiveParts(null);
+      setEffectiveLoading(false);
+      return;
+    }
+    const client = clientRef.current;
+    if (!client) return;
+    const controller = new AbortController();
+    setEffectiveLoading(true);
+    const chain: { id: string; label: string; promptName: string }[] = [
+      { id: "hub", label: "Hub", promptName: "myrlet" },
+      { id: selection.id, label: selection.kind === "space" ? `Space · ${selection.label}` : `Worker · ${selection.label}`, promptName: selection.promptName },
+    ];
+    void Promise.all(
+      chain.map(async (entry) => {
+        try {
+          const doc = await client.getPrompt(entry.id, controller.signal);
+          return { label: entry.label, promptName: entry.promptName, text: doc.text };
+        } catch (err) {
+          if (err instanceof HubApiError && err.status === 404) return null;
+          throw err;
+        }
+      }),
+    )
+      .then((results) => {
+        if (controller.signal.aborted) return;
+        setEffectiveParts(results.filter((x): x is { label: string; promptName: string; text: string } => x !== null));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setEffectiveParts([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setEffectiveLoading(false);
+      });
+    return () => controller.abort();
+  }, [effectiveOpen, selection, clientRef, refreshRevision]);
 
   const configured = useMemo(() => summaries, [summaries]);
   const summary = selectedId === null ? null : (configured.get(selectedId) ?? null);
@@ -442,6 +487,12 @@ export function PromptsModal({
           canManage={canManage}
           actionError={actionErrorForSelection}
           unsavedDraft={selectedId === null ? undefined : drafts.get(selectedId)}
+          effectiveOpen={effectiveOpen}
+          effectiveLoading={effectiveLoading}
+          effectiveParts={effectiveParts}
+          onToggleEffective={selection && (selection.kind === "space" || selection.kind === "worker")
+            ? () => setEffectiveOpen(v => !v)
+            : undefined}
           onDraftChange={(text) => {
             if (selectedId !== null) setDraftForScope(selectedId, text);
           }}

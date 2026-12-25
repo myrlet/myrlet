@@ -98,9 +98,11 @@ export function TaskCardStatus({ state, stale }: { readonly state: TaskStatus; r
 export function TaskStatusIcon({
   status,
   size = 15,
+  label,
 }: {
   readonly status: TaskStatus;
   readonly size?: number;
+  readonly label?: string;
 }) {
   return (
     <svg
@@ -114,7 +116,9 @@ export function TaskStatusIcon({
       strokeWidth={1.6}
       strokeLinecap="round"
       strokeLinejoin="round"
-      aria-hidden="true"
+      role={label ? "img" : undefined}
+      aria-label={label}
+      aria-hidden={label ? undefined : "true"}
     >
       {marks[status]}
     </svg>

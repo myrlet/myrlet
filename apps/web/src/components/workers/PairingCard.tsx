@@ -83,9 +83,9 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
           {issued.autoApprove ? <span className="hub-pill hub-pill-accent">Auto-approve</span> : null}
           <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
         </div>
-        <span className="field-label">Enrollment command</span>
+        <span className="field-label">Pairing command</span>
         <div className="terminal-bar"><code className="terminal-command">{command}</code>
-          <Button ref={copyRef} size="sm" onClick={() => onCopyText("enrollment command", command)}>Copy command</Button></div>
+          <Button ref={copyRef} size="sm" onClick={() => onCopyText("pairing command", command)}>Copy command</Button></div>
         <div className="pairing-action">
           <Button size="sm" onClick={onClose}>Done</Button>
         </div>

@@ -50,6 +50,9 @@ function itemPayloadText(item: ActivityItem): { input?: string; output?: string 
   return {};
 }
 
+const GAP_THRESHOLD_MS = 10_000;
+const COMPRESSED_GAP_MS = 1_500;
+
 export function ActivityWaterfall({
   items,
   onLocateInStream,
@@ -57,27 +60,68 @@ export function ActivityWaterfall({
   readonly items: readonly ActivityItem[];
   readonly onLocateInStream: (seq: number) => void;
 }) {
-  const spans = useMemo(() => {
+  const { spans, rows } = useMemo(() => {
     const list = items.filter((item) => item.kind !== "lifecycle");
     const times = list.map((it) => it.timestampMs ?? it.receivedAtMs).filter((t): t is number => typeof t === "number");
     const minT = times.length ? Math.min(...times) : 0;
-    const maxEnd = list.reduce((acc, it, idx) => {
-      const t = it.timestampMs ?? it.receivedAtMs ?? (minT + idx * 1000);
-      const d = itemDurationMs(it) ?? 200;
-      return Math.max(acc, t + d);
-    }, minT + 1000);
-    const range = Math.max(1000, maxEnd - minT);
-    return list.map((item, idx) => {
-      const start = item.timestampMs ?? item.receivedAtMs ?? (minT + (idx / Math.max(1, list.length)) * range);
+    const raw = list.map((item, idx) => {
+      const start = item.timestampMs ?? item.receivedAtMs ?? (minT + idx * 1000);
       const dur = itemDurationMs(item);
-      const leftPct = Math.max(0, Math.min(96, ((start - minT) / range) * 100));
-      const widthPct = Math.max(1.5, Math.min(100 - leftPct, ((dur ?? range * 0.02) / range) * 100));
-      const tone = reportedError(item) ? "error"
-        : item.kind === "reasoning" ? "reasoning"
-          : item.kind === "toolCall" ? "tool"
-            : "message";
-      return { item, leftPct, widthPct, dur, offsetMs: Math.max(0, start - minT), tone };
+      const end = start + (dur ?? 200);
+      return { item, start, end, dur };
     });
+
+    // Fold idle gaps > 10s into fixed visual width so multi-round tasks stay legible.
+    let virtualCursor = 0;
+    let prevEnd = raw[0]?.start ?? minT;
+    const mapped = raw.map((entry, idx) => {
+      let gapMs = 0;
+      if (idx > 0) {
+        const delta = entry.start - prevEnd;
+        if (delta > GAP_THRESHOLD_MS) {
+          gapMs = delta;
+          virtualCursor += COMPRESSED_GAP_MS;
+        } else if (delta > 0) {
+          virtualCursor += delta;
+        }
+      }
+      const vStart = virtualCursor;
+      const vDur = entry.dur ?? 200;
+      virtualCursor = Math.max(virtualCursor, vStart + vDur);
+      prevEnd = Math.max(prevEnd, entry.end);
+      return { ...entry, gapMs, vStart, vDur };
+    });
+    const totalVirtual = Math.max(1000, virtualCursor);
+
+    const builtSpans = mapped.map((entry) => {
+      const leftPct = Math.max(0, Math.min(96, (entry.vStart / totalVirtual) * 100));
+      const widthPct = Math.max(1.5, Math.min(100 - leftPct, ((entry.dur ?? totalVirtual * 0.02) / totalVirtual) * 100));
+      const tone = reportedError(entry.item) ? "error"
+        : entry.item.kind === "reasoning" ? "reasoning"
+          : entry.item.kind === "toolCall" ? "tool"
+            : "message";
+      return {
+        item: entry.item,
+        leftPct,
+        widthPct,
+        dur: entry.dur,
+        offsetMs: Math.max(0, entry.start - minT),
+        tone,
+        gapMs: entry.gapMs,
+      };
+    });
+
+    const builtRows: Array<
+      | { kind: "gap"; key: string; gapMs: number }
+      | { kind: "span"; span: (typeof builtSpans)[number] }
+    > = [];
+    for (const span of builtSpans) {
+      if (span.gapMs > 0) {
+        builtRows.push({ kind: "gap", key: `gap-${span.item.seq}`, gapMs: span.gapMs });
+      }
+      builtRows.push({ kind: "span", span });
+    }
+    return { spans: builtSpans, rows: builtRows };
   }, [items]);
 
   const [selectedSeq, setSelectedSeq] = useState<number | null>(() => spans[0]?.item.seq ?? null);
@@ -98,7 +142,19 @@ export function ActivityWaterfall({
           <span>Timeline ({spans.length})</span>
           <span>Duration</span>
         </div>
-        {spans.map((span) => {
+        {rows.map((row) => {
+          if (row.kind === "gap") {
+            return (
+              <div
+                key={row.key}
+                role="separator"
+                className="flex items-center justify-center gap-2 border-y border-dashed border-[var(--border-subtle)] bg-[var(--bg-well)] px-3 py-1 text-[length:var(--type-meta)] text-[var(--text-muted)] tabular"
+              >
+                <span>… {formatDurationMs(row.gapMs)} idle …</span>
+              </div>
+            );
+          }
+          const { span } = row;
           const active = selected?.item.seq === span.item.seq;
           return (
             <button

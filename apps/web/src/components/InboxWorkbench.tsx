@@ -259,6 +259,18 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
             </span>
             {!expanded && <span className="inbox-preview"><span className="inbox-task-short">#{taskId.slice(-6)}</span> {preview}</span>}
           </button>
+          {!expanded && canWrite && (
+            <button
+              type="button"
+              className="icon-button inbox-quick-read"
+              aria-busy={busy && marker?.id === id || undefined}
+              aria-label={unread ? "Quick mark as read" : "Quick mark as unread"}
+              title={`${unread ? "Mark as read" : "Mark as unread"} for all operators`}
+              onClick={() => void toggleRead(message)}
+            >
+              {unread ? <MailOpen size={14} aria-hidden /> : <Mail size={14} aria-hidden />}
+            </button>
+          )}
           {expanded && <article className="inbox-content" aria-label="Message content">
             <MarkdownText compactGitHubLinks markdown={markdown} />
             <div className="inbox-source">
@@ -295,14 +307,23 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
             {marker?.id === id && marker.read === unread && marker.error && <p className="alert alert-error" role="alert">{marker.error}
               <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
             </p>}
-            {message.decision && <InboxDecision message={message} form={form} drafts={drafts} disabled={!canWrite || !answerMessage}
-              submitting={decision?.kind === "answer" && !decision.error} error={decision?.error}
-              onAnswer={payload => {
-                const nextPending = rows.find(r => r.state === "Pending" && r.message.id !== id);
-                void Promise.resolve(answerMessage?.(message, payload)).then(() => {
-                  if (nextPending) select(nextPending.message.id, true, true);
-                });
-              }} />}
+            {message.decision && (
+              readOnly && !message.answer && message.withdrawnAtMs == null ? (
+                <div className="inbox-decision-receipt" role="status">
+                  <span className="inbox-decision-meta">Pending decision · read-only session</span>
+                  <p className="text-muted">Sign in with a writable admin session to answer this decision.</p>
+                </div>
+              ) : (
+                <InboxDecision message={message} form={form} drafts={drafts} disabled={!canWrite || !answerMessage}
+                  submitting={decision?.kind === "answer" && !decision.error} error={decision?.error}
+                  onAnswer={payload => {
+                    const nextPending = rows.find(r => r.state === "Pending" && r.message.id !== id);
+                    void Promise.resolve(answerMessage?.(message, payload)).then(() => {
+                      if (nextPending) select(nextPending.message.id, true, true);
+                    });
+                  }} />
+              )
+            )}
           </article>}
         </div>;
       })}

@@ -1,7 +1,7 @@
 import { IconButton } from "../../shared/ui/Button";
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Copy, Download, File, FileCode2, FileImage, FileText } from "lucide-react";
+import { Copy, Download, Eye, File, FileCode2, FileImage, FileText, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import { HubApiError } from "../../api/http";
 import type { ArtifactMetadata, TaskRecord } from "../../api/types";
@@ -153,6 +153,74 @@ export function ResultAndArtifacts({
   const report = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
   const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task.id, clientRef);
+  const [preview, setPreview] = useState<{
+    readonly id: string;
+    readonly name: string;
+    readonly url: string;
+    readonly artifact: TaskArtifact;
+  } | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
+  const clearPreview = () => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreview(null);
+    setPreviewError(null);
+  };
+  useEffect(() => {
+    clearPreview();
+    setPreviewLoadingId(null);
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, [task.id]);
+  const openImagePreview = (artifact: TaskArtifact) => {
+    const client = clientRef?.current ?? null;
+    if (!client) {
+      setPreviewError("Preview needs an active Hub session.");
+      return;
+    }
+    if (preview?.id === artifact.id) {
+      clearPreview();
+      return;
+    }
+    setPreviewError(null);
+    setPreviewLoadingId(artifact.id);
+    void client
+      .getTaskArtifact(task.id, artifact.id)
+      .then(async (blob) => {
+        if (blob.size !== artifact.sizeBytes) {
+          setPreviewError(unavailableMessage(artifact.name));
+          return;
+        }
+        if (artifact.sha256 && typeof crypto !== "undefined" && crypto.subtle && typeof blob.arrayBuffer === "function") {
+          const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+          const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+          if (hex.toLowerCase() !== artifact.sha256.toLowerCase()) {
+            setPreviewError(unavailableMessage(artifact.name));
+            return;
+          }
+        }
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        const url = URL.createObjectURL(blob);
+        previewUrlRef.current = url;
+        setPreview({ id: artifact.id, name: artifact.name, url, artifact });
+      })
+      .catch((cause: unknown) => {
+        if (cause instanceof HubApiError && cause.status === 404) {
+          setPreviewError(unavailableMessage(artifact.name));
+          return;
+        }
+        setPreviewError(cause instanceof Error ? cause.message : "Could not load image preview.");
+      })
+      .finally(() => setPreviewLoadingId(null));
+  };
 
   const markdown = result && hasResult(task) ? result.markdown : null;
   if (!markdown && !links.length && !totalArtifacts) {
@@ -207,10 +275,10 @@ export function ResultAndArtifacts({
       )}
       {!!totalArtifacts && (
         <DetailSection title={`Artifacts (${totalArtifacts})`}>
-          {error && (
+          {(error || previewError) && (
             <div role="alert">
-              {error}{" "}
-              <button className="bench-copy" onClick={dismissError}>
+              {error ?? previewError}{" "}
+              <button className="bench-copy" onClick={() => { dismissError(); setPreviewError(null); }}>
                 Dismiss
               </button>
             </div>
@@ -226,7 +294,7 @@ export function ResultAndArtifacts({
               const hint = unavailable ? `${file.name} is unavailable on the Hub · select to try again`
                 : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`;
               return (
-                <li className="max-w-full" key={file.id} data-source-round={file.sourceRoundNumber}>
+                <li className="max-w-full flex items-center gap-1.5" key={file.id} data-source-round={file.sourceRoundNumber}>
                   <button
                     type="button"
                     className="bench-file"
@@ -242,6 +310,19 @@ export function ResultAndArtifacts({
                     <small>{formatBytes(file.sizeBytes)}</small>
                     {unavailable ? <small>Unavailable</small> : <Download size={12} />}
                   </button>
+                  {artifact.kind === "image" && !unavailable && (
+                    <button
+                      type="button"
+                      className="task-section-link"
+                      disabled={previewLoadingId !== null}
+                      aria-pressed={preview?.id === file.id}
+                      aria-label={`Preview ${file.name}`}
+                      onClick={() => openImagePreview(artifact)}
+                    >
+                      <Eye size={13} aria-hidden />
+                      <span>{previewLoadingId === file.id ? "Loading…" : preview?.id === file.id ? "Hide" : "Preview"}</span>
+                    </button>
+                  )}
                   {matchesReport && (
                     <button type="button" className="task-section-link" aria-label={`View result for ${file.name}`}
                       onClick={() => {
@@ -255,6 +336,26 @@ export function ResultAndArtifacts({
               );
             })}
           </ul>
+          {preview && (
+            <figure className="mt-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-well)] p-3">
+              <figcaption className="mb-2 flex items-center justify-between gap-2 text-[length:var(--type-fact)]">
+                <span className="truncate font-medium">{preview.name}</span>
+                <span className="flex items-center gap-2">
+                  <button type="button" className="bench-copy" onClick={() => download(preview.artifact)}>
+                    <Download size={12} aria-hidden /> Download
+                  </button>
+                  <button type="button" className="bench-copy" aria-label="Close image preview" onClick={clearPreview}>
+                    <X size={12} aria-hidden /> Close
+                  </button>
+                </span>
+              </figcaption>
+              <img
+                src={preview.url}
+                alt={preview.name}
+                className="max-h-[420px] max-w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] object-contain"
+              />
+            </figure>
+          )}
         </DetailSection>
       )}
     </div>

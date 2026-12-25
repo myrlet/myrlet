@@ -148,6 +148,9 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       workers={[makeWorker("dev", { name: "Studio" })]} canManage={false} onClose={vi.fn()} onCopyText={vi.fn()} />);
     await view.findByText("Updated by Studio");
     expect(view.container.querySelector(".docs-meta time")?.getAttribute("title")).toBeTruthy();
+    const drawer = view.getByRole("dialog", { name: "Board & Memory" });
+    expect(drawer).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Expand fullscreen" }));
     const panel = view.getByRole("region", { name: "Board & Memory" });
     expect(view.queryByRole("dialog")).toBeNull();
     expect(view.container.querySelectorAll(".docs-reader")).toHaveLength(1);

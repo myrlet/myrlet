@@ -236,7 +236,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
       )}
     </div>
     <div className="timeline-body-wrap">
-    <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={mix.slots} since={since} now={now}>
+    <TimelinePlot hidden={!showTime} partial={incomplete} plot={concurrency(intervals, since, now)} capacity={mix.slots} since={since} now={now}>
       <div className="timeline-axis">
         {!hours ? <span className="timeline-slots-head">
           <span>Slot · Task</span><span className="dock-updated">Last update</span>

@@ -31,6 +31,8 @@ interface Props {
   onClose: () => void;
 }
 
+const draftBySpace = new Map<string, string>();
+
 export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask, onOpenInbox, onClose }: Props) {
   const { tasks } = useDispatchFacts();
   const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
@@ -74,7 +76,21 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     }),
     [messages, filter, selected, participant],
   );
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState(() => (spaceId ? draftBySpace.get(spaceId) ?? "" : ""));
+  const setDraft = (next: string | ((current: string) => string)) => {
+    setDraftState(current => {
+      const value = typeof next === "function" ? next(current) : next;
+      if (spaceId) {
+        if (value) draftBySpace.set(spaceId, value);
+        else draftBySpace.delete(spaceId);
+      }
+      return value;
+    });
+  };
+  useEffect(() => {
+    setDraftState(spaceId ? draftBySpace.get(spaceId) ?? "" : "");
+  }, [spaceId]);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [routesExpanded, setRoutesExpanded] = useState(false);
@@ -113,6 +129,23 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     () => tasks.filter(t => t.spaceId === spaceId && !isTaskTerminal(t)),
     [spaceId, tasks],
   );
+  const mentionQuery = useMemo(() => {
+    const m = /(?:^|\s)@([a-zA-Z0-9._:-]*)$/.exec(draft);
+    return m ? m[1] : null;
+  }, [draft]);
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null || mentionDismissed) return [];
+    const q = mentionQuery.toLowerCase();
+    return targets
+      .filter((t): t is typeof t & { handle: string } => Boolean(t.handle))
+      .filter(t => t.handle.toLowerCase().startsWith(q))
+      .slice(0, 6);
+  }, [targets, mentionQuery, mentionDismissed]);
+  function applyMention(handle: string) {
+    setDraft(current => current.replace(/(^|\s)@[a-zA-Z0-9._:-]*$/, `$1@${handle} `));
+    setMentionDismissed(false);
+    composer.current?.focus();
+  }
   const names = new Set(draft.match(mentions));
   const guard = names.has("@all") ? "@all is disabled. Mention specific Tasks." : names.size > 5 ? "Mention at most 5 targets." : "";
   const filterKeyRef = useRef(`${filter}|${participant ?? ""}`);
@@ -271,10 +304,43 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       }}>{pending} new {pending === 1 ? "message" : "messages"} · Jump to latest</button>}
     </div>
     {canPost && feed.ready && !feed.unavailable ? <form className="chat-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
-      <div className="chat-targets">{targets.filter(t => t.handle).map(t => <button type="button" key={t.id} className="chat-link" disabled={sending}
-        title={`Mention ${t.title}`} onClick={() => { setDraft(d => `${d.trimEnd()}${d.trim() ? " " : ""}@${t.handle} `); composer.current?.focus(); }}>@{t.handle}</button>)}</div>
+      {mentionCandidates.length > 0 && (
+        <div className="chat-targets" role="listbox" aria-label="Mention suggestions">
+          {mentionCandidates.map(t => (
+            <button
+              type="button"
+              role="option"
+              aria-selected="false"
+              key={t.id}
+              className="chat-link"
+              title={`Insert @${t.handle} (${t.title})`}
+              onClick={() => applyMention(t.handle)}
+            >
+              @{t.handle}
+            </button>
+          ))}
+        </div>
+      )}
+      {mentionCandidates.length === 0 && (
+        <div className="chat-targets">{targets.filter(t => t.handle).map(t => <button type="button" key={t.id} className="chat-link" disabled={sending}
+          title={`Mention ${t.title}`} onClick={() => { setDraft(d => `${d.trimEnd()}${d.trim() ? " " : ""}@${t.handle} `); composer.current?.focus(); }}>@{t.handle}</button>)}</div>
+      )}
       <textarea ref={composer} aria-label={`Message ${spaceId}`} rows={2} placeholder="Message this Space…" disabled={sending} value={draft}
-        onChange={e => setDraft(e.target.value)} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); } }} />
+        onChange={e => { setMentionDismissed(false); setDraft(e.target.value); }}
+        onKeyDown={e => {
+          if (mentionCandidates.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey))) {
+            e.preventDefault();
+            applyMention(mentionCandidates[0].handle);
+            return;
+          }
+          if (mentionCandidates.length > 0 && e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setMentionDismissed(true);
+            return;
+          }
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); }
+        }} />
       {(guard || error) && <p role="alert">{guard || error}</p>}
       <div className="drawer-tools"><span>{names.size ? `${names.size}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter"}</span>
         <Button size="sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</Button></div>

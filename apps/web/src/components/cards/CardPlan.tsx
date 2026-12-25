@@ -66,8 +66,8 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
         t.status === "running" && t.spaceId === task?.spaceId && reviewerTags(factsById.get(t.id)?.tags)));
   }, [awaiting, workers, tasks, task?.spaceId, factsById]);
   const waiting = idleMs != null && idleMs >= 0
-    ? `${standby ? "Standby" : "Idle"} ${age(idleMs)}${awaiting ? " · awaiting review" : ""}${reviewer ? ` · ${workerLabel(reviewer)} ${reviewer.activeTasks}/${reviewer.inventory!.slots} full` : ""}`
-    : standby ? "Standby" : null;
+    ? `Idle ${age(idleMs)}${awaiting ? " · awaiting review" : ""}${reviewer ? ` · ${workerLabel(reviewer)} ${reviewer.activeTasks}/${reviewer.inventory!.slots} full` : ""}`
+    : standby ? "Idle" : null;
   const { knownSteps, completedSteps } = currentPlan ?? progress;
   const total = !currentPlan && m.observedRounds > 1;
   const label = currentPlan ? `Round ${roundNumber} steps` : "Reported steps across rounds";

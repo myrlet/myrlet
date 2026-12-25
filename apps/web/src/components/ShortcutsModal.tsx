@@ -9,6 +9,7 @@ import { Dialog } from "../shared/ui/Dialog";
 const SHORTCUTS = [
   ["Workspace", [
     ["⌘K / Ctrl+K", "Toggle task search"],
+    ["1 / 2", "Switch Topology / By Worker"],
     ["Esc", "Close overlay or clear selection"],
     ["?", "Show shortcuts"],
   ]],
@@ -22,10 +23,16 @@ const SHORTCUTS = [
     ["Enter", "Open result"],
     ["Shift+Enter", "Locate from finder"],
   ]],
-  ["Workbench", [
+  ["Workbench & Activity", [
     ["J / K", "Next / previous task"],
     ["← / →", "Switch tabs or rounds"],
     ["Home / End", "First / last tab or round"],
+    ["/", "Focus activity search"],
+  ]],
+  ["Documents, Inbox & Chat", [
+    ["⌘S / Ctrl+S", "Save document"],
+    ["⌘↵ / Ctrl+Enter", "Save prompt, answer decision, or send message"],
+    ["1–9", "Select inbox decision option"],
   ]],
 ] as const;
 

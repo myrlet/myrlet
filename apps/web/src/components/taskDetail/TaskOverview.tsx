@@ -42,7 +42,9 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
     ? "Cancelled before a deliverable was captured."
     : task.status === "failed"
       ? "Failed without a captured deliverable."
-      : "No deliverable captured yet.";
+      : task.status === "held" && task.blockedBy.length === 0
+        ? "Held · waiting for external release."
+        : "No deliverable captured yet.";
 
   return (
     <div className="bench-column mx-auto flex min-h-full w-full flex-col gap-6 px-4 py-6 md:px-8">
@@ -63,12 +65,12 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>
-            : result ? <DetailSection title={`Round ${latest} output`} actions={
+            : result ? <DetailSection title={`Round ${latest} result`} actions={
               <button className="task-section-link" onClick={() => openActivity(latest ?? undefined)}>View round <ArrowUpRight size={14} /></button>
             }>
               <MarkdownText markdown={result} onCopyText={onCopyText} />
             </DetailSection> : (
-              <p className="text-muted" role="status">{waiting ? "Loading round output…" : empty}</p>
+              <p className="text-muted" role="status">{waiting ? "Loading round result…" : empty}</p>
             )
         )}
 

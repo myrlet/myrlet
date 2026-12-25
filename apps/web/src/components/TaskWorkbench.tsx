@@ -1,7 +1,7 @@
 import "./taskDetail/raw-logs.css";
 import "./taskDetail/task-workbench.css";
 import { isPlainKey } from "../shared/ui/isPlainKey";
-import { Activity, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Activity, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Undo2 } from "lucide-react";
 import { sourceTitle } from "../model/taskRelations";
 import { taskStateMeta } from "../format";
@@ -105,11 +105,34 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       if (restore?.id === task.id) {
         return { id: task.id, mode: restore.mode, round: restore.round, expanded: restore.expanded };
       }
+      const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+      const sameTask = params?.get("task") === task.id;
+      const urlTab = sameTask ? params?.get("tab") : null;
+      const rawRound = sameTask ? Number(params?.get("round")) : NaN;
+      const urlRound = Number.isInteger(rawRound) && rawRound > 0 ? rawRound : undefined;
+      if (urlTab === "activity") return { id: task.id, mode: "Activity", round: urlRound };
+      if (urlTab === "overview") return { id: task.id, mode: "Overview", round: urlRound };
       const live = task.status === "starting" || task.status === "running" || task.status === "closing";
-      return { id: task.id, mode: live ? "Activity" : "Overview" };
+      return { id: task.id, mode: live ? "Activity" : "Overview", round: urlRound };
     });
   }, [task]);
   const mode = choice?.id === task?.id ? choice?.mode : null;
+  const selectedRound = choice?.id === task?.id ? choice?.round : undefined;
+  useEffect(() => {
+    if (typeof window === "undefined" || !task || !mode) return;
+    try {
+      const url = new URL(window.location.href);
+      if (mode === "Activity") url.searchParams.set("tab", "activity");
+      else url.searchParams.delete("tab");
+      if (selectedRound != null && selectedRound > 0) url.searchParams.set("round", String(selectedRound));
+      else url.searchParams.delete("round");
+      const next = `${url.pathname}${url.search}${url.hash}`;
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (next !== current) window.history.replaceState(null, "", next);
+    } catch {
+      // Ignore history errors in restricted environments.
+    }
+  }, [task, mode, selectedRound]);
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
   const saved = choice?.report;
@@ -118,7 +141,6 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
   const total = reading?.order.length ?? 0;
   const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task.status) } : null;
-  const selectedRound = choice?.id === task?.id ? choice?.round : undefined;
   const history = useTaskRoundHistory(task, clientRef);
   const readerSelector = `.bench-reader[aria-label="${mode}"]`;
   const readingReport = mode === "Overview";
