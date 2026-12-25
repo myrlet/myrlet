@@ -1,8 +1,9 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { IconButton } from "../../shared/ui/Button";
+import { GlidingPill } from "../../shared/ui/GlidingPill";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, Server, WifiOff } from "lucide-react";
+import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, WifiOff } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -18,14 +19,13 @@ import type { ConnectionStatus } from "../../state/useHub";
 import { FilterPopover, LeftIsland, RightIsland } from "../CanvasIslands";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import { slotMix } from "../../model/dispatch";
-import { TASK_STATUS_META, formatCount } from "../../format";
+import { formatCount } from "../../format";
 import { Kbd } from "../Kbd";
-import { TaskStatusIcon } from "../StatusBadge";
 import { SpacePicker } from "../SpacePicker";
+import { RunningNowPill } from "./RunningNowPill";
 import { TelemetryRibbon } from "./TelemetryRibbon";
 
 const FINDER_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
-const QUICK_STATUSES = ["running", "held", "idle"] as const;
 
 const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   connected: "Hub live",
@@ -43,7 +43,10 @@ const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: 
 export interface WorkspaceChromeProps {
   readonly client?: HubClient | null;
   readonly canInspectWebhooks?: boolean;
+  readonly canManageSecurity?: boolean;
+  readonly readOnly?: boolean;
   readonly connection: ConnectionStatus;
+  readonly onReconnect?: () => void;
   readonly workers: readonly WorkerRecord[];
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
@@ -87,7 +90,10 @@ export interface WorkspaceChromeProps {
 export function WorkspaceChrome({
   client,
   canInspectWebhooks,
+  canManageSecurity = true,
+  readOnly = false,
   connection,
+  onReconnect,
   workers,
   theme,
   onChangeTheme,
@@ -177,7 +183,14 @@ export function WorkspaceChrome({
       <div className="workspace-bar">
         <div className="dock-scope">
         <div className="workspace-bar-left">
-          <LeftIsland />
+          <LeftIsland onReset={() => {
+            closeSurface();
+            onSelectProjection("topology");
+            if (perspective !== "all") onSelectPerspective("all");
+            if (statuses.size > 0) onClearStatuses();
+            if (workerToken !== null) onClearWorker();
+            if (isolated) onClearIsolation();
+          }} />
           <span className="workspace-nav-slash" aria-hidden="true">
             /
           </span>
@@ -191,23 +204,14 @@ export function WorkspaceChrome({
               onSelectSpace={onSelectSpace}
             />
           </div>
+          {readOnly && (
+            <span className="hub-pill" title="Read-only mode · mutations disabled">
+              Read-only
+            </span>
+          )}
         </div>
         {!workerSlotsActive && !documentsOpen && (
           <div className="workspace-quick" role="group" aria-label="Canvas filters">
-            {QUICK_STATUSES.map(status => {
-              const count = statusCounts[status];
-              const selected = statuses.has(status);
-              if (!count && !selected) return null;
-              const label = TASK_STATUS_META[status].label;
-              return (
-                <button key={status} type="button" className="quick-status" aria-pressed={selected}
-                  aria-label={`${label} ${formatCount(count)}`} onClick={() => onToggleStatus(status)}
-                  title={`${selected ? "Remove" : "Add"} ${label} filter`}>
-                  <TaskStatusIcon status={status} size={15} />
-                  {label} <strong>{formatCount(count)}</strong>
-                </button>
-              );
-            })}
             <FilterPopover
               perspective={perspective}
               activeCount={activeCount}
@@ -232,6 +236,7 @@ export function WorkspaceChrome({
           data-active-projection={documentsOpen || historyOpen ? undefined : projection}
           onKeyDown={onProjectionKeyDown}
         >
+          <GlidingPill activeKey={documentsOpen || historyOpen ? null : projection} />
           <button
             ref={(element) => {
               if (element === null) projectionRefs.current.delete("topology");
@@ -271,23 +276,19 @@ export function WorkspaceChrome({
           </button>
         </div>
         <div className="workspace-bar-right">
-          <button
-            type="button"
-            className="workspace-bar-action fleet-trigger tabular"
-            title={workerTooltip}
-            aria-label={`Workers ${workerTotalLabel} · ${slotLabel}${nonHealthy ? " · Last reported" : ""}`}
-            aria-haspopup="dialog"
-            onClick={onToggleWorkers}
-          >
-            <span className="connection-dot" data-state={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"} />
-            <Server className="fleet-trigger-icon" size={13} aria-hidden />
-            {offlineCount && !nonHealthy ? <>{offlineCount} <span className="fleet-label">{offlineCount === 1 ? "worker" : "workers"} offline</span></> : <><span>Workers</span> {workerTotalLabel}</>}
-          </button>
+          <RunningNowPill tasks={scopedTasks} scope={scope} />
           <TelemetryRibbon
             mix={mix}
             tasks={scopedTasks}
             scope={scope}
             stale={nonHealthy}
+            workerSummary={offlineCount && !nonHealthy
+              ? `${offlineCount} ${offlineCount === 1 ? "worker" : "workers"} offline`
+              : `Workers ${workerTotalLabel}`}
+            workerAriaSummary={`Workers ${workerTotalLabel}`}
+            workerState={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"}
+            workerTooltip={workerTooltip}
+            onManageWorkers={onToggleWorkers}
           />
           <div className="mode-switch" role="group" aria-label="Task list panel">
             <button
@@ -343,6 +344,7 @@ export function WorkspaceChrome({
           <RightIsland
             client={client}
             onOpenWebhooks={canInspectWebhooks ? () => openOverlay("webhooks") : undefined}
+            canManageSecurity={canManageSecurity}
             theme={theme}
             onChangeTheme={onChangeTheme}
             onDisconnect={onDisconnect}
@@ -356,7 +358,7 @@ export function WorkspaceChrome({
             onOpenDocuments={() => openOverlay("documents")}
             onOpenChat={() => openOverlay("chat")}
             onOpenCapabilities={() => openOverlay("capabilities")}
-            onOpenAdminAccess={() => openOverlay("adminAccess")}
+            onOpenAdminAccess={canInspectWebhooks ? () => openOverlay("adminAccess") : undefined}
             settings={settings}
             settingsBusy={settingsBusy}
             settingsError={settingsError}
@@ -370,7 +372,12 @@ export function WorkspaceChrome({
           {nonHealthy && (
             <span className="workspace-health" data-state={connection}>
               <WifiOff size={13} aria-hidden />
-              {CONNECTION_LABELS[connection]} Showing last known data
+              {CONNECTION_LABELS[connection]} · Showing last known data
+              {connection === "disconnected" && onReconnect && (
+                <button type="button" className="bench-copy ml-2" onClick={onReconnect}>
+                  Reconnect
+                </button>
+              )}
             </span>
           )}
           {spacesError && (

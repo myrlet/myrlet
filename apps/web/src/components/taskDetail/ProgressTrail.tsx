@@ -3,7 +3,7 @@ import { useState } from "react";
 import { formatDurationMs } from "../../format";
 import type { CardRound } from "../../model/triage";
 import { StepMark, stepStatusLabel } from "./ExecutionPlan";
-import { reportedStepDurationMs } from "./planSegments";
+import { hasStepEstimate, reportedStepDurationMs } from "./planSegments";
 
 type Step = CardRound["steps"][number];
 const unresolved = (step: Step) => step.status === "running" || step.status === "blocked";
@@ -20,19 +20,35 @@ function stepWindow(steps: readonly Step[]) {
 }
 
 function TrailStep({ step, historical }: { step: Step; historical: boolean }) {
-  const duration = formatDurationMs(reportedStepDurationMs(step));
+  const actualMs = reportedStepDurationMs(step);
+  const duration = formatDurationMs(actualMs);
+  const estimateMs = hasStepEstimate(step) ? step.estimateMin * 60_000 : null;
+  const ratio = estimateMs && actualMs != null ? actualMs / estimateMs : null;
+  const overrun = ratio != null && ratio > 1.05;
   const status = `${historical ? "Last reported: " : ""}${stepStatusLabel(step.status)}`;
   const line = <>
     <span className="trail-mark" title={status}><StepMark status={step.status} historical={historical} /></span>
     <span className="trail-name"><span className="visually-hidden">{status}: </span>{step.title}</span>
-    {duration && <span className="trail-time tabular">{duration}</span>}
+    {duration && <span className="trail-time tabular" data-overrun={overrun || undefined}>{duration}</span>}
+    {!duration && estimateMs != null && <span className="trail-time trail-est tabular">~{step.estimateMin}m</span>}
     {step.detail && <ChevronRight size={12} aria-hidden className="trail-chevron" />}
   </>;
+  const pva = estimateMs != null && actualMs != null && (
+    <div className="trail-pva" aria-hidden="true" title={`Actual ${duration} vs est. ${step.estimateMin}m`}>
+      <span className="trail-pva-plan" />
+      <span
+        className="trail-pva-actual"
+        data-overrun={overrun || undefined}
+        style={{ width: `${Math.min(100, Math.round((actualMs / Math.max(estimateMs, actualMs)) * 100))}%` }}
+      />
+    </div>
+  );
   return <li data-phase={step.status} data-focus={unresolved(step) || undefined}>
     {step.detail ? <details>
       <summary className="trail-line" title={step.title}>{line}</summary>
+      {pva}
       <p className="trail-note">{step.detail}</p>
-    </details> : <div className="trail-line" title={step.title}>{line}</div>}
+    </details> : <><div className="trail-line" title={step.title}>{line}</div>{pva}</>}
   </li>;
 }
 

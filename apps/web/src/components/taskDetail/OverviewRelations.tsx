@@ -180,6 +180,7 @@ export function Relations({
   const relationReadPending = loading && tree === null;
   const relationReadFailed = error !== null && tree === null;
 
+  const present = groups.filter((group) => group.rows.length > 0);
   const notice = (
     <>
       {relationReadPending ? (
@@ -204,7 +205,6 @@ export function Relations({
       ) : null}
     </>
   );
-  const present = groups.filter((group) => group.rows.length > 0);
   if (!present.length) return notice;
 
   return (

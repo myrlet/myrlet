@@ -50,6 +50,16 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
         onSelect={onSelect} connected={hub.connection === "connected"} />}
       {queued && <QueueDiagnostic task={task} hub={hub} onInspect={onInspectWorkers} />}
       {task.status === "cancelled" && <CancellationDiagnostic task={task} />}
+      {task.status === "failed" && (
+        <div className="alert alert-error flex flex-wrap items-center justify-between gap-2" role="alert">
+          <span>This run failed.{task.run?.endOutcome ? ` Outcome: ${task.run.endOutcome}.` : ""}</span>
+          {task.activityCount > 0 && (
+            <button type="button" className="bench-copy" onClick={() => openActivity(task.rounds.observed || undefined)}>
+              Inspect errors <ArrowUpRight size={13} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>

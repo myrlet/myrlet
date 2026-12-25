@@ -156,11 +156,11 @@ export function AtlasToolbar({
         <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
           hint={mapOpen ? "Toggle minimap (M) · Hide minimap" : "Toggle minimap (M) · Show minimap"} shortcut="m"
           onClick={() => { if (!mapOpen) setMore(false); setMapOpen(open => !open); }} />
+        <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
+          hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
         <button ref={moreTrigger} type="button" className="atlas-pill-btn" title="More canvas tools" aria-label="More canvas tools"
           aria-expanded={more} onClick={() => { if (!more) setMapOpen(false); setMore(!more); }}><Ellipsis size={16} /></button>
         {more && <div ref={moreTools} className="dock-extra-tools" role="group" aria-label="More canvas tools">
-        <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
-          hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
         <Tool label="Related nodes" glyph={GitFork} pressed={isolated} unavailable={!selectedTaskId}
           hint={!selectedTaskId ? "Toggle related nodes · Locate a task in List first (Shift+Enter)" : isolated ? "Toggle related nodes · Show all tasks" : "Toggle related nodes · Focus related tasks"}
           onClick={onIsolateSelected} />

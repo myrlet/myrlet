@@ -10,17 +10,17 @@ import "../shared/ui/settings-dialog.css";
  * stated plainly; the list is never edited locally, only re-read from the Hub.
  */
 
-import { Button, IconButton } from "../shared/ui/Button";
-import { useEffect, useId, useRef, useState } from "react";
+import { Button } from "../shared/ui/Button";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { X } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 
 import { HubApiError } from "../api/http";
 import { describeHubError } from "../api/errors";
-import type { Capability } from "../api/types";
+import type { Capability, WorkerRecord } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
-import { Dialog } from "../shared/ui/Dialog";
+import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface CapabilitiesPanelProps {
@@ -29,6 +29,7 @@ export interface CapabilitiesPanelProps {
   readonly capabilities: CapabilitiesState;
   /** Capability writes are Admin-only; the list itself is read-only otherwise. */
   readonly canManage: boolean;
+  readonly workers?: readonly WorkerRecord[];
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -53,12 +54,22 @@ export function CapabilitiesPanel({
   onClose,
   capabilities,
   canManage,
+  workers = [],
   returnFocusRef,
 }: CapabilitiesPanelProps) {
   const { capabilities: list, loading, error, reload, create, remove } = capabilities;
-  const titleId = useId();
   const formErrorId = useId();
   const nameRef = useRef<HTMLInputElement | null>(null);
+
+  const workerCountByCapability = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const worker of workers) {
+      for (const cap of worker.inventory?.capabilities ?? []) {
+        map.set(cap, (map.get(cap) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [workers]);
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -114,25 +125,16 @@ export function CapabilitiesPanel({
   };
 
   return (
-    <Dialog label="Capabilities" onClose={onClose} initialFocus={nameRef} returnFocus={returnFocusRef}>
-        <div className="dialog-header">
-          <div className="dialog-heading">
-            <h2 className="dialog-title" id={titleId}>
-              Capabilities
-            </h2>
-            <p className="dialog-description">
-              A capability names an environment constraint a Harness cannot remove by itself.
-              Tasks may require a listed name; Workers report the ones they provide.
-            </p>
-          </div>
-          <IconButton
-            label="Close capabilities"
-            onClick={onClose}
-          >
-            <X size={16} aria-hidden="true" />
-          </IconButton>
-        </div>
-
+    <SettingsDialog
+      label="Capabilities"
+      icon={<SlidersHorizontal size={15} aria-hidden="true" />}
+      description="A capability names an environment constraint a Harness cannot remove by itself. Tasks may require a listed name; Workers report the ones they provide."
+      onClose={onClose}
+      onRefresh={() => void reload()}
+      busy={loading}
+      initialFocus={canManage ? nameRef : undefined}
+      returnFocus={returnFocusRef}
+    >
         <div className="dialog-body">
           {canManage ? (
             <form
@@ -225,6 +227,7 @@ export function CapabilitiesPanel({
                 <CapabilityRow
                   key={capability.name}
                   capability={capability}
+                  workerCount={workerCountByCapability.get(capability.name) ?? 0}
                   busy={removing === capability.name}
                   canRemove={canManage}
                   onRemove={() => {
@@ -235,17 +238,19 @@ export function CapabilitiesPanel({
             </ul>
           )}
         </div>
-    </Dialog>
+    </SettingsDialog>
   );
 }
 
 function CapabilityRow({
   capability,
+  workerCount = 0,
   busy,
   canRemove,
   onRemove,
 }: {
   readonly capability: Capability;
+  readonly workerCount?: number;
   readonly busy: boolean;
   readonly canRemove: boolean;
   readonly onRemove: () => void;
@@ -266,10 +271,11 @@ function CapabilityRow({
         <span className="settings-row-name mono">{capability.name}</span>
         <span className="settings-row-description">{capability.description}</span>
         <span
-          className="settings-row-created"
+          className="settings-row-created tabular"
           title={`Added ${formatTimestamp(capability.createdAtMs)}`}
         >
           Added {formatRelativeTime(capability.createdAtMs)}
+          {workerCount > 0 ? ` · ${workerCount} ${workerCount === 1 ? "worker" : "workers"}` : ""}
         </span>
       </div>
       {canRemove ? (

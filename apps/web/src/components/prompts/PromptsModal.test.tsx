@@ -604,8 +604,9 @@ describe("PromptsModal", () => {
       (screen.getByRole("textbox", { name: "Markdown" }) as HTMLTextAreaElement).value,
     ).toBe("# Draft kept in memory");
 
-    // Cancel discards the draft.
+    // Cancel on a dirty draft asks for confirmation before discarding.
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(screen.getByRole("button", { name: /Homelab · homelab Not set$/ })).toBeTruthy();
 
     // Delete confirmation focuses Cancel by default (UX-014).

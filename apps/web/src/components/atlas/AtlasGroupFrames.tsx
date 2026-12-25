@@ -90,7 +90,7 @@ function AtlasGroupFramesView({
                 {compact && <><span className="atlas-group-title" title={title}>{title}</span>{rollup}</>}
               </button>
               {!compact && <>
-                {!group.collapsed && <span className="atlas-group-title" title={title}>{title}</span>}
+                <span className="atlas-group-title" title={title}>{title}</span>
                 {rollup}
               </>}
             </div>

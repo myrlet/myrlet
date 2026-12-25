@@ -97,11 +97,17 @@ export function diskWarning(disk: DiskMetrics) {
   return ratio > .8 ? "critical" : ratio > .65 ? "warning" : undefined;
 }
 
+function memoryWarning(memory: WorkerMetricSample["memory"]) {
+  if (memory.usedBytes == null || !memory.capacityBytes || memory.capacityBytes <= 0) return;
+  const ratio = memory.usedBytes / memory.capacityBytes;
+  return ratio > 0.92 ? "critical" : ratio > 0.8 ? "warning" : undefined;
+}
+
 /** All capacity bars show use. Available disk space is a separate quantity. */
 export function workerUsage({ cpu, memory, disk }: WorkerMetricSample) {
   return [
     { label: "CPU", percent: ratioPercent(cpu.usageCores, cpu.capacityCores), amount: formatCores(cpu.usageCores) },
-    { label: "RAM", percent: ratioPercent(memory.usedBytes, memory.capacityBytes), amount: formatBytes(memory.usedBytes) },
+    { label: "RAM", percent: ratioPercent(memory.usedBytes, memory.capacityBytes), amount: formatBytes(memory.usedBytes), level: memoryWarning(memory) },
     { label: "Disk", percent: ratioPercent(diskUsedBytes(disk), disk.totalBytes),
       amount: disk.availableBytes == null ? "—" : `${formatBytes(disk.availableBytes)} free`, level: diskWarning(disk) },
   ];

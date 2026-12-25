@@ -210,8 +210,7 @@ describe("Atlas Task card information allocation", () => {
     } else {
       if (status === "running") {
         expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Round 9");
-        expect(view.container.querySelector(".triage-metrics")).toBeNull();
-        expect(view.container.querySelector(".triage-rounds")).toBeNull();
+        expect(textOf(view.container, ".card-round-number")).toBe("R9");
       } else expect(textOf(view.container, ".triage-rounds")).toBe("9 rounds");
       if (status === "idle") expect(view.getByText("176M · 99%").parentElement?.title).toContain("175,989,539 reported tokens");
     }
@@ -475,7 +474,7 @@ describe("Atlas Task card information allocation", () => {
     });
 
     const view = renderCard(dispatched, true);
-    expect(view.container.querySelector(".triage-body, .task-card-step")).toBeNull();
+    expect(view.container.querySelector(".triage-body")).toBeTruthy();
     expect(view.container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("3/5");
 
     const finished = {
@@ -527,7 +526,7 @@ describe("Atlas Task card information allocation", () => {
     );
 
 
-    expect(container.querySelector(".triage-owner, .triage-body, .triage-metrics")).toBeNull();
+    expect(container.querySelector(".triage-owner")).toBeTruthy();
     expect(container.querySelector(".atlas-node")?.getAttribute("style")).toContain("height: 120px");
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
     expect(textOf(container, ".task-card-status")).toBe("Last observed · Running");

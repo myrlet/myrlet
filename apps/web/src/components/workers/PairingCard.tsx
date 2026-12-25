@@ -75,10 +75,18 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
     <div className="pairing-card">
       <header className="pair-dialog-heading"><h2 id="pair-dialog-title" className="pairing-title">Pair a Worker</h2></header>
       {issued && command && showCode ? <div className="pairing-result">
-        <span className="field-label">Pairing code</span><div className="pairing-code-line"><strong className="pair-code">{issued.enrollmentCode}</strong>
-        <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span></div>
-        <span className="field-label">Enrollment command</span><div className="terminal-bar"><code className="terminal-command">{command}</code>
+        <span className="field-label">Pairing code</span>
+        <div className="pairing-code-line">
+          <strong className="pair-code">{issued.enrollmentCode}</strong>
+          <Button size="sm" onClick={() => onCopyText("pairing code", issued.enrollmentCode)}>Copy code</Button>
+          <span className="field-hint" title={formatTimestamp(issued.expiresAtMs)}>Expires in {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
+        </div>
+        <span className="field-label">Enrollment command</span>
+        <div className="terminal-bar"><code className="terminal-command">{command}</code>
           <Button ref={copyRef} size="sm" onClick={() => onCopyText("enrollment command", command)}>Copy command</Button></div>
+        <div className="pairing-action">
+          <Button size="sm" onClick={onClose}>Done</Button>
+        </div>
       </div> : <form className="pairing-controls" noValidate onSubmit={async e => {
         e.preventDefault(); if (busy) return;
         const ttlSeconds = Number(lifetime);
@@ -88,7 +96,17 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         catch (reason) { setError(describeIssueError(reason)); }
       }}>
         {seenCode.current && <p className="pairing-description">The previous code expired. Generate another to pair this host.</p>}
-        <label className="field"><span className="field-label">Code lifetime (seconds)</span><input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/></label>
+        <label className="field">
+          <span className="field-label">Code lifetime (seconds)</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/>
+            <div className="flex items-center gap-1" role="group" aria-label="Lifetime presets">
+              {([["10m", "600"], ["30m", "1800"], ["1h", "3600"]] as const).map(([label, secs]) => (
+                <Button key={secs} size="sm" variant={lifetime === secs ? "primary" : "ghost"} disabled={busy} onClick={() => setLifetime(secs)}>{label}</Button>
+              ))}
+            </div>
+          </div>
+        </label>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="ABCDEFGHJKMNPQRT" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         {error && <p role="alert" className="alert alert-error">{error}</p>}
         <div className="pairing-action"><Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? "Generating…" : "Generate Pairing Code"}</Button></div>

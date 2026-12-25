@@ -81,7 +81,7 @@ describe("TaskGraphView relation framing", () => {
     const view = renderGraph(TASKS, { current: null }, { selectedTaskId: null });
     const toolbar = view.getByRole("toolbar", { name: "Dependency graph controls" });
     const map = view.getByRole("button", { name: "Minimap" });
-    expect(toolbar.querySelectorAll("button")).toHaveLength(6);
+    expect(toolbar.querySelectorAll("button")).toHaveLength(7);
     fireEvent.click(view.getByRole("button", { name: "More canvas tools" }));
     expect(view.getByRole("button", { name: "Arrange tasks" }).hasAttribute("aria-disabled")).toBe(false);
     expect(view.getByRole("button", { name: "Related nodes" }).getAttribute("aria-disabled")).toBe("true");
@@ -543,7 +543,7 @@ describe("TaskGraphView narrow stage", () => {
   });
 
   it("switches to the compact list when the stage reaches the narrow breakpoint", async () => {
-    const view = renderNarrow(linked, 1024, 900);
+    const view = renderNarrow(linked, 800, 900);
     await settle(30);
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);

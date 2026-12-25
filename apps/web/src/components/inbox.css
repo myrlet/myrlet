@@ -32,6 +32,10 @@
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 .inbox-item[data-open] { background: var(--bg-canvas); }
+.inbox-item[data-state="Pending"] {
+  background: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border-subtle));
+}
 .inbox-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

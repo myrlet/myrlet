@@ -111,12 +111,13 @@ export function WorkerDetailCanvas({
       onUpdateWorker,
     });
   const detail = useWorkerDetail(worker.workerId, onFetchWorkerDetail, `${refreshRevision}/${workerRevision}`);
-  const [json, setJson] = useState(false);
+  const [activeTool, setActiveTool] = useState<"json" | "edit" | null>(null);
+  const json = activeTool === "json";
+  const editing = activeTool === "edit";
   const { copied, flash: flashCopied } = useCopyFeedback();
   useEffect(() => {
-    void detail.loadOnce();
-  }, [detail.loadOnce]);
-  const [editing, setEditing] = useState(false);
+    if (canManage) void detail.loadOnce();
+  }, [canManage, detail.loadOnce]);
   const [draftName, setDraftName] = useState(worker.name ?? "");
   const [draftTier, setDraftTier] = useState<PermissionTier>(worker.permissionTier);
 
@@ -127,15 +128,27 @@ export function WorkerDetailCanvas({
   const canApprove = canManage && !worker.revoked && worker.approval === "pending";
   const canEdit = canManage && !worker.revoked;
   const taskCount = tasks.filter((task) => task.claimedWorkerId === worker.workerId).length;
+  const editDirty = draftName.trim() !== (worker.name ?? "").trim() || draftTier !== worker.permissionTier;
 
   const openEdit = (): void => {
     setDraftName(worker.name ?? "");
     setDraftTier(worker.permissionTier);
     cancel();
-    setEditing((current) => !current);
+    setActiveTool((current) => (current === "edit" ? null : "edit"));
+  };
+
+  const openJson = (): void => {
+    cancel();
+    setActiveTool((current) => (current === "json" ? null : "json"));
+  };
+
+  const requestAction = (action: "rotate" | "revoke"): void => {
+    setActiveTool(null);
+    request(action);
   };
 
   const saveEdit = async (): Promise<void> => {
+    if (!editDirty) return;
     const name = draftName.trim();
     const body: WorkerUpdateRequest = {};
     if (name !== "") {
@@ -145,7 +158,7 @@ export function WorkerDetailCanvas({
       body.permissionTier = draftTier;
     }
     if (await update(body)) {
-      setEditing(false);
+      setActiveTool(null);
     }
   };
 
@@ -195,6 +208,21 @@ export function WorkerDetailCanvas({
           />
         </div>
         <div className="worker-detail-actions">
+          {canApprove ? (
+            <Button
+              size="sm" variant="primary"
+              aria-label={`Approve ${worker.workerId}`}
+              disabled={busy}
+              onClick={() => void approve()}
+            >
+              Approve
+            </Button>
+          ) : null}
+          {worker.revoked && canManage && (
+            <Button size="sm" onClick={onOpenPairing}>
+              Pair again
+            </Button>
+          )}
           {onFocusWorker === undefined ? null : (
             <Button
               size="sm" variant="primary" className="worker-view-tasks"
@@ -204,14 +232,43 @@ export function WorkerDetailCanvas({
               View tasks ({taskCount}) <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
             </Button>
           )}
-          <Button size="sm" onClick={() => setJson(true)}>
+          {canEdit ? (
+            <Button
+              size="sm" className="worker-edit-action"
+              aria-label="Edit"
+              title="Edit worker"
+              data-active={editing ? "true" : undefined}
+              aria-expanded={editing}
+              aria-controls="worker-edit-form"
+              disabled={busy}
+              onClick={openEdit}
+            >
+              <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+              <span>Edit</span>
+            </Button>
+          ) : null}
+          <Button size="sm" onClick={openJson}>
             <Braces size={13} />
             JSON
           </Button>
+          {canEdit && (
+            <DetailActionMenu label="More actions">
+              <MenuItem className="activity-overflow-item" disabled={busy} onClick={() => requestAction("rotate")}>
+                Rotate credential
+              </MenuItem>
+              <MenuItem
+                className="activity-overflow-item danger-option"
+                disabled={busy}
+                onClick={() => requestAction("revoke")}
+              >
+                Revoke
+              </MenuItem>
+            </DetailActionMenu>
+          )}
         </div>
       </header>
       {json && (
-        <WorkerDialog title="Worker JSON" close={() => setJson(false)}>
+        <WorkerDialog title="Worker JSON" close={() => setActiveTool(null)}>
           <JsonViewer label="Worker JSON" value={detail.detail ?? worker} onCopyText={onCopyText} />
         </WorkerDialog>
       )}
@@ -222,7 +279,7 @@ export function WorkerDetailCanvas({
       ) : null}
 
       {editing && canEdit ? (
-        <WorkerDialog title="Edit worker" close={() => setEditing(false)}>
+        <WorkerDialog title="Edit worker" close={() => setActiveTool(null)}>
           {error && <p role="alert">{error}</p>}
           <WorkerEditForm
             workerId={worker.workerId}
@@ -230,11 +287,12 @@ export function WorkerDetailCanvas({
             onDraftNameChange={setDraftName}
             draftTier={draftTier}
             onDraftTierChange={setDraftTier}
+            dirty={editDirty}
             busy={busy}
             onSubmit={() => {
               void saveEdit();
             }}
-            onCancel={() => setEditing(false)}
+            onCancel={() => setActiveTool(null)}
           />
         </WorkerDialog>
       ) : null}
@@ -295,52 +353,6 @@ export function WorkerDetailCanvas({
             : `${capacity} slots last reported`}
         <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />
       </section>
-      {(canApprove || (worker.revoked && canManage) || canEdit) && <div className="worker-detail-actions">
-        {canApprove ? (
-          <Button
-            size="sm" variant="primary"
-            aria-label={`Approve ${worker.workerId}`}
-            disabled={busy}
-            onClick={() => void approve()}
-          >
-            Approve
-          </Button>
-        ) : null}
-        {worker.revoked && canManage && (
-          <Button size="sm" onClick={onOpenPairing}>
-            Pair again
-          </Button>
-        )}
-        {canEdit ? (
-          <Button
-            size="sm" className="worker-edit-action"
-            aria-label="Edit"
-            title="Edit worker"
-            data-active={editing ? "true" : undefined}
-            aria-expanded={editing}
-            aria-controls="worker-edit-form"
-            disabled={busy}
-            onClick={openEdit}
-          >
-            <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-            <span>Edit</span>
-          </Button>
-        ) : null}
-        {canEdit && (
-          <DetailActionMenu label="More actions">
-            <MenuItem className="activity-overflow-item" disabled={busy} onClick={() => request("rotate")}>
-              Rotate credential
-            </MenuItem>
-            <MenuItem
-              className="activity-overflow-item danger-option"
-              disabled={busy}
-              onClick={() => request("revoke")}
-            >
-              Revoke
-            </MenuItem>
-          </DetailActionMenu>
-        )}
-      </div>}
       <WorkerMetricsSection worker={worker} online={online} />
 
       <div className="fleet-lower">

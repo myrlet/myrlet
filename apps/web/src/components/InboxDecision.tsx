@@ -54,7 +54,7 @@ export function InboxDecision({ message, form, drafts, disabled, submitting, err
               checked={!writing && draft.choice === choice.id}
               onChange={() => update({ custom: false, choice: choice.id })} />
             <span>{choice.label}</span>
-            {i < 2 && <Kbd decorative>{i + 1}</Kbd>}
+            {i < 9 && <Kbd decorative>{i + 1}</Kbd>}
           </label>
         ))}
       </div>

@@ -134,7 +134,7 @@ export function ActivityRounds({ entries, rounds, task, clientRef, onCopyText, l
   const history = useMemo(() => new Map(rounds.map(round => [round.number, round])), [rounds]);
   const seenLiveOpen = useRef(new Set<number>());
   const [openSummaries, setOpenSummaries] = useState<ReadonlySet<number>>(() => new Set());
-  if (latest == null || (sections.length === 1 && (latest <= 1 || sections[0].first.roundNumber == null))) {
+  if (latest == null || (sections.length === 1 && sections[0].first.roundNumber == null)) {
     return entries.map(children);
   }
   return sections.map(({ first, lastSeq, rows, count, errors, shellCount, readCount, trigger, message }, index) => {
@@ -229,17 +229,6 @@ export function ActivityRounds({ entries, rounds, task, clientRef, onCopyText, l
                   <span>{duration}</span>
                 </span>
               )}
-            </span>
-          </div>
-          {triggerLine && (
-            <p className="activity-round-trigger" title={triggerLine}>
-              <CornerDownRight size={12} aria-hidden />
-              <span>{triggerLine}</span>
-            </p>
-          )}
-          {preview && (
-            <p className="activity-round-outcome">
-              {preview}
               {canShowSummary && (
                 <button
                   type="button"
@@ -254,9 +243,20 @@ export function ActivityRounds({ entries, rounds, task, clientRef, onCopyText, l
                     });
                   }}
                 >
-                  {summaryOpen ? "Hide full" : "Full result"}
+                  {summaryOpen ? "Hide plan & result" : "Plan & result"}
                 </button>
               )}
+            </span>
+          </div>
+          {triggerLine && (
+            <p className="activity-round-trigger" title={triggerLine}>
+              <CornerDownRight size={12} aria-hidden />
+              <span>{triggerLine}</span>
+            </p>
+          )}
+          {preview && (
+            <p className="activity-round-outcome">
+              {preview}
             </p>
           )}
         </header>

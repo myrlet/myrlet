@@ -45,7 +45,7 @@ import { dependencyPeersOf } from "../model/taskDependencyHighlight";
 import { buildTaskRelationIndex, relatedTaskIds, type TaskRelationIndex } from "../model/taskRelations";
 
 const DEFAULT_METRICS = { width: NODE_WIDTH, compactHeight: NODE_HEIGHT_COMPACT, standardHeight: NODE_HEIGHT };
-const COMPACT_STAGE_WIDTH = 1200;
+const COMPACT_STAGE_WIDTH = 840;
 const NO_EDGES: readonly AtlasEdge[] = [];
 const NO_TASKS: readonly SnapshotTaskSummary[] = [];
 

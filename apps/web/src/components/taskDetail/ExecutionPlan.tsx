@@ -171,7 +171,7 @@ function PlanStepList({
   </>;
 }
 
-export function StepMeter({ report }: { report: ReturnType<typeof stepReport> }) {
+function StepMeter({ report }: { report: ReturnType<typeof stepReport> }) {
   const { steps, done, skipped, completedSteps, historical } = report;
   const weighted = steps.every(hasStepEstimate);
   const widthLabel = weighted ? "Segment width follows estimated minutes per step" : "Step estimates incomplete; sized by step count";

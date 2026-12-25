@@ -1,13 +1,13 @@
 import "../shared/ui/settings-dialog.css";
-import { Button, IconButton } from "../shared/ui/Button";
+import { Button } from "../shared/ui/Button";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { RefreshCw, X } from "lucide-react";
+import { Webhook } from "lucide-react";
 import type { HubClient } from "../api/client";
 import type { WebhookDeliveryReceipt, WebhookTestResponse } from "../api/types";
 import { HubApiError } from "../api/http";
 import { describeHubError } from "../api/errors";
 import { formatCompactDateTime, formatTimestamp } from "../format";
-import { Dialog } from "../shared/ui/Dialog";
+import { SettingsDialog } from "../shared/ui/SettingsDialog";
 import { WebhookListSkeleton } from "../shared/ui/Skeleton";
 
 function Outcome({ receipt }: { receipt: WebhookTestResponse }) {
@@ -75,15 +75,15 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
       if (!controller.signal.aborted) setSending(false);
     }
   }
-  return <Dialog label="Webhooks & deliveries" onClose={onClose} returnFocus={returnFocusRef}>
-    <header className="dialog-header">
-      <div className="dialog-heading">
-        <h2 className="dialog-title">Webhooks &amp; deliveries</h2>
-        <p className="dialog-description">Unified Standard Webhooks deliveries across static hub.yaml endpoints, connectivity tests, and dynamic MCP Events subscriptions. The most recent 50 completed receipts since Hub startup are kept in memory, newest first; manage static endpoints in hub.yaml.</p>
-      </div>
-      <IconButton label="Refresh deliveries" disabled={loading} onClick={() => refresh(n => n + 1)}><RefreshCw size={15} /></IconButton>
-      <IconButton label="Close webhooks" onClick={onClose}><X size={16} /></IconButton>
-    </header>
+  return <SettingsDialog
+    label="Webhooks & deliveries"
+    icon={<Webhook size={15} aria-hidden="true" />}
+    description="Unified Standard Webhooks deliveries across static hub.yaml endpoints, connectivity tests, and dynamic MCP Events subscriptions. The most recent 50 completed receipts since Hub startup are kept in memory, newest first; manage static endpoints in hub.yaml."
+    onClose={onClose}
+    onRefresh={() => refresh(n => n + 1)}
+    busy={loading}
+    returnFocus={returnFocusRef}
+  >
     <div className="dialog-body webhook-body">
       {canTest && <div>
         <label htmlFor="webhook-id">Webhook ID</label>
@@ -109,5 +109,5 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
         </article>)}
       </section>
     </div>
-  </Dialog>;
+  </SettingsDialog>;
 }

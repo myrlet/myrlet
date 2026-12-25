@@ -100,10 +100,11 @@ interface TimelineProps {
   selectedTaskId?: string | null;
   onOpen?: (id: string, history?: string[]) => void;
   onHover?: (id: string | null) => void;
+  onToggleWaiting?: () => void;
   relation?: (id: string) => string | undefined;
 }
 
-export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, relation }: TimelineProps) {
+export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, onToggleWaiting, relation }: TimelineProps) {
   const axis = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const { connected, observations, timelineWindow, setTimelineWindow, byId, messages = [] } = useDispatchFacts();
@@ -205,6 +206,8 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
     }
     return map;
   }, [hours, messages, since, now]);
+  const mix = slotMix(workers, tasks);
+  const waitingCount = tasks.filter(t => !t.archivedAtMs && (t.status === "queued" || t.status === "held")).length;
   return <section className="slot-timeline" aria-label="Slot timeline" data-timed={!!hours || undefined}>
     <div className="timeline-tools">
       <button aria-pressed={!hours} onClick={() => setTimelineWindow(0)}>Slots</button>
@@ -219,8 +222,21 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
         {hasPoints && <span className="timeline-stale">○ Start only · end unknown</span>}
         <span className="timeline-key">{["Running", "Idle", "Failed"].map(state =>
           intervals.some(row => !row.point && row.state === state) && <i key={state} data-key={state}>{state}</i>)}</span></>}
+      {(waitingCount > 0 || mix.slots > 0) && (
+        <span className="timeline-queue-strip tabular" aria-label="Queue and slot summary">
+          {waitingCount > 0 && (onToggleWaiting ? (
+            <button type="button" className="timeline-waiting-btn" onClick={onToggleWaiting}>
+              Waiting <strong>{waitingCount}</strong>
+            </button>
+          ) : (
+            <span>Waiting <strong>{waitingCount}</strong></span>
+          ))}
+          {mix.slots > 0 && <span>Slots <strong>{mix.occupied}/{mix.slots}</strong></span>}
+        </span>
+      )}
     </div>
-    <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={slotMix(workers, tasks).slots} since={since} now={now}>
+    <div className="timeline-body-wrap">
+    <TimelinePlot incomplete={incomplete || !showTime} plot={concurrency(intervals, since, now)} capacity={mix.slots} since={since} now={now}>
       <div className="timeline-axis">
         {!hours ? <span className="timeline-slots-head">
           <span>Slot · Task</span><span className="dock-updated">Last update</span>
@@ -260,14 +276,15 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
             }
             return <div className="timeline-lane" key={key} data-task-id={claim?.id} data-status={claim?.status}
               ref={claim ? observeCard : undefined} data-relation={claim && relation?.(claim.id)}
-              onMouseEnter={() => onHover?.(claim?.id ?? null)} onMouseLeave={() => onHover?.(null)}>
+              onMouseEnter={() => onHover?.(claim?.id ?? null)}
+              onMouseLeave={() => onHover?.(null)}>
               <span className="timeline-label">
                 {claim ? <button type="button" className="slot-open" aria-pressed={claim.id === selectedTaskId}
                   onFocus={() => onHover?.(claim.id)} onBlur={() => onHover?.(null)} onClick={() => onOpen?.(claim.id, order)}>
                   <span className="slot-number">{label}</span>
                   {!hours && <span className="dock-identity truncate" aria-hidden="true">{claim.handle ? `@${claim.handle}` : `#${claim.id.slice(-6)}`}</span>}
                   <span className="slot-title" title={claim.title}>{claim.title || claim.id}</span>
-                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim.status} stale={worker.online && (!connected || !claim.workerOnline)} />}
+                  {isTaskTerminal(claim) ? <span>Claim held</span> : <TaskCardStatus state={claim.status} stale={!worker.online || !connected || !claim.workerOnline} />}
                   {!hours && <time className="dock-updated" dateTime={new Date(claim.updatedAtMs).toISOString()}>{formatCompactDateTime(claim.updatedAtMs)}</time>}
                 </button> : <SlotHistory label={label} intervals={intervals} onOpen={onOpen} />}
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"
@@ -289,5 +306,6 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, r
         </section>;
       })}
     </TimelinePlot>
+    </div>
   </section>;
 }

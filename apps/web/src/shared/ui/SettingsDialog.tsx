@@ -1,8 +1,23 @@
 import "./settings-dialog.css";
-import { useRef, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useRef, type ReactNode, type RefObject } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
 import { Dialog } from "./Dialog";
+
+export interface SettingsNavItem {
+  readonly id: string;
+  readonly label: string;
+  readonly group: "Workspace" | "Security";
+  readonly icon: ReactNode;
+}
+
+export interface SettingsWorkbenchNavValue {
+  readonly activeId: string;
+  readonly items: readonly SettingsNavItem[];
+  readonly onSelect: (id: string) => void;
+}
+
+export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavValue | null>(null);
 
 export function SettingsDialog({ label, description, icon, meta, wide, onRefresh, busy, onClose,
   initialFocus, returnFocus, closeRef, error, children, compact }: {
@@ -23,9 +38,16 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
 }) {
   const fallback = useRef<HTMLButtonElement>(null);
   const close = closeRef ?? fallback;
-  return (
-    <Dialog label={label} onClose={onClose} initialFocus={initialFocus ?? close} returnFocus={returnFocus}
-      className={wide ? `dialog-panel settings-dialog${compact ? " settings-compact" : ""}` : "dialog-panel"}>
+  const nav = useContext(SettingsWorkbenchNavContext);
+  const useWorkbench = nav !== null;
+  const groups = useWorkbench
+    ? (["Workspace", "Security"] as const)
+        .map((group) => ({ group, items: nav.items.filter((item) => item.group === group) }))
+        .filter((entry) => entry.items.length > 0)
+    : [];
+
+  const mainContent = (
+    <div className="settings-workbench-pane">
       <header className="dialog-header">
         {icon}
         <div className="dialog-heading">
@@ -47,6 +69,42 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
         </div>
       </div>}
       {children}
+    </div>
+  );
+
+  return (
+    <Dialog label={label} onClose={onClose} initialFocus={initialFocus ?? close} returnFocus={returnFocus}
+      className={useWorkbench
+        ? "dialog-panel settings-dialog settings-workbench"
+        : wide
+          ? `dialog-panel settings-dialog${compact ? " settings-compact" : ""}`
+          : "dialog-panel"}>
+      {useWorkbench ? (
+        <div className="settings-workbench-layout">
+          <nav className="settings-workbench-nav" aria-label="Settings sections">
+            {groups.map(({ group, items }) => (
+              <div key={group} className="settings-workbench-group">
+                <div className="settings-workbench-group-label">{group}</div>
+                {items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="settings-workbench-nav-item"
+                    aria-current={nav.activeId === item.id ? "page" : undefined}
+                    onClick={() => nav.onSelect(item.id)}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+          {mainContent}
+        </div>
+      ) : (
+        mainContent
+      )}
     </Dialog>
   );
 }
