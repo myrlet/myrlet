@@ -512,3 +512,91 @@ async fn partial_filter_patches_merge_without_clobbering_other_fields() {
     assert_eq!(merged["taskId"], "0000000000000003");
     assert_eq!(merged["workerId"], "0000000000000002");
 }
+
+#[tokio::test]
+async fn dynamic_webhook_headers_validate_redact_apply_and_clear() {
+    let (base, mut seen) = start_mock().await;
+    let hub = start_with_config(|_| {}).await;
+    let create_body = json!({
+        "id": "headed",
+        "url": format!("{base}/headed"),
+        "events": ["inbox.attention_required"],
+        "headers": {
+            "X-Tenant": "secret-tenant-value",
+            "X-API-Key": "secret-api-key",
+        },
+    })
+    .to_string();
+    let (status, created) = hub
+        .post_admin("/v1/webhooks", None, Some(&create_body))
+        .await;
+    assert_eq!(status, 201, "{created}");
+    assert_eq!(
+        created["headerNames"],
+        json!(["X-API-Key", "X-Tenant"]),
+        "{created}"
+    );
+    let rendered = created.to_string();
+    for leaked in ["secret-tenant-value", "secret-api-key"] {
+        assert!(!rendered.contains(leaked), "{leaked}: {rendered}");
+    }
+    let (_, listed) = hub.get_admin("/v1/webhooks").await;
+    assert_eq!(
+        listed["webhooks"][0]["headerNames"],
+        json!(["X-API-Key", "X-Tenant"])
+    );
+    assert!(!listed.to_string().contains("secret-api-key"));
+
+    for invalid in [
+        json!({"Host": "example.com"}),
+        json!({"Content-Type": "text/plain"}),
+        json!({"X-A": "1", "x-a": "2"}),
+        json!({"X-A": "1", "X-B": "2", "X-C": "3"}),
+        json!({"Bad Name": "v"}),
+        json!({"X-A": "line\nbreak"}),
+        json!({"X-A": ""}),
+    ] {
+        let body = json!({
+            "id": "invalid",
+            "url": format!("{base}/invalid"),
+            "events": ["task.failed"],
+            "headers": invalid,
+        })
+        .to_string();
+        let (status, response) = hub.post_admin("/v1/webhooks", None, Some(&body)).await;
+        assert_eq!(status, 400, "{invalid}: {response}");
+    }
+
+    let (status, tested) = hub.post_admin("/v1/webhooks/headed/test", None, None).await;
+    assert_eq!(status, 200, "{tested}");
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.header("x-api-key"), Some("secret-api-key"));
+    assert_eq!(captured.header("x-tenant"), Some("secret-tenant-value"));
+    assert_eq!(captured.json()["name"], "webhook.test");
+    assert_quiet(&mut seen).await;
+
+    let (status, replaced) = hub
+        .patch_admin(
+            "/v1/webhooks/headed",
+            Some(r#"{"headers":{"X-Only":"one"}}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{replaced}");
+    assert_eq!(replaced["headerNames"], json!(["X-Only"]));
+
+    let (status, patched) = hub
+        .patch_admin(
+            "/v1/webhooks/headed",
+            Some(r#"{"headersPatch":{"set":{"X-Second":"two"},"clear":["X-Only"]}}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{patched}");
+    assert_eq!(patched["headerNames"], json!(["X-Second"]));
+
+    let (status, cleared) = hub
+        .patch_admin("/v1/webhooks/headed", Some(r#"{"headers":null}"#))
+        .await;
+    assert_eq!(status, 200, "{cleared}");
+    assert_eq!(cleared["headerNames"], json!([]));
+    let _ = hub.delete_admin("/v1/webhooks/headed").await;
+}

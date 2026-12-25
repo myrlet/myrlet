@@ -4,7 +4,7 @@
 //! One fact is owned here: which `webhooks` entries `hub.yaml` accepts and how an unsafe URL
 //! or subscription is rejected at startup. Delivery behavior lives in the parent module.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use protocol::{EventFilter, EventName, SpaceId, TaskId, WebhookSigningKey, WorkerId};
@@ -52,13 +52,14 @@ pub struct Webhook {
     pub url: String,
     pub secret: Option<Secret>,
     pub bearer_token: Option<Secret>,
+    pub headers: BTreeMap<String, Secret>,
     pub events: Vec<EventName>,
     pub filter: EventFilter,
     pub enabled: bool,
 }
 
 /// One `webhooks` entry exactly as written in `hub.yaml`.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawWebhook {
     pub id: String,
@@ -67,6 +68,8 @@ pub struct RawWebhook {
     pub secret: Option<String>,
     #[serde(default)]
     pub bearer_token: Option<String>,
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     pub events: Vec<String>,
     #[serde(default)]
     pub space_id: Option<String>,
@@ -76,6 +79,32 @@ pub struct RawWebhook {
     pub worker_id: Option<String>,
     #[serde(default = "enabled_by_default")]
     pub enabled: bool,
+}
+
+impl fmt::Debug for RawWebhook {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers = self
+            .headers
+            .keys()
+            .map(|name| (name.as_str(), "<redacted>"))
+            .collect::<BTreeMap<_, _>>();
+        formatter
+            .debug_struct("RawWebhook")
+            .field("id", &self.id)
+            .field("url", &self.url)
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("headers", &headers)
+            .field("events", &self.events)
+            .field("space_id", &self.space_id)
+            .field("task_id", &self.task_id)
+            .field("worker_id", &self.worker_id)
+            .field("enabled", &self.enabled)
+            .finish()
+    }
 }
 
 fn enabled_by_default() -> bool {
@@ -113,11 +142,14 @@ pub fn validate(raw: Vec<RawWebhook>) -> Result<Vec<Webhook>, String> {
             .map_err(|reason| format!("{label}.{reason}"))?;
         let bearer_token = parse_bearer_value(item.bearer_token.as_deref())
             .map_err(|reason| format!("{label}.{reason}"))?;
+        let headers =
+            parse_headers_map(&item.headers).map_err(|reason| format!("{label}.{reason}"))?;
         webhooks.push(Webhook {
             id: item.id,
             url: item.url,
             secret,
             bearer_token,
+            headers,
             events,
             filter,
             enabled: item.enabled,
@@ -193,6 +225,17 @@ pub(crate) fn parse_secret_value(raw: Option<&str>) -> Result<Option<Secret>, St
         }
         Some(value) => Ok(Some(Secret(value.as_bytes().to_vec()))),
     }
+}
+
+/// Validate one custom header map and wrap its values as redacted secrets.
+pub(crate) fn parse_headers_map(
+    raw: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Secret>, String> {
+    protocol::validate_webhook_headers(raw)?;
+    Ok(raw
+        .iter()
+        .map(|(name, value)| (name.clone(), Secret::from_bytes(value.as_bytes().to_vec())))
+        .collect())
 }
 
 /// Validate one optional dynamic webhook bearer token; values are never echoed.

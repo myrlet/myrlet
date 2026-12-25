@@ -11,7 +11,7 @@ use axum::Json;
 use protocol::{
     CreateWebhookRequest, DeleteWebhookResponse, UpdateWebhookRequest, WebhookListResponse,
 };
-use store::{NewWebhook, SecretUpdate, WebhookFilterUpdate, WebhookUpdate};
+use store::{HeadersUpdate, NewWebhook, SecretUpdate, WebhookFilterUpdate, WebhookUpdate};
 
 use crate::auth::require_admin;
 use crate::config::MAX_BODY_BYTES;
@@ -115,6 +115,8 @@ pub async fn create_webhook(
         let bearer_token = parse_bearer_value(request.bearer_token.as_deref())
             .map_err(invalid)?
             .map(|token| token.bytes().to_vec());
+        let headers = request.headers.unwrap_or_default();
+        protocol::validate_webhook_headers(&headers).map_err(invalid)?;
         let stored = state
             .store
             .create_webhook(
@@ -126,6 +128,7 @@ pub async fn create_webhook(
                     enabled: request.enabled,
                     secret,
                     bearer_token,
+                    headers,
                 },
                 now_ms(),
             )
@@ -172,6 +175,7 @@ pub async fn update_webhook(
         };
         let secret = secret_update(request.secret, false)?;
         let bearer_token = secret_update(request.bearer_token, true)?;
+        let headers = headers_update(request.headers_patch, request.headers)?;
         let stored = state
             .store
             .update_webhook(
@@ -183,6 +187,7 @@ pub async fn update_webhook(
                     enabled: request.enabled,
                     secret,
                     bearer_token,
+                    headers,
                 },
                 now_ms(),
             )
@@ -190,6 +195,41 @@ pub async fn update_webhook(
         Ok(Json(stored_webhook_record(&stored)).into_response())
     })
     .await
+}
+
+fn headers_update(
+    patch: Option<protocol::WebhookHeadersPatch>,
+    replace: Option<Option<std::collections::BTreeMap<String, String>>>,
+) -> Result<HeadersUpdate, ApiError> {
+    if let Some(patch) = patch {
+        if patch.is_empty() {
+            return Err(invalid(
+                "webhook headers patch must set or clear at least one header",
+            ));
+        }
+        if !patch.set.is_empty() {
+            protocol::validate_webhook_headers(&patch.set).map_err(invalid)?;
+        }
+        for name in &patch.clear {
+            if !protocol::is_webhook_header_name(name)
+                || protocol::is_reserved_webhook_header_name(name)
+            {
+                return Err(invalid("headers contains an invalid header name"));
+            }
+        }
+        return Ok(HeadersUpdate::Patch {
+            set: patch.set,
+            clear: patch.clear,
+        });
+    }
+    match replace {
+        None => Ok(HeadersUpdate::Keep),
+        Some(None) => Ok(HeadersUpdate::Clear),
+        Some(Some(headers)) => {
+            protocol::validate_webhook_headers(&headers).map_err(invalid)?;
+            Ok(HeadersUpdate::Replace(headers))
+        }
+    }
 }
 
 fn secret_update(value: Option<Option<String>>, bearer: bool) -> Result<SecretUpdate, ApiError> {

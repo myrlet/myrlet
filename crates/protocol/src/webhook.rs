@@ -4,6 +4,7 @@
 //! A receipt carries delivery metadata and a coarse error reason only. It never contains a
 //! webhook secret, request body, target URL, or response body.
 
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,80 @@ use crate::{EventName, SpaceId, TaskId, WorkerId};
 pub const MAX_WEBHOOK_ID_CHARS: usize = 64;
 /// Synthetic event name sent only by the explicit Admin connectivity test.
 pub const WEBHOOK_TEST_EVENT: &str = "webhook.test";
+/// Maximum custom static headers accepted on one webhook.
+pub const MAX_WEBHOOK_HEADERS: usize = 2;
+/// Maximum custom header name length in UTF-8 bytes.
+pub const MAX_WEBHOOK_HEADER_NAME_BYTES: usize = 64;
+/// Maximum custom header value length in UTF-8 bytes.
+pub const MAX_WEBHOOK_HEADER_VALUE_BYTES: usize = 512;
+
+const RESERVED_WEBHOOK_HEADERS: &[&str] = &[
+    "host",
+    "content-type",
+    "content-length",
+    "authorization",
+    "webhook-id",
+    "webhook-timestamp",
+    "webhook-signature",
+    "x-mcp-subscription-id",
+];
+
+/// Whether `raw` is a syntactically valid custom webhook header name
+/// (`[A-Za-z0-9-]+`, 1..=64 bytes).
+pub fn is_webhook_header_name(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_WEBHOOK_HEADER_NAME_BYTES
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
+/// Whether `raw` collides case-insensitively with a header the dispatcher reserves.
+pub fn is_reserved_webhook_header_name(raw: &str) -> bool {
+    RESERVED_WEBHOOK_HEADERS
+        .iter()
+        .any(|reserved| raw.eq_ignore_ascii_case(reserved))
+}
+
+/// Whether `value` is a valid custom webhook header value: 1..=512 UTF-8 bytes with no
+/// control characters (so CR/LF injection is rejected).
+pub fn is_webhook_header_value(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= MAX_WEBHOOK_HEADER_VALUE_BYTES
+        && !value.chars().any(char::is_control)
+}
+
+/// Validate one complete custom webhook header map using the shared static/dynamic rule.
+pub fn validate_webhook_headers(headers: &BTreeMap<String, String>) -> Result<(), String> {
+    if headers.len() > MAX_WEBHOOK_HEADERS {
+        return Err(format!(
+            "headers may contain at most {MAX_WEBHOOK_HEADERS} entries"
+        ));
+    }
+    let mut seen = HashSet::new();
+    for (name, value) in headers {
+        if !is_webhook_header_name(name) {
+            return Err(format!(
+                "headers contains an invalid header name: names match [A-Za-z0-9-]+ and are 1..={MAX_WEBHOOK_HEADER_NAME_BYTES} bytes"
+            ));
+        }
+        if is_reserved_webhook_header_name(name) {
+            return Err(format!("headers contains a reserved header name: {name}"));
+        }
+        let lower = name.to_ascii_lowercase();
+        if !seen.insert(lower) {
+            return Err("headers contains a duplicate header name".to_owned());
+        }
+        if !is_webhook_header_value(value) {
+            return Err(format!(
+                "headers contains an invalid value for {name}: values are 1..={MAX_WEBHOOK_HEADER_VALUE_BYTES} UTF-8 bytes without control characters"
+            ));
+        }
+    }
+    Ok(())
+}
 
 /// Whether `raw` is a valid `hub.yaml` webhook identifier.
 pub fn is_webhook_id(raw: &str) -> bool {
@@ -59,6 +134,9 @@ pub struct WebhookRecord {
     pub enabled: bool,
     pub has_secret: bool,
     pub has_bearer_token: bool,
+    /// Sorted custom static header names; values are never returned.
+    #[serde(default)]
+    pub header_names: Vec<String>,
     pub source: WebhookSource,
     /// Creation time for a SQLite dynamic entry; `null` for a static `hub.yaml` entry.
     pub created_at_ms: Option<i64>,
@@ -97,6 +175,15 @@ pub struct CreateWebhookRequest {
     pub secret: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bearer_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<BTreeMap<String, String>>,
+}
+
+fn redacted_header_map(headers: &BTreeMap<String, String>) -> BTreeMap<&str, &str> {
+    headers
+        .keys()
+        .map(|name| (name.as_str(), "<redacted>"))
+        .collect()
 }
 
 impl fmt::Debug for CreateWebhookRequest {
@@ -115,7 +202,34 @@ impl fmt::Debug for CreateWebhookRequest {
                 "bearer_token",
                 &self.bearer_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("headers", &self.headers.as_ref().map(redacted_header_map))
             .finish()
+    }
+}
+
+/// Incremental header change used by the CLI for `--header-stdin` and `--clear-header`.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebhookHeadersPatch {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<String>,
+}
+
+impl fmt::Debug for WebhookHeadersPatch {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("WebhookHeadersPatch")
+            .field("set", &redacted_header_map(&self.set))
+            .field("clear", &self.clear)
+            .finish()
+    }
+}
+
+impl WebhookHeadersPatch {
+    pub fn is_empty(&self) -> bool {
+        self.set.is_empty() && self.clear.is_empty()
     }
 }
 
@@ -160,6 +274,14 @@ pub struct UpdateWebhookRequest {
         skip_serializing_if = "Option::is_none"
     )]
     pub bearer_token: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::api::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub headers: Option<Option<BTreeMap<String, String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers_patch: Option<WebhookHeadersPatch>,
 }
 
 impl fmt::Debug for UpdateWebhookRequest {
@@ -169,6 +291,10 @@ impl fmt::Debug for UpdateWebhookRequest {
                 .as_ref()
                 .map(|inner| inner.as_ref().map(|_| "<redacted>"))
         };
+        let redacted_headers = self
+            .headers
+            .as_ref()
+            .map(|inner| inner.as_ref().map(redacted_header_map));
         formatter
             .debug_struct("UpdateWebhookRequest")
             .field("url", &self.url)
@@ -179,6 +305,8 @@ impl fmt::Debug for UpdateWebhookRequest {
             .field("enabled", &self.enabled)
             .field("secret", &redacted(&self.secret))
             .field("bearer_token", &redacted(&self.bearer_token))
+            .field("headers", &redacted_headers)
+            .field("headers_patch", &self.headers_patch)
             .finish()
     }
 }
@@ -194,6 +322,8 @@ impl UpdateWebhookRequest {
             && self.enabled.is_none()
             && self.secret.is_none()
             && self.bearer_token.is_none()
+            && self.headers.is_none()
+            && self.headers_patch.is_none()
     }
 }
 
@@ -325,6 +455,7 @@ mod tests {
             enabled: true,
             has_secret: true,
             has_bearer_token: true,
+            header_names: vec!["X-API-Key".into()],
             source: WebhookSource::Dynamic,
             created_at_ms: Some(10),
             updated_at_ms: Some(20),
@@ -361,19 +492,60 @@ mod tests {
             enabled: true,
             secret: Some("secret-value".into()),
             bearer_token: Some("bearer-value".into()),
+            headers: Some(BTreeMap::from([(
+                "X-API-Key".into(),
+                "header-value".into(),
+            )])),
         };
         let rendered = format!("{create:?}");
         assert!(rendered.contains("<redacted>"), "{rendered}");
         assert!(!rendered.contains("secret-value"), "{rendered}");
         assert!(!rendered.contains("bearer-value"), "{rendered}");
+        assert!(!rendered.contains("header-value"), "{rendered}");
         let update = UpdateWebhookRequest {
             secret: Some(Some("secret-value".into())),
             bearer_token: Some(Some("bearer-value".into())),
+            headers: Some(Some(BTreeMap::from([(
+                "X-API-Key".into(),
+                "header-value".into(),
+            )]))),
             ..UpdateWebhookRequest::default()
         };
         let rendered = format!("{update:?}");
         assert!(rendered.contains("<redacted>"), "{rendered}");
         assert!(!rendered.contains("secret-value"), "{rendered}");
         assert!(!rendered.contains("bearer-value"), "{rendered}");
+        assert!(!rendered.contains("header-value"), "{rendered}");
+    }
+
+    #[test]
+    fn custom_header_validation_enforces_bounds_and_reserved_names() {
+        assert!(is_webhook_header_name("X-API-Key"));
+        assert!(!is_webhook_header_name("Bad Name"));
+        assert!(!is_webhook_header_name(
+            &"a".repeat(MAX_WEBHOOK_HEADER_NAME_BYTES + 1)
+        ));
+        assert!(is_reserved_webhook_header_name("content-type"));
+        assert!(is_reserved_webhook_header_name("Authorization"));
+        assert!(is_reserved_webhook_header_name("WEBHOOK-ID"));
+        assert!(is_reserved_webhook_header_name("X-MCP-Subscription-Id"));
+        let valid = BTreeMap::from([("X-API-Key".into(), "value".into())]);
+        assert!(validate_webhook_headers(&valid).is_ok());
+        let too_many = BTreeMap::from([
+            ("X-A".into(), "1".into()),
+            ("X-B".into(), "2".into()),
+            ("X-C".into(), "3".into()),
+        ]);
+        assert!(validate_webhook_headers(&too_many).is_err());
+        let duplicate = BTreeMap::from([("X-A".into(), "1".into()), ("x-a".into(), "2".into())]);
+        assert!(validate_webhook_headers(&duplicate).is_err());
+        let reserved = BTreeMap::from([("Host".into(), "example.com".into())]);
+        assert!(validate_webhook_headers(&reserved).is_err());
+        let inject = BTreeMap::from([("X-A".into(), "a\r\nb".into())]);
+        assert!(validate_webhook_headers(&inject).is_err());
+        let empty = BTreeMap::from([("X-A".into(), "".into())]);
+        assert!(validate_webhook_headers(&empty).is_err());
+        let long = BTreeMap::from([("X-A".into(), "v".repeat(MAX_WEBHOOK_HEADER_VALUE_BYTES + 1))]);
+        assert!(validate_webhook_headers(&long).is_err());
     }
 }

@@ -27,6 +27,7 @@ fn raw(id: &str, url: &str, events: &[&str]) -> RawWebhook {
         url: url.to_owned(),
         secret: None,
         bearer_token: None,
+        headers: Default::default(),
         events: events.iter().map(|event| (*event).to_owned()).collect(),
         space_id: None,
         task_id: None,
@@ -58,6 +59,7 @@ fn webhook_with_bearer(
         url: url.to_owned(),
         secret: secret.map(str::to_owned),
         bearer_token: bearer_token.map(str::to_owned),
+        headers: Default::default(),
         events: events
             .iter()
             .map(|event| event.as_str().to_owned())
@@ -966,5 +968,93 @@ async fn receipt_ring_keeps_only_the_most_recent_50_newest_first() {
     assert_eq!(receipts.len(), 50);
     assert_eq!(receipts[0].event_id, ids[54]);
     assert_eq!(receipts[49].event_id, ids[5]);
+    running.stop().await;
+}
+
+#[test]
+fn validates_custom_headers() {
+    let mut entry = raw("ops", "https://example.com/h", &["task.failed"]);
+    entry.headers = std::collections::BTreeMap::from([
+        ("X-API-Key".to_owned(), "value".to_owned()),
+        ("X-Tenant".to_owned(), "tenant".to_owned()),
+    ]);
+    let validated = validate(vec![entry]).unwrap();
+    assert_eq!(
+        validated[0].headers.keys().cloned().collect::<Vec<_>>(),
+        vec!["X-API-Key", "X-Tenant"]
+    );
+    assert_eq!(validated[0].headers["X-API-Key"].bytes(), b"value");
+
+    for (headers, expected) in [
+        (
+            std::collections::BTreeMap::from([("Host".to_owned(), "example.com".to_owned())]),
+            "reserved",
+        ),
+        (
+            std::collections::BTreeMap::from([("Bad Name".to_owned(), "value".to_owned())]),
+            "invalid header name",
+        ),
+        (
+            std::collections::BTreeMap::from([("X-A".to_owned(), "line\nbreak".to_owned())]),
+            "invalid value",
+        ),
+        (
+            std::collections::BTreeMap::from([
+                ("X-A".to_owned(), "1".to_owned()),
+                ("x-a".to_owned(), "2".to_owned()),
+            ]),
+            "duplicate",
+        ),
+        (
+            std::collections::BTreeMap::from([
+                ("X-A".to_owned(), "1".to_owned()),
+                ("X-B".to_owned(), "2".to_owned()),
+                ("X-C".to_owned(), "3".to_owned()),
+            ]),
+            "at most 2",
+        ),
+    ] {
+        let mut entry = raw("ops", "https://example.com/h", &["task.failed"]);
+        entry.headers = headers;
+        let error = validate(vec![entry]).unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn debug_never_prints_custom_header_values() {
+    let mut entry = raw("ops", "https://example.com/h", &["task.failed"]);
+    entry.headers =
+        std::collections::BTreeMap::from([("X-API-Key".to_owned(), "top-header-value".to_owned())]);
+    let webhooks = validate(vec![entry]).unwrap();
+    let rendered = format!("{webhooks:?}");
+    assert!(rendered.contains("<redacted>"), "{rendered}");
+    assert!(!rendered.contains("top-header-value"), "{rendered}");
+}
+
+#[tokio::test]
+async fn delivers_and_tests_custom_headers() {
+    let (mut seen, url) = start_mock(&[], Duration::ZERO).await;
+    let mut entry = raw("headed", &url, &["task.failed"]);
+    entry.headers = std::collections::BTreeMap::from([
+        ("X-API-Key".to_owned(), "header-value".to_owned()),
+        ("X-Tenant".to_owned(), "tenant-a".to_owned()),
+    ]);
+    let webhook = validate(vec![entry]).unwrap().remove(0);
+    let running = running(vec![webhook], Timing::default()).await;
+    running
+        .webhooks
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.header("x-api-key"), Some("header-value"));
+    assert_eq!(captured.header("x-tenant"), Some("tenant-a"));
+    assert_quiet(&mut seen).await;
+
+    let response = running.webhooks.test("headed").await.unwrap().unwrap();
+    assert_eq!(response.status_code, Some(200));
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.header("x-api-key"), Some("header-value"));
+    assert_eq!(captured.header("x-tenant"), Some("tenant-a"));
+    assert_eq!(captured.json()["name"], "webhook.test");
     running.stop().await;
 }

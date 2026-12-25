@@ -643,3 +643,46 @@ async fn runtime_settings_refuse_an_empty_oauth_allowlist_when_oauth_is_configur
     assert_eq!(read.1["mcpOAuthAllowedSubjects"]["value"], json!(["alice"]));
     assert_eq!(read.1["mcpOAuthAllowedSubjects"]["source"], "default");
 }
+
+#[tokio::test]
+async fn auto_approve_enrollment_code_approves_only_that_pairing() {
+    let hub = start().await;
+    let (status, issued) = hub
+        .post_admin(
+            "/v1/enrollment-codes",
+            None,
+            Some(r#"{"ttlSeconds":600,"suggestedWorkerId":"0000000000000000","autoApprove":true}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{issued}");
+    assert_eq!(issued["autoApprove"], true);
+    assert_eq!(issued["suggestedWorkerId"], "0000000000000000");
+    let pair_body = json!({"enrollmentCode": issued["enrollmentCode"]}).to_string();
+    let (status, paired) = hub
+        .request("POST", "/v1/worker/pair", None, None, Some(&pair_body))
+        .await;
+    assert_eq!(status, 200, "{paired}");
+    assert_eq!(paired["workerId"], "0000000000000000");
+    let detail = hub.get_admin("/v1/workers/0000000000000000").await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["worker"]["approval"], "approved");
+    let (_, policy) = hub.get_admin("/v1/settings/security-trust").await;
+    assert_eq!(policy["requireWorkerApproval"], true);
+
+    let (status, ordinary) = hub
+        .post_admin(
+            "/v1/enrollment-codes",
+            None,
+            Some(r#"{"ttlSeconds":600,"suggestedWorkerId":"1111111111110000"}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{ordinary}");
+    assert_eq!(ordinary["autoApprove"], false);
+    let pair_body = json!({"enrollmentCode": ordinary["enrollmentCode"]}).to_string();
+    let (status, paired) = hub
+        .request("POST", "/v1/worker/pair", None, None, Some(&pair_body))
+        .await;
+    assert_eq!(status, 200, "{paired}");
+    let detail = hub.get_admin("/v1/workers/1111111111110000").await;
+    assert_eq!(detail.1["worker"]["approval"], "pending");
+}

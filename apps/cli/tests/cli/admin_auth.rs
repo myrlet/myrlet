@@ -421,3 +421,34 @@ async fn credentials_list_shows_issued_credentials_and_revoke_uses_the_listed_id
         .expect("a DELETE request");
     assert_eq!(revoked.path, "/v1/admin/credentials/adm_1");
 }
+
+#[tokio::test]
+async fn enroll_auto_approve_forwards_the_single_use_flag() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (json, _) = ok(
+        &[
+            "--json",
+            "enroll",
+            "--ttl-seconds",
+            "600",
+            "--suggested-worker-id",
+            "0000000000000000",
+            "--auto-approve",
+        ],
+        &url,
+    )
+    .await;
+    let value: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(value["autoApprove"], true);
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/enrollment-codes");
+    assert_eq!(request.body["autoApprove"], true);
+    assert_eq!(request.body["suggestedWorkerId"], "0000000000000000");
+
+    let (human, _) = ok(&["enroll"], &url).await;
+    assert!(human.contains("AutoApprove: false"), "{human}");
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.body["autoApprove"], false);
+}

@@ -70,6 +70,7 @@ pub(super) async fn enroll<W: Write>(
     client: &Client,
     ttl_seconds: Option<u64>,
     suggested_worker_id: Option<String>,
+    auto_approve: bool,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
@@ -79,6 +80,7 @@ pub(super) async fn enroll<W: Write>(
             .as_deref()
             .map(parse_worker_id)
             .transpose()?,
+        auto_approve,
     };
     let response = client
         .create_enrollment_code(&request)

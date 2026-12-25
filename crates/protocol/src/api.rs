@@ -64,6 +64,8 @@ pub struct HealthResponse {
 pub struct CreateEnrollmentCodeRequest {
     pub ttl_seconds: Option<u64>,
     pub suggested_worker_id: Option<WorkerId>,
+    #[serde(default)]
+    pub auto_approve: bool,
 }
 
 /// `POST /v1/enrollment-codes` response.
@@ -73,6 +75,8 @@ pub struct CreateEnrollmentCodeResponse {
     pub enrollment_code: String,
     pub expires_at_ms: i64,
     pub suggested_worker_id: Option<WorkerId>,
+    #[serde(default)]
+    pub auto_approve: bool,
 }
 
 impl fmt::Debug for CreateEnrollmentCodeResponse {
@@ -82,6 +86,7 @@ impl fmt::Debug for CreateEnrollmentCodeResponse {
             .field("enrollment_code", &"<redacted>")
             .field("expires_at_ms", &self.expires_at_ms)
             .field("suggested_worker_id", &self.suggested_worker_id)
+            .field("auto_approve", &self.auto_approve)
             .finish()
     }
 }
@@ -513,6 +518,7 @@ mod tests {
             enrollment_code: "enrollment-code-plaintext".into(),
             expires_at_ms: 1_700_000_000_000,
             suggested_worker_id: None,
+            auto_approve: false,
         };
         let debug = format!("{response:?}");
         assert!(debug.contains("<redacted>"), "{debug}");

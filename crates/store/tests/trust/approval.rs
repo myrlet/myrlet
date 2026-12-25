@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use protocol::{SecurityTrustSettings, TaskStatus, WorkerApprovalStatus};
+use protocol::{PairWorkerRequest, SecurityTrustSettings, TaskStatus, WorkerApprovalStatus};
 use store::{HubStore, StoreError};
 
 use super::helpers::{
@@ -267,4 +267,55 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
             .worker_id,
         worker()
     );
+}
+
+#[tokio::test]
+async fn one_time_auto_approve_code_approves_only_that_pairing() {
+    let store = HubStore::open_in_memory().unwrap();
+    let issued = store
+        .create_enrollment_code(Some(600), None, true, T0)
+        .await
+        .unwrap();
+    assert!(issued.auto_approve);
+    let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": issued.enrollment_code,
+        "workerId": "0000000000000000",
+    }))
+    .unwrap();
+    let (paired, _) = store.redeem_pairing_code(request, T0).await.unwrap();
+    assert_eq!(paired.worker_id, worker());
+    let detail = store
+        .get_worker(worker(), HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    assert_eq!(detail.approval, WorkerApprovalStatus::Approved);
+    assert_eq!(
+        store.load_settings().await.unwrap(),
+        SecurityTrustSettings {
+            require_worker_approval: true,
+        },
+        "global approval policy is unchanged"
+    );
+
+    // A later ordinary code still creates a pending Worker.
+    let ordinary = store
+        .create_enrollment_code(Some(600), None, false, T0)
+        .await
+        .unwrap();
+    assert!(!ordinary.auto_approve);
+    let request: PairWorkerRequest = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": ordinary.enrollment_code,
+        "workerId": "1111111111110000",
+    }))
+    .unwrap();
+    store.redeem_pairing_code(request, T0).await.unwrap();
+    let snapshot = store
+        .list_workers(HashSet::new(), Default::default())
+        .await
+        .unwrap();
+    let other = snapshot
+        .iter()
+        .find(|entry| entry.worker_id.as_str() == "1111111111110000")
+        .unwrap();
+    assert_eq!(other.approval, WorkerApprovalStatus::Pending);
 }

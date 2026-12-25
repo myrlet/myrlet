@@ -1,5 +1,6 @@
 //! Admin outbound webhook and dynamic MCP Events subscription commands over the Hub API.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 
 use client::Client;
@@ -14,6 +15,7 @@ pub(super) struct WebhookStdin<'a> {
     pub(super) line: Option<&'a str>,
     pub(super) secret: bool,
     pub(super) bearer: bool,
+    pub(super) header: Option<&'a str>,
 }
 
 /// `webhook test <id>`: send one `webhook.test` event and print its outcome.
@@ -71,6 +73,7 @@ pub(super) async fn create<W: Write>(
     client: &Client,
     mut request: CreateWebhookRequest,
     stdin: WebhookStdin<'_>,
+    test: bool,
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
@@ -80,7 +83,19 @@ pub(super) async fn create<W: Write>(
     if stdin.bearer {
         request.bearer_token = Some(read_secret(stdin.line, "webhook bearer token")?);
     }
+    if let Some(name) = stdin.header {
+        let value = read_secret(stdin.line, "webhook header value")?;
+        request.headers = Some(BTreeMap::from([(name.to_owned(), value)]));
+    }
     let record = client.create_webhook(&request).await.map_err(runtime)?;
+    if test {
+        let response = client.test_webhook(&record.id).await.map_err(runtime)?;
+        let payload = serde_json::json!({ "webhook": &record, "test": &response });
+        return render(stdout, &payload, json, |out| {
+            output::webhook_record(out, &record)?;
+            output::webhook_test(out, &response)
+        });
+    }
     render_record(stdout, &record, json)
 }
 
@@ -98,6 +113,15 @@ pub(super) async fn update<W: Write>(
     }
     if stdin.bearer {
         request.bearer_token = Some(Some(read_secret(stdin.line, "webhook bearer token")?));
+    }
+    if let Some(name) = stdin.header {
+        let value = read_secret(stdin.line, "webhook header value")?;
+        let set = BTreeMap::from([(name.to_owned(), value.clone())]);
+        request.headers = Some(Some(BTreeMap::from([(name.to_owned(), value)])));
+        request.headers_patch = Some(protocol::WebhookHeadersPatch {
+            set,
+            clear: Vec::new(),
+        });
     }
     let record = client
         .update_webhook(&id, &request)

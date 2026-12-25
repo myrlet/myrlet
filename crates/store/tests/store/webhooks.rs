@@ -23,6 +23,7 @@ fn input(id: &str, url: &str) -> NewWebhook {
         enabled: true,
         secret: Some(b"top-secret".to_vec()),
         bearer_token: Some(b"cursor-token".to_vec()),
+        headers: Default::default(),
     }
 }
 
@@ -75,6 +76,7 @@ async fn dynamic_webhooks_crud_rotates_and_clears_secrets() {
                 enabled: Some(false),
                 secret: SecretUpdate::Set(b"rotated-secret".to_vec()),
                 bearer_token: SecretUpdate::Clear,
+                headers: store::HeadersUpdate::Keep,
             },
             20,
         )
@@ -166,6 +168,7 @@ async fn webhook_secrets_are_sealed_at_rest_and_reopen_after_restart() {
                 enabled: true,
                 secret: Some(secret.clone()),
                 bearer_token: Some(bearer.clone()),
+                headers: Default::default(),
             },
             100,
         )
@@ -360,6 +363,7 @@ async fn unreadable_webhook_secret_fails_strict_read_but_list_tolerates() {
                 enabled: true,
                 secret: Some(b"plaintext-secret".to_vec()),
                 bearer_token: None,
+                headers: Default::default(),
             },
             100,
         )
@@ -380,4 +384,127 @@ async fn unreadable_webhook_secret_fails_strict_read_but_list_tolerates() {
     let listed = store.list_webhooks_with_secrets().await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].secret, None);
+}
+
+#[tokio::test]
+async fn custom_headers_are_sealed_and_support_replace_patch_and_clear() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = root.path().join("hub");
+    let db_path = hub_dir.join("hub.sqlite");
+    let store = HubStore::open(&db_path).unwrap();
+    let headers = std::collections::BTreeMap::from([
+        ("X-API-Key".to_owned(), "plaintext-header-value".to_owned()),
+        ("X-Tenant".to_owned(), "tenant-a".to_owned()),
+    ]);
+    let created = store
+        .create_webhook(
+            NewWebhook {
+                id: "headed".to_owned(),
+                url: "https://hooks.example.test/headed".to_owned(),
+                events: vec![EventName::TaskFailed],
+                filter: EventFilter::default(),
+                enabled: true,
+                secret: None,
+                bearer_token: None,
+                headers,
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    assert!(created.has_headers);
+    assert_eq!(created.header_names, vec!["X-API-Key", "X-Tenant"]);
+    {
+        let connection = rusqlite::Connection::open(&db_path).unwrap();
+        let (nonce, ciphertext): (Vec<u8>, Vec<u8>) = connection
+            .query_row(
+                "SELECT headers_nonce, headers_ciphertext FROM webhooks WHERE id = 'headed'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(nonce.len(), 12);
+        assert!(!String::from_utf8_lossy(&ciphertext).contains("plaintext-header-value"));
+    }
+    let loaded = store
+        .webhook_with_secrets("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        loaded.headers.get("X-API-Key").map(Vec::as_slice),
+        Some(b"plaintext-header-value".as_slice())
+    );
+    assert!(!format!("{loaded:?}").contains("plaintext-header-value"));
+
+    let patched = store
+        .update_webhook(
+            "headed".to_owned(),
+            WebhookUpdate {
+                headers: store::HeadersUpdate::Patch {
+                    set: std::collections::BTreeMap::from([(
+                        "X-Region".to_owned(),
+                        "eu".to_owned(),
+                    )]),
+                    clear: vec!["X-API-Key".to_owned()],
+                },
+                ..WebhookUpdate::default()
+            },
+            200,
+        )
+        .await
+        .unwrap();
+    assert_eq!(patched.header_names, vec!["X-Region", "X-Tenant"]);
+    let loaded = store
+        .webhook_with_secrets("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!loaded.headers.contains_key("X-API-Key"));
+    assert_eq!(
+        loaded.headers.get("X-Region").map(Vec::as_slice),
+        Some(b"eu".as_slice())
+    );
+    assert_eq!(
+        loaded.headers.get("X-Tenant").map(Vec::as_slice),
+        Some(b"tenant-a".as_slice())
+    );
+
+    let replaced = store
+        .update_webhook(
+            "headed".to_owned(),
+            WebhookUpdate {
+                headers: store::HeadersUpdate::Replace(std::collections::BTreeMap::from([(
+                    "X-Only".to_owned(),
+                    "one".to_owned(),
+                )])),
+                ..WebhookUpdate::default()
+            },
+            300,
+        )
+        .await
+        .unwrap();
+    assert_eq!(replaced.header_names, vec!["X-Only"]);
+
+    let cleared = store
+        .update_webhook(
+            "headed".to_owned(),
+            WebhookUpdate {
+                headers: store::HeadersUpdate::Clear,
+                ..WebhookUpdate::default()
+            },
+            400,
+        )
+        .await
+        .unwrap();
+    assert!(cleared.header_names.is_empty());
+    assert!(!cleared.has_headers);
+    drop(store);
+    let store = HubStore::open(&db_path).unwrap();
+    let loaded = store
+        .webhook_with_secrets("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(loaded.headers.is_empty());
 }
