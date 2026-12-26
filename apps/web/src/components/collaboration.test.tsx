@@ -16,6 +16,7 @@ import { SchedulesModal } from "./schedules/SchedulesModal";
 import { DocumentsModal } from "./documents/DocumentsModal";
 import { useSpaceFeed } from "../state/useSpaceFeed";
 import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
+import { WorkspaceDrawer } from "./workspace/WorkspaceDrawer";
 
 afterEach(cleanup);
 
@@ -537,4 +538,19 @@ it("searches loaded chat by PR or keyword without following incoming messages or
   fireEvent.keyDown(input, { key: "Escape" });
   expect(view.queryByRole("searchbox")).toBeNull();
   expect(log.scrollTop).toBe(700);
+});
+
+it("returns to Settings if the desktop drawer trigger cannot take focus", () => {
+  const trigger = createRef<HTMLButtonElement>();
+  function Surface({ open }: { open: boolean }) {
+    return <>
+      <button className="workspace-settings-trigger">Settings</button>
+      <button ref={trigger} disabled>Chat</button>
+      {open && <WorkspaceDrawer label="Chat" header="Chat" fallbackRef={trigger} onClose={vi.fn()}>Messages</WorkspaceDrawer>}
+    </>;
+  }
+  const view = render(<Surface open />);
+  expect(document.activeElement).toBe(view.getByRole("dialog"));
+  view.rerender(<Surface open={false} />);
+  expect(document.activeElement).toBe(view.getByText("Settings"));
 });

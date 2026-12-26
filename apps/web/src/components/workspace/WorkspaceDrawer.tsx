@@ -43,8 +43,11 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
       if (document.activeElement === document.body) {
         if (returnFocus.current) { returnFocus.current(); return; }
         const target = fallback.current?.current;
-        const available = target?.isConnected && !target.closest("[inert]") && getComputedStyle(target).visibility !== "hidden";
-        (available ? target : document.querySelector<HTMLElement>(".workspace-settings-trigger"))?.focus({ preventScroll: true });
+        if (target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });
+        // Mobile moves Chat and Documents into Settings, hiding their desktop triggers.
+        if (document.activeElement === document.body) {
+          document.querySelector<HTMLElement>(".workspace-settings-trigger")?.focus({ preventScroll: true });
+        }
       }
     };
   }, []);

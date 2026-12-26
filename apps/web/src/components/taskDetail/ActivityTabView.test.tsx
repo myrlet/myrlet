@@ -1600,3 +1600,19 @@ it("never synthesizes an event time, duration or idle interval in Waterfall", ()
   expect(rows[2].getAttribute("aria-selected")).toBe("true");
   expect(screen.getByText("Took 700ms")).toBeTruthy();
 });
+
+it("keeps one tab stop in Waterfall and moves selection with unmodified navigation keys", () => {
+  const items: ActivityItem[] = [2, 7, 9].map(seq => ({ seq, kind: "output", data: { text: `output ${seq}` } }));
+  renderFinishedActivity("waterfall", items, items.length);
+  fireEvent.click(screen.getByRole("button", { name: "Waterfall" }));
+  const rows = within(screen.getByRole("listbox", { name: "Execution spans" })).getAllByRole("option");
+  expect(rows.map(row => row.tabIndex)).toEqual([0, -1, -1]);
+  for (const [key, from, to] of [["ArrowDown", 0, 1], ["End", 1, 2], ["ArrowUp", 2, 1], ["Home", 1, 0]] as const) {
+    fireEvent.keyDown(rows[from], { key });
+    expect(document.activeElement).toBe(rows[to]);
+    expect(rows[to].getAttribute("aria-selected")).toBe("true");
+    expect(rows.filter(row => row.tabIndex === 0)).toEqual([rows[to]]);
+  }
+  fireEvent.keyDown(rows[0], { key: "ArrowDown", metaKey: true });
+  expect(document.activeElement).toBe(rows[0]);
+});

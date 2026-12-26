@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { ActivityItem } from "../../../api/types";
 import { formatDurationMs, formatTimestamp } from "../../../format";
 import { activityDurationMs } from "../../../model/activityTiming";
+import { isPlainKey } from "../../../shared/ui/isPlainKey";
 import { useCopyFeedback } from "../../../shared/hooks/useCopyFeedback";
 import { activityDisplayTime, activityTimeSourceLabel, reportedError } from "../activityFacts";
 import { ActivityStamp } from "./rowParts";
@@ -87,7 +88,7 @@ export function ActivityWaterfall({
           <span>Native time</span>
           <span>Duration</span>
         </div>
-        {spans.map(({ item, native, dur }) => {
+        {spans.map(({ item, native, dur }, index) => {
           const left = native === null ? null : `${100 * (native - origin) / scale}%`;
           const tone = reportedError(item) ? "error" : item.kind === "toolCall" ? "tool" : item.kind;
           return (
@@ -98,6 +99,21 @@ export function ActivityWaterfall({
               aria-selected={selected?.item.seq === item.seq}
               className="activity-wf-row"
               data-tone={tone}
+              tabIndex={selected?.item.seq === item.seq ? 0 : -1}
+              onKeyDown={event => {
+                if (!isPlainKey(event)) return;
+                let next: number;
+                switch (event.key) {
+                  case "ArrowUp": next = Math.max(0, index - 1); break;
+                  case "ArrowDown": next = Math.min(spans.length - 1, index + 1); break;
+                  case "Home": next = 0; break;
+                  case "End": next = spans.length - 1; break;
+                  default: return;
+                }
+                event.preventDefault();
+                setSelectedSeq(spans[next].item.seq);
+                event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus();
+              }}
               onClick={() => setSelectedSeq(item.seq)}
             >
               <span className="activity-wf-name truncate">

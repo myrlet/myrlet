@@ -831,6 +831,7 @@
   .workspace-bar { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 0 var(--space-1); }
   .workspace-bar .dock-scope { grid-column: 1 / -1; }
   .workspace-bar-right { max-width: 100%; overflow-x: auto; }
+  .workspace-bar-right button:focus-visible { outline-offset: -2px; }
   .workspace-bar :is(.drawer-trigger, .telemetry-trigger) { display: none; }
   .workspace-bar .workspace-quick { max-width: 50%; gap: 0; overflow-x: auto; }
   .workspace-bar .island-token { flex: none; height: var(--workbench-control-min); }
