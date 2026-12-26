@@ -22,15 +22,18 @@ export interface CatalogResource<T> {
   readonly reload: () => Promise<void>;
 }
 
-interface UseCatalogResourceOptions<T> {
+export interface CatalogSessionOptions {
   /** The live session client, or `null` while no Hub session exists. */
   readonly clientRef: { readonly current: HubClient | null };
   /** Bumped whenever session view data is cleared; drops the value. */
   readonly viewGeneration: number;
-  /** Clear the session when a read proves its credential was rejected. */
+  /** Clear the session when a request proves its credential was rejected. */
   readonly failSession: (client: HubClient) => void;
   /** Bumped to request a background re-read. */
   readonly revision: number;
+}
+
+interface UseCatalogResourceOptions<T> extends CatalogSessionOptions {
   readonly load: (client: HubClient) => Promise<T>;
   readonly errorFallback: string;
 }
