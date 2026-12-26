@@ -142,27 +142,6 @@
 .plan-meter[data-historical] > span[data-status="running"],
 .plan-meter[data-historical] > span[data-status="blocked"] { background: var(--text-muted); opacity: 0.42; }
 
-.task-section-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: calc(2 * var(--space-6));
-  min-height: var(--workbench-control-min);
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--type-fact);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.task-section-link:hover { text-decoration: underline; }
-.task-section-link:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 .task-deliverable-list { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
 .task-deliverable {
   display: flex;

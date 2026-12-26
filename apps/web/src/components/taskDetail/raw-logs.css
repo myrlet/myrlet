@@ -639,6 +639,15 @@
   border-radius: var(--radius-pill);
   background: var(--accent);
 }
+/* Keep the start legible even when the measured interval is subpixel. */
+.activity-wf-track i::before {
+  content: "";
+  position: absolute;
+  inset-block: -1px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: inherit;
+}
 .activity-wf-row[data-tone="reasoning"] .activity-wf-track i { background: var(--usage-output); }
 .activity-wf-row[data-tone="message"] .activity-wf-track i { background: var(--status-finished-fg); }
 .activity-wf-row[data-tone="error"] .activity-wf-track i { background: var(--status-cancelled-fg); }

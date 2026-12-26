@@ -14,6 +14,7 @@ import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import type { useSpaceFeed } from "../../state/useSpaceFeed";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
+import { Kbd } from "../Kbd";
 import { ChatBody } from "./ChatBody";
 import { chatHeader } from "../../model/chatHeader";
 
@@ -382,17 +383,18 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     {canPost && feed.ready && !feed.unavailable ? <form className="chat-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
       {mentionCandidates.length > 0 && (
         <div className="chat-targets" role="listbox" aria-label="Mention suggestions">
-          {mentionCandidates.map(t => (
+          {mentionCandidates.map((t, index) => (
             <button
               type="button"
               role="option"
-              aria-selected="false"
+              aria-selected={index === 0}
               key={t.id}
               className="chat-link"
               title={`Insert @${t.handle} (${t.title})`}
               onClick={() => applyMention(t.handle)}
             >
               @{t.handle}
+              {index === 0 && <Kbd decorative>Tab</Kbd>}
             </button>
           ))}
         </div>
