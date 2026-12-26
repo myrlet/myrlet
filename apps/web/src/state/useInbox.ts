@@ -40,12 +40,28 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   const [marker, setMarker] = useState<Marker | null>(null);
   const [decisionAction, setDecisionAction] = useState<DecisionAction | null>(null);
   const [summaryByTask, setSummaryByTask] = useState<ReadonlyMap<string, InboxTaskSummary>>(() => new Map());
+  const [pinned, pin] = useState<InboxMessage>();
+  const [mutationRevision, setMutationRevision] = useState(0);
   const write = useRef<AbortController | null>(null);
   const request = useRef<{ controller: AbortController; again: boolean } | null>(null);
+
+  function commitDecision(updated: InboxMessage, controller: AbortController) {
+    if (controller.signal.aborted || !latest.current) return false;
+    latest.current = {
+      ...latest.current,
+      messages: latest.current.messages.map(item => item.id === updated.id ? updated : item),
+      version: Symbol(),
+    };
+    setPage(latest.current);
+    pin(current => current?.id === updated.id ? updated : current);
+    setDecisionAction(null);
+    return true;
+  }
 
   useEffect(() => {
     latest.current = null;
     setPage(null);
+    pin(undefined);
     setError(null);
     setLoading(false);
     setMarker(null);
@@ -73,6 +89,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       write.current = null;
       latest.current = null;
       setPage(null);
+      pin(undefined);
       setMarker(null);
       setDecisionAction(null);
       setSummaryByTask(new Map());
@@ -93,7 +110,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     request.current = read;
     setLoading(true);
     do {
-      read.again = false;
+      // A retried continuation still owes any queued refresh of the head.
+      if (!more) read.again = false;
       const previous = latest.current;
       const prior = !more && expanded.current ? previous?.messages : undefined;
       const tail = prior?.at(-1)?.id;
@@ -123,6 +141,12 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
           // full page for every new message would eventually load the archive.
           limit = position < 0 ? undefined : Math.min(50, prior.length - position - 1);
         } while (cursor !== null);
+        // A decision receipt committed during this read. Retry from the updated
+        // page rather than briefly restoring the old form (including on Load more).
+        if (previous !== latest.current) {
+          read.again = true;
+          continue;
+        }
         latest.current = { client, messages, nextCursor: cursor, version: Symbol() };
         setPage(latest.current);
         if (!write.current && !read.again) {
@@ -189,16 +213,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     setDecisionAction(attempt);
     try {
       const updated = await client.answerInboxMessage(message.id, payload, key, controller.signal);
-      if (!controller.signal.aborted && latest.current) {
-        latest.current = {
-          ...latest.current,
-          messages: latest.current.messages.map((item) => (item.id === updated.id ? updated : item)),
-          version: Symbol(),
-        };
-        setPage(latest.current);
-      }
-      setDecisionAction(null);
-      return true;
+      return commitDecision(updated, controller);
     } catch (cause) {
       if (controller.signal.aborted || rejected(cause)) return false;
       setDecisionAction({
@@ -229,16 +244,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     setDecisionAction(attempt);
     try {
       const updated = await client.withdrawInboxMessage(message.id, key, controller.signal);
-      if (!controller.signal.aborted && latest.current) {
-        latest.current = {
-          ...latest.current,
-          messages: latest.current.messages.map((item) => (item.id === updated.id ? updated : item)),
-          version: Symbol(),
-        };
-        setPage(latest.current);
-      }
-      setDecisionAction(null);
-      return true;
+      return commitDecision(updated, controller);
     } catch (cause) {
       if (controller.signal.aborted || rejected(cause)) return false;
       setDecisionAction({
@@ -260,23 +266,28 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   const visible = page?.client === client ? page : null;
   const hasVisible = visible !== null;
   // A Chat decision may precede the loaded Inbox page. Read that exact id without walking the archive.
-  const [pinned, pin] = useState<InboxMessage>();
   const missing = focusMessageId && !visible?.messages.some(m => m.id === focusMessageId) ? focusMessageId : null;
   useEffect(() => {
-    pin(undefined);
-    if (!client || !missing || !hasVisible) return;
+    if (!client || !missing || !hasVisible) {
+      pin(undefined);
+      return;
+    }
+    // Keep the current row (including an unsent draft) mounted during refresh.
+    pin(current => current?.id === missing ? current : undefined);
     const controller = new AbortController();
     client.getInboxMessage(missing, controller.signal).then(message => {
-      if (!controller.signal.aborted && message.id === missing) pin(message);
+      if (controller.signal.aborted || message.id !== missing) return;
+      // Decisions resolve once. A stale point read cannot undo a confirmed receipt.
+      pin(current => current?.id === missing && (current.answer || current.withdrawnAtMs != null)
+        && !message.answer && message.withdrawnAtMs == null ? current : message);
     }).catch(err => {
       if (!controller.signal.aborted && !rejected(err)) setError("refresh");
     });
     return () => controller.abort();
-  }, [client, missing, hasVisible, rejected]);
+  }, [client, missing, hasVisible, rejected, revision, mutationRevision]);
   const unreadHere = visible?.messages.some(message => message.readAtMs === null) ?? false;
   const [olderUnread, setOlderUnread] = useState<{ client: HubClient; version?: symbol } | null>(null);
   const [summaryStatus, setSummaryStatus] = useState<"unknown" | "available" | "unavailable">("unknown");
-  const [mutationRevision, setMutationRevision] = useState(0);
 
   // Prefer the bounded `/v1/inbox/summary` endpoint over scanning full history.
   useEffect(() => {

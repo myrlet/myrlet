@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { InboxMessage } from "../api/types";
-import { makeSnapshot, makeWorker } from "../test/fixtures";
+import { deferred, makeSnapshot, makeWorker } from "../test/fixtures";
 import { InboxWorkbench } from "./InboxWorkbench";
 
 afterEach(cleanup);
@@ -269,6 +269,47 @@ function queue(messages: InboxMessage[], options: { focusTaskId?: string; focusM
   const result = render(app(messages));
   return { answerMessage, load, update: (next: InboxMessage[]) => result.rerender(app(next)) };
 }
+
+it("keeps a failed decision draft open and advances only after successful retry", async () => {
+  const draft = { ...pending, decision: { choices: [] } };
+  const other = { ...pending, id: "other", markdown: "Other decision" };
+  const { answerMessage } = queue([draft, other], { focusMessageId: draft.id });
+  answerMessage.mockResolvedValueOnce(false);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Reply draft" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit answer" })); });
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Reply draft");
+  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit answer" })); });
+  expect(answerMessage).toHaveBeenCalledTimes(2);
+  expect(messageButtons()[1].getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(messageButtons()[1]);
+});
+
+it.each([false, true])("does not move a changed selection after a late success (reopened: %s)", async reopened => {
+  const result = deferred<boolean>();
+  const other = { ...pending, id: "other", markdown: "Other decision" };
+  const { answerMessage } = queue([pending, other, first], { focusMessageId: pending.id });
+  answerMessage.mockReturnValueOnce(result.promise);
+  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+  expect(answerMessage).toHaveBeenCalledOnce();
+  fireEvent.click(messageButtons()[2]);
+  if (reopened) fireEvent.click(messageButtons()[0]);
+  await act(async () => result.resolve(true));
+  expect(messageButtons()[reopened ? 0 : 2].getAttribute("aria-expanded")).toBe("true");
+});
+
+it("does not advance to a decision resolved by another operator during submission", async () => {
+  const result = deferred<boolean>();
+  const other = { ...pending, id: "other", markdown: "Other decision" };
+  const { answerMessage, update } = queue([pending, other], { focusMessageId: pending.id });
+  answerMessage.mockReturnValueOnce(result.promise);
+  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
+  fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
+  update([pending, { ...other, withdrawnAtMs: 3 }]);
+  await act(async () => result.resolve(true));
+  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+});
 
 it("only counts structured actionable requests and keeps notices readable without opening them", () => {
   queue([{ ...first, markdown: "[decision] FYI only" }, { ...second, markdown: "Line one\n\nLine two\n\nLine three\n\nLine four" },
