@@ -214,6 +214,18 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.connection).toBe("connected");
   });
 
+  it("propagates a capability conflict without signing out the operator", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const conflict = new HubApiError(409, "CapabilityInUse", "still required");
+    control.deleteCapability.mockRejectedValueOnce(conflict);
+    await act(async () => {
+      await expect(result.current.capabilities.remove("build")).rejects.toBe(conflict);
+    });
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.connection).toBe("connected");
+  });
+
   it("clears the active session when a capability removal returns 401", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
@@ -225,6 +237,8 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.session).toBeNull();
     expect(result.current.snapshot).toBeNull();
     expect(result.current.connection).toBe("disconnected");
+    await expect(result.current.capabilities.remove("build")).rejects.toThrow("Not connected");
+    expect(control.deleteCapability).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces a Space catalog read failure without ending the session", async () => {
