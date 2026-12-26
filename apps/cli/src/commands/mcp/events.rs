@@ -9,8 +9,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use client::Client;
-use protocol::{format_rfc3339_utc, EventName, HubStreamEvent, EVENT_RESYNC_REQUIRED};
-use serde_json::{json, Value};
+use protocol::mcp_notification_frame;
+use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -162,7 +162,7 @@ async fn pump(client: Client, tx: mpsc::Sender<Value>) {
                     observed = true;
                     after_event = Some(event.event_seq);
                     epoch = Some(event.epoch_id.clone());
-                    if let Some(frame) = notification_frame(&event) {
+                    if let Some(frame) = mcp_notification_frame(&event, false) {
                         // Never backpressure the Hub stream or the tool loop on stdout.
                         if tx.try_send(frame).is_err() && tx.is_closed() {
                             return;
@@ -181,50 +181,33 @@ async fn pump(client: Client, tx: mpsc::Sender<Value>) {
     }
 }
 
-/// Convert one Hub stream event into a standard MCP `notifications/message` frame.
-fn notification_frame(event: &HubStreamEvent) -> Option<Value> {
-    let data = if event.kind == EVENT_RESYNC_REQUIRED {
-        let mut data = json!({
-            "eventId": Value::Null,
-            "name": EVENT_RESYNC_REQUIRED,
-            "timestamp": format_rfc3339_utc(event.created_at_ms),
-            "data": event.payload,
-            "resyncRequired": true,
-        });
-        if let Some(event_id) = event.payload.get("eventId") {
-            data["eventId"] = event_id.clone();
-        }
-        data
-    } else {
-        EventName::parse(&event.kind)?;
-        let payload = &event.payload;
-        json!({
-            "eventId": payload.get("eventId").cloned().unwrap_or(Value::Null),
-            "name": payload
-                .get("name")
-                .cloned()
-                .unwrap_or_else(|| json!(event.kind)),
-            "timestamp": payload
-                .get("timestamp")
-                .cloned()
-                .unwrap_or_else(|| json!(format_rfc3339_utc(event.created_at_ms))),
-            "data": payload.get("data").cloned().unwrap_or(Value::Null),
-        })
-    };
-    Some(json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/message",
-        "params": {
-            "level": "info",
-            "logger": "myrlet",
-            "data": data,
-        },
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use protocol::{format_rfc3339_utc, EventName, HubStreamEvent, EVENT_RESYNC_REQUIRED};
+    use serde_json::json;
+
+    #[test]
+    fn finish_invalidation_then_occurrence_emits_one_complete_frame() {
+        let invalidation = stream_event(
+            "task.finished",
+            json!({"taskId":"T", "status":"finished"}),
+            1,
+        );
+        let mut occurrence = stream_event(
+            "task.finished",
+            json!({
+                "eventId": "evt_1", "timestamp": "2026-12-21T08:55:50Z",
+                "name": "task.finished", "data": {"task_id":"T"}
+            }),
+            2,
+        );
+        assert!(mcp_notification_frame(&invalidation, false).is_none());
+        let frame = mcp_notification_frame(&occurrence, false).unwrap();
+        assert_eq!(frame["params"]["data"]["eventId"], "evt_1");
+        occurrence.payload["data"] = Value::Null;
+        assert!(mcp_notification_frame(&occurrence, false).is_none());
+    }
 
     fn stream_event(kind: &str, payload: Value, seq: u64) -> HubStreamEvent {
         HubStreamEvent {
@@ -249,7 +232,7 @@ mod tests {
             }),
             1,
         );
-        let frame = notification_frame(&event).unwrap();
+        let frame = mcp_notification_frame(&event, false).unwrap();
         assert_eq!(frame["jsonrpc"], "2.0");
         assert_eq!(frame["method"], "notifications/message");
         assert_eq!(frame["params"]["level"], "info");
@@ -277,11 +260,11 @@ mod tests {
                 }),
                 1,
             );
-            assert!(notification_frame(&event).is_some(), "{name:?}");
+            assert!(mcp_notification_frame(&event, false).is_some(), "{name:?}");
         }
         for kind in ["task.updated", "inbox.changed", "task.lifecycle"] {
             let event = stream_event(kind, json!({}), 1);
-            assert!(notification_frame(&event).is_none(), "{kind}");
+            assert!(mcp_notification_frame(&event, false).is_none(), "{kind}");
         }
     }
 
@@ -292,7 +275,7 @@ mod tests {
             json!({"resyncRequired": true, "reason": "evicted", "currentEventSeq": 9}),
             9,
         );
-        let frame = notification_frame(&event).unwrap();
+        let frame = mcp_notification_frame(&event, false).unwrap();
         assert_eq!(frame["params"]["data"]["name"], "resyncRequired");
         assert_eq!(frame["params"]["data"]["resyncRequired"], true);
         assert_eq!(frame["params"]["data"]["data"]["reason"], "evicted");

@@ -14,7 +14,8 @@ use std::pin::Pin;
 use futures::stream::{FuturesUnordered, StreamExt};
 use protocol::{
     cancelled_request_key, error_response, initialize_result, logging_set_level, message_id,
-    request_key, success_response, tool_call_parameters, tool_result, MCP_NOTIFICATION_DISCLOSURE,
+    request_key, success_response, tool_call_parameters, tool_result, McpResponses,
+    MCP_LIMIT_ERROR_CODE, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
@@ -28,6 +29,7 @@ mod tools;
 
 const MAX_MESSAGE_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 const REQUEST_CANCELLED_CODE: i64 = -32800;
+const MAX_PENDING_CALLS: usize = 32;
 
 enum LineRead {
     Eof,
@@ -35,27 +37,18 @@ enum LineRead {
     TooLarge,
 }
 
-type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Vec<String>, Option<Value>, bool)> + 'a>>;
+type PendingFuture<'a> = Pin<Box<dyn Future<Output = (Vec<String>, Option<Vec<u8>>, bool)> + 'a>>;
 
 enum Action {
     None,
     Response(Value),
     Initialize(Value),
+    List(Value),
     Cancel(Option<String>),
     ToolCall {
         id: Value,
         name: String,
         arguments: Option<Value>,
-    },
-}
-
-enum BatchStep {
-    Response(Value),
-    ToolCall {
-        id: Value,
-        name: String,
-        arguments: Option<Value>,
-        cancel: Option<oneshot::Receiver<()>>,
     },
 }
 
@@ -161,7 +154,9 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
 ) -> Result<(), CliError> {
     let mut reader = LineReader::new(reader);
     let mut pending: FuturesUnordered<PendingFuture<'_>> = FuturesUnordered::new();
-    let mut cancellations: HashMap<String, oneshot::Sender<()>> = HashMap::new();
+    // Keep a cancelled id occupied until its future settles, including queued batch
+    // calls. A cancellation must not create extra capacity or unregister a reused id.
+    let mut cancellations: HashMap<String, Option<oneshot::Sender<()>>> = HashMap::new();
     let mut event_feed = events::EventFeed::new();
     let mut initialized = false;
     let mut eof = false;
@@ -178,7 +173,7 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                     cancellations.remove(&key);
                 }
                 if let Some(response) = response {
-                    emit(stdout, &response)?;
+                    emit_bytes(stdout, &response)?;
                 }
                 if initialized_now && !initialized {
                     initialized = true;
@@ -217,97 +212,82 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
                         continue;
                     }
                 };
-                match message {
+                let (batch, entries) = match message {
                     Value::Array(entries) if entries.is_empty() => {
                         diagnostic(stderr, "empty batch");
                         emit(stdout, &error_response(Value::Null, -32600, "Invalid Request"))?;
+                        continue;
                     }
-                    Value::Array(entries) => {
-                        let actions = entries
-                            .into_iter()
-                            .map(|entry| action_for_message(entry, stderr))
-                            .collect::<Vec<_>>();
-                        let mut keys = Vec::new();
-                        let mut steps = Vec::new();
-                        let mut cancels = Vec::new();
-                        let mut initialize_in_batch = false;
-                        for action in actions {
-                            match action {
-                                Action::None => {}
-                                Action::Response(response) => {
-                                    steps.push(BatchStep::Response(response));
-                                }
+                    Value::Array(entries) if entries.len() > protocol::MCP_MAX_BATCH_ITEMS => {
+                        if let Some(bytes) = protocol::reject_mcp_batch(&entries) {
+                            emit_bytes(stdout, &bytes)?;
+                        }
+                        continue;
+                    }
+                    Value::Array(entries) => (true, entries),
+                    other => (false, vec![other]),
+                };
+                let mut keys = Vec::new();
+                let mut steps = Vec::new();
+                let mut cancels = Vec::new();
+                for entry in entries {
+                    let action = action_for_message(entry, stderr);
+                    let mut cancel = None;
+                    match &action {
+                        Action::None => continue,
+                        Action::Cancel(key) => {
+                            cancels.push(key.clone());
+                            continue;
+                        }
+                        Action::ToolCall { id, .. } => {
+                            let Some(key) = request_key(id) else { continue };
+                            if cancellations.len() >= MAX_PENDING_CALLS || cancellations.contains_key(&key) {
+                                let error = error_response(id.clone(), MCP_LIMIT_ERROR_CODE,
+                                    "Too many pending calls or duplicate request id; request not executed");
+                                steps.push((Action::Response(error), None));
+                                continue;
+                            }
+                            let (sender, receiver) = oneshot::channel();
+                            cancellations.insert(key.clone(), Some(sender));
+                            keys.push(key);
+                            cancel = Some(receiver);
+                        }
+                        _ => {}
+                    }
+                    steps.push((action, cancel));
+                }
+                // Register all calls first, then honor cancellation in either frame shape.
+                for key in cancels.into_iter().flatten() {
+                    if let Some(sender) = cancellations.get_mut(&key).and_then(Option::take) {
+                        let _ = sender.send(());
+                    }
+                }
+                if !steps.is_empty() {
+                    pending.push(Box::pin(async move {
+                        let mut responses = McpResponses::new(batch);
+                        let mut initialized_now = false;
+                        for (action, cancel) in steps {
+                            let response = match action {
+                                Action::Response(response) => response,
                                 Action::Initialize(response) => {
-                                    initialize_in_batch = true;
-                                    steps.push(BatchStep::Response(response));
+                                    initialized_now = true;
+                                    response
                                 }
-                                Action::Cancel(key) => cancels.push(key),
+                                Action::List(id) | Action::ToolCall { id, .. } if !responses.can_dispatch() => {
+                                    responses.skip(id);
+                                    continue;
+                                }
+                                Action::List(id) => success_response(id, json!({ "tools": protocol::mcp_tools() })),
                                 Action::ToolCall { id, name, arguments } => {
-                                    let (key, cancel) = register_call(&mut cancellations, &id);
-                                    if let Some(key) = key {
-                                        keys.push(key);
-                                    }
-                                    steps.push(BatchStep::ToolCall {
-                                        id,
-                                        name,
-                                        arguments,
-                                        cancel,
-                                    });
+                                    let reply = cancelable_tool(env, &name, arguments, cancel).await;
+                                    tool_response(id, reply)
                                 }
-                            }
+                                Action::None | Action::Cancel(_) => continue,
+                            };
+                            responses.push(response);
                         }
-                        // Admission registers every batched tool ID first, then dispatches all
-                        // cancellation notifications in either frame shape immediately.
-                        for key in cancels {
-                            dispatch_cancel(&mut cancellations, key);
-                        }
-                        let future: PendingFuture<'_> = Box::pin(async move {
-                            let mut responses = Vec::new();
-                            for step in steps {
-                                match step {
-                                    BatchStep::Response(response) => responses.push(response),
-                                    BatchStep::ToolCall {
-                                        id,
-                                        name,
-                                        arguments,
-                                        cancel,
-                                    } => {
-                                        let reply =
-                                            cancelable_tool(env, &name, arguments, cancel).await;
-                                        responses.push(tool_response(id, reply));
-                                    }
-                                }
-                            }
-                            (
-                                keys,
-                                (!responses.is_empty()).then_some(Value::Array(responses)),
-                                initialize_in_batch,
-                            )
-                        });
-                        pending.push(future);
-                    }
-                    message => match action_for_message(message, stderr) {
-                        Action::None => {}
-                        Action::Response(response) => emit(stdout, &response)?,
-                        Action::Initialize(response) => {
-                            emit(stdout, &response)?;
-                            if !initialized {
-                                initialized = true;
-                                event_feed.start(env);
-                            }
-                        }
-                        Action::Cancel(key) => dispatch_cancel(&mut cancellations, key),
-                        Action::ToolCall { id, name, arguments } => {
-                            let (key, cancel) = register_call(&mut cancellations, &id);
-                            let future_keys = key.into_iter().collect();
-                            let future: PendingFuture<'_> = Box::pin(async move {
-                                let reply =
-                                    cancelable_tool(env, &name, arguments, cancel).await;
-                                (future_keys, Some(tool_response(id, reply)), false)
-                            });
-                            pending.push(future);
-                        }
-                    },
+                        (keys, responses.finish(), initialized_now)
+                    }));
                 }
             }
             notification = event_feed.next(), if events_active => {
@@ -320,26 +300,6 @@ pub(super) async fn serve<R: AsyncBufRead + Unpin, W: Write, E: Write>(
     }
 }
 
-fn register_call(
-    cancellations: &mut HashMap<String, oneshot::Sender<()>>,
-    id: &Value,
-) -> (Option<String>, Option<oneshot::Receiver<()>>) {
-    let Some(key) = request_key(id) else {
-        return (None, None);
-    };
-    let (sender, receiver) = oneshot::channel();
-    cancellations.insert(key.clone(), sender);
-    (Some(key), Some(receiver))
-}
-
-fn dispatch_cancel(cancellations: &mut HashMap<String, oneshot::Sender<()>>, key: Option<String>) {
-    if let Some(key) = key {
-        if let Some(sender) = cancellations.remove(&key) {
-            let _ = sender.send(());
-        }
-    }
-}
-
 async fn cancelable_tool(
     env: &Env<'_>,
     name: &str,
@@ -347,6 +307,14 @@ async fn cancelable_tool(
     cancel: Option<oneshot::Receiver<()>>,
 ) -> Result<Value, (i64, String)> {
     match cancel {
+        // A queued write can be withdrawn, but after dispatch a cancellation must not
+        // hide a committed mutation's receipt. Long-running reads remain cancellable.
+        Some(mut cancel) if !protocol::McpMode::ReadOnly.allows(name) => {
+            if cancel.try_recv().is_ok() {
+                return Err((REQUEST_CANCELLED_CODE, "Request cancelled".to_owned()));
+            }
+            execute_tool(env, name, arguments).await
+        }
         Some(mut cancel) => tokio::select! {
             biased;
             _ = &mut cancel => Err((
@@ -407,10 +375,7 @@ fn action_for_message<E: Write>(message: Value, stderr: &mut E) -> Action {
             Ok(()) => Action::Response(success_response(id, json!({}))),
             Err((code, message)) => Action::Response(error_response(id, code, message)),
         },
-        "tools/list" => Action::Response(success_response(
-            id,
-            json!({ "tools": protocol::mcp_tools() }),
-        )),
+        "tools/list" => Action::List(id),
         "tools/call" => match tool_call(params) {
             Ok((name, arguments)) => Action::ToolCall {
                 id,
@@ -461,11 +426,15 @@ fn tool_response(id: Value, reply: Result<Value, (i64, String)>) -> Value {
 }
 
 fn emit<W: Write>(stdout: &mut W, response: &Value) -> Result<(), CliError> {
-    let mut bytes = serde_json::to_vec(response)
+    let bytes = serde_json::to_vec(response)
         .map_err(|error| CliError::Runtime(format!("could not encode MCP response: {error}")))?;
-    bytes.push(b'\n');
+    emit_bytes(stdout, &bytes)
+}
+
+fn emit_bytes<W: Write>(stdout: &mut W, bytes: &[u8]) -> Result<(), CliError> {
     stdout
-        .write_all(&bytes)
+        .write_all(bytes)
+        .and_then(|()| stdout.write_all(b"\n"))
         .and_then(|()| stdout.flush())
         .map_err(|error| CliError::Runtime(format!("could not write standard output: {error}")))
 }

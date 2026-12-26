@@ -1328,3 +1328,69 @@ async fn mcp_config_uses_stored_hub_origin_and_default_operator_home() {
     );
     assert!(!out.contains(&token) && !err.contains(&token));
 }
+
+#[tokio::test]
+async fn mcp_bounds_pending_calls_inside_batches_without_blocking_cancel_or_ping() {
+    let hub = Hub::default();
+    *hub.chat_messages.lock().unwrap() = Some(Vec::new());
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let count = protocol::MCP_MAX_BATCH_ITEMS;
+    let calls: Vec<_> = (0..count)
+        .map(|id| {
+            json!({
+                "jsonrpc":"2.0", "id":id, "method":"tools/call",
+                "params":{"name":"myrlet_watch_attention", "arguments":{"timeout_seconds":30}}
+            })
+        })
+        .collect();
+    mcp.send(&Value::Array(calls)).await;
+    let rejected = mcp
+        .call(
+            json!("excess"),
+            "myrlet_cancel_task",
+            json!({"task_id":TASK_ID}),
+        )
+        .await;
+    assert_eq!(rejected["id"], "excess");
+    assert_eq!(rejected["error"]["code"], protocol::MCP_LIMIT_ERROR_CODE);
+    assert_eq!(mcp.request(json!("ping"), "ping", None).await["id"], "ping");
+    let cancels: Vec<_> = (0..count)
+        .map(|id| {
+            json!({
+                "jsonrpc":"2.0", "method":"notifications/cancelled", "params":{"requestId":id}
+            })
+        })
+        .collect();
+    mcp.send(&Value::Array(cancels)).await;
+    let batch = mcp.recv().await;
+    assert_eq!(batch.as_array().unwrap().len(), count);
+    for id in 0..count {
+        assert_eq!(batch[id]["id"], id);
+        assert_eq!(batch[id]["error"]["code"], -32800);
+    }
+    assert_tool_ok(&mcp.call(json!("free"), "myrlet_stats", json!({})).await);
+    assert!(!hub.all().iter().any(|r| r.path.ends_with("/cancel")));
+    assert!(mcp.finish().await.0.success());
+}
+
+#[tokio::test]
+async fn mcp_rejects_oversized_batches_before_writing_or_expanding_tools() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let mut mcp = McpSession::start(&url).await;
+    let mut calls: Vec<_> = (0..protocol::MCP_MAX_BATCH_ITEMS)
+        .map(|id| json!({"jsonrpc":"2.0", "id":id, "method":"tools/list"}))
+        .collect();
+    calls.push(json!({"jsonrpc":"2.0", "id":"write", "method":"tools/call",
+        "params":{"name":"myrlet_cancel_task", "arguments":{"task_id":TASK_ID}}}));
+    calls.push(json!({"jsonrpc":"2.0", "method":"notifications/initialized"}));
+    mcp.send(&Value::Array(calls)).await;
+    let batch = mcp.recv().await;
+    let replies = batch.as_array().unwrap();
+    assert_eq!(replies.len(), protocol::MCP_MAX_BATCH_ITEMS + 1);
+    assert_eq!(replies.last().unwrap()["id"], "write");
+    assert!(replies.iter().all(|r| r["error"]["code"] == -32600));
+    assert!(hub.all().is_empty());
+    assert!(mcp.finish().await.0.success());
+}
