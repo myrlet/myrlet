@@ -16,10 +16,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
-    ActivityUploadReceipt, ActivityUploadRequest, HubEventEnvelope, LifecycleEvent,
-    LifecycleReceipt, LifecycleReport, LinkRegistrationReceipt, LinkRegistrationRequest,
-    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, RoundResultReceipt,
-    RoundResultReport, WorkerId,
+    HubEventEnvelope, LifecycleEvent, LifecycleReceipt, LifecycleReport, LinkRegistrationRequest,
+    WorkerId,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -128,18 +126,11 @@ where
     .await
 }
 
-/// Shared Worker Progress mutation used by HTTP and Remote MCP.
-pub(crate) async fn record_progress_op(
-    store: Arc<HubStore>,
-    worker_id: WorkerId,
-    task_id: protocol::TaskId,
-    request: ProgressReportRequest,
-    now_ms: i64,
-) -> Result<WorkerCommit<ProgressReceipt>, ApiError> {
-    Ok(store
-        .record_progress(worker_id, task_id, request, now_ms)
-        .await
-        .map(|(receipt, event)| (receipt, event.into_iter().collect(), Vec::new()))?)
+/// Adapt a Store receipt with zero or more invalidations but no notification occurrences.
+pub(crate) fn without_notifications<T>(
+    (receipt, events): (T, impl IntoIterator<Item = HubEventEnvelope>),
+) -> WorkerCommit<T> {
+    (receipt, events.into_iter().collect(), Vec::new())
 }
 
 /// Shared ordered lifecycle mutation used by HTTP and Remote MCP.
@@ -161,64 +152,6 @@ pub(crate) async fn report_lifecycle_op(
     Ok((receipt, events, notifications))
 }
 
-/// Shared Round Result / Usage mutation used by HTTP and Remote MCP.
-pub(crate) async fn record_round_result_op(
-    store: Arc<HubStore>,
-    worker_id: WorkerId,
-    task_id: protocol::TaskId,
-    number: u32,
-    request: RoundResultReport,
-    now_ms: i64,
-) -> Result<WorkerCommit<RoundResultReceipt>, ApiError> {
-    Ok(store
-        .record_round_result(worker_id, task_id, number, request, now_ms)
-        .await
-        .map(|(receipt, events)| (receipt, events, Vec::new()))?)
-}
-
-/// Shared Task Result reconciliation used by HTTP and Remote MCP.
-pub(crate) async fn record_result_op(
-    store: Arc<HubStore>,
-    worker_id: WorkerId,
-    task_id: protocol::TaskId,
-    request: ResultReportRequest,
-    now_ms: i64,
-) -> Result<WorkerCommit<ResultReceipt>, ApiError> {
-    Ok(store
-        .record_result(worker_id, task_id, request, now_ms)
-        .await
-        .map(|(receipt, event)| (receipt, event.into_iter().collect(), Vec::new()))?)
-}
-
-/// Shared Activity upload used by the Worker HTTP report route.
-pub(crate) async fn record_activity_op(
-    store: Arc<HubStore>,
-    worker_id: WorkerId,
-    task_id: protocol::TaskId,
-    request: ActivityUploadRequest,
-    now_ms: i64,
-) -> Result<WorkerCommit<ActivityUploadReceipt>, ApiError> {
-    Ok(store
-        .record_activity(worker_id, task_id, request, now_ms)
-        .await
-        .map(|(receipt, event)| (receipt, event.into_iter().collect(), Vec::new()))?)
-}
-
-/// Shared Link registration used by HTTP and Remote MCP.
-pub(crate) async fn register_link_op(
-    store: Arc<HubStore>,
-    worker_id: WorkerId,
-    task_id: protocol::TaskId,
-    link_id: String,
-    request: LinkRegistrationRequest,
-    now_ms: i64,
-) -> Result<WorkerCommit<LinkRegistrationReceipt>, ApiError> {
-    Ok(store
-        .register_link(worker_id, task_id, link_id, request, now_ms)
-        .await
-        .map(|(receipt, events)| (receipt, events, Vec::new()))?)
-}
-
 /// `POST /v1/worker/tasks/{taskId}/progress`: latest-value Progress only.
 pub async fn report_progress(
     State(state): State<HubState>,
@@ -232,7 +165,11 @@ pub async fn report_progress(
         body,
         move |store, worker_id, request, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            record_progress_op(store, worker_id, task_id, request, now_ms).await
+            store
+                .record_progress(worker_id, task_id, request, now_ms)
+                .await
+                .map(without_notifications)
+                .map_err(ApiError::from)
         },
     )
     .await
@@ -285,7 +222,11 @@ pub async fn report_round_result(
         move |store, worker_id, request, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
             let number = crate::http::query::round_number(&number)?;
-            record_round_result_op(store, worker_id, task_id, number, request, now_ms).await
+            store
+                .record_round_result(worker_id, task_id, number, request, now_ms)
+                .await
+                .map(without_notifications)
+                .map_err(ApiError::from)
         },
     )
     .await
@@ -304,7 +245,11 @@ pub async fn report_result(
         body,
         move |store, worker_id, request, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            record_result_op(store, worker_id, task_id, request, now_ms).await
+            store
+                .record_result(worker_id, task_id, request, now_ms)
+                .await
+                .map(without_notifications)
+                .map_err(ApiError::from)
         },
     )
     .await
@@ -323,7 +268,11 @@ pub async fn report_activity(
         body,
         move |store, worker_id, request, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
-            record_activity_op(store, worker_id, task_id, request, now_ms).await
+            store
+                .record_activity(worker_id, task_id, request, now_ms)
+                .await
+                .map(without_notifications)
+                .map_err(ApiError::from)
         },
     )
     .await
@@ -384,7 +333,11 @@ pub async fn register_link(
         move |store, worker_id, request: LinkRegistrationRequest, now_ms| async move {
             let task_id = ids::task_id(task_id)?;
             let link_id = ids::link_id(link_id.clone())?;
-            register_link_op(store, worker_id, task_id, link_id, request, now_ms).await
+            store
+                .register_link(worker_id, task_id, link_id, request, now_ms)
+                .await
+                .map(without_notifications)
+                .map_err(ApiError::from)
         },
     )
     .await

@@ -13,10 +13,7 @@ use store::StoreError;
 
 use super::{api, text, CallError};
 use crate::error::ApiError;
-use crate::http::reports::{
-    record_progress_op, record_result_op, record_round_result_op, register_link_op,
-    report_lifecycle_op,
-};
+use crate::http::reports::{report_lifecycle_op, without_notifications};
 use crate::state::{now_ms, HubState};
 
 fn store_error(error: StoreError) -> String {
@@ -183,15 +180,12 @@ async fn report_progress(
         report: document,
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, events, notifications) = record_progress_op(
-        state.store.clone(),
-        worker_id.clone(),
-        args.task_id,
-        request,
-        now,
-    )
-    .await
-    .map_err(api)?;
+    let (receipt, events, notifications) = state
+        .store
+        .record_progress(worker_id.clone(), args.task_id, request, now)
+        .await
+        .map(without_notifications)
+        .map_err(store_error)?;
     publish(state, events, notifications);
     text(&receipt)
 }
@@ -212,16 +206,12 @@ async fn report_result(
             tool_call_count: None,
             tool_error_count: None,
         };
-        let (receipt, events, notifications) = record_round_result_op(
-            state.store.clone(),
-            worker_id.clone(),
-            args.task_id,
-            round,
-            report,
-            now,
-        )
-        .await
-        .map_err(api)?;
+        let (receipt, events, notifications) = state
+            .store
+            .record_round_result(worker_id.clone(), args.task_id, round, report, now)
+            .await
+            .map(without_notifications)
+            .map_err(store_error)?;
         publish(state, events, notifications);
         return text(&receipt);
     }
@@ -238,15 +228,12 @@ async fn report_result(
         text: Some(text_value),
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, events, notifications) = record_result_op(
-        state.store.clone(),
-        worker_id.clone(),
-        args.task_id,
-        request,
-        now,
-    )
-    .await
-    .map_err(api)?;
+    let (receipt, events, notifications) = state
+        .store
+        .record_result(worker_id.clone(), args.task_id, request, now)
+        .await
+        .map(without_notifications)
+        .map_err(store_error)?;
     publish(state, events, notifications);
     text(&receipt)
 }
@@ -266,16 +253,12 @@ async fn register_link(
     request.validate().map_err(|error| error.to_string())?;
     let now = now_ms();
     let link_id = generate_link_id();
-    let (receipt, events, notifications) = register_link_op(
-        state.store.clone(),
-        worker_id.clone(),
-        args.task_id,
-        link_id,
-        request,
-        now,
-    )
-    .await
-    .map_err(api)?;
+    let (receipt, events, notifications) = state
+        .store
+        .register_link(worker_id.clone(), args.task_id, link_id, request, now)
+        .await
+        .map(without_notifications)
+        .map_err(store_error)?;
     publish(state, events, notifications);
     text(&receipt)
 }
