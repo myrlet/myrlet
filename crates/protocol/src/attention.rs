@@ -216,19 +216,11 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl WatchDecision {
-    /// A wait that matched at least one target, with the condition that matched it.
-    pub fn matched(terminal: Vec<WatchTerminal>, remaining: Vec<String>) -> Self {
-        let outcome = match &terminal[0].condition {
-            WatchCondition::Task {
-                status: TaskStatus::Idle,
-            } => WatchOutcome::Idle,
-            WatchCondition::Task { .. } => WatchOutcome::Terminal,
-            WatchCondition::Round { .. } => WatchOutcome::Round,
-        };
+    fn empty(outcome: WatchOutcome) -> Self {
         Self {
             outcome,
-            terminal,
-            remaining,
+            terminal: Vec::new(),
+            remaining: Vec::new(),
             messages: Vec::new(),
             chat_mentions: Vec::new(),
             workers: Vec::new(),
@@ -240,20 +232,28 @@ impl WatchDecision {
         }
     }
 
+    /// A wait that matched at least one target, with the condition that matched it.
+    pub fn matched(terminal: Vec<WatchTerminal>, remaining: Vec<String>) -> Self {
+        let outcome = match &terminal[0].condition {
+            WatchCondition::Task {
+                status: TaskStatus::Idle,
+            } => WatchOutcome::Idle,
+            WatchCondition::Task { .. } => WatchOutcome::Terminal,
+            WatchCondition::Round { .. } => WatchOutcome::Round,
+        };
+        Self {
+            terminal,
+            remaining,
+            ..Self::empty(outcome)
+        }
+    }
+
     /// A wait that matched one or more new Inbox messages.
     pub fn matched_inbox(messages: Vec<WatchInboxMessage>, inbox_cursor: Option<String>) -> Self {
         Self {
-            outcome: WatchOutcome::Inbox,
-            terminal: Vec::new(),
-            remaining: Vec::new(),
             messages,
-            chat_mentions: Vec::new(),
-            workers: Vec::new(),
             inbox_cursor,
-            reason: None,
-            event_seq: None,
-            epoch_id: None,
-            resync_required: false,
+            ..Self::empty(WatchOutcome::Inbox)
         }
     }
 
@@ -264,17 +264,10 @@ impl WatchDecision {
         inbox_cursor: Option<String>,
     ) -> Self {
         Self {
-            outcome: WatchOutcome::Any,
             terminal,
-            remaining: Vec::new(),
             messages,
-            chat_mentions: Vec::new(),
-            workers: Vec::new(),
             inbox_cursor,
-            reason: None,
-            event_seq: None,
-            epoch_id: None,
-            resync_required: false,
+            ..Self::empty(WatchOutcome::Any)
         }
     }
 
@@ -287,17 +280,12 @@ impl WatchDecision {
         workers: Vec<WatchWorkerEvent>,
     ) -> Self {
         Self {
-            outcome: WatchOutcome::Attention,
             terminal,
-            remaining: Vec::new(),
             messages,
             chat_mentions,
             workers,
             inbox_cursor,
-            reason: None,
-            event_seq: None,
-            epoch_id: None,
-            resync_required: false,
+            ..Self::empty(WatchOutcome::Attention)
         }
     }
 
@@ -305,34 +293,17 @@ impl WatchDecision {
     /// on a Task that is already terminal).
     pub fn unavailable(remaining: Vec<String>, reason: String) -> Self {
         Self {
-            outcome: WatchOutcome::Unavailable,
-            terminal: Vec::new(),
             remaining,
-            messages: Vec::new(),
-            chat_mentions: Vec::new(),
-            workers: Vec::new(),
-            inbox_cursor: None,
             reason: Some(reason),
-            event_seq: None,
-            epoch_id: None,
-            resync_required: false,
+            ..Self::empty(WatchOutcome::Unavailable)
         }
     }
 
     /// A wait that reached its explicit `--timeout` with outstanding targets.
     pub fn timeout(remaining: Vec<String>) -> Self {
         Self {
-            outcome: WatchOutcome::Timeout,
-            terminal: Vec::new(),
             remaining,
-            messages: Vec::new(),
-            chat_mentions: Vec::new(),
-            workers: Vec::new(),
-            inbox_cursor: None,
-            reason: None,
-            event_seq: None,
-            epoch_id: None,
-            resync_required: false,
+            ..Self::empty(WatchOutcome::Timeout)
         }
     }
 
