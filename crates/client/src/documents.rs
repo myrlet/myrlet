@@ -9,7 +9,6 @@ use protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};
-use crate::wire::encode_json;
 
 /// Reject a malformed Document ID before it can reach a URL.
 fn document_segment(id: &str) -> Result<String, ClientError> {
@@ -33,17 +32,8 @@ impl Client {
     ) -> Result<Document, ClientError> {
         let id = document_segment(id)?;
         let path = format!("/v1/documents/{id}");
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PUT,
-                    &path,
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
-        )
+        self.write_json(reqwest::Method::PUT, &path, None, request)
+            .await
     }
 
     /// Retained prior revisions for one Document, newest first

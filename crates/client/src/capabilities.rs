@@ -34,15 +34,7 @@ impl Client {
         if !is_capability_name(name) {
             return Err(invalid_id());
         }
-        let body = self
-            .exchange(
-                reqwest::Method::DELETE,
-                &format!("/v1/capabilities/{name}"),
-                true,
-                None,
-                None,
-            )
-            .await?;
-        decode_direct(&body)
+        self.delete_json(&format!("/v1/capabilities/{name}"), None)
+            .await
     }
 }

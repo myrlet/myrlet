@@ -38,17 +38,8 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}");
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PATCH,
-                    &path,
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
-        )
+        self.write_json(reqwest::Method::PATCH, &path, None, request)
+            .await
     }
 
     /// Delete one Space (`DELETE /v1/spaces/{id}`).
@@ -57,11 +48,7 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}");
-        decode_direct(
-            &self
-                .exchange(reqwest::Method::DELETE, &path, true, None, None)
-                .await?,
-        )
+        self.delete_json(&path, None).await
     }
 
     /// Explicit Worker grants for one Space (`GET /v1/spaces/{id}/grants`).
@@ -87,17 +74,8 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}/grants/{worker_id}");
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PUT,
-                    &path,
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
-        )
+        self.write_json(reqwest::Method::PUT, &path, None, request)
+            .await
     }
 
     /// Revoke one explicit Worker grant (`DELETE /v1/spaces/{id}/grants/{workerId}`).
@@ -110,10 +88,6 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{id}/grants/{worker_id}");
-        decode_direct(
-            &self
-                .exchange(reqwest::Method::DELETE, &path, true, None, None)
-                .await?,
-        )
+        self.delete_json(&path, None).await
     }
 }

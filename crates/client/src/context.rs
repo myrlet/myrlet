@@ -10,7 +10,6 @@ use protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};
-use crate::wire::encode_json;
 
 /// Reject a malformed Prompt ID before it can reach a URL.
 fn prompt_segment(id: &str) -> Result<String, ClientError> {
@@ -39,27 +38,14 @@ impl Client {
     ) -> Result<Prompt, ClientError> {
         let id = prompt_segment(id)?;
         let path = format!("/v1/prompts/{id}");
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PUT,
-                    &path,
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
-        )
+        self.write_json(reqwest::Method::PUT, &path, None, request)
+            .await
     }
 
     /// Delete one Prompt (`DELETE /v1/prompts/{id}`).
     pub async fn delete_prompt(&self, id: &str) -> Result<DeletePromptResponse, ClientError> {
         let id = prompt_segment(id)?;
         let path = format!("/v1/prompts/{id}");
-        decode_direct(
-            &self
-                .exchange(reqwest::Method::DELETE, &path, true, None, None)
-                .await?,
-        )
+        self.delete_json(&path, None).await
     }
 }

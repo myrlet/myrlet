@@ -2,7 +2,7 @@
 
 use protocol::{CreateSpaceMessageRequest, SpaceId, SpaceMessage, SpaceMessagePage};
 
-use crate::ops::{decode_direct, invalid_id, Client};
+use crate::ops::{decode_direct, invalid_id, message_page_path, Client};
 use crate::wire::encode_json;
 use crate::ClientError;
 
@@ -17,19 +17,12 @@ impl Client {
         if !space_id.is_canonical() {
             return Err(invalid_id());
         }
-        let mut query = url::form_urlencoded::Serializer::new(String::new());
-        if let Some(limit) = limit {
-            query.append_pair("limit", &limit.to_string());
-        }
-        if let Some(before) = before {
-            query.append_pair("before", before);
-        }
-        let query = query.finish();
-        let mut path = format!("/v1/spaces/{space_id}/messages");
-        if !query.is_empty() {
-            path.push('?');
-            path.push_str(&query);
-        }
+        let path = message_page_path(
+            format!("/v1/spaces/{space_id}/messages"),
+            limit,
+            "before",
+            before,
+        );
         decode_direct(&self.get(&path).await?)
     }
 

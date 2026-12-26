@@ -38,16 +38,13 @@ impl Client {
         id: &WorkerId,
         req: &WorkerUpdateRequest,
     ) -> Result<WorkerUpdateResponse, ClientError> {
-        let body = self
-            .exchange(
-                reqwest::Method::PATCH,
-                &format!("/v1/workers/{id}"),
-                true,
-                None,
-                Some(encode_json(req)),
-            )
-            .await?;
-        decode_direct(&body)
+        self.write_json(
+            reqwest::Method::PATCH,
+            &format!("/v1/workers/{id}"),
+            None,
+            req,
+        )
+        .await
     }
 
     /// Rotate a Worker credential, fencing its WSS session (`POST /v1/workers/{id}/rotate`).
@@ -100,15 +97,12 @@ impl Client {
         &self,
         request: &UpdateSecurityTrustRequest,
     ) -> Result<SecurityTrustSettings, ClientError> {
-        let body = self
-            .exchange(
-                reqwest::Method::PATCH,
-                "/v1/settings/security-trust",
-                true,
-                None,
-                Some(encode_json(request)),
-            )
-            .await?;
-        decode_direct(&body)
+        self.write_json(
+            reqwest::Method::PATCH,
+            "/v1/settings/security-trust",
+            None,
+            request,
+        )
+        .await
     }
 }

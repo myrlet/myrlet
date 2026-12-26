@@ -4,7 +4,6 @@ use protocol::{DeleteRoleResponse, PutRoleRequest, RoleListResponse, RoleName, R
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};
-use crate::wire::encode_json;
 
 impl Client {
     /// All Roles, name-ordered (`GET /v1/roles`).
@@ -23,31 +22,17 @@ impl Client {
         name: &RoleName,
         request: &PutRoleRequest,
     ) -> Result<RoleRecord, ClientError> {
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PUT,
-                    &format!("/v1/roles/{name}"),
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
+        self.write_json(
+            reqwest::Method::PUT,
+            &format!("/v1/roles/{name}"),
+            None,
+            request,
         )
+        .await
     }
 
     /// Delete one Role (`DELETE /v1/roles/{name}`).
     pub async fn delete_role(&self, name: &RoleName) -> Result<DeleteRoleResponse, ClientError> {
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::DELETE,
-                    &format!("/v1/roles/{name}"),
-                    true,
-                    None,
-                    None,
-                )
-                .await?,
-        )
+        self.delete_json(&format!("/v1/roles/{name}"), None).await
     }
 }

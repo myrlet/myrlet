@@ -56,17 +56,8 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/webhooks/{webhook_id}");
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PATCH,
-                    &path,
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
-        )
+        self.write_json(reqwest::Method::PATCH, &path, None, request)
+            .await
     }
 
     /// Delete one dynamic SQLite webhook (`DELETE /v1/webhooks/{id}`).
@@ -78,11 +69,7 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/webhooks/{webhook_id}");
-        decode_direct(
-            &self
-                .exchange(reqwest::Method::DELETE, &path, true, None, None)
-                .await?,
-        )
+        self.delete_json(&path, None).await
     }
 
     /// Send one explicit `webhook.test` event to a configured webhook
@@ -124,10 +111,6 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/event-subscriptions/{subscription_id}");
-        decode_direct(
-            &self
-                .exchange(reqwest::Method::DELETE, &path, true, None, None)
-                .await?,
-        )
+        self.delete_json(&path, None).await
     }
 }

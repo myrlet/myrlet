@@ -333,16 +333,8 @@ impl Client {
         req: &PendingTaskUpdate,
     ) -> Result<TaskReceipt, ClientError> {
         let path = format!("/v1/tasks/{id}");
-        let body = self
-            .exchange(
-                reqwest::Method::PATCH,
-                &path,
-                true,
-                Some(idempotency_key),
-                Some(encode_json(req)),
-            )
-            .await?;
-        decode_direct(&body)
+        self.write_json(reqwest::Method::PATCH, &path, Some(idempotency_key), req)
+            .await
     }
 
     /// Cancel any non-terminal Task (`POST /v1/tasks/{id}/cancel`).
@@ -449,6 +441,38 @@ impl Client {
         .await
     }
 
+    /// Authenticated PUT or PATCH with a JSON body and a typed JSON response.
+    pub(crate) async fn write_json<R: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        idempotency_key: Option<&str>,
+        request: &impl serde::Serialize,
+    ) -> Result<R, ClientError> {
+        let body = self
+            .exchange(
+                method,
+                path,
+                true,
+                idempotency_key,
+                Some(encode_json(request)),
+            )
+            .await?;
+        decode_direct(&body)
+    }
+
+    /// Authenticated, bodyless DELETE that returns a JSON receipt.
+    pub(crate) async fn delete_json<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        idempotency_key: Option<&str>,
+    ) -> Result<R, ClientError> {
+        let body = self
+            .exchange(reqwest::Method::DELETE, path, true, idempotency_key, None)
+            .await?;
+        decode_direct(&body)
+    }
+
     /// Open a live subscription, optionally resuming after a previously observed
     /// `event_seq` within the same `epoch`.
     pub async fn open_events(
@@ -504,6 +528,28 @@ pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, Clien
 /// A rejected value is never echoed back.
 pub(crate) fn invalid_id() -> ClientError {
     ClientError::InvalidArgument("the value is not a canonical identifier for its kind".to_string())
+}
+
+/// Inbox and Space Chat use different names for the opaque message cursor.
+pub(crate) fn message_page_path(
+    mut path: String,
+    limit: Option<u8>,
+    cursor_name: &str,
+    cursor: Option<&str>,
+) -> String {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    if let Some(limit) = limit {
+        query.append_pair("limit", &limit.to_string());
+    }
+    if let Some(cursor) = cursor {
+        query.append_pair(cursor_name, cursor);
+    }
+    let query = query.finish();
+    if !query.is_empty() {
+        path.push('?');
+        path.push_str(&query);
+    }
+    path
 }
 
 /// Percent-encode one query value for interpolation into a Hub URL.
@@ -585,17 +631,13 @@ impl Client {
         id: &protocol::ScheduleId,
         request: &protocol::UpdateScheduleRequest,
     ) -> Result<protocol::Schedule, ClientError> {
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PATCH,
-                    &format!("/v1/schedules/{id}"),
-                    true,
-                    Some(idempotency_key),
-                    Some(encode_json(request)),
-                )
-                .await?,
+        self.write_json(
+            reqwest::Method::PATCH,
+            &format!("/v1/schedules/{id}"),
+            Some(idempotency_key),
+            request,
         )
+        .await
     }
 
     /// Delete one Schedule (`DELETE /v1/schedules/{id}`).
@@ -604,17 +646,8 @@ impl Client {
         idempotency_key: &str,
         id: &protocol::ScheduleId,
     ) -> Result<protocol::DeleteScheduleResponse, ClientError> {
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::DELETE,
-                    &format!("/v1/schedules/{id}"),
-                    true,
-                    Some(idempotency_key),
-                    None,
-                )
-                .await?,
-        )
+        self.delete_json(&format!("/v1/schedules/{id}"), Some(idempotency_key))
+            .await
     }
 }
 
