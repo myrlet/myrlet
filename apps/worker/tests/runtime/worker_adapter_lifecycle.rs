@@ -415,11 +415,7 @@ async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 1.2"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("GTAWJR6J12RSW289"));
@@ -482,11 +478,7 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
             fake.display()
         ),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("DV3PRNPCRA5E23M1"));
@@ -515,11 +507,7 @@ async fn a_refused_claim_drops_its_pending_adapter() {
     let mut hub = support::start_with_refused_claim().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -541,11 +529,7 @@ async fn an_oversized_context_refusal_clears_the_claim_and_a_later_wakeup_retrie
     let mut hub = support::start_with_oversized_first_claim().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("VZ9K6TKDFCAWYKJ8"));
@@ -578,11 +562,7 @@ async fn an_unacknowledged_cancel_retries_until_acked_and_retires() {
     let mut hub = support::start_with_failing_finish().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("DKHV42K6B86VYZFV"));
@@ -630,11 +610,7 @@ async fn an_authoritatively_declined_cancel_retires_without_retrying() {
     let mut hub = support::start_with_failing_finish().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 30"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("DKHV42K6B86VYZFV"));
@@ -687,11 +663,7 @@ async fn restart_recovery_reports_finish_for_a_gone_group() {
     )
     .await;
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     let hello = hub.next_frame().await;
@@ -737,11 +709,7 @@ async fn restart_recovery_leaves_an_unprovable_group_occupied() {
     )
     .await;
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -854,11 +822,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     )
     .await;
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -1058,11 +1022,7 @@ async fn a_failed_submission_reports_terminated_without_activity() {
         &home,
         &support::claude_yaml(&hub.url, 1, missing.to_str().unwrap()),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("QFQRDA5W964XHN5D"));
@@ -1173,11 +1133,7 @@ exit 7\n",
         &home,
         &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK));
@@ -1266,11 +1222,7 @@ exit 7\n",
         &home,
         &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK));
@@ -1375,11 +1327,7 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
         &home,
         &support::claude_yaml(&hub.url, 1, fake_claude.to_str().unwrap()),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("N4QN64VB1EJ3TVSE"));
@@ -1655,11 +1603,7 @@ async fn restart_recovery_of_a_zero_round_harness_preserves_unknown_exit_status(
     )
     .await;
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
@@ -1719,11 +1663,7 @@ async fn assert_handshake_end(
         program.display()
     );
     write_config(&home, &yaml);
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK));
@@ -1840,11 +1780,7 @@ sleep 5\n",
         program.display()
     );
     write_config(&home, &yaml);
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK));
@@ -1948,11 +1884,7 @@ async fn restart_recovery_ends_a_live_execution_with_a_missing_executor_alias() 
         .register_if_absent(record)
         .expect("seed record");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     let finish = wait_for_report(

@@ -6,13 +6,11 @@ use crate::support;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use execution::WorkerConfig;
 use execution::{LocalTaskRecord, PendingProgress, TaskStore};
 use protocol::{
     ensure_private_dir, write_private_file_atomic, MyrletHome, TASK_LOCAL_CLEANUP_AFTER_ARCHIVE_MS,
 };
 use protocol::{SlotId, TaskId};
-use worker::runtime::WorkerRuntime;
 
 use support::{eventually, temp_home, Report};
 
@@ -135,11 +133,7 @@ async fn runtime_prunes_only_settled_expired_directories() {
     store.register_if_absent(running).expect("seed running");
     drop(store);
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     // The first maintenance tick runs immediately; the settled directory goes.
     let settled_dir = tasks_dir(&home).join("JJM07HFFQXT9FXG4");
@@ -184,11 +178,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         task.archived_at_ms = Some(1);
         store.register_if_absent(task).expect("seed unconfirmed");
     }
-    let config = WorkerConfig::load(&unconfirmed_home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(unconfirmed_home.clone(), config, support::credentials())
-        .expect("runtime");
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&unconfirmed_home);
     let unconfirmed = tasks_dir(&unconfirmed_home).join("M8H67437QMXBV6S9");
     assert!(
         !eventually(|| !unconfirmed.exists(), Duration::from_secs(2)).await,
@@ -219,11 +209,7 @@ async fn a_harness_archive_is_retained_until_confirmed_then_pruned() {
         task.archive_confirmed = true;
         store.register_if_absent(task).expect("seed confirmed");
     }
-    let config = WorkerConfig::load(&confirmed_home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(confirmed_home.clone(), config, support::credentials())
-        .expect("runtime");
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&confirmed_home);
     let confirmed = tasks_dir(&confirmed_home).join("3VYZTSMF5E13Z6DN");
     assert!(
         eventually(|| !confirmed.exists(), Duration::from_secs(10)).await,
@@ -245,11 +231,7 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
         support::process_yaml(&hub.url, 1, &["true"]).as_bytes(),
     )
     .expect("config");
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("JNGSJHBHP3H7KFHB"));
@@ -303,21 +285,6 @@ async fn a_normally_completed_task_releases_its_start_and_prunes_in_the_same_pro
     support::stop_worker(worker, shutdown).await;
 }
 
-/// Start one runtime for `home`; the Worker keeps running until the returned signal fires.
-fn spawn_runtime(
-    home: &MyrletHome,
-) -> (
-    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
-    tokio::sync::watch::Sender<bool>,
-) {
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = tokio::sync::watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
-    (worker, shutdown)
-}
-
 /// A settled record that has not learned a Hub archive stamp is never pruned.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_settled_task_is_retained_until_the_hub_archives_it() {
@@ -337,7 +304,7 @@ async fn a_settled_task_is_retained_until_the_hub_archives_it() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let dir = tasks_dir(&home).join("J26Z4NDZXC5XA3XQ");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -374,7 +341,7 @@ async fn a_task_is_retained_inside_the_72_hour_archive_window() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let dir = tasks_dir(&home).join("0GJHBDB3FAJA8BQP");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -403,7 +370,7 @@ async fn the_worker_reads_the_hub_archive_stamp_and_prunes_when_due() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let dir = tasks_dir(&home).join("EE6D0TBXK2T5SAWF");
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
@@ -433,7 +400,7 @@ async fn the_hub_archive_stamp_survives_a_worker_restart() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let dir = tasks_dir(&home).join("7VV6QYCEFZQY2YMY");
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
@@ -463,7 +430,7 @@ async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting(
     drop(store);
 
     // First run: the Hub has not archived it yet, so the directory stays.
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let dir = tasks_dir(&home).join("GZH5A6NESTQD9GZ9");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -473,7 +440,7 @@ async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting(
 
     // Later the Hub has archived it and the Worker is running again.
     hub.set_archived_at_ms("GZH5A6NESTQD9GZ9", 1);
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
         "the reconnected Worker reads the authoritative stamp and prunes"
@@ -507,7 +474,7 @@ async fn a_pending_reconciliation_defers_archived_cleanup() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let dir = tasks_dir(&home).join("6WFMNP9V3V2PM6A2");
     assert!(
         !eventually(|| !dir.exists(), Duration::from_secs(2)).await,
@@ -544,7 +511,7 @@ async fn local_cleanup_never_removes_storage_outside_the_task_directory() {
     ensure_private_dir(&artifacts).expect("artifact dir");
     write_private_file_atomic(&artifacts.join("report.md"), b"deliverable").expect("artifact");
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let task_dir = tasks_dir(&home).join("VW67HMZ6HFRQXPJ3");
     assert!(
         eventually(|| !task_dir.exists(), Duration::from_secs(10)).await,
@@ -580,7 +547,7 @@ async fn staged_artifacts_inside_the_task_directory_defer_cleanup() {
     store.register_if_absent(task).expect("seed settled");
     drop(store);
 
-    let (worker, shutdown) = spawn_runtime(&home);
+    let (worker, shutdown) = support::spawn_configured(&home);
     let task_dir = tasks_dir(&home).join("FQAA5AAJXBXHQX10");
     assert!(
         !eventually(|| !task_dir.exists(), Duration::from_secs(2)).await,
