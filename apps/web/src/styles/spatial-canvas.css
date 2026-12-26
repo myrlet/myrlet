@@ -173,7 +173,8 @@
   display: block;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: var(--space-2) var(--space-2) var(--space-4);
+  padding: calc(var(--dock-clear) + var(--space-2)) var(--space-2) var(--dock-foot);
+  scroll-padding-block: var(--dock-clear) var(--dock-foot);
   background-image: none;
   user-select: text;
   touch-action: pan-y;

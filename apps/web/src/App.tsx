@@ -65,7 +65,6 @@ export default function App() {
         error={hub.error}
         theme={appearance.theme}
         onChangeTheme={appearance.setTheme}
-        onSignedIn={hub.completeLogin}
       />
     );
   }

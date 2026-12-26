@@ -13,8 +13,17 @@
 .docs-pane .bench-actions { justify-self: end; }
 .docs-pane > .drawer-tools { padding-inline: var(--doc-inset); }
 .docs-pane .docs-reader { padding: var(--space-5) var(--doc-inset) var(--space-6); scrollbar-gutter: stable; }
-.docs-pane .docs-editor { margin-inline: var(--doc-inset); }
+.workspace-stage > .docs-pane { overflow-y: auto; }
+.docs-pane .docs-editor { margin-inline: var(--doc-inset); min-height: 5em; }
 .docs-pane .docs-diff { padding-inline: var(--doc-inset); }
+.docs-pane > .hub-empty-hint {
+  max-height: 40%;
+  flex: none;
+  overflow: auto;
+  align-items: stretch;
+}
+.docs-pane .hub-empty-hint .docs-diff { flex: none; padding: 0; overflow: visible; }
+.docs-pane .hub-empty-hint > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .docs-pane .docs-reader:focus-visible { outline-offset: -2px; }
 @container reader (max-width: 760px) {
   .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); row-gap: 0; padding-bottom: 0; }
@@ -29,13 +38,18 @@
 .docs-info strong { color: var(--text-primary); font-weight: 600; }
 .docs-info time { white-space: nowrap; }
 .docs-info > span { min-width: 0; font-size: var(--type-meta); overflow-wrap: anywhere; }
-@container reader (max-width: 600px) { .docs-info > span { flex-basis: 100%; } }
+@container reader (max-width: 600px) {
+  .docs-info { flex-basis: 0; }
+  .docs-info > span { flex-basis: 100%; }
+}
 .docs-draft { color: var(--status-queued-fg); font-weight: 550; }
 .docs-pane .docs-footer { border-top: 1px solid var(--border-subtle); border-bottom: 0; justify-content: end; }
 .docs-footer > span { margin-inline-end: auto; font-size: var(--type-meta); }
 .docs-footer [data-over] { color: var(--status-cancelled-fg); }
 .docs-reader .result-markdown > :is(h1,h2,h3) { scroll-margin-top: var(--space-3); }
 @container reader (width < 360px) {
+  .docs-pane .bench-bar { padding-inline: var(--space-2); }
+  .docs-pane .docs-editor { margin-block: var(--space-2); }
   .docs-meta .button-ghost span { display: none; }
   .docs-meta, .docs-footer { gap: var(--space-2); }
 }
