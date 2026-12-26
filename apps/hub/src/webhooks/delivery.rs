@@ -120,7 +120,11 @@ impl Webhooks {
         let mut started: Option<Instant> = None;
         let mut outcome = AttemptOutcome::transport();
         for attempt in 0..attempts_total {
-            let now_ms = protocol::now_ms();
+            // A subscription or its principal can be revoked while waiting for a slot.
+            // Never carry a prior authorization decision or signing key across that wait.
+            let Ok(permit) = self.in_flight.clone().acquire_owned().await else {
+                return;
+            };
             let loaded = match self
                 .store
                 .mcp_event_subscription_with_key(subscription_id.to_owned())
@@ -136,11 +140,12 @@ impl Webhooks {
                 self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
                 return;
             };
-            if !subscription.is_active(now_ms) {
+            if !self.principal_authorized(&subscription).await {
                 self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
                 return;
             }
-            if !self.principal_authorized(&subscription).await {
+            let now_ms = protocol::now_ms();
+            if !subscription.is_active(now_ms) {
                 self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
                 return;
             }
@@ -151,9 +156,6 @@ impl Webhooks {
                     "MCP Events signing key is unavailable; delivery dropped"
                 );
                 self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
-                return;
-            };
-            let Ok(permit) = self.in_flight.clone().acquire_owned().await else {
                 return;
             };
             if started.is_none() {
