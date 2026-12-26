@@ -27,13 +27,19 @@ export function InboxDecision({ message, form, drafts, disabled, submitting, err
   }
   if (!decision) return null;
   if (answer) {
-    const { outcome, reason } = answer.appendResult;
+    const { outcome, reason, startsRound, roundNumber, requestId } = answer.appendResult;
     return <section className="inbox-decision-receipt" aria-label="Recorded answer">
       <p>{decision.choices.find(choice => choice.id === answer.choiceId)?.label ?? answer.choiceId ?? answer.text}</p>
       <div className="inbox-decision-meta">
         {answer.answeredBy.kind === "admin" ? "Admin" : `Worker ${answer.answeredBy.workerId}`} · {formatTimestamp(answer.answeredAtMs)}
-        <span className="inbox-append-outcome" data-outcome={outcome}>Append {outcome}{reason && ` · ${reason}`}</span>
       </div>
+      <dl className="inbox-append-facts">
+        <div><dt>Delivery</dt><dd className="inbox-append-outcome" data-outcome={outcome}>Append {outcome}</dd></div>
+        <div><dt>Starts round</dt><dd>{startsRound ? "Yes" : "No"}</dd></div>
+        {roundNumber != null && <div><dt>Round</dt><dd>{roundNumber}</dd></div>}
+        {reason && <div><dt>Reason</dt><dd>{reason}</dd></div>}
+        <div><dt>Request</dt><dd className="mono">{requestId}</dd></div>
+      </dl>
     </section>;
   }
   // Only the originating Worker may withdraw. Admin can read the receipt.

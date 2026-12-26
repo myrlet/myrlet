@@ -49,6 +49,7 @@ export function StandaloneHistoryLedger({
   const context = useTaskCardFacts();
   const [internalOpen, setInternalOpen] = useState(false);
   const [cancelledChoice, setCancelledOpen] = useState<boolean | null>(null);
+  const [expandedId, setExpandedId] = useState<string>();
   const [failedOnly, setFailedOnly] = useState(false);
   const isFailedTask = (task: SnapshotTaskSummary): boolean => {
     if (task.status === "failed") return true;
@@ -196,7 +197,14 @@ export function StandaloneHistoryLedger({
     const progress = model.progress.knownSteps > 0
       ? `${formatCount(model.progress.completedSteps)}/${formatCount(model.progress.knownSteps)}`
       : "—";
+    const expanded = expandedId === task.id;
+    const facts = context.factsById.get(task.id);
+    const { observed } = task.rounds;
     return <li key={task.id}>
+      <button type="button" className="history-preview-toggle" aria-label={`Result preview for ${model.title}`}
+        aria-expanded={expanded} onClick={() => setExpandedId(expanded ? undefined : task.id)}>
+        <ChevronRight size={14} aria-hidden className="history-ledger-chevron" data-open={expanded} />
+      </button>
       <button type="button" className="history-ledger-row" data-task-id={task.id} aria-current={task.id === readingId ? "true" : undefined}
         data-reading={task.id === readingId || undefined} data-returned={task.id === highlighted || undefined} data-selected={task.id === selectedTaskId || undefined}
         onFocus={() => setHighlighted(task.id)} onClick={() => openTask(task.id)}>
@@ -226,6 +234,14 @@ export function StandaloneHistoryLedger({
         </span>
         <span className="history-ledger-meta history-updated"><span className="visually-hidden">Updated </span>{model.relativeTime}</span>
       </button>
+      {expanded && <div className="history-preview" ref={context.observeCard} data-task-id={task.id}>
+        <div className="tabular">
+          {formatCount(observed)} {observed === 1 ? "round" : "rounds"} · {formatCount(task.activityCount)} {task.activityCount === 1 ? "event" : "events"}
+        </div>
+        <p>{facts === null ? "Task result unavailable."
+          : !facts || facts.updatedAtMs < task.updatedAtMs ? "Loading task result…"
+          : model.resultPreview || "No task result reported."}</p>
+      </div>}
     </li>;
   }
 

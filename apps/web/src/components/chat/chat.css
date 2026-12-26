@@ -120,7 +120,12 @@
 .chat-sha:hover, a.chat-pr:hover { color: var(--accent); background: var(--bg-selected); }
 .chat-message time, .chat-receipt { font-size: var(--type-meta); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .chat-prose { line-height: 1.55; }
-.chat-prose[data-folded] {
+.chat-search { flex: none; gap: var(--space-1); border-bottom: 1px solid var(--border-subtle); }
+.chat-search input { flex: 1 1 14ch; min-width: 12ch; }
+.chat-search button { min-width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
+.chat-message[aria-current="true"] { background: var(--bg-selected); }
+.chat-message[aria-current="true"] .chat-toggle { display: none; }
+.chat-message:not([aria-current]) .chat-prose[data-folded] {
   max-height: 4.8em;
   overflow: hidden;
   mask-image: linear-gradient(to bottom, #000 68%, transparent);

@@ -1174,7 +1174,34 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 }
 .bench-bar .bench-modes button:hover:not(:disabled) { background: transparent; }
 .bench-modes button[aria-selected="true"] { color: var(--text-primary); }
-.bench-split { display: grid; grid-template-columns: clamp(284px, 24vw, 320px) minmax(0, 1fr); min-height: 0; flex: 1; }
+.bench-split {
+  --context-width: clamp(284px, 24vw, 320px);
+  display: grid;
+  grid-template-columns: var(--context-width) 0 minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.context-divider {
+  position: relative;
+  z-index: 1;
+  width: var(--space-3);
+  justify-self: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.context-divider::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  transition: var(--transition-colors);
+}
+.context-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+.context-divider:focus-visible { outline-offset: -2px; }
+@media (max-width: 1024px) { .context-divider { display: none; } }
 .bench-context, .bench .bench-reader { min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0; display: block; }
 .bench-context {
   display: flex;

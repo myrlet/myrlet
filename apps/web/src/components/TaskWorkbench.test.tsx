@@ -512,3 +512,34 @@ it("keeps long execution details values accessible and engine icons keyboard-foc
   expect(context.getByText("group/deepseek/deepseek-chat-v3-0324")).toBeTruthy();
   expect(context.getByText("engine:pi, tool:web, gpu:a100")).toBeTruthy();
 });
+
+it("resizes the context track with keyboard and pointer without remounting the reader", () => {
+  const dialog = open(makeTaskRecord("resize", { status: "finished" }));
+  const divider = within(dialog).getByRole("separator", { name: "Resize task context" });
+  const reader = within(dialog).getByRole("tabpanel", { name: "Overview" });
+  const context = within(dialog).getByLabelText("Task context");
+  vi.spyOn(context, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 500));
+  const track = () => divider.parentElement?.style.getPropertyValue("--context-width");
+  fireEvent.keyDown(divider, { key: "ArrowRight" });
+  expect(track()).toBe("316px");
+  fireEvent.keyDown(divider, { key: "Home" });
+  expect(track()).toBe("248px");
+  fireEvent.keyDown(divider, { key: "Enter" });
+  expect(track()).toBe("");
+  divider.setPointerCapture = vi.fn();
+  // jsdom does not implement PointerEvent in this suite.
+  const pointer = (type: string, clientX: number) => fireEvent(divider,
+    Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 1, isPrimary: true }));
+  pointer("pointermove", 420);
+  expect(track()).toBe("");
+  pointer("pointerdown", 430);
+  pointer("pointermove", 480);
+  expect(track()).toBe("350px");
+  pointer("pointermove", 1100);
+  pointer("pointerup", 1100);
+  pointer("pointermove", 440);
+  expect(track()).toBe("440px");
+  fireEvent.doubleClick(divider);
+  expect(track()).toBe("");
+  expect(within(dialog).getByRole("tabpanel", { name: "Overview" })).toBe(reader);
+});

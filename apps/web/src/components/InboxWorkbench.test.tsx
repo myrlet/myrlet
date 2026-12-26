@@ -414,3 +414,23 @@ it("opens Pending first, previews the expanded task, and exposes the folded stat
   fireEvent.click(minimize);
   expect(screen.getByRole("button", { name: "Restore Inbox" }).getAttribute("aria-expanded")).toBe("false");
 });
+
+it("ages only loaded pending decisions and keeps the submitted receipt when another question is pending", async () => {
+  const now = Date.now();
+  const older = { ...pending, readAtMs: now, createdAtMs: now - 24 * 60_000 - 30_000 };
+  const other = { ...pending, id: "other", createdAtMs: now - 70_000, markdown: "Another question" };
+  const { update } = queue([other, older, first, { ...pending, id: "withdrawn", withdrawnAtMs: 5 }], { hasMore: true });
+  fireEvent.click(screen.getByRole("button", { name: "Pending" }));
+  expect(screen.getByText("Oldest loaded · 24m")).toBeTruthy();
+  fireEvent.click(messageButtons()[1]);
+  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit answer" })); });
+  update([other, { ...older, answer: { choiceId: "private-id", answeredAtMs: now, answeredBy: { kind: "admin" },
+    appendResult: { outcome: "accepted", taskId: first.taskId, requestId: "reply-a", operation: "append", startsRound: true, roundNumber: 4 } } }]);
+  const receipt = within(screen.getByRole("region", { name: "Recorded answer" }));
+  expect(receipt.getByText("Append accepted")).toBeTruthy();
+  expect(receipt.getByText("Starts round").nextElementSibling?.textContent).toBe("Yes");
+  expect(receipt.getByText("Round").nextElementSibling?.textContent).toBe("4");
+  expect(receipt.getByText("reply-a")).toBeTruthy();
+  expect(screen.getByText("Oldest loaded · 1m")).toBeTruthy();
+});

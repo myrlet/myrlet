@@ -28,7 +28,8 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   const writes: { path: string; body: unknown; key: string | null }[] = [];
   const answered = { ...message, answer: {
     choiceId: "review", answeredBy: { kind: "admin" }, answeredAtMs: 5,
-    appendResult: { outcome: "rejected", reason: "taskNotLive" },
+    appendResult: { operation: "append", requestId: "inbox_question", taskId: task.id,
+      outcome: "rejected", reason: "taskNotLive", startsRound: false },
   } };
   let inbox = message;
   let signedIn = false;
@@ -107,7 +108,10 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   await click("Submit answer");
   const receipt = await screen.findByRole("region", { name: "Recorded answer" });
   expect(receipt.textContent).toContain("Review the update");
-  expect(receipt.textContent).toContain("Append rejected · taskNotLive");
+  expect(within(receipt).getByText("Delivery").nextElementSibling?.textContent).toBe("Append rejected");
+  expect(within(receipt).getByText("Reason").nextElementSibling?.textContent).toBe("taskNotLive");
+  expect(within(receipt).getByText("Starts round").nextElementSibling?.textContent).toBe("No");
+  expect(within(receipt).getByText("Request").nextElementSibling?.textContent).toBe("inbox_question");
   expect(writes).toEqual([
     { path: "/v1/documents/space:general:board", body: { expectedRevision: 1, markdown: "Operator draft" }, key: null },
     { path: "/v1/inbox/question/answer", body: { choiceId: "review" }, key: expect.stringMatching(/.+/) },

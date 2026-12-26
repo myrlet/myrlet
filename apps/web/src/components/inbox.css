@@ -24,6 +24,12 @@
 .inbox-task-scope button:hover { background: var(--bg-hover); color: var(--text-primary); }
 .inbox-task-scope button[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-selected); color: var(--accent); }
 .inbox-empty { padding: var(--space-5); text-align: center; color: var(--text-muted); }
+.inbox-pending-age {
+  flex: none;
+  padding: var(--space-1) var(--surface-inline-inset);
+  font-size: var(--type-fact);
+  color: var(--text-secondary);
+}
 .inbox-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; scrollbar-gutter: stable; }
 .inbox-item {
   position: relative;
@@ -219,7 +225,10 @@
 .inbox-decision-actions button { min-height: var(--workbench-control-min); }
 .inbox-decision-actions, .inbox-decision-meta { justify-content: space-between; color: var(--text-muted); font-size: var(--type-meta); }
 .inbox-decision-receipt p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.inbox-append-outcome { display: block; color: var(--text-secondary); overflow-wrap: anywhere; }
+.inbox-append-facts { margin: var(--space-1) 0 0; font-size: var(--type-fact); }
+.inbox-append-facts > div { display: grid; grid-template-columns: 12ch minmax(0, 1fr); gap: var(--space-2); }
+.inbox-append-facts dt { color: var(--text-secondary); }
+.inbox-append-facts dd { margin: 0; overflow-wrap: anywhere; }
 .inbox-append-outcome[data-outcome="accepted"] { color: var(--status-online-fg); }
 .inbox-append-outcome:is([data-outcome="rejected"], [data-outcome="uncertain"]) { color: var(--status-queued-fg); }
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) and (not (any-pointer: coarse)) {

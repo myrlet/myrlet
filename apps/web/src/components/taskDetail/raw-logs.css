@@ -321,7 +321,7 @@
 .log-line:is(button, summary) { cursor: pointer; }
 .log-line:is(button, summary):hover, .log-line[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-primary); }
 .log-time, .log-kind, .log-status, .activity-trailing-group { font-size: 11px; color: var(--text-muted); flex: none; white-space: nowrap; }
-.log-time { font-family: var(--font-mono); width: 8ch; font-variant-numeric: tabular-nums; }
+.log-time { font-family: var(--font-mono); width: 15ch; font-variant-numeric: tabular-nums; }
 .log-kind { display: grid; place-items: center; width: 18px; }
 .log-command-name {
   display: none;
@@ -579,13 +579,13 @@
   align-items: start;
   padding-block: var(--space-3);
 }
-@media (max-width: 768px) {
-  .activity-waterfall { grid-template-columns: 1fr; }
+@container reader (max-width: 670px) {
+  .activity-waterfall { grid-template-columns: minmax(0, 1fr); }
 }
 .activity-wf-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .activity-wf-axis {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) 52px;
+  grid-template-columns: minmax(102px, 36%) minmax(0, 1fr) 56px;
   gap: var(--space-2);
   padding: 0 var(--space-2) var(--space-1);
   border-bottom: 1px solid var(--border-subtle);
@@ -596,7 +596,7 @@
 .activity-wf-axis > :last-child { text-align: end; }
 .activity-wf-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) 52px;
+  grid-template-columns: minmax(102px, 36%) minmax(0, 1fr) 56px;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -613,12 +613,24 @@
 .activity-wf-row:hover { background: var(--bg-hover); color: var(--text-primary); }
 .activity-wf-row[aria-selected="true"] { background: var(--bg-selected); color: var(--text-primary); }
 .activity-wf-name { font-weight: 500; }
+.activity-wf-name .log-time { display: block; width: auto; font-weight: 400; }
+.activity-wf-key { font-size: var(--type-meta); color: var(--text-secondary); }
+.activity-wf-point {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  top: 1px;
+  transform: translateX(-50%);
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
 .activity-wf-track {
   position: relative;
   display: block;
   height: 8px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  &:empty { background: none; }
 }
 .activity-wf-track i {
   position: absolute;

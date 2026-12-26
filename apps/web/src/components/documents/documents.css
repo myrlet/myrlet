@@ -54,6 +54,44 @@
   .docs-meta, .docs-footer { gap: var(--space-2); }
 }
 .docs-editor { flex: 1; min-height: 0; resize: none; padding: var(--space-3); margin: var(--space-4) var(--surface-inline-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-primary); font-size: var(--type-body); line-height: 1.65; }
+.docs-revisions {
+  flex: none;
+  margin: 0;
+  padding: var(--space-1) var(--doc-inset);
+  list-style: none;
+  max-height: 35%;
+  overflow: auto;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.docs-revisions button {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-5) var(--space-2);
+  width: 100%;
+  min-height: var(--workbench-row-min);
+  text-align: left;
+  font-size: var(--type-fact);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.docs-revisions button::before {
+  content: "";
+  position: absolute;
+  left: var(--space-2);
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.docs-revisions button:hover { background: var(--bg-hover); }
+.docs-revisions button[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
+.docs-revisions button[aria-pressed="true"]::before { background: currentColor; }
+.docs-pane > .docs-diff { min-height: 5em; overflow: auto; overflow-wrap: anywhere; }
 .docs-diff { margin: 0; padding-inline: 0; font-size: var(--type-fact); white-space: pre-wrap; line-height: 1.65; }
 .docs-diff span { display: block; padding-inline: var(--surface-inline-inset); }
 .docs-diff [data-change="removed"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }

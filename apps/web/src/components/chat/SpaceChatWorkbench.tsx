@@ -2,7 +2,7 @@ import { Button, IconButton } from "../../shared/ui/Button";
 import "./chat.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ChevronDown, MessageSquare, RefreshCw, Send } from "lucide-react";
+import { ChevronDown, ChevronUp, MessageSquare, RefreshCw, Search, Send, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { SpaceMessage, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -76,6 +76,23 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     }),
     [messages, filter, selected, participant],
   );
+  const [query, setQuery] = useState<string | null>(null);
+  const searching = query !== null;
+  const term = query?.trim().toLowerCase();
+  const hits = useMemo(() => {
+    if (!term) return [];
+    // A bare GitHub URL is rendered as PR #123. Never match #1234 for #123.
+    const number = /^(?:pr\s*#?|#)(\d+)$/.exec(term)?.[1];
+    const pr = number && new RegExp(`(?:/pull/|#|pr\\s+)${number}(?!\\d)`, "i");
+    return visible.filter(({ msg }) => pr ? pr.test(msg.markdown) : msg.markdown.toLowerCase().includes(term));
+  }, [visible, term]);
+  const [hitId, setHitId] = useState<string>();
+  const hitIndex = Math.max(0, hits.findIndex(({ msg }) => msg.id === hitId));
+  const activeHit = hits[hitIndex]?.msg.id;
+  const hit = useRef<HTMLElement>(null);
+  const seek = useRef(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [draft, setDraftState] = useState(() => (spaceId ? draftBySpace.get(spaceId) ?? "" : ""));
   const setDraft = (next: string | ((current: string) => string)) => {
     setDraftState(current => {
@@ -106,7 +123,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     setLocated(!focusMessageId);
   }, [focusMessageId]);
   useLayoutEffect(() => {
-    if (located || !feed.ready || feed.error) return;
+    if (searching || located || !feed.ready || feed.error) return;
     if (match.current) {
       follow.current = false;
       // The finder releases its modal focus scope after the drawer mounts.
@@ -121,9 +138,29 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       pages.current.add(feed.cursor);
       void feed.load(feed.cursor);
     }
-  }, [located, feed.ready, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
+  }, [searching, located, feed.ready, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
   const tail = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(0);
+  const savedScroll = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (searching) searchInput.current?.focus({ preventScroll: true });
+  }, [searching]);
+  useLayoutEffect(() => {
+    // A new match arriving during search must not move the reading position.
+    if (activeHit) setHitId(activeHit);
+    if (seek.current) hit.current?.scrollIntoView?.({ block: "center" });
+    seek.current = false;
+  }, [activeHit, query]);
+  function moveHit(step: number) {
+    if (hits.length < 2) return;
+    seek.current = true;
+    setHitId(hits[(hitIndex + step + hits.length) % hits.length].msg.id);
+  }
+  function closeSearch() {
+    setQuery(null);
+    setHitId(undefined);
+    searchButton.current?.focus({ preventScroll: true });
+  }
   const sendingKey = useRef<{ text: string; key: string } | null>(null);
   const targets = useMemo(
     () => tasks.filter(t => t.spaceId === spaceId && !isTaskTerminal(t)),
@@ -152,6 +189,11 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   useLayoutEffect(() => {
     const node = log.current;
     if (!node) return;
+    if (searching) return;
+    if (savedScroll.current !== null) {
+      if (!follow.current) node.scrollTop = savedScroll.current;
+      savedScroll.current = null;
+    }
     const nextFilterKey = `${filter}|${participant ?? ""}`;
     const nextTail = visible.at(-1)?.msg.id;
     const previousTail = tail.current;
@@ -173,7 +215,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     const observer = new ResizeObserver(scroll);
     observer.observe(node.firstElementChild!);
     return () => observer.disconnect();
-  }, [visible, filter, participant]);
+  }, [visible, filter, participant, searching]);
   async function send() {
     const client = clientRef.current;
     const text = draft.trim();
@@ -183,7 +225,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     setError("");
     try {
       const message = await client.postSpaceMessage(spaceId, { markdown: text }, sendingKey.current.key);
-      follow.current = true;
+      if (!searchInput.current) follow.current = true;
       setPending(0);
       feed.merge([message]);
       sendingKey.current = null;
@@ -208,7 +250,17 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   }
   return <WorkspaceDrawer label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
-    actions={<IconButton label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></IconButton>}>
+    actions={<>
+      <IconButton ref={searchButton} label="Search loaded messages" aria-expanded={searching}
+        onClick={() => {
+          if (searching) closeSearch();
+          else {
+            savedScroll.current = log.current?.scrollTop ?? 0;
+            setQuery("");
+          }
+        }}><Search size={14} /></IconButton>
+      <IconButton label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></IconButton>
+    </>}>
     {feed.error && <EmptyState>{feed.error}</EmptyState>}
     {!located && feed.ready && !feed.error && <EmptyState>
       {feed.busy ? "Finding message…" : feed.cursor ? "Message outside loaded history. Load older messages to continue." : "Message no longer available."}
@@ -229,7 +281,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     </>}
     {!!messages.length && <div className="chat-filters" role="group" aria-label="Filter messages">
       {["All", "Handoffs", "Selected task"].map(name => <button key={name} aria-pressed={filter === name}
-        disabled={name === "Selected task" && !selected} onClick={() => { setLocated(true); follow.current = true; setFilter(name); }}>{name}</button>)}
+        disabled={name === "Selected task" && !selected} onClick={() => { setLocated(true); if (!searching) follow.current = true; setFilter(name); }}>{name}</button>)}
       {participants.length >= 2 && (
         <select
           className="chat-participant-select"
@@ -244,8 +296,31 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         </select>
       )}
     </div>}
+    {searching && <div className="chat-search drawer-tools" role="search" aria-label="Loaded messages"
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") { event.preventDefault(); closeSearch(); }
+        if (event.key === "Enter" && event.target === searchInput.current) {
+          event.preventDefault();
+          moveHit(event.shiftKey ? -1 : 1);
+        }
+      }}>
+      <input ref={searchInput} className="input" type="search" aria-label="Find in loaded messages"
+        placeholder="Search loaded messages" value={query}
+        onChange={event => {
+          seek.current = true;
+          setHitId(undefined);
+          setQuery(event.target.value);
+        }} />
+      <span className="tabular" role="status">{!term ? "Loaded only" : hits.length
+        ? `${hitIndex + 1} / ${hits.length}` : "No matches in loaded messages"}</span>
+      <IconButton label="Previous match" disabled={hits.length < 2} onClick={() => moveHit(-1)}><ChevronUp size={14} /></IconButton>
+      <IconButton label="Next match" disabled={hits.length < 2} onClick={() => moveHit(1)}><ChevronDown size={14} /></IconButton>
+      <IconButton label="Close search" onClick={closeSearch}><X size={14} /></IconButton>
+    </div>}
     <div className="chat-feed" role="log" aria-label={`Messages in ${spaceId ?? "Space"}`} ref={log}
       onScroll={e => {
+        if (searching) return;
         const n = e.currentTarget;
         const atEnd = n.scrollHeight - n.scrollTop - n.clientHeight < 48;
         follow.current = atEnd;
@@ -274,7 +349,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
               </div>
             )}
             <article className="chat-message" data-status={status ?? undefined}
-              ref={msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
+              aria-current={msg.id === activeHit || undefined}
+              ref={msg.id === activeHit ? hit : msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
               <header className="chat-msg-header">
                 {task
                   ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
@@ -296,7 +372,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           </div>;
         })}
       </div>
-      {pending > 0 && <button type="button" className="chat-latest" onClick={() => {
+      {!searching && pending > 0 && <button type="button" className="chat-latest" onClick={() => {
         const node = log.current;
         follow.current = true;
         setPending(0);

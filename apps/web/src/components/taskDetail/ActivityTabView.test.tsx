@@ -1565,3 +1565,38 @@ it("scopes rows, errors, search and parent indentation to explicit round provena
   view.rerender(show(activity));
   expect(optionText("all", view.container)).toContain("(4)");
 });
+
+it("never synthesizes an event time, duration or idle interval in Waterfall", () => {
+  const items: ActivityItem[] = [
+    { seq: 1, kind: "reasoning", timestampMs: 20_000, data: { status: "completed" } },
+    { seq: 3, kind: "toolCall", timestampMs: -1, receivedAtMs: 50_000,
+      data: { name: "Read", status: "completed", durationMs: 42 } },
+    { seq: 6, kind: "message", data: { role: "user", status: "completed", text: "Continue" } },
+    { seq: 8, kind: "toolCall", timestampMs: 0, data: { name: "Run", status: "completed", durationMs: 0 } },
+    { seq: 9, kind: "toolCall", timestampMs: 5_000, data: { name: "Edit", status: "completed", durationMs: 2_000 } },
+  ];
+  const view = renderFinishedActivity("waterfall", items, items.length);
+  fireEvent.click(screen.getByRole("button", { name: "Waterfall" }));
+  const list = screen.getByRole("listbox", { name: "Execution spans" });
+  const rows = within(list).getAllByRole("option");
+  expect(rows.map(row => row.querySelector<HTMLElement>(".log-time")?.dataset.timeSource))
+    .toEqual(["source", "receipt", "sequence", "source", "source"]);
+  expect(rows[0].textContent).toContain("Native");
+  expect(rows[0].querySelector(".activity-wf-point")).toBeTruthy();
+  expect(rows[1].textContent).toContain("Hub");
+  expect(rows[1].textContent).toContain("42ms");
+  expect(rows[2].textContent).toContain("#006");
+  expect(rows[3].textContent).toContain("0ms");
+  expect(list.querySelectorAll(".activity-wf-track i")).toHaveLength(1);
+  expect(rows[4].querySelector("i")?.style.left).toBe("25%");
+  expect(rows[4].querySelector("i")?.style.width).toBe("10%");
+  expect(list.textContent).not.toContain("idle");
+  fireEvent.click(rows[2]);
+  expect(screen.getByText(/Sequence only/)).toBeTruthy();
+  expect(screen.getByText("Duration unknown")).toBeTruthy();
+  const corrected: ActivityItem = { seq: 6, kind: "reasoning", timestampMs: 6_000, data: { status: "completed", durationMs: 700 } };
+  view.rerender(<ActivityTabView task={makeTaskRecord("waterfall", { status: "finished", activityCount: items.length })}
+    activity={makeActivityState(items.map(i => i.seq === 6 ? corrected : i))} onCopyText={vi.fn()} />);
+  expect(rows[2].getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByText("Took 700ms")).toBeTruthy();
+});

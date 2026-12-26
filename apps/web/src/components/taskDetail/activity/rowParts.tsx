@@ -95,9 +95,10 @@ export function ActivityStamp({
   const source = round == null ? sequence : `${sequence} · Round ${round}`;
   const time = activityDisplayTime({ timestampMs, receivedAtMs });
   const timeSource = time?.source ?? "sequence";
-  const title = time == null ? source : `${activityTimeSourceLabel(time.source)} · ${source}`;
+  const title = `${activityTimeSourceLabel(time?.source ?? null)} · ${source}`;
   return (
     <span className="log-time" title={title} data-time-source={timeSource}>
+      {time && <span aria-hidden="true">{time.source === "source" ? "Native" : "Hub"} </span>}
       {time == null ? sequence : <ActivityTime ms={time.ms} source={source} timeSource={time.source} />}
       {round != null && <span className="visually-hidden">Round {round}</span>}
     </span>
@@ -202,6 +203,7 @@ export function RowHeader({
       className="activity-toggle log-line"
       aria-expanded={expanded}
       aria-controls={bodyId}
+      aria-description={activityTimeSourceLabel(activityDisplayTime({ timestampMs, receivedAtMs })?.source ?? null)}
       aria-label={[sequence, roundNumber != null && `Round ${roundNumber}`, error, label, preview, durationLabel, statusLabel, expanded ? "collapse" : "expand"]
         .filter(Boolean).join(" · ")}
       onClick={onToggle}
