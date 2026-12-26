@@ -383,23 +383,7 @@ mod tests {
     fn progress_paths_only_resolve_for_actual_execution() {
         let mut record = record();
         assert!(record.open_round().is_none());
-        record.rounds.push(execution::LocalRound {
-            number: 1,
-            started_at_ms: 1,
-            ended_at_ms: None,
-            start_offset: None,
-            end_offset: None,
-            request_id: None,
-            result_text: None,
-            usage: None,
-            tool_duration_ms: None,
-            tool_call_count: None,
-            tool_error_count: None,
-            tool_observed_at_ms: None,
-            result_pending: false,
-            usage_pending: false,
-            tool_pending: false,
-        });
+        record.rounds.push(execution::LocalRound::new(1, 1));
         let round = record.open_round().unwrap().number;
         assert!(record
             .round_progress_path(round)

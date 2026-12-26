@@ -77,23 +77,7 @@ fn seed_task(home: &MyrletHome, task_id: &str) {
     );
     // A registered, still-running Task: the Slot is occupied and no Finish was posted. Its
     // first Round is open, which is the Round a local Progress report resolves.
-    record.rounds.push(execution::LocalRound {
-        number: 1,
-        started_at_ms: 1,
-        ended_at_ms: None,
-        start_offset: None,
-        end_offset: None,
-        request_id: None,
-        result_text: None,
-        usage: None,
-        tool_duration_ms: None,
-        tool_call_count: None,
-        tool_error_count: None,
-        tool_observed_at_ms: None,
-        result_pending: false,
-        usage_pending: false,
-        tool_pending: false,
-    });
+    record.rounds.push(execution::LocalRound::new(1, 1));
     execution::TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)

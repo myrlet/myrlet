@@ -309,38 +309,14 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
     // Durable lifecycle observations: Round 1 settled and Round 2 opened. The boundary
     // offsets live in task.json, independently of whether Activity checkpointed.
     record.rounds.push(execution::LocalRound {
-        number: 1,
-        started_at_ms: 1,
         ended_at_ms: Some(2),
         start_offset: Some(0),
         end_offset: Some(accepted.len() as u64),
-        request_id: None,
-        result_text: None,
-        usage: None,
-        tool_duration_ms: None,
-        tool_call_count: None,
-        tool_error_count: None,
-        tool_observed_at_ms: None,
-        result_pending: false,
-        usage_pending: false,
-        tool_pending: false,
+        ..execution::LocalRound::new(1, 1)
     });
     record.rounds.push(execution::LocalRound {
-        number: 2,
-        started_at_ms: 3,
-        ended_at_ms: None,
         start_offset: Some(accepted.len() as u64),
-        end_offset: None,
-        request_id: None,
-        result_text: None,
-        usage: None,
-        tool_duration_ms: None,
-        tool_call_count: None,
-        tool_error_count: None,
-        tool_observed_at_ms: None,
-        result_pending: false,
-        usage_pending: false,
-        tool_pending: false,
+        ..execution::LocalRound::new(2, 3)
     });
     // The last Activity checkpoint happened before Round 1 settled and Round 2 began, so its
     // collector snapshot still has Round 1 open (no end offset) and no Round 2 collector.
@@ -525,21 +501,8 @@ async fn recovery_closes_the_activity_collector_and_reports_round_tool_metrics()
     record.mark_finish_pending();
     record.group_observed_gone = true;
     record.rounds.push(execution::LocalRound {
-        number: 1,
-        started_at_ms: 1,
-        ended_at_ms: None,
         start_offset: Some(0),
-        end_offset: None,
-        request_id: None,
-        result_text: None,
-        usage: None,
-        tool_duration_ms: None,
-        tool_call_count: None,
-        tool_error_count: None,
-        tool_observed_at_ms: None,
-        result_pending: false,
-        usage_pending: false,
-        tool_pending: false,
+        ..execution::LocalRound::new(1, 1)
     });
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")

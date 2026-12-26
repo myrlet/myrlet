@@ -592,23 +592,7 @@ async fn commands_capture_the_open_round_and_keep_it_across_retry_and_restart() 
         ExecutorKind::Process,
         dir,
     );
-    record.rounds.push(LocalRound {
-        number: 1,
-        started_at_ms: 1,
-        ended_at_ms: None,
-        start_offset: None,
-        end_offset: None,
-        request_id: None,
-        result_text: None,
-        usage: None,
-        tool_duration_ms: None,
-        tool_call_count: None,
-        tool_error_count: None,
-        tool_observed_at_ms: None,
-        result_pending: false,
-        usage_pending: false,
-        tool_pending: false,
-    });
+    record.rounds.push(LocalRound::new(1, 1));
     TaskStore::open(home.worker_tasks_dir())
         .expect("store")
         .register_if_absent(record)
