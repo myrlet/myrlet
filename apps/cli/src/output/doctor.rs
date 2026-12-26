@@ -179,7 +179,7 @@ pub enum DoctorDetails {
     RemoteMcpOAuth(RemoteMcpOAuthCheck),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthCheck {
     pub source: String,
@@ -256,7 +256,7 @@ pub struct PathCheck {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDataCheck {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -279,7 +279,7 @@ pub struct LocalDataCheck {
     pub total_disk_bytes: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteMcpOAuthCheck {
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -70,19 +70,8 @@ async fn hub_checks(env: &Env<'_>) -> (Option<String>, DoctorCheck, DoctorCheck)
             let message = cli_message(error);
             return (
                 None,
-                DoctorCheck::hub(
-                    CheckStatus::Fail,
-                    message.clone(),
-                    HubCheck { latency_ms: None },
-                ),
-                DoctorCheck::clock(
-                    CheckStatus::Skipped,
-                    "Hub health probe did not run",
-                    ClockCheck {
-                        skew_ms: None,
-                        tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
-                    },
-                ),
+                DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
+                skipped_clock("Hub health probe did not run"),
             );
         }
     };
@@ -93,14 +82,7 @@ async fn hub_checks(env: &Env<'_>) -> (Option<String>, DoctorCheck, DoctorCheck)
             return (
                 Some(origin),
                 DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
-                DoctorCheck::clock(
-                    CheckStatus::Skipped,
-                    "Hub health probe did not run",
-                    ClockCheck {
-                        skew_ms: None,
-                        tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
-                    },
-                ),
+                skipped_clock("Hub health probe did not run"),
             );
         }
     };
@@ -140,17 +122,21 @@ async fn hub_checks(env: &Env<'_>) -> (Option<String>, DoctorCheck, DoctorCheck)
             (
                 Some(origin),
                 DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
-                DoctorCheck::clock(
-                    CheckStatus::Skipped,
-                    "Hub health probe failed",
-                    ClockCheck {
-                        skew_ms: None,
-                        tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
-                    },
-                ),
+                skipped_clock("Hub health probe failed"),
             )
         }
     }
+}
+
+fn skipped_clock(detail: &str) -> DoctorCheck {
+    DoctorCheck::clock(
+        CheckStatus::Skipped,
+        detail,
+        ClockCheck {
+            skew_ms: None,
+            tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
+        },
+    )
 }
 
 fn clock_check(
@@ -199,7 +185,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
             return DoctorCheck::remote_mcp_oauth(
                 CheckStatus::Skipped,
                 format!("Remote MCP OAuth probe skipped: {}", cli_message(error)),
-                empty_remote_mcp_data(),
+                RemoteMcpOAuthCheck::default(),
             );
         }
     };
@@ -213,7 +199,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
                     "could not prepare Remote MCP OAuth probe: {}",
                     super::client_error_message(&error)
                 ),
-                empty_remote_mcp_data(),
+                RemoteMcpOAuthCheck::default(),
             );
         }
     };
@@ -229,61 +215,45 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
                     "Remote MCP OAuth metadata probe failed: {}",
                     super::client_error_message(&error)
                 ),
-                empty_remote_mcp_data(),
+                RemoteMcpOAuthCheck::default(),
             );
         }
+    };
+    let mut data = RemoteMcpOAuthCheck {
+        protected_resource_status: Some(probe.status),
+        ..RemoteMcpOAuthCheck::default()
     };
     if probe.status == 404 {
         return DoctorCheck::remote_mcp_oauth(
             CheckStatus::Skipped,
             "Remote MCP OAuth metadata unavailable (Remote MCP or OAuth disabled)",
-            RemoteMcpOAuthCheck {
-                protected_resource_status: Some(probe.status),
-                issuer: None,
-                discovery_status: None,
-                jwks_uri: None,
-            },
+            data,
         );
     }
     if probe.status != 200 {
         return DoctorCheck::remote_mcp_oauth(
             CheckStatus::Fail,
             format!("Remote MCP OAuth metadata returned HTTP {}", probe.status),
-            RemoteMcpOAuthCheck {
-                protected_resource_status: Some(probe.status),
-                issuer: None,
-                discovery_status: None,
-                jwks_uri: None,
-            },
+            data,
         );
     }
-    let issuer = match authorization_server(&probe.body) {
-        Ok(issuer) => issuer,
+    let issuer: &str = match authorization_server(&probe.body) {
+        Ok(issuer) => data.issuer.insert(issuer),
         Err(reason) => {
             return DoctorCheck::remote_mcp_oauth(
                 CheckStatus::Fail,
                 format!("Remote MCP OAuth metadata is invalid: {reason}"),
-                RemoteMcpOAuthCheck {
-                    protected_resource_status: Some(probe.status),
-                    issuer: None,
-                    discovery_status: None,
-                    jwks_uri: None,
-                },
+                data,
             );
         }
     };
-    let issuer_client = match Client::new_with_ca(&issuer, "", ca_file) {
+    let issuer_client = match Client::new_with_ca(issuer, "", ca_file) {
         Ok(client) => client,
         Err(_) => {
             return DoctorCheck::remote_mcp_oauth(
                 CheckStatus::Fail,
                 "Remote MCP OAuth metadata is invalid: authorization_servers contains an invalid HTTP(S) URL",
-                RemoteMcpOAuthCheck {
-                    protected_resource_status: Some(probe.status),
-                    issuer: Some(issuer),
-                    discovery_status: None,
-                    jwks_uri: None,
-                },
+                data,
             );
         }
     };
@@ -299,15 +269,11 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
                     "Remote MCP OAuth issuer discovery failed: {}",
                     super::client_error_message(&error)
                 ),
-                RemoteMcpOAuthCheck {
-                    protected_resource_status: Some(probe.status),
-                    issuer: Some(issuer),
-                    discovery_status: None,
-                    jwks_uri: None,
-                },
+                data,
             );
         }
     };
+    data.discovery_status = Some(discovery.status);
     if discovery.status != 200 {
         return DoctorCheck::remote_mcp_oauth(
             CheckStatus::Fail,
@@ -315,48 +281,24 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
                 "Remote MCP OAuth issuer discovery returned HTTP {}",
                 discovery.status
             ),
-            RemoteMcpOAuthCheck {
-                protected_resource_status: Some(probe.status),
-                issuer: Some(issuer),
-                discovery_status: Some(discovery.status),
-                jwks_uri: None,
-            },
+            data,
         );
     }
-    let jwks_uri = match oidc_jwks_uri(&discovery.body, &issuer) {
-        Ok(jwks_uri) => jwks_uri,
+    match oidc_jwks_uri(&discovery.body, issuer) {
+        Ok(jwks_uri) => data.jwks_uri = Some(jwks_uri),
         Err(reason) => {
             return DoctorCheck::remote_mcp_oauth(
                 CheckStatus::Fail,
                 format!("Remote MCP OAuth issuer discovery is invalid: {reason}"),
-                RemoteMcpOAuthCheck {
-                    protected_resource_status: Some(probe.status),
-                    issuer: Some(issuer),
-                    discovery_status: Some(discovery.status),
-                    jwks_uri: None,
-                },
+                data,
             );
         }
-    };
+    }
     DoctorCheck::remote_mcp_oauth(
         CheckStatus::Ok,
         "Remote MCP OAuth metadata is reachable and OIDC discovery provides jwks_uri",
-        RemoteMcpOAuthCheck {
-            protected_resource_status: Some(probe.status),
-            issuer: Some(issuer),
-            discovery_status: Some(discovery.status),
-            jwks_uri: Some(jwks_uri),
-        },
+        data,
     )
-}
-
-fn empty_remote_mcp_data() -> RemoteMcpOAuthCheck {
-    RemoteMcpOAuthCheck {
-        protected_resource_status: None,
-        issuer: None,
-        discovery_status: None,
-        jwks_uri: None,
-    }
 }
 
 fn authorization_server(body: &[u8]) -> Result<String, &'static str> {
@@ -413,12 +355,7 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
                 cli_message(error),
                 AuthCheck {
                     source: "invalid".to_string(),
-                    hub_origin: None,
-                    credential_kind: None,
-                    credential_id: None,
-                    worker_id: None,
-                    permission_tier: None,
-                    valid: None,
+                    ..AuthCheck::default()
                 },
             );
         }
@@ -431,12 +368,7 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
                 cli_message(error),
                 AuthCheck {
                     source: credential_source_hint(env, mode),
-                    hub_origin: None,
-                    credential_kind: None,
-                    credential_id: None,
-                    worker_id: None,
-                    permission_tier: None,
-                    valid: None,
+                    ..AuthCheck::default()
                 },
             );
         }
@@ -460,11 +392,7 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
                 AuthCheck {
                     source,
                     hub_origin: Some(origin),
-                    credential_kind: None,
-                    credential_id: None,
-                    worker_id: None,
-                    permission_tier: None,
-                    valid: None,
+                    ..AuthCheck::default()
                 },
             );
         }
@@ -670,7 +598,7 @@ fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck, DoctorCheck) {
             DoctorCheck::local_data(
                 CheckStatus::Skipped,
                 "MYRLET_HOME is not set",
-                empty_local_data(),
+                LocalDataCheck::default(),
             ),
         );
     };
@@ -699,7 +627,7 @@ fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck, DoctorCheck) {
                 DoctorCheck::local_data(
                     CheckStatus::Skipped,
                     format!("MYRLET_HOME is invalid: {message}"),
-                    empty_local_data(),
+                    LocalDataCheck::default(),
                 ),
             );
         }
@@ -785,12 +713,7 @@ fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
                 path: Some(home_path),
                 hub_data_bytes: hub_data,
                 worker_data_bytes: worker_data,
-                data_bytes: None,
-                database_bytes: None,
-                wal_bytes: None,
-                wal_threshold_bytes: None,
-                free_disk_bytes: None,
-                total_disk_bytes: None,
+                ..LocalDataCheck::default()
             },
         );
     }
@@ -864,27 +787,13 @@ fn inspect_local_data(home: &MyrletHome) -> DoctorCheck {
     )
 }
 
-fn empty_local_data() -> LocalDataCheck {
-    LocalDataCheck {
-        path: None,
-        hub_data_bytes: None,
-        worker_data_bytes: None,
-        data_bytes: None,
-        database_bytes: None,
-        wal_bytes: None,
-        wal_threshold_bytes: None,
-        free_disk_bytes: None,
-        total_disk_bytes: None,
-    }
-}
-
 fn failed_local_data(home_path: String, detail: String) -> DoctorCheck {
     DoctorCheck::local_data(
         CheckStatus::Fail,
         detail,
         LocalDataCheck {
             path: Some(home_path),
-            ..empty_local_data()
+            ..LocalDataCheck::default()
         },
     )
 }
