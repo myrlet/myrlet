@@ -18,6 +18,21 @@ fn set_event_frames(hub: &Hub, frames: Vec<Value>) {
     *hub.event_frames.lock().unwrap() = Some(frames);
 }
 
+fn failed_settlement_frame(task_id: &str, created_at_ms: i64, seq: u64, epoch: &str) -> Value {
+    json!({
+        "kind": "task.lifecycle",
+        "createdAtMs": created_at_ms,
+        "payload": {
+            "taskId": task_id,
+            "kind": "settle",
+            "status": "failed",
+            "enteredFailed": true
+        },
+        "eventSeq": seq,
+        "epochId": epoch,
+    })
+}
+
 fn set_event_delay(hub: &Hub, delay: Duration) {
     *hub.event_delay_ms.lock().unwrap() = Some(delay.as_millis() as u64);
 }
@@ -195,6 +210,46 @@ fn parse_decision(out: &str) -> Value {
     serde_json::from_str(lines[0]).expect("the decision line is one JSON object")
 }
 
+async fn wait_while(pending: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while pending() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+const MYRLET_ATTENTION_ARGS: &[&str] = &[
+    "--json",
+    "watch",
+    "--until",
+    "attention",
+    "--space",
+    "myrlet",
+    "--timeout",
+    "5",
+];
+
+async fn resume_decision(url: &str, after_event: &str, until: &str, timeout: &str) -> Value {
+    let (out, err) = ok(
+        &[
+            "--json",
+            "watch",
+            "--after-event",
+            after_event,
+            "--until",
+            until,
+            "--timeout",
+            timeout,
+        ],
+        url,
+    )
+    .await;
+    assert_eq!(err, "");
+    parse_decision(&out)
+}
+
 #[tokio::test]
 async fn an_already_terminal_target_returns_without_opening_the_stream() {
     let hub = Hub::default();
@@ -228,13 +283,7 @@ async fn authoritative_poll_observes_a_later_terminal_state_without_sse() {
     set_status(&hub, id, "running");
     let args = ["--json", "watch", id, "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_reads(&hub, id) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_reads(&hub, id) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_status(&hub, id, "finished");
     });
@@ -306,13 +355,7 @@ async fn a_retryable_failure_does_not_starve_other_targets() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", healthy, offline, "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_reads(&hub, offline) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_reads(&hub, offline) == 0).await;
         set_status(&hub, healthy, "finished");
     });
     let decision = parse_decision(&result.0);
@@ -561,13 +604,7 @@ async fn until_idle_waits_for_an_actionable_idle_only() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", id, "--until", "idle", "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_reads(&hub, id) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_reads(&hub, id) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_status(&hub, id, "idle");
     });
@@ -822,13 +859,7 @@ async fn fleet_idle_wakes_when_any_task_becomes_actionable_idle() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "idle", "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_list_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_list_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_fleet_tasks(
             &hub,
@@ -883,13 +914,7 @@ async fn fleet_settled_ignores_rounds_already_settled_and_wakes_on_a_new_one() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "settled", "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_list_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_list_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.task_settled.lock().unwrap().insert(id.to_string(), 1);
         set_fleet_tasks(&hub, vec![fleet_task_summary(id, "idle", true, 1, 1)]);
@@ -933,13 +958,7 @@ async fn targeted_settled_wakes_when_a_new_round_settles() {
         "4",
     ];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_reads(&hub, id) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_reads(&hub, id) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.task_settled.lock().unwrap().insert(id.to_string(), 2);
     });
@@ -1023,13 +1042,7 @@ async fn inbox_watch_without_after_waits_for_a_new_message_after_its_baseline() 
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "inbox", "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while inbox_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| inbox_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.inbox_messages
             .lock()
@@ -1113,13 +1126,7 @@ async fn any_watch_wakes_on_a_new_inbox_message_with_the_fleet_unchanged() {
         "4",
     ];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while inbox_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| inbox_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.inbox_messages
             .lock()
@@ -1173,13 +1180,7 @@ async fn settled_watch_closing_task_settling_during_baseline_scan_wakes() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "settled", "--timeout", "5"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_list_reads(&hub) < 2 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_list_reads(&hub) < 2).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.task_settled
             .lock()
@@ -1653,13 +1654,7 @@ async fn any_watch_wakes_on_a_new_fleet_round_settlement() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "any", "--timeout", "4"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_list_reads(&hub) == 0 || inbox_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| task_list_reads(&hub) == 0 || inbox_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         hub.task_settled.lock().unwrap().insert(id.to_string(), 1);
         set_fleet_tasks(&hub, vec![fleet_task_summary(id, "idle", true, 1, 1)]);
@@ -1874,13 +1869,7 @@ async fn attention_watch_wakes_on_admin_space_chat_mention_and_ignores_peer_chat
         "8",
     ];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while chat_reads(&hub, "myrlet") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| chat_reads(&hub, "myrlet") == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_chat_messages(
             &hub,
@@ -1918,24 +1907,8 @@ async fn attention_watch_wakes_on_unread_inbox_message_and_decision_request() {
     let decision_id = "msg_00000000000000000000000000000012";
     set_inbox_messages(&hub, vec![inbox_message(old, 100, "old note")]);
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while inbox_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
+        wait_while(|| inbox_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut decision_message = inbox_message(decision_id, 300, "choose one");
         decision_message["decision"] = json!({"choices":[{"id":"A","label":"Do A"}]});
@@ -1973,24 +1946,8 @@ async fn attention_watch_wakes_on_worker_offline_and_new_pending_worker() {
         ],
     );
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while worker_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
+        wait_while(|| worker_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_workers(
             &hub,
@@ -2031,24 +1988,8 @@ async fn attention_watch_wakes_only_on_a_newly_failed_task() {
         ],
     );
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while task_list_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
+        wait_while(|| task_list_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_status(&hub, newly, "failed");
         set_terminal_at_ms(&hub, newly, 200);
@@ -2161,13 +2102,7 @@ async fn attention_watch_wakes_on_owner_mention_without_a_space_filter() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "attention", "--timeout", "5"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while chat_reads(&hub, "general") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| chat_reads(&hub, "general") == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_chat_messages(
             &hub,
@@ -2200,24 +2135,8 @@ async fn attention_watch_preserves_confirmed_chat_mentions_when_a_later_page_fai
     set_chat_page_size(&hub, 1);
     set_chat_page_failures(&hub, 100);
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while chat_reads(&hub, "myrlet") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
+        wait_while(|| chat_reads(&hub, "myrlet") == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_chat_messages(
             &hub,
@@ -2256,13 +2175,7 @@ async fn attention_watch_preserves_confirmed_chat_mentions_when_a_later_page_hit
         "2",
     ];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while chat_reads(&hub, "myrlet") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| chat_reads(&hub, "myrlet") == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_chat_messages(
             &hub,
@@ -2294,24 +2207,8 @@ async fn attention_watch_includes_partial_inbox_attention_when_another_source_ma
         vec![chat_message(chat_baseline, "myrlet", 100, &["dev"])],
     );
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while inbox_reads(&hub) == 0 || chat_reads(&hub, "myrlet") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
+        wait_while(|| inbox_reads(&hub) == 0 || chat_reads(&hub, "myrlet") == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut decision = inbox_message(notice, 300, "new notice");
         decision["decision"] = json!({"choices":[{"id":"A","label":"Do A"}]});
@@ -2347,17 +2244,7 @@ async fn attention_watch_wakes_on_a_failure_during_the_first_multi_page_task_sca
     *hub.fleet_page_size.lock().unwrap() = Some(1);
     *hub.fleet_page_delay.lock().unwrap() = Some(Duration::from_millis(500));
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
         tokio::time::timeout(Duration::from_secs(3), async {
             while task_list_reads(&hub) < 2 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -2395,24 +2282,8 @@ async fn attention_watch_wakes_when_a_revoked_worker_repairs_as_pending() {
         vec![worker_entry("0000000000000001", true, "approved"), revoked],
     );
     let url = start(hub.clone()).await;
-    let args = [
-        "--json",
-        "watch",
-        "--until",
-        "attention",
-        "--space",
-        "myrlet",
-        "--timeout",
-        "5",
-    ];
-    let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while worker_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+    let (result, _) = tokio::join!(ok(MYRLET_ATTENTION_ARGS, &url), async {
+        wait_while(|| worker_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_workers(
             &hub,
@@ -2448,13 +2319,7 @@ async fn slow_space_chat_polling_does_not_starve_an_inbox_attention_wake() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "attention", "--timeout", "3"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while inbox_reads(&hub) == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| inbox_reads(&hub) == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         let mut decision = inbox_message(decision_id, 300, "choose");
         decision["decision"] = json!({"choices":[{"id":"A","label":"Do A"}]});
@@ -2480,13 +2345,8 @@ async fn slow_space_chat_polling_rotates_fairly_across_rounds() {
     let url = start(hub.clone()).await;
     let args = ["--json", "watch", "--until", "attention", "--timeout", "5"];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while (0..17).any(|index| chat_reads(&hub, &format!("space{index:02}")) == 0) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| (0..17).any(|index| chat_reads(&hub, &format!("space{index:02}")) == 0))
+            .await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_chat_delay(&hub, Duration::from_millis(400));
         set_chat_messages(
@@ -2703,22 +2563,7 @@ async fn attention_watch_resumes_after_event_and_wakes_on_a_replayed_failure() {
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "4",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "4", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -2882,13 +2727,7 @@ async fn attention_watch_defaults_to_stream_wake_and_confirms_authoritative_chat
         "3",
     ];
     let (result, _) = tokio::join!(ok(&args, &url), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while chat_reads(&hub, "myrlet") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| chat_reads(&hub, "myrlet") == 0).await;
         tokio::time::sleep(Duration::from_millis(80)).await;
         set_chat_messages(
             &hub,
@@ -2936,13 +2775,7 @@ async fn attention_watch_falls_back_to_polling_when_the_event_stream_is_unavaila
         "3",
     ];
     let (result, _) = tokio::join!(run(&args, Some(&url), Some("admin-token")), async {
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while chat_reads(&hub, "myrlet") == 0 {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
+        wait_while(|| chat_reads(&hub, "myrlet") == 0).await;
         tokio::time::sleep(Duration::from_millis(100)).await;
         set_chat_messages(
             &hub,
@@ -3058,22 +2891,7 @@ async fn settled_watch_resumes_after_event_and_wakes_on_a_replayed_settlement() 
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "7",
-            "--until",
-            "settled",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "7", "settled", "5").await;
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{"id": id, "round": 1}]));
     assert_eq!(decision["eventSeq"], 8);
@@ -3097,22 +2915,7 @@ async fn any_watch_resumes_after_event_and_wakes_on_a_replayed_inbox_message() {
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "9",
-            "--until",
-            "any",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "9", "any", "5").await;
     assert_eq!(decision["outcome"], "any");
     assert_eq!(decision["messages"][0]["id"], message_id);
     assert_eq!(decision["eventSeq"], 10);
@@ -3144,22 +2947,7 @@ async fn attention_watch_resumes_after_event_and_wakes_on_a_replayed_chat_mentio
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(decision["chatMentions"][0]["id"], mention_id);
     assert_eq!(decision["eventSeq"], 6);
@@ -3179,40 +2967,13 @@ async fn attention_resume_does_not_skip_a_second_event_during_a_delayed_check() 
     set_event_frames(
         &hub,
         vec![
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 50,
-                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 41,
-                "epochId": "epoch-a",
-            }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 60,
-                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 42,
-                "epochId": "epoch-a",
-            }),
+            failed_settlement_frame(first, 50, 41, "epoch-a"),
+            failed_settlement_frame(second, 60, 42, "epoch-a"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (first_out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "40",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let first_decision = parse_decision(&first_out);
+    let first_decision = resume_decision(&url, "40", "attention", "5").await;
     assert_eq!(first_decision["outcome"], "attention");
     assert_eq!(
         first_decision["terminal"],
@@ -3223,22 +2984,7 @@ async fn attention_resume_does_not_skip_a_second_event_during_a_delayed_check() 
         "the decision cursor must stop at the confirmed event, not the queued second frame"
     );
 
-    let (second_out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "41",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let second_decision = parse_decision(&second_out);
+    let second_decision = resume_decision(&url, "41", "attention", "5").await;
     assert_eq!(second_decision["outcome"], "attention");
     assert_eq!(
         second_decision["terminal"],
@@ -3259,32 +3005,11 @@ async fn attention_resume_retries_a_transient_task_read_failure() {
         .insert(format!("GET /v1/tasks/{failed}"), 1);
     set_event_frames(
         &hub,
-        vec![json!({
-            "kind": "task.lifecycle",
-            "createdAtMs": 50,
-            "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
-            "eventSeq": 5,
-            "epochId": "epoch-retry",
-        })],
+        vec![failed_settlement_frame(failed, 50, 5, "epoch-retry")],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "4",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "4", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -3326,22 +3051,7 @@ async fn settled_watch_resume_services_events_between_fleet_page_retries() {
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "4",
-            "--until",
-            "settled",
-            "--timeout",
-            "4",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "4", "settled", "4").await;
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{"id": id, "round": 1}]));
     assert_eq!(decision["eventSeq"], 5);
@@ -3487,13 +3197,7 @@ async fn attention_watch_resumes_a_failed_task_once_and_ignores_its_later_finish
     set_event_frames(
         &hub,
         vec![
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 50,
-                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 10,
-                "epochId": "epoch-failed",
-            }),
+            failed_settlement_frame(failed, 50, 10, "epoch-failed"),
             json!({
                 "kind": "task.lifecycle",
                 "createdAtMs": 70,
@@ -3505,22 +3209,7 @@ async fn attention_watch_resumes_a_failed_task_once_and_ignores_its_later_finish
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "9",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "9", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(decision["eventSeq"], 10);
 
@@ -3615,22 +3304,7 @@ async fn settled_watch_resume_retries_a_transient_settlement_read() {
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "settled",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "settled", "5").await;
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{"id": id, "round": 1}]));
     assert_eq!(decision["eventSeq"], 6);
@@ -3658,22 +3332,7 @@ async fn attention_resume_retries_a_transient_worker_list_failure() {
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["workers"],
@@ -3753,13 +3412,7 @@ async fn attention_resume_checks_a_later_failure_while_a_slow_space_is_unfinishe
                 "eventSeq": 6,
                 "epochId": "epoch-slow-fail",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 300,
-                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-slow-fail",
-            }),
+            failed_settlement_frame(failed, 300, 7, "epoch-slow-fail"),
         ],
     );
     let url = start(hub.clone()).await;
@@ -3891,22 +3544,7 @@ async fn any_watch_resume_partial_replay_omits_an_unsafe_baseline_cursor_and_can
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "7",
-            "--until",
-            "any",
-            "--timeout",
-            "1",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let first = parse_decision(&out);
+    let first = resume_decision(&url, "7", "any", "1").await;
     assert_eq!(first["outcome"], "any");
     assert_eq!(first["messages"][0]["id"], newest);
     assert!(
@@ -3919,22 +3557,7 @@ async fn any_watch_resume_partial_replay_omits_an_unsafe_baseline_cursor_and_can
     );
 
     set_inbox_page_delay(&hub, Duration::from_millis(0));
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "7",
-            "--until",
-            "any",
-            "--timeout",
-            "4",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let second = parse_decision(&out);
+    let second = resume_decision(&url, "7", "any", "4").await;
     assert_eq!(second["outcome"], "any");
     let ids: Vec<&str> = second["messages"]
         .as_array()
@@ -4016,40 +3639,13 @@ async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_
                 "eventSeq": 6,
                 "epochId": "epoch-fast",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 70,
-                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-fast",
-            }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 80,
-                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 8,
-                "epochId": "epoch-fast",
-            }),
+            failed_settlement_frame(first, 70, 7, "epoch-fast"),
+            failed_settlement_frame(second, 80, 8, "epoch-fast"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4062,22 +3658,7 @@ async fn attention_resume_fast_space_releases_hold_and_next_wait_reaches_second_
     assert_eq!(decision["epochId"], "epoch-fast");
 
     let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            cursor.as_str(),
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, cursor.as_str(), "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4120,40 +3701,13 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
                 "eventSeq": 6,
                 "epochId": "epoch-pages",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 70,
-                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-pages",
-            }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 80,
-                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 8,
-                "epochId": "epoch-pages",
-            }),
+            failed_settlement_frame(first, 70, 7, "epoch-pages"),
+            failed_settlement_frame(second, 80, 8, "epoch-pages"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4169,22 +3723,7 @@ async fn attention_resume_fast_paginated_chat_reaches_second_page_and_reaches_b_
     );
 
     let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            cursor.as_str(),
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, cursor.as_str(), "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4234,40 +3773,13 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
                 "eventSeq": 6,
                 "epochId": "epoch-two-spaces",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 70,
-                "payload": {"taskId": first, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-two-spaces",
-            }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 80,
-                "payload": {"taskId": second, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 8,
-                "epochId": "epoch-two-spaces",
-            }),
+            failed_settlement_frame(first, 70, 7, "epoch-two-spaces"),
+            failed_settlement_frame(second, 80, 8, "epoch-two-spaces"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4295,22 +3807,7 @@ async fn attention_resume_fast_paginated_chat_completes_before_a_second_space_me
     );
 
     let cursor = decision["eventSeq"].as_u64().unwrap().to_string();
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            cursor.as_str(),
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, cursor.as_str(), "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4351,33 +3848,12 @@ async fn attention_resume_stalled_chat_page_keeps_held_cursor_and_confirmed_ment
                 "eventSeq": 6,
                 "epochId": "epoch-stall-page",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 70,
-                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-stall-page",
-            }),
+            failed_settlement_frame(failed, 70, 7, "epoch-stall-page"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "4",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "4").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4413,33 +3889,12 @@ async fn attention_resume_confirmed_match_is_not_lost_to_deadline_with_delayed_s
                 "eventSeq": 6,
                 "epochId": "epoch-deadline",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 70,
-                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-deadline",
-            }),
+            failed_settlement_frame(failed, 70, 7, "epoch-deadline"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "1",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "1").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4481,33 +3936,12 @@ async fn attention_resume_confirmed_match_wins_deadline_with_slow_chat_and_delay
                 "eventSeq": 6,
                 "epochId": "epoch-deadline-slow",
             }),
-            json!({
-                "kind": "task.lifecycle",
-                "createdAtMs": 70,
-                "payload": {"taskId": failed, "kind": "settle", "status": "failed", "enteredFailed": true},
-                "eventSeq": 7,
-                "epochId": "epoch-deadline-slow",
-            }),
+            failed_settlement_frame(failed, 70, 7, "epoch-deadline-slow"),
         ],
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "1",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "1").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(
         decision["terminal"],
@@ -4589,22 +4023,7 @@ async fn attention_resume_bounds_a_paginated_inbox_burst_and_keeps_signal_order(
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "attention",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     let matched: Vec<&str> = decision["messages"]
         .as_array()
@@ -4842,22 +4261,7 @@ async fn settled_resume_coalesces_consecutive_settlements_and_stops_before_unres
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "settled",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "settled", "5").await;
     assert_eq!(decision["outcome"], "round");
     assert_eq!(
         decision["terminal"],
@@ -4873,22 +4277,7 @@ async fn settled_resume_coalesces_consecutive_settlements_and_stops_before_unres
     );
     assert_eq!(decision["epochId"], "epoch-coalesce");
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "8",
-            "--until",
-            "settled",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "8", "settled", "5").await;
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{"id": blocked, "round": 1}]));
     assert_eq!(decision["eventSeq"], 9);
@@ -4940,22 +4329,7 @@ async fn any_resume_coalesces_settlements_and_stops_before_an_intervening_inbox_
     );
     let url = start(hub.clone()).await;
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "5",
-            "--until",
-            "any",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "5", "any", "5").await;
     assert_eq!(decision["outcome"], "any");
     assert_eq!(
         decision["terminal"],
@@ -4971,22 +4345,7 @@ async fn any_resume_coalesces_settlements_and_stops_before_an_intervening_inbox_
     assert_eq!(decision["eventSeq"], 8);
     assert_eq!(decision["epochId"], "epoch-any-coalesce");
 
-    let (out, err) = ok(
-        &[
-            "--json",
-            "watch",
-            "--after-event",
-            "8",
-            "--until",
-            "any",
-            "--timeout",
-            "5",
-        ],
-        &url,
-    )
-    .await;
-    assert_eq!(err, "");
-    let decision = parse_decision(&out);
+    let decision = resume_decision(&url, "8", "any", "5").await;
     assert_eq!(decision["outcome"], "any");
     assert_eq!(decision["messages"][0]["id"], message);
     assert_eq!(decision["eventSeq"], 9);
