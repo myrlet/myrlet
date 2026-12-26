@@ -26,17 +26,11 @@ impl Machine {
                 call,
                 ControlOutcome::Unsupported,
                 Some(ControlReason::NotSupported),
-                running_correlation(self.open_round),
             );
             return;
         }
         if self.close_requested || self.closing || self.control_lost {
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                Some(ControlReason::Closing),
-                running_correlation(self.open_round),
-            );
+            self.reply(call, ControlOutcome::Rejected, Some(ControlReason::Closing));
             return;
         }
         // The optional compare-and-act guard is enforced at this serialized boundary against
@@ -46,7 +40,6 @@ impl Machine {
                 call,
                 ControlOutcome::Rejected,
                 Some(ControlReason::RoundMismatch),
-                running_correlation(self.open_round),
             );
             return;
         }
@@ -59,7 +52,6 @@ impl Machine {
                     call,
                     ControlOutcome::Rejected,
                     Some(ControlReason::ControlBusy),
-                    running_correlation(self.open_round),
                 );
             }
             return;
@@ -75,7 +67,6 @@ impl Machine {
                 call,
                 ControlOutcome::Unsupported,
                 Some(ControlReason::NotSupported),
-                running_correlation(self.open_round),
             );
         }
     }
@@ -101,7 +92,6 @@ impl Machine {
                 call,
                 ControlOutcome::Unavailable,
                 Some(ControlReason::NoLiveExecution),
-                running_correlation(self.open_round),
             );
             return;
         }
@@ -110,17 +100,11 @@ impl Machine {
                 call,
                 ControlOutcome::Unsupported,
                 Some(ControlReason::NotSupported),
-                running_correlation(self.open_round),
             );
             return;
         }
         if self.close_requested || self.closing || self.control_lost {
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                Some(ControlReason::Closing),
-                running_correlation(self.open_round),
-            );
+            self.reply(call, ControlOutcome::Rejected, Some(ControlReason::Closing));
             return;
         }
         if self.pending_interrupt.is_some() {
@@ -128,7 +112,6 @@ impl Machine {
                 call,
                 ControlOutcome::Rejected,
                 Some(ControlReason::ControlBusy),
-                running_correlation(self.open_round),
             );
             return;
         }
@@ -136,18 +119,12 @@ impl Machine {
         // an idempotent success; a `starting` execution has no established Round yet.
         if self.open_round.is_none() {
             if self.is_usable_idle() {
-                self.reply(
-                    call,
-                    ControlOutcome::Accepted,
-                    None,
-                    running_correlation(None),
-                );
+                self.reply(call, ControlOutcome::Accepted, None);
             } else {
                 self.reply(
                     call,
                     ControlOutcome::Rejected,
                     Some(ControlReason::NoActiveTurn),
-                    running_correlation(None),
                 );
             }
             return;
@@ -158,7 +135,6 @@ impl Machine {
                 call,
                 ControlOutcome::Rejected,
                 Some(ControlReason::NoActiveTurn),
-                running_correlation(self.open_round),
             );
             return;
         }
@@ -194,7 +170,6 @@ impl Machine {
                 call,
                 ControlOutcome::Unavailable,
                 Some(ControlReason::NoLiveExecution),
-                running_correlation(self.open_round),
             );
             return;
         }
@@ -205,12 +180,7 @@ impl Machine {
         if first {
             self.announce_closing();
         }
-        self.reply(
-            call,
-            ControlOutcome::Accepted,
-            None,
-            running_correlation(self.open_round),
-        );
+        self.reply(call, ControlOutcome::Accepted, None);
         self.advance();
     }
 }
