@@ -21,7 +21,7 @@ import type {
   TaskReadResponse,
   TaskTreeResponse,
 } from "../api/types";
-import { makeTaskRecord } from "../test/fixtures";
+import { deferred, makeTaskRecord } from "../test/fixtures";
 import { useHub } from "./useHub";
 import { useWorkspaceStore } from "./useWorkspaceStore";
 
@@ -29,6 +29,8 @@ const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
   settings: vi.fn(),
   spaces: vi.fn(),
+  createCapability: vi.fn(),
+  deleteCapability: vi.fn(),
   task: vi.fn(),
   tree: vi.fn(),
   openEvents: vi.fn(),
@@ -53,6 +55,8 @@ vi.mock("../api/client", async (importOriginal) => {
     }
 
     async listCapabilities() { return { capabilities: [] }; }
+    createCapability = control.createCapability;
+    deleteCapability = control.deleteCapability;
 
     getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
       return control.snapshot(this, signal);
@@ -118,6 +122,8 @@ beforeEach(() => {
   control.snapshot.mockReset();
   control.settings.mockReset();
   control.spaces.mockReset();
+  control.createCapability.mockReset();
+  control.deleteCapability.mockReset();
   control.task.mockReset();
   control.tree.mockReset();
   control.openEvents.mockReset();
@@ -189,6 +195,50 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(control.openEvents).toHaveBeenCalledTimes(1);
     await connect(result);
     expect(result.current.restoreFailed).toBe(false);
+  });
+
+  it("keeps the replacement session when an old capability write returns 401", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const pending = deferred<never>();
+    control.createCapability.mockReturnValueOnce(pending.promise);
+    const write = result.current.capabilities.create({ name: "build", description: "Build" });
+    await connect(result);
+
+    const denied = new HubApiError(401, "Unauthorized", "previous session");
+    await act(async () => {
+      pending.reject(denied);
+      await expect(write).rejects.toBe(denied);
+    });
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("propagates a capability conflict without signing out the operator", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const conflict = new HubApiError(409, "CapabilityInUse", "still required");
+    control.deleteCapability.mockRejectedValueOnce(conflict);
+    await act(async () => {
+      await expect(result.current.capabilities.remove("build")).rejects.toBe(conflict);
+    });
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("clears the active session when a capability removal returns 401", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const denied = new HubApiError(401, "Unauthorized", "current session");
+    control.deleteCapability.mockRejectedValueOnce(denied);
+    await act(async () => {
+      await expect(result.current.capabilities.remove("build")).rejects.toBe(denied);
+    });
+    expect(result.current.session).toBeNull();
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.connection).toBe("disconnected");
+    await expect(result.current.capabilities.remove("build")).rejects.toThrow("Not connected");
+    expect(control.deleteCapability).toHaveBeenCalledTimes(1);
   });
 
   it("surfaces a Space catalog read failure without ending the session", async () => {
@@ -532,19 +582,6 @@ describe("useHub Snapshot refresh recovery", () => {
   });
 });
 
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve: (value: T) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
-}
-
 function envelope(seq: number, kind: HubEventKind): HubStreamEvent {
   return { kind, createdAtMs: seq, payload: { taskId: "task-1" }, eventSeq: seq, epochId: "epoch-1" };
 }
@@ -626,6 +663,15 @@ describe("useHub Snapshot freshness", () => {
 });
 
 describe("useHub SSE invalidation scope", () => {
+  async function selectTaskForHints(): Promise<void> {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    await act(async () => {
+      await result.current.selectTask("task-1");
+    });
+    control.snapshot.mockResolvedValue(snapshot(10));
+  }
+
   it("invalidates only the shared Inbox on an empty message hint", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
@@ -644,12 +690,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("reads the selected record but not the tree for an Activity-only hint", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
     control.tree.mockClear();
@@ -680,12 +721,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("does not read the selected Task for a Worker-only invalidation", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
     control.tree.mockClear();
@@ -698,12 +734,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("coalesces a burst of detail hints into one selected read", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
     control.tree.mockClear();
@@ -722,12 +753,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("keeps the first hint's deadline under sustained hints", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
     control.tree.mockClear();
@@ -760,12 +786,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("skips a detail hint for another known Task and reads without an ID", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
     control.tree.mockClear();
@@ -798,12 +819,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("reads the Snapshot and the selected detail for a Progress hint", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
 
@@ -819,12 +835,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("keeps a merged Worker Snapshot refresh when a detail hint arrives first", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.snapshot.mockClear();
     control.task.mockClear();
 
@@ -857,12 +868,7 @@ describe("useHub SSE invalidation scope", () => {
   });
 
   it("asks for the full selected read when a lifecycle hint arrives", async () => {
-    const { result } = renderHook(() => useHub());
-    await connect(result);
-    await act(async () => {
-      await result.current.selectTask("task-1");
-    });
-    control.snapshot.mockResolvedValue(snapshot(10));
+    await selectTaskForHints();
     control.task.mockClear();
     control.tree.mockClear();
 

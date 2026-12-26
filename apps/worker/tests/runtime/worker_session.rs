@@ -8,11 +8,30 @@ use crate::support;
 use std::time::Duration;
 
 use execution::WorkerConfig;
-use protocol::{LocalCommand, TaskId};
+use protocol::{LocalCommand, MyrletHome, TaskId};
 use support::{eventually, temp_home, write_config, Report};
 use tokio::sync::watch;
 use worker::runtime::WorkerRuntime;
 use worker_sdk::credentials::save_credentials;
+
+fn spawn_with_saved_credentials(
+    home: MyrletHome,
+) -> (
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
+    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
+    let (shutdown, shutdown_rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    (worker, shutdown)
+}
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
 #[tokio::test(flavor = "multi_thread")]
@@ -35,16 +54,7 @@ async fn runtime_session_claims_wakes_and_reports_progress_finish_activity_and_r
         &home,
         &support::process_yaml(&hub.url, 1, &[script.as_str()]),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.expect_authorized().await;
     let hello = hub.next_frame().await;
@@ -125,16 +135,7 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
         &home,
         &support::process_yaml(&hub.url, 1, &["trap '' TERM; while :; do sleep 0.05; done"]),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
@@ -227,16 +228,7 @@ async fn a_worker_with_zero_slots_never_claims() {
             hub.url
         ),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -252,16 +244,7 @@ async fn a_wakeup_with_no_free_slot_claims_nothing() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 3"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -294,16 +277,7 @@ async fn two_slots_claim_two_tasks_on_distinct_slots() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 2, &["sleep 3"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -341,16 +315,7 @@ async fn activity_items_start_at_seq_zero_and_arrive_before_finish() {
         &home,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("N5V6YEH472J59CZQ"));
@@ -443,16 +408,7 @@ async fn the_process_executor_uploads_no_activity() {
         &home,
         &support::process_yaml(&hub.url, 1, &["echo '{not json}' ; sleep 0.2"]),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    save_credentials(
-        &home.worker_credentials(),
-        &support::credentials(),
-        &config.hub,
-    )
-    .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = spawn_with_saved_credentials(home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("YZGJNN4E6SX10E40"));

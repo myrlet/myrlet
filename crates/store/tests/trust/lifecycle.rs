@@ -10,6 +10,7 @@ use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
 };
 use crate::common::rounds::{begin_first, progress};
+use crate::common::task::submit;
 
 fn result(observed_at_ms: i64, text: &str) -> ResultReportRequest {
     serde_json::from_value(serde_json::json!({ "observedAtMs": observed_at_ms, "text": text }))
@@ -24,22 +25,14 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
 
-    let (first, _, _) = store
-        .create_task(
-            "committed".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let first_id = submit(&store, "committed", definition("shell")).await;
     let (committed, _) = store
-        .claim_task(worker(), claim(&first.id), T0)
+        .claim_task(worker(), claim(&first_id), T0)
         .await
         .unwrap();
     assert_eq!(committed.slot_id.as_str(), "slot-1");
     store
-        .report_lifecycle(worker(), first.id.clone(), begin_first(T0), T0)
+        .report_lifecycle(worker(), first_id.clone(), begin_first(T0), T0)
         .await
         .unwrap();
 
@@ -48,18 +41,18 @@ async fn an_in_flight_claim_survives_a_later_inventory_change() {
     store
         .record_progress(
             worker(),
-            first.id.clone(),
+            first_id.clone(),
             progress(1, "still reporting"),
             T0,
         )
         .await
         .unwrap();
     store
-        .record_result(worker(), first.id.clone(), result(2, "# Findings"), T0)
+        .record_result(worker(), first_id.clone(), result(2, "# Findings"), T0)
         .await
         .unwrap();
 
-    let view = store.get_task(first.id).await.unwrap();
+    let view = store.get_task(first_id).await.unwrap();
     assert_eq!(view.claimed_worker_id, Some(worker()));
     assert_eq!(view.slot_id.as_ref().unwrap().as_str(), "slot-1");
     assert_eq!(
@@ -281,25 +274,9 @@ async fn os_family_never_changes_claims_or_authorization_outcomes() {
     );
 
     let def = definition("shell");
-    let (first, _, _) = store
-        .create_task(
-            "a".into(),
-            def.clone(),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    let (second, _, _) = store
-        .create_task(
-            "b".into(),
-            def.clone(),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    for (worker_id, task_id) in [(&a, &first.id), (&b, &second.id)] {
+    let first_id = submit(&store, "a", def.clone()).await;
+    let second_id = submit(&store, "b", def.clone()).await;
+    for (worker_id, task_id) in [(&a, &first_id), (&b, &second_id)] {
         let detail = store
             .worker_detail(
                 worker_id.clone(),

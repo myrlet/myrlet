@@ -3,8 +3,8 @@
 use protocol::{ControlOutcome, ControlReason};
 
 use super::{
-    running_correlation, Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written,
-    RESPONSE_BOUND, STAGED_LOAD_BOUND,
+    Command, InFlight, Machine, NativeReply, Op, Purpose, Timer, Written, RESPONSE_BOUND,
+    STAGED_LOAD_BOUND,
 };
 
 impl Machine {
@@ -39,26 +39,14 @@ impl Machine {
                     // turn ran. Delivery is the honest acceptance, with an anticipated Round.
                     self.corroborate_turn(op);
                     self.inflight.remove(&op);
-                    self.reply(
-                        call,
-                        ControlOutcome::Accepted,
-                        None,
-                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
-                    );
+                    self.reply(call, ControlOutcome::Accepted, None);
                 }
                 Purpose::IdleAppend { call, .. } if self.profile.prompt_ack_on_write => {
                     // The actual prompt frame is on the pipe: delivery is acceptance, while
                     // the native terminal response still reconciles the turn. A staged
                     // `session/load` write never reaches this branch.
                     if !timed_out {
-                        self.reply(
-                            call,
-                            ControlOutcome::Accepted,
-                            None,
-                            super::anticipated_correlation(
-                                self.open_round.or(Some(self.next_round)),
-                            ),
-                        );
+                        self.reply(call, ControlOutcome::Accepted, None);
                     }
                     self.arm(Timer::Response(op), RESPONSE_BOUND);
                 }
@@ -82,42 +70,26 @@ impl Machine {
                     call,
                     ControlOutcome::Rejected,
                     Some(ControlReason::NoActiveTurn),
-                    running_correlation(self.open_round),
                 );
             }
             Purpose::Interrupt { call } | Purpose::Steer { call } => {
                 if matches!(purpose, Purpose::Interrupt { .. }) {
                     self.pending_interrupt = None;
                 }
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
+                self.reply_delivery_unknown(call);
             }
             Purpose::IdleAppend { call, .. } => {
                 // The prompt never reached the Harness, so no turn started. Preserve the
                 // uncertain delivery, roll the turn bookkeeping back, and end the execution.
                 self.release_owned_turn(op);
                 self.reject_idle(op, None);
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
+                self.reply_delivery_unknown(call);
             }
             Purpose::WithdrawQueue { call } => {
                 // Queue withdrawal failed; the abort is not sent and the interrupt resolves
                 // as uncertain without terminating the Harness.
                 self.pending_interrupt = None;
-                self.reply(
-                    call,
-                    ControlOutcome::Uncertain,
-                    Some(ControlReason::NativeDeliveryUnknown),
-                    running_correlation(self.open_round),
-                );
+                self.reply_delivery_unknown(call);
             }
             Purpose::CleanupQueue => {
                 // The stale native queue could not be withdrawn: keep control unavailable
@@ -169,7 +141,6 @@ impl Machine {
                             call,
                             ControlOutcome::Rejected,
                             Some(ControlReason::NativeRejected),
-                            running_correlation(self.open_round),
                         );
                     }
                 }
@@ -222,12 +193,7 @@ impl Machine {
                     // it, so an older ACK can never clear a newer turn.
                     self.release_owned_turn(op);
                     self.reject_idle(op, Some(request_id));
-                    self.reply(
-                        call,
-                        ControlOutcome::Accepted,
-                        None,
-                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
-                    );
+                    self.reply(call, ControlOutcome::Accepted, None);
                     self.advance();
                 }
                 Ok(_) => {
@@ -237,12 +203,7 @@ impl Machine {
                         self.ensure_round();
                     }
                     self.corroborate_turn(op);
-                    self.reply(
-                        call,
-                        ControlOutcome::Accepted,
-                        None,
-                        super::anticipated_correlation(self.open_round.or(Some(self.next_round))),
-                    );
+                    self.reply(call, ControlOutcome::Accepted, None);
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the Harness rejected an idle append; no turn started");
@@ -254,14 +215,12 @@ impl Machine {
                             call,
                             ControlOutcome::Rejected,
                             Some(ControlReason::NativeRejected),
-                            running_correlation(self.open_round),
                         );
                     } else {
                         self.reply(
                             call,
                             ControlOutcome::Uncertain,
                             Some(ControlReason::NativeRejected),
-                            running_correlation(self.open_round),
                         );
                     }
                     // The input never started a run: report the no-start without a Round.
@@ -304,7 +263,6 @@ impl Machine {
                         call,
                         ControlOutcome::Rejected,
                         Some(ControlReason::NativeRejected),
-                        running_correlation(self.open_round),
                     );
                     if self.profile.interrupt_receipt_required {
                         self.control_lost = true;
@@ -329,7 +287,6 @@ impl Machine {
                             call,
                             ControlOutcome::Rejected,
                             Some(ControlReason::NativeRejected),
-                            running_correlation(self.open_round),
                         );
                     }
                 }
@@ -337,12 +294,7 @@ impl Machine {
                     if consumed {
                         // Consumption was observed before the acceptance response.
                         if !timed_out {
-                            self.reply(
-                                call,
-                                ControlOutcome::Accepted,
-                                None,
-                                running_correlation(self.open_round),
-                            );
+                            self.reply(call, ControlOutcome::Accepted, None);
                         }
                     } else if self.turn_active
                         || (self.profile.steer_fallback_next_turn
@@ -353,12 +305,7 @@ impl Machine {
                         // consumption; the steer stays pending until consumption evidence
                         // or (for Claude Code) the next native turn in the same Round.
                         if !timed_out {
-                            self.reply(
-                                call,
-                                ControlOutcome::Accepted,
-                                None,
-                                running_correlation(self.open_round),
-                            );
+                            self.reply(call, ControlOutcome::Accepted, None);
                         }
                         self.pending_steers.insert(op);
                     } else if self.profile.withdraw_queued_before_interrupt {
@@ -372,18 +319,12 @@ impl Machine {
                                 call,
                                 ControlOutcome::Rejected,
                                 Some(ControlReason::NoActiveTurn),
-                                running_correlation(self.open_round),
                             );
                         }
                     } else if !timed_out {
                         // Codex accepted the steer command, but the targeted turn ended
                         // before consumption was observed. It is not a successful injection.
-                        self.reply(
-                            call,
-                            ControlOutcome::Uncertain,
-                            Some(ControlReason::NativeDeliveryUnknown),
-                            running_correlation(self.open_round),
-                        );
+                        self.reply_delivery_unknown(call);
                     }
                 }
                 Err(_) => {
@@ -395,7 +336,6 @@ impl Machine {
                             call,
                             ControlOutcome::Rejected,
                             Some(ControlReason::NativeRejected),
-                            running_correlation(self.open_round),
                         );
                     }
                 }

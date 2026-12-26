@@ -1,7 +1,7 @@
 /**
- * Shared Web test fixtures: the smallest wire-shaped Task and Worker records
- * the DOM regression tests need. Every field is a Hub fact; tests override only
- * the fields the behavior under test reads.
+ * Shared Web test fixtures: controllable promises and the smallest wire-shaped
+ * Task and Worker records the DOM regression tests need. Tests override only
+ * the Hub facts the behavior under test reads.
  */
 
 import type {
@@ -16,6 +16,23 @@ import type {
   WorkerDetail,
   WorkerRecord,
 } from "../api/types";
+
+export interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+/** A fresh promise whose resolution or rejection is controlled by the test. */
+export function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((settle, fail) => {
+    resolve = settle;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 export function makeDeliverable(overrides: Partial<Deliverable> = {}): Deliverable {
   return { result: null, artifacts: [], links: [], ...overrides };

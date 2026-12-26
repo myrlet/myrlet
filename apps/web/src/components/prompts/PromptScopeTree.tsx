@@ -8,6 +8,7 @@
  */
 
 import { FileText, Globe, Folder, Server } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { PromptSummary, WorkerRecord } from "../../api/types";
 import { workerLabel } from "../../model/workerPresence";
@@ -89,6 +90,22 @@ function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowPro
   );
 }
 
+function renderGroup(title: string, ariaLabel: string, empty: string, rows: readonly ReactNode[]) {
+  return (
+    <section className="prompts-section" aria-label={ariaLabel}>
+      <header className="prompts-section-head">
+        <span className="prompts-section-title">{title}</span>
+        <span className="prompts-scope-group-count tabular">{rows.length}</span>
+      </header>
+      {rows.length === 0 ? (
+        <p className="prompts-tree-none">{empty}</p>
+      ) : (
+        <ul className="prompts-scope-list">{rows}</ul>
+      )}
+    </section>
+  );
+}
+
 export function PromptScopeTree({
   spaces,
   workers,
@@ -100,6 +117,43 @@ export function PromptScopeTree({
   const hub: ScopeTarget = { id: "hub", kind: "hub", label: "Hub", promptName: "myrlet" };
   const namedPrompts = Array.from(configured.values()).filter(
     (item) => item.id !== "hub" && !item.id.startsWith("space:") && !item.id.startsWith("worker:"),
+  );
+
+  function renderRow(target: ScopeTarget, summary = configured.get(target.id) ?? null) {
+    return (
+      <li key={target.id}>
+        <ScopeRow
+          target={target}
+          summary={summary}
+          unsaved={unsavedScopes?.has(target.id) ?? false}
+          selection={selection}
+          onSelect={onSelect}
+        />
+      </li>
+    );
+  }
+
+  const spaceRows = spaces.map((space) =>
+    renderRow({
+      id: `space:${space.id}`,
+      kind: "space",
+      label: space.name === space.id ? space.id : `${space.name} · ${space.id}`,
+      promptName: space.id,
+    }),
+  );
+  const workerRows = workers.map((worker) =>
+    renderRow({
+      id: `worker:${worker.workerId}`,
+      kind: "worker",
+      label: workerLabel(worker),
+      promptName: worker.workerId,
+    }),
+  );
+  const namedRows = namedPrompts.map((item) =>
+    renderRow(
+      { id: item.id, kind: "named", label: item.name || item.id, promptName: item.id },
+      item,
+    ),
   );
 
   return (
@@ -122,101 +176,9 @@ export function PromptScopeTree({
         </ul>
       </section>
 
-      <section className="prompts-section" aria-label="Space prompts">
-        <header className="prompts-section-head">
-          <span className="prompts-section-title">Spaces</span>
-          <span className="prompts-scope-group-count tabular">{spaces.length}</span>
-        </header>
-        {spaces.length === 0 ? (
-          <p className="prompts-tree-none">No Spaces</p>
-        ) : (
-          <ul className="prompts-scope-list">
-            {spaces.map((space) => {
-              const target: ScopeTarget = {
-                id: `space:${space.id}`,
-                kind: "space",
-                label: space.name === space.id ? space.id : `${space.name} · ${space.id}`,
-                promptName: space.id,
-              };
-              return (
-                <li key={target.id}>
-                  <ScopeRow
-                    target={target}
-                    summary={configured.get(target.id) ?? null}
-                    unsaved={unsavedScopes?.has(target.id) ?? false}
-                    selection={selection}
-                    onSelect={onSelect}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section className="prompts-section" aria-label="Worker prompts">
-        <header className="prompts-section-head">
-          <span className="prompts-section-title">Workers</span>
-          <span className="prompts-scope-group-count tabular">{workers.length}</span>
-        </header>
-        {workers.length === 0 ? (
-          <p className="prompts-tree-none">No Workers</p>
-        ) : (
-          <ul className="prompts-scope-list">
-            {workers.map((worker) => {
-              const target: ScopeTarget = {
-                id: `worker:${worker.workerId}`,
-                kind: "worker",
-                label: workerLabel(worker),
-                promptName: worker.workerId,
-              };
-              return (
-                <li key={target.id}>
-                  <ScopeRow
-                    target={target}
-                    summary={configured.get(target.id) ?? null}
-                    unsaved={unsavedScopes?.has(target.id) ?? false}
-                    selection={selection}
-                    onSelect={onSelect}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-
-      <section className="prompts-section" aria-label="Named prompts">
-        <header className="prompts-section-head">
-          <span className="prompts-section-title">Named</span>
-          <span className="prompts-scope-group-count tabular">{namedPrompts.length}</span>
-        </header>
-        {namedPrompts.length === 0 ? (
-          <p className="prompts-tree-none">No named Prompts</p>
-        ) : (
-          <ul className="prompts-scope-list">
-            {namedPrompts.map((item) => {
-              const target: ScopeTarget = {
-                id: item.id,
-                kind: "named",
-                label: item.name || item.id,
-                promptName: item.id,
-              };
-              return (
-                <li key={target.id}>
-                  <ScopeRow
-                    target={target}
-                    summary={item}
-                    unsaved={unsavedScopes?.has(target.id) ?? false}
-                    selection={selection}
-                    onSelect={onSelect}
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      {renderGroup("Spaces", "Space prompts", "No Spaces", spaceRows)}
+      {renderGroup("Workers", "Worker prompts", "No Workers", workerRows)}
+      {renderGroup("Named", "Named prompts", "No named Prompts", namedRows)}
     </nav>
   );
 }

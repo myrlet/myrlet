@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubApiError } from "../../api/http";
 import type { PromptRecord, PromptSummary, WorkerRecord } from "../../api/types";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
+import { deferred } from "../../test/fixtures";
 import { PromptsModal } from "./PromptsModal";
 
 afterEach(cleanup);
@@ -83,22 +84,6 @@ function client(overrides: Partial<MockClient> = {}): MockClient {
     deletePrompt: vi.fn().mockImplementation(async (id: string) => ({ id, removed: true })),
   };
   return { ...base, ...overrides };
-}
-
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((settle, fail) => {
-    resolve = settle;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
 }
 
 /** A client backed by a mutable record store, so re-reads see saved Prompts. */

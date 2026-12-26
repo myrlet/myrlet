@@ -73,19 +73,7 @@ pub(super) type RawSubscription = (
 );
 
 pub(super) fn read_subscription(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawSubscription> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-        row.get(10)?,
-    ))
+    row.try_into()
 }
 
 pub(super) fn decode_subscription(raw: RawSubscription) -> Result<StoredSubscription, StoreError> {

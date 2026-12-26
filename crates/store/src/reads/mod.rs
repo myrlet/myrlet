@@ -296,16 +296,51 @@ fn queued_keyset_bounds(after: Option<&QueuedCursor>) -> (i64, i64, &str) {
     })
 }
 
+type RawQueuedDefinition = (
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+);
+
+/// The claim scan collects the raw batch but decodes only the tasks it visits.
+fn queued_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, RawQueuedDefinition)> {
+    let id = row.get(0)?;
+    let created_at_ms = row.get(1)?;
+    let definition = (
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+    );
+    Ok((id, created_at_ms, definition))
+}
+
+fn decode_queued_row(
+    (id, created_at_ms, raw): (String, i64, RawQueuedDefinition),
+) -> Result<(QueuedCursor, protocol::TaskDefinition), StoreError> {
+    let id = stored_id("tasks.id", id)?;
+    let (.., priority_rank) = raw;
+    let definition = queued_definition(raw)?;
+    Ok((
+        QueuedCursor {
+            priority_rank,
+            created_at_ms,
+            id,
+        },
+        definition,
+    ))
+}
+
 /// Rebuild one queued Task's definition from the stored payload and its dedicated columns.
-#[allow(clippy::too_many_arguments)]
 fn queued_definition(
-    raw: &str,
-    title: &str,
-    space_id: String,
-    parent_task_id: Option<String>,
-    source_task_id: Option<String>,
-    handle: Option<String>,
-    priority_rank: i64,
+    (raw, title, space_id, parent_task_id, source_task_id, handle, priority_rank): RawQueuedDefinition,
 ) -> Result<protocol::TaskDefinition, StoreError> {
     let priority = protocol::TaskPriority::from_rank(priority_rank)
         .ok_or_else(|| StoreError::corrupt("stored queued Task priority rank is out of range"))?;
@@ -323,8 +358,8 @@ fn queued_definition(
         .transpose()?;
     let space_id = protocol::SpaceId::new(space_id);
     crate::task_row::stored_definition(
-        raw,
-        title,
+        &raw,
+        &title,
         &space_id,
         handle.as_ref(),
         priority,
@@ -365,43 +400,14 @@ fn scan_claimable_for_worker(
     loop {
         let (after_priority, after_ms, after_id) = queued_keyset_bounds(cursor.as_ref());
         let rows = stmt
-            .query_map(params![after_priority, after_ms, after_id, batch], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, String>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, Option<String>>(6)?,
-                    row.get::<_, Option<String>>(7)?,
-                    row.get::<_, i64>(8)?,
-                ))
-            })?
+            .query_map(
+                params![after_priority, after_ms, after_id, batch],
+                queued_row,
+            )?
             .collect::<Result<Vec<_>, _>>()?;
         let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        for (
-            id,
-            created_at_ms,
-            definition_json,
-            title,
-            space_id,
-            parent,
-            source,
-            handle,
-            priority_rank,
-        ) in rows
-        {
-            let task_id: TaskId = stored_id("tasks.id", id)?;
-            let definition = queued_definition(
-                &definition_json,
-                &title,
-                space_id,
-                parent,
-                source,
-                handle,
-                priority_rank,
-            )?;
+        for row in rows {
+            let (row_cursor, definition) = decode_queued_row(row)?;
             let allowed = match accessible.get(&definition.space_id) {
                 Some(allowed) => *allowed,
                 None => {
@@ -415,14 +421,9 @@ fn scan_claimable_for_worker(
                     allowed
                 }
             };
-            let row_cursor = QueuedCursor {
-                priority_rank,
-                created_at_ms,
-                id: task_id.clone(),
-            };
             cursor = Some(row_cursor.clone());
             if allowed && definition.is_supported_by(inventory) {
-                claimable.push(task_id);
+                claimable.push(row_cursor.id.clone());
                 if claimable.len() >= limit {
                     return Ok(ClaimablePage {
                         tasks: claimable,
@@ -493,51 +494,11 @@ pub fn list_queued_tasks(
             after_id,
             i64::try_from(fetch).unwrap_or(i64::MAX)
         ],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, i64>(8)?,
-            ))
-        },
+        queued_row,
     )?;
-    let mut page: Vec<(QueuedCursor, protocol::TaskDefinition)> = Vec::new();
+    let mut page = Vec::new();
     for row in rows {
-        let (
-            id,
-            created_at_ms,
-            definition_json,
-            title,
-            space_id,
-            parent,
-            source,
-            handle,
-            priority_rank,
-        ) = row?;
-        let id = stored_id("tasks.id", id)?;
-        let definition = queued_definition(
-            &definition_json,
-            &title,
-            space_id,
-            parent,
-            source,
-            handle,
-            priority_rank,
-        )?;
-        page.push((
-            QueuedCursor {
-                priority_rank,
-                created_at_ms,
-                id,
-            },
-            definition,
-        ));
+        page.push(decode_queued_row(row?)?);
     }
     let more = page.len() > limit;
     page.truncate(limit);
@@ -565,33 +526,10 @@ pub fn queued_task_definition(
             "SELECT definition_json, title, space_id, parent_task_id, source_task_id, handle, priority \
              FROM tasks WHERE id = ?1 AND status = 'queued'",
             params![task_id.as_str()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
-                    row.get::<_, Option<String>>(4)?,
-                    row.get::<_, Option<String>>(5)?,
-                    row.get::<_, i64>(6)?,
-                ))
-            },
+            |row| row.try_into(),
         )
         .optional()?;
-    let Some((definition_json, title, space_id, parent, source, handle, priority_rank)) = row
-    else {
-        return Ok(None);
-    };
-    queued_definition(
-        &definition_json,
-        &title,
-        space_id,
-        parent,
-        source,
-        handle,
-        priority_rank,
-    )
-    .map(Some)
+    row.map(queued_definition).transpose()
 }
 
 /// Claim-order positions of the given Tasks that are currently `queued`.

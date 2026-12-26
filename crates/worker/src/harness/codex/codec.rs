@@ -512,8 +512,9 @@ fn codex_usage(params: &Value) -> Option<protocol::Usage> {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
+    use crate::harness::state::{Action, Machine};
+    use protocol::LifecycleEvent;
 
     fn decode(codec: &mut Codec, raw: &str) -> Decoded {
         codec.decode(&serde_json::from_str(raw).unwrap())
@@ -1123,7 +1124,6 @@ mod tests {
     /// resurrect it, and Close still converges on the genuinely idle execution.
     #[test]
     fn stale_codex_records_cannot_resurrect_a_settled_turn_in_the_machine() {
-        use crate::harness::state::{Action, Machine};
         use crate::harness::HarnessKind;
         use protocol::{CompletionPolicy, ControlOperation};
 
@@ -1328,18 +1328,102 @@ mod tests {
         );
     }
 
-    #[test]
-    fn resumed_child_reopens_terminal_state_and_blocks_parent_settlement() {
-        use crate::harness::state::{Action, Machine};
+    fn manual_session() -> (Codec, Machine) {
         use crate::harness::HarnessKind;
-        use protocol::{CompletionPolicy, LifecycleEvent};
+        use protocol::CompletionPolicy;
 
-        let mut codec = opened();
+        let codec = opened();
         let mut machine = Machine::new(
             HarnessKind::Codex.harness().profile,
             CompletionPolicy::Manual,
         );
         let _ = machine.start("startup".into());
+        (codec, machine)
+    }
+
+    // Always drive the full batch, even if an earlier event has already settled the Round.
+    fn apply_and_check_settlement(machine: &mut Machine, events: Vec<Native>) -> bool {
+        let mut settled = false;
+        for event in events {
+            for action in machine.native(event) {
+                if matches!(
+                    action,
+                    Action::Lifecycle {
+                        event: LifecycleEvent::Settle { .. },
+                        ..
+                    }
+                ) {
+                    settled = true;
+                }
+            }
+        }
+        settled
+    }
+
+    fn second_round_after_interrupt(spawn_frame: &str, prompt: &str) -> (Codec, Machine) {
+        use protocol::{ControlOperation, TaskControlPayload, TaskId};
+
+        let (mut codec, mut machine) = manual_session();
+
+        // Round 1 starts and spawns a child that remains active.
+        for raw in [
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1","status":"inProgress"}}}"#,
+            spawn_frame,
+        ] {
+            for event in decode(&mut codec, raw).events {
+                let _ = machine.native(event);
+            }
+        }
+        assert_eq!(machine.open_round(), Some(1));
+
+        // The interrupt clears the Machine's per-Round count while the Codec keeps the
+        // child's identity and membership until the next Round-starting prompt.
+        let interrupt = TaskControlPayload {
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            request_id: "interrupt-round-1".into(),
+            operation: ControlOperation::Interrupt,
+            message: None,
+            after_round: None,
+        };
+        let _ = machine.control(1, &interrupt);
+        let aborted = decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"interrupted"}}}"#,
+        );
+        assert_eq!(aborted.events, vec![Native::Settled { interrupted: true }]);
+        for event in aborted.events {
+            let _ = machine.native(event);
+        }
+        assert_eq!(machine.open_round(), None);
+
+        // Round 2 appends into the same live Session and starts a fresh parent turn.
+        let append = TaskControlPayload {
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            request_id: "append-round-2".into(),
+            operation: ControlOperation::Append,
+            message: Some(prompt.into()),
+            after_round: Some(1),
+        };
+        let _ = machine.control(2, &append);
+        assert!(
+            codec.encode(3, &Command::Prompt(prompt.into())).is_some(),
+            "the idle Append frames a new turn/start prompt"
+        );
+        for event in decode(
+            &mut codec,
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu2","status":"inProgress"}}}"#,
+        )
+        .events
+        {
+            let _ = machine.native(event);
+        }
+        assert_eq!(machine.open_round(), Some(2));
+        (codec, machine)
+    }
+
+    #[test]
+    fn resumed_child_reopens_terminal_state_and_blocks_parent_settlement() {
+        let (mut codec, mut machine) = manual_session();
 
         // Parent turn starts, spawns an explicit managed child, and the child finishes while
         // the parent turn is still active.
@@ -1379,20 +1463,7 @@ mod tests {
             parent_done.events,
             vec![Native::Settled { interrupted: false }]
         );
-        let mut settled = false;
-        for event in parent_done.events {
-            for action in machine.native(event) {
-                if matches!(
-                    action,
-                    Action::Lifecycle {
-                        event: LifecycleEvent::Settle { .. },
-                        ..
-                    }
-                ) {
-                    settled = true;
-                }
-            }
-        }
+        let settled = apply_and_check_settlement(&mut machine, parent_done.events);
         assert!(!settled, "resumed child must keep the parent Round open");
         assert_eq!(machine.open_round(), Some(1));
 
@@ -1419,77 +1490,13 @@ mod tests {
         assert_eq!(machine.open_round(), None);
         assert!(machine.control_available());
     }
+
     #[test]
     fn pending_child_resyncs_to_next_round_after_interrupt_and_send_input() {
-        use crate::harness::state::{Action, Machine};
-        use crate::harness::HarnessKind;
-        use protocol::{
-            CompletionPolicy, ControlOperation, LifecycleEvent, TaskControlPayload, TaskId,
-        };
-
-        let mut codec = opened();
-        let mut machine = Machine::new(
-            HarnessKind::Codex.harness().profile,
-            CompletionPolicy::Manual,
-        );
-        let _ = machine.start("startup".into());
-
-        // Round 1: parent starts and spawns an explicit child that remains active.
-        for raw in [
-            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1","status":"inProgress"}}}"#,
+        let (mut codec, mut machine) = second_round_after_interrupt(
             r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["child1"],"agentsStates":{"child1":{"status":"running","message":null}}}}}"#,
-        ] {
-            for event in decode(&mut codec, raw).events {
-                let _ = machine.native(event);
-            }
-        }
-        assert_eq!(machine.open_round(), Some(1));
-
-        // Interrupt settles Round 1 while child1 is still active. The Machine clears its
-        // per-Round count while the Codec keeps child1's identity and pending membership until
-        // the next outbound Round-starting prompt.
-        let interrupt = TaskControlPayload {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
-            request_id: "interrupt-round-1".into(),
-            operation: ControlOperation::Interrupt,
-            message: None,
-            after_round: None,
-        };
-        let _ = machine.control(1, &interrupt);
-        let aborted = decode(
-            &mut codec,
-            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"interrupted"}}}"#,
+            "send input to child",
         );
-        assert_eq!(aborted.events, vec![Native::Settled { interrupted: true }]);
-        for event in aborted.events {
-            let _ = machine.native(event);
-        }
-        assert_eq!(machine.open_round(), None);
-
-        // Round 2 appends into the same live Session and starts a fresh parent turn.
-        let append = TaskControlPayload {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
-            request_id: "append-round-2".into(),
-            operation: ControlOperation::Append,
-            message: Some("send input to child".into()),
-            after_round: Some(1),
-        };
-        let _ = machine.control(2, &append);
-        assert!(
-            codec
-                .encode(3, &Command::Prompt("send input to child".into()))
-                .is_some(),
-            "the idle Append frames a new turn/start prompt"
-        );
-        for event in decode(
-            &mut codec,
-            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu2","status":"inProgress"}}}"#,
-        )
-        .events
-        {
-            let _ = machine.native(event);
-        }
-        assert_eq!(machine.open_round(), Some(2));
 
         // sendInput targets child1 and re-associates it with the new Round. The absolute
         // active count must be emitted for Round 2.
@@ -1516,20 +1523,7 @@ mod tests {
             parent_done.events,
             vec![Native::Settled { interrupted: false }]
         );
-        let mut settled = false;
-        for event in parent_done.events {
-            for action in machine.native(event) {
-                if matches!(
-                    action,
-                    Action::Lifecycle {
-                        event: LifecycleEvent::Settle { .. },
-                        ..
-                    }
-                ) {
-                    settled = true;
-                }
-            }
-        }
+        let settled = apply_and_check_settlement(&mut machine, parent_done.events);
         assert!(!settled, "reused child must keep Round 2 open");
         assert_eq!(machine.open_round(), Some(2));
 
@@ -1550,73 +1544,10 @@ mod tests {
 
     #[test]
     fn previous_round_child_does_not_block_next_round_settlement() {
-        use crate::harness::state::{Action, Machine};
-        use crate::harness::HarnessKind;
-        use protocol::{
-            CompletionPolicy, ControlOperation, LifecycleEvent, TaskControlPayload, TaskId,
-        };
-
-        let mut codec = opened();
-        let mut machine = Machine::new(
-            HarnessKind::Codex.harness().profile,
-            CompletionPolicy::Manual,
-        );
-        let _ = machine.start("startup".into());
-
-        // Round 1: the parent starts and spawns childA, which remains active.
-        for raw in [
-            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1","status":"inProgress"}}}"#,
+        let (mut codec, mut machine) = second_round_after_interrupt(
             r#"{"method":"item/completed","params":{"threadId":"th1","turnId":"tu1","item":{"id":"c1","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":"th1","receiverThreadIds":["childA"],"agentsStates":{"childA":{"status":"running","message":null}}}}}"#,
-        ] {
-            for event in decode(&mut codec, raw).events {
-                let _ = machine.native(event);
-            }
-        }
-        assert_eq!(machine.open_round(), Some(1));
-
-        // Interrupt settles Round 1 while childA is still active.
-        let interrupt = TaskControlPayload {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
-            request_id: "interrupt-round-1".into(),
-            operation: ControlOperation::Interrupt,
-            message: None,
-            after_round: None,
-        };
-        let _ = machine.control(1, &interrupt);
-        let aborted = decode(
-            &mut codec,
-            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"interrupted"}}}"#,
+            "start another child",
         );
-        assert_eq!(aborted.events, vec![Native::Settled { interrupted: true }]);
-        for event in aborted.events {
-            let _ = machine.native(event);
-        }
-        assert_eq!(machine.open_round(), None);
-
-        // Round 2 appends into the same live Session and starts a fresh parent turn.
-        let append = TaskControlPayload {
-            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
-            request_id: "append-round-2".into(),
-            operation: ControlOperation::Append,
-            message: Some("start another child".into()),
-            after_round: Some(1),
-        };
-        let _ = machine.control(2, &append);
-        assert!(
-            codec
-                .encode(3, &Command::Prompt("start another child".into()))
-                .is_some(),
-            "the idle Append frames a new turn/start prompt"
-        );
-        for event in decode(
-            &mut codec,
-            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu2","status":"inProgress"}}}"#,
-        )
-        .events
-        {
-            let _ = machine.native(event);
-        }
-        assert_eq!(machine.open_round(), Some(2));
 
         // childB belongs to Round 2; childA remains alive from Round 1 and is not counted.
         let spawn_b = decode(
@@ -1641,20 +1572,7 @@ mod tests {
             parent_done.events,
             vec![Native::Settled { interrupted: false }]
         );
-        let mut settled = false;
-        for event in parent_done.events {
-            for action in machine.native(event) {
-                if matches!(
-                    action,
-                    Action::Lifecycle {
-                        event: LifecycleEvent::Settle { .. },
-                        ..
-                    }
-                ) {
-                    settled = true;
-                }
-            }
-        }
+        let settled = apply_and_check_settlement(&mut machine, parent_done.events);
         assert!(!settled, "Round 2's own child must still gate settlement");
         assert_eq!(machine.open_round(), Some(2));
 
@@ -1707,16 +1625,7 @@ mod tests {
 
     #[test]
     fn second_parent_turn_in_one_open_round_keeps_pending_children() {
-        use crate::harness::state::{Action, Machine};
-        use crate::harness::HarnessKind;
-        use protocol::{CompletionPolicy, LifecycleEvent};
-
-        let mut codec = opened();
-        let mut machine = Machine::new(
-            HarnessKind::Codex.harness().profile,
-            CompletionPolicy::Manual,
-        );
-        let _ = machine.start("startup".into());
+        let (mut codec, mut machine) = manual_session();
 
         // Round 1: the parent starts and spawns childA and childB.
         for raw in [
@@ -1738,20 +1647,7 @@ mod tests {
             parent_one_done.events,
             vec![Native::Settled { interrupted: false }]
         );
-        let mut settled = false;
-        for event in parent_one_done.events {
-            for action in machine.native(event) {
-                if matches!(
-                    action,
-                    Action::Lifecycle {
-                        event: LifecycleEvent::Settle { .. },
-                        ..
-                    }
-                ) {
-                    settled = true;
-                }
-            }
-        }
+        let settled = apply_and_check_settlement(&mut machine, parent_one_done.events);
         assert!(!settled, "active children keep Round 1 open after T1");
         assert_eq!(machine.open_round(), Some(1));
 
@@ -1790,20 +1686,7 @@ mod tests {
             parent_two_done.events,
             vec![Native::Settled { interrupted: false }]
         );
-        let mut settled = false;
-        for event in parent_two_done.events {
-            for action in machine.native(event) {
-                if matches!(
-                    action,
-                    Action::Lifecycle {
-                        event: LifecycleEvent::Settle { .. },
-                        ..
-                    }
-                ) {
-                    settled = true;
-                }
-            }
-        }
+        let settled = apply_and_check_settlement(&mut machine, parent_two_done.events);
         assert!(!settled, "childB still gates Round 1 settlement after T2");
         assert_eq!(machine.open_round(), Some(1));
 

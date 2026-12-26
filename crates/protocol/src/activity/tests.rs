@@ -1,5 +1,30 @@
 use super::*;
 
+fn completed_reasoning(text: impl Into<String>) -> ReasoningData {
+    ReasoningData {
+        status: ActivityStatus::Completed,
+        text: Some(text.into()),
+        display_summary: None,
+        duration_ms: None,
+        estimated_tokens: None,
+    }
+}
+
+fn completed_tool(name: &str, output: Option<String>) -> ToolCallData {
+    ToolCallData {
+        status: ActivityStatus::Completed,
+        duration_ms: None,
+        is_error: None,
+        progress: None,
+        name: name.into(),
+        category: None,
+        input: None,
+        output,
+        truncated: None,
+        original_bytes: None,
+    }
+}
+
 #[test]
 fn message_round_trips_with_the_kind_selected_payload() {
     let mut message = ActivityItem::new(
@@ -30,11 +55,8 @@ fn reasoning_text_and_provider_summary_are_independent_optional_fields() {
     let item = ActivityItem::new(
         0,
         ActivityData::Reasoning(ReasoningData {
-            status: ActivityStatus::Completed,
-            text: Some("emitted thinking body".into()),
             display_summary: Some("provider summary".into()),
-            duration_ms: None,
-            estimated_tokens: None,
+            ..completed_reasoning("emitted thinking body")
         }),
     );
     let value = serde_json::to_value(&item).unwrap();
@@ -42,16 +64,7 @@ fn reasoning_text_and_provider_summary_are_independent_optional_fields() {
     assert_eq!(value["data"]["displaySummary"], "provider summary");
     assert_eq!(serde_json::from_value::<ActivityItem>(value).unwrap(), item);
 
-    let text_only = ActivityItem::new(
-        1,
-        ActivityData::Reasoning(ReasoningData {
-            status: ActivityStatus::Completed,
-            text: Some("text only".into()),
-            display_summary: None,
-            duration_ms: None,
-            estimated_tokens: None,
-        }),
-    );
+    let text_only = ActivityItem::new(1, ActivityData::Reasoning(completed_reasoning("text only")));
     let value = serde_json::to_value(&text_only).unwrap();
     assert_eq!(value["data"]["text"], "text only");
     assert!(value["data"].get("displaySummary").is_none());
@@ -204,26 +217,16 @@ fn every_payload_serializes_under_only_the_documented_data_key() {
         ActivityItem::new(
             1,
             ActivityData::Reasoning(ReasoningData {
-                status: ActivityStatus::Completed,
-                text: Some("reasoning body".into()),
                 display_summary: Some("thought".into()),
                 duration_ms: Some(5),
-                estimated_tokens: None,
+                ..completed_reasoning("reasoning body")
             }),
         ),
         ActivityItem::new(
             4,
             ActivityData::ToolCall(ToolCallData {
-                status: ActivityStatus::Completed,
-                duration_ms: None,
-                is_error: None,
-                progress: None,
-                name: "WebFetch".into(),
-                category: None,
                 input: Some(serde_json::json!({"url":"https://example.com"})),
-                output: Some("ok".into()),
-                truncated: None,
-                original_bytes: None,
+                ..completed_tool("WebFetch", Some("ok".into()))
             }),
         ),
         ActivityItem::new(
@@ -305,16 +308,8 @@ fn tool_call_category_is_optional_and_preserves_native_name() {
         let item = ActivityItem::new(
             1,
             ActivityData::ToolCall(ToolCallData {
-                status: ActivityStatus::Completed,
-                duration_ms: None,
-                is_error: None,
-                progress: None,
-                name: "native-tool-name".into(),
                 category: Some(category),
-                input: None,
-                output: None,
-                truncated: None,
-                original_bytes: None,
+                ..completed_tool("native-tool-name", None)
             }),
         );
         let value = serde_json::to_value(&item).unwrap();
@@ -463,18 +458,7 @@ fn usage_accumulation_keeps_unknowns_apart_from_observed_zeroes_and_reasoning_is
 
 #[test]
 fn tool_output_preview_is_utf8_safe_head_and_tail_bounded_with_metadata() {
-    let mut small = ToolCallData {
-        status: ActivityStatus::Completed,
-        duration_ms: None,
-        is_error: None,
-        progress: None,
-        name: "Bash".into(),
-        category: None,
-        input: None,
-        output: Some("short output".into()),
-        truncated: None,
-        original_bytes: None,
-    };
+    let mut small = completed_tool("Bash", Some("short output".into()));
     small.bound_output_preview();
     assert_eq!(small.output.as_deref(), Some("short output"));
     assert_eq!(small.truncated, None);
@@ -485,18 +469,7 @@ fn tool_output_preview_is_utf8_safe_head_and_tail_bounded_with_metadata() {
     // Multibyte characters straddle both cut points; the result must stay valid UTF-8.
     let original = format!("{head}汉字文本{}", tail);
     let original_len = original.len() as u64;
-    let mut data = ToolCallData {
-        status: ActivityStatus::Completed,
-        duration_ms: None,
-        is_error: None,
-        progress: None,
-        name: "Bash".into(),
-        category: None,
-        input: None,
-        output: Some(original.clone()),
-        truncated: None,
-        original_bytes: None,
-    };
+    let mut data = completed_tool("Bash", Some(original.clone()));
     data.bound_output_preview();
     let preview = data.output.as_deref().expect("bounded preview");
     assert!(original.len() > MAX_TOOL_OUTPUT_PREVIEW_BYTES);
@@ -543,16 +516,11 @@ fn tool_output_preview_is_utf8_safe_head_and_tail_bounded_with_metadata() {
 fn tool_output_preview_bounds_a_100kb_output() {
     let original = format!("HEAD{}TAIL", "x".repeat(100 * 1024));
     let mut data = ToolCallData {
-        status: ActivityStatus::Completed,
         duration_ms: Some(12),
         is_error: Some(false),
         progress: Some("done".into()),
-        name: "commandExecution".into(),
-        category: None,
         input: Some(serde_json::json!({"command":"big"})),
-        output: Some(original.clone()),
-        truncated: None,
-        original_bytes: None,
+        ..completed_tool("commandExecution", Some(original.clone()))
     };
     data.bound_output_preview();
     let output = data.output.as_deref().unwrap();
@@ -572,13 +540,7 @@ fn tool_output_preview_bounds_a_100kb_output() {
 
 #[test]
 fn reasoning_text_preview_is_utf8_safe_head_and_tail_bounded() {
-    let mut small = ReasoningData {
-        status: ActivityStatus::Completed,
-        text: Some("short reasoning".into()),
-        display_summary: None,
-        duration_ms: None,
-        estimated_tokens: None,
-    };
+    let mut small = completed_reasoning("short reasoning");
     small.bound_text();
     assert_eq!(small.text.as_deref(), Some("short reasoning"));
 
@@ -590,13 +552,7 @@ fn reasoning_text_preview_is_utf8_safe_head_and_tail_bounded() {
         ("multibyte", format!("HEAD{}TAIL", "汉字🙂".repeat(2_000))),
     ] {
         let original_len = original.len() as u64;
-        let mut data = ReasoningData {
-            status: ActivityStatus::Completed,
-            text: Some(original),
-            display_summary: None,
-            duration_ms: None,
-            estimated_tokens: None,
-        };
+        let mut data = completed_reasoning(original);
         data.bound_text();
         let preview = data.text.as_deref().expect("bounded reasoning text");
         assert!(
@@ -732,18 +688,7 @@ fn plain_per_step_lifecycle_boundaries_are_distinguished_from_substantive_ones()
 fn fit_output_preview_reshrinks_an_existing_preview_without_double_marking() {
     let original = format!("HEAD{}TAIL", "\u{1b}".repeat(120_000));
     let original_len = original.len() as u64;
-    let mut data = ToolCallData {
-        status: ActivityStatus::Completed,
-        duration_ms: None,
-        is_error: None,
-        progress: None,
-        name: "Bash".into(),
-        category: None,
-        input: None,
-        output: Some(original),
-        truncated: None,
-        original_bytes: None,
-    };
+    let mut data = completed_tool("Bash", Some(original));
     data.bound_output_preview();
     let bounded = data.output.as_deref().expect("worker preview");
     assert_eq!(bounded.matches("[truncated ").count(), 1);

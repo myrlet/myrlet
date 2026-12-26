@@ -33,33 +33,35 @@ fn control_frame(request_id: &str, operation: &str, message: Option<&str>) -> (V
     (frame, message_id)
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() {
-    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+/// Keep the fake executable's directory alive separately from the Worker's home.
+fn boot_fake_claude(hub: &StubHub) -> (tempfile::TempDir, support::Running) {
     let (directory, _home) = support::temp_home();
     let fake = directory.path().join("claude");
     write_fake_claude(&fake);
     let running = support::boot(
-        &hub,
+        hub,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
+    (directory, running)
+}
+
+async fn wait_for_startup(dir: &Path) {
+    assert!(
+        support::eventually(|| turns_received(dir) >= 1, Duration::from_secs(15)).await,
+        "the startup prompt reached the native process"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() {
+    let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.complete_handshake().await;
 
     // Hint until the Worker claims; the wakeup is a stateless hint.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        hub.send_frame(support::wakeup_frame(TASK));
-        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
-            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
-            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
-            _ => panic!("the Worker claimed the manual Task"),
-        }
-    }
+    claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     assert!(
         support::eventually(
             || support::stored_record(&running.home, TASK)
@@ -144,28 +146,11 @@ async fn a_manual_task_idles_then_runs_a_delayed_append_and_closes_on_request() 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_append_after_an_accepted_close_never_reaches_the_harness() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
-    let (directory, _home) = support::temp_home();
-    let fake = directory.path().join("claude");
-    write_fake_claude(&fake);
-    let running = support::boot(
-        &hub,
-        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
-    );
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.complete_handshake().await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        hub.send_frame(support::wakeup_frame(TASK));
-        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
-            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
-            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
-            _ => panic!("the Worker claimed the manual Task"),
-        }
-    }
+    claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     let (frame, _) = control_frame("req_close", "close", None);
     hub.send_frame(frame);
     assert_eq!(
@@ -202,13 +187,7 @@ async fn an_append_after_an_accepted_close_never_reaches_the_harness() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
-    let (directory, _home) = support::temp_home();
-    let fake = directory.path().join("claude");
-    write_fake_claude(&fake);
-    let running = support::boot(
-        &hub,
-        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
-    );
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame_with(
@@ -216,20 +195,9 @@ async fn the_worker_heartbeat_observes_the_idle_manual_execution() {
         500,
         20_000,
     ));
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        hub.send_frame(support::wakeup_frame(TASK));
-        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
-            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
-            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
-            _ => panic!("the Worker claimed the manual Task"),
-        }
-    }
+    claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
 
     // The next heartbeat proves fresh usable native control for this Task.
     let observation = tokio::time::timeout(Duration::from_secs(5), async {
@@ -368,10 +336,7 @@ printf 'exited\\n' > turns.txt\n",
     hub.complete_handshake().await;
     claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     assert!(
         support::eventually(
             || support::stored_record(&running.home, TASK).is_some_and(|record| {
@@ -512,20 +477,11 @@ printf 'exited\\n' > turns.txt\n",
 #[tokio::test(flavor = "multi_thread")]
 async fn plain_done_keeps_a_manual_task_idle_without_closing() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
-    let (directory, _home) = support::temp_home();
-    let fake = directory.path().join("claude");
-    write_fake_claude(&fake);
-    let running = support::boot(
-        &hub,
-        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
-    );
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.complete_handshake().await;
     claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     wait_rounds_settled(&running.home, 1).await;
     protocol::write_private_file_atomic(&dir.join("result.md"), b"# Result\n\nDone.\n")
         .expect("write private result");
@@ -608,28 +564,11 @@ async fn wait_rounds_settled(home: &protocol::MyrletHome, rounds: usize) {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_execution_timeout_ends_an_idle_manual_execution() {
     let mut hub = support::start_with_manual_timeout(ExecutorKind::Claude, 3).await;
-    let (directory, _home) = support::temp_home();
-    let fake = directory.path().join("claude");
-    write_fake_claude(&fake);
-    let running = support::boot(
-        &hub,
-        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
-    );
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.complete_handshake().await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        hub.send_frame(support::wakeup_frame(TASK));
-        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
-            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
-            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
-            _ => panic!("the Worker claimed the manual Task"),
-        }
-    }
+    claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     // No turn is started: the timeout still ends the idle execution.
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -662,28 +601,11 @@ async fn the_execution_timeout_ends_an_idle_manual_execution() {
 #[tokio::test(flavor = "multi_thread")]
 async fn cancel_immediately_ends_an_idle_manual_execution() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
-    let (directory, _home) = support::temp_home();
-    let fake = directory.path().join("claude");
-    write_fake_claude(&fake);
-    let running = support::boot(
-        &hub,
-        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
-    );
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.complete_handshake().await;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        hub.send_frame(support::wakeup_frame(TASK));
-        match tokio::time::timeout(Duration::from_millis(250), hub.next_report()).await {
-            Ok(Report::Claim { task_id, .. }) if task_id == TASK => break,
-            Ok(_) | Err(_) if tokio::time::Instant::now() < deadline => {}
-            _ => panic!("the Worker claimed the manual Task"),
-        }
-    }
+    claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     hub.send_frame(hub.cancel_frame(TASK));
     let finish = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
@@ -783,13 +705,7 @@ async fn a_re_adopted_manual_task_with_lost_control_is_never_observed_as_idle() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
-    let (directory, _home) = support::temp_home();
-    let fake = directory.path().join("claude");
-    write_fake_claude(&fake);
-    let running = support::boot(
-        &hub,
-        &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
-    );
+    let (_directory, running) = boot_fake_claude(&hub);
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame_with(
@@ -799,10 +715,7 @@ async fn a_hub_disconnect_keeps_the_manual_execution_and_observation() {
     ));
     claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     // The Harness can read stdin before the Worker has persisted its process identity.
     assert!(
         support::eventually(
@@ -1037,10 +950,7 @@ done\n",
     ));
     claim_until(&mut hub).await;
     let dir = task_dir(&running.home);
-    assert!(
-        support::eventually(|| turns_received(&dir) >= 1, Duration::from_secs(15)).await,
-        "the startup prompt reached the native process"
-    );
+    wait_for_startup(&dir).await;
     wait_rounds_settled(&running.home, 1).await;
 
     // A delayed Append runs the next turn of the same manual execution.

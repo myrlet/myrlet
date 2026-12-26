@@ -10,14 +10,11 @@ use crate::support;
 use std::io::Read;
 use std::time::Duration;
 
-use execution::WorkerConfig;
 use execution::{LocalTaskRecord, TaskStore};
 use flate2::read::GzDecoder;
 use protocol::ensure_private_dir;
 use protocol::MyrletHome;
 use protocol::{SlotId, TaskId};
-use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 const RAW: &[u8] = concat!(
     "{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"m1\",\"session_id\":\"s1\"}\n",
@@ -65,11 +62,7 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
     let (_directory, home) = support::temp_home();
     let task_id = seed(&home);
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     let mut archive = None;
@@ -124,11 +117,7 @@ async fn a_confirmed_hub_archive_cannot_confirm_different_local_stdout() {
     let (_directory, home) = support::temp_home();
     let task_id = seed(&home);
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
@@ -186,11 +175,7 @@ async fn a_worker_restart_resumes_an_interrupted_archive_upload() {
     let (_directory, home) = support::temp_home();
     let task_id = seed(&home);
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     // The first process attempts delivery, the Hub refuses it, and nothing is confirmed.
@@ -215,11 +200,7 @@ async fn a_worker_restart_resumes_an_interrupted_archive_upload() {
 
     // A fresh process starts from offset zero, converges, and confirms the archive.
     hub.set_archive_fails(false);
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_restart_handshake().await;
 
     let confirmed = support::eventually(
@@ -260,11 +241,7 @@ async fn a_failed_submission_uploads_no_archive() {
         .register_if_absent(record)
         .expect("seed record");
     support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     let mut saw_finish = false;

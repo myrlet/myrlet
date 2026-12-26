@@ -370,13 +370,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
         &private_child,
     ] {
         let hidden = hub
-            .request(
-                "GET",
-                &format!("/v1/tasks/{candidate}"),
-                Some(&credential),
-                None,
-                None,
-            )
+            .get_as(&format!("/v1/tasks/{candidate}"), &credential)
             .await;
         assert_eq!(hidden.0, 404, "{candidate}: {}", hidden.1);
         assert_eq!(hidden.1["error"], "NotFound");
@@ -398,13 +392,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
 
     // The claimed Task reads in full; its related list keeps only readable general Tasks.
     let owned = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{dependency}"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{dependency}"), &credential)
         .await;
     assert_eq!(owned.0, 200, "{}", owned.1);
     assert_eq!(owned.1["task"]["id"], dependency);
@@ -438,13 +426,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
     // Space read yields the full record, including Rounds and the Result body.
     for readable in [&assigned, &root, &unrelated, &stranger] {
         let full = hub
-            .request(
-                "GET",
-                &format!("/v1/tasks/{readable}"),
-                Some(&credential),
-                None,
-                None,
-            )
+            .get_as(&format!("/v1/tasks/{readable}"), &credential)
             .await;
         assert_eq!(full.0, 200, "{readable}: {}", full.1);
         assert_eq!(full.1["task"]["id"], *readable);
@@ -463,22 +445,10 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
         "/eligibility",
     ] {
         let hidden = hub
-            .request(
-                "GET",
-                &format!("/v1/tasks/{private_child}{suffix}"),
-                Some(&credential),
-                None,
-                None,
-            )
+            .get_as(&format!("/v1/tasks/{private_child}{suffix}"), &credential)
             .await;
         let missing = hub
-            .request(
-                "GET",
-                &format!("/v1/tasks/{missing_task}{suffix}"),
-                Some(&credential),
-                None,
-                None,
-            )
+            .get_as(&format!("/v1/tasks/{missing_task}{suffix}"), &credential)
             .await;
         assert_eq!(hidden.0, 404, "{suffix}: {}", hidden.1);
         assert_eq!(hidden.1["error"], "NotFound", "{suffix}: {}", hidden.1);
@@ -528,13 +498,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
     assert_eq!(grant.0, 200, "{}", grant.1);
     assert_eq!(grant.1["level"], "read");
     let opened = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{private_child}"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{private_child}"), &credential)
         .await;
     assert_eq!(opened.0, 200, "{}", opened.1);
     assert_eq!(opened.1["task"]["id"], private_child);
@@ -545,13 +509,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
 
     // The readable Task's tree anchors to it with fixed bounds and filtered summaries.
     let tree = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{dependency}/tree"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{dependency}/tree"), &credential)
         .await;
     assert_eq!(tree.0, 200, "{}", tree.1);
     assert_eq!(tree.1["tasks"][0]["id"], dependency);
@@ -561,13 +519,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
     }
     for query in ["direction=ancestors", "maxDepth=1", "limit=10"] {
         let rejected = hub
-            .request(
-                "GET",
-                &format!("/v1/tasks/{dependency}/tree?{query}"),
-                Some(&credential),
-                None,
-                None,
-            )
+            .get_as(&format!("/v1/tasks/{dependency}/tree?{query}"), &credential)
             .await;
         assert_eq!(rejected.0, 400, "{query}: {}", rejected.1);
         assert_eq!(rejected.1["error"], "InvalidInput", "{query}");
@@ -586,13 +538,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
         .await;
     assert_eq!(revoked.0, 200, "{}", revoked.1);
     let hidden_again = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{private_child}"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{private_child}"), &credential)
         .await;
     assert_eq!(hidden_again.0, 404, "{}", hidden_again.1);
 }

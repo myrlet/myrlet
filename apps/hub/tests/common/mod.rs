@@ -175,8 +175,12 @@ impl Hub {
             .unwrap();
     }
 
+    pub async fn get_as(&self, path: &str, token: &str) -> (u16, Value) {
+        self.request("GET", path, Some(token), None, None).await
+    }
+
     pub async fn get_admin(&self, path: &str) -> (u16, Value) {
-        self.request("GET", path, Some(ADMIN), None, None).await
+        self.get_as(path, ADMIN).await
     }
 
     pub async fn post_admin(

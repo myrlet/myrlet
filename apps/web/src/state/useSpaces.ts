@@ -11,6 +11,7 @@
 import type { HubClient } from "../api/client";
 import type { Space } from "../api/types";
 import { useCatalogResource } from "./useCatalogResource";
+import type { CatalogSessionOptions } from "./useCatalogResource";
 
 export interface SpacesState {
   /** The current catalog, or `null` before the first successful read. */
@@ -19,31 +20,16 @@ export interface SpacesState {
   readonly reload: () => Promise<void>;
 }
 
-interface UseSpacesOptions {
-  readonly clientRef: { readonly current: HubClient | null };
-  readonly viewGeneration: number;
-  readonly failSession: (client: HubClient) => void;
-  readonly revision: number;
-}
-
 const loadSpaces = (client: HubClient): Promise<Space[]> =>
   client.listSpaces().then((response) => response.spaces);
 
-export function useSpaces({
-  clientRef,
-  viewGeneration,
-  failSession,
-  revision,
-}: UseSpacesOptions): SpacesState {
+export function useSpaces(options: CatalogSessionOptions): SpacesState {
   const {
     value: spaces,
     error,
     reload,
   } = useCatalogResource({
-    clientRef,
-    viewGeneration,
-    failSession,
-    revision,
+    ...options,
     load: loadSpaces,
     errorFallback: "The Space catalog could not be loaded.",
   });

@@ -43,16 +43,22 @@ fn settle_event(
     )
 }
 
+/// Accept a report when the Hub receives it at the Worker's observation time.
+async fn accept_report(store: &HubStore, id: &TaskId, report: LifecycleReport) {
+    let received_at_ms = report.observed_at_ms;
+    store
+        .report_lifecycle(worker(), id.clone(), report, received_at_ms)
+        .await
+        .unwrap();
+}
+
 async fn running(store: &HubStore, key: &str) -> TaskId {
     let record = submit(store, key, manual_definition(key)).await;
     store
         .claim_task(worker(), claim(&record.id), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), record.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
+    accept_report(store, &record.id, begin_first(T0)).await;
     record.id
 }
 
@@ -86,10 +92,7 @@ async fn lifecycle_reports_are_ordered_idempotent_and_conflict_checked() {
         .await;
     assert!(matches!(conflict, Err(StoreError::StaleWrite)));
     // A genuinely stale (lower) sequence is refused once a later one is accepted.
-    store
-        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_idle(2, 1, T0)).await;
     let stale = store
         .report_lifecycle(worker(), id, begin_first(T0), T0)
         .await;
@@ -137,16 +140,10 @@ async fn rejected_idle_input_creates_no_round_and_returns_to_idle() {
     let _ = enrolled(&store).await;
     let id = running(&store, "no-start").await;
     // Settle Round 1 idle, then accept an idle input that the driver rejects.
-    store
-        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_idle(2, 1, T0)).await;
     // Rejected input stays idle and opens no Round. Acceptance itself is a control
     // outcome, not a lifecycle status.
-    store
-        .report_lifecycle(worker(), id.clone(), rejected(3, Some("req-1"), T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, rejected(3, Some("req-1"), T0)).await;
     let detail = store.get_task(id.clone()).await.unwrap();
     assert_eq!(detail.status, TaskStatus::Idle);
     assert_eq!(detail.last_rejected_request_id.as_deref(), Some("req-1"));
@@ -159,20 +156,14 @@ async fn a_second_round_requires_an_accepted_idle_start() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "second-round").await;
-    store
-        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_idle(2, 1, T0)).await;
 
     // A later Round begins directly from idle and must name the accepted input.
     let direct = store
         .report_lifecycle(worker(), id.clone(), begin(3, 2, None, T0), T0)
         .await;
     assert!(matches!(direct, Err(StoreError::InvalidTransition)));
-    store
-        .report_lifecycle(worker(), id.clone(), begin(3, 2, Some("req-2"), T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, begin(3, 2, Some("req-2"), T0)).await;
     let detail = store.get_task(id.clone()).await.unwrap();
     assert_eq!(detail.status, TaskStatus::Running);
     let round = store.task_round(id.clone(), 2).await.unwrap();
@@ -189,40 +180,20 @@ async fn close_drains_accepted_work_and_never_returns_to_idle() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "drain").await;
-    store
-        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_idle(2, 1, T0)).await;
     // Close latches while idle. Previously accepted work may still begin, and the
     // Task stays closing.
-    store
-        .report_lifecycle(worker(), id.clone(), closing(3, T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), id.clone(), begin(4, 2, Some("req-drain"), T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, closing(3, T0)).await;
+    accept_report(&store, &id, begin(4, 2, Some("req-drain"), T0)).await;
     let detail = store.get_task(id.clone()).await.unwrap();
     assert_eq!(detail.status, TaskStatus::Closing);
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(5, 2, RoundEndReason::Closed, T0),
-            T0,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_event(5, 2, RoundEndReason::Closed, T0)).await;
     assert_eq!(
         store.get_task(id.clone()).await.unwrap().status,
         TaskStatus::Closing,
         "a Close drain never exposes idle"
     );
-    store
-        .report_lifecycle(worker(), id.clone(), finish_at(6, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, finish_at(6, T0)).await;
     assert_eq!(
         store.get_task(id).await.unwrap().status,
         TaskStatus::Finished
@@ -234,10 +205,7 @@ async fn a_closing_task_settlement_records_its_own_hub_receipt_time() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "closing-receipt").await;
-    store
-        .report_lifecycle(worker(), id.clone(), closing(2, T0 + 10), T0 + 10)
-        .await
-        .unwrap();
+    accept_report(&store, &id, closing(2, T0 + 10)).await;
     store
         .report_lifecycle(
             worker(),
@@ -291,23 +259,17 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
         .await;
     assert!(matches!(early_finish, Err(StoreError::InvalidTransition)));
     // The ordered settle drains after cancellation without rewriting the status.
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Cancelled, T0),
-            T0,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &id,
+        settle_event(2, 1, RoundEndReason::Cancelled, T0),
+    )
+    .await;
     assert_eq!(
         store.get_task(id.clone()).await.unwrap().status,
         TaskStatus::Cancelled
     );
-    store
-        .report_lifecycle(worker(), id.clone(), finish_at(3, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, finish_at(3, T0)).await;
     let after = store.get_task(id).await.unwrap();
     assert_eq!(after.status, TaskStatus::Cancelled);
     assert_eq!(
@@ -322,15 +284,7 @@ async fn round_result_is_independent_of_activity() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "output").await;
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, T0),
-            T0,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_event(2, 1, RoundEndReason::Idle, T0)).await;
     let report = protocol::RoundResultReport {
         observed_at_ms: T0,
         text: Some("final answer".into()),
@@ -369,15 +323,7 @@ async fn progress_survives_settlement_without_being_embedded() {
         .record_progress(worker(), id.clone(), progress(100, "work"), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, T0),
-            T0,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_event(2, 1, RoundEndReason::Idle, T0)).await;
     let round = store.task_round(id, 1).await.unwrap();
     assert_eq!(round.progress.expect("stored")[0].title, "work");
 }
@@ -387,24 +333,8 @@ async fn rounds_page_ascending_and_derive_task_stats() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
     let id = running(&store, "round-pages").await;
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Idle, T0),
-            T0,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            begin(3, 2, Some("req"), T0 + 1),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &id, settle_event(2, 1, RoundEndReason::Idle, T0)).await;
+    accept_report(&store, &id, begin(3, 2, Some("req"), T0 + 1)).await;
 
     let page = store.task_rounds(id.clone(), None, 1).await.unwrap();
     assert_eq!(page.rounds.len(), 1);
@@ -448,10 +378,7 @@ async fn a_cancelled_claim_still_blocks_its_slot_until_finish() {
         1
     );
     // A Closing signal may already have been durably queued when cancellation won.
-    store
-        .report_lifecycle(worker(), id.clone(), closing(2, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &id, closing(2, T0)).await;
     let other = submit(&store, "other", definition("other")).await;
     let refused = store.claim_task(worker(), claim(&other.id), T0).await;
     assert!(
@@ -480,10 +407,7 @@ async fn a_round_output_from_another_task_is_never_associated() {
         .claim_task(worker(), claim_slot(&second, "slot-2"), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), second.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &second, begin_first(T0)).await;
     // Activity rows are keyed by (taskId, seq), so the same seq in another Task is independent.
     store
         .record_activity(
@@ -527,10 +451,7 @@ async fn zero_round_idle_task_begins_round_one_with_accepted_idle_input() {
         .await
         .unwrap();
     // A manual startup rejection leaves the Task Idle with zero Rounds.
-    store
-        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, rejected(1, None, T0 + 1)).await;
     let idle = store.get_task(task.id.clone()).await.unwrap();
     assert_eq!(idle.status, TaskStatus::Idle);
     assert_eq!(idle.rounds.observed, 0);
@@ -540,15 +461,7 @@ async fn zero_round_idle_task_begins_round_one_with_accepted_idle_input() {
         .report_lifecycle(worker(), task.id.clone(), begin(2, 1, None, T0 + 2), T0 + 2)
         .await;
     assert!(matches!(missing, Err(StoreError::InvalidTransition)));
-    store
-        .report_lifecycle(
-            worker(),
-            task.id.clone(),
-            begin(2, 1, Some("req-first"), T0 + 2),
-            T0 + 2,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, begin(2, 1, Some("req-first"), T0 + 2)).await;
     let running = store.get_task(task.id.clone()).await.unwrap();
     assert_eq!(running.status, TaskStatus::Running);
     let round = store.task_round(task.id, 1).await.unwrap();
@@ -571,28 +484,14 @@ async fn close_before_queued_idle_append_begin_drains_to_finish() {
         .unwrap();
     // A manual startup rejection leaves the Task Idle with zero Rounds; the accepted idle
     // Append's Begin is then still queued when Close is latched.
-    store
-        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), task.id.clone(), closing(2, T0 + 2), T0 + 2)
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, rejected(1, None, T0 + 1)).await;
+    accept_report(&store, &task.id, closing(2, T0 + 2)).await;
     assert_eq!(
         store.get_task(task.id.clone()).await.unwrap().status,
         TaskStatus::Closing
     );
 
-    store
-        .report_lifecycle(
-            worker(),
-            task.id.clone(),
-            begin(3, 1, Some("req-queued"), T0 + 3),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, begin(3, 1, Some("req-queued"), T0 + 3)).await;
     let draining = store.get_task(task.id.clone()).await.unwrap();
     assert_eq!(
         draining.status,
@@ -602,23 +501,17 @@ async fn close_before_queued_idle_append_begin_drains_to_finish() {
     let round = store.task_round(task.id.clone(), 1).await.unwrap();
     assert_eq!(round.summary.request_id.as_deref(), Some("req-queued"));
 
-    store
-        .report_lifecycle(
-            worker(),
-            task.id.clone(),
-            settle_event(4, 1, RoundEndReason::Closed, T0 + 4),
-            T0 + 4,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &task.id,
+        settle_event(4, 1, RoundEndReason::Closed, T0 + 4),
+    )
+    .await;
     assert_eq!(
         store.get_task(task.id.clone()).await.unwrap().status,
         TaskStatus::Closing
     );
-    store
-        .report_lifecycle(worker(), task.id.clone(), finish_at(5, T0 + 5), T0 + 5)
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, finish_at(5, T0 + 5)).await;
     let finished = store.get_task(task.id).await.unwrap();
     assert_eq!(finished.status, TaskStatus::Finished);
     assert_eq!(finished.claim_released_at_ms, Some(T0 + 5));
@@ -638,10 +531,7 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
         .claim_task(worker(), claim(&task.id), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), task.id.clone(), rejected(1, None, T0 + 1), T0 + 1)
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, rejected(1, None, T0 + 1)).await;
     store
         .cancel_task(
             "cancel-queued-begin".into(),
@@ -657,15 +547,7 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
     assert_eq!(cancelled.claim_released_at_ms, None);
 
     // The Begin was already queued locally before Hub cancellation committed.
-    store
-        .report_lifecycle(
-            worker(),
-            task.id.clone(),
-            begin(2, 1, Some("req-cancelled"), T0 + 3),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, begin(2, 1, Some("req-cancelled"), T0 + 3)).await;
     let draining = store.get_task(task.id.clone()).await.unwrap();
     assert_eq!(
         draining.status,
@@ -675,16 +557,10 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
     let round = store.task_round(task.id.clone(), 1).await.unwrap();
     assert_eq!(round.summary.request_id.as_deref(), Some("req-cancelled"));
 
-    store
-        .report_lifecycle(worker(), task.id.clone(), settle_idle(3, 1, T0 + 4), T0 + 4)
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, settle_idle(3, 1, T0 + 4)).await;
     let round = store.task_round(task.id.clone(), 1).await.unwrap();
     assert_eq!(round.summary.reason, Some(RoundEndReason::Cancelled));
-    store
-        .report_lifecycle(worker(), task.id.clone(), finish_at(4, T0 + 5), T0 + 5)
-        .await
-        .unwrap();
+    accept_report(&store, &task.id, finish_at(4, T0 + 5)).await;
     let done = store.get_task(task.id).await.unwrap();
     assert_eq!(done.status, TaskStatus::Cancelled);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 5));
@@ -712,24 +588,8 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
         .claim_task(worker(), claim(&closing_task.id), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            closing_task.id.clone(),
-            closing(1, T0 + 1),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            closing_task.id.clone(),
-            begin(2, 1, None, T0 + 2),
-            T0 + 2,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &closing_task.id, closing(1, T0 + 1)).await;
+    accept_report(&store, &closing_task.id, begin(2, 1, None, T0 + 2)).await;
     assert_eq!(
         store
             .get_task(closing_task.id.clone())
@@ -738,24 +598,13 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
             .status,
         TaskStatus::Closing
     );
-    store
-        .report_lifecycle(
-            worker(),
-            closing_task.id.clone(),
-            settle_event(3, 1, RoundEndReason::Closed, T0 + 3),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            closing_task.id.clone(),
-            finish_at(4, T0 + 4),
-            T0 + 4,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &closing_task.id,
+        settle_event(3, 1, RoundEndReason::Closed, T0 + 3),
+    )
+    .await;
+    accept_report(&store, &closing_task.id, finish_at(4, T0 + 4)).await;
     let done = store.get_task(closing_task.id).await.unwrap();
     assert_eq!(done.status, TaskStatus::Finished);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 4));
@@ -780,37 +629,18 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
         )
         .await
         .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            cancelled.id.clone(),
-            begin(1, 1, None, T0 + 12),
-            T0 + 12,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &cancelled.id, begin(1, 1, None, T0 + 12)).await;
     assert_eq!(
         store.get_task(cancelled.id.clone()).await.unwrap().status,
         TaskStatus::Cancelled
     );
-    store
-        .report_lifecycle(
-            worker(),
-            cancelled.id.clone(),
-            settle_event(2, 1, RoundEndReason::Closed, T0 + 13),
-            T0 + 13,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            cancelled.id.clone(),
-            finish_at(3, T0 + 14),
-            T0 + 14,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &cancelled.id,
+        settle_event(2, 1, RoundEndReason::Closed, T0 + 13),
+    )
+    .await;
+    accept_report(&store, &cancelled.id, finish_at(3, T0 + 14)).await;
     let done = store.get_task(cancelled.id).await.unwrap();
     assert_eq!(done.status, TaskStatus::Cancelled);
     assert_eq!(done.claim_released_at_ms, Some(T0 + 14));
@@ -835,10 +665,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
         .claim_task(worker(), claim(&prereq.id), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), prereq.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &prereq.id, begin_first(T0)).await;
 
     let (_, events) = store
         .report_lifecycle(
@@ -870,10 +697,7 @@ async fn auto_round_completion_settles_idle_closes_and_promotes_idle_dependents(
         }),
         "the durable idle Round promotes the idle-dependent Task: {events:?}"
     );
-    store
-        .report_lifecycle(worker(), prereq.id.clone(), finish_at(3, T0 + 3), T0 + 3)
-        .await
-        .unwrap();
+    accept_report(&store, &prereq.id, finish_at(3, T0 + 3)).await;
     let finished = store.get_task(prereq.id).await.unwrap();
     assert_eq!(finished.status, TaskStatus::Finished);
     assert_eq!(finished.claim_released_at_ms, Some(T0 + 3));
@@ -885,26 +709,13 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
     let _ = enrolled(&store).await;
     let auto = claimed(&store, definition("auto-interrupt"), "auto-interrupt").await;
     // Round 1 settles `interrupted`: the session-preserving Interrupt path.
-    store
-        .report_lifecycle(worker(), auto.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            auto.id.clone(),
-            report(
-                2,
-                T0 + 1,
-                LifecycleEvent::Settle {
-                    round_number: 1,
-                    reason: RoundEndReason::Interrupted,
-                },
-            ),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &auto.id, begin_first(T0)).await;
+    accept_report(
+        &store,
+        &auto.id,
+        settle_event(2, 1, RoundEndReason::Interrupted, T0 + 1),
+    )
+    .await;
     let idle = store.get_task(auto.id.clone()).await.unwrap();
     assert_eq!(idle.status, TaskStatus::Idle);
     assert!(
@@ -912,43 +723,23 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
         "Interrupted keeps the live claim and Slot"
     );
     // An Auto Task may Begin the next Round from Idle only after Interrupted.
-    store
-        .report_lifecycle(
-            worker(),
-            auto.id.clone(),
-            report(
-                3,
-                T0 + 2,
-                LifecycleEvent::Begin {
-                    round_number: 2,
-                    request_id: Some("append_after_interrupt".into()),
-                },
-            ),
-            T0 + 2,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &auto.id,
+        begin(3, 2, Some("append_after_interrupt"), T0 + 2),
+    )
+    .await;
     assert_eq!(
         store.get_task(auto.id.clone()).await.unwrap().status,
         TaskStatus::Running
     );
     // A normal Closed settlement of an Auto Task moves to Closing.
-    store
-        .report_lifecycle(
-            worker(),
-            auto.id.clone(),
-            report(
-                4,
-                T0 + 3,
-                LifecycleEvent::Settle {
-                    round_number: 2,
-                    reason: RoundEndReason::Closed,
-                },
-            ),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &auto.id,
+        settle_event(4, 2, RoundEndReason::Closed, T0 + 3),
+    )
+    .await;
     assert_eq!(
         store.get_task(auto.id.clone()).await.unwrap().status,
         TaskStatus::Closing
@@ -999,57 +790,26 @@ async fn interrupted_does_not_satisfy_an_idle_dependency() {
         .claim_task(worker(), claim(&blocker.id), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), blocker.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            blocker.id.clone(),
-            report(
-                2,
-                T0 + 1,
-                LifecycleEvent::Settle {
-                    round_number: 1,
-                    reason: RoundEndReason::Interrupted,
-                },
-            ),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &blocker.id, begin_first(T0)).await;
+    accept_report(
+        &store,
+        &blocker.id,
+        settle_event(2, 1, RoundEndReason::Interrupted, T0 + 1),
+    )
+    .await;
     assert_eq!(
         store.get_task(dependent.id.clone()).await.unwrap().status,
         TaskStatus::Held,
         "Interrupted does not satisfy an idle dependency"
     );
     // Starting another Round and settling it as Idle satisfies the idle dependency.
-    store
-        .report_lifecycle(
-            worker(),
-            blocker.id.clone(),
-            report(
-                3,
-                T0 + 2,
-                LifecycleEvent::Begin {
-                    round_number: 2,
-                    request_id: Some("resume_manual".into()),
-                },
-            ),
-            T0 + 2,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            blocker.id.clone(),
-            settle_idle(4, 2, T0 + 3),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
+    accept_report(
+        &store,
+        &blocker.id,
+        begin(3, 2, Some("resume_manual"), T0 + 2),
+    )
+    .await;
+    accept_report(&store, &blocker.id, settle_idle(4, 2, T0 + 3)).await;
     assert_eq!(
         store.get_task(dependent.id).await.unwrap().status,
         TaskStatus::Queued
@@ -1077,10 +837,7 @@ async fn terminated_settlement_marks_task_failed_and_blocks_dependents() {
         .claim_task(worker(), claim(&crashed.id), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), crashed.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &crashed.id, begin_first(T0)).await;
     let (_, events) = store
         .report_lifecycle(
             worker(),
@@ -1209,10 +966,7 @@ async fn zero_round_terminated_marks_task_failed_and_blocks_dependents() {
     assert_eq!(held.status, TaskStatus::Held);
     assert_eq!(held.blocked_by[0].status, TaskStatus::Failed);
 
-    store
-        .report_lifecycle(worker(), crashed.id.clone(), finish_at(2, T0 + 6), T0 + 6)
-        .await
-        .unwrap();
+    accept_report(&store, &crashed.id, finish_at(2, T0 + 6)).await;
     let after_finish = store.get_task(crashed.id).await.unwrap();
     assert_eq!(after_finish.status, TaskStatus::Failed);
     assert_eq!(after_finish.finished_at_ms, None);
@@ -1284,19 +1038,8 @@ async fn zero_round_terminated_is_rejected_after_any_round_opened() {
         .claim_task(worker(), claim(&manual_idle), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), manual_idle.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            manual_idle.clone(),
-            settle_idle(2, 1, T0 + 1),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &manual_idle, begin_first(T0)).await;
+    accept_report(&store, &manual_idle, settle_idle(2, 1, T0 + 1)).await;
     let rejected = store
         .report_lifecycle(
             worker(),
@@ -1326,19 +1069,8 @@ async fn zero_round_terminated_is_rejected_after_any_round_opened() {
         .claim_task(worker(), claim(&auto_closing), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), auto_closing.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            auto_closing.clone(),
-            settle_idle(2, 1, T0 + 1),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &auto_closing, begin_first(T0)).await;
+    accept_report(&store, &auto_closing, settle_idle(2, 1, T0 + 1)).await;
     let rejected = store
         .report_lifecycle(
             worker(),
@@ -1373,19 +1105,13 @@ async fn zero_round_terminated_is_rejected_after_any_round_opened() {
         .claim_task(worker(), claim(&interrupted), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), interrupted.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            interrupted.clone(),
-            settle_event(2, 1, RoundEndReason::Interrupted, T0 + 1),
-            T0 + 1,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &interrupted, begin_first(T0)).await;
+    accept_report(
+        &store,
+        &interrupted,
+        settle_event(2, 1, RoundEndReason::Interrupted, T0 + 1),
+    )
+    .await;
     let rejected = store
         .report_lifecycle(
             worker(),
@@ -1415,29 +1141,23 @@ async fn true_zero_round_idle_and_closing_accept_terminated() {
         .await
         .id;
     store.claim_task(worker(), claim(&idle), T0).await.unwrap();
-    store
-        .report_lifecycle(worker(), idle.clone(), rejected(1, None, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &idle, rejected(1, None, T0)).await;
     assert_eq!(
         store.get_task(idle.clone()).await.unwrap().status,
         TaskStatus::Idle
     );
-    store
-        .report_lifecycle(
-            worker(),
-            idle.clone(),
-            report(
-                2,
-                T0 + 1,
-                LifecycleEvent::Terminated {
-                    diagnostic: "missing node".into(),
-                },
-            ),
+    accept_report(
+        &store,
+        &idle,
+        report(
+            2,
             T0 + 1,
-        )
-        .await
-        .unwrap();
+            LifecycleEvent::Terminated {
+                diagnostic: "missing node".into(),
+            },
+        ),
+    )
+    .await;
     let failed_idle = store.get_task(idle).await.unwrap();
     assert_eq!(failed_idle.status, TaskStatus::Failed);
     assert_eq!(failed_idle.rounds.observed, 0);
@@ -1455,29 +1175,23 @@ async fn true_zero_round_idle_and_closing_accept_terminated() {
         .claim_task(worker(), claim(&closing), T0)
         .await
         .unwrap();
-    store
-        .report_lifecycle(worker(), closing.clone(), rejected(1, None, T0), T0)
-        .await
-        .unwrap();
+    accept_report(&store, &closing, rejected(1, None, T0)).await;
     assert_eq!(
         store.get_task(closing.clone()).await.unwrap().status,
         TaskStatus::Closing
     );
-    store
-        .report_lifecycle(
-            worker(),
-            closing.clone(),
-            report(
-                2,
-                T0 + 1,
-                LifecycleEvent::Terminated {
-                    diagnostic: "missing node".into(),
-                },
-            ),
+    accept_report(
+        &store,
+        &closing,
+        report(
+            2,
             T0 + 1,
-        )
-        .await
-        .unwrap();
+            LifecycleEvent::Terminated {
+                diagnostic: "missing node".into(),
+            },
+        ),
+    )
+    .await;
     let failed_closing = store.get_task(closing).await.unwrap();
     assert_eq!(failed_closing.status, TaskStatus::Failed);
     assert_eq!(failed_closing.rounds.observed, 0);
@@ -1495,14 +1209,8 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
         .await
         .id;
     store.claim_task(worker(), claim(&id), T0).await.unwrap();
-    store
-        .report_lifecycle(worker(), id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), id.clone(), settle_idle(2, 1, T0 + 1), T0 + 1)
-        .await
-        .unwrap();
+    accept_report(&store, &id, begin_first(T0)).await;
+    accept_report(&store, &id, settle_idle(2, 1, T0 + 1)).await;
     assert_eq!(
         store.get_task(id.clone()).await.unwrap().status,
         TaskStatus::Idle
@@ -1524,24 +1232,13 @@ async fn terminated_second_manual_round_marks_failed_and_preserves_round_one_res
         )
         .await
         .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            begin(3, 2, Some("req-2"), T0 + 2),
-            T0 + 2,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(4, 2, RoundEndReason::Terminated, T0 + 3),
-            T0 + 3,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &id, begin(3, 2, Some("req-2"), T0 + 2)).await;
+    accept_report(
+        &store,
+        &id,
+        settle_event(4, 2, RoundEndReason::Terminated, T0 + 3),
+    )
+    .await;
     let failed = store.get_task(id.clone()).await.unwrap();
     assert_eq!(failed.status, TaskStatus::Failed);
     assert_eq!(failed.terminal_at_ms, Some(T0 + 3));
@@ -1577,19 +1274,13 @@ async fn legacy_closing_terminated_task_finishes_as_failed() {
         .await
         .id;
     store.claim_task(worker(), claim(&id), T0).await.unwrap();
-    store
-        .report_lifecycle(worker(), id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            id.clone(),
-            settle_event(2, 1, RoundEndReason::Terminated, T0 + 5),
-            T0 + 5,
-        )
-        .await
-        .unwrap();
+    accept_report(&store, &id, begin_first(T0)).await;
+    accept_report(
+        &store,
+        &id,
+        settle_event(2, 1, RoundEndReason::Terminated, T0 + 5),
+    )
+    .await;
 
     // Simulate the pre-upgrade database state: the old Hub settled `terminated` into
     // `closing` with the claim still retained and no terminal stamp.

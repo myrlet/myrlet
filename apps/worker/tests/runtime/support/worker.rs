@@ -71,6 +71,20 @@ pub fn boot_in(
     }
 }
 
+/// Start from an existing config without writing credentials or performing a handshake.
+pub fn spawn_configured(
+    home: &MyrletHome,
+) -> (
+    tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
+    watch::Sender<bool>,
+) {
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    let runtime = WorkerRuntime::new(home.clone(), config, credentials()).expect("runtime");
+    let (shutdown, rx) = watch::channel(false);
+    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    (worker, shutdown)
+}
+
 /// Allow more than the Worker's default 30 s `shutdownTimeoutMs` drain bound so a test fails
 /// on a drain that never returns rather than on ordinary process-group cleanup.
 const SHUTDOWN_BOUND: Duration = Duration::from_secs(35);

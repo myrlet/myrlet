@@ -20,7 +20,7 @@ use protocol::{
 use crate::error::{stored_id, StoreError};
 use crate::reads::PARAM_CHUNK;
 use crate::rounds::load_round_stats;
-use crate::task_row::{summary_row, task_row, TaskRow, TASK_COLUMNS, TASK_SUMMARY_COLUMNS};
+use crate::task_row::{full_select, summary_row, summary_select, task_row, TaskRow};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
@@ -79,37 +79,21 @@ impl Derived {
         if ids.is_empty() {
             return Ok(Self::default());
         }
-        let is_record = matches!(projection, Projection::Record);
-        let is_related = matches!(projection, Projection::Related);
-        Ok(Self {
+        let mut derived = Self {
             dependencies: load_dependencies(conn, &ids)?,
             blocked_by: load_blocked_dependencies(conn, &ids)?,
-            round_stats: if is_related {
-                HashMap::new()
-            } else {
-                load_round_stats(conn, &ids)?
-            },
-            activity_counts: if is_related {
-                HashMap::new()
-            } else {
-                load_activity_counts(conn, &ids)?
-            },
-            subtrees: if is_related {
-                HashMap::new()
-            } else {
-                load_subtree_counts(conn, &ids)?
-            },
-            artifacts: if is_record {
-                load_artifacts(conn, &ids)?
-            } else {
-                HashMap::new()
-            },
-            links: if is_record {
-                load_links(conn, &ids)?
-            } else {
-                HashMap::new()
-            },
-        })
+            ..Self::default()
+        };
+        if !matches!(projection, Projection::Related) {
+            derived.round_stats = load_round_stats(conn, &ids)?;
+            derived.activity_counts = load_activity_counts(conn, &ids)?;
+            derived.subtrees = load_subtree_counts(conn, &ids)?;
+        }
+        if matches!(projection, Projection::Record) {
+            derived.artifacts = load_artifacts(conn, &ids)?;
+            derived.links = load_links(conn, &ids)?;
+        }
+        Ok(derived)
     }
 
     /// Project the shared fields of one stored Task row and its batched relations.
@@ -148,47 +132,27 @@ impl Derived {
         let stats = self.round_stats.remove(id).unwrap_or_default();
         let activity_count = self.activity_counts.remove(id).unwrap_or(0);
         let subtree = self.subtrees.remove(id).unwrap_or_default();
-        let TaskProjection {
-            id,
-            parent_task_id,
-            root_task_id,
-            depth,
-            source_task_id,
-            space_id,
-            priority,
-            title,
-            status,
-            dependencies,
-            blocked_by,
-            claimed_worker_id,
-            slot_id,
-            executor_kind,
-            claim_released_at_ms,
-            created_at_ms,
-            updated_at_ms,
-            finished_at_ms,
-            archived_at_ms,
-        } = self.project(row);
+        let task = self.project(row);
         SnapshotTaskSummary {
-            id,
-            parent_task_id,
-            root_task_id,
-            depth,
-            source_task_id,
-            dependencies,
-            blocked_by,
-            space_id,
-            priority,
-            title,
-            status,
-            created_at_ms,
-            updated_at_ms,
-            finished_at_ms,
-            archived_at_ms,
-            claimed_worker_id,
-            slot_id,
-            executor_kind,
-            claim_released_at_ms,
+            id: task.id,
+            parent_task_id: task.parent_task_id,
+            root_task_id: task.root_task_id,
+            depth: task.depth,
+            source_task_id: task.source_task_id,
+            dependencies: task.dependencies,
+            blocked_by: task.blocked_by,
+            space_id: task.space_id,
+            priority: task.priority,
+            title: task.title,
+            status: task.status,
+            created_at_ms: task.created_at_ms,
+            updated_at_ms: task.updated_at_ms,
+            finished_at_ms: task.finished_at_ms,
+            archived_at_ms: task.archived_at_ms,
+            claimed_worker_id: task.claimed_worker_id,
+            slot_id: task.slot_id,
+            executor_kind: task.executor_kind,
+            claim_released_at_ms: task.claim_released_at_ms,
             // Hub freshness is overlaid once per response from live Hub state.
             worker_online: false,
             control_available: false,
@@ -212,24 +176,12 @@ impl Derived {
             artifacts,
             links,
         };
-        let TaskProjection {
-            id,
-            root_task_id,
-            depth,
-            status,
-            dependencies,
-            blocked_by,
-            claimed_worker_id,
-            slot_id,
-            executor_kind,
-            claim_released_at_ms,
-            ..
-        } = self.project(row);
+        let task = self.project(row);
         Ok(TaskRecord {
-            id,
-            root_task_id,
-            depth,
-            status,
+            id: task.id,
+            root_task_id: task.root_task_id,
+            depth: task.depth,
+            status: task.status,
             owner_worker_id: row.owner_worker_id.clone(),
             created_by_worker_id: row.created_by_worker_id.clone(),
             created_at_ms: row.created_at_ms,
@@ -239,15 +191,15 @@ impl Derived {
             finished_at_ms: row.finished_at_ms,
             failure_diagnostic: row.failure_diagnostic.clone(),
             task: protocol::TaskDefinition {
-                dependencies,
+                dependencies: task.dependencies,
                 ..definition
             },
-            blocked_by,
-            claimed_worker_id,
-            slot_id,
-            executor_kind,
+            blocked_by: task.blocked_by,
+            claimed_worker_id: task.claimed_worker_id,
+            slot_id: task.slot_id,
+            executor_kind: task.executor_kind,
             claimed_at_ms: row.claimed_at_ms(),
-            claim_released_at_ms,
+            claim_released_at_ms: task.claim_released_at_ms,
             // Hub freshness is overlaid once per response from live Hub state.
             worker_online: false,
             control_available: false,
@@ -266,24 +218,15 @@ impl Derived {
     }
 
     fn related(&mut self, row: &TaskRow) -> RelatedTaskSummary {
-        let TaskProjection {
-            id,
-            parent_task_id,
-            depth,
-            title,
-            status,
-            dependencies,
-            blocked_by,
-            ..
-        } = self.project(row);
+        let task = self.project(row);
         RelatedTaskSummary {
-            id,
-            parent_task_id,
-            depth,
-            dependencies,
-            blocked_by,
-            title,
-            status,
+            id: task.id,
+            parent_task_id: task.parent_task_id,
+            depth: task.depth,
+            dependencies: task.dependencies,
+            blocked_by: task.blocked_by,
+            title: task.title,
+            status: task.status,
         }
     }
 }
@@ -338,25 +281,17 @@ pub(crate) fn load_rows_by_ids(
     ids: &[TaskId],
     projection: Projection,
 ) -> Result<Vec<TaskRow>, StoreError> {
-    let (columns, decode): (_, fn(&rusqlite::Row<'_>) -> rusqlite::Result<TaskRow>) =
-        match projection {
-            Projection::Record => (TASK_COLUMNS, task_row),
-            Projection::Summary | Projection::Related => (TASK_SUMMARY_COLUMNS, summary_row),
-        };
-    let claim_columns = match projection {
-        Projection::Record => crate::task_row::CLAIM_FULL_COLUMNS,
-        Projection::Summary | Projection::Related => crate::task_row::CLAIM_SUMMARY_COLUMNS,
-    };
     if ids.is_empty() {
         return Ok(Vec::new());
     }
+    let (select, decode): (_, fn(&rusqlite::Row<'_>) -> rusqlite::Result<TaskRow>) =
+        match projection {
+            Projection::Record => (full_select(), task_row),
+            Projection::Summary | Projection::Related => (summary_select(), summary_row),
+        };
     let mut by_id = HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT {columns}, {claim_columns} FROM tasks t \
-             LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id IN ({})",
-            placeholders(chunk.len())
-        );
+        let sql = format!("{select} WHERE t.id IN ({})", placeholders(chunk.len()));
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), decode)?;
         for row in rows {

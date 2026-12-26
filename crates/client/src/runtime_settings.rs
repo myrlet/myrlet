@@ -4,7 +4,6 @@ use protocol::{RuntimeSettings, UpdateRuntimeSettingsRequest};
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};
-use crate::wire::encode_json;
 
 impl Client {
     /// Read current effective runtime settings (`GET /v1/settings/runtime`).
@@ -17,15 +16,12 @@ impl Client {
         &self,
         request: &UpdateRuntimeSettingsRequest,
     ) -> Result<RuntimeSettings, ClientError> {
-        let body = self
-            .exchange(
-                reqwest::Method::PATCH,
-                "/v1/settings/runtime",
-                true,
-                None,
-                Some(encode_json(request)),
-            )
-            .await?;
-        decode_direct(&body)
+        self.write_json(
+            reqwest::Method::PATCH,
+            "/v1/settings/runtime",
+            None,
+            request,
+        )
+        .await
     }
 }

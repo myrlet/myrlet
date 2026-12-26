@@ -9,6 +9,7 @@ use store::{HubStore, StoreError};
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, worker, T0,
 };
+use crate::common::task::submit;
 
 #[tokio::test]
 async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
@@ -43,19 +44,11 @@ async fn the_policy_defaults_on_and_a_pending_worker_cannot_claim() {
         .await
         .unwrap();
     assert_eq!(snapshot[0].inventory.as_ref().unwrap().slots, 1);
-    let (record, _, _) = store
-        .create_task(
-            "pending".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    let refused = store.claim_task(worker(), claim(&record.id), T0).await;
+    let task_id = submit(&store, "pending", definition("shell")).await;
+    let refused = store.claim_task(worker(), claim(&task_id), T0).await;
     assert!(matches!(refused, Err(StoreError::InvalidTransition)));
     assert_eq!(
-        store.get_task(record.id).await.unwrap().status,
+        store.get_task(task_id).await.unwrap().status,
         TaskStatus::Queued
     );
 }
@@ -66,21 +59,13 @@ async fn approval_alone_admits_a_claim() {
     list_capability(&store, "shell").await;
     pair(&store).await;
     connect(&store, inventory(&["shell"])).await;
-    let (record, _, _) = store
-        .create_task(
-            "waiting".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    let gated = store.claim_task(worker(), claim(&record.id), T0).await;
+    let task_id = submit(&store, "waiting", definition("shell")).await;
+    let gated = store.claim_task(worker(), claim(&task_id), T0).await;
     assert!(matches!(gated, Err(StoreError::InvalidTransition)));
 
     approve(&store).await;
     let (claimed, _) = store
-        .claim_task(worker(), claim(&record.id), T0)
+        .claim_task(worker(), claim(&task_id), T0)
         .await
         .unwrap();
     assert_eq!(
@@ -159,23 +144,15 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
     let (worker_id, _credential) = pair(&store).await;
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
-    let (record, _, _) = store
-        .create_task(
-            "claimed".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let task_id = submit(&store, "claimed", definition("shell")).await;
     store
-        .claim_task(worker(), claim(&record.id), T0)
+        .claim_task(worker(), claim(&task_id), T0)
         .await
         .unwrap();
     store
         .report_lifecycle(
             worker(),
-            record.id.clone(),
+            task_id.clone(),
             protocol::LifecycleReport {
                 seq: 1,
                 observed_at_ms: T0,
@@ -202,7 +179,7 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
     // The fresh pending pairing inherits neither claim read visibility nor write authority.
     assert!(
         store
-            .worker_task_read(worker(), record.id.clone())
+            .worker_task_read(worker(), task_id.clone())
             .await
             .unwrap()
             .is_none(),
@@ -215,7 +192,7 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
     }))
     .unwrap();
     let denied = store
-        .record_progress(worker(), record.id.clone(), progress.clone(), T0 + 2)
+        .record_progress(worker(), task_id.clone(), progress.clone(), T0 + 2)
         .await;
     assert!(
         matches!(denied, Err(StoreError::Unauthorized)),
@@ -224,7 +201,7 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
     let denied = store
         .report_lifecycle(
             worker(),
-            record.id.clone(),
+            task_id.clone(),
             protocol::LifecycleReport {
                 seq: 2,
                 observed_at_ms: T0 + 2,
@@ -237,12 +214,12 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
         matches!(denied, Err(StoreError::Unauthorized)),
         "{denied:?}"
     );
-    let denied = store.worker_result(worker(), record.id.clone()).await;
+    let denied = store.worker_result(worker(), task_id.clone()).await;
     assert!(
         matches!(denied, Err(StoreError::Unauthorized)),
         "{denied:?}"
     );
-    let denied = store.require_upload(worker(), record.id.clone()).await;
+    let denied = store.require_upload(worker(), task_id.clone()).await;
     assert!(
         matches!(denied, Err(StoreError::Unauthorized)),
         "{denied:?}"
@@ -251,12 +228,12 @@ async fn a_repaired_pending_worker_cannot_use_old_claim_authority_until_approved
     // Admin approval restores the same Worker ID's claim authority for the new credential.
     store.approve_worker(worker(), T0 + 3).await.unwrap();
     assert!(store
-        .worker_task_read(worker(), record.id.clone())
+        .worker_task_read(worker(), task_id.clone())
         .await
         .unwrap()
         .is_some());
     store
-        .record_progress(worker(), record.id.clone(), progress, T0 + 4)
+        .record_progress(worker(), task_id.clone(), progress, T0 + 4)
         .await
         .expect("approved claim can report progress");
     assert_eq!(

@@ -463,43 +463,8 @@ async fn run_hub<W: Write, E: Write>(
             space_id,
             since,
         } => setup::stats(client, usage, space_id, since, json, stdout).await,
-        Command::Watch {
-            limit,
-            targets,
-            until_idle,
-            until_settled,
-            until_inbox,
-            until_any,
-            until_attention,
-            space,
-            inbox_after,
-            after_event,
-            epoch,
-            round,
-            timeout_seconds,
-        } => {
-            watch::watch(
-                client,
-                watch::Request {
-                    limit,
-                    targets,
-                    until_idle,
-                    until_settled,
-                    until_inbox,
-                    until_any,
-                    until_attention,
-                    space,
-                    inbox_after,
-                    after_event,
-                    epoch,
-                    round,
-                    timeout_seconds,
-                },
-                json,
-                stdout,
-                stderr,
-            )
-            .await
+        command @ Command::Watch { .. } => {
+            watch::watch(client, command, json, stdout, stderr).await
         }
         _ => Err(CliError::Runtime(
             "internal error: command was not dispatched over the Hub".into(),

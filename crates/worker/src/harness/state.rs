@@ -367,22 +367,12 @@ impl Machine {
         // An Interrupt whose native terminal event was never observed cannot be claimed as
         // accepted; the live execution itself has ended. Answer it as uncertain.
         if let Some(call) = self.pending_interrupt.take() {
-            self.reply(
-                call,
-                ControlOutcome::Uncertain,
-                Some(ControlReason::NativeDeliveryUnknown),
-                running_correlation(self.open_round),
-            );
+            self.reply_delivery_unknown(call);
         }
         // An Append still waiting for its native answer may or may not have landed.
         let calls: Vec<Call> = self.calls.keys().copied().collect();
         for call in calls {
-            self.reply(
-                call,
-                ControlOutcome::Uncertain,
-                Some(ControlReason::NativeDeliveryUnknown),
-                running_correlation(self.open_round),
-            );
+            self.reply_delivery_unknown(call);
         }
         self.take()
     }
@@ -440,7 +430,6 @@ impl Machine {
                 call,
                 ControlOutcome::Rejected,
                 Some(ControlReason::NoActiveTurn),
-                running_correlation(self.open_round),
             );
         }
         self.advance();
@@ -494,20 +483,21 @@ impl Machine {
     }
 
     /// Answer `call` once and record the answer for a repeated request ID.
-    fn reply(
-        &mut self,
-        call: Call,
-        outcome: ControlOutcome,
-        reason: Option<ControlReason>,
-        correlation: Correlation,
-    ) {
+    fn reply(&mut self, call: Call, outcome: ControlOutcome, reason: Option<ControlReason>) {
         let Some(pending) = self.calls.remove(&call) else {
             return;
         };
-        let _ = correlation;
         let answer = self.answer(outcome, reason, pending.correlation);
         self.recent.record(&pending.request_id, answer.clone());
         self.out.push(Action::Reply { call, answer });
+    }
+
+    fn reply_delivery_unknown(&mut self, call: Call) {
+        self.reply(
+            call,
+            ControlOutcome::Uncertain,
+            Some(ControlReason::NativeDeliveryUnknown),
+        );
     }
 
     fn issue(&mut self, purpose: Purpose, command: Command) {

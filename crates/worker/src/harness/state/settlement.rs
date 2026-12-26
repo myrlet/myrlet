@@ -58,7 +58,6 @@ impl Machine {
                 call,
                 ControlOutcome::Rejected,
                 Some(ControlReason::NoActiveTurn),
-                running_correlation(self.open_round),
             );
         }
         self.interrupt_receipt_confirmed = false;
@@ -96,12 +95,7 @@ impl Machine {
             if let Some(pending) = self.calls.get_mut(&call) {
                 pending.correlation = running_correlation(closed);
             }
-            self.reply(
-                call,
-                ControlOutcome::Accepted,
-                None,
-                running_correlation(closed),
-            );
+            self.reply(call, ControlOutcome::Accepted, None);
         }
         // An explicit Close accepted while the interrupted turn was still finishing
         // must not strand the execution, but it still drains in-flight and natively

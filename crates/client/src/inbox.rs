@@ -4,7 +4,7 @@ use protocol::{
     UpdateMessageRequest,
 };
 
-use crate::ops::{decode_direct, invalid_id, Client};
+use crate::ops::{decode_direct, invalid_id, message_page_path, Client};
 use crate::wire::encode_json;
 use crate::ClientError;
 
@@ -21,19 +21,7 @@ impl Client {
         limit: Option<u8>,
         cursor: Option<&str>,
     ) -> Result<InboxPage, ClientError> {
-        let mut query = url::form_urlencoded::Serializer::new(String::new());
-        if let Some(limit) = limit {
-            query.append_pair("limit", &limit.to_string());
-        }
-        if let Some(cursor) = cursor {
-            query.append_pair("cursor", cursor);
-        }
-        let query = query.finish();
-        let mut path = String::from("/v1/inbox");
-        if !query.is_empty() {
-            path.push('?');
-            path.push_str(&query);
-        }
+        let path = message_page_path(String::from("/v1/inbox"), limit, "cursor", cursor);
         decode_direct(&self.get(&path).await?)
     }
 
@@ -43,19 +31,7 @@ impl Client {
         limit: Option<u8>,
         cursor: Option<&str>,
     ) -> Result<InboxSummaryPage, ClientError> {
-        let mut query = url::form_urlencoded::Serializer::new(String::new());
-        if let Some(limit) = limit {
-            query.append_pair("limit", &limit.to_string());
-        }
-        if let Some(cursor) = cursor {
-            query.append_pair("cursor", cursor);
-        }
-        let query = query.finish();
-        let mut path = String::from("/v1/inbox/summary");
-        if !query.is_empty() {
-            path.push('?');
-            path.push_str(&query);
-        }
+        let path = message_page_path(String::from("/v1/inbox/summary"), limit, "cursor", cursor);
         decode_direct(&self.get(&path).await?)
     }
 
@@ -81,17 +57,13 @@ impl Client {
         id: &str,
         request: &UpdateMessageRequest,
     ) -> Result<InboxMessage, ClientError> {
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::PATCH,
-                    &message_path(id)?,
-                    true,
-                    Some(key),
-                    Some(encode_json(request)),
-                )
-                .await?,
+        self.write_json(
+            reqwest::Method::PATCH,
+            &message_path(id)?,
+            Some(key),
+            request,
         )
+        .await
     }
 
     /// Record one answer to a decision request and forward it to the originating Task.

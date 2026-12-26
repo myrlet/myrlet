@@ -239,22 +239,8 @@ fn persist_spawn(
             },
             started_at_ms,
         );
-        record.rounds.push(execution::LocalRound {
-            number: 1,
-            started_at_ms,
-            ended_at_ms: None,
-            start_offset: None,
-            end_offset: None,
-            request_id: None,
-            result_text: None,
-            usage: None,
-            tool_duration_ms: None,
-            tool_call_count: None,
-            tool_error_count: None,
-            tool_observed_at_ms: None,
-            result_pending: false,
-            usage_pending: false,
-            tool_pending: false,
-        });
+        record
+            .rounds
+            .push(execution::LocalRound::new(1, started_at_ms));
     }
 }

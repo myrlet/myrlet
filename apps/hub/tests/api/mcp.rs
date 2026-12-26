@@ -157,6 +157,15 @@ fn oauth_config(
     }
 }
 
+fn admin_only(mode: McpMode) -> McpConfig {
+    McpConfig {
+        enabled: true,
+        mode,
+        allow_admin_token: true,
+        oauth: None,
+    }
+}
+
 async fn start_mcp(config: McpConfig) -> Hub {
     start_with_config(move |config_ref| config_ref.mcp = config).await
 }
@@ -201,6 +210,17 @@ fn rpc(id: u64, method: &str, params: Option<Value>) -> Value {
         value["params"] = params;
     }
     value
+}
+
+async fn post_rpc(hub: &Hub, bearer: &str, id: u64, method: &str, params: Option<Value>) -> Reply {
+    send(
+        hub,
+        "POST",
+        "/mcp",
+        Some(bearer),
+        Some(rpc(id, method, params)),
+    )
+    .await
 }
 
 async fn send_bytes(hub: &Hub, path: &str, bearer: Option<&str>, body: Vec<u8>) -> Reply {
@@ -720,13 +740,7 @@ fn tool_names(body: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::Full,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::Full)).await;
     let issue = |tier| {
         let store = hub.store().clone();
         async move {
@@ -744,14 +758,7 @@ async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
     let owner = issue(protocol::ApiCredentialTier::Owner).await;
 
     // Readonly sees only read-only tools even when mcp.mode is full.
-    let listed = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(&readonly),
-        Some(rpc(1, "tools/list", None)),
-    )
-    .await;
+    let listed = post_rpc(&hub, &readonly, 1, "tools/list", None).await;
     assert_eq!(listed.status, 200, "{}", listed.body);
     let names = tool_names(&listed.body);
     assert!(names.contains(&"myrlet_list_tasks".to_owned()));
@@ -766,16 +773,12 @@ async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
             json!({"task_id":"0000000000000000","message":"x"}),
         ),
     ] {
-        let denied = send(
+        let denied = post_rpc(
             &hub,
-            "POST",
-            "/mcp",
-            Some(&readonly),
-            Some(rpc(
-                id,
-                "tools/call",
-                Some(json!({"name": name, "arguments": arguments})),
-            )),
+            &readonly,
+            id,
+            "tools/call",
+            Some(json!({"name": name, "arguments": arguments})),
         )
         .await;
         assert_eq!(denied.status, 200, "{}", denied.body);
@@ -783,14 +786,7 @@ async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
     }
 
     // Readonly cannot create events subscriptions; owner may pass the principal check.
-    let denied_events = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(&readonly),
-        Some(rpc(4, "events/subscribe", None)),
-    )
-    .await;
+    let denied_events = post_rpc(&hub, &readonly, 4, "events/subscribe", None).await;
     assert_eq!(denied_events.status, 200, "{}", denied_events.body);
     assert!(
         denied_events.body.get("error").is_some(),
@@ -803,14 +799,7 @@ async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
     );
 
     // Owner keeps the full catalog and normal light/full actions.
-    let owner_list = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(&owner),
-        Some(rpc(5, "tools/list", None)),
-    )
-    .await;
+    let owner_list = post_rpc(&hub, &owner, 5, "tools/list", None).await;
     assert_eq!(owner_list.status, 200, "{}", owner_list.body);
     let owner_names = tool_names(&owner_list.body);
     assert!(owner_names.contains(&"myrlet_submit_task".to_owned()));
@@ -819,22 +808,8 @@ async fn scoped_api_credentials_enforce_tier_in_remote_mcp() {
 
 #[tokio::test]
 async fn mode_enforcement_on_tools_list_and_call() {
-    let admin_only = |mode| McpConfig {
-        enabled: true,
-        mode,
-        allow_admin_token: true,
-        oauth: None,
-    };
-
     let read_only = start_mcp(admin_only(McpMode::ReadOnly)).await;
-    let listed = send(
-        &read_only,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(1, "tools/list", None)),
-    )
-    .await;
+    let listed = post_rpc(&read_only, ADMIN, 1, "tools/list", None).await;
     assert_eq!(listed.status, 200);
     let names = tool_names(&listed.body);
     assert!(names.contains(&"myrlet_list_tasks".to_owned()));
@@ -848,16 +823,12 @@ async fn mode_enforcement_on_tools_list_and_call() {
         assert!(annotations.contains_key("idempotentHint"));
         assert!(annotations.contains_key("openWorldHint"));
     }
-    let disallowed = send(
+    let disallowed = post_rpc(
         &read_only,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(
-            2,
-            "tools/call",
-            Some(json!({"name": "myrlet_append_task", "arguments": {"task_id": "T", "message": "x"}})),
-        )),
+        ADMIN,
+        2,
+        "tools/call",
+        Some(json!({"name": "myrlet_append_task", "arguments": {"task_id": "T", "message": "x"}})),
     )
     .await;
     assert_eq!(disallowed.status, 200);
@@ -867,16 +838,12 @@ async fn mode_enforcement_on_tools_list_and_call() {
         disallowed.body
     );
     assert_eq!(disallowed.body["error"]["code"], -32602);
-    let stats = send(
+    let stats = post_rpc(
         &read_only,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(
-            3,
-            "tools/call",
-            Some(json!({"name": "myrlet_stats", "arguments": {}})),
-        )),
+        ADMIN,
+        3,
+        "tools/call",
+        Some(json!({"name": "myrlet_stats", "arguments": {}})),
     )
     .await;
     assert_eq!(stats.status, 200, "{}", stats.body);
@@ -884,17 +851,7 @@ async fn mode_enforcement_on_tools_list_and_call() {
     assert!(stats.body["result"].get("isError").is_none());
 
     let light = start_mcp(admin_only(McpMode::LightActions)).await;
-    let names = tool_names(
-        &send(
-            &light,
-            "POST",
-            "/mcp",
-            Some(ADMIN),
-            Some(rpc(1, "tools/list", None)),
-        )
-        .await
-        .body,
-    );
+    let names = tool_names(&post_rpc(&light, ADMIN, 1, "tools/list", None).await.body);
     for name in [
         "myrlet_answer_message",
         "myrlet_append_task",
@@ -905,32 +862,18 @@ async fn mode_enforcement_on_tools_list_and_call() {
     }
     assert!(!names.contains(&"myrlet_submit_task".to_owned()));
     assert!(!names.contains(&"myrlet_cancel_task".to_owned()));
-    let submit_denied = send(
+    let submit_denied = post_rpc(
         &light,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(
-            2,
-            "tools/call",
-            Some(json!({"name": "myrlet_submit_task", "arguments": {"title": "Nope"}})),
-        )),
+        ADMIN,
+        2,
+        "tools/call",
+        Some(json!({"name": "myrlet_submit_task", "arguments": {"title": "Nope"}})),
     )
     .await;
     assert_eq!(submit_denied.body["error"]["code"], -32602);
 
     let full = start_mcp(admin_only(McpMode::Full)).await;
-    let names = tool_names(
-        &send(
-            &full,
-            "POST",
-            "/mcp",
-            Some(ADMIN),
-            Some(rpc(1, "tools/list", None)),
-        )
-        .await
-        .body,
-    );
+    let names = tool_names(&post_rpc(&full, ADMIN, 1, "tools/list", None).await.body);
     for name in [
         "myrlet_submit_task",
         "myrlet_cancel_task",
@@ -939,16 +882,15 @@ async fn mode_enforcement_on_tools_list_and_call() {
     ] {
         assert!(names.contains(&name.to_owned()), "missing {name}");
     }
-    let submitted = send(
+    let submitted = post_rpc(
         &full,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(
-            2,
-            "tools/call",
-            Some(json!({"name": "myrlet_submit_task", "arguments": {"title": "Remote MCP task", "prompt": "hello"}})),
-        )),
+        ADMIN,
+        2,
+        "tools/call",
+        Some(json!({
+            "name": "myrlet_submit_task",
+            "arguments": {"title": "Remote MCP task", "prompt": "hello"}
+        })),
     )
     .await;
     assert_eq!(submitted.status, 200, "{}", submitted.body);
@@ -962,16 +904,12 @@ async fn mode_enforcement_on_tools_list_and_call() {
         .unwrap();
     let receipt: Value = serde_json::from_str(text).unwrap();
     assert_eq!(receipt["status"], "queued");
-    let tasks = send(
+    let tasks = post_rpc(
         &full,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(
-            3,
-            "tools/call",
-            Some(json!({"name": "myrlet_list_tasks", "arguments": {"limit": 10}})),
-        )),
+        ADMIN,
+        3,
+        "tools/call",
+        Some(json!({"name": "myrlet_list_tasks", "arguments": {"limit": 10}})),
     )
     .await;
     let text = tasks.body["result"]["content"][0]["text"].as_str().unwrap();
@@ -1243,13 +1181,7 @@ async fn oauth_discovery_issuer_must_match_configured_issuer() {
 
 #[tokio::test]
 async fn watch_attention_ends_promptly_when_the_hub_shuts_down() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
     let request = send(
         &hub,
         "POST",
@@ -1338,14 +1270,7 @@ async fn owner_brief_tool_is_available_in_every_mode_and_returns_the_cross_space
             .await;
         assert_eq!(board.0, 200, "{}", board.1);
 
-        let listed = send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(&bearer),
-            Some(rpc(1, "tools/list", None)),
-        )
-        .await;
+        let listed = post_rpc(&hub, &bearer, 1, "tools/list", None).await;
         assert_eq!(listed.status, 200, "{}", listed.body);
         assert!(
             tool_names(&listed.body).contains(&"myrlet_owner_brief".to_owned()),
@@ -1353,16 +1278,12 @@ async fn owner_brief_tool_is_available_in_every_mode_and_returns_the_cross_space
             mode.as_str()
         );
 
-        let called = send(
+        let called = post_rpc(
             &hub,
-            "POST",
-            "/mcp",
-            Some(&bearer),
-            Some(rpc(
-                2,
-                "tools/call",
-                Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
-            )),
+            &bearer,
+            2,
+            "tools/call",
+            Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
         )
         .await;
         assert_eq!(called.status, 200, "{}", called.body);
@@ -1487,16 +1408,12 @@ async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_curs
         assert_eq!(created.0, 201, "{}", created.1);
     }
 
-    let first = send(
+    let first = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            1,
-            "tools/call",
-            Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
-        )),
+        &bearer,
+        1,
+        "tools/call",
+        Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
     )
     .await;
     assert_eq!(first.status, 200, "{}", first.body);
@@ -1518,19 +1435,15 @@ async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_curs
         .expect("continuation cursor")
         .to_owned();
 
-    let second = send(
+    let second = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            2,
-            "tools/call",
-            Some(json!({
-                "name": "myrlet_owner_brief",
-                "arguments": {"inbox_cursor": cursor}
-            })),
-        )),
+        &bearer,
+        2,
+        "tools/call",
+        Some(json!({
+            "name": "myrlet_owner_brief",
+            "arguments": {"inbox_cursor": cursor}
+        })),
     )
     .await;
     assert_eq!(second.status, 200, "{}", second.body);
@@ -1549,19 +1462,15 @@ async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_curs
     assert_eq!(rest["pendingInboxDecisionsTruncated"], false);
     assert!(rest["pendingInboxDecisionsNextCursor"].is_null());
 
-    let invalid = send(
+    let invalid = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            3,
-            "tools/call",
-            Some(json!({
-                "name": "myrlet_owner_brief",
-                "arguments": {"inbox_cursor": "not-a-cursor"}
-            })),
-        )),
+        &bearer,
+        3,
+        "tools/call",
+        Some(json!({
+            "name": "myrlet_owner_brief",
+            "arguments": {"inbox_cursor": "not-a-cursor"}
+        })),
     )
     .await;
     assert_eq!(invalid.status, 200, "{}", invalid.body);
@@ -1577,20 +1486,16 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
     let idp = mock_idp().await;
     let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
     let bearer = token(&idp, "alice", None);
-    let initialize = send(
+    let initialize = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            1,
-            "initialize",
-            Some(json!({
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "events-test", "version": "1"},
-            })),
-        )),
+        &bearer,
+        1,
+        "initialize",
+        Some(json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "events-test", "version": "1"},
+        })),
     )
     .await;
     assert_eq!(initialize.status, 200, "{}", initialize.body);
@@ -1602,14 +1507,7 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
         initialize.body["result"]["capabilities"]["logging"],
         json!({})
     );
-    let listed = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(2, "events/list", None)),
-    )
-    .await;
+    let listed = post_rpc(&hub, &bearer, 2, "events/list", None).await;
     assert_eq!(listed.status, 200, "{}", listed.body);
     let names: Vec<&str> = listed.body["result"]["events"]
         .as_array()
@@ -1629,21 +1527,8 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
         ]
     );
 
-    let admin_hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
-    let admin_initialize = send(
-        &admin_hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(3, "initialize", None)),
-    )
-    .await;
+    let admin_hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
+    let admin_initialize = post_rpc(&admin_hub, ADMIN, 3, "initialize", None).await;
     assert_eq!(admin_initialize.status, 200, "{}", admin_initialize.body);
     assert_eq!(
         admin_initialize.body["result"]["capabilities"]["events"],
@@ -1653,14 +1538,7 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
         admin_initialize.body["result"]["capabilities"]["logging"],
         json!({})
     );
-    let admin_listed = send(
-        &admin_hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(4, "events/list", None)),
-    )
-    .await;
+    let admin_listed = post_rpc(&admin_hub, ADMIN, 4, "events/list", None).await;
     assert_eq!(admin_listed.status, 200, "{}", admin_listed.body);
     assert_eq!(
         admin_listed.body["result"]["events"]
@@ -1672,14 +1550,7 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
 
     let (worker_id, credential) = admin_hub.pair().await;
     admin_hub.approve(&worker_id).await;
-    let worker_initialize = send(
-        &admin_hub,
-        "POST",
-        "/mcp",
-        Some(&credential),
-        Some(rpc(5, "initialize", None)),
-    )
-    .await;
+    let worker_initialize = post_rpc(&admin_hub, &credential, 5, "initialize", None).await;
     assert_eq!(worker_initialize.status, 200, "{}", worker_initialize.body);
     assert!(
         worker_initialize.body["result"]["capabilities"]
@@ -1695,16 +1566,12 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
         "{}",
         worker_initialize.body
     );
-    let worker_logging = send(
+    let worker_logging = post_rpc(
         &admin_hub,
-        "POST",
-        "/mcp",
-        Some(&credential),
-        Some(rpc(
-            9,
-            "logging/setLevel",
-            Some(json!({"level": "warning"})),
-        )),
+        &credential,
+        9,
+        "logging/setLevel",
+        Some(json!({"level": "warning"})),
     )
     .await;
     assert_eq!(worker_logging.status, 200, "{}", worker_logging.body);
@@ -1717,14 +1584,7 @@ async fn remote_mcp_advertises_logging_and_events_to_oauth_and_admin_only() {
         .into_iter()
         .enumerate()
     {
-        let response = send(
-            &admin_hub,
-            "POST",
-            "/mcp",
-            Some(&credential),
-            Some(rpc(10 + index as u64, method, None)),
-        )
-        .await;
+        let response = post_rpc(&admin_hub, &credential, 10 + index as u64, method, None).await;
         assert_eq!(response.status, 200, "{method}: {}", response.body);
         assert_eq!(
             response.body["error"]["code"],
@@ -1767,14 +1627,7 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
     ] {
         let mut params = valid.clone();
         params[field] = value;
-        let response = send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(&bearer),
-            Some(rpc(2, "events/subscribe", Some(params))),
-        )
-        .await;
+        let response = post_rpc(&hub, &bearer, 2, "events/subscribe", Some(params)).await;
         assert_eq!(
             response.body["error"]["code"], code,
             "{field}: {}",
@@ -1795,27 +1648,23 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
         .into_iter()
         .enumerate()
     {
-        let response = send(
+        let response = post_rpc(
             &hub,
-            "POST",
-            "/mcp",
-            Some(&bearer),
-            Some(rpc(20 + index as u64, "events/subscribe", Some(params))),
+            &bearer,
+            20 + index as u64,
+            "events/subscribe",
+            Some(params),
         )
         .await;
         assert_eq!(response.body["error"]["code"], -32602, "{}", response.body);
     }
 
-    let unknown = send(
+    let unknown = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            30,
-            "events/subscribe",
-            Some(subscribe("not.an.event", json!({}), callback, &secret)),
-        )),
+        &bearer,
+        30,
+        "events/subscribe",
+        Some(subscribe("not.an.event", json!({}), callback, &secret)),
     )
     .await;
     assert_eq!(
@@ -1834,20 +1683,16 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
             "fragment_not_allowed",
         ),
     ] {
-        let response = send(
+        let response = post_rpc(
             &hub,
-            "POST",
-            "/mcp",
-            Some(&bearer),
-            Some(rpc(
-                31,
-                "events/subscribe",
-                Some(subscribe(
-                    "inbox.attention_required",
-                    json!({"space_id": "general"}),
-                    url,
-                    &secret,
-                )),
+            &bearer,
+            31,
+            "events/subscribe",
+            Some(subscribe(
+                "inbox.attention_required",
+                json!({"space_id": "general"}),
+                url,
+                &secret,
             )),
         )
         .await;
@@ -1864,12 +1709,12 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
         );
     }
 
-    let listed = send(
+    let listed = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(41, "events/list", Some(json!({"cursor": "next"})))),
+        &bearer,
+        41,
+        "events/list",
+        Some(json!({"cursor": "next"})),
     )
     .await;
     assert_eq!(
@@ -1884,12 +1729,12 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
         "arguments": {"space_id": "general"},
         "delivery": {"mode": "webhook", "url": callback},
     });
-    let removed = send(
+    let removed = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(42, "events/unsubscribe", Some(unsubscribe.clone()))),
+        &bearer,
+        42,
+        "events/unsubscribe",
+        Some(unsubscribe.clone()),
     )
     .await;
     assert_eq!(removed.status, 200, "{}", removed.body);
@@ -1900,20 +1745,16 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
         removed.body
     );
 
-    let missing_target = send(
+    let missing_target = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            43,
-            "events/unsubscribe",
-            Some(json!({
-                "name": "inbox.attention_required",
-                "arguments": {"space_id": "missing-space"},
-                "delivery": {"url": callback},
-            })),
-        )),
+        &bearer,
+        43,
+        "events/unsubscribe",
+        Some(json!({
+            "name": "inbox.attention_required",
+            "arguments": {"space_id": "missing-space"},
+            "delivery": {"url": callback},
+        })),
     )
     .await;
     assert_eq!(
@@ -1923,20 +1764,16 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
         missing_target.body
     );
 
-    let bad_unsubscribe = send(
+    let bad_unsubscribe = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(&bearer),
-        Some(rpc(
-            44,
-            "events/unsubscribe",
-            Some(json!({
-                "name": "inbox.attention_required",
-                "arguments": {"space_id": "general"},
-                "delivery": {"url": "http://callback.example.test/hook"},
-            })),
-        )),
+        &bearer,
+        44,
+        "events/unsubscribe",
+        Some(json!({
+            "name": "inbox.attention_required",
+            "arguments": {"space_id": "general"},
+            "delivery": {"url": "http://callback.example.test/hook"},
+        })),
     )
     .await;
     assert_eq!(
@@ -1948,13 +1785,7 @@ async fn events_subscribe_and_unsubscribe_enforce_validation_and_callback_securi
 
 #[tokio::test]
 async fn remote_mcp_rejects_web_cookie_and_malformed_authorization() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
     let cookie = create_web_cookie(&hub).await;
     assert_eq!(
         hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
@@ -2012,18 +1843,7 @@ async fn remote_mcp_rejects_web_cookie_and_malformed_authorization() {
         );
     }
 
-    assert_eq!(
-        send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(ADMIN),
-            Some(rpc(3, "ping", None))
-        )
-        .await
-        .status,
-        200
-    );
+    assert_eq!(post_rpc(&hub, ADMIN, 3, "ping", None).await.status, 200);
 }
 
 #[tokio::test]
@@ -2218,27 +2038,13 @@ async fn oauth_discovery_and_jwks_failures_fail_closed() {
 
 #[tokio::test]
 async fn remote_mcp_rejects_invalid_jsonrpc_requests_and_oversized_bodies() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
 
     let malformed = send_bytes(&hub, "/mcp", Some(ADMIN), b"{not json".to_vec()).await;
     assert_eq!(malformed.status, 400, "{}", malformed.body);
     assert_eq!(malformed.body["error"], "BadRequest");
     assert_eq!(
-        send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(ADMIN),
-            Some(rpc(1, "ping", None))
-        )
-        .await
-        .status,
+        post_rpc(&hub, ADMIN, 1, "ping", None).await.status,
         200,
         "the Hub remains usable after malformed JSON"
     );
@@ -2311,14 +2117,7 @@ async fn remote_mcp_rejects_invalid_jsonrpc_requests_and_oversized_bodies() {
         assert_eq!(reply.body["result"], json!({}));
     }
 
-    let unknown = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(10, "unknown/method", None)),
-    )
-    .await;
+    let unknown = post_rpc(&hub, ADMIN, 10, "unknown/method", None).await;
     assert_eq!(unknown.body["error"]["code"], -32601, "{}", unknown.body);
 
     let missing_method = send(
@@ -2343,14 +2142,8 @@ async fn remote_mcp_rejects_invalid_jsonrpc_requests_and_oversized_bodies() {
     assert_eq!(wrong_version.body["error"]["code"], -32600);
     assert_eq!(wrong_version.body["id"], 12);
 
-    let bad_initialize = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(13, "initialize", Some(json!("not-an-object")))),
-    )
-    .await;
+    let bad_initialize =
+        post_rpc(&hub, ADMIN, 13, "initialize", Some(json!("not-an-object"))).await;
     assert_eq!(bad_initialize.body["error"]["code"], -32602);
 
     for params in [
@@ -2358,14 +2151,7 @@ async fn remote_mcp_rejects_invalid_jsonrpc_requests_and_oversized_bodies() {
         json!({"arguments": {}}),
         json!({"name": "myrlet_stats", "arguments": []}),
     ] {
-        let reply = send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(ADMIN),
-            Some(rpc(14, "tools/call", Some(params.clone()))),
-        )
-        .await;
+        let reply = post_rpc(&hub, ADMIN, 14, "tools/call", Some(params.clone())).await;
         assert_eq!(
             reply.body["error"]["code"], -32602,
             "{params}: {}",
@@ -2374,14 +2160,7 @@ async fn remote_mcp_rejects_invalid_jsonrpc_requests_and_oversized_bodies() {
     }
 
     hub.state().begin_shutdown();
-    let shutting_down = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(15, "ping", None)),
-    )
-    .await;
+    let shutting_down = post_rpc(&hub, ADMIN, 15, "ping", None).await;
     assert_eq!(shutting_down.status, 503, "{}", shutting_down.body);
 }
 
@@ -2508,13 +2287,7 @@ async fn get_mcp_authorizes_oauth_and_opted_in_admin_only() {
 
 #[tokio::test]
 async fn get_mcp_streams_standard_notification_frames() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
     let mut stream = open_mcp_sse(&hub, ADMIN).await;
     let (worker_id, _credential) = hub.pair().await;
     let frame = stream
@@ -2536,13 +2309,7 @@ async fn get_mcp_streams_standard_notification_frames() {
 
 #[tokio::test]
 async fn revoking_admin_credential_closes_mcp_stream() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
     let (reply, _) = hub
         .store()
         .run_local_admin(
@@ -2579,13 +2346,7 @@ async fn revoking_admin_credential_closes_mcp_stream() {
 
 #[tokio::test]
 async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
         .claim_one(&mut socket, &credential, &connection, "attention-burst")
@@ -2857,23 +2618,13 @@ async fn runtime_settings_change_closes_mcp_sse_streams_that_lose_authority() {
 
 #[tokio::test]
 async fn remote_mcp_handles_logging_set_level_and_validates_params() {
-    let hub = start_mcp(McpConfig {
-        enabled: true,
-        mode: McpMode::ReadOnly,
-        allow_admin_token: true,
-        oauth: None,
-    })
-    .await;
-    let valid = send(
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
+    let valid = post_rpc(
         &hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(
-            1,
-            "logging/setLevel",
-            Some(json!({"level": "warning"})),
-        )),
+        ADMIN,
+        1,
+        "logging/setLevel",
+        Some(json!({"level": "warning"})),
     )
     .await;
     assert_eq!(valid.status, 200, "{}", valid.body);
@@ -2884,24 +2635,10 @@ async fn remote_mcp_handles_logging_set_level_and_validates_params() {
         (3, json!({"level": "verbose"})),
         (4, json!({"level": 1})),
     ] {
-        let invalid = send(
-            &hub,
-            "POST",
-            "/mcp",
-            Some(ADMIN),
-            Some(rpc(id, "logging/setLevel", Some(params))),
-        )
-        .await;
+        let invalid = post_rpc(&hub, ADMIN, id, "logging/setLevel", Some(params)).await;
         assert_eq!(invalid.status, 200, "{}", invalid.body);
         assert_eq!(invalid.body["error"]["code"], -32602, "{}", invalid.body);
     }
-    let missing = send(
-        &hub,
-        "POST",
-        "/mcp",
-        Some(ADMIN),
-        Some(rpc(5, "logging/setLevel", None)),
-    )
-    .await;
+    let missing = post_rpc(&hub, ADMIN, 5, "logging/setLevel", None).await;
     assert_eq!(missing.body["error"]["code"], -32602, "{}", missing.body);
 }

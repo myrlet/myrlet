@@ -18,6 +18,7 @@ import type {
   RemoveCapabilityResponse,
 } from "../api/types";
 import { useCatalogResource } from "./useCatalogResource";
+import type { CatalogSessionOptions } from "./useCatalogResource";
 
 export interface CapabilitiesState {
   /** The current list, or `null` before the first successful read. */
@@ -32,36 +33,18 @@ export interface CapabilitiesState {
   readonly remove: (name: string) => Promise<RemoveCapabilityResponse>;
 }
 
-interface UseCapabilitiesOptions {
-  /** The live session client, or `null` while no Hub session exists. */
-  readonly clientRef: { readonly current: HubClient | null };
-  /** Bumped whenever session view data is cleared; drops the list. */
-  readonly viewGeneration: number;
-  /** Clear the session when a command proves its token was rejected. */
-  readonly failSession: (client: HubClient) => void;
-  /** Bumped to request a background re-read (e.g. a `capability.changed` hint). */
-  readonly revision: number;
-}
-
 const loadCapabilities = (client: HubClient): Promise<Capability[]> =>
   client.listCapabilities().then((response) => response.capabilities);
 
-export function useCapabilities({
-  clientRef,
-  viewGeneration,
-  failSession,
-  revision,
-}: UseCapabilitiesOptions): CapabilitiesState {
+export function useCapabilities(options: CatalogSessionOptions): CapabilitiesState {
+  const { clientRef, failSession } = options;
   const {
     value: capabilities,
     loading,
     error,
     reload,
   } = useCatalogResource({
-    clientRef,
-    viewGeneration,
-    failSession,
-    revision,
+    ...options,
     load: loadCapabilities,
     errorFallback: "The capability list could not be loaded.",
   });
