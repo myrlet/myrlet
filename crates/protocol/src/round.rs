@@ -331,35 +331,29 @@ mod tests {
 
     #[test]
     fn round_tool_metrics_are_optional_complete_and_bounded_by_the_report() {
-        let report = RoundResultReport {
-            observed_at_ms: 10,
-            text: None,
-            usage: None,
-            tool_duration_ms: Some(120),
-            tool_call_count: Some(3),
-            tool_error_count: Some(1),
-        };
+        fn metrics_report(
+            duration: Option<u64>,
+            calls: Option<u64>,
+            errors: Option<u64>,
+        ) -> RoundResultReport {
+            RoundResultReport {
+                observed_at_ms: 10,
+                text: None,
+                usage: None,
+                tool_duration_ms: duration,
+                tool_call_count: calls,
+                tool_error_count: errors,
+            }
+        }
+
+        let report = metrics_report(Some(120), Some(3), Some(1));
         assert_eq!(report.tool_metrics(), Ok(Some((120, 3, 1))));
 
-        let absent = RoundResultReport {
-            observed_at_ms: 10,
-            text: None,
-            usage: None,
-            tool_duration_ms: None,
-            tool_call_count: None,
-            tool_error_count: None,
-        };
+        let absent = metrics_report(None, None, None);
         assert_eq!(absent.tool_metrics(), Ok(None));
 
         let max_storable = i64::MAX as u64;
-        let boundary = RoundResultReport {
-            observed_at_ms: 10,
-            text: None,
-            usage: None,
-            tool_duration_ms: Some(max_storable),
-            tool_call_count: Some(max_storable),
-            tool_error_count: Some(0),
-        };
+        let boundary = metrics_report(Some(max_storable), Some(max_storable), Some(0));
         assert_eq!(
             boundary.tool_metrics(),
             Ok(Some((max_storable, max_storable, 0)))
@@ -374,14 +368,7 @@ mod tests {
             (Some(0), Some(max_storable + 1), Some(0)),
             (Some(0), Some(u64::MAX), Some(u64::MAX)),
         ] {
-            let invalid = RoundResultReport {
-                observed_at_ms: 10,
-                text: None,
-                usage: None,
-                tool_duration_ms: duration,
-                tool_call_count: calls,
-                tool_error_count: errors,
-            };
+            let invalid = metrics_report(duration, calls, errors);
             assert!(
                 invalid.tool_metrics().is_err(),
                 "{duration:?}/{calls:?}/{errors:?}"
