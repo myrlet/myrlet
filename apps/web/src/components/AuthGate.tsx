@@ -8,14 +8,15 @@ import "../styles/auth-gate.css";
  * to `/v1/auth/web/login`. The browser sends the form itself; application JavaScript never
  * reads the credential. The Hub verifies it and answers with a separate opaque browser
  * session in a persistent HttpOnly `myrlet_admin` cookie. A successful login redirects
- * back to `/?signed-in=1`, where `useHub` restores the session from the cookie. There is
+ * back to `/`, where `useHub` restores the session from the cookie. There is
  * no Hub-origin picker: the cookie is same-origin only.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { AlertCircle, Eye, EyeOff } from "lucide-react";
 
+import { rememberLoginRoute, restoreLoginRoute } from "../state/sessionHelpers";
 import { THEMES } from "../state/useAppearance";
 import type { Theme } from "../state/useAppearance";
 import { BrandMark } from "./BrandMark";
@@ -25,62 +26,25 @@ export interface AuthGateProps {
   error: string | null;
   theme: Theme;
   onChangeTheme: (theme: Theme) => void;
-  /** Re-read the cookie session after a successful login redirect. */
-  onSignedIn: () => Promise<boolean> | void;
 }
 
-/** Where the native login form posts, and where the Hub redirects on success. */
 const LOGIN_ACTION = "/v1/auth/web/login";
-const SIGNED_IN_QUERY = "signed-in=1";
-/** Fixed marker the Hub adds when it returns the browser to the login page. */
-const FAILED_QUERY = "sign-in=failed";
+const FAILED_QUERY = "?sign-in=failed";
 const SIGN_IN_FAILED_MESSAGE = "Sign-in failed. Check the credential and try again.";
 
-const POST_LOGIN_SEARCH_KEY = "myrlet:post-login-search";
-
 export function AuthGate(props: AuthGateProps) {
-  const { error, theme, onChangeTheme, onSignedIn } = props;
-  const signedInHandled = useRef(false);
-  // The native form posts and navigates back here on failure. Read the fixed marker once,
-  // then strip it from the address bar without re-submitting or retaining the credential.
+  const { error, theme, onChangeTheme } = props;
   const [signInError] = useState<string | null>(() =>
-    window.location.search.includes(FAILED_QUERY) ? SIGN_IN_FAILED_MESSAGE : null,
+    window.location.search === FAILED_QUERY ? SIGN_IN_FAILED_MESSAGE : null,
   );
 
+  // Strip the failure marker and keep the original destination for a retry.
   useEffect(() => {
-    const search = window.location.search;
-    if (search.includes(FAILED_QUERY)) {
+    if (window.location.search === FAILED_QUERY) {
       window.history.replaceState(null, "", window.location.pathname);
-      return;
-    }
-    if (search && !search.includes(SIGNED_IN_QUERY)) {
-      try {
-        window.sessionStorage?.setItem(POST_LOGIN_SEARCH_KEY, search);
-      } catch {
-        // Ignore storage errors in private browsing.
-      }
+      restoreLoginRoute();
     }
   }, []);
-
-  // The Hub redirects a successful login to `/?signed-in=1`; finish by restoring
-  // the cookie session. Guarded so a re-render cannot repeat the restore.
-  useEffect(() => {
-    if (signedInHandled.current) {
-      return;
-    }
-    if (window.location.search.includes(SIGNED_IN_QUERY)) {
-      signedInHandled.current = true;
-      let restored = "";
-      try {
-        restored = window.sessionStorage?.getItem(POST_LOGIN_SEARCH_KEY) ?? "";
-        window.sessionStorage?.removeItem(POST_LOGIN_SEARCH_KEY);
-      } catch {
-        // Ignore storage errors.
-      }
-      window.history.replaceState(null, "", `${window.location.pathname}${restored}`);
-      void onSignedIn();
-    }
-  }, [onSignedIn]);
 
   const visibleError = signInError ?? error;
   const [revealed, setRevealed] = useState(false);
@@ -125,6 +89,7 @@ export function AuthGate(props: AuthGateProps) {
             className="auth-form"
             method="post"
             action={LOGIN_ACTION}
+            onSubmit={rememberLoginRoute}
             encType="application/x-www-form-urlencoded"
           >
             <div className="field">

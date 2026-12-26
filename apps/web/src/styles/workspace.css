@@ -34,7 +34,7 @@
 /* ---- Top App Bar (48px flush chrome) -------------------------------- */
 .workspace-bar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: var(--space-3);
   width: 100%;
@@ -667,7 +667,6 @@
 .worker-sections .timeline-tools { background: var(--bg-surface); top: 0; }
 .worker-slots-view { padding-block: var(--dock-clear) var(--dock-foot); background: var(--bg-canvas); }
 .worker-slots-view .worker-sections { padding-block: 0; scroll-padding-block: var(--space-3); background: none; }
-.atlas-stage.atlas-stage-compact { padding-block: var(--dock-clear) var(--dock-foot); scroll-padding-block: var(--dock-clear) var(--dock-foot); }
 
 .surface-loading {
   position: fixed;
@@ -765,7 +764,7 @@
 }
 
 /* ---- 4 Standard Responsive Breakpoints (1280 / 1024 / 768 / 640) ---- */
-@media (min-width: 640px) {
+@media (width > 640px) {
   .settings-popover .mobile-drawer-item { display: none; }
   .workspace-bar .drawer-trigger { width: var(--control-default); height: var(--control-default); }
 }
@@ -792,7 +791,11 @@
 
 @media (max-width: 1024px) {
   .workspace-root { --dock-edge: var(--space-3); }
-  .workspace-chrome .space-picker-trigger { max-width: 150px; }
+  .workspace-bar { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-2); padding-inline: var(--space-2); }
+  .workspace-bar .telemetry-trigger > span:not(.connection-dot) { display: none; }
+  .workspace-bar .telemetry-trigger .fleet-trigger-icon { display: block; }
+  .workspace-chrome .space-picker-trigger { max-width: 150px; padding-inline: var(--space-1); gap: var(--space-1); }
+  .workspace-bar .space-picker-count { display: none; }
   .workspace-chrome .space-picker-value { max-width: 94px; }
   .workspace-quick .quick-status { display: none; }
   .workspace-bar-right { gap: 0; }
@@ -803,6 +806,10 @@
 
 @media (max-width: 768px) {
   .workspace-bar-left { flex: 1 1 auto; }
+  .workspace-bar .projection-switch-btn span { display: none; }
+  .workspace-bar .projection-switch-btn { min-width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
+  .workspace-bar .running-now-trigger { gap: var(--space-1); padding-inline: var(--space-1); justify-content: center; }
+  .running-now-chevron { display: none; }
   .workspace-chrome .space-picker-trigger { max-width: 132px; }
   .workspace-chrome .space-picker-value { max-width: 72px; }
   .workspace-bar .fleet-trigger { display: inline-flex; }
@@ -812,14 +819,22 @@
   .workspace-stage > .workspace-drawer { width: 100%; border: none; }
 }
 
+@media (640px < width <= 768px) {
+  .workspace-filter-trigger > span:first-of-type { display: none; }
+}
+
 @media (max-width: 640px) {
-  .workspace-root { --dock-edge: var(--space-2); }
-  .workspace-bar { grid-template-columns: minmax(0, 1fr) auto auto; padding-inline: var(--space-2); gap: var(--space-2); }
-  .workspace-bar :is(.drawer-trigger, .telemetry-trigger, .space-picker-count) { display: none; }
-  .workspace-bar .workspace-quick { width: auto; gap: 0; }
+  /* Scope and filters have their own row; reserve both rows above the canvas and drawers. */
+  .workspace-root { --dock-edge: var(--space-2); --dock-height: calc(2 * var(--workbench-control-min)); }
+  .workspace-bar { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 0 var(--space-1); }
+  .workspace-bar .dock-scope { grid-column: 1 / -1; }
+  .workspace-bar-right { max-width: 100%; overflow-x: auto; }
+  .workspace-bar :is(.drawer-trigger, .telemetry-trigger) { display: none; }
+  .workspace-bar .workspace-quick { max-width: 50%; gap: 0; overflow-x: auto; }
+  .workspace-bar .island-token { flex: none; height: var(--workbench-control-min); }
   .workspace-bar .fleet-trigger { padding-inline: var(--space-1); font-size: var(--text-xs); }
-  .workspace-bar .space-picker-value { max-width: 68px; }
-  .workspace-bar .space-picker-trigger { width: auto; max-width: 92px; }
+  .workspace-bar .space-picker-value { max-width: none; }
+  .workspace-bar .space-picker-trigger { max-width: 100%; }
   .workspace-bar .inbox-trigger[data-pending] { width: auto; gap: var(--space-1); padding-inline: var(--space-1); }
   .workspace-bar .projection-switch-btn { width: auto; padding-inline: var(--space-2); gap: var(--space-1); }
   .workspace-filter-popover { width: calc(100vw - var(--space-4)); }

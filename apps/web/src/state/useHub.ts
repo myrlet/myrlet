@@ -32,7 +32,7 @@ import { useCapabilities } from "./useCapabilities";
 import { useSpaces } from "./useSpaces";
 import { useActivityHints } from "./useActivityHints";
 import { runEventLoop } from "./eventStream";
-import { defaultBaseUrl, describeConnectionError } from "./sessionHelpers";
+import { defaultBaseUrl, describeConnectionError, restoreLoginRoute } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 import type { RefreshOptions } from "./useSnapshotRefresh";
@@ -381,6 +381,7 @@ export function useHub() {
         return false;
       }
       applySnapshot(initial);
+      restoreLoginRoute();
       setSession({ baseUrl: client.baseUrl });
       setRestoring(false);
       setConnection(streamOpenRef.current ? "connected" : "reconnecting");
@@ -415,25 +416,10 @@ export function useHub() {
     setRestoreFailed(false);
   }, []);
 
-  /**
-   * Finish login after the native same-origin form set the HttpOnly cookie, then
-   * restore the session from it. The form itself is submitted by the browser, never
-   * by application JavaScript, so the token never enters this code.
-   */
-  const completeLogin = useCallback(async (): Promise<boolean> => restore(), [restore]);
-
   const { logout, logoutError, logoutPending, clearLogoutError } = useHubLogout(disconnect);
 
-  /**
-   * Restore the cookie session on mount, and again after the native login form
-   * redirects back. The login form reloads `/?signed-in=1`, which is this page's
-   * only cross-load signal. Runs once; subsequent loads re-check the cookie.
-   */
+  // Every page load, including the native form redirect, restores the HttpOnly session.
   useEffect(() => {
-    const signedIn = window.location.search.includes("signed-in=1");
-    if (signedIn) {
-      window.history.replaceState(null, "", window.location.pathname);
-    }
     void restore();
   }, [restore]);
 
@@ -537,7 +523,6 @@ export function useHub() {
     showSignIn,
     error,
     restore,
-    completeLogin,
     logout,
     logoutError,
     logoutPending,

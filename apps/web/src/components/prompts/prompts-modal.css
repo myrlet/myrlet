@@ -249,9 +249,12 @@
 
 @media (max-width: 640px) {
   .prompts-modal-order { flex-basis: 100%; margin: 0; font-size: var(--type-meta); }
+  .prompts-preview { overflow: auto; }
+  .prompts-preview-content { flex: 1 0 auto; overflow: visible; }
   .prompts-preview-head { flex-wrap: wrap; padding: var(--space-3); gap: var(--space-2); }
   .prompts-preview-content, .prompts-editor, .prompts-scope-note { padding: var(--space-3); }
-  .prompts-preview-tools { flex-wrap: wrap; gap: var(--space-1); }
+  .prompts-preview-tools { max-width: 100%; flex-wrap: wrap; gap: var(--space-1); }
+  .prompts-copy-btn { min-height: var(--control-default); padding-inline: var(--space-1); }
   .prompts-scope-unset { padding: var(--space-2); }
 }
 @media (max-height: 500px) {
