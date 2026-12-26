@@ -30,7 +30,7 @@ export function ContextDivider() {
 
   return <div ref={handle} className="context-divider" role="separator" tabIndex={0}
     aria-label="Resize task context" aria-orientation="vertical"
-    aria-valuemin={MIN} aria-valuemax={MAX} aria-valuenow={width} aria-valuetext={width && `${width} pixels`}
+    aria-valuemin={MIN} aria-valuemax={MAX} aria-valuenow={width} aria-valuetext={width == null ? undefined : `${width} pixels`}
     title="Drag or use ← / → to resize. Double-click or press Enter to reset."
     onPointerDown={event => {
       if (event.button !== 0 || !event.isPrimary) return;
