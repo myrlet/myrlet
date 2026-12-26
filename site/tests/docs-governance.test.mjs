@@ -737,3 +737,25 @@ test('the architecture index check rejects an orphan document', () => {
   );
   assert.deepEqual(missing, [path.join(dir, 'orphan.md')]);
 });
+
+test('architecture invariants and the authorization matrix agree on the four fixed tiers', async () => {
+  const dir = path.join(repoRoot, 'docs/architecture');
+  const index = await readFile(path.join(dir, 'README.md'), 'utf8');
+  const auth = await readFile(path.join(dir, 'authorization.md'), 'utf8');
+  const protocol = path.join(repoRoot, 'crates/protocol/src');
+  const api = await readFile(path.join(protocol, 'admin.rs'), 'utf8');
+  const worker = await readFile(path.join(protocol, 'trust.rs'), 'utf8');
+  const variants = (body) => [...body.matchAll(/^\s*([A-Z]\w*),/gm)].map((m) => m[1].toLowerCase());
+  const tiers = new Set([
+    ...variants(api.match(/pub enum ApiCredentialTier \{([^}]+)\}/)[1]),
+    ...variants(worker.match(/pub enum PermissionTier \{([^}]+)\}/)[1]),
+  ]);
+  const matrix = auth.split('## Principals and Permission Tiers')[1].split('\n## ')[0];
+  const rows = [...matrix.matchAll(/^\| `([a-z]+)` \|/gm)].map((m) => m[1]);
+  const fixed = index.split('\n').find((line) => line.includes('only fixed'));
+  assert.equal(tiers.size, 4);
+  assert.deepEqual(rows.sort(), [...tiers].sort());
+  assert.deepEqual([...fixed.matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort(), rows);
+  assert.match(index, /Four-tier authorization.*authorization\.md#principals-and-permission-tiers/);
+  assert.doesNotMatch(index, /three-tier authorization/i);
+});
