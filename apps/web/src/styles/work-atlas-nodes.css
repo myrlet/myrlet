@@ -26,8 +26,6 @@
 /* Progressive disclosure on regular cards: keep token tracks in expanded /
    Workbench views while preserving step progress bars on the canvas. */
 .atlas-node[data-density="regular"] .token-track { display: none; }
-.atlas-node[data-density="regular"] .triage-footer { opacity: 0.78; transition: opacity var(--duration-fast) var(--ease-out); }
-.atlas-node[data-density="regular"]:is(:hover, :focus-within, [data-selected="true"]) .triage-footer { opacity: 1; }
 :is(.atlas-node, .worker-slots-view .slot-task-card)[data-status="held"] { border-style: dashed; border-color: var(--atlas-queued-amber-border); }
 .atlas-node[data-dragging="true"] { z-index: var(--z-chrome); }
 .atlas-node[data-filtered="out"] { opacity: 0.4; pointer-events: none; }

@@ -127,18 +127,6 @@
   transition: var(--transition-control);
 }
 .worker-section { padding-block: var(--space-2); }
-.worker-section .lane-worker-id,
-.worker-section .lane-telemetry-group,
-.worker-section .lane-capacity-group .fleet-slots {
-  opacity: 0.58;
-  transition: opacity var(--duration-fast) var(--ease-out);
-}
-.worker-section:is(:hover, :focus-within) .lane-worker-id,
-.worker-section:is(:hover, :focus-within) .lane-telemetry-group,
-.worker-section .lane-telemetry-group[data-alert],
-.worker-section:is(:hover, :focus-within) .lane-capacity-group .fleet-slots {
-  opacity: 1;
-}
 .worker-lane-header:hover { background: var(--bg-hover); }
 .worker-lane-header:hover strong { color: var(--accent); }
 .worker-lane-header:hover .lane-inspect-icon { opacity: 1; color: var(--accent); }

@@ -85,7 +85,7 @@
   height: var(--control-default);
   padding: 0 var(--space-3);
   background: var(--bg-surface);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: var(--type-body);
@@ -94,7 +94,7 @@
 
 .input::placeholder { color: var(--text-muted); }
 
-.input:hover:not(:disabled) { border-color: var(--border-strong); }
+.input:hover:not(:disabled) { border-color: var(--text-muted); }
 
 .input:focus { border-color: var(--focus-ring); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--focus-ring) 18%, transparent); }
 
