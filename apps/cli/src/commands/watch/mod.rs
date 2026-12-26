@@ -7,6 +7,7 @@ use client::ClientError;
 use tokio::time::Instant;
 
 use super::{render_result, runtime};
+use crate::args::Command;
 use crate::output::{self, WatchDecision, WatchTerminal};
 use crate::CliError;
 
@@ -166,33 +167,6 @@ impl EventCursor {
     }
 }
 
-/// One parsed `watch`: either the global stream or a blocking wait.
-pub(super) struct Request {
-    pub limit: Option<usize>,
-    pub targets: Vec<String>,
-    /// Wait for the current actionable Idle instead of a terminal state.
-    pub until_idle: bool,
-    /// Wait for any Task to settle a new Round after the wait begins.
-    pub until_settled: bool,
-    /// Wait for a new Inbox message.
-    pub until_inbox: bool,
-    /// Wait for either a new Round settlement on the fleet or a new Inbox message.
-    pub until_any: bool,
-    /// Wait for high-signal Owner attention signals only.
-    pub until_attention: bool,
-    /// Space whose Space Chat mentions attention polling tracks; absent polls all Spaces.
-    pub space: Option<protocol::SpaceId>,
-    /// Inbox cursor to wait after; absent establishes the wait's own baseline.
-    pub inbox_after: Option<protocol::InboxCursor>,
-    /// Resume the Hub event stream after this previously observed eventSeq.
-    pub after_event: Option<u64>,
-    /// Previously observed event-stream epochId paired with `after_event`.
-    pub epoch: Option<String>,
-    /// Wait for this Round to be durably settled.
-    pub round: Option<u32>,
-    pub timeout_seconds: Option<u64>,
-}
-
 /// How a wait decides that its requested condition was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Target {
@@ -205,101 +179,93 @@ pub(super) enum Target {
     Attention,
 }
 
-impl Target {
-    fn from_request(request: &Request) -> Self {
-        if request.until_idle {
-            Self::Idle
-        } else if request.until_settled {
-            Self::Settled
-        } else if request.until_inbox {
-            Self::Inbox
-        } else if request.until_any {
-            Self::Any
-        } else if request.until_attention {
-            Self::Attention
-        } else if let Some(round) = request.round {
-            Self::Round(round)
-        } else {
-            Self::Terminal
-        }
-    }
-}
-
 pub(super) async fn watch<W: Write, E: Write>(
     client: &NativeClient,
-    request: Request,
+    command: Command,
     json: bool,
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    if request.targets.is_empty() {
-        if request.until_attention {
+    let Command::Watch {
+        limit,
+        targets,
+        until_idle,
+        until_settled,
+        until_inbox,
+        until_any,
+        until_attention,
+        space,
+        inbox_after,
+        after_event,
+        epoch,
+        round,
+        timeout_seconds,
+    } = command
+    else {
+        return Err(CliError::Runtime(
+            "internal error: non-watch command routed to watch execution".into(),
+        ));
+    };
+    let target = if until_idle {
+        Target::Idle
+    } else if until_settled {
+        Target::Settled
+    } else if until_inbox {
+        Target::Inbox
+    } else if until_any {
+        Target::Any
+    } else if until_attention {
+        Target::Attention
+    } else if let Some(round) = round {
+        Target::Round(round)
+    } else {
+        Target::Terminal
+    };
+
+    if targets.is_empty() {
+        if until_attention {
             return attention::watch_attention(
                 client,
-                request.space,
-                EventCursor::new(request.after_event, request.epoch),
-                request.timeout_seconds,
+                space,
+                EventCursor::new(after_event, epoch),
+                timeout_seconds,
                 json,
                 stdout,
                 stderr,
             )
             .await;
         }
-        if request.until_idle || request.until_settled || request.round.is_some() {
-            let target = Target::from_request(&request);
+        if until_idle || until_settled || round.is_some() {
             return fleet::watch_fleet(
                 client,
                 target,
-                EventCursor::new(request.after_event, request.epoch),
-                request.timeout_seconds,
+                EventCursor::new(after_event, epoch),
+                timeout_seconds,
                 json,
                 stdout,
                 stderr,
             )
             .await;
         }
-        if request.until_inbox {
-            return inbox_wait::watch_inbox(
-                client,
-                request.inbox_after,
-                request.timeout_seconds,
-                json,
-                stdout,
-            )
-            .await;
+        if until_inbox {
+            return inbox_wait::watch_inbox(client, inbox_after, timeout_seconds, json, stdout)
+                .await;
         }
-        if request.until_any {
+        if until_any {
             return combined::watch_any(
                 client,
-                request.inbox_after,
-                EventCursor::new(request.after_event, request.epoch),
-                request.timeout_seconds,
+                inbox_after,
+                EventCursor::new(after_event, epoch),
+                timeout_seconds,
                 json,
                 stdout,
                 stderr,
             )
             .await;
         }
-        return stream(
-            client,
-            request.limit,
-            request.after_event,
-            request.epoch,
-            json,
-            stdout,
-        )
-        .await;
+        return stream(client, limit, after_event, epoch, json, stdout).await;
     }
-    let target = Target::from_request(&request);
-    targeted::watch(
-        client,
-        request.targets,
-        target,
-        request.timeout_seconds,
-        json,
-        stdout,
-    )
-    .await
+    targeted::watch(client, targets, target, timeout_seconds, json, stdout).await
 }
 
 /// Subscribe first and refresh authoritative state on every connection.
