@@ -13,10 +13,11 @@ use execution::{
 };
 use protocol::{
     ensure_private_dir, generate_artifact_id, generate_link_id, settle_lifecycle_events,
-    ClaimRequest, DeliverableOutcome, LifecycleEvent, LifecycleReceipt, LocalCommand, LocalReply,
-    MyrletHome, ProgressFileDocument, ProgressReceipt, ProgressReportRequest, ProgressStep,
-    ResultComparison, ResultReceipt, ResultReportRequest, RoundResultReceipt, RoundResultReport,
-    SettleOutcomeKind, TaskContext, TaskId, TaskRuntimeFacts, Usage, MAX_PROGRESS_REPORT_BYTES,
+    ClaimRequest, DeliverableOutcome, InstanceLock, LifecycleEvent, LifecycleReceipt, LocalCommand,
+    LocalReply, MyrletHome, ProgressFileDocument, ProgressReceipt, ProgressReportRequest,
+    ProgressStep, ResultComparison, ResultReceipt, ResultReportRequest, RoundResultReceipt,
+    RoundResultReport, SettleOutcomeKind, TaskContext, TaskId, TaskRuntimeFacts, TaskStatus, Usage,
+    MAX_PROGRESS_REPORT_BYTES,
 };
 use worker_sdk::reporting::{HubReporter, ReportError};
 use worker_sdk::setup::HubEndpoint;
@@ -47,20 +48,33 @@ fn report_error(error: ReportError) -> CliError {
     CliError::Runtime(error.to_string())
 }
 
-fn setup(env: &Env<'_>) -> Result<(MyrletHome, HubEndpoint), CliError> {
+fn worker_home(env: &Env<'_>) -> Result<MyrletHome, CliError> {
     let home = env.home.ok_or_else(|| {
         CliError::Usage(
             "direct Worker HTTP mode needs MYRLET_HOME with worker/credentials.json".to_owned(),
         )
     })?;
-    let home = resolve_home(home)?;
-    let endpoint = HubEndpoint::from_credentials_file(
+    resolve_home(home)
+}
+
+fn endpoint(env: &Env<'_>, home: &MyrletHome) -> Result<HubEndpoint, CliError> {
+    HubEndpoint::from_credentials_file(
         env.hub_url,
         &home.worker_credentials(),
         env.hub_ca_file.map(Path::new),
     )
-    .map_err(|error| CliError::Runtime(error.to_string()))?;
-    Ok((home, endpoint))
+    .map_err(|error| CliError::Runtime(error.to_string()))
+}
+
+/// Open the direct-HTTP endpoint while holding the same per-Worker lock as the resident
+/// Worker. Every direct write, including stdio MCP Worker tools, must keep this guard alive
+/// across local persistence and the complete Hub request.
+fn setup_locked(env: &Env<'_>) -> Result<(InstanceLock, MyrletHome, HubEndpoint), CliError> {
+    let home = worker_home(env)?;
+    let lock = InstanceLock::acquire(&home.worker_lock())
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    let endpoint = endpoint(env, &home)?;
+    Ok((lock, home, endpoint))
 }
 
 fn open_store(home: &MyrletHome) -> Result<TaskStore, CliError> {
@@ -98,7 +112,9 @@ async fn flush_lifecycle(
             .post_lifecycle(None, task_id, &report)
             .await
             .map_err(report_error)?;
-        receipts.push(receipt.clone());
+        if receipt.task_id != *task_id || receipt.seq != report.seq {
+            return Err(CliError::Runtime("unexpected lifecycle receipt".to_owned()));
+        }
         store
             .update(task_id, |record| {
                 if record.lifecycle.head().map(|head| head.seq) == Some(receipt.seq) {
@@ -119,55 +135,68 @@ async fn flush_lifecycle(
                 }
             })
             .map_err(|error| CliError::Runtime(error.to_string()))?;
+        receipts.push(receipt);
     }
     Ok(receipts)
 }
 
-fn enqueue_lifecycle(
-    store: &TaskStore,
+async fn claimed_task(
+    reporter: &HubReporter,
     task_id: &TaskId,
-    event: LifecycleEvent,
-    observed_at_ms: i64,
-) -> Result<(), CliError> {
-    store
-        .update(task_id, |record| {
-            record.lifecycle.enqueue(event, observed_at_ms);
-        })
-        .map_err(|error| CliError::Runtime(error.to_string()))?
-        .ok_or_else(|| CliError::Runtime(format!("no local Task record for {task_id}")))?;
-    Ok(())
+) -> Result<protocol::TaskRecord, CliError> {
+    reporter
+        .get_task(task_id)
+        .await
+        .map_err(report_error)?
+        .ok_or_else(|| CliError::Runtime(format!("Hub no longer exposes Task {task_id}")))
 }
 
+/// Recover the exact queue before opening the initial Round. An idle Task also has no
+/// open Round, but its original Begin and Settle must never be recreated.
 async fn begin_round(
     store: &TaskStore,
     reporter: &HubReporter,
     task_id: &TaskId,
-) -> Result<(), CliError> {
+) -> Result<Option<u32>, CliError> {
+    flush_lifecycle(store, reporter, task_id).await?;
+    let record = local_record(store, task_id)?;
+    if record.lifecycle_concluded() {
+        return Err(CliError::Runtime("the claim has already ended".to_owned()));
+    }
+    if !record.rounds.is_empty() || record.lifecycle != execution::LifecycleQueue::default() {
+        return Ok(record.open_round().map(|round| round.number));
+    }
+    // A fresh local record can also be a replay of a claim advanced by Remote MCP.
+    // Never invent a missing sequence or send a second Begin to the Hub.
+    let task = claimed_task(reporter, task_id).await?;
+    if task.status != TaskStatus::Starting || task.rounds.observed != 0 {
+        return Err(CliError::Runtime(
+            "the Hub claim has advanced without a matching local lifecycle".to_owned(),
+        ));
+    }
     let now = protocol::now_ms();
     store
         .update(task_id, |record| {
-            if record.open_round().is_none() {
-                record.rounds.push(LocalRound::new(1, now));
-                record.lifecycle.enqueue(
-                    LifecycleEvent::Begin {
-                        round_number: 1,
-                        request_id: None,
-                    },
-                    now,
-                );
-            }
+            record.rounds.push(LocalRound::new(1, now));
+            record.lifecycle.enqueue(
+                LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: None,
+                },
+                now,
+            );
         })
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     flush_lifecycle(store, reporter, task_id).await?;
-    Ok(())
+    Ok(Some(1))
 }
 
-/// Claim one Task (next eligible or explicit) and persist its local record with Round 1 open.
+/// Claim one Task and return the currently open Round for the CLI's runtime facts.
 pub(super) async fn claim(
     env: &Env<'_>,
     args: ClaimRequest,
-) -> Result<Option<protocol::ClaimTaskResponse>, CliError> {
-    let (home, endpoint) = setup(env)?;
+) -> Result<Option<(protocol::ClaimTaskResponse, Option<u32>)>, CliError> {
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let reporter = endpoint.reporter();
     let response = match args.explicit() {
         Some(request) => Some(reporter.claim(None, &request).await.map_err(report_error)?),
@@ -187,7 +216,6 @@ pub(super) async fn claim(
         .map_err(|error| CliError::Runtime(error.to_string()))?;
     let task_dir = home.worker_task_dir(&response.task_id);
     ensure_private_dir(&task_dir).map_err(|error| CliError::Runtime(error.to_string()))?;
-    let task_dir_text = task_dir.to_string_lossy().into_owned();
     let mut record = LocalTaskRecord::new(
         response.task_id.clone(),
         response.slot_id.clone(),
@@ -200,12 +228,8 @@ pub(super) async fn claim(
     store
         .register_if_absent(record)
         .map_err(|error| CliError::Runtime(error.to_string()))?;
-    // A previous claim may have persisted the local record before Round 1 or the Hub
-    // Begin acknowledgement; replaying the claim must idempotently open Round 1 and
-    // drain any pending lifecycle before reporting success.
-    begin_round(&store, &reporter, &response.task_id).await?;
-    let _ = task_dir_text;
-    Ok(Some(response))
+    let round = begin_round(&store, &reporter, &response.task_id).await?;
+    Ok(Some((response, round)))
 }
 
 fn progress_request(
@@ -238,7 +262,7 @@ pub(super) async fn report_progress_file(
     env: &Env<'_>,
     task_id: &TaskId,
 ) -> Result<ProgressReceipt, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
     let record = local_record(&store, task_id)?;
     let round = record
@@ -279,20 +303,31 @@ async fn send_progress(
             now,
         )
     });
-    let pending = PendingProgress {
-        round_number: round,
-        observed_at_ms,
-        sha256: snapshot.sha256.clone(),
-        report: snapshot.document.clone(),
-    };
+    if record.open_round().map(|open| open.number) != Some(round) {
+        return Err(CliError::Runtime(format!("unexpected Round {round}")));
+    }
+    if let Some(state) = record.round_progress(round) {
+        let digest = state
+            .pending
+            .as_ref()
+            .map(|pending| &pending.sha256)
+            .or(state.acked_sha256.as_ref());
+        if state.last_observed_ms.is_some_and(|previous| {
+            observed_at_ms < previous
+                || (observed_at_ms == previous && digest != Some(&snapshot.sha256))
+        }) {
+            return Err(CliError::Runtime("stale Progress observation".to_owned()));
+        }
+    }
+    let pending = PendingProgress::new(round, observed_at_ms, &snapshot);
+    let request = progress_request(round, observed_at_ms, snapshot.document)?;
     store
         .update(task_id, |record| {
             let state = record.round_progress_mut(round);
-            state.pending = Some(pending.clone());
+            state.pending = Some(pending);
             state.last_observed_ms = Some(observed_at_ms);
         })
         .map_err(|error| CliError::Runtime(error.to_string()))?;
-    let request = progress_request(round, observed_at_ms, snapshot.document)?;
     let receipt = reporter
         .post_progress(None, task_id, &request)
         .await
@@ -315,7 +350,7 @@ pub(super) async fn report_progress_steps(
     steps: Vec<ProgressStep>,
     observed_at_ms: Option<i64>,
 ) -> Result<ProgressReceipt, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
     let record = local_record(&store, task_id)?;
     let round = match round_number {
@@ -358,7 +393,7 @@ pub(super) async fn sync_result(
     env: &Env<'_>,
     task_id: &TaskId,
 ) -> Result<ResultReceipt, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
     let record = local_record(&store, task_id)?;
     let text = local_result_text(&record)?;
@@ -377,16 +412,28 @@ async fn send_task_result(
     let observed_at_ms =
         requested_stamp.unwrap_or_else(|| next_stamp(record.last_result_observed_ms, now));
     let pending = execution::PendingResult::new(observed_at_ms, text.clone());
-    store
-        .update(task_id, |record| {
-            record.last_result_observed_ms = Some(observed_at_ms);
-            record.result_pending = Some(pending.clone());
-        })
-        .map_err(|error| CliError::Runtime(error.to_string()))?;
     let request = ResultReportRequest {
         observed_at_ms,
         text: Some(text),
     };
+    request
+        .validate()
+        .map_err(|error| CliError::Usage(error.to_string()))?;
+    let digest = record
+        .result_pending
+        .as_ref()
+        .map_or(&record.result_acked_sha256, |value| &value.sha256);
+    if record.last_result_observed_ms.is_some_and(|previous| {
+        observed_at_ms < previous || (observed_at_ms == previous && digest != &pending.sha256)
+    }) {
+        return Err(CliError::Runtime("stale Result observation".to_owned()));
+    }
+    store
+        .update(task_id, |record| {
+            record.last_result_observed_ms = Some(observed_at_ms);
+            record.result_pending = Some(pending);
+        })
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
     let receipt = reporter
         .post_result(None, task_id, &request)
         .await
@@ -410,7 +457,7 @@ pub(super) async fn report_result(
     usage: Option<Usage>,
     observed_at_ms: Option<i64>,
 ) -> Result<String, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
     let record = local_record(&store, task_id)?;
     let reporter = endpoint.reporter();
@@ -454,7 +501,7 @@ pub(super) async fn attach(
     task_id: &TaskId,
     path: &str,
 ) -> Result<protocol::ArtifactUploadReceipt, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
     let record = local_record(&store, task_id)?;
     let artifact_id = generate_artifact_id();
@@ -485,7 +532,7 @@ pub(super) async fn link(
     url: &str,
     title: Option<String>,
 ) -> Result<protocol::LinkRegistrationReceipt, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
     let record = local_record(&store, task_id)?;
     let link_id = generate_link_id();
@@ -511,22 +558,89 @@ pub(super) async fn settle(
     outcome: SettleOutcome,
     round_override: Option<u32>,
 ) -> Result<Vec<LifecycleReceipt>, CliError> {
-    let (home, endpoint) = setup(env)?;
+    let (_lock, home, endpoint) = setup_locked(env)?;
     let store = open_store(&home)?;
+    let reporter = endpoint.reporter();
+    // A previous process may have lost the ACK for any prefix of the same operation.
+    // Replay the exact durable queue and only then decide what (if anything) remains.
+    let mut receipts = flush_lifecycle(&store, &reporter, task_id).await?;
     let record = local_record(&store, task_id)?;
-    let open_round = round_override.or(record.open_round().map(|round| round.number));
-    let now = protocol::now_ms();
     let (kind, diagnostic) = match outcome {
         SettleOutcome::Idle => (SettleOutcomeKind::Idle, None),
         SettleOutcome::Finished => (SettleOutcomeKind::Finished, None),
         SettleOutcome::Failed { diagnostic } => (SettleOutcomeKind::Failed, diagnostic),
     };
-    let events = settle_lifecycle_events(kind, open_round, None, diagnostic)
-        .map_err(|error| CliError::Runtime(error.to_owned()))?;
-    for event in events {
-        enqueue_lifecycle(&store, task_id, event, now)?;
+    let open_round = record.open_round().map(|round| round.number);
+    if let Some(requested) = round_override {
+        if record.rounds.last().map(|round| round.number) != Some(requested) {
+            return Err(CliError::Runtime(format!("unexpected Round {requested}")));
+        }
     }
-    flush_lifecycle(&store, &endpoint.reporter(), task_id).await
+    let task = claimed_task(&reporter, task_id).await?;
+    if task.rounds.current != open_round
+        || task.rounds.observed != record.rounds.last().map_or(0, |round| round.number)
+    {
+        return Err(CliError::Runtime(
+            "the local Round differs from the Hub".to_owned(),
+        ));
+    }
+    if record.finish_acked() || task.claim_released_at_ms.is_some() {
+        return match (kind, task.status) {
+            (SettleOutcomeKind::Finished, TaskStatus::Finished)
+            | (SettleOutcomeKind::Failed, TaskStatus::Failed) => Ok(receipts),
+            _ => Err(CliError::Runtime("the claim is not active".to_owned())),
+        };
+    }
+    if open_round.is_some()
+        && task.status == TaskStatus::Closing
+        && kind != SettleOutcomeKind::Failed
+    {
+        return Err(CliError::Runtime(
+            "cannot settle a closing Round idle".to_owned(),
+        ));
+    }
+    if open_round.is_none() && !record.rounds.is_empty() {
+        match kind {
+            SettleOutcomeKind::Idle
+                if matches!(task.status, TaskStatus::Idle | TaskStatus::Closing) =>
+            {
+                return Ok(receipts);
+            }
+            SettleOutcomeKind::Failed if task.status != TaskStatus::Failed => {
+                return Err(CliError::Runtime("cannot fail a settled Round".to_owned()));
+            }
+            SettleOutcomeKind::Finished if round_override.is_some() => {
+                return Err(CliError::Runtime(
+                    "the requested Round has already settled".to_owned(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let events = settle_lifecycle_events(kind, open_round, Some(task.status), diagnostic)
+        .map_err(|error| CliError::Runtime(error.to_owned()))?;
+    if let Some(LifecycleEvent::Terminated { diagnostic }) = events.first() {
+        if diagnostic.len() > protocol::MAX_FAILURE_DIAGNOSTIC_BYTES {
+            return Err(CliError::Usage(
+                "failure diagnostic exceeds 2 KiB".to_owned(),
+            ));
+        }
+    }
+    // Publish the entire plan in one task.json replacement: a crash cannot lose Finish
+    // between persisting a terminated settlement and its required claim release.
+    let now = protocol::now_ms();
+    store
+        .update(task_id, |record| {
+            for event in events {
+                if matches!(event, LifecycleEvent::Finish) {
+                    record.mark_finish_pending_at(now);
+                }
+                record.lifecycle.enqueue(event, now);
+            }
+        })
+        .map_err(|error| CliError::Runtime(error.to_string()))?;
+    receipts.extend(flush_lifecycle(&store, &reporter, task_id).await?);
+    Ok(receipts)
 }
 
 /// Execute one execution-local command over direct Hub HTTP when no Worker socket exists.
@@ -567,7 +681,8 @@ pub(super) async fn execute_local_direct<W: Write>(
             }
         }
         LocalCommand::ResultStatus { task_id } => {
-            let (home, endpoint) = setup(env)?;
+            let home = worker_home(env)?;
+            let endpoint = endpoint(env, &home)?;
             let store = open_store(&home)?;
             let record = local_record(&store, &task_id)?;
             let local = local_result_text(&record)?;
@@ -598,7 +713,8 @@ pub(super) async fn execute_local_direct<W: Write>(
             }
         }
         LocalCommand::ResultCheck { task_id } => {
-            let (home, _) = setup(env)?;
+            let home = worker_home(env)?;
+            endpoint(env, &home)?;
             let store = open_store(&home)?;
             let record = local_record(&store, &task_id)?;
             let local = read_result(&record.result_path());
@@ -638,7 +754,7 @@ pub(super) async fn execute_local_direct<W: Write>(
             task_id,
             artifact_id,
         } => {
-            let (_, endpoint) = setup(env)?;
+            let (_lock, _, endpoint) = setup_locked(env)?;
             endpoint
                 .reporter()
                 .delete_artifact(None, &task_id, &artifact_id)
@@ -673,7 +789,7 @@ pub(super) async fn execute_local_direct<W: Write>(
             }
         }
         LocalCommand::Unlink { task_id, link_id } => {
-            let (_, endpoint) = setup(env)?;
+            let (_lock, _, endpoint) = setup_locked(env)?;
             endpoint
                 .reporter()
                 .delete_link(None, &task_id, &link_id)
@@ -717,7 +833,7 @@ pub(super) async fn run_claim<W: Write>(
                     .map_err(|error| CliError::Runtime(error.to_string()))
             }
         }
-        Some(claim) => {
+        Some((claim, round)) => {
             if json {
                 crate::output::to_json(stdout, &claim)
                     .map_err(|error| CliError::Runtime(error.to_string()))
@@ -731,7 +847,7 @@ pub(super) async fn run_claim<W: Write>(
                     claim.task_id.clone(),
                     &claim.context,
                     claim.task.clone(),
-                    TaskRuntimeFacts::new(task_dir.to_string_lossy().into_owned(), Some(1)),
+                    TaskRuntimeFacts::new(task_dir.to_string_lossy().into_owned(), round),
                 );
                 stdout
                     .write_all(context.to_markdown().as_bytes())

@@ -20,6 +20,7 @@ mod owner;
 mod password_pty;
 mod prompts;
 mod prune;
+mod pull;
 mod restore;
 mod roles;
 mod schedules;
