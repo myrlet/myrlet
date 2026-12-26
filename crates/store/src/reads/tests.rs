@@ -122,24 +122,41 @@ fn definition(title: &str) -> protocol::TaskDefinition {
     serde_json::from_value(serde_json::json!({ "title": title, "prompt": "p" })).unwrap()
 }
 
+fn initialized_connection() -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    schema::initialize(&conn, false).unwrap();
+    conn
+}
+
+fn seed_held(
+    tx: &rusqlite::Transaction<'_>,
+    id: &TaskId,
+    root_task_id: &TaskId,
+    depth: u8,
+    definition: &protocol::TaskDefinition,
+    now_ms: i64,
+) {
+    crate::tasks::insert_task(
+        tx,
+        &crate::tasks::NewTask {
+            id,
+            root_task_id,
+            depth,
+            owner_worker_id: None,
+            created_by_worker_id: None,
+        },
+        definition,
+        now_ms,
+    )
+    .unwrap();
+}
+
 fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
     let tx = conn.unchecked_transaction().unwrap();
     for index in 0..count {
         let id = seed_id(prefix, index);
         let definition = definition("seeded");
-        crate::tasks::insert_task(
-            &tx,
-            &crate::tasks::NewTask {
-                id: &id,
-                root_task_id: &id,
-                depth: 1,
-                owner_worker_id: None,
-                created_by_worker_id: None,
-            },
-            &definition,
-            now_ms,
-        )
-        .unwrap();
+        seed_held(&tx, &id, &id, 1, &definition, now_ms);
         let row = crate::task_row::load_task(&tx, &id).unwrap();
         crate::tasks::transition_task(&tx, &row, TaskStatus::Queued, now_ms).unwrap();
     }
@@ -150,8 +167,7 @@ fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
 /// only crossing a parameter chunk (500 IDs) may add statements.
 #[test]
 fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 5, 1);
     let (small, small_count) = count_statements(&conn, |conn| {
         list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
@@ -181,8 +197,7 @@ fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
 /// counter is dropped, so the connection can be reused without a dangling callback.
 #[test]
 fn statement_trace_is_unregistered_when_the_closure_panics() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 1, 1);
 
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -208,8 +223,7 @@ fn statement_trace_is_unregistered_when_the_closure_panics() {
 
 #[test]
 fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 1, 1);
     let worker = WorkerId::new("0000000000000001").unwrap();
     conn.execute(
@@ -241,8 +255,7 @@ fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
 /// all Tasks share one `created_at_ms`, and reports the end of the queue.
 #[test]
 fn queued_scan_pages_every_task_once_in_keyset_order() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     // 205 Tasks at the same timestamp exercise the `id` tie-break of the keyset cursor.
     seed(&conn, 0, 205, 1);
 
@@ -278,19 +291,7 @@ fn seed_prioritized(
     let mut def = definition("prioritized");
     def.priority = priority;
     let tx = conn.unchecked_transaction().unwrap();
-    crate::tasks::insert_task(
-        &tx,
-        &crate::tasks::NewTask {
-            id,
-            root_task_id: id,
-            depth: 1,
-            owner_worker_id: None,
-            created_by_worker_id: None,
-        },
-        &def,
-        created_at_ms,
-    )
-    .unwrap();
+    seed_held(&tx, id, id, 1, &def, created_at_ms);
     let row = crate::task_row::load_task(&tx, id).unwrap();
     crate::tasks::transition_task(&tx, &row, TaskStatus::Queued, created_at_ms).unwrap();
     tx.commit().unwrap();
@@ -302,8 +303,7 @@ fn seed_prioritized(
 #[test]
 fn queued_scan_orders_priority_descending_then_fifo_and_skips_held() {
     use protocol::TaskPriority;
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     let low = test_id("C", 0);
     let normal_old = test_id("N", 0);
     let normal_new = test_id("N", 1);
@@ -320,19 +320,7 @@ fn queued_scan_orders_priority_descending_then_fifo_and_skips_held() {
     let mut blocked_def = definition("blocked");
     blocked_def.priority = TaskPriority::High;
     let tx = conn.unchecked_transaction().unwrap();
-    crate::tasks::insert_task(
-        &tx,
-        &crate::tasks::NewTask {
-            id: &blocked,
-            root_task_id: &blocked,
-            depth: 1,
-            owner_worker_id: None,
-            created_by_worker_id: None,
-        },
-        &blocked_def,
-        0,
-    )
-    .unwrap();
+    seed_held(&tx, &blocked, &blocked, 1, &blocked_def, 0);
     crate::tasks::insert_task_dependencies(
         &tx,
         &blocked,
@@ -396,8 +384,7 @@ fn inventory(capabilities: &[&str]) -> protocol::WorkerInventory {
 /// skipped Task that could hide an older eligible one.
 #[test]
 fn claimable_scan_propagates_a_corrupt_definition() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET definition_json = 'not json'", [])
         .unwrap();
@@ -419,8 +406,7 @@ fn claimable_scan_propagates_a_corrupt_definition() {
 /// which also carries the unused `claimed_context_json` column) cannot shift values.
 #[test]
 fn task_rows_are_read_by_column_name_not_position() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 1, 1);
     let id = seed_id(0, 0);
     let sql = format!("{} WHERE t.id = ?1", crate::task_row::full_select());
@@ -435,8 +421,7 @@ fn task_rows_are_read_by_column_name_not_position() {
 /// A stored status outside the canonical set is corrupt internal state, not client input.
 #[test]
 fn corrupt_task_status_is_an_internal_storage_error() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 1, 1);
     conn.execute("UPDATE tasks SET status = 'bogus'", [])
         .unwrap();
@@ -447,8 +432,7 @@ fn corrupt_task_status_is_an_internal_storage_error() {
 /// A stored identifier outside the canonical format is corrupt internal state, not input.
 #[test]
 fn corrupt_stored_task_id_is_an_internal_storage_error() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 1, 1);
     conn.execute(
         "UPDATE tasks SET id = 'not-canonical', root_task_id = 'not-canonical'",
@@ -464,25 +448,12 @@ fn corrupt_stored_task_id_is_an_internal_storage_error() {
 fn records_batch_dependency_edges_across_chunk_boundaries() {
     use protocol::TaskTreeDirection;
 
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     let tx = conn.unchecked_transaction().unwrap();
 
     let root = test_id("TREE", 0);
     let root_def = definition("root");
-    crate::tasks::insert_task(
-        &tx,
-        &crate::tasks::NewTask {
-            id: &root,
-            root_task_id: &root,
-            depth: 1,
-            owner_worker_id: None,
-            created_by_worker_id: None,
-        },
-        &root_def,
-        1,
-    )
-    .unwrap();
+    seed_held(&tx, &root, &root, 1, &root_def, 1);
 
     // One unfinished sibling dependency, so every child's `blockedBy` is non-empty.
     let dep = test_id("DEP", 0);
@@ -492,19 +463,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
         "parentTaskId": root.as_str(),
     }))
     .unwrap();
-    crate::tasks::insert_task(
-        &tx,
-        &crate::tasks::NewTask {
-            id: &dep,
-            root_task_id: &root,
-            depth: 2,
-            owner_worker_id: None,
-            created_by_worker_id: None,
-        },
-        &dep_def,
-        1,
-    )
-    .unwrap();
+    seed_held(&tx, &dep, &root, 2, &dep_def, 1);
     crate::tasks::transition_task(
         &tx,
         &crate::task_row::load_task(&tx, &dep).unwrap(),
@@ -524,19 +483,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
             "dependencies": [{ "taskId": dep.as_str() }],
         }))
         .unwrap();
-        crate::tasks::insert_task(
-            &tx,
-            &crate::tasks::NewTask {
-                id: &id,
-                root_task_id: &root,
-                depth: 2,
-                owner_worker_id: None,
-                created_by_worker_id: None,
-            },
-            &def,
-            1,
-        )
-        .unwrap();
+        seed_held(&tx, &id, &root, 2, &def, 1);
     }
     tx.commit().unwrap();
 
@@ -627,27 +574,14 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
 /// itself, so a future projection that regresses to one statement per relative fails here.
 #[test]
 fn related_summary_statement_count_is_fixed_within_a_chunk() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
 
     // A parent with N children; each child also declares the parent as a dependency, so both
     // the dependency and blocked-dependency projections have real rows to bind.
     let parent = test_id("PRNT", 0);
     let parent_def = definition("parent");
     let tx = conn.unchecked_transaction().unwrap();
-    crate::tasks::insert_task(
-        &tx,
-        &crate::tasks::NewTask {
-            id: &parent,
-            root_task_id: &parent,
-            depth: 1,
-            owner_worker_id: None,
-            created_by_worker_id: None,
-        },
-        &parent_def,
-        1,
-    )
-    .unwrap();
+    seed_held(&tx, &parent, &parent, 1, &parent_def, 1);
     tx.commit().unwrap();
 
     let add_children = |range: std::ops::Range<usize>| {
@@ -661,19 +595,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
                 "dependencies": [{ "taskId": parent.as_str() }],
             }))
             .unwrap();
-            crate::tasks::insert_task(
-                &tx,
-                &crate::tasks::NewTask {
-                    id: &id,
-                    root_task_id: &parent,
-                    depth: 2,
-                    owner_worker_id: None,
-                    created_by_worker_id: None,
-                },
-                &def,
-                1,
-            )
-            .unwrap();
+            seed_held(&tx, &id, &parent, 2, &def, 1);
         }
         tx.commit().unwrap();
     };
@@ -710,19 +632,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
     let tx = conn.unchecked_transaction().unwrap();
     for id in &full {
         let def = definition("page child");
-        crate::tasks::insert_task(
-            &tx,
-            &crate::tasks::NewTask {
-                id,
-                root_task_id: id,
-                depth: 1,
-                owner_worker_id: None,
-                created_by_worker_id: None,
-            },
-            &def,
-            0,
-        )
-        .unwrap();
+        seed_held(&tx, id, id, 1, &def, 0);
     }
     tx.commit().unwrap();
     let (page, page_count) =
@@ -742,19 +652,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
     let tx = conn.unchecked_transaction().unwrap();
     for id in beyond.iter().skip(crate::reads::PARAM_CHUNK) {
         let def = definition("overflow child");
-        crate::tasks::insert_task(
-            &tx,
-            &crate::tasks::NewTask {
-                id,
-                root_task_id: id,
-                depth: 1,
-                owner_worker_id: None,
-                created_by_worker_id: None,
-            },
-            &def,
-            0,
-        )
-        .unwrap();
+        seed_held(&tx, id, id, 1, &def, 0);
     }
     tx.commit().unwrap();
     let (overflow, overflow_count) =
@@ -770,8 +668,7 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
 /// columns; the same row parser still reads every column a full record selects.
 #[test]
 fn summary_reads_select_only_the_narrow_projection() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     seed(&conn, 0, 2, 1);
     let ids = vec![seed_id(0, 0), seed_id(0, 1)];
     for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
@@ -807,8 +704,7 @@ fn summary_reads_select_only_the_narrow_projection() {
 /// status agree across list/snapshot summaries, full records, and related reads.
 #[test]
 fn snapshot_record_and_related_projections_agree_on_shared_fields() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     let tx = conn.unchecked_transaction().unwrap();
     let root = test_id("TP", 0);
     let child = test_id("TP", 1);
@@ -819,19 +715,7 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
         (&root, 1, definition("root")),
         (&child, 2, child_definition),
     ] {
-        crate::tasks::insert_task(
-            &tx,
-            &crate::tasks::NewTask {
-                id,
-                root_task_id: &root,
-                depth,
-                owner_worker_id: None,
-                created_by_worker_id: None,
-            },
-            &def,
-            1,
-        )
-        .unwrap();
+        seed_held(&tx, id, &root, depth, &def, 1);
     }
     tx.commit().unwrap();
 
@@ -871,8 +755,7 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
 
 #[test]
 fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
-    let conn = Connection::open_in_memory().unwrap();
-    schema::initialize(&conn, false).unwrap();
+    let conn = initialized_connection();
     let tx = conn.unchecked_transaction().unwrap();
     let root = TaskId::new("0000000000000000").unwrap();
     let mut def = definition(&"树".repeat(256));
@@ -885,19 +768,7 @@ fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
         } else {
             "p".into()
         };
-        crate::tasks::insert_task(
-            &tx,
-            &crate::tasks::NewTask {
-                id: &id,
-                root_task_id: &root,
-                depth: if index == 0 { 1 } else { 2 },
-                owner_worker_id: None,
-                created_by_worker_id: None,
-            },
-            &def,
-            0,
-        )
-        .unwrap();
+        seed_held(&tx, &id, &root, if index == 0 { 1 } else { 2 }, &def, 0);
         expected.push(id);
     }
     tx.commit().unwrap();
