@@ -29,6 +29,8 @@ const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
   settings: vi.fn(),
   spaces: vi.fn(),
+  createCapability: vi.fn(),
+  deleteCapability: vi.fn(),
   task: vi.fn(),
   tree: vi.fn(),
   openEvents: vi.fn(),
@@ -53,6 +55,8 @@ vi.mock("../api/client", async (importOriginal) => {
     }
 
     async listCapabilities() { return { capabilities: [] }; }
+    createCapability = control.createCapability;
+    deleteCapability = control.deleteCapability;
 
     getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
       return control.snapshot(this, signal);
@@ -118,6 +122,8 @@ beforeEach(() => {
   control.snapshot.mockReset();
   control.settings.mockReset();
   control.spaces.mockReset();
+  control.createCapability.mockReset();
+  control.deleteCapability.mockReset();
   control.task.mockReset();
   control.tree.mockReset();
   control.openEvents.mockReset();
@@ -189,6 +195,36 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(control.openEvents).toHaveBeenCalledTimes(1);
     await connect(result);
     expect(result.current.restoreFailed).toBe(false);
+  });
+
+  it("keeps the replacement session when an old capability write returns 401", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const pending = deferred<never>();
+    control.createCapability.mockReturnValueOnce(pending.promise);
+    const write = result.current.capabilities.create({ name: "build", description: "Build" });
+    await connect(result);
+
+    const denied = new HubApiError(401, "Unauthorized", "previous session");
+    await act(async () => {
+      pending.reject(denied);
+      await expect(write).rejects.toBe(denied);
+    });
+    expect(result.current.session).not.toBeNull();
+    expect(result.current.connection).toBe("connected");
+  });
+
+  it("clears the active session when a capability removal returns 401", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const denied = new HubApiError(401, "Unauthorized", "current session");
+    control.deleteCapability.mockRejectedValueOnce(denied);
+    await act(async () => {
+      await expect(result.current.capabilities.remove("build")).rejects.toBe(denied);
+    });
+    expect(result.current.session).toBeNull();
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.connection).toBe("disconnected");
   });
 
   it("surfaces a Space catalog read failure without ending the session", async () => {
