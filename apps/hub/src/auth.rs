@@ -40,7 +40,7 @@ pub enum Caller {
 
 /// How a remote Admin request authenticated, retained for self-revocation and SSE
 /// revalidation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AdminCredential {
     /// `Authorization: Bearer <token>` for a per-device Admin CLI credential.
     Cli {
@@ -49,6 +49,18 @@ pub enum AdminCredential {
     },
     /// The shared `myrlet_admin` cookie carrying an opaque browser session credential.
     Web { session: String },
+}
+
+impl std::fmt::Debug for AdminCredential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cli { credential_id, .. } => f
+                .debug_struct("Cli")
+                .field("credential_id", credential_id)
+                .finish_non_exhaustive(),
+            Self::Web { .. } => f.write_str("Web { .. }"),
+        }
+    }
 }
 
 impl AdminCredential {
@@ -378,8 +390,28 @@ pub async fn revalidate_admin(
 
 #[cfg(test)]
 mod cookie_tests {
-    use super::web_cookie_token;
+    use super::{web_cookie_token, AdminCredential, ApiCaller, Caller};
     use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn caller_debug_omits_bearer_and_session() {
+        let marker = "credential-redaction-sentinel";
+        for credential in [
+            AdminCredential::Cli {
+                credential_id: "device".into(),
+                token: marker.into(),
+            },
+            AdminCredential::Web {
+                session: marker.into(),
+            },
+        ] {
+            let caller = Caller::Api(ApiCaller {
+                credential,
+                tier: protocol::ApiCredentialTier::Admin,
+            });
+            assert!(!format!("{caller:?} {caller:#?}").contains(marker));
+        }
+    }
 
     #[test]
     fn reads_the_admin_cookie_pair_among_other_cookies() {

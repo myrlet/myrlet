@@ -117,7 +117,11 @@ fn read_file_config(home: &MyrletHome) -> Result<FileConfig, ConfigError> {
     match std::fs::read_to_string(&path) {
         Ok(text) => serde_saphyr::from_str(&text).map_err(|error| ConfigError::Yaml {
             path,
-            message: error.to_string(),
+            // Display and Debug may include YAML source snippets and rejected scalars.
+            message: error.location().map_or_else(
+                || "invalid configuration".to_owned(),
+                |loc| format!("line {}, column {}", loc.line(), loc.column()),
+            ),
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(FileConfig::default()),
         Err(source) => Err(ConfigError::Io(source)),
