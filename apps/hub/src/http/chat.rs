@@ -74,18 +74,6 @@ fn mention_request_id(message_id: &str, target_task_id: &protocol::TaskId) -> St
     format!("chat_{message_id}_{target_task_id}")
 }
 
-/// Stable opaque message ID for one Space Chat create operation.
-///
-/// Deriving it from the caller-scoped idempotency scope keeps the message ID and every
-/// mention's deterministic `chat_<message_id>_<target_id>` request ID stable across a timeout
-/// retry, even after a Hub restart or a detached task that never committed its idempotency
-/// row. The caller-scoped idempotency record still owns the committed response replay.
-fn deterministic_message_id(caller: &str, key: &str) -> String {
-    let seed = format!("space_message.create:{}:{caller}:{key}", caller.len());
-    let digest = protocol::sha256_hex(seed.as_bytes());
-    format!("msg_{}", &digest[..32])
-}
-
 async fn deliver_mention(
     state: &HubState,
     caller: &Coordinator,
@@ -217,7 +205,6 @@ pub(crate) async fn create_space_message(
         store::chat::SpaceMessagePreparation::Replay(message) => return Ok(message),
         store::chat::SpaceMessagePreparation::Ready(plan) => plan,
     };
-    let message_id = deterministic_message_id(caller.idempotency_caller(), &key);
     let task_state = state.clone();
     let task_key = key;
     let task_caller = caller;
@@ -232,7 +219,7 @@ pub(crate) async fn create_space_message(
                     &task_state,
                     &task_caller,
                     &plan,
-                    &message_id,
+                    &plan.message_id,
                     resolution,
                     &provenance,
                 )
@@ -242,7 +229,7 @@ pub(crate) async fn create_space_message(
         let now_ms = now_ms();
         let (message, event, replay) = task_state
             .store
-            .space_message_record(task_key, task_caller, message_id, plan, deliveries, now_ms)
+            .space_message_record(task_key, task_caller, plan, deliveries, now_ms)
             .await?;
         let mut notifications = Vec::new();
         if !replay {
@@ -276,22 +263,5 @@ pub(crate) async fn create_space_message(
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::internal()),
         Err(_) => Err(ApiError::request_timeout()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::deterministic_message_id;
-
-    #[test]
-    fn chat_message_id_is_scoped_to_caller_and_idempotency_key() {
-        let id = deterministic_message_id("admin", "retry-key");
-        assert!(protocol::is_message_id(&id), "{id}");
-        assert_eq!(id, deterministic_message_id("admin", "retry-key"));
-        assert_ne!(id, deterministic_message_id("admin", "other-key"));
-        assert_ne!(
-            id,
-            deterministic_message_id("0000000000000000", "retry-key")
-        );
     }
 }

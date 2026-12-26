@@ -98,14 +98,7 @@ async fn record(
     now_ms: i64,
 ) -> protocol::SpaceMessage {
     store
-        .space_message_record(
-            key.into(),
-            caller,
-            protocol::generate_message_id(),
-            plan,
-            deliveries,
-            now_ms,
-        )
+        .space_message_record(key.into(), caller, plan, deliveries, now_ms)
         .await
         .unwrap()
         .0
@@ -723,7 +716,6 @@ async fn idempotency_replays_the_exact_message_and_conflicts_on_body_or_space_ch
         .space_message_record(
             "same-key".into(),
             caller.clone(),
-            protocol::generate_message_id(),
             plan.clone(),
             Vec::new(),
             T0 + 1,
@@ -738,14 +730,7 @@ async fn idempotency_replays_the_exact_message_and_conflicts_on_body_or_space_ch
     assert_eq!(first.space_id, space("general"));
 
     let (again, event, replay) = store
-        .space_message_record(
-            "same-key".into(),
-            caller.clone(),
-            protocol::generate_message_id(),
-            plan,
-            Vec::new(),
-            T0 + 2,
-        )
+        .space_message_record("same-key".into(), caller.clone(), plan, Vec::new(), T0 + 2)
         .await
         .unwrap();
     assert!(replay);

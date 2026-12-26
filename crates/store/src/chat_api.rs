@@ -20,12 +20,11 @@ store_facade! {
     space_message_record(
         key: String,
         caller: Coordinator,
-        message_id: String,
         plan: chat::SpaceMessagePreflight,
         deliveries: Vec<MessageDelivery>,
         now_ms: i64,
     ) -> (SpaceMessage, Option<protocol::HubEventEnvelope>, bool) {
-        chat::record(conn, &key, &caller, message_id, plan, deliveries, now_ms)
+        chat::record(conn, &key, &caller, plan, deliveries, now_ms)
     }
     space_message_list(
         caller: Coordinator,
