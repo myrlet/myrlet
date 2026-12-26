@@ -12,7 +12,7 @@ use super::helpers::{
 };
 
 use crate::common::rounds::{begin_first, settle_idle};
-use crate::common::task::manual_definition;
+use crate::common::task::{manual_definition, submit};
 use crate::common::worker::{other, pair_as, OTHER};
 
 fn set_draining(still: bool) -> WorkerUpdateRequest {
@@ -52,17 +52,9 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
     // Claim one Task before draining so an existing claim can keep reporting.
     let mut active_definition = manual_definition("active");
     active_definition.routing.required_capabilities = vec!["shell".into()];
-    let (active, _, _) = store
-        .create_task(
-            "active".into(),
-            active_definition,
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let active_id = submit(&store, "active", active_definition).await;
     store
-        .claim_task(worker(), claim(&active.id), T0)
+        .claim_task(worker(), claim(&active_id), T0)
         .await
         .unwrap();
 
@@ -107,15 +99,7 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
         .collect();
     assert_eq!(schedulable, vec![other_id.clone()]);
 
-    let (queued, _, _) = store
-        .create_task(
-            "queued".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let queued_id = submit(&store, "queued", definition("shell")).await;
 
     // A fresh draining Worker finds no claimable Task and cannot claim it; the other
     // eligible Worker can.
@@ -131,31 +115,31 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
         .unwrap();
     assert!(admin_detail.worker.draining);
     assert!(admin_detail.claimable_task_ids.is_empty());
-    let refused = store.claim_task(worker(), claim(&queued.id), T0).await;
+    let refused = store.claim_task(worker(), claim(&queued_id), T0).await;
     assert!(
         matches!(refused, Err(store::StoreError::InvalidTransition)),
         "a draining Worker must not claim: {refused:?}"
     );
     store
-        .claim_task(other(), claim(&queued.id), T0)
+        .claim_task(other(), claim(&queued_id), T0)
         .await
         .expect("another non-draining Worker claims the queued Task");
 
     // The existing claim keeps reporting while the Worker drains.
     store
-        .report_lifecycle(worker(), active.id.clone(), begin_first(T0 + 1), T0 + 1)
+        .report_lifecycle(worker(), active_id.clone(), begin_first(T0 + 1), T0 + 1)
         .await
         .unwrap();
     store
         .report_lifecycle(
             worker(),
-            active.id.clone(),
+            active_id.clone(),
             settle_idle(2, 1, T0 + 2),
             T0 + 2,
         )
         .await
         .unwrap();
-    let settled = store.get_task(active.id.clone()).await.unwrap();
+    let settled = store.get_task(active_id.clone()).await.unwrap();
     assert_eq!(settled.claimed_worker_id, Some(worker_id.clone()));
     assert_eq!(settled.status, TaskStatus::Idle);
 
@@ -177,17 +161,9 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
 
     // The active idle Task retains its Slot; a new Task on the free Slot is claimable at
     // once after clearing draining.
-    let (resumed, _, _) = store
-        .create_task(
-            "resumed".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let resumed_id = submit(&store, "resumed", definition("shell")).await;
     let resumed_claim = protocol::ClaimTaskRequest {
-        task_id: resumed.id.clone(),
+        task_id: resumed_id.clone(),
         slot_id: "slot-2".into(),
         executor_kind: None,
         capabilities: Vec::new(),
@@ -196,7 +172,7 @@ async fn a_draining_worker_claims_no_new_task_and_resumes_immediately() {
         .claim_task(worker(), resumed_claim, T0)
         .await
         .expect("clearing draining restores claims immediately");
-    assert_eq!(committed.task_id, resumed.id);
+    assert_eq!(committed.task_id, resumed_id);
     assert_eq!(committed.slot_id.as_str(), "slot-2");
 
     let online: HashSet<_> = [worker_id.clone()].into_iter().collect();
@@ -258,16 +234,8 @@ async fn draining_replays_an_owned_claim_explicitly_and_through_claim_next() {
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
 
-    let (task, _, _) = store
-        .create_task(
-            "active".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    let request = claim(&task.id);
+    let task_id = submit(&store, "active", definition("shell")).await;
+    let request = claim(&task_id);
     let (first, _) = store
         .claim_task(worker(), request.clone(), T0)
         .await
@@ -298,16 +266,8 @@ async fn draining_replays_an_owned_claim_explicitly_and_through_claim_next() {
     assert!(event.is_none());
 
     // A different queued Task is still refused for fresh admission while draining.
-    let (queued, _, _) = store
-        .create_task(
-            "queued".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
-    let refused = store.claim_task(worker(), claim(&queued.id), T0 + 4).await;
+    let queued_id = submit(&store, "queued", definition("shell")).await;
+    let refused = store.claim_task(worker(), claim(&queued_id), T0 + 4).await;
     assert!(
         matches!(refused, Err(store::StoreError::InvalidTransition)),
         "{refused:?}"
@@ -342,15 +302,7 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
 
-    let (task, _, _) = store
-        .create_task(
-            "cancelled-while-claimed".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let task_id = submit(&store, "cancelled-while-claimed", definition("shell")).await;
     let next = ClaimNextRequest {
         slot_id: Some("slot-1".into()),
         executor_kind: None,
@@ -361,12 +313,12 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
         .await
         .unwrap()
         .expect("initial claim-next");
-    assert_eq!(claimed.task_id, task.id);
+    assert_eq!(claimed.task_id, task_id);
 
     store
         .cancel_task(
             "cancel-retained".into(),
-            task.id.clone(),
+            task_id.clone(),
             CancelTaskRequest { reason: None },
             store::access::Coordinator::Admin,
             T0 + 1,
@@ -374,7 +326,7 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
         .await
         .unwrap();
     assert_eq!(
-        store.get_task(task.id.clone()).await.unwrap().status,
+        store.get_task(task_id.clone()).await.unwrap().status,
         TaskStatus::Cancelled
     );
 
@@ -385,18 +337,18 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
         .await
         .unwrap()
         .expect("retained terminal claim is replayed");
-    assert_eq!(replayed.task_id, task.id);
+    assert_eq!(replayed.task_id, task_id);
     let (replayed_explicit, _) = store
-        .claim_task(worker(), claim(&task.id), T0 + 3)
+        .claim_task(worker(), claim(&task_id), T0 + 3)
         .await
         .expect("explicit replay recovers the retained terminal claim");
-    assert_eq!(replayed_explicit.task_id, task.id);
+    assert_eq!(replayed_explicit.task_id, task_id);
 
     // Confirmed Finish releases the retained claim and frees the Slot.
     store
         .report_lifecycle(
             worker(),
-            task.id.clone(),
+            task_id.clone(),
             protocol::LifecycleReport {
                 seq: 1,
                 observed_at_ms: T0 + 4,
@@ -406,15 +358,7 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
         )
         .await
         .unwrap();
-    let (replacement, _, _) = store
-        .create_task(
-            "replacement".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let replacement_id = submit(&store, "replacement", definition("shell")).await;
     let (new_claim, _) = store
         .claim_next(
             worker(),
@@ -428,5 +372,5 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
         .await
         .unwrap()
         .expect("released Slot accepts the next Task");
-    assert_eq!(new_claim.task_id, replacement.id);
+    assert_eq!(new_claim.task_id, replacement_id);
 }

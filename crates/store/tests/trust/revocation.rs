@@ -13,6 +13,7 @@ use store::{HubStore, StoreError};
 use super::helpers::{
     approve, claim, connect, definition, inventory, list_capability, pair, set_policy, T0,
 };
+use crate::common::task::submit;
 use crate::common::worker::{pair_as, OTHER};
 
 fn tier(tier: PermissionTier) -> WorkerUpdateRequest {
@@ -157,17 +158,9 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
 
-    let (task, _, _) = store
-        .create_task(
-            "execute".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let task_id = submit(&store, "execute", definition("shell")).await;
     store
-        .claim_task(worker_id.clone(), claim(&task.id), T0)
+        .claim_task(worker_id.clone(), claim(&task_id), T0)
         .await
         .unwrap();
 
@@ -176,7 +169,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     store
         .report_lifecycle(
             worker_id.clone(),
-            task.id.clone(),
+            task_id.clone(),
             LifecycleReport {
                 seq: 1,
                 observed_at_ms: T0,
@@ -190,61 +183,61 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
         .await
         .unwrap();
     store
-        .record_progress(worker_id.clone(), task.id.clone(), progress(1), T0)
+        .record_progress(worker_id.clone(), task_id.clone(), progress(1), T0)
         .await
         .unwrap();
 
     store.revoke_worker(worker_id.clone(), T0).await.unwrap();
 
     let report = store
-        .record_progress(worker_id.clone(), task.id.clone(), progress(2), T0)
+        .record_progress(worker_id.clone(), task_id.clone(), progress(2), T0)
         .await;
     assert!(
         matches!(report, Err(StoreError::Unauthorized)),
         "{report:?}"
     );
     let result = store
-        .record_result(worker_id.clone(), task.id.clone(), result(2), T0)
+        .record_result(worker_id.clone(), task_id.clone(), result(2), T0)
         .await;
     assert!(
         matches!(result, Err(StoreError::Unauthorized)),
         "{result:?}"
     );
     let finish = store
-        .report_lifecycle(worker_id.clone(), task.id.clone(), finish(), T0)
+        .report_lifecycle(worker_id.clone(), task_id.clone(), finish(), T0)
         .await;
     assert!(
         matches!(finish, Err(StoreError::Unauthorized)),
         "{finish:?}"
     );
     let activity = store
-        .record_activity(worker_id.clone(), task.id.clone(), activity(), T0)
+        .record_activity(worker_id.clone(), task_id.clone(), activity(), T0)
         .await;
     assert!(
         matches!(activity, Err(StoreError::Unauthorized)),
         "{activity:?}"
     );
     let cancellation = store
-        .record_cancellation_report(worker_id.clone(), cancellation(&task.id), T0)
+        .record_cancellation_report(worker_id.clone(), cancellation(&task_id), T0)
         .await;
     assert!(
         matches!(cancellation, Err(StoreError::Unauthorized)),
         "{cancellation:?}"
     );
     let read = store
-        .worker_result(worker_id.clone(), task.id.clone())
+        .worker_result(worker_id.clone(), task_id.clone())
         .await;
     assert!(matches!(read, Err(StoreError::Unauthorized)), "{read:?}");
     assert!(
         store
-            .worker_task_read(worker_id.clone(), task.id.clone())
+            .worker_task_read(worker_id.clone(), task_id.clone())
             .await
             .unwrap()
             .is_none(),
         "a revoked Worker's retained claim grants no read visibility"
     );
     let missing = TaskId::new("0000000000000000").unwrap();
-    for id in [&task.id, &missing] {
+    for id in [&task_id, &missing] {
         let claim = store.claim_task(worker_id.clone(), claim(id), T0).await;
         assert!(
             matches!(claim, Err(StoreError::Unauthorized)),
@@ -258,7 +251,7 @@ async fn a_revoked_worker_can_no_longer_report_on_its_claim() {
     }
 
     // Nothing was committed after revocation.
-    let stored = store.get_task(task.id).await.unwrap();
+    let stored = store.get_task(task_id).await.unwrap();
     assert_eq!(stored.status, TaskStatus::Running);
     assert_eq!(stored.cancel_state, None);
 }
@@ -301,17 +294,9 @@ async fn missing_tasks_and_foreign_claims_are_indistinguishable_for_reports() {
     let (worker_id, _credential) = pair(&store).await;
     connect(&store, inventory(&["shell"])).await;
     approve(&store).await;
-    let (task, _, _) = store
-        .create_task(
-            "execute".into(),
-            definition("shell"),
-            store::access::Coordinator::Admin,
-            T0,
-        )
-        .await
-        .unwrap();
+    let task_id = submit(&store, "execute", definition("shell")).await;
     store
-        .claim_task(worker_id, claim(&task.id), T0)
+        .claim_task(worker_id, claim(&task_id), T0)
         .await
         .unwrap();
     let (other_worker, _) = pair_as(&store, OTHER).await;
@@ -319,7 +304,7 @@ async fn missing_tasks_and_foreign_claims_are_indistinguishable_for_reports() {
     let dir = tempfile::tempdir().unwrap();
     let artifact_root = dir.path().join("artifacts");
 
-    for id in [&task.id, &missing] {
+    for id in [&task_id, &missing] {
         let call = store
             .record_progress(other_worker.clone(), id.clone(), progress(1), T0)
             .await;
