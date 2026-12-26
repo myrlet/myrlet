@@ -17,7 +17,7 @@ const INDEX: &str = "/index.html";
 
 /// Strict same-origin policy: no inline scripts, no framing, no third-party origins.
 const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
-style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; \
 connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 /// `GET`/`HEAD` fallback for every path the API router does not claim.

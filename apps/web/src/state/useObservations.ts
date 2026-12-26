@@ -68,7 +68,6 @@ async function recentRounds(client: HubClient, task: SnapshotTaskSummary, signal
 export function useObservations(client: HubClient | null, tasks: readonly SnapshotTaskSummary[], hours: number, connected: boolean) {
   const cache = useRef(new Map<string, { version: string; data: Observation }>());
   const inFlight = useRef(new Map<string, { version: string; controller: AbortController }>());
-  const sessionAbort = useRef(new AbortController());
   const [rows, setRows] = useState(new Map<string, Observation>());
   const [retry, setRetry] = useState(0);
   const wanted = useMemo(() => {
@@ -83,21 +82,15 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
   }, [tasks, hours]);
 
   useEffect(() => {
-    sessionAbort.current.abort();
-    sessionAbort.current = new AbortController();
-    for (const entry of inFlight.current.values()) entry.controller.abort();
-    inFlight.current.clear();
     cache.current.clear();
     setRows(new Map());
-  }, [client]);
-
-  useEffect(() => {
+    // The map already owns all live reads; a session listener per read would retain
+    // completed controllers until the entire session ended.
     return () => {
-      sessionAbort.current.abort();
       for (const entry of inFlight.current.values()) entry.controller.abort();
       inFlight.current.clear();
     };
-  }, []);
+  }, [client]);
 
   useEffect(() => {
     if (!client || !connected) return;
@@ -150,9 +143,6 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
         const version = wantedVersions.get(t.id)!;
         if (cache.current.get(t.id)?.version === version || inFlight.current.has(t.id)) continue;
         const controller = new AbortController();
-        const onSessionAbort = () => controller.abort();
-        sessionAbort.current.signal.addEventListener("abort", onSessionAbort, { once: true });
-        if (sessionAbort.current.signal.aborted) controller.abort();
         const { signal } = controller;
         inFlight.current.set(t.id, { version, controller });
         const old = cache.current.get(t.id);
