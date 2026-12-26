@@ -203,15 +203,7 @@ async fn authentication_runs_before_any_body_is_parsed() {
     assert_eq!(malformed.0, 401, "{}", malformed.1);
     assert_eq!(malformed.1["error"], "Unauthorized");
 
-    let unknown_query = hub
-        .request(
-            "GET",
-            "/v1/inbox?bogus=1",
-            Some("not-a-credential"),
-            None,
-            None,
-        )
-        .await;
+    let unknown_query = hub.get_as("/v1/inbox?bogus=1", "not-a-credential").await;
     assert_eq!(unknown_query.0, 401);
 }
 
@@ -354,27 +346,13 @@ async fn owner_reads_shared_inbox_and_answers_through_existing_task_append() {
     assert_eq!(page.0, 200, "{}", page.1);
     assert_eq!(page.1["messages"].as_array().unwrap().len(), 1);
     let detail = hub
-        .request(
-            "GET",
-            &format!("/v1/inbox/{message_id}"),
-            Some(&owner_credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/inbox/{message_id}"), &owner_credential)
         .await;
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert!(detail.1.get("answer").is_none());
     assert!(detail.1.get("withdrawnAtMs").is_none());
 
-    let summary = hub
-        .request(
-            "GET",
-            "/v1/inbox/summary",
-            Some(&owner_credential),
-            None,
-            None,
-        )
-        .await;
+    let summary = hub.get_as("/v1/inbox/summary", &owner_credential).await;
     assert_eq!(summary.0, 200, "{}", summary.1);
     assert_eq!(summary.1["tasks"][0]["taskId"], task_id);
     assert_eq!(summary.1["tasks"][0]["pendingDecisionCount"], 1);
@@ -464,15 +442,7 @@ async fn owner_reads_shared_inbox_and_answers_through_existing_task_append() {
     assert_eq!(marked.0, 200, "{}", marked.1);
     assert!(marked.1["readAtMs"].is_i64());
     assert_eq!(marked.1["answer"]["choiceId"], "publish");
-    let summary = hub
-        .request(
-            "GET",
-            "/v1/inbox/summary",
-            Some(&owner_credential),
-            None,
-            None,
-        )
-        .await;
+    let summary = hub.get_as("/v1/inbox/summary", &owner_credential).await;
     assert_eq!(summary.0, 200, "{}", summary.1);
     assert!(summary.1["tasks"].as_array().unwrap().is_empty());
 
@@ -744,13 +714,7 @@ async fn withdrawal_is_sender_only_and_blocks_late_answers() {
     assert_eq!(late.0, 409, "{}", late.1);
     assert_eq!(late.1["error"], "InboxWithdrawn");
     let detail = hub
-        .request(
-            "GET",
-            &format!("/v1/inbox/{message_id}"),
-            Some(&owner_credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/inbox/{message_id}"), &owner_credential)
         .await;
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(detail.1["withdrawnAtMs"], stamp);
@@ -889,15 +853,7 @@ async fn summary_is_bounded_across_pages_and_routine_notices_never_pending() {
     assert_eq!(summary_after.1["tasks"][0]["pendingDecisionCount"], 1);
 
     for query in ["?limit=0", "?limit=101", "?cursor=nope", "?bogus=1"] {
-        let bad = hub
-            .request(
-                "GET",
-                &format!("/v1/inbox/summary{query}"),
-                Some(ADMIN),
-                None,
-                None,
-            )
-            .await;
+        let bad = hub.get_admin(&format!("/v1/inbox/summary{query}")).await;
         assert_eq!(bad.0, 400, "{query}: {}", bad.1);
         assert_eq!(bad.1["error"], "InvalidInput", "{query}: {}", bad.1);
     }
@@ -1127,13 +1083,7 @@ async fn listing_is_bounded_newest_first_and_rejects_bad_queries() {
     assert!(key(&messages[0]) > key(&messages[1]));
     let cursor = page.1["nextCursor"].as_str().unwrap().to_owned();
     let second = hub
-        .request(
-            "GET",
-            &format!("/v1/inbox?limit=2&cursor={cursor}"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/inbox?limit=2&cursor={cursor}"), &credential)
         .await;
     assert_eq!(second.0, 200, "{}", second.1);
     assert_eq!(second.1["messages"].as_array().unwrap().len(), 1);
@@ -1417,13 +1367,7 @@ async fn demotion_during_inflight_append_still_commits_accepted_answer() {
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(detail.1["answer"]["text"], "accepted before demotion");
     let denied = hub
-        .request(
-            "GET",
-            &format!("/v1/inbox/{message_id}"),
-            Some(&owner_credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/inbox/{message_id}"), &owner_credential)
         .await;
     assert_eq!(denied.0, 403, "{}", denied.1);
 }
@@ -1476,13 +1420,7 @@ async fn revocation_during_inflight_append_still_commits_accepted_answer() {
     assert_eq!(detail.0, 200, "{}", detail.1);
     assert_eq!(detail.1["answer"]["text"], "accepted before revocation");
     let denied = hub
-        .request(
-            "GET",
-            &format!("/v1/inbox/{message_id}"),
-            Some(&owner_credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/inbox/{message_id}"), &owner_credential)
         .await;
     assert_eq!(denied.0, 401, "{}", denied.1);
 }

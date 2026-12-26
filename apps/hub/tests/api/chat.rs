@@ -187,25 +187,16 @@ async fn passive_space_chat_posts_persist_without_waking_any_task_or_touching_in
         .await;
     assert_eq!(second.0, 201, "{}", second.1);
     let page = hub
-        .request(
-            "GET",
-            "/v1/spaces/general/messages?limit=1",
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as("/v1/spaces/general/messages?limit=1", &credential)
         .await;
     assert_eq!(page.0, 200, "{}", page.1);
     assert_eq!(page.1["messages"].as_array().unwrap().len(), 1);
     assert_eq!(page.1["messages"][0]["id"], second.1["id"]);
     let cursor = page.1["nextCursor"].as_str().expect("next page cursor");
     let earlier = hub
-        .request(
-            "GET",
+        .get_as(
             &format!("/v1/spaces/general/messages?before={cursor}"),
-            Some(&credential),
-            None,
-            None,
+            &credential,
         )
         .await;
     assert_eq!(earlier.0, 200, "{}", earlier.1);
@@ -213,13 +204,7 @@ async fn passive_space_chat_posts_persist_without_waking_any_task_or_touching_in
     assert!(earlier.1["nextCursor"].is_null());
     for query in ["limit=51", "before=not-a-cursor", "unknown=1"] {
         let rejected = hub
-            .request(
-                "GET",
-                &format!("/v1/spaces/general/messages?{query}"),
-                Some(&credential),
-                None,
-                None,
-            )
+            .get_as(&format!("/v1/spaces/general/messages?{query}"), &credential)
             .await;
         assert_eq!(rejected.0, 400, "{query}: {}", rejected.1);
     }
@@ -386,13 +371,7 @@ async fn timed_out_chat_retry_reuses_one_message_and_request_id_with_one_append(
     // No second Append frame is sent, and the timeline contains one message.
     assert_no_control_frame(&mut target_socket).await;
     let page = hub
-        .request(
-            "GET",
-            "/v1/spaces/general/messages",
-            Some(&sender_credential),
-            None,
-            None,
-        )
+        .get_as("/v1/spaces/general/messages", &sender_credential)
         .await;
     assert_eq!(page.0, 200, "{}", page.1);
     assert_eq!(page.1["messages"].as_array().unwrap().len(), 1);
@@ -467,15 +446,7 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
     assert_eq!(inbox.0, 200, "{}", inbox.1);
     assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 1);
     assert_eq!(inbox.1["messages"][0]["id"], message_id);
-    let chat = hub
-        .request(
-            "GET",
-            "/v1/spaces/general/messages",
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
+    let chat = hub.get_as("/v1/spaces/general/messages", &credential).await;
     assert_eq!(chat.0, 200, "{}", chat.1);
     assert_eq!(chat.1["messages"].as_array().unwrap().len(), 1);
     assert_eq!(chat.1["messages"][0]["inInbox"], true);
@@ -547,15 +518,7 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
     assert_eq!(legacy.0, 201, "{}", legacy.1);
     let inbox = hub.get_admin("/v1/inbox").await;
     assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 2);
-    let chat = hub
-        .request(
-            "GET",
-            "/v1/spaces/general/messages",
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
+    let chat = hub.get_as("/v1/spaces/general/messages", &credential).await;
     assert_eq!(chat.1["messages"].as_array().unwrap().len(), 3);
     assert!(chat.1["messages"]
         .as_array()
@@ -777,15 +740,7 @@ async fn chat_decision_answer_via_inbox_round_trips_into_the_space_timeline() {
     assert_eq!(status, 200, "{}", answered);
     assert_eq!(answered["answer"]["choiceId"], "go");
 
-    let chat = hub
-        .request(
-            "GET",
-            "/v1/spaces/general/messages",
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
+    let chat = hub.get_as("/v1/spaces/general/messages", &credential).await;
     assert_eq!(chat.0, 200, "{}", chat.1);
     assert_eq!(chat.1["messages"][0]["id"], message_id);
     assert_eq!(chat.1["messages"][0]["answer"]["choiceId"], "go");
@@ -867,27 +822,15 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     // A Worker without a read grant cannot list the restricted Space; Admin and an
     // Owner-tier Worker can.
     let hidden = hub
-        .request(
-            "GET",
-            "/v1/spaces/ops/messages",
-            Some(&sender_credential),
-            None,
-            None,
-        )
+        .get_as("/v1/spaces/ops/messages", &sender_credential)
         .await;
     assert_eq!(hidden.0, 404, "{}", hidden.1);
     assert_eq!(hub.get_admin("/v1/spaces/ops/messages").await.0, 200);
     hub.set_tier(&sender_worker, "owner").await;
     assert_eq!(
-        hub.request(
-            "GET",
-            "/v1/spaces/ops/messages",
-            Some(&sender_credential),
-            None,
-            None
-        )
-        .await
-        .0,
+        hub.get_as("/v1/spaces/ops/messages", &sender_credential)
+            .await
+            .0,
         200
     );
     hub.set_tier(&sender_worker, "worker").await;

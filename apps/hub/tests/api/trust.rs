@@ -109,13 +109,7 @@ async fn worker_eligibility_reports_real_fleet_diagnostics() {
         .await;
 
     let (status, body) = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{task_id}/eligibility"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{task_id}/eligibility"), &credential)
         .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["taskId"], task_id);
@@ -141,15 +135,7 @@ async fn the_policy_defaults_on_and_is_admin_only() {
 
     // Even an owner-tier Worker cannot read or change system security configuration.
     hub.set_tier(&worker_id, "owner").await;
-    let worker_read = hub
-        .request(
-            "GET",
-            "/v1/settings/security-trust",
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
+    let worker_read = hub.get_as("/v1/settings/security-trust", &credential).await;
     assert_eq!(worker_read.0, 403, "{}", worker_read.1);
     assert_eq!(worker_read.1["requiredTier"], "admin");
     let denied = hub
@@ -422,13 +408,7 @@ async fn worker_list_and_detail_shapes_follow_the_documented_tier_split() {
     assert!(admin_detail.1["claimableTaskIds"].is_array());
 
     let owner_detail = hub
-        .request(
-            "GET",
-            &format!("/v1/workers/{worker_id}"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/workers/{worker_id}"), &credential)
         .await;
     assert_eq!(owner_detail.0, 200, "{}", owner_detail.1);
     assert!(owner_detail.1.get("createdAtMs").is_none());
