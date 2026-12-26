@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { TaskReadResponse, TaskRecord, TaskTreeResponse } from "../api/types";
-import { makeTaskRecord, makeSnapshot } from "../test/fixtures";
+import { deferred, makeTaskRecord, makeSnapshot } from "../test/fixtures";
 import { useTaskDetail } from "./useTaskDetail";
 
 afterEach(cleanup);
@@ -42,17 +42,16 @@ function treeOf(task: TaskRecord): TaskTreeResponse {
   };
 }
 
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve: (value: T) => void;
-}
+function renderTaskDetail(task: TaskRecord) {
+  const getTask = vi.fn(async () => readOf(task));
+  const getTree = vi.fn(async () => treeOf(task));
+  const client = detailClient({ getTask, getTaskTree: getTree });
+  const clientRef = { current: client };
 
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-  return { promise, resolve };
+  const { result } = renderHook(() =>
+    useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
+  );
+  return { result, getTask, getTree };
 }
 
 describe("useTaskDetail background refresh ordering", () => {
@@ -122,14 +121,7 @@ describe("useTaskDetail read path", () => {
       depth: 1,
       task: { title: "child" },
     });
-    const getTask = vi.fn(async () => readOf(child));
-    const getTree = vi.fn(async () => treeOf(child));
-    const client = detailClient({ getTask, getTaskTree: getTree });
-    const clientRef = { current: client };
-
-    const { result } = renderHook(() =>
-      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
-    );
+    const { result, getTask, getTree } = renderTaskDetail(child);
     await act(async () => {
       await result.current.selectTask("child");
     });
@@ -150,14 +142,7 @@ describe("useTaskDetail read path", () => {
 
   it("skips the tree read for an invalidation that cannot change hierarchy", async () => {
     const task = makeTaskRecord("task-1", { task: { title: "record" } });
-    const getTask = vi.fn(async () => readOf(task));
-    const getTree = vi.fn(async () => treeOf(task));
-    const client = detailClient({ getTask, getTaskTree: getTree });
-    const clientRef = { current: client };
-
-    const { result } = renderHook(() =>
-      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
-    );
+    const { result, getTask, getTree } = renderTaskDetail(task);
     await act(async () => {
       await result.current.selectTask(task.id);
     });
@@ -305,14 +290,7 @@ describe("useTaskDetail read path", () => {
 
   it("keeps the foreground spinner off while a background read is in flight", async () => {
     const task = makeTaskRecord("t1", { task: { title: "t1" } });
-    const getTask = vi.fn(async () => readOf(task));
-    const getTree = vi.fn(async () => treeOf(task));
-    const client = detailClient({ getTask, getTaskTree: getTree });
-    const clientRef = { current: client };
-
-    const { result } = renderHook(() =>
-      useTaskDetail({ clientRef, onAuthFailure: vi.fn() }),
-    );
+    const { result, getTask } = renderTaskDetail(task);
     await act(async () => {
       await result.current.selectTask("t1");
     });

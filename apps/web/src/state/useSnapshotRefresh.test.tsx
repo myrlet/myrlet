@@ -13,28 +13,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { GlobalSnapshot } from "../api/types";
+import { deferred, type Deferred } from "../test/fixtures";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
-
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((settle, fail) => {
-    resolve = settle;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
 
 function snapshot(generatedAtMs: number): GlobalSnapshot {
   return {
