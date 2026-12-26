@@ -581,6 +581,17 @@
 }
 @container reader (max-width: 670px) {
   .activity-waterfall { grid-template-columns: minmax(0, 1fr); }
+  .activity-waterfall .activity-wf-list {
+    max-height: clamp(160px, 30dvh, 320px);
+    overflow-y: auto;
+    scroll-padding-top: var(--control-compact);
+  }
+  .activity-wf-axis {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-surface);
+  }
 }
 .activity-wf-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .activity-wf-axis {

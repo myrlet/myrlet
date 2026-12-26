@@ -607,6 +607,8 @@
 }
 .workspace-stage > .workspace-drawer.inbox-bench[data-left] { left: var(--dock-left); right: auto; }
 .workspace-stage > .workspace-drawer.inbox-bench[data-folded] {
+  bottom: auto;
+  height: auto;
   width: max-content;
   container-type: normal;
   max-width: calc(100% - var(--dock-left) - var(--dock-right));

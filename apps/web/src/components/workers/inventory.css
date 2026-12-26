@@ -437,8 +437,16 @@
 .runtime-part .capability-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .worker-active-task-list .worker-claim { grid-template-columns: 3ch minmax(0, 1fr) auto; }
 .worker-slot-identity, .claim-fact, .claim-counts, .claim-counts > span { display: inline-flex; align-items: center; gap: var(--space-1); }
+.worker-access button.hub-pill {
+  min-height: var(--control-compact);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .slot-harness-glyph,
 .slot-model-glyph {
+  min-width: var(--control-compact);
+  min-height: var(--control-compact);
   position: relative;
   z-index: 1;
   display: inline-grid;
