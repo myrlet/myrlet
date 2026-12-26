@@ -885,159 +885,41 @@ impl UpdateArgs {
                 !self.worker_config.set_executor_models.is_empty(),
             ),
         ];
-        let (form, inapplicable): (&str, Vec<_>) =
-            match &self.target {
-                Target::Message(_) => (
-                    "update message:<id>",
-                    vec![
-                        file,
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Task(_) => (
-                    "update <task-id>",
-                    vec![
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Worker(_) => (
-                    "update worker:<id>",
-                    vec![
-                        key,
-                        file,
-                        expected_revision,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Space(_) => (
-                    "update space:<id>",
-                    vec![key, file, expected_revision, tier, draining, auto_approve],
-                ),
-                Target::Prompt(_) => (
-                    "update prompt:<id>",
-                    vec![
-                        key,
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Document(_) => (
-                    "update doc:<id>",
-                    vec![
-                        key,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Policy => (
-                    "update policy",
-                    vec![
-                        key,
-                        file,
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Settings => (
-                    "update settings",
-                    vec![
-                        key,
-                        file,
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Schedule(_) => (
-                    "update schedule:<id>",
-                    vec![
-                        expected_revision,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::Role(_) => (
-                    "update role:<name>",
-                    vec![key, name, tier, draining, auto_approve, grant_worker, access, revoke_worker],
-                ),
-                Target::Webhook(_) => (
-                    "update webhook:<id>",
-                    vec![
-                        key,
-                        file,
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                Target::WorkerConfig => (
-                    "update worker-config",
-                    vec![
-                        key,
-                        file,
-                        expected_revision,
-                        name,
-                        tier,
-                        draining,
-                        auto_approve,
-                        grant_worker,
-                        access,
-                        revoke_worker,
-                    ],
-                ),
-                other => return Err(unsupported(
-                    "update",
-                    other,
-                    "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, settings, or worker-config",
-                )),
-            };
+        // The first rejected flag is observable, so all update forms share this order.
+        let common_flags = [
+            key,
+            file,
+            expected_revision,
+            name,
+            tier,
+            draining,
+            auto_approve,
+            grant_worker,
+            access,
+            revoke_worker,
+        ];
+        let (form, allowed): (&str, &[(&str, bool)]) = match &self.target {
+            Target::Message(_) => ("update message:<id>", &[key]),
+            Target::Task(_) => ("update <task-id>", &[key, file]),
+            Target::Worker(_) => ("update worker:<id>", &[name, tier, draining]),
+            Target::Space(_) => (
+                "update space:<id>",
+                &[name, grant_worker, access, revoke_worker],
+            ),
+            Target::Prompt(_) => ("update prompt:<id>", &[file]),
+            Target::Document(_) => ("update doc:<id>", &[file, expected_revision]),
+            Target::Policy => ("update policy", &[auto_approve]),
+            Target::Settings => ("update settings", &[]),
+            Target::Schedule(_) => ("update schedule:<id>", &[key, file, name]),
+            Target::Role(_) => ("update role:<name>", &[file, expected_revision]),
+            Target::Webhook(_) => ("update webhook:<id>", &[]),
+            Target::WorkerConfig => ("update worker-config", &[]),
+            other => return Err(unsupported(
+                "update",
+                other,
+                "<task-id>, message:<id>, worker:<id>, space:<id>, prompt:<id>, role:<name>, doc:<id>, schedule:<id>, webhook:<id>, policy, settings, or worker-config",
+            )),
+        };
         if matches!(self.target, Target::WorkerConfig) {
             if let Some((flag, _)) = task
                 .iter()
@@ -1085,6 +967,10 @@ impl UpdateArgs {
                 ],
             )?;
         }
+        let inapplicable: Vec<_> = common_flags
+            .into_iter()
+            .filter(|flag| !allowed.contains(flag))
+            .collect();
         reject(form, &inapplicable)?;
         if !matches!(self.target, Target::Settings) {
             reject(form, &settings_flags)?;
