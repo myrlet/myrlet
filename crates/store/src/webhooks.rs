@@ -245,22 +245,7 @@ fn decode_meta(
 }
 
 fn read_meta(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMeta> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-        row.get(10)?,
-        row.get(11)?,
-        row.get(12)?,
-        row.get(13)?,
-    ))
+    row.try_into()
 }
 
 fn load_meta(

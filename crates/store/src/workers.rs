@@ -85,18 +85,7 @@ const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, dra
      inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms";
 
 fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-    ))
+    row.try_into()
 }
 
 fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
