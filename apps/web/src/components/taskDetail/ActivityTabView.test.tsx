@@ -51,6 +51,13 @@ function makeActivityState(items: readonly ActivityItem[]): TaskActivityState {
   };
 }
 
+function renderFinishedActivity(id: string, items: readonly ActivityItem[], activityCount: number) {
+  const task = makeTaskRecord(id, { status: "finished", activityCount });
+  return render(
+    <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
+  );
+}
+
 /**
  * One item per Activity kind, exercising every typed payload the UI must render. `seq` has gaps
  * (3 and 8) exactly as the Hub may serve them.
@@ -137,13 +144,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   });
 
   it("renders every Activity kind, counts Harness and tool errors, and filters the shared buckets", () => {
-    const task = makeTaskRecord("task-kinds", {
-      status: "finished",
-      activityCount: allKinds.length,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-kinds", allKinds, allKinds.length);
 
     expect(optionText("errors")).toContain("2");
     expect(screen.getByRole("button", { name: "2 errors" })).toBeTruthy();
@@ -193,10 +194,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   });
 
   it("renders a tool call generically from its native name, input, output and duration", () => {
-    const task = makeTaskRecord("task-tool", { status: "finished", activityCount: allKinds.length });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-tool", allKinds, allKinds.length);
     const row = container.querySelector<HTMLElement>('li[data-seq="1"]') as HTMLElement;
     // Collapsed: the native name and a one-line input preview, plus the reported duration.
     expect(row.querySelector(".log-tool")?.textContent).toBe("Bash");
@@ -271,10 +269,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   });
 
   it("renders an oversized item as its own omitted kind and points to the archive", () => {
-    const task = makeTaskRecord("task-omitted", { status: "finished", activityCount: allKinds.length });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-omitted", allKinds, allKinds.length);
     const row = container.querySelector<HTMLElement>('li[data-seq="10"]') as HTMLElement;
     expect(row.getAttribute("data-kind")).toBe("omitted");
     expect(row.getAttribute("data-error")).toBeNull();
@@ -286,13 +281,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   });
 
   it("opens the full-width search field from the compact search icon", () => {
-    const task = makeTaskRecord("task-search-open", {
-      status: "finished",
-      activityCount: allKinds.length,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-search-open", allKinds, allKinds.length);
 
     expect(screen.queryByRole("searchbox", { name: "Search Activity" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
@@ -314,13 +303,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   });
 
   it("searches typed fields such as tool input, tool output, and background task descriptions", () => {
-    const task = makeTaskRecord("task-search", {
-      status: "finished",
-      activityCount: allKinds.length,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-search", allKinds, allKinds.length);
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
     const search = screen.getByRole("searchbox", { name: "Search Activity" });
     const shownSeqs = (): string[] =>
@@ -361,13 +344,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       { seq: 1, kind: "reasoning", data: { status: "completed" } },
       { seq: 2, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
-    const task = makeTaskRecord("task-reasoning", {
-      status: "finished",
-      activityCount: 3,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-reasoning", items, 3);
     const topLevel = container.querySelectorAll(".activity-list > li");
     expect(topLevel).toHaveLength(2);
     expect(container.querySelector(".activity-reasoning-group")?.textContent).toContain("2 reasoning steps · no summary supplied");
@@ -395,13 +372,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       { seq: 5, kind: "reasoning", data: { status: "completed" } },
       { seq: 6, kind: "reasoning", data: { status: "completed" } },
     ];
-    const task = makeTaskRecord("task-reasoning-empty-groups", {
-      status: "finished",
-      activityCount: items.length,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-reasoning-empty-groups", items, items.length);
 
     // Two empty groups (0–1, 5–6); the nonempty and single-empty rows stay flat.
     expect(container.querySelectorAll(".activity-reasoning-group")).toHaveLength(2);
@@ -418,10 +389,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
   });
 
   it("keeps jumps and bulk actions in the sticky bar", () => {
-    const task = makeTaskRecord("task-icon-actions", { status: "finished", activityCount: allKinds.length });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(allKinds)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-icon-actions", allKinds, allKinds.length);
     expect(screen.getByRole("button", { name: "Top" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Bottom" })).toBeTruthy();
     const toggle = screen.getByRole("button", { name: "Expand all" });
@@ -450,13 +418,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       { seq: 2, kind: "reasoning", data: { status: "completed" } },
       { seq: 3, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
-    const task = makeTaskRecord("task-reasoning-forms", {
-      status: "finished",
-      activityCount: 4,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-reasoning-forms", items, 4);
 
     // Only the two consecutive empty blocks collapse; the supplied summary
     // keeps its own row and all three observations remain in order.
@@ -543,13 +505,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       },
       { seq: 1, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
-    const task = makeTaskRecord("task-reasoning-blank", {
-      status: "finished",
-      activityCount: 2,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-reasoning-blank", items, 2);
     const row = container.querySelector<HTMLElement>('li[data-seq="0"]');
     expect(row?.textContent).toContain("No summary supplied");
     fireEvent.click(row?.querySelector(".activity-toggle") as Element);
@@ -562,13 +518,7 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
       { seq: 0, kind: "message", data: { role: "assistant", status: "completed", text: "Done" } },
       { seq: 1, kind: "toolCall", data: { status: "completed", name: "Bash", input: { command: "ls" } } },
     ];
-    const task = makeTaskRecord("task-no-reasoning", {
-      status: "finished",
-      activityCount: 2,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("task-no-reasoning", items, 2);
     expect(container.querySelector('[data-kind="reasoning"]')).toBeNull();
     expect(container.textContent).not.toContain("No summary supplied");
   });
@@ -1077,10 +1027,7 @@ describe("ActivityTabView issue 355 presentation", () => {
         data: { taskId: "bg-bare", status: "completed", reportedStatus: "timed_out" },
       },
     ];
-    const task = makeTaskRecord("failed-background", { status: "finished", activityCount: items.length });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("failed-background", items, items.length);
     const row = (seq: number) => container.querySelector<HTMLElement>(`li[data-seq="${seq}"]`);
     const shownSeqs = (): string[] =>
       Array.from(container.querySelectorAll("li.activity-row"), (element) => element.getAttribute("data-seq") ?? "");
@@ -1199,10 +1146,7 @@ describe("ActivityTabView issue 355 presentation", () => {
       data: { status: "completed", name: "Bash", input: { command: "ls" } },
     };
     const items = [hidden, second, summary, tool];
-    const task = makeTaskRecord("compact-reasoning", { status: "finished", activityCount: 4 });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("compact-reasoning", items, 4);
     expect(container.textContent).not.toContain("SECRET_");
 
     const group = container.querySelector(".activity-reasoning-group");
@@ -1335,13 +1279,7 @@ describe("ActivityTabView historical message placeholders", () => {
         data: { role: "assistant", status: "running", text: "" },
       },
     ];
-    const task = makeTaskRecord("legacy-placeholders", {
-      status: "finished",
-      activityCount: items.length,
-    });
-    const { container } = render(
-      <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} />,
-    );
+    const { container } = renderFinishedActivity("legacy-placeholders", items, items.length);
     const shownSeqs = (): string[] =>
       Array.from(
         container.querySelectorAll("li.activity-row"),
