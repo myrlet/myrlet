@@ -694,9 +694,9 @@
 .card-eta { margin-left: auto; color: var(--text-secondary); font-size: var(--card-meta); }
 .unlock-weight { color: var(--accent); white-space: nowrap; }
 .triage-footer .card-reference {
-  position: relative; display: block; min-width: 0; flex: 0 1 auto;
+  position: relative; display: inline-flex; align-items: center; min-width: 0; min-height: 24px; flex: 0 1 auto;
   color: var(--text-muted); font-size: inherit; text-align: left; background: transparent;
-  border: none; padding: 0; cursor: pointer; white-space: nowrap;
+  border: none; padding: 2px 0; cursor: pointer; white-space: nowrap;
 }
 .card-reference:hover { text-decoration: underline; }
 /* Extend actions toward the clipped card edges. Keep the title, metrics

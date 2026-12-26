@@ -23,6 +23,7 @@ afterEach(() => {
   cleanup();
   useWorkspaceStore.getState().resetWorkspaceUi();
   window.history.replaceState(null, "", "/");
+  window.localStorage.clear();
   vi.useRealTimers();
 });
 
@@ -975,7 +976,8 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   const open = screen.getByRole("button", { name: "Board and Memory" });
   fireEvent.click(open);
   await screen.findByText("Read the board");
-  expect(canvas.hasAttribute("inert")).toBe(true);
+  expect(screen.getByRole("dialog", { name: "Board & Memory" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Expand fullscreen" }));
   expect(screen.getByRole("region", { name: "Board & Memory" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(open.closest("[inert]")).toBeTruthy();
@@ -984,7 +986,6 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
   expect(screen.queryByRole("region", { name: "Board & Memory" })).toBeNull();
   expect(view.container.querySelector(".workspace-split")).toBe(canvas);
-  expect(canvas.hasAttribute("inert")).toBe(false);
   expect(canvas.getAttribute("data-projection")).toBe("workers");
 });
 

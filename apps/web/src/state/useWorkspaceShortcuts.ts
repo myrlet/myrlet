@@ -54,6 +54,12 @@ export function useWorkspaceShortcuts({
         case "?":
           state.openOverlay("shortcuts");
           break;
+        case "1":
+          state.setLayoutMode("topology");
+          break;
+        case "2":
+          state.setLayoutMode("workers");
+          break;
         case "0":
           atlasRef.current?.resetZoom();
           break;

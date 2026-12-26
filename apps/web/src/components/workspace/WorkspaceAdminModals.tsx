@@ -37,6 +37,7 @@ export function WorkspaceAdminModals({
   readonly onCopyText: (label: string, text: string) => void;
 }) {
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
+  const openWorkersWorkbench = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const canInspectAdmin = hub.adminAuthorization === "confirmed" && !!hub.clientRef.current;
   const navValue = useMemo(() => {
     if (!surface || !SETTINGS_SURFACES.has(surface)) return null;
@@ -83,6 +84,7 @@ export function WorkspaceAdminModals({
             returnFocusRef={settingsTriggerRef}
             onClose={onClose}
             onCopyText={onCopyText}
+            onInspectPrompts={() => openOverlay("prompts")}
           />
         )}
 
@@ -102,6 +104,7 @@ export function WorkspaceAdminModals({
             capabilities={hub.capabilities}
             canManage={canWrite}
             workers={hub.workers}
+            onInspectWorkers={() => openWorkersWorkbench()}
             returnFocusRef={settingsTriggerRef}
           />
         )}
@@ -114,6 +117,7 @@ export function WorkspaceAdminModals({
             client={hub.clientRef.current}
             canManage={canWrite}
             taskCountsBySpace={new Map(spaces.map((s) => [s.id, s.taskCount]))}
+            onInspectWorkers={(spaceId) => openWorkersWorkbench(undefined, spaceId)}
             onMutated={() => void hub.refreshSnapshot()}
             returnFocusRef={settingsTriggerRef}
           />

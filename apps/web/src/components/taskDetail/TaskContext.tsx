@@ -238,10 +238,22 @@ export function TaskContext({
             </button>
           </div>
         )}
-        {task.status === "draft" && <div className="draft-timing">
-          <CalendarClock size={15} aria-hidden />
-          Manual trigger
-        </div>}
+        {task.status === "draft" && (
+          <div className="draft-timing flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5">
+              <CalendarClock size={15} aria-hidden />
+              Manual trigger
+            </span>
+            <button
+              type="button"
+              className="bench-copy mono"
+              title={`myrlet update task:${task.id} --status queued`}
+              onClick={() => onCopyText("Enqueue command", `myrlet update task:${task.id} --status queued`)}
+            >
+              <Copy size={11} aria-hidden /> Copy CLI
+            </button>
+          </div>
+        )}
         {onOpenPlan && plan && plan.knownSteps > 0 && (
           <ProgressTrail key={plan.number} plan={plan} overview={!!overviewRounds} onOpen={onOpenPlan} />
         )}

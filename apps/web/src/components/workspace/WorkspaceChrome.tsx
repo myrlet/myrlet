@@ -3,7 +3,7 @@
 import { IconButton } from "../../shared/ui/Button";
 import { GlidingPill } from "../../shared/ui/GlidingPill";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, CircleAlert, GitBranch, Inbox, Layers, MessageSquare, Search, WifiOff } from "lucide-react";
+import { BookOpen, CircleAlert, Cpu, GitBranch, Inbox, Layers, MessageSquare, Search, WifiOff, X } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
@@ -226,6 +226,33 @@ export function WorkspaceChrome({
               isolated={isolated}
               onClearIsolation={onClearIsolation}
             />
+            {workerToken !== null && (
+              <span className="island-token">
+                <Cpu size={11} strokeWidth={1.75} aria-hidden="true" />
+                <span className="island-token-label">{workerToken}</span>
+                <button
+                  type="button"
+                  className="island-token-clear"
+                  aria-label={`Clear ${workerToken}`}
+                  onClick={onClearWorker}
+                >
+                  <X size={10} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </span>
+            )}
+            {isolated && (
+              <span className="island-token" data-tone="isolate">
+                <span className="island-token-label">Lineage isolated</span>
+                <button
+                  type="button"
+                  className="island-token-clear"
+                  aria-label="Clear lineage isolation"
+                  onClick={onClearIsolation}
+                >
+                  <X size={10} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </span>
+            )}
           </div>
         )}
         </div>

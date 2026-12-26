@@ -26,10 +26,10 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
 
   return (
     <>
-      {/* D. Execution Backends & Models */}
-      <section className="runtime-part" aria-label="Execution backends">
+      {/* D. Harnesses & Models */}
+      <section className="runtime-part" aria-label="Harnesses">
         <header className="worker-section-head">
-          <span className="worker-section-title">Execution backends</span>
+          <span className="worker-section-title">Harnesses</span>
           {executors.length > 0 ? <span className="worker-section-note tabular">{executors.length}</span> : null}
         </header>
         {executors.length === 0 ? (
@@ -115,8 +115,8 @@ export function WorkerFacts({ worker }: Pick<WorkerFactsProps, "worker">) {
 
 export function Enrollment({ worker, detail, detailStatus, detailError, onRetryDetail }: WorkerFactsProps) {
   return (
-    <div className="fleet-enrollment text-xs text-muted" aria-label="Enrollment and access">
-      {APPROVAL_LABELS[worker.approval]} · Enrolled{" "}
+    <div className="fleet-enrollment text-xs text-muted" aria-label="Pairing and access">
+      {APPROVAL_LABELS[worker.approval]} · Paired{" "}
       <span
         data-worker-detail="enrolled"
         title={detail?.createdAtMs == null ? undefined : formatTimestamp(detail.createdAtMs)}

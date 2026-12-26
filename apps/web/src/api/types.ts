@@ -1023,6 +1023,28 @@ export interface RoleListResponse {
   roles: RoleRecord[];
 }
 
+type WebhookSource = "static" | "dynamic";
+
+export interface WebhookRecord {
+  id: string;
+  url: string;
+  events: string[];
+  spaceId: SpaceId | null;
+  taskId: TaskId | null;
+  workerId: WorkerId | null;
+  enabled: boolean;
+  hasSecret: boolean;
+  hasBearerToken: boolean;
+  headerNames: string[];
+  source: WebhookSource;
+  createdAtMs: number | null;
+  updatedAtMs: number | null;
+}
+
+export interface WebhookListResponse {
+  webhooks: WebhookRecord[];
+}
+
 export interface WebhookTestResponse {
   webhookId: string;
   eventId: string;
@@ -1153,6 +1175,7 @@ interface BlockingDependency {
 export interface CreateEnrollmentCodeRequest {
   ttlSeconds?: number | null;
   suggestedWorkerId?: WorkerId | null;
+  autoApprove?: boolean;
 }
 
 /** `POST /v1/enrollment-codes` response. */
@@ -1160,6 +1183,7 @@ export interface CreateEnrollmentCodeResponse {
   enrollmentCode: string;
   expiresAtMs: number;
   suggestedWorkerId: WorkerId | null;
+  autoApprove?: boolean;
 }
 
 /** `POST /v1/workers/{id}/rotate` response. */
@@ -1187,15 +1211,27 @@ export interface ErrorResponse {
   revision?: number;
 }
 
-/** One newly issued per-device Admin CLI credential; the secret is returned once. */
+export type ApiCredentialTier = "admin" | "owner" | "readonly";
+
+/** `POST /v1/admin/credentials` request body; both fields are optional. */
+export interface IssueAdminCredentialRequest {
+  tier?: ApiCredentialTier;
+  label?: string;
+}
+
+/** One newly issued per-device CLI/API credential; the secret is returned once. */
 export interface IssueAdminCredentialResponse {
   credentialId: string;
   credential: string;
+  tier?: ApiCredentialTier;
+  label?: string | null;
 }
 
-/** One issued Admin CLI credential; never carries token material. */
+/** One issued CLI/API credential; never carries token material. */
 export interface AdminCredentialSummary {
   credentialId: string;
+  tier?: ApiCredentialTier;
+  label?: string | null;
   createdAtMs: number;
 }
 

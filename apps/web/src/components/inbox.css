@@ -96,6 +96,18 @@
   transition: opacity var(--duration-fast) var(--ease-out);
 }
 .inbox-item:is(:hover, :focus-within, [data-open]) .inbox-task-short { opacity: 1; }
+.inbox-quick-read {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  inset-block-end: var(--space-2);
+  width: 26px;
+  height: 26px;
+  opacity: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+.inbox-item:is(:hover, :focus-within) .inbox-quick-read { opacity: 1; }
 .inbox-content { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
 @media (prefers-reduced-motion: no-preference) {
   .inbox-content { animation: inbox-reveal var(--duration-fast) var(--ease-out); }

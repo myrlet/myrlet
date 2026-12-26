@@ -50,3 +50,32 @@ it("describes unified Standard Webhooks receipts across static, test, and dynami
   expect(description.textContent).toContain("dynamic MCP Events subscriptions");
   expect(description.textContent).toContain("most recent 50 completed receipts");
 });
+
+it("lists configured webhooks with headerNames alongside hasSecret and hasBearerToken", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listWebhookDeliveries").mockResolvedValue({ deliveries: [] });
+  vi.spyOn(client, "listWebhooks").mockResolvedValue({
+    webhooks: [
+      {
+        id: "openclaw-ops",
+        url: "https://hooks.example.test/myrlet",
+        events: ["task.failed", "inbox.decision.created"],
+        spaceId: null,
+        taskId: null,
+        workerId: null,
+        enabled: true,
+        hasSecret: true,
+        hasBearerToken: true,
+        headerNames: ["X-Custom-Auth", "X-Tenant"],
+        source: "dynamic",
+        createdAtMs: 1000,
+        updatedAtMs: 2000,
+      },
+    ],
+  });
+  render(<WebhooksPanel client={client} canTest failSession={vi.fn()} onClose={vi.fn()} returnFocusRef={{ current: null }} />);
+  expect(await screen.findByText("openclaw-ops")).toBeTruthy();
+  expect(screen.getByText("HMAC secret")).toBeTruthy();
+  expect(screen.getByText("Bearer token")).toBeTruthy();
+  expect(screen.getByText("Headers: X-Custom-Auth, X-Tenant")).toBeTruthy();
+});

@@ -40,6 +40,10 @@ export interface PromptPreviewProps {
   readonly unsavedDraft?: string;
   /** Report draft changes (`null` clears the in-memory draft). */
   readonly onDraftChange?: (text: string | null) => void;
+  readonly effectiveOpen?: boolean;
+  readonly effectiveLoading?: boolean;
+  readonly effectiveParts?: readonly { label: string; promptName: string; text: string }[] | null;
+  readonly onToggleEffective?: () => void;
   readonly onCopyText: (label: string, text: string) => void;
   readonly onSave: (text: string) => Promise<boolean>;
   readonly onDelete: () => Promise<boolean>;
@@ -106,6 +110,10 @@ export function PromptPreview(props: PromptPreviewProps) {
     actionError,
     unsavedDraft,
     onDraftChange,
+    effectiveOpen = false,
+    effectiveLoading = false,
+    effectiveParts = null,
+    onToggleEffective,
     onCopyText,
     onSave,
     onDelete,
@@ -252,21 +260,34 @@ export function PromptPreview(props: PromptPreviewProps) {
             )}
           </div>
         </div>
-        {!editing && record ? (
+        {!editing && (record || onToggleEffective) ? (
           <div
             className="prompts-preview-tools"
             style={confirmDelete ? { display: "none" } : undefined}
           >
-            <button
-              type="button"
-              className="prompts-copy-btn"
-              onClick={() => onCopyText(`Prompt ${selection.promptName}`, record.text)}
-              title="Copy prompt text"
-            >
-              <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
-              <span>Copy</span>
-            </button>
-            {canManage ? (
+            {onToggleEffective && (
+              <button
+                type="button"
+                className="prompts-copy-btn"
+                aria-pressed={effectiveOpen}
+                onClick={onToggleEffective}
+                title="Preview combined Hub → Scope delivery order"
+              >
+                <span>{effectiveOpen ? "Single scope" : "Effective preview"}</span>
+              </button>
+            )}
+            {record && (
+              <button
+                type="button"
+                className="prompts-copy-btn"
+                onClick={() => onCopyText(`Prompt ${selection.promptName}`, record.text)}
+                title="Copy prompt text"
+              >
+                <Copy size={12} strokeWidth={1.75} aria-hidden="true" />
+                <span>Copy</span>
+              </button>
+            )}
+            {record && canManage ? (
               <>
                 <button
                   type="button"
@@ -406,6 +427,30 @@ export function PromptPreview(props: PromptPreviewProps) {
               {saving ? "Deleting…" : "Delete"}
             </Button>
           </div>
+        </div>
+      ) : effectiveOpen ? (
+        <div className="prompts-preview-content">
+          {effectiveLoading ? (
+            <p className="prompts-empty">Loading effective prompt chain…</p>
+          ) : !effectiveParts || effectiveParts.length === 0 ? (
+            <p className="prompts-empty">No configured prompts in this chain.</p>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {effectiveParts.map((part, idx) => (
+                <section key={part.promptName} className="flex flex-col gap-2">
+                  <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5 text-[length:var(--type-meta)] text-[var(--text-muted)]">
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      {idx + 1}. {part.label}
+                    </span>
+                    <span className="mono">{part.promptName}</span>
+                  </header>
+                  <Suspense fallback={<pre className="prompts-raw-text">{part.text}</pre>}>
+                    <ResultMarkdown markdown={part.text} />
+                  </Suspense>
+                </section>
+              ))}
+            </div>
+          )}
         </div>
       ) : (
         <div className="prompts-preview-content">

@@ -89,4 +89,48 @@ describe("AdminAccessPanel", () => {
     expect(document.activeElement).toBe(trigger);
     expect(hub.revokeAdminCredential).not.toHaveBeenCalled();
   });
+
+  it("supports scoped tier & label issuance, lists them, and provides a secret-free CLI login snippet", async () => {
+    const onCopyText = vi.fn();
+    const hub = client({
+      issueAdminCredential: vi.fn().mockResolvedValue({
+        credentialId: "adm_ro1",
+        credential: "adm_ro1.super-secret-token",
+        tier: "readonly",
+        label: "CI observer",
+      }),
+      listAdminCredentials: vi.fn().mockResolvedValue({
+        credentials: [
+          { credentialId: "adm_ro1", tier: "readonly", label: "CI observer", createdAtMs: 10 },
+        ],
+      }),
+    });
+    render(
+      <AdminAccessPanel
+        open
+        baseUrl="https://hub.example.test"
+        onCopyText={onCopyText}
+        onClose={() => {}}
+        client={hub as never}
+      />,
+    );
+    expect(await screen.findByText("adm_ro1")).toBeTruthy();
+    expect(screen.getByText("CI observer")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Credential tier"), { target: { value: "readonly" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. MacBook Air"), { target: { value: "x".repeat(65) } });
+    expect(screen.getByRole("alert").textContent).toContain("64 UTF-8 bytes");
+    expect((screen.getByRole("button", { name: /issue credential/i }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByPlaceholderText("e.g. MacBook Air"), { target: { value: "CI observer" } });
+    fireEvent.click(screen.getByRole("button", { name: /issue credential/i }));
+    await waitFor(() =>
+      expect(hub.issueAdminCredential).toHaveBeenCalledWith({ tier: "readonly", label: "CI observer" }),
+    );
+    const loginCmd = await screen.findByTestId("cli-login-command");
+    expect(loginCmd.textContent).toBe("myrlet login --hub-url https://hub.example.test");
+    expect(loginCmd.textContent).not.toContain("super-secret-token");
+    fireEvent.click(screen.getByRole("button", { name: /copy login command/i }));
+    expect(onCopyText).toHaveBeenCalledWith("CLI login command", "myrlet login --hub-url https://hub.example.test");
+  });
 });

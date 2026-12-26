@@ -1,6 +1,6 @@
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { useEffect, useState, type RefObject } from "react";
-import { Shield } from "lucide-react";
+import { ArrowUpRight, Shield } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { RoleRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -10,11 +10,12 @@ import { MasterDetail } from "../../shared/ui/PanelLayout";
 import { SettingsDialog, PropertyList } from "../../shared/ui/SettingsDialog";
 import { CommandBlock } from "../CommandBlock";
 
-export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
+export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onInspectPrompts }: {
   clientRef: RefObject<HubClient | null>;
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   onCopyText: (label: string, text: string) => void;
+  onInspectPrompts?: () => void;
 }) {
   const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [selection, selectRole] = useState<string>();
@@ -81,7 +82,25 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText }: {
             </header>
             <PropertyList items={[
               ["Default Space", selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>],
-              ["Linked Named Prompt", selectedRole.promptKey ? <span className="mono">{selectedRole.promptKey}</span> : <span className="text-muted">None</span>],
+              ["Linked Named Prompt", selectedRole.promptKey ? (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span className="mono">{selectedRole.promptKey}</span>
+                  {onInspectPrompts && (
+                    <button type="button" className="task-section-link" onClick={onInspectPrompts}>
+                      Inspect Prompts <ArrowUpRight size={12} aria-hidden />
+                    </button>
+                  )}
+                </span>
+              ) : (
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span className="text-muted">None</span>
+                  {onInspectPrompts && (
+                    <button type="button" className="task-section-link" onClick={onInspectPrompts}>
+                      Inspect Prompts <ArrowUpRight size={12} aria-hidden />
+                    </button>
+                  )}
+                </span>
+              )],
               ["Harness / Model", <span className="mono">{selectedRole.routing.preferredExecutorKind ?? "default"}
                 {selectedRole.execution.preferredModel && ` · ${selectedRole.execution.preferredModel}`}</span>],
               ["Completion Policy", selectedRole.execution.completionPolicy ?? "auto"],

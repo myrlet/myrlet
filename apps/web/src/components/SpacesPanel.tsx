@@ -11,7 +11,7 @@
 import { Button } from "../shared/ui/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { FolderKanban } from "lucide-react";
+import { ArrowUpRight, FolderKanban } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
@@ -30,6 +30,7 @@ export interface SpacesPanelProps {
   /** Space catalog writes are Admin-only; the list itself is read-only otherwise. */
   readonly canManage: boolean;
   readonly taskCountsBySpace?: ReadonlyMap<string, number>;
+  readonly onInspectWorkers?: (spaceId: string) => void;
   readonly onMutated?: () => void;
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
@@ -59,6 +60,7 @@ export function SpacesPanel({
   client,
   canManage,
   taskCountsBySpace,
+  onInspectWorkers,
   onMutated,
   returnFocusRef,
 }: SpacesPanelProps) {
@@ -353,37 +355,50 @@ export function SpacesPanel({
                     )}
                   </div>
 
-                  {canManage && !isEditing && (
+                  {!isEditing && (
                     <>
                       <div
                         className="settings-row-confirm"
                         style={isConfirmingDelete ? { display: "none" } : undefined}
                       >
-                        <Button
-                          variant="ghost"
-                          onClick={() => {
-                            closeDeleteConfirm();
-                            setEditingId(space.id);
-                            setEditingName(space.name);
-                          }}
-                          disabled={rowBusy}
-                        >
-                          Rename
-                        </Button>
-                        {!isGeneral && (
+                        {onInspectWorkers && (
                           <Button
                             variant="ghost"
-                            onClick={(event) => {
-                              setEditingId(null);
-                              openDeleteConfirm(space.id, event.currentTarget);
-                            }}
-                            disabled={rowBusy}
+                            size="sm"
+                            onClick={() => onInspectWorkers(space.id)}
                           >
-                            Delete
+                            Workers <ArrowUpRight size={12} aria-hidden />
                           </Button>
                         )}
+                        {canManage && (
+                          <>
+                            <Button
+                              variant="ghost"
+                              onClick={() => {
+                                closeDeleteConfirm();
+                                setEditingId(space.id);
+                                setEditingName(space.name);
+                              }}
+                              disabled={rowBusy}
+                            >
+                              Rename
+                            </Button>
+                            {!isGeneral && (
+                              <Button
+                                variant="ghost"
+                                onClick={(event) => {
+                                  setEditingId(null);
+                                  openDeleteConfirm(space.id, event.currentTarget);
+                                }}
+                                disabled={rowBusy}
+                              >
+                                Delete
+                              </Button>
+                            )}
+                          </>
+                        )}
                       </div>
-                      {isConfirmingDelete && (
+                      {canManage && isConfirmingDelete && (
                         <div
                           className="settings-row-confirm"
                           role="group"

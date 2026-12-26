@@ -68,6 +68,7 @@ function CatchUp() {
 }
 
 export function DispatchNotices({ connected, showAttention = true }: { connected: boolean; showAttention?: boolean }) {
+  const [showAllIssues, setShowAllIssues] = useState(false);
   const { tasks, estimates, observations, inspect, messages } = useDispatchFacts();
   const { workers, factsById } = useTaskCardFacts();
   const nowMs = useTaskClock();
@@ -90,7 +91,21 @@ export function DispatchNotices({ connected, showAttention = true }: { connected
     const { low, disk } = resourceLevels(worker);
     if (low) issues.push({ text: `${workerLabel(worker)} ${Math.round(disk!)}% disk free`, action: () => openWorkersWorkbench(worker.workerId) });
   }
+  const MAX_VISIBLE = 3;
+  const visibleIssues = showAllIssues ? issues : issues.slice(0, MAX_VISIBLE);
+  const hiddenCount = issues.length - visibleIssues.length;
   return <><CatchUp />{showAttention && issues.length > 0 && <nav className="signal-strip attention" aria-label="Needs attention">
-    <CircleAlert size={13} />{issues.map(({ text, action }, i) => <button key={i} onClick={action}>{text}</button>)}
+    <CircleAlert size={13} />
+    {visibleIssues.map(({ text, action }, i) => <button key={i} onClick={action}>{text}</button>)}
+    {hiddenCount > 0 && (
+      <button type="button" className="attention-more" onClick={() => setShowAllIssues(true)}>
+        +{hiddenCount} more
+      </button>
+    )}
+    {showAllIssues && issues.length > MAX_VISIBLE && (
+      <button type="button" className="attention-more" onClick={() => setShowAllIssues(false)}>
+        Show less
+      </button>
+    )}
   </nav>}</>;
 }

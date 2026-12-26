@@ -48,10 +48,10 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
   const [pairingOpen, setPairingOpen] = useState(false);
   const [inspected, setInspected] = useState(props.initialSpace);
   const spaces = props.spaces ?? [];
-  // General is implicit. With a single other Space, show its explicit grant alongside it.
+  // General is implicit. Prefer the first explicit non-general Space when available.
   const general = spaces.find(item => item.id === "general");
-  const onlyOther = general && spaces.length === 2 ? spaces.find(item => item !== general) : undefined;
-  const space = spaces.find(item => item.id === inspected) ?? onlyOther ?? general ?? spaces[0];
+  const firstExplicit = spaces.find(item => item.id !== "general");
+  const space = spaces.find(item => item.id === inspected) ?? firstExplicit ?? general ?? spaces[0];
   const grants = useSpaceGrants(props.accessSession, space?.id, props.accessSession?.spaceRevision ?? 0);
   const onSetGrant = canManage && props.accessSession
     ? async (spaceId: string, workerId: string, level: SpaceAccessLevel | null): Promise<void> => {

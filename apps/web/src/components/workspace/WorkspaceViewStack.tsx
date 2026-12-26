@@ -22,6 +22,7 @@ const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ def
 export function WorkspaceViewStack({
   model, history, historyOpen, onHistoryOpenChange: setHistoryOpen,
   previewTask,
+  canvasInert = false,
   nav,
   workspaceRef,
   atlasRef,
@@ -32,6 +33,7 @@ export function WorkspaceViewStack({
   readonly historyOpen: boolean;
   readonly onHistoryOpenChange: (open: boolean) => void;
   readonly previewTask?: string | null;
+  readonly canvasInert?: boolean;
   readonly model: ReturnType<typeof useWorkspaceModel>;
   readonly nav: ReturnType<typeof useWorkspaceNavigation>;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
@@ -113,7 +115,7 @@ export function WorkspaceViewStack({
   };
 
   return (
-    <div className="workspace-split" inert={surface === "documents" || undefined} data-view="board" data-projection={projection}>
+    <div className="workspace-split" inert={canvasInert || undefined} data-view="board" data-projection={projection}>
       <div className="workspace-task-surface">
         <div className="view-body" data-view="board" ref={workspaceRef}>
           <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>

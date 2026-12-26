@@ -31,6 +31,23 @@ const InboxWorkbench = lazy(() => import("./InboxWorkbench").then(module => ({ d
 const SpaceChatWorkbench = lazy(() => import("./chat/SpaceChatWorkbench").then(module => ({ default: module.SpaceChatWorkbench })));
 const DocumentsModal = lazy(() => import("./documents/DocumentsModal").then(module => ({ default: module.DocumentsModal })));
 
+const SETTINGS_SECTIONS = new Set([
+  "spaces",
+  "prompts",
+  "roles",
+  "schedules",
+  "capabilities",
+  "adminAccess",
+  "webhooks",
+] as const);
+type SettingsSection = "spaces" | "prompts" | "roles" | "schedules" | "capabilities" | "adminAccess" | "webhooks";
+const LAST_SPACE_KEY = "myrlet.lastSpace";
+const LAST_VIEW_KEY = "myrlet.lastView";
+
+function isSettingsSection(value: string | null): value is SettingsSection {
+  return value !== null && (SETTINGS_SECTIONS as ReadonlySet<string>).has(value);
+}
+
 const loading = <div role="status" className="surface-loading">Loading…</div>;
 
 interface AuthenticatedWorkspaceProps {
@@ -74,6 +91,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
   const docsTriggerRef = useRef<HTMLButtonElement>(null);
   const [editingDocument, setEditingDocument] = useState(false);
+  const [documentsFullscreen, setDocumentsFullscreen] = useState(false);
   useEffect(() => {
     if (!inspectingTask) setInspection(null);
   }, [inspectingTask]);
@@ -213,6 +231,11 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
   );
   const selectProjection = useCallback(
     (next: WorkspaceProjection) => {
+      try {
+        window.localStorage.setItem(LAST_VIEW_KEY, next);
+      } catch {
+        // Storage is best-effort.
+      }
       const { layoutMode: current, surface } = useWorkspaceStore.getState();
       if (historyChosenOpen) {
         setHistoryChoice({space:currentSpace, open:false});
@@ -287,37 +310,77 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
 
   /* ------------------------------ URL Sync ----------------------------- */
 
-  const urlActionsRef = useRef({ changeSpace, openOverlay, setProjection });
-  urlActionsRef.current = { changeSpace, openOverlay, setProjection };
+  const urlActionsRef = useRef({ changeSpace, openOverlay, setProjection, openInbox, closeSurface, clearSelection, openTask });
+  urlActionsRef.current = { changeSpace, openOverlay, setProjection, openInbox, closeSurface, clearSelection, openTask };
   const [urlHydrated, setUrlHydrated] = useState(false);
   const pendingUrlTaskRef = useRef<string | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const urlView = params.get("view");
-      if (urlView === "topology" || urlView === "workers") {
-        urlActionsRef.current.setProjection(urlView);
+    const applyUrl = (initial: boolean) => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const urlView = params.get("view");
+        if (urlView === "topology" || urlView === "workers") {
+          urlActionsRef.current.setProjection(urlView);
+        } else if (initial && window.location.search === "") {
+          const savedView = window.localStorage.getItem(LAST_VIEW_KEY);
+          if (savedView === "topology" || savedView === "workers") {
+            urlActionsRef.current.setProjection(savedView);
+          }
+        } else if (!initial) {
+          urlActionsRef.current.setProjection("topology");
+        }
+        const urlSpace = params.get("space");
+        if (urlSpace) {
+          urlActionsRef.current.changeSpace(urlSpace);
+        } else if (initial && window.location.search === "") {
+          const savedSpace = window.localStorage.getItem(LAST_SPACE_KEY);
+          if (savedSpace) {
+            urlActionsRef.current.changeSpace(savedSpace);
+          }
+        } else if (!initial) {
+          urlActionsRef.current.changeSpace(ALL_TASKS);
+        }
+        const urlPanel = params.get("panel");
+        const urlMsg = params.get("msg");
+        if (urlPanel === "settings") {
+          const section = params.get("section");
+          urlActionsRef.current.openOverlay(isSettingsSection(section) ? section : "spaces");
+        } else if (urlPanel === "chat") {
+          if (urlMsg) {
+            useWorkspaceStore.getState().openSource("chat", urlMsg, urlSpace ?? "", "");
+          } else {
+            urlActionsRef.current.openOverlay("chat");
+          }
+        } else if (urlPanel === "inbox") {
+          if (urlMsg) {
+            urlActionsRef.current.openInbox(undefined, urlMsg);
+          } else {
+            urlActionsRef.current.openOverlay("inbox");
+          }
+        } else if (urlPanel === "documents") {
+          urlActionsRef.current.openOverlay("documents");
+        } else if (urlPanel === "workers") {
+          useWorkspaceStore.getState().openWorkersWorkbench();
+        } else if (!initial) {
+          urlActionsRef.current.closeSurface();
+        }
+        const urlTask = params.get("task");
+        if (urlTask) {
+          pendingUrlTaskRef.current = urlTask;
+        } else if (!initial) {
+          urlActionsRef.current.clearSelection();
+        }
+      } catch {
+        // Ignore malformed URLs in restricted environments.
       }
-      const urlSpace = params.get("space");
-      if (urlSpace) {
-        urlActionsRef.current.changeSpace(urlSpace);
-      }
-      const urlPanel = params.get("panel");
-      if (urlPanel === "chat" || urlPanel === "documents" || urlPanel === "inbox") {
-        urlActionsRef.current.openOverlay(urlPanel);
-      } else if (urlPanel === "workers") {
-        useWorkspaceStore.getState().openWorkersWorkbench();
-      }
-      const urlTask = params.get("task");
-      if (urlTask) {
-        pendingUrlTaskRef.current = urlTask;
-      }
-    } catch {
-      // Ignore malformed URLs in restricted environments.
-    }
+    };
+    applyUrl(true);
     setUrlHydrated(true);
+    const onPopState = () => applyUrl(false);
+    window.addEventListener("popstate", onPopState);
     return () => {
+      window.removeEventListener("popstate", onPopState);
       setUrlHydrated(false);
     };
   }, []);
@@ -331,6 +394,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     }
   }, [tasks, navigation, projection]);
 
+  const activeMsgId = surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined;
   useEffect(() => {
     if (typeof window === "undefined" || !urlHydrated) return;
     try {
@@ -340,12 +404,23 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       if (projection === "workers") url.searchParams.set("view", "workers");
       else url.searchParams.delete("view");
       if (reading?.id) url.searchParams.set("task", reading.id);
-      else url.searchParams.delete("task");
-      if (surface && ["chat", "documents", "inbox", "workers"].includes(surface)) {
+      else {
+        url.searchParams.delete("task");
+        url.searchParams.delete("tab");
+        url.searchParams.delete("round");
+      }
+      if (surface && isSettingsSection(surface)) {
+        url.searchParams.set("panel", "settings");
+        url.searchParams.set("section", surface);
+      } else if (surface && ["chat", "documents", "inbox", "workers"].includes(surface)) {
         url.searchParams.set("panel", surface);
+        url.searchParams.delete("section");
       } else {
         url.searchParams.delete("panel");
+        url.searchParams.delete("section");
       }
+      if (activeMsgId) url.searchParams.set("msg", activeMsgId);
+      else url.searchParams.delete("msg");
       const next = `${url.pathname}${url.search}${url.hash}`;
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (next !== current) {
@@ -354,7 +429,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     } catch {
       // Ignore history errors in restricted environments.
     }
-  }, [urlHydrated, currentSpace, projection, reading?.id, surface]);
+  }, [urlHydrated, currentSpace, projection, reading?.id, surface, activeMsgId]);
 
   /* ------------------------------ Keyboard ----------------------------- */
 
@@ -493,7 +568,16 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               totalTaskCount={allTasksCount}
               matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
               tasksTruncated={hub.snapshot?.tasksTruncated}
-              onSelectSpace={space => { if (source) closeSurface(); changeSpace(space); }}
+              onSelectSpace={space => {
+                try {
+                  if (space && space !== ALL_TASKS) window.localStorage.setItem(LAST_SPACE_KEY, space);
+                  else window.localStorage.removeItem(LAST_SPACE_KEY);
+                } catch {
+                  // Storage is best-effort.
+                }
+                if (source) closeSurface();
+                changeSpace(space);
+              }}
               spacesError={hub.spacesError}
               onSelectProjection={selectProjection}
             />
@@ -525,6 +609,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               historyOpen={historyOpen}
               onHistoryOpenChange={setHistoryOpen}
               previewTask={surface === "inbox" ? previewTask : null}
+              canvasInert={surface === "documents" && documentsFullscreen}
               model={model}
               nav={navigation}
               workspaceRef={workspaceRef}
@@ -541,7 +626,7 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
               )}
               {surface === "documents" && (
                 <DocumentsModal initialId={source?.id} searchTerm={source?.term} key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace} workers={workers}
-                  canManage={canWrite} onEditingChange={setEditingDocument} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
+                  canManage={canWrite} onEditingChange={setEditingDocument} onFullscreenChange={setDocumentsFullscreen} returnFocusRef={docsTriggerRef} onClose={closeSurface} onCopyText={copyText} />
               )}
               {inboxEnabled && inboxOpen && (
                 <InboxWorkbench

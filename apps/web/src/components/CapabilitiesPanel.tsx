@@ -13,7 +13,7 @@ import "../shared/ui/settings-dialog.css";
 import { Button } from "../shared/ui/Button";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { SlidersHorizontal } from "lucide-react";
+import { ArrowUpRight, SlidersHorizontal } from "lucide-react";
 
 import { HubApiError } from "../api/http";
 import { describeHubError } from "../api/errors";
@@ -30,6 +30,7 @@ export interface CapabilitiesPanelProps {
   /** Capability writes are Admin-only; the list itself is read-only otherwise. */
   readonly canManage: boolean;
   readonly workers?: readonly WorkerRecord[];
+  readonly onInspectWorkers?: () => void;
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -55,6 +56,7 @@ export function CapabilitiesPanel({
   capabilities,
   canManage,
   workers = [],
+  onInspectWorkers,
   returnFocusRef,
 }: CapabilitiesPanelProps) {
   const { capabilities: list, loading, error, reload, create, remove } = capabilities;
@@ -196,6 +198,11 @@ export function CapabilitiesPanel({
           <div className="settings-list-head">
             <h3 className="detail-section-title">Listed capabilities</h3>
             <span className="header-spacer" />
+            {onInspectWorkers && (
+              <button type="button" className="task-section-link" onClick={onInspectWorkers}>
+                Inspect Workers <ArrowUpRight size={12} aria-hidden />
+              </button>
+            )}
             {loading ? <span className="detail-refreshing">Loading…</span> : null}
           </div>
 

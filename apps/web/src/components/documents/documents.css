@@ -1,6 +1,7 @@
 @layer components {
-/* Documents own the stage. Keep the previous canvas mounted at its original size. */
+/* Documents default to a right-side drawer; fullscreen promotes to .workspace-page. */
 .workspace-stage > .workspace-split[inert] { visibility: hidden; }
+.workspace-stage > .workspace-drawer.docs-pane { flex-basis: clamp(460px, 46vw, 680px); }
 .workspace-stage > .workspace-page { position: absolute; inset: var(--dock-clear) 0 0 0; min-width: 0; overflow: hidden; container: reader / inline-size; }
 .docs-pane { --doc-inset: max(var(--surface-inline-inset), (100% - 1320px) / 2); }
 .docs-pane .bench-bar { height: auto; min-height: var(--workbench-row-min); padding-inline: var(--doc-inset); }
