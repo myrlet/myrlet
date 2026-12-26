@@ -33,7 +33,7 @@ pub(crate) async fn recover_surface(
     model: Option<&str>,
     completion_policy: CompletionPolicy,
     rounds: &[LocalRound],
-    has_execution: bool,
+    closing_announced: bool,
 ) -> io::Result<RecoveredSurface> {
     use tokio::io::AsyncReadExt;
 
@@ -54,10 +54,7 @@ pub(crate) async fn recover_surface(
         },
         |round| round.number.saturating_add(1),
     );
-    let turn_active = match open_round {
-        Some(_) => true,
-        None => rounds.is_empty() && has_execution,
-    };
+    let turn_active = open_round.is_some() || rounds.is_empty();
 
     let mut file = match tokio::fs::File::open(events_path).await {
         Ok(file) => Some(file),
@@ -114,7 +111,7 @@ pub(crate) async fn recover_surface(
     let machine = Machine::resume(
         harness.profile,
         completion_policy,
-        has_execution,
+        closing_announced,
         open_round.map(|round| round.number),
         next_round,
         turn_active,

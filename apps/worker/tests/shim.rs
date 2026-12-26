@@ -109,6 +109,32 @@ async fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
 }
 
 #[tokio::test]
+async fn stalled_harness_stdin_times_out_and_releases_the_shim_socket() {
+    let mut shim = spawn_shim_with(ShimBinary::Standalone, "exec sleep 20").await;
+    let reply = tokio::time::timeout(
+        Duration::from_secs(10),
+        request(
+            &shim.socket,
+            json!({"op": "write_stdin", "data": "x".repeat(2 * 1024 * 1024)}),
+        ),
+    )
+    .await
+    .expect("the shim must stop waiting for pipe capacity");
+    assert_eq!(reply["ok"], false);
+    assert_eq!(
+        request(&shim.socket, json!({"op":"status"})).await["status"]["alive"],
+        true
+    );
+    let next = request(&shim.socket, json!({"op":"write_stdin", "data":"next\n"})).await;
+    assert_eq!(next["error"], "stdin is already closed");
+    assert_eq!(
+        request(&shim.socket, json!({"op":"cancel"})).await["ok"],
+        true
+    );
+    shim.child.wait().await.expect("reap shim");
+}
+
+#[tokio::test]
 async fn shim_holds_stdin_across_disconnects_and_closes_gracefully() {
     holds_stdin_across_disconnects_and_closes_gracefully(ShimBinary::WorkerSubcommand).await;
 }

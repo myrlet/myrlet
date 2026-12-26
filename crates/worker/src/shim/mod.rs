@@ -242,7 +242,14 @@ impl ShimClient {
 
     /// Query the shim for the live Harness identity and exit code once exited.
     pub(crate) async fn status(&self) -> io::Result<ShimStatus> {
-        let response = self.request(&ShimRequest::Status).await?;
+        // Recovery runs before the Worker connects. A wedged or older shim must not
+        // prevent the remaining Tasks from being recovered. Allow an in-flight cancel.
+        let response = tokio::time::timeout(
+            crate::process_group::CANCEL_ACK_BOUND,
+            self.request(&ShimRequest::Status),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "shim status timed out"))??;
         if !response.ok {
             return Err(io::Error::other(
                 response
@@ -293,6 +300,22 @@ impl ControlInput {
 mod tests {
     use super::{ShimProgram, MYRLET_SHIM, WORKER_PROGRAM};
     use std::path::Path;
+
+    #[tokio::test]
+    async fn unresponsive_status_probe_has_a_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("shim.sock");
+        // The kernel accepts the connection, but the shim never reads or replies.
+        let _listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let client = super::ShimClient::new(socket);
+        let result = tokio::time::timeout(
+            crate::process_group::CANCEL_ACK_BOUND + std::time::Duration::from_secs(2),
+            client.status(),
+        )
+        .await
+        .expect("an unresponsive shim cannot block Worker restart");
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    }
 
     fn executable(path: &Path) {
         std::fs::write(path, b"#!/bin/sh\n").expect("write executable");

@@ -215,6 +215,95 @@ done
 "#;
 
 #[tokio::test(flavor = "multi_thread")]
+async fn closing_survives_restart_before_and_after_its_ack() {
+    use protocol::{LifecycleEvent, RoundEndReason, TaskId};
+    use std::os::unix::fs::PermissionsExt;
+
+    for acked in [false, true] {
+        let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
+        let (directory, home) = support::temp_home();
+        let fake = directory.path().join("claude");
+        std::fs::write(&fake, RUNNING_HARNESS).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let yaml = config_for(&hub.url, &fake.display().to_string());
+        let (worker, shutdown) = start_worker(&home, &yaml).await;
+        hub.complete_handshake().await;
+        hub.send_frame(support::wakeup_frame(TASK));
+        assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+        let timeout = Duration::from_secs(15);
+        let drained = || {
+            support::stored_record(&home, TASK)
+                .is_some_and(|r| r.open_round().is_some() && r.lifecycle.head().is_none())
+        };
+        assert!(support::eventually(drained, timeout).await);
+        if acked {
+            hub.send_frame(task_control("req_drain", "close", None));
+            let reply = control_reply(&mut hub, "req_drain", timeout).await;
+            assert_eq!(reply["outcome"], "accepted");
+            assert!(support::eventually(drained, timeout).await);
+        }
+        support::stop_worker(worker, shutdown).await;
+        if !acked {
+            // Seed the exact crash boundary after checkpoint but before network delivery.
+            let store = execution::TaskStore::open(home.worker_tasks_dir()).unwrap();
+            store
+                .update(&TaskId::new(TASK).unwrap(), |r| {
+                    r.lifecycle
+                        .enqueue(LifecycleEvent::Closing, protocol::now_ms());
+                })
+                .unwrap()
+                .unwrap();
+        }
+
+        let dir = home.worker_tasks_dir().join(TASK);
+        let (worker, shutdown) = start_worker(&home, &yaml).await;
+        hub.complete_restart_handshake().await;
+        std::fs::write(dir.join("release"), b"go").unwrap();
+        let events = tokio::time::timeout(timeout, async {
+            let mut events = Vec::new();
+            loop {
+                if let Report::Lifecycle { event, seq, .. } = hub.next_report().await {
+                    let finished = matches!(event, LifecycleEvent::Finish);
+                    events.push((seq, event));
+                    if finished {
+                        return events;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("Closing drains the live shim to Finish");
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    (1, LifecycleEvent::Begin { .. }),
+                    (2, LifecycleEvent::Closing),
+                    (
+                        3,
+                        LifecycleEvent::Settle {
+                            round_number: 1,
+                            reason: RoundEndReason::Closed
+                        }
+                    ),
+                    (4, LifecycleEvent::Finish)
+                ]
+            ),
+            "{events:?}"
+        );
+        assert!(
+            support::eventually(
+                || support::stored_record(&home, TASK)
+                    .is_some_and(|r| r.finish_acked() && !r.occupies_slot()),
+                timeout,
+            )
+            .await
+        );
+        support::stop_worker(worker, shutdown).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn new_worker_catches_up_disconnect_window_and_restores_live_control() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
     let (directory, home) = support::temp_home();

@@ -92,7 +92,11 @@ pub fn run_cli(args: &[String]) -> Result<ExitCode, String> {
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    let code = runtime.block_on(run(config))?;
+    let code = runtime.block_on(run(config)).inspect_err(|message| {
+        // `run` returns Err only before a Harness exists. After spawn, never send a
+        // negative ready reply: the Worker relies on it as proof of definite no-launch.
+        write_ready(&ShimResponse::error(message));
+    })?;
     Ok(ExitCode::from(
         u8::try_from(code.clamp(0, 255)).unwrap_or(1),
     ))
@@ -119,16 +123,14 @@ async fn run(config: Config) -> Result<i32, String> {
         Ok(child) => child,
         Err(error) => {
             let _ = std::fs::remove_file(&config.socket);
-            write_ready(&ShimResponse::error(format!(
+            return Err(format!(
                 "failed to spawn {}: {error}",
                 config.program.display()
-            )));
-            return Ok(1);
+            ));
         }
     };
     let Some(pgid) = child.id() else {
         let _ = std::fs::remove_file(&config.socket);
-        write_ready(&ShimResponse::error("spawned Harness has no PID"));
         return Ok(1);
     };
     let execution_ref = ProcessIdentity::capture(pgid).map_or_else(
@@ -137,7 +139,6 @@ async fn run(config: Config) -> Result<i32, String> {
     );
     let Some(stdin) = child.stdin.take() else {
         let _ = std::fs::remove_file(&config.socket);
-        write_ready(&ShimResponse::error("Harness stdin pipe was not created"));
         let _ = child.kill().await;
         return Ok(1);
     };
@@ -221,21 +222,28 @@ async fn handle_client(
     let response = match request {
         ShimRequest::WriteStdin { data } => match stdin.as_mut() {
             Some(pipe) => {
-                let written = async {
+                // A disconnected client cannot cancel a write already in this process.
+                // Bound it here too, or one full pipe prevents all status/cancel requests.
+                let written = tokio::time::timeout(crate::harness::state::RESPONSE_BOUND, async {
                     pipe.write_all(data.as_bytes()).await?;
                     pipe.flush().await
-                }
+                })
                 .await;
                 match written {
-                    Ok(()) => ShimResponse::ok(),
+                    Ok(Ok(())) => ShimResponse::ok(),
                     // A write racing an immediate Harness exit sees a broken pipe; the
                     // Harness is already gone and its captured output still belongs to the
                     // Worker's observation, so report the write as accepted rather than a
                     // start failure. A live Harness that closed stdin still reports an error.
-                    Err(_) if leader_exited(pgid as i32) => ShimResponse::ok(),
-                    Err(error) => {
+                    Ok(Err(_)) if leader_exited(pgid as i32) => ShimResponse::ok(),
+                    Ok(Err(error)) => {
                         *stdin = None;
                         ShimResponse::error(error.to_string())
+                    }
+                    Err(_) => {
+                        // A partial JSON record must never be joined with the next input.
+                        *stdin = None;
+                        ShimResponse::error("Harness stdin write timed out")
                     }
                 }
             }

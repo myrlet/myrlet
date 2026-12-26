@@ -160,6 +160,10 @@ pub struct PendingLink {
 pub struct LifecycleQueue {
     next_seq: u64,
     pending: std::collections::VecDeque<LifecycleReport>,
+    /// Historical lifecycle fact, not a control request. ACK removes the report but cannot
+    /// undo the announced transition or allow a later Idle settlement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) closing_announced: bool,
 }
 
 impl Default for LifecycleQueue {
@@ -167,12 +171,16 @@ impl Default for LifecycleQueue {
         Self {
             next_seq: 1,
             pending: Default::default(),
+            closing_announced: false,
         }
     }
 }
 
 impl LifecycleQueue {
     pub fn enqueue(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
+        if matches!(event, LifecycleEvent::Closing) {
+            self.closing_announced = true;
+        }
         let seq = self.next_seq;
         self.next_seq = seq.checked_add(1).expect("lifecycle sequence exhausted");
         self.pending.push_back(LifecycleReport {
