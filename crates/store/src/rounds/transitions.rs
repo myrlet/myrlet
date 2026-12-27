@@ -15,7 +15,7 @@ pub fn insert_open_round(
     request_id: Option<&str>,
     started_at_ms: i64,
 ) -> Result<(), StoreError> {
-    if number == 0 || number != latest_number(conn, task_id)? + 1 {
+    if number == 0 || latest_number(conn, task_id)?.checked_add(1) != Some(number) {
         return Err(StoreError::InvalidTransition);
     }
     conn.execute(

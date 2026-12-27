@@ -17,6 +17,7 @@ use protocol::{ProgressFileDocument, ProgressStep, RoundEndReason, RoundSummary,
 
 use crate::error::{stored_id, StoreError};
 
+pub(crate) use progress::open_progress;
 pub use progress::{
     first_accepted_at_ms, progress_json, progress_stamps, received_at_ms, write_progress,
     ProgressStamps,

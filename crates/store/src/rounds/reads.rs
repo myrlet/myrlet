@@ -30,9 +30,11 @@ pub fn latest_number(conn: &Connection, task_id: &TaskId) -> Result<u32, StoreEr
         params![task_id.as_str()],
         |row| row.get(0),
     )?;
-    Ok(max
-        .and_then(|number| u32::try_from(number).ok())
-        .unwrap_or(0))
+    match max {
+        None => Ok(0),
+        Some(number) => u32::try_from(number)
+            .map_err(|_| StoreError::corrupt("stored Round number is out of range")),
+    }
 }
 
 /// Whether the Round exists and is still open.
@@ -54,15 +56,29 @@ pub fn load_round(
     number: u32,
 ) -> Result<RoundRow, StoreError> {
     conn.query_row(
-        &format!(
-            "SELECT {ROUND_SUMMARY_COLUMNS}, {ROUND_DETAIL_COLUMNS} FROM task_rounds \
-             WHERE task_id = ?1 AND number = ?2"
-        ),
+        &numbered_round_sql(""),
         params![task_id.as_str(), i64::from(number)],
         round_row,
     )
     .optional()?
     .ok_or(StoreError::NotFound)
+}
+
+/// Report writers fetch the stamps they compare alongside the same validated Round.
+pub(super) fn numbered_round_sql(extra_columns: &str) -> String {
+    format!(
+        "SELECT {ROUND_SUMMARY_COLUMNS}, {ROUND_DETAIL_COLUMNS}{extra_columns} FROM task_rounds \
+         WHERE task_id = ?1 AND number = ?2"
+    )
+}
+
+fn page_sql() -> String {
+    format!(
+        "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
+         NULL AS progress_observed_at_ms, NULL AS result_text \
+         FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
+         ORDER BY number ASC LIMIT ?3"
+    )
 }
 
 /// One ascending Round page after `after`, bounded by `limit` (1..=100).
@@ -75,12 +91,7 @@ pub fn read_rounds(
     let limit = limit.clamp(1, protocol::MAX_ROUNDS_LIMIT);
     let after = after.unwrap_or(0);
     let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
-         NULL AS progress_observed_at_ms, NULL AS result_text \
-         FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
-         ORDER BY number ASC LIMIT ?3"
-    ))?;
+    let mut stmt = conn.prepare(&page_sql())?;
     let rows = stmt.query_map(
         params![task_id.as_str(), i64::from(after), fetch],
         round_row,
@@ -169,5 +180,30 @@ fn accumulate_round_stats(stats: &mut RoundStats, row: &RoundCommon) {
             .usage
             .get_or_insert_with(Usage::default)
             .accumulate(usage);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_pages_and_report_lookups_seek_the_task_local_primary_key() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        for (sql, bound) in [
+            (page_sql(), "number>?"),
+            (numbered_round_sql(""), "number=?"),
+        ] {
+            let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap()
+                .join("\n");
+            assert!(
+                plan.contains("SEARCH task_rounds USING INDEX")
+                    && plan.contains(&format!("task_id=? AND {bound}")),
+                "{plan}"
+            );
+            assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        }
     }
 }

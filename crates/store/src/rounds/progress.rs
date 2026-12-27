@@ -3,7 +3,47 @@
 use protocol::{ProgressSummary, TaskId};
 use rusqlite::{params, Connection, OptionalExtension};
 
+use super::reads::numbered_round_sql;
+use super::round_row;
 use crate::error::StoreError;
+
+/// One pre-write snapshot. A retry uses the original receipts, not the replay time.
+pub(crate) struct OpenProgress {
+    pub json: Option<String>,
+    pub observed_at_ms: Option<i64>,
+    pub first_accepted_at_ms: Option<i64>,
+    pub received_at_ms: Option<i64>,
+}
+
+pub(crate) fn open_progress(
+    conn: &Connection,
+    task_id: &TaskId,
+    number: u32,
+) -> Result<OpenProgress, StoreError> {
+    let (ended, progress) = conn
+        .query_row(
+            &numbered_round_sql(", progress_first_accepted_at_ms, progress_received_at_ms"),
+            params![task_id.as_str(), i64::from(number)],
+            |row| {
+                let round = round_row(row)?;
+                Ok((
+                    round.ended_at_ms,
+                    OpenProgress {
+                        json: round.progress_json,
+                        observed_at_ms: row.get("progress_observed_at_ms")?,
+                        first_accepted_at_ms: row.get("progress_first_accepted_at_ms")?,
+                        received_at_ms: row.get("progress_received_at_ms")?,
+                    },
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?;
+    if ended.is_some() {
+        return Err(StoreError::InvalidTransition);
+    }
+    Ok(progress)
+}
 
 /// The stored Progress ordering stamps of one Round.
 #[derive(Debug, Clone, Copy)]

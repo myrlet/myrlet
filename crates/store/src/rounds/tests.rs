@@ -350,3 +350,24 @@ fn corrupt_progress_json_is_still_rejected_by_the_detail_reader() {
     write_progress(&conn, &id, 1, "{not json", summary(0, 0), 110, 120).unwrap();
     assert!(read_round_detail(&conn, &id, 1).is_err());
 }
+
+#[test]
+fn exhausted_or_unreadable_round_numbers_never_restart_at_one() {
+    let (conn, id) = task_connection();
+    conn.execute(
+        "INSERT INTO task_rounds(task_id,number,started_at_ms,ended_at_ms) VALUES (?1,?2,1,2)",
+        params![id.as_str(), u32::MAX],
+    )
+    .unwrap();
+    assert!(matches!(
+        insert_open_round(&conn, &id, 1, None, 3),
+        Err(StoreError::InvalidTransition)
+    ));
+    conn.execute("UPDATE task_rounds SET number = number + 1", [])
+        .unwrap();
+    assert!(matches!(
+        insert_open_round(&conn, &id, 1, None, 3),
+        Err(StoreError::Sqlite(_))
+    ));
+    assert!(open_round(&conn, &id).unwrap().is_none());
+}

@@ -1,9 +1,10 @@
 //! Independent Result, Usage and tool observations, including idempotent retries.
 
 use protocol::{TaskId, Usage};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
-use super::load_round;
+use super::reads::numbered_round_sql;
+use super::round_row;
 use crate::error::StoreError;
 
 fn unsigned_to_sql(value: u64) -> i64 {
@@ -42,7 +43,23 @@ pub fn record_round_result(
         return Err(StoreError::invalid("round result exceeds the output bound"));
     }
     let tool_metrics = report.tool_metrics().map_err(StoreError::invalid)?;
-    let row = load_round(conn, task_id, number)?;
+    let (row, result_stamp, usage_stamp, tool_stamp) = conn
+        .query_row(
+            &numbered_round_sql(
+                ", result_observed_at_ms, usage_observed_at_ms, tool_observed_at_ms",
+            ),
+            params![task_id.as_str(), i64::from(number)],
+            |row| {
+                Ok((
+                    round_row(row)?,
+                    row.get("result_observed_at_ms")?,
+                    row.get("usage_observed_at_ms")?,
+                    row.get("tool_observed_at_ms")?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?;
     if let Some((duration, _, _)) = tool_metrics {
         let Some(ended_at_ms) = row.ended_at_ms else {
             return Err(StoreError::InvalidTransition);
@@ -55,13 +72,6 @@ pub fn record_round_result(
             ));
         }
     }
-    let (result_stamp, usage_stamp, tool_stamp): (Option<i64>, Option<i64>, Option<i64>) = conn
-        .query_row(
-            "SELECT result_observed_at_ms, usage_observed_at_ms, tool_observed_at_ms \
-             FROM task_rounds WHERE task_id = ?1 AND number = ?2",
-            params![task_id.as_str(), i64::from(number)],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )?;
     let result_text = report
         .text
         .as_deref()
