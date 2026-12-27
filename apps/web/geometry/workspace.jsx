@@ -10,8 +10,8 @@ import '../src/components/taskDetail/raw-logs.css';
 import { cards, graph, large, spans, workspace } from './samples';
 
 const noop = () => {};
-function Desk({ count }) {
-  const [source] = useState(() => workspace(count));
+function Desk({ count, sample }) {
+  const [source] = useState(() => workspace(count, sample));
   const [selected, select] = useState(null);
   const selectTask = useCallback(async id => select(id), []);
   const hub = { ...source, selectTask, selectedTask: source.records.get(selected) ?? null };
@@ -20,7 +20,7 @@ function Desk({ count }) {
 
 function Sample({ name }) {
   const tasks = { cards, graph, large }[name];
-  if (!tasks && name !== 'trace') return <Desk count={name === 'workers' ? 12 : 4} />;
+  if (!tasks && name !== 'trace') return <Desk count={name === 'workers' ? 12 : 4} sample={name} />;
   return <div className="workspace-root">
     <div className="workspace-stage">
       {tasks ? <TaskGraphView tasks={tasks} allTasks={tasks} workers={[]} scopeKey={name}

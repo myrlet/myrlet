@@ -1113,7 +1113,7 @@
 
 .space-picker-trigger[aria-expanded="true"] .space-picker-chevron { transform: rotate(180deg); }
 
-.space-picker-menu { gap: var(--space-1); }
+.space-picker-menu { gap: var(--space-1); width: max-content; max-width: min(30rem, 100vw - var(--space-4)); }
 
 /* Every option reserves the leading check and aligns its count on the right. */
 .space-picker-option {
@@ -1149,7 +1149,7 @@
 
 .space-picker-check { display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
 
-.space-picker-option-name { min-width: 0; font-size: var(--type-body); text-align: left; }
+.space-picker-option-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; padding-block: var(--space-1); font-size: var(--type-body); text-align: left; }
 
 .space-signals, .space-signals > span, .space-picker-option-count {
   display: inline-flex; align-items: center; gap: var(--space-1); flex: none;

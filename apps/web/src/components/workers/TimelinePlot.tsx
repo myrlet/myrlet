@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { formatCompactDateTime } from "../../format";
 import { concurrency, runningAt } from "../../model/concurrency";
 
@@ -9,7 +9,7 @@ export function LaneReading({ intervals, now }: {
   now: number;
 }) {
   const time = useContext(Cursor);
-  if (time === null) return null;
+  if (time === null) return <span className="lane-reading" aria-hidden />;
   const row = intervals.find(i => !i.point && i.state !== "Failed" && i.start <= time &&
     (time < i.end || (time === now && i.end === now && i.start < i.end)));
   return <span className="lane-reading" title="At cursor · loaded intervals only">
@@ -36,7 +36,9 @@ export function TimelinePlot({ plot, hidden = false, partial = false, since, now
   const stamp = since + (now - since) * value;
   const running = runningAt(points, stamp);
   const readout = `${formatCompactDateTime(stamp, "second")} · ${running} running`;
-  return <div className="timeline-plot" onPointerLeave={() => setPointer(null)}
+  return <div className="timeline-plot"
+    style={cursor == null ? undefined : { "--cursor-x": `${100 * cursor}%` } as CSSProperties}
+    data-scrubbing={cursor != null || undefined} onPointerLeave={() => setPointer(null)}
     onPointerMove={event => {
       const bounds = graph.current?.getBoundingClientRect();
       if (!bounds?.width || event.pointerType === "touch") return;
@@ -62,9 +64,9 @@ export function TimelinePlot({ plot, hidden = false, partial = false, since, now
           <path d={`${path}V58H0Z`} fill={`url(#${gradient})`} />
           <path d={path} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" />
         </svg>
+        {cursor != null && <div className="timeline-crosshair" aria-hidden><span /></div>}
       </div>
     </div>
     <Cursor.Provider value={time}>{children}</Cursor.Provider>
-    {cursor != null && <div className="timeline-crosshair" aria-hidden><span><i style={{ left: `${100 * cursor}%` }} /></span></div>}
   </div>;
 }
