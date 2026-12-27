@@ -60,6 +60,10 @@
             "path": "docs/architecture/collaboration.md"
           },
           {
+            "title": "Unified notifications and MCP Events",
+            "path": "docs/architecture/mcp-events.md"
+          },
+          {
             "title": "Outbound webhooks",
             "path": "docs/architecture/webhooks.md"
           },
@@ -130,6 +134,10 @@
           {
             "title": "协作与 Space Chat",
             "path": "docs/architecture/collaboration.md"
+          },
+          {
+            "title": "统一通知与 MCP Events",
+            "path": "docs/architecture/mcp-events.md"
           },
           {
             "title": "Outbound Webhooks",

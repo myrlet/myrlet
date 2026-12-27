@@ -2,39 +2,38 @@
 
 By the end of this guide you will be able to pair and approve Workers, set permission tiers, rotate or revoke credentials, manage capability names, Spaces, and scoped Prompts, and validate `worker.yaml` scheduling changes. Exact command syntax is in the [CLI reference](../../skills/myrlet/references/cli.md). Authority for each operation is owned by [Authorization](../architecture/authorization.md); the Space model by [Spaces](../architecture/spaces.md) and the Prompt model by [Scoped Prompts and Context](../architecture/context.md).
 
-Most write operations require an Admin credential. Reads of Worker status, Spaces, and Prompts are available to Owner and Admin unless noted; an approved Worker also discovers the Spaces it may read.
+Worker status, Spaces and Prompts are visible to global readers (`readonly`, `owner`, `admin`). A `worker`-tier credential can also discover its granted Spaces. Administration requires Admin.
 
 ## Authenticate CLI and external integrations
 
-On the operator machine, store a per-device CLI/API credential issued once by an authenticated Admin (`myrlet create credential [--tier admin|owner|readonly] [--label <text>]`, the Web Admin dialog, or on the Hub host with `sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local`):
+Ask an Admin to issue a per-device credential with `myrlet create credential [--tier admin|owner|readonly] [--label <text>]` or the Web dialog. For first access on the Hub host use `myrlet create credential --local` as root. On your trusted operator machine paste the full `<credentialId>.<secret>` at the prompt:
 
 ```bash
-# Interactive (echo disabled) or piped from stdin; defaults MYRLET_HOME to ~/.config/myrlet
-# and remembers --hub-url for subsequent commands:
-printf '%s\n' '<credentialId>.<secret>' | myrlet login --hub-url 'https://hub.example.com'
+myrlet login --hub-url 'https://hub.example.com'
 ```
 
-For external cloud Owner bots or read-only monitoring/webhook scripts, issue a least-privilege credential with `--tier owner` or `--tier readonly` (with an optional `--label`) instead of pairing a dummy Worker. Never point an operator credential root at a Worker or Harness environment, and never place a secret in a command argument. To revoke a lost device or integration, list and revoke it from another Admin: `myrlet list credentials` and `myrlet revoke credential:<credential-id>`.
+Login validates the credential, remembers the Hub and creates a missing private operator root (`MYRLET_HOME`, otherwise `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet`). Never share it with a Worker. Use `--tier owner` for coordination, `--tier readonly` for monitoring and `--label` to identify each integration. Webhook management needs Admin. From another Admin, use `myrlet list credentials` and `myrlet revoke credential:<credential-id>` for a lost credential.
 
 ## Pair, approve, and inspect Workers
 
 ```bash
-# Issue a one-time code (deliver it privately; add --auto-approve for a trusted machine
-# to approve this single Worker immediately without changing the Hub-wide policy)
+# Admin: pass the code privately. Add --auto-approve only for this trusted pairing.
 myrlet --json enroll
 
-# On the Worker host
+# Worker host: set MYRLET_HOME and MYRLET_HUB_URL, then read the code privately.
+read -rs code
 printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
+unset code
 
-# Approve the pending Worker (skipped when enrolled with --auto-approve)
+# Back as Admin: approve only if pending; skip for --auto-approve.
 myrlet --json list workers
-myrlet --json approve worker:<worker-id>
-myrlet --json show worker:<worker-id>
+myrlet --json approve 'worker:<worker-id>'
+myrlet --json show 'worker:<worker-id>'
 ```
 
-The approval gate (`requireWorkerApproval`) is on by default. A pending Worker connects, reports its inventory, and can read, but claims nothing. Approval affects later decisions and never acts retroactively on a committed claim. The gate semantics are owned by [Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval).
+With the default gate, a pending Worker can connect and report inventory but cannot claim or rely on implicit access to `general`. `enroll --auto-approve` approves one pairing, not future codes. See [Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval).
 
-To change the default for later pairings:
+Only if you intend to change the Hub-wide policy for subsequent pairings (Admin):
 
 ```bash
 myrlet --json show policy
@@ -48,7 +47,7 @@ The Web UI exposes the same policy under **Settings → Security & Trust** and t
 A Worker credential authenticates a `workerId`; the Hub assigns the server-controlled `worker` or `owner` tier. A new pairing defaults to `worker`. Only Admin may promote or demote:
 
 ```bash
-myrlet --json update worker:<worker-id> \
+myrlet --json update 'worker:<worker-id>' \
   --permission-tier owner --name 'Builder'
 ```
 
@@ -59,14 +58,14 @@ myrlet --json update worker:<worker-id> \
 To take a Worker out of rotation without interrupting its current Tasks, set the Hub-side draining switch:
 
 ```bash
-myrlet --json update worker:<worker-id> --draining true
-myrlet --json show worker:<worker-id>
+myrlet --json update 'worker:<worker-id>' --draining true
+myrlet --json show 'worker:<worker-id>'
 ```
 
 While `draining` is `true`, the Hub sends no wakeup hints and refuses new claims for that Worker; already-claimed `running` and `idle` Tasks keep executing, receiving live control, reporting, and settling normally, and other eligible Workers claim queued Tasks. `myrlet list workers` and `show worker:<id>` display the switch. Once the Worker reports zero `activeTasks`, it is safe to stop or restart it for maintenance or upgrade. Clear the switch afterward to restore new claims immediately:
 
 ```bash
-myrlet --json update worker:<worker-id> --draining false
+myrlet --json update 'worker:<worker-id>' --draining false
 ```
 
 The Hub-stored switch survives reconnect and credential rotation and resets to `false` when a revoked Worker is re-paired. It is separate from the in-process `SIGUSR1` drain described in [Operations](operations.md#drain-and-shutdown). The rule is owned by [Worker trust and approval](../architecture/authorization.md#worker-trust-and-approval).
@@ -81,7 +80,7 @@ Rotation invalidates the previous credential immediately and closes active WSS s
 2. On the Admin host, write the rotated credential to a private file. The `umask` keeps it owner-only:
    ```bash
    umask 077
-   myrlet --json rotate worker:<worker-id> > /secure/worker-credentials.json
+   myrlet --json rotate 'worker:<worker-id>' > /secure/worker-credentials.json
    ```
 3. Transfer that file to the Worker host over an authenticated private channel.
 4. Import it while the Worker is stopped:
@@ -92,14 +91,14 @@ Rotation invalidates the previous credential immediately and closes active WSS s
    `myrlet import worker --stdin` is also accepted. Never put the credential in command arguments, shell history, logs, Task data, or chat.
 5. Restart the Worker and verify it reconnects:
    ```bash
-   myrlet --json show worker:<worker-id>
+   myrlet --json show 'worker:<worker-id>'
    ```
    Confirm the Worker is online and approved, and that it claims or connects normally.
 
 ### Revoke a credential
 
 ```bash
-myrlet --json revoke worker:<worker-id>
+myrlet --json revoke 'worker:<worker-id>'
 ```
 
 ## Manage the capability list
@@ -122,7 +121,6 @@ A Space is a logical grouping of Tasks with an id and display name, optionally c
 myrlet --json list spaces
 myrlet --json create space:release-1 --name 'Release 1'
 myrlet --json update space:release-1 --name 'Release 1 (Q4)'
-myrlet --json delete space:release-1
 ```
 
 `general` always exists and cannot be deleted. A Space referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--space`; an unknown id is rejected. Deleting a Space also deletes its explicit grants and Space Prompt.
@@ -130,9 +128,11 @@ myrlet --json delete space:release-1
 `general` grants `collaborate` to every approved Worker. Every other Space is restricted until an Admin grants a Worker `read` (discovery only) or `collaborate` (claim, run, and live control).
 
 ```bash
-myrlet --json update space:release-1 --grant-worker <worker-id> --access collaborate
+myrlet --json update space:release-1 --grant-worker '<worker-id>' --access collaborate
 myrlet --json show space:release-1 --grants
-myrlet --json update space:release-1 --revoke-worker <worker-id>
+myrlet --json update space:release-1 --revoke-worker '<worker-id>'
+# Optional cleanup of the unused example Space
+myrlet --json delete space:release-1
 ```
 
 Revoking a grant never strands a Task the Worker already claimed. See [Spaces — Worker Space grants](../architecture/spaces.md#worker-space-grants).
@@ -166,7 +166,7 @@ myrlet --json list prompts
 myrlet --json update prompt:hub --file prompts/myrlet.md
 myrlet --json update prompt:space:homelab --file prompts/spaces/homelab.md
 myrlet --json show prompt:space:homelab
-myrlet --json delete prompt:worker:<worker-id>
+myrlet --json delete 'prompt:worker:<worker-id>'
 ```
 
 - A fresh Hub starts with an editable Hub Prompt labeled **Myrlet default**. `myrlet show prompt:hub` prints that exact stored text; `--json` reports `isDefault`. Editing it changes the label to **Customized**. Restarting or upgrading preserves the edit.
@@ -178,7 +178,7 @@ myrlet --json delete prompt:worker:<worker-id>
 
 ### Named Prompts
 
-For reusable instructions an Owner chooses explicitly, store an independent key → Markdown Prompt. Keys match `[a-z0-9][a-z0-9._-]{0,63}` (at most 64 characters) and cannot be the reserved words `hub`, `space`, or `worker`; malformed scoped IDs are rejected. Named Prompts need no Space or Worker target, use the same Admin-only writes and Owner/Admin reads, and reuse `list`, `show`, `update`, and `delete`:
+For reusable instructions an Owner chooses explicitly, store an independent key → Markdown Prompt. Keys match `[a-z0-9][a-z0-9._-]{0,63}` (at most 64 characters) and cannot be the reserved words `hub`, `space`, or `worker`; malformed scoped IDs are rejected. Named Prompts need no Space or Worker target, use the same Admin-only writes and global reads, and reuse `list`, `show`, `update`, and `delete`:
 
 ```bash
 myrlet update prompt:review --file review.md
@@ -186,18 +186,17 @@ myrlet show prompt:review
 myrlet submit --title 'Review PR #123' --prompt "$(myrlet show prompt:review)"
 ```
 
-Named Prompts are never captured automatically at claim and never appear in `myrlet context`; the Owner explicitly includes their text in the Task prompt (or an Append/Inbox message). Editing or deleting the named Prompt does not rewrite an already submitted Task, an earlier claim snapshot, or an earlier Round. The Web Prompts editor remains scoped to the Hub, Spaces, and Workers. See [Scoped Prompts and Context](../architecture/context.md#named-prompts).
+Named Prompts are not a fourth claim scope. Their text can enter `myrlet context` through the Task prompt: copy it explicitly, or submit with a Role whose `promptKey` names it. Changes affect later submissions, not existing Tasks. The Web editor manages scoped Prompts. See [Named Prompts](../architecture/context.md#named-prompts).
 
 The first committed claim snapshots the three scoped Prompt texts together with the Task definition and stores them on the Task for the life of the claim, across every Round; editing or deleting a Prompt changes only future claims. The claim then returns the complete Context through `myrlet context <task-id>`. Skills are no longer stored by the Hub: install a Skill, including the shipped Myrlet Agent Skill, natively in each Harness. See [Scoped Prompts and Context](../architecture/context.md#removed-catalog-and-skills).
 
 ## Worker configuration
 
-Inspect and edit the local `$MYRLET_HOME/worker/worker.yaml` through the CLI instead of hand-editing YAML:
+For this example, first configure the named `dsh` adapter as in [Harness setup](harness-setup.md). `--add-executor acp:dsh` alone sets an alias, not the executable or arguments; it would look for `acp` on PATH. To update an **existing** adapter:
 
 ```bash
 myrlet show worker-config
-myrlet update worker-config --slots 6 --add-capability docker \
-  --add-executor acp:dsh --set-executor-models dsh=deepseek-chat
+myrlet update worker-config --set-executor-models dsh=deepseek-chat
 myrlet check config
 ```
 

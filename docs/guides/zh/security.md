@@ -47,21 +47,13 @@ Admin 有三种凭据面，由[授权 — Admin 凭据生命周期](../../archit
 - 把它们放在独立的可信操作者环境中。
 - 绝不把它们暴露给 Worker 或 Harness 环境。Worker 不会向 Harness 注入 Admin 凭据，并会从其环境中移除 `MYRLET_ADMIN_TOKEN`。
 - 不要把它们放进任务 Prompt、命令、仓库文件、镜像或日志中。
-- `MYRLET_ADMIN_TOKEN` 仍是仅供 CLI 用于非交互场景的可选覆盖；它是普通的可吊销 Admin 凭据，绝不授予 Local Root。
+- `MYRLET_ADMIN_TOKEN` 可覆盖 CLI 所选的任一层级 API 凭据，并不会提升为 Admin 或 Local Root。
 
 Worker 启动 Harness 时会移除 `MYRLET_ADMIN_TOKEN` 并设置 `MYRLET_CREDENTIAL_MODE=worker`。在该模式下，CLI 只使用绑定到该 Worker 所配置 Hub 的启动 Worker 凭据；Worker 凭据缺失、无效或来源不匹配时会直接失败，绝不回退到 Admin token 或 `$MYRLET_HOME/credentials.json`。该模式选择身份，并不会隔离或隐藏同一操作系统账号仍可读取的 Admin 文件，Harness 也可以修改自己的环境。它是防止误选身份的机制，不是同一 UID 下的凭据隔离。
 
-Worker 或 Owner Agent 使用位于 `$MYRLET_HOME/worker/credentials.json` 的 Worker 凭据，并继承 Hub 分配的层级。该文件把凭据绑定到配对或导入时的 Hub 来源，Worker 和 CLI 拒绝把它发送到其他来源。没有单独的 Agent 凭据。
+托管 Harness 继承 Worker 层级。外部 Owner Agent 可使用 `owner` API 凭据，无需配对。API owner 和 Admin 都不能冒充任务向 Inbox 发信。
 
-要恢复访问，请在 Hub 主机上使用 Local Root：
-
-```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
-```
+丢失访问权限时，按情况选择[恢复 Admin 访问](operations.md#恢复-admin-访问)的步骤。不要为替换单台设备而全量吊销。
 
 ## 在回环之外使用经过验证的 TLS
 
@@ -79,11 +71,11 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 
 ## 把捕获的内容视为敏感数据
 
-每轮 Progress、Round Result、Task Result、Activity、工具输入输出、运行记录以及从 Harness stderr 捕获的受限零轮 `failureDiagnostic` 都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（领取的 Worker、Owner、Admin）。Task Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。之前各轮的 Result 与 Progress 属于任务历史，对同一读者范围可见。
+每轮 Progress、Round Result、Task Result、Activity、工具输入输出、运行记录以及从 Harness stderr 捕获的受限零轮 `failureDiagnostic` 都是不可信文本，且不会被脱敏。它们遵循任务的读取范围（全局读者、领取者和拥有 Space 读取权限的 Worker）。Task Result Markdown 由 Web UI 渲染，原始 HTML 被禁用，且不加载远程图片。之前各轮的 Result 与 Progress 属于任务历史，对同一读者范围可见。
 
 - 不要把凭据或机密放进任务 Prompt、Hub 中配置的 Prompt，或你预期会被捕获的 Harness 输出。
 - 把 Harness Provider 凭据保存在 `MYRLET_HOME` 之外；Myrlet 从不存储或注入它们。
-- 相应地限制 Admin 和 Owner 访问；Owner 和 Admin 可以读取所有任务数据，并可能看到被捕获的机密。
+- 将 `readonly` 视为全局敏感内容访问权，而非仅指标权限。与 `owner` 和 `admin` 一样，它可读取 Inbox、历史 Round、任务输出和原始归档。Space 的 `read` 也会开放该 Space 内任务的原始输出。
 
 ## 轮换与吊销凭据
 

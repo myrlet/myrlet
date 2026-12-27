@@ -26,9 +26,9 @@ On the Hub host as the OS administrator, run `myrlet backup --local --output <pa
 - `hub.sqlite` — the consistent snapshot;
 - `hub.yaml` — when present;
 - `archives/<taskId>.gz` and `artifacts/<taskId>/<artifactId>` — every regular file under those roots;
-- `manifest.json` — `createdAtMs`, `hubVersion`, and each archived file's `path`, `sizeBytes`, and `sha256`, plus the explicitly excluded `admin.sock` and `hub.lock`.
+- `manifest.json` — `formatVersion`, `createdAtMs`, `hubVersion`, and each archived file's `path`, `sizeBytes`, and `sha256`, plus the explicitly excluded `admin.sock`, `hub.lock` and `mcp-events.key`.
 
-`admin.sock`, `hub.lock`, live SQLite sidecars (`hub.sqlite-wal`, `hub.sqlite-shm`), and reserved in-progress upload staging files (`.myrlet-upload-*`) are not archived. Verify a backup by extracting it and checking every file against `manifest.json`.
+`admin.sock`, `hub.lock`, live SQLite sidecars (`hub.sqlite-wal`, `hub.sqlite-shm`), and reserved in-progress upload staging files (`.myrlet-upload-*`) are not archived. Verify a backup by extracting it and checking every file against `manifest.json`. Protect the archive: static `hub.yaml` can contain secrets. The Hub-local `mcp-events.key` is excluded, so restoring the database alone cannot recover sealed callback credentials.
 
 Before a cleanup or schema cutover, export one Space as a read-only retrospective summary with `myrlet export --space <id> [--since <ms>] --output <path.jsonl>` (or a `.md` destination, or `--format markdown`). It includes Tasks, Rounds, Usage, Links, Space Chat, and the Inbox summary and never includes credentials or token material.
 
@@ -56,6 +56,7 @@ Order: stop Workers, stop the Hub, restore the Hub database and Artifact/Archive
 4. Restore `worker.yaml` and any `hub.yaml` not already restored from the backup, keeping file modes private.
 5. Start the Hub, then the Workers.
 6. Verify the Worker handshake and submit one Task to confirm it moves to `starting`, opens a Round, and reaches `finished` with `claimReleasedAtMs` set.
+7. Without the original key, re-subscribe dynamic MCP callbacks and reconfigure or rotate dynamic webhook secrets, bearer tokens and custom headers. With receiver authorization, send a test and check its delivery receipt.
 
 A claim is never replayed blindly after restore. A Task that was live when the backup was taken may have lost its native stdin; the Hub preserves the last confirmed lifecycle and connectivity, and a Worker that cannot prove a usable control channel does not manufacture resumed control. See [Operations — A Task stays claimed after the Harness exits](operations.md#a-task-stays-claimed-after-the-harness-exits) if a restored Task does not progress.
 
@@ -69,7 +70,7 @@ Stop Workers first, then the Hub. Retain a consistent private backup of the comp
 
 ## Schema changes
 
-Initialization does not write a format or schema version marker. It creates the schema for an empty database; an existing database that carries the full current Myrlet table fingerprint is opened and switched to WAL journal mode. That open cutover removes legacy Coordination Group shell rows and reparents their children, and legacy stored `kind` keys are ignored when reading existing Task/Schedule definitions; new wire requests still reject `kind`. A foreign or incompatible database is opened as-is without migration or validation, and is neither rewritten nor deleted; it fails at first use and must be exported and recreated by the operator. The authoritative schema policy is owned by [Schema cutover](../architecture/storage.md#schema-cutover).
+Back up before opening an existing database on a newer build. Review the [targeted schema cutovers](../architecture/storage.md#schema-cutover) and check older API credentials: an added `tier` defaults to `admin`. An incompatible database is not automatically migrated.
 
 To start on the current schema, export what you need and use fresh data roots:
 

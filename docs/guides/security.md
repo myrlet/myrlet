@@ -47,21 +47,13 @@ Rules for all three:
 - Keep them in a separate trusted operator environment.
 - Never expose them to a Worker or Harness environment. The Worker does not inject Admin credentials into Harnesses and removes `MYRLET_ADMIN_TOKEN` from their environment.
 - Do not put them in Task prompts, commands, repository files, images, or logs.
-- `MYRLET_ADMIN_TOKEN` remains an optional CLI-only override for non-interactive use; it is an ordinary revocable Admin credential and never grants Local Root.
+- `MYRLET_ADMIN_TOKEN` is a CLI override for any issued API tier, not an upgrade to Admin or Local Root.
 
 A Worker launching a Harness removes `MYRLET_ADMIN_TOKEN` and sets `MYRLET_CREDENTIAL_MODE=worker`. In that mode the CLI uses only the launching Worker credential bound to that Worker's configured Hub; a missing, invalid, or origin-mismatched Worker credential fails instead of falling back to the Admin token or `$MYRLET_HOME/credentials.json`. The mode selects an identity; it does not isolate or hide Admin files that the same OS account can still read, and a Harness can change its own environment. Treat it as accidental-identity protection, not same-UID credential isolation.
 
-A Worker or Owner Agent uses its Worker's credential at `$MYRLET_HOME/worker/credentials.json` and inherits the Hub-assigned tier. The file binds the credential to the Hub origin it was paired or imported for, and the Worker and CLI refuse to send it anywhere else. There is no separate Agent credential.
+A managed Harness inherits the Worker tier. An external Owner Agent can instead use an `owner` API credential without pairing. Neither an API owner nor Admin can send a Task-originated Inbox message.
 
-To recover access, use Local Root on the Hub host:
-
-```bash
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
-```
+For lost access, choose the appropriate [Admin recovery procedure](operations.md#recover-admin-access). Do not revoke all credentials to replace one device.
 
 ## Use verified TLS beyond loopback
 
@@ -79,11 +71,11 @@ The path and lock rules are owned by [Transport and Filesystem Safety](../archit
 
 ## Treat captured content as sensitive
 
-Per-Round Progress, Round Results, the Task Result, Activity, tool inputs and outputs, the run record, and the bounded zero-round `failureDiagnostic` captured from Harness stderr are untrusted text and are not redacted. They follow the Task's read scope (claimed Worker, Owner, Admin). The Task Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
+Per-Round Progress, Round Results, the Task Result, Activity, tool inputs and outputs, the run record, and the bounded zero-round `failureDiagnostic` captured from Harness stderr are untrusted text and are not redacted. They follow the Task's read scope (global readers, the claimant and Workers with Space read access). The Task Result Markdown is rendered by the Web UI with raw HTML disabled and no remote image loading.
 
 - Do not put credentials or secrets in Task prompts, Prompts configured in the Hub, or Harness output you expect to be captured.
 - Keep Harness Provider Credentials outside `MYRLET_HOME`; Myrlet never stores or injects them.
-- Restrict Admin and Owner access accordingly; Owner and Admin can read all Task data and may see captured secrets. A previous Round's Result and Progress remain part of the Task's history and are readable by the same audience.
+- Treat `readonly` as global access to sensitive content, not metrics-only access. Like `owner` and `admin`, it can read Inbox, previous Rounds, Task output and raw archives. Space `read` also exposes the raw output of Tasks in that Space.
 
 ## Rotate and revoke credentials
 

@@ -6,11 +6,11 @@
 
 `GET /v1/health` 是未认证的存活探针。它在 Hub 开始提供服务后应答。
 
-调度就绪是另一项事实。只有当 Worker 在线且已批准时，它才准备好接收工作：
+常驻 Worker 要检查 WSS 连接、批准状态、drain、空闲 Slot 与领取条件。获批的 Pull Worker 可在**没有**实时 WSS 连接时直接领取，仍须满足授权、清单和 Slot 条件。查看集群：
 
 ```bash
 myrlet --json list workers
-myrlet --json show worker:<worker-id>
+myrlet --json show 'worker:<worker-id>'
 ```
 
 待批准的 Worker 可以健康且已连接，同时不领取任何工作。断开的 Worker 不能证明其正在运行的 Harness 已停止。Worker 连接性（`workerOnline`）与控制可用性（`controlAvailable`）同任务生命周期分开报告；两者都不能证明远程进程已结束。心跳只承载存活与新鲜度，绝不改变任务状态。
@@ -64,7 +64,7 @@ myrlet --json watch
 
 `stats --usage` 报告任务终态数量（`finished`、`failed`、`cancelled`）、总 Round 数、Token 汇总与缓存命中率、已结算 Round 耗时分位数（`median`、`p90`、`max`）、观测到的工具耗时/调用/错误汇总及工具耗时占比与错误率，以及按 Worker 维度的任务数与 Token 汇总。`--space <id>` 和 `--since <duration|rfc3339>`（例如 `--since 24h` 或 RFC3339 时间戳）按 `createdAtMs` 筛选任务队列；两者都必须搭配 `--usage`。未观测的 Token 保持未知而不是零；空库或空时间窗返回零计数以及 `null` 分位数、工具指标和缓存命中率。`--json` 输出完整的结构化响应。
 
-使用 Prometheus 抓取时，`GET /metrics` 返回只读文本格式的指标，包括在线 Worker 数、按状态的任务 Gauge、累计完成/失败任务数、累计 Round 数和 Token 计数。它与 `myrlet stats` 使用相同的 Owner/Admin 凭据（例如通过 `Authorization: Bearer` 或 Prometheus 的 `bearer_token_file` 提供 Admin CLI bearer token），且不包含任务或 Worker 标识、按实体维度的高基数标签、标题、Prompt、路径或密钥；唯一的标签是 `myrlet_tasks` 上固定的 `status` 取值。
+Prometheus 抓取 `GET /metrics` 时，通过受保护的 `bearer_token_file` 使用 `readonly` API 凭据。此全局读者也能读取任务内容。指标只公开汇总数据，不含任务或 Worker 标识。
 
 用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。事件带有 `eventSeq` 与 `epochId`；CLI 重连会从最后序列续传，`--after-event <seq>` 可重放仍保留的遗漏事件，而 `resyncRequired` 表示缺口超出内存环形缓冲或 Hub 已重启。行动前仍应通过 HTTP 重新读取当前状态。
 
@@ -93,21 +93,19 @@ webhooks:
 
 当接收端要求 `Authorization: Bearer` 鉴权时，可设置 `bearerToken`；它可单独使用，也可与 `secret` 并存，且绝不会被记录到日志或通过 API 返回。
 
-动态 Webhook 修改后立即生效，无需重启 Hub。使用 Admin 凭据管理：
+以 Admin 身份选择新的动态 ID，并把 URL 换成已授权的接收端。修改立即生效。已有条目跳过创建；静态条目只读。
 
 ```bash
 myrlet list webhooks
-myrlet show webhook:ops-dynamic
 printf '%s\n' "$MYRLET_WEBHOOK_SECRET" | myrlet create webhook:ops-dynamic \
   --url https://hooks.example.com/myrlet \
   --event task.failed --event task.finished \
   --space general --secret-stdin
+myrlet show webhook:ops-dynamic
 myrlet update webhook:ops-dynamic --url https://hooks.example.com/v2 --enabled
-myrlet update webhook:ops-dynamic --clear-secret
-myrlet delete webhook:ops-dynamic
 ```
 
-密钥只从标准输入读取（`--secret-stdin` 或 `--bearer-token-stdin`），使用 `$MYRLET_HOME/hub/mcp-events.key` 加密保存在 SQLite 中，接口只返回 `hasSecret`/`hasBearerToken` 布尔值。静态 `hub.yaml` 中的 id 为只读，动态写入冲突时返回 `409 WebhookStaticConflict`；重复的动态 id 返回 `409 WebhookExists`。完整参数见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
+密钥只从标准输入读取（`--secret-stdin`、`--bearer-token-stdin` 或 `--header-stdin <Name>`），使用 `$MYRLET_HOME/hub/mcp-events.key` 加密保存在 SQLite 中，接口只返回 `hasSecret`、`hasBearerToken` 和 `headerNames`，不返回值。静态 `hub.yaml` 中的 id 为只读，动态写入冲突时返回 `409 WebhookStaticConflict`；重复的动态 id 返回 `409 WebhookExists`。完整参数见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
 
 Admin 也可以查看并吊销动态 Remote MCP Events 订阅：
 
@@ -118,16 +116,16 @@ myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
 
 每次投递都是 Standard Webhooks JSON `POST`（`{"eventId","name","timestamp","data","cursor":null}`），携带 `webhook-id`、`webhook-timestamp`；配置了 `secret` 时还会携带 `webhook-signature: v1,<base64>`（对 `"<eventId>.<timestamp>.<原始请求体>"` 计算 HMAC-SHA256）。请先校验签名再信任内容，并按 `webhook-id`（`eventId`）去重——同一次事件的重试会复用同一个 `eventId`。
 
-接收端在 10 秒内返回 2xx 即完成；否则 Hub 会对临时错误（`408`/`425`/`429`/`5xx`/超时/传输失败）分别在 1 秒、5 秒、15 秒后重试（退避期间释放并发槽位，慢接收端不会饿死健康端点），之后丢弃该通知并在 Hub 日志中写入警告。投递会校验 TLS、忽略代理环境变量且绝不跟随重定向。投递是异步、**尽力而为**且无序的：通知只是轻量更新提示（“有变化了”），不保证送达，也不保证与当前最新状态严格一致，Hub 重启亦不保留在途投递。行动前请务必调用 Hub API（`show`、`list` 或 `owner brief`）读取权威状态。
+投递尽力而为，不保证顺序。Hub 校验 TLS，忽略代理设置，不跟随重定向。漏收通知或 Hub 重启后，先用 `show`、`list` 或 `owner brief` 回读再行动。参见[投递和重试](../../architecture/webhooks.md#delivery)。
 
-需要按需检查单个端点并查看最近投递（Admin 凭据）：
+取得接收端许可后，通过 Web UI 或 CLI 发送**真实**测试并检查回执。Hub 返回 HTTP 200 不代表接收端已接受请求：
 
 ```bash
 myrlet webhook test ops-dynamic
 myrlet --json list webhook-deliveries
 ```
 
-`webhook test <id>` 会携带已配置的 bearer token 和/或签名，对静态或动态 Webhook 同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。
+`webhook test <id>` 会携带已配置的 bearer token 和/或签名，对静态或动态 Webhook 同步发送一条 `webhook.test` 事件，只尝试一次且不重试，并返回目标 HTTP 状态码、耗时及简要错误信息；对已禁用的条目同样可用。`list webhook-deliveries` 返回 Hub 内存中最近的已完成投递记录，最新在前且最多 50 条；每条记录包含 `eventId`、`webhookId`、`eventType`、`statusCode`、`attempts`、`latencyMs`、`timestampMs` 与 `error`，绝不包含密钥或事件正文，并在 Hub 重启后清空。完整规则由[Hub 出站 Webhook](../../architecture/webhooks.md#connectivity-test) 定义。 验证后可选清理：`myrlet delete webhook:ops-dynamic`（仅限动态条目）。
 
 ## 运行时设置
 
@@ -142,21 +140,22 @@ myrlet update settings --mcp-allow-admin-token true
 myrlet update settings --mcp-allowed-subject alice --mcp-allowed-subject carol --mcp-allowed-email bob@example.test
 ```
 
-`show settings` 打印每个生效值及其 `source`（`override` 或 `default`）和启动 `default`。归档保留覆盖在下一次维护扫描时生效；MCP 模式、Admin bearer 开关和 allowlist 变更在下一请求即生效，并立即触发活跃 SSE/MCP 流重鉴权。OAuth 启用时，不允许同时清空两个有效 allowlist，以保持 Resource Server fail-closed。`bindAddr`、`uiEnabled`、`shutdownTimeoutMs`、静态 `webhooks` 以及 OAuth 的 `issuer`/`publicResourceUrl`/`jwksUrl` 仍只能通过 `hub.yaml` 配置，修改后仍需重启 Hub。接口契约由 [Hub API](../../architecture/hub-api.md) 和[存储 — 可覆盖默认值](../../architecture/storage.md#overridable-defaults)定义。
+`show settings` 打印每个生效值及其 `source`（`override` 或 `default`）和启动 `default`。归档保留覆盖在下一次维护扫描时生效；MCP 模式、Admin bearer 开关和 allowlist 变更在下一请求即生效，并立即触发活跃 SSE/MCP 流重鉴权。OAuth 启用时，不允许同时清空两个有效 allowlist，以保持 Resource Server fail-closed。`bindAddr`、`uiEnabled`、`shutdownTimeoutMs`、静态 `webhooks` 以及 OAuth 的 `issuer`/`publicResourceUrl`/`jwksUrl` 仍只能通过 `hub.yaml` 配置，修改后仍需重启 Hub。接口契约由 [Hub API](../../architecture/hub-api.md) 和[存储 — 可覆盖默认值](../../architecture/storage.md#overridable-defaults)定义。 Web 的 Remote MCP 指示器可能显示 `Unknown`，因为 `GET /mcp` 需要 bearer 而非 Web cookie。核对 `hub.yaml` 中的 `mcp.enabled` 并用已授权客户端验证；仅缺少 OAuth 元数据不能判定 MCP 已关闭。
 
 ## 恢复 Admin 访问
 
-Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）：
+Admin 凭据是每设备且可吊销的。如果最后一个 Admin CLI 凭据丢失，或共享 Web 登录凭据丢失或泄露，请在 Hub 主机上通过 `$MYRLET_HOME/hub/admin.sock` 使用 Hub Local Root 恢复（只接受操作系统管理员；受支持主机上的 UID 0）： 若只丢失 CLI 凭据，查明并仅吊销丢失的那条，再补发：
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+# 吊销前替换为已丢失凭据的 ID
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke 'credential:<credential-id>' --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
-`revoke --all --local` 会移除所有远程 Admin CLI 凭据、清除共享 Web 登录凭据和所有浏览器会话。
+更换已有 Web 登录凭据时**二选一**：`sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local` 或 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local`。任一种操作都会结束全部浏览器会话。
+
+**仅用于紧急重置。** `myrlet revoke --all --local` 会吊销所有设备凭据（`admin`、`owner`、`readonly`），清除 Web 登录凭据并结束所有浏览器会话。不要在补发凭据后运行。获准全量重置后，须重新引导访问并重新连接集成。
 
 ## 数据所在位置
 
@@ -180,14 +179,14 @@ Hub 和 Worker 把日志写入 `stdout`/`stderr`，交给 supervisor（`systemd`
 
 **Drain** 会让 Worker 退出轮转而无需停止它。两个独立开关都可以实现：Hub 侧的 `myrlet update worker:<worker-id> --draining true`（由 `list workers` 和 `show worker:<id>` 显示，用 `--draining false` 清除；参见 [Hub 与 Worker 管理](hub-worker-management.md#维护前排空-worker)）让 Hub 不再唤醒该 Worker 或接受它的新 claim，同时已有任务继续运行；Worker 本地的 `SIGUSR1` 则在进程内忽略唤醒并拒绝新 claim。两种情况下 Worker 都保留其 WSS 会话、心跳、取消处理和飞行中的任务（包括 idle manual 执行），直到它们完成。Worker 本地信号仅存在于内存中，重启会清除它；Hub 侧开关则持续生效，直到 Admin 清除它或已吊销 Worker 重新配对。规则由 [Drain 模式](../../architecture/worker-protocol.md#drain-mode)和 [Hub 配置的 draining](../../architecture/worker-protocol.md#hub-configured-draining)定义。
 
-**关闭**会停止进程。收到 `SIGTERM` 或 `SIGINT` 时，Hub 停止接受变更并最多用 `shutdownTimeoutMs` 排空飞行中的请求；Worker 关闭 WSS、停止接受 claim、最多用 `shutdownTimeoutMs` 排空活动工作、回收自己拥有的进程组、在网络提交前持久化任何待发送的生命周期报告，并在不伪造 `finished` 报告的情况下退出。当你只想停止接收新工作时，drain 是更温和的步骤。
+**关闭**（`SIGTERM` 或 `SIGINT`）会停止接收新工作。Hub 排空请求；Worker 关闭 WSS，在 `shutdownTimeoutMs` 内收尾。交互式 shim 与 Harness 可继续存活，并在复用原数据根重启后重连。停止不等于 Finish，请先核对原任务、`claimReleasedAtMs` 和 `controlAvailable`。
 
 ## 重载 Worker 配置
 
 修改 `worker.yaml`，用 `myrlet check config` 验证，然后向 Worker 进程发送 `SIGHUP`：
 
 ```bash
-kill -HUP <worker-pid>
+kill -HUP '<worker-pid>'
 ```
 
 运行中的 Worker 会用相同规则重新验证文件，并应用可热更新的清单变更（`slots`、`capabilities`、`executors`，包括 `models` 以及供后续 claim 使用的 `path`/`args`），无需重连或重启。已有的 `running` 和 `idle` 任务（包括存活的 manual Harness）保持不变。扩容 `slots` 会让新 Slot 立即可领取；缩容会在已占用 Slot 达到或超过新数量时停止新 claim，并让已有任务自然排空，绝不终止它们。刷新后的清单会通过现有 Worker 会话立即同步到 Hub。
@@ -205,14 +204,14 @@ kill -HUP <worker-pid>
 | 任务一直处于 `starting` | claim 已提交但尚未打开 Round。检查领取 Worker 的日志以及 `show` 中的 `workerOnline`、`controlAvailable`。启动被明确判定为失败时不产生 Round。 |
 | 任务处于 `idle` 但 `controlAvailable` 为 false | 当前连接无法证明可用的实时控制通道。不要发送 `append`；等待新连接或提交后续任务。 |
 | 没有 Progress 或 Result | Progress 与 Task Result 是可选观测，不是存活信号或成功/失败判定。检查 Worker 本地的 `stderr.log`、运行记录的可选 `endOutcome`（`completed`、`failed` 或 `interrupted`；缺失表示未知）、已结算的 Round Result 和 `activity <task-id>`。未上报的 `rounds.usage` 是未知，绝不是零。 |
-| Worker 报告出现 `409 StaleWrite` | Worker 使用了已被取代的连接 token。它会用当前 token 重新连接并重试；参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
+| Worker 上报返回 `409 StaleWrite` | 检查连接和 Worker 锁由谁持有。常驻 Worker 使用当前连接令牌；Pull 要求无实时 WSS 且不带旧连接头。参见[当前连接](../../architecture/worker-protocol.md#current-connection)。 |
 | `409 StaleObservation` | Progress 或 Result 写入携带的 `observedAtMs` 比已存储值更旧。较新的值保留；Worker 推进其时间戳。 |
 | 生命周期报告被判定为陈旧、缺口或冲突 | Worker 按从 1 开始、单调递增的 `seq` 上报有序生命周期事件。陈旧、有缺口或冲突的报告会被拒绝；Worker 从其已确认的 `seq` 和摘要重新发送。检查 Worker 日志中反复出现的生命周期拒绝。 |
 | Hub 无法启动 | 另一个进程持有 `hub/hub.lock`。错误会指出其 PID。不要删除活动锁；停止另一个进程。不兼容或外来的数据库会在首次使用时因缺少表或列而失败；请将其导出并按[备份与恢复](backup-and-recovery.md#schema-变更)启动全新数据库。 |
 | Worker 无法启动 | 另一个进程持有 `worker/worker.lock`；`worker.yaml` 无效（运行 `myrlet check config`）；`worker/credentials.json` 绑定的 Hub 来源与 `worker.yaml` 不同（重新配对或导入）；发现切换前的 `task.json`；或 `MYRLET_HOME`/`worker.yaml` 未通过路径、符号链接或权限检查。Myrlet 会安全失败，而不是更改操作者文件。 |
 | `SECURITY ERROR: Co-located Hub detected` | Worker 的 `MYRLET_HOME` 也持有 Hub 状态。请在独立的数据根上运行 Worker，或设置 `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` 接受共享主机风险；参见[安全运维 — 让 Hub 与 Worker 使用独立的数据根](security.md#让-hub-与-worker-使用独立的数据根)。 |
-| `403 NotTaskOwner` | 该 Worker 是 Worker 层级凭据，在该任务上没有任务管理权限，或实时控制缺少 `collaborate`。取得所有权或以 Admin 身份操作；参见 [任务所有权](../../architecture/authorization.md#task-ownership)。 |
-| `myrlet append` 返回 `unavailable`、`rejected`、`TaskNotLive` 或 `RoundMismatch` | 实时 `append` 只能到达 `running` 或 `idle` 的交互式 Harness 执行，且其领取 Worker 仍持有可用的原生控制通道。`TaskNotLive` 表示当前连接无法证明这一点；`RoundMismatch` 表示受保护的 `--after-round` 不匹配。Worker 重启后或任务进入 `closing` 后，`append` 会被拒绝；检查 `show` / `activity`，并在需要时提交后续任务。 |
+| `403 NotTaskOwner` | 实时控制可见任务时，请 Admin 核查 `worker` 层级的 `collaborate` 授权。`take` 只改归属元数据，不改变权限。编辑任务需要 `owner` 或 `admin`。 |
+| `myrlet append` 返回 `unavailable` 或 `rejected` | 用 `show` 重读，检查 `controlAvailable`、`taskNotLive`、`closing` 或 `--after-round` 不匹配引起的 `roundMismatch`。重启后等待控制通道确认可用。 |
 
 ### Harness 退出后任务仍被 claim
 
@@ -221,7 +220,7 @@ kill -HUP <worker-pid>
 1. 检查 `myrlet show <task-id>` 和领取任务的 Worker 日志。出现 `recorded execution identity is unprovable` 或 `registered execution has no provable identity`，表示 Worker 无法证明进程已结束，因此其 Slot 保持占用，且不上报任何结果。
 2. 如果进程仍在运行，等待它结束或取消任务。进程组消失后（包括操作者手动结束它），Worker 的探测会观察到并上报 Finish。
 3. 如果 Worker 离线或正在重连，待发送的生命周期报告会在 `task.json` 中按序保留，并在下一次连接时发送。
-4. 如果结局永远无法证明，Owner 层级 Worker 或 Admin 可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止任务。取消对任务立即成为终态，但不证明远程进程已停止，也不释放 claim；Slot 保留到 Worker 确认 Finish。依赖任务仍被阻塞。另行授权重试前，先核实可能已产生的副作用。
+4. 如果结局永远无法证明，`owner` 或 `admin` 调用者可以用 `myrlet cancel <task-id> --reason "执行身份无法证明"` 明确终止任务。取消对任务立即成为终态，但不证明远程进程已停止，也不释放 claim；Slot 保留到 Worker 确认 Finish。依赖任务仍被阻塞。另行授权重试前，先核实可能已产生的副作用。
 
 缺失的 Activity 条目属于可接受的丢失，从不阻塞 Finish。完整 stdout 保留在 Worker 的 `events.jsonl` 中，确认后也保留在[原始归档](tasks.md#下载原始-harness-stdout-归档)中。报告量有界；Hub 绝不无限等待可选遥测。
 

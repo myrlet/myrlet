@@ -148,7 +148,7 @@ ACP 支持空闲时的 `append`、通过 `session/cancel` 实现的 `pause` 以�
 
 ## Harness 在 Task 内做什么
 
-Worker 启动 Harness 后，Harness 只通过 Worker 控制套接字上的执行本地 `myrlet` CLI 与 Myrlet 通信。它从不接收 Hub 凭据，也从不直接与 Hub 通信。
+托管 Harness 通常通过执行本地 `myrlet` CLI 和 Worker 套接字上报。Worker 不注入凭据。通过 CLI 调用普通 Hub 命令时使用启动它的 Worker 所绑定的凭据及实际层级；参见 [CLI 路径](../../architecture/platform.md#execution-local-cli-commands)。
 
 开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、每轮 Progress、Task 级 Result、Artifact 与 Link，以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 

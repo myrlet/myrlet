@@ -26,9 +26,9 @@ Hub 数据库包含 token 验证器，因此请以与在线数据根相同的谨
 - `hub.sqlite` —— 一致快照；
 - `hub.yaml` —— 存在时；
 - `archives/<taskId>.gz` 与 `artifacts/<taskId>/<artifactId>` —— 这两个根目录下的每个常规文件；
-- `manifest.json` —— 记录 `createdAtMs`、`hubVersion`、每个归档文件的 `path`、`sizeBytes` 与 `sha256`，并明确列出排除的 `admin.sock` 与 `hub.lock`。
+- `manifest.json` —— 记录 `formatVersion`、`createdAtMs`、`hubVersion`、每个归档文件的 `path`、`sizeBytes` 与 `sha256`，并明确列出排除的 `admin.sock`、`hub.lock` 与 `mcp-events.key`。
 
-`admin.sock`、`hub.lock`、在线 SQLite 辅助文件（`hub.sqlite-wal`、`hub.sqlite-shm`）以及保留的上传暂存文件（`.myrlet-upload-*`）不会进入归档。解压归档并对照 `manifest.json` 校验每个文件即可验证备份。
+`admin.sock`、`hub.lock`、在线 SQLite 辅助文件（`hub.sqlite-wal`、`hub.sqlite-shm`）以及保留的上传暂存文件（`.myrlet-upload-*`）不会进入归档。解压归档并对照 `manifest.json` 校验每个文件即可验证备份。 静态 `hub.yaml` 可能含密，务必保护归档。Hub 本地的 `mcp-events.key` 不在备份中，仅恢复数据库不能还原密封的回调凭据。
 
 在清理或 schema 切换前，可用 `myrlet export --space <id> [--since <ms>] --output <path.jsonl>`（或 `.md` 目标，或 `--format markdown`）以只读方式导出单个 Space 的复盘摘要。它包含 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要，绝不包含凭据或 token 材料。
 
@@ -56,6 +56,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 4. 恢复 `worker.yaml` 以及未被备份恢复的 `hub.yaml`，并保持文件模式为私有。
 5. 启动 Hub，然后启动 Worker。
 6. 验证 Worker 握手，并提交一个任务以确认其进入 `starting`、打开 Round、达到 `finished` 且 `claimReleasedAtMs` 已设置。
+7. 没有原密钥时，重新订阅动态 MCP 回调，重新配置或轮换动态 Webhook 密钥、bearer token 和自定义请求头。取得接收方授权后发送测试并核对投递回执。
 
 恢复后绝不盲目重放 claim。备份时仍在执行的任务可能已失去原生 stdin；Hub 保留最后确认的生命周期与连接性，无法证明可用控制通道的 Worker 不会伪造恢复后的控制。如果恢复后的任务没有进展，请参见[运维 — Harness 退出后任务仍被 claim](operations.md#harness-退出后任务仍被-claim)。
 
@@ -69,7 +70,7 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 ## Schema 变更
 
-初始化不写入格式或 schema 版本标记。它只为空数据库创建 schema；带有完整当前 Myrlet 表指纹的已有数据库会被正常打开并切换到 WAL 日志模式。该打开切换会移除旧的协调组空壳行并重新挂接其子任务；读取已有 Task/Schedule 定义时会忽略历史 `kind` 键，新的线上请求仍拒绝 `kind`。外来或不兼容的数据库按原样打开，不迁移也不校验，既不会被重写，也不会被删除；它会在首次使用时失败，必须由操作者导出并重新创建。权威 schema 策略由 [Schema 切换](../../architecture/storage.md#schema-cutover)定义。
+在新版打开已有数据库前先备份。查阅[针对性的 schema 切换](../../architecture/storage.md#schema-cutover)，复核旧 API 凭据：补入的 `tier` 默认是 `admin`。不会自动迁移不兼容的数据库。
 
 要切换到当前 schema，请先导出所需内容并使用全新的数据根：
 

@@ -6,11 +6,11 @@ By the end of this guide you will be able to check whether the Hub and Workers a
 
 `GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving.
 
-Scheduling readiness is a separate fact. A Worker is ready to receive work only when it is online and approved:
+For a resident Worker, check WSS connectivity, approval, draining, free Slots and eligibility. An approved Pull Worker can claim directly **without** a live WSS connection, subject to grants, inventory and Slot checks. Inspect the fleet:
 
 ```bash
 myrlet --json list workers
-myrlet --json show worker:<worker-id>
+myrlet --json show 'worker:<worker-id>'
 ```
 
 A pending Worker can be healthy and connected while claiming nothing. A disconnected Worker is not evidence that its running Harness stopped. Worker connectivity (`workerOnline`) and control availability (`controlAvailable`) are reported separately from Task lifecycle; neither proves that a remote process has ended. Heartbeats carry liveness and freshness only and never change Task status.
@@ -64,7 +64,7 @@ For a held Task, check **Overview** for the condition each upstream Task must me
 
 `stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
 
-For Prometheus scraping, `GET /metrics` returns a read-only text exposition with online Workers, per-status Task gauges, cumulative finished/failed Tasks, cumulative Rounds, and token counters. It uses the same Owner/Admin credential as `myrlet stats` (for example an Admin CLI bearer token via `Authorization: Bearer` or a Prometheus `bearer_token_file`), and carries no Task or Worker identifiers, per-entity labels, titles, prompts, paths, or secrets; the only label is the fixed `status` token on `myrlet_tasks`.
+For Prometheus, use a `readonly` API credential in a protected `bearer_token_file` for `GET /metrics`. This global reader can also read Task content. The endpoint exposes aggregate gauges and counters, not Task or Worker identifiers.
 
 Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
 
@@ -93,21 +93,19 @@ webhooks:
 
 When the receiver requires `Authorization: Bearer` authentication, set `bearerToken`; it can be used alone or alongside `secret`, and is never logged or returned by the API.
 
-Dynamic webhooks take effect immediately without restarting the Hub. Manage them with an Admin credential:
+With Admin authority, choose a new dynamic ID and replace the URLs with authorized receivers. Changes apply immediately. For an existing entry skip creation; static entries are read-only.
 
 ```bash
 myrlet list webhooks
-myrlet show webhook:ops-dynamic
 printf '%s\n' "$MYRLET_WEBHOOK_SECRET" | myrlet create webhook:ops-dynamic \
   --url https://hooks.example.com/myrlet \
   --event task.failed --event task.finished \
   --space general --secret-stdin
+myrlet show webhook:ops-dynamic
 myrlet update webhook:ops-dynamic --url https://hooks.example.com/v2 --enabled
-myrlet update webhook:ops-dynamic --clear-secret
-myrlet delete webhook:ops-dynamic
 ```
 
-Secrets are read only from standard input (`--secret-stdin` or `--bearer-token-stdin`), sealed in SQLite under `$MYRLET_HOME/hub/mcp-events.key`, and shown only as `hasSecret`/`hasBearerToken` booleans. A static `hub.yaml` id is read-only and collides with dynamic writes as `409 WebhookStaticConflict`; a duplicate dynamic id is `409 WebhookExists`. See the [CLI reference](../../skills/myrlet/references/cli.md) for every flag.
+Secrets are read only from standard input (`--secret-stdin`, `--bearer-token-stdin` or `--header-stdin <Name>`), sealed in SQLite under `$MYRLET_HOME/hub/mcp-events.key`, and redacted to `hasSecret`, `hasBearerToken` and `headerNames`. A static `hub.yaml` id is read-only and collides with dynamic writes as `409 WebhookStaticConflict`; a duplicate dynamic id is `409 WebhookExists`. See the [CLI reference](../../skills/myrlet/references/cli.md) for every flag.
 
 Dynamic Remote MCP Events subscriptions can also be inspected and revoked by Admin:
 
@@ -118,16 +116,16 @@ myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
 
 Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
 
-A receiver that answers 2xx within 10 s is done; otherwise the Hub retries transient errors (`408`/`425`/`429`/`5xx`/timeouts/transport) after 1 s, 5 s, and 15 s (releasing its concurrency slot during backoff so slow receivers never starve healthy ones) and then drops the notification with a warning in the Hub log. Delivery verifies TLS, ignores proxy environment variables, and never follows redirects. Delivery is asynchronous, **best-effort**, and unordered: notifications are lightweight wake-up hints ("something changed") — delivery is not guaranteed, payloads are not guaranteed to match the latest state, and nothing is queued across a Hub restart. Always call the Hub API (`show`, `list`, or `owner brief`) to read authoritative state before acting.
+Delivery is best-effort and unordered. The Hub verifies TLS, ignores proxy settings and does not follow redirects. After a missed notification or restart, reconcile with `show`, `list` or `owner brief` before acting. See [delivery and retries](../architecture/webhooks.md#delivery).
 
-To check one endpoint on demand and inspect recent deliveries (Admin credential):
+With the receiver’s permission, send a **real** test and inspect receipts via Web UI or CLI. A Hub HTTP 200 does not mean the target accepted the request:
 
 ```bash
 myrlet webhook test ops-dynamic
 myrlet --json list webhook-deliveries
 ```
 
-`webhook test <id>` synchronously sends one `webhook.test` event with the configured bearer token and/or signature to either a static or dynamic webhook, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test).
+`webhook test <id>` synchronously sends one `webhook.test` event with the configured bearer token and/or signature to either a static or dynamic webhook, makes a single attempt with no retries, and reports the target HTTP status code, latency, and coarse error; it also works for a disabled entry. `list webhook-deliveries` returns the Hub's in-memory recent completed deliveries, newest first and at most 50. Each receipt carries `eventId`, `webhookId`, `eventType`, `statusCode`, `attempts`, `latencyMs`, `timestampMs`, and `error`, never the secret or event body, and clears when the Hub restarts. The full rules are owned by [Hub outbound webhooks](../architecture/webhooks.md#connectivity-test). Optional cleanup after verification: `myrlet delete webhook:ops-dynamic` (dynamic entries only).
 
 ## Runtime settings
 
@@ -142,21 +140,22 @@ myrlet update settings --mcp-allow-admin-token true
 myrlet update settings --mcp-allowed-subject alice --mcp-allowed-subject carol --mcp-allowed-email bob@example.test
 ```
 
-`show settings` prints each effective value with its `source` (`override` or `default`) and the startup `default`. An archive-retention override applies on the next maintenance sweep; MCP mode, Admin bearer opt-in, and allowlist changes take effect on the next request and immediately revalidate live SSE/MCP streams. While OAuth is configured, clearing both effective allowlists is refused so the Resource Server stays fail-closed. `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, static `webhooks`, and OAuth `issuer`/`publicResourceUrl`/`jwksUrl` remain `hub.yaml`-only and still need a Hub restart. The wire contract is owned by [Hub API](../architecture/hub-api.md) and [Storage — Overridable defaults](../architecture/storage.md#overridable-defaults).
+`show settings` prints each effective value with its `source` (`override` or `default`) and the startup `default`. An archive-retention override applies on the next maintenance sweep; MCP mode, Admin bearer opt-in, and allowlist changes take effect on the next request and immediately revalidate live SSE/MCP streams. While OAuth is configured, clearing both effective allowlists is refused so the Resource Server stays fail-closed. `bindAddr`, `uiEnabled`, `shutdownTimeoutMs`, static `webhooks`, and OAuth `issuer`/`publicResourceUrl`/`jwksUrl` remain `hub.yaml`-only and still need a Hub restart. The wire contract is owned by [Hub API](../architecture/hub-api.md) and [Storage — Overridable defaults](../architecture/storage.md#overridable-defaults). The Web Remote MCP indicator can be `Unknown` because `GET /mcp` requires a bearer, not a Web cookie. Check `mcp.enabled` in `hub.yaml` and verify with an authorized client; a missing OAuth metadata endpoint alone is inconclusive.
 
 ## Recover Admin access
 
-Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts):
+Admin credentials are per-device and revocable. If the last Admin CLI credential is lost, or the shared Web login credential is lost or compromised, recover on the Hub host with Hub Local Root over `$MYRLET_HOME/hub/admin.sock` (accepted only from the OS administrator; UID 0 on supported hosts): For a lost CLI credential, identify and revoke only the lost credential, then issue a replacement:
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local
+# Substitute the lost ID before revoking it
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke 'credential:<credential-id>' --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet revoke --all --local
 ```
 
-`revoke --all --local` removes every remote Admin CLI credential, clears the shared Web login credential, and ends every browser session.
+For an existing Web login, choose **one** rotation: `sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate password --local` or `sudo env MYRLET_HOME=/var/lib/myrlet myrlet rotate webtoken --local`. Either ends every browser session.
+
+**Emergency reset only.** `myrlet revoke --all --local` deletes every device credential (`admin`, `owner`, `readonly`), clears the Web login and ends all browser sessions. Do not run it after issuing a replacement. If a full reset is authorized, bootstrap access again afterwards and reconnect integrations.
 
 ## Where the data lives
 
@@ -180,14 +179,14 @@ To retain or inspect a Space before cleanup, `myrlet export --space <id> --outpu
 
 **Drain** retires a Worker from rotation without stopping it. Two independent switches do this: the Hub-side `myrlet update worker:<worker-id> --draining true` (shown by `list workers` and `show worker:<id>`, cleared with `--draining false`; see [Hub and Worker management](hub-worker-management.md#drain-a-worker-before-maintenance)) stops the Hub from waking that Worker or accepting its new claims while existing Tasks continue, and the Worker-local `SIGUSR1` ignores wakeups and admits no new claims inside the process. In both cases the Worker keeps its WSS session, heartbeats, cancellation handling, and in-flight Tasks (including idle manual executions) until they finish. The Worker-local signal is in-memory only; a restart clears it, while the Hub-side switch persists until Admin clears it or a revoked Worker is re-paired. The rules are owned by [Drain mode](../architecture/worker-protocol.md#drain-mode) and [Hub-configured draining](../architecture/worker-protocol.md#hub-configured-draining).
 
-**Shutdown** stops the process. On `SIGTERM` or `SIGINT`, the Hub stops admitting mutations and drains in-flight requests up to `shutdownTimeoutMs`; the Worker closes WSS, stops admitting claims, drains active work up to `shutdownTimeoutMs`, reaps owned process groups, persists any pending lifecycle reports before network submission, and exits without fabricating `finished` reports. A drain is the gentler step when you only want to stop taking new work.
+**Shutdown** (`SIGTERM` or `SIGINT`) stops admission. The Hub drains requests; the Worker closes WSS and applies `shutdownTimeoutMs` to bounded cleanup. Live interactive shims and their Harnesses can survive and reconnect on restart with the same data root. A stop is not a Finish. Check the original Task, `claimReleasedAtMs` and `controlAvailable` before acting.
 
 ## Reload Worker configuration
 
 Edit `worker.yaml`, validate it with `myrlet check config`, then send `SIGHUP` to the Worker process:
 
 ```bash
-kill -HUP <worker-pid>
+kill -HUP '<worker-pid>'
 ```
 
 The running Worker revalidates the file with the same rules and applies reloadable inventory changes (`slots`, `capabilities`, `executors`, including `models` and future-claim `path`/`args`) without reconnecting or restarting. Existing `running` and `idle` Tasks, including live manual Harnesses, remain untouched. Scaling `slots` up makes new Slots claimable immediately; scaling down stops new claims while occupied Slots meet or exceed the new count and lets existing Tasks drain naturally without terminating them. The refreshed inventory reaches the Hub immediately over the existing Worker session.
@@ -205,14 +204,14 @@ Invalid configuration or a change to `hub`, `hubCaFile`, or `shutdownTimeoutMs` 
 | A Task stays `starting` | The claim committed but no Round has opened yet. Check the claiming Worker's logs and `show` for `workerOnline` and `controlAvailable`. A start that conclusively fails to launch produces no Round. |
 | A Task is `idle` but `controlAvailable` is false | The current connection cannot prove a usable live control channel. Do not send `append`; wait for a fresh connection or submit a follow-up Task. |
 | No Progress or Result | Progress and the Task Result are optional observations, not a liveness signal or a success/failure verdict. Check the Worker-local `stderr.log`, the run record's optional `endOutcome` (`completed`, `failed`, or `interrupted`; absent = unknown), the settled Round Result, and `activity <task-id>`. Unreported `rounds.usage` is unknown, never zero. |
-| `409 StaleWrite` on Worker reports | The Worker is using a superseded connection token. It reconnects and retries with the current token; see [Current connection](../architecture/worker-protocol.md#current-connection). |
+| `409 StaleWrite` on Worker reports | Check which process owns the connection and Worker lock. The resident Worker uses the current connection token; Pull requires no live WSS and no stale header. See [Current connection](../architecture/worker-protocol.md#current-connection). |
 | `409 StaleObservation` | A Progress or Result write carried an older `observedAtMs` than the stored value. The newer value stays; the Worker advances its stamp. |
 | Lifecycle report rejected as stale, gap, or conflict | The Worker reports ordered lifecycle events with monotonic `seq` starting at 1. A stale, gapped, or conflicting report is refused; the Worker resends from its acknowledged `seq` and digest. Check the Worker log for repeated lifecycle rejections. |
 | Hub fails to start | Another process holds `hub/hub.lock`. The error names its PID. Do not delete a live lock; stop the other process. An incompatible or foreign database fails at first use on missing tables or columns; export it and start a fresh database as described in [Backup and recovery](backup-and-recovery.md#schema-changes). |
 | Worker fails to start | Another process holds `worker/worker.lock`; `worker.yaml` is invalid (run `myrlet check config`); `worker/credentials.json` is bound to a different Hub origin than `worker.yaml` (pair or import again); a pre-cutover `task.json` was found; or `MYRLET_HOME`/`worker.yaml` failed a path, symlink, or permission check. Myrlet fails closed rather than changing operator files. |
 | `SECURITY ERROR: Co-located Hub detected` | The Worker's `MYRLET_HOME` also holds Hub state. Run the Worker on its own data root, or set `MYRLET_WORKER_EXECUTION_BOUNDARY=shared` to accept the shared-host risk; see [Security operations — Keep Hub and Workers on separate data roots](security.md#keep-hub-and-workers-on-separate-data-roots). |
-| `403 NotTaskOwner` | The Worker is a Worker-tier credential without Task management authority on the Task, or lacks `collaborate` for live control. Take ownership or act as Admin; see [Task ownership](../architecture/authorization.md#task-ownership). |
-| `myrlet append` answers `unavailable`, `rejected`, `TaskNotLive`, or `RoundMismatch` | Live `append` reaches only a `running` or `idle` interactive Harness execution whose claiming Worker still holds a usable native control channel. `TaskNotLive` means the current connection cannot prove that; `RoundMismatch` means the guarded `--after-round` did not match. After a Worker restart or once the Task is `closing`, `append` is refused; inspect `show` / `activity` and submit a follow-up Task if needed. |
+| `403 NotTaskOwner` | For live control of a visible Task, ask Admin to check the `worker` tier’s `collaborate` grant. `take` changes ownership metadata, not permissions. Task edits require `owner` or `admin`. |
+| `myrlet append` returns `unavailable` or `rejected` | Re-read `show`. Check `controlAvailable`, `taskNotLive`, `closing` or a `roundMismatch` against `--after-round`. Wait for proven control after restart. |
 
 ### A Task stays claimed after the Harness exits
 
@@ -221,7 +220,7 @@ A Task reaches `finished` only after two facts: the Worker proved the original p
 1. Check `myrlet show <task-id>` and the claiming Worker's logs. `recorded execution identity is unprovable` or `registered execution has no provable identity` means the Worker cannot prove that the process ended, so its Slot stays occupied and it reports nothing.
 2. If the process still runs, let it finish or `cancel` the Task. When the process group disappears, including after an operator ends it by hand, the Worker's probe observes it and reports Finish.
 3. If the Worker is offline or reconnecting, the pending lifecycle report stays in `task.json` and is sent in order on the next connection.
-4. If the outcome can never be proven, an Owner-tier Worker or an Admin can stop the Task with `myrlet cancel <task-id> --reason "Execution identity unprovable"`. Cancellation is terminal for the Task immediately but is not proof that a remote process stopped and does not release the claim; the Slot stays reserved until the Worker confirms Finish. Dependents stay blocked. Review possible side effects before authorizing a separate retry.
+4. If the outcome can never be proven, an `owner` or `admin` caller can stop the Task with `myrlet cancel <task-id> --reason "Execution identity unprovable"`. Cancellation is terminal for the Task immediately but is not proof that a remote process stopped and does not release the claim; the Slot stays reserved until the Worker confirms Finish. Dependents stay blocked. Review possible side effects before authorizing a separate retry.
 
 Missing Activity items are accepted loss and never block Finish. The complete stdout stays in the Worker's `events.jsonl` and in the [raw archive](tasks.md#download-the-raw-harness-stdout-archive) once confirmed. Report volume is bounded; the Hub never waits forever for optional telemetry.
 

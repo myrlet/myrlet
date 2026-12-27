@@ -44,17 +44,14 @@ Hub 启动时没有 Admin 凭据；它不读取 `MYRLET_ADMIN_TOKEN`。Hub 在�
 Hub Local Root 是首个 Admin 的路径，也是恢复路径。它只对 Hub 主机上的操作系统管理员开放，通过本地套接字提供，绝不通过 HTTP：
 
 ```bash
-# 在 Hub 主机上通过 Local Root 签发一次性每设备 Admin CLI 凭据，记下凭据 ID 与 secret：
-sudo env MYRLET_HOME=/var/lib/myrlet myrlet --json create credential --local
+# 在 Hub 主机签发一条每设备凭据，妥善保管一次性输出。
+sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 
-# 在另一台可信操作者机器上设置 Hub URL 和保存凭据的数据根，然后从标准输入保存 secret：
-export MYRLET_HOME="$HOME/.local/share/myrlet"
-export MYRLET_HUB_URL='https://hub.example.invalid'
-install -d -m 0700 "$MYRLET_HOME"
-printf '%s\n' '<secret>' | myrlet login --credential-id '<credential-id>'
+# 在可信的操作者主机替换示例 URL，按提示粘贴完整凭据。
+myrlet login --hub-url 'https://hub.example.invalid'
 ```
 
-`myrlet login` 需要 `MYRLET_HOME`，因为它要把每设备凭据写到那里（`$MYRLET_HOME/credentials.json`，`0600`）；未设置时，命令以用法错误退出。绝不要把该根指向 Worker 或 Harness 环境。操作者机器随后接收并保存自己的凭据，该凭据绑定到 Hub 的来源。需要浏览器访问时，在 Hub 主机上创建唯一的共享 Web 登录凭据——passphrase（输入两次，回显关闭）或随机 token（只打印一次）：
+通过标准输入提供完整的 `<credentialId>.<secret>`。CLI 会验证凭据、推断 ID 并记住 Hub 来源。登录时自动创建缺失的操作者根目录（`0700`）：优先使用 `MYRLET_HOME`，否则使用 `$XDG_CONFIG_HOME/myrlet` 或 `$HOME/.config/myrlet`。请与 Worker 和 Harness 账号隔离。需要浏览器访问时，在 Hub 主机创建**一种**共享 Web 凭据：输入两次口令或生成随机 token。
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
@@ -62,9 +59,9 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
-现有 Admin 可通过 `POST /v1/admin/credentials`（或 Web UI 的 Admin access 对话框）签发更多每设备凭据；在目标机器上通过标准输入执行 `myrlet login --credential-id <id>` 保存。用 `myrlet revoke credential:<credential-id>` 吊销丢失的设备；只有 Local Root 可以 `revoke --all --local`。在容器中，请在 Hub 容器内以 UID 0 运行这些命令，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet create credential --local`。
+已认证的 Admin 可通过 `POST /v1/admin/credentials` 或 Web 对话框签发更多每设备凭据。丢失单台设备时用 `myrlet revoke credential:<credential-id>` 定向吊销。容器内的 Local Root 操作使用 Hub 容器内的 UID 0，例如 `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet list credentials --local`。
 
-Hub 默认监听 `127.0.0.1:4140`，并从同一来源提供 Web UI。配置只存在于 `$MYRLET_HOME/hub/hub.yaml`；环境变量绝不覆盖它。要只提供 API 而不提供 Web UI，请在那里设置 `uiEnabled: false`。可用键见 [`hub.yaml`](../../architecture/storage.md#hubyaml)，边界见[固定常量](../../architecture/storage.md#fixed-constants)。对任何非回环网络，请在 Hub 前放置 TLS 反向代理。
+Hub 默认监听 `127.0.0.1:4140`，并从同一来源提供 Web UI。启动默认值来自 `$MYRLET_HOME/hub/hub.yaml`，管理员可在运行时覆盖部分设置；环境变量绝不覆盖它。要只提供 API 而不提供 Web UI，请在那里设置 `uiEnabled: false`。可用键见 [`hub.yaml`](../../architecture/storage.md#hubyaml)，边界见[固定常量](../../architecture/storage.md#fixed-constants)。对任何非回环网络，请在 Hub 前放置 TLS 反向代理。
 
 Hub 在其进程生命周期内持有 `hub/hub.lock`。同一个 `MYRLET_HOME` 上的第二个 Hub 会以非零状态退出，并指出持有者的 PID；参见[单实例锁](../../architecture/storage.md#single-instance-locks)。
 
@@ -104,7 +101,7 @@ worker
 
 ```bash
 myrlet --json list workers
-myrlet --json approve worker:<worker-id>
+myrlet --json approve 'worker:<worker-id>'
 ```
 
 批准只影响之后的决定，绝不追溯作用于已提交的 claim。轮换保留批准决定；吊销 Worker 并重新配对同一 ID 会重新开始批准流程。相同的操作也位于 Web UI 的 Workers 页面；**Settings → Security & Trust** 编辑策略。权限层级、轮换、吊销和 capability 见 [Hub 与 Worker 管理](hub-worker-management.md)。
