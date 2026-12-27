@@ -24,6 +24,7 @@
       addEventListener('securitypolicyviolation', event => faults.push(event.violatedDirective));
     </script>
     <link rel="stylesheet" href="/src/styles/app.css" />
+    <script>if(new URLSearchParams(location.search).get("readonly")==="1"){const m=document.createElement("meta");m.name="myrlet-read-only";m.content="true";document.head.append(m)}</script>
   </head>
   <body>
     <div id="root"></div>

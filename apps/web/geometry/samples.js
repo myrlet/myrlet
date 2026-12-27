@@ -84,17 +84,21 @@ function edgeRounds(id) {
 }
 
 export function workspace(count, sample) {
+  const empty = sample === 'empty';
+  const fault = sample === 'fault';
+  const offline = sample === 'offline';
+  const readonly = sample === 'readonly';
   const duty = sample === 'duty';
   const extremes = sample === 'extremes' || duty;
   const history = id => extremes && id.startsWith('job') ? edgeRounds(id) : rounds(id);
-  const workers = Array.from({ length: count }, (_, i) => makeWorker(`node${i}`, {
-    name: `compute-${String(i + 1).padStart(2, '0')}`, online: i !== count - 1, activeTasks: 1, lastSeenAtMs: now - 5000,
+  const workers = empty ? [] : Array.from({ length: count }, (_, i) => makeWorker(`node${i}`, {
+    name: `compute-${String(i + 1).padStart(2, '0')}`, online: !offline && i !== count - 1, activeTasks: offline ? 0 : 1, lastSeenAtMs: now - 5000,
   }));
-  const tasks = workers.map((w, i) => running(`job${i}`, {
+  const tasks = empty ? [] : workers.map((w, i) => running(`job${i}`, {
     title: ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
     claimedWorkerId: w.workerId, workerOnline: w.online, handle: `work-${i}`, rounds: stats, activityCount: 12,
   }));
-  tasks.push(finished, blocked('held', 'job0', 'Publish release notes'), makeSnapshot('queued', { title: 'Verify output', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
+  if (!empty) tasks.push(finished, blocked('held', 'job0', 'Publish release notes'), makeSnapshot('queued', { title: 'Verify output', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
   if (extremes) {
     for (const task of tasks.filter(t => t.status === 'running')) {
       const n = history(task.id).length;
@@ -121,6 +125,7 @@ export function workspace(count, sample) {
     getTaskRounds: async id => ({ rounds: history(id), nextAfter: null }),
     getTaskRound: async (id, n) => ({ ...history(id)[n - 1], progress: null, result: 'Checked' }),
     getTaskActivity: async (id, after, limit = 200) => {
+      if (fault) throw new Error('Synthetic Activity gateway timeout');
       const total = duty && id === 'job0' ? 180 : 12;
       const items = spans.slice(-total).map((item, i) => ({ ...item, seq: i + 1, roundNumber: total === 180 ? 20 : 3 }))
         .slice(after ?? 0, (after ?? 0) + limit);
@@ -130,7 +135,7 @@ export function workspace(count, sample) {
     getTaskArtifact: async () => artifact.blob,
     listRoles: async () => ({ roles: [role] }),
     listSpaceGrants: async () => ({ grants: [] }),
-    listSpaceMessages: async spaceId => ({ nextCursor: null, messages: ['PR 42 ready', 'Check artifacts', 'Review PR 43'].map((markdown, i) => ({
+    listSpaceMessages: async spaceId => ({ nextCursor: null, messages: empty ? [] : ['PR 42 ready', 'Check artifacts', 'Review PR 43'].map((markdown, i) => ({
       id: `msg${i}`, spaceId, senderKind: 'task', taskId: 'job0', senderWorkerId: 'node0', markdown, createdAtMs: now - (i + 1) * 60000,
       mentions: [], deliveries: [], inInbox: false, visibility: 'space',
     })) }),
@@ -138,8 +143,8 @@ export function workspace(count, sample) {
     listDocumentRevisions: async () => ({ revisions: [2, 1].map(revision => ({
       revision, markdown: `## Release\n\nReview build ${revision}`, savedAtMs: now - (3 - revision) * 60000, updatedBy: actor,
     })) }),
-    listInbox: async () => ({ messages: [message], nextCursor: null }),
-    getInboxSummary: async () => ({ tasks: [{ taskId: 'job0', pendingDecisionCount: message.answer ? 0 : 1, unreadNoticeCount: 0 }], nextCursor: null }),
+    listInbox: async () => ({ messages: empty ? [] : [message], nextCursor: null }),
+    getInboxSummary: async () => ({ tasks: empty ? [] : [{ taskId: 'job0', pendingDecisionCount: message.answer ? 0 : 1, unreadNoticeCount: 0 }], nextCursor: null }),
     setInboxRead: async (_, read) => { message = { ...message, readAtMs: read ? now : null }; },
     answerInboxMessage: async (_, answer) => {
       message = { ...message, answer: { ...answer, answeredAtMs: now, answeredBy: actor, appendResult: {
@@ -149,14 +154,14 @@ export function workspace(count, sample) {
     },
   };
   return {
-    tasks, workers, records, clientRef: { current: client }, connection: 'connected', session: { baseUrl: '' },
+    tasks, workers, records, clientRef: { current: client }, connection: offline ? 'reconnecting' : 'connected', session: { baseUrl: '' },
     refreshRevision: 0, workerRevision: 0, archiveRevision: 0, accessRevision: 0, inboxRevision: 0,
     spaces: extremes ? ['general', 'other'].map((id, i) => ({ id, createdAtMs: 1, updatedAtMs: now,
       name: `Platform / Release Engineering / Dependency Verification / ${i ? 'Staging' : 'Production'}`,
     })) : [{ id: 'general', name: 'General', createdAtMs: 1, updatedAtMs: now }], snapshot: null,
     selectedTree: null, detailLoading: false, detailError: null, lastSyncedAtMs: now,
     fetchWorkerDetail: async id => workerDetail(workers.find(w => w.workerId === id)),
-    capabilities: [], settings: { requireWorkerApproval: false }, settingsError: null, adminAuthorization: 'confirmed',
-    logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {}, refreshSnapshot: async () => {},
+    capabilities: [], settings: { requireWorkerApproval: false }, adminAuthorization: readonly ? 'unknown' : 'confirmed', settingsError: null, adminAuthorization: 'confirmed',
+    logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {}, refreshSnapshot: async () => {}, failSession: () => {},
   };
 }
