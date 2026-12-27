@@ -877,6 +877,7 @@ it("keeps bulk changes through a refresh and reopens the tail on Bottom", async 
   const first = view.container.querySelector(".activity-round-trace")!;
   const opened = new Promise<void>(resolve => first.addEventListener("toggle", () => resolve(), { once: true }));
   fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+  expect(states()).toEqual([true, true, true]);
   await act(() => opened);
   expect(states()).toEqual([true, true, true]);
   fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));

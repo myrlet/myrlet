@@ -38,12 +38,15 @@ it("names only visible live cards and clears names when the transition finishes"
     },
   });
   const update = vi.fn();
-  switchCanvasLayout(document.body, update);
-  await ready;
-  expect(update).toHaveBeenCalledOnce();
-  expect(cards.filter((card) => card.style.viewTransitionName)).toHaveLength(4);
-  finished.resolve();
-  await finished.promise;
+  try {
+    switchCanvasLayout(document.body, update);
+    await ready;
+    expect(update).toHaveBeenCalledOnce();
+    expect(cards.filter((card) => card.style.viewTransitionName)).toHaveLength(4);
+  } finally {
+    finished.resolve();
+    await finished.promise;
+  }
   expect(cards.some((card) => card.style.viewTransitionName)).toBe(false);
 });
 
