@@ -450,5 +450,5 @@ pre code {
   html, body { background: white !important; color: black !important; }
   .topbar, .svg-sprite { display: none; }
   .container.missing-page { padding-block: 0; }
-  .missing-page :is(.btn, .hero-sub, .pillar-tag) { background: none; color: inherit; }
+  .missing-page :is(.btn, .hero-sub, .pillar-tag, .hero-title) { background: none; color: #000 !important; }
 }

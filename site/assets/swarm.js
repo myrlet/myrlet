@@ -576,6 +576,10 @@
       boost = event.detail.pace;
       scatter = 0;
       invalidate();
+      // main.js animates the same deck for chapter entry. Re-read its stable
+      // geometry once that transform has settled so scrollOffset cannot retain
+      // the temporary ±28px transition offset.
+      if (event.detail.pace) setTimeout(invalidate, 300);
     }, { signal });
     deck.addEventListener('scroll', () => {
       if (!spread) return;

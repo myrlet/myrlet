@@ -330,7 +330,8 @@ html:has(.search-dialog[open]) { overflow: hidden; }
   .doc-prose :is(h1, h2, h3, h4) { break-after: avoid; }
   .doc-prose h1 { font-size: 24pt; }
   .doc-prose h2 { font-size: 17pt; margin-top: 18pt; padding-top: 0; border: 0; }
-  .doc-prose *, .doc-prose h1 + p, .doc-prose blockquote p { color: inherit; background: none; }
+  .doc-prose *, .doc-prose h1 + p, .doc-prose blockquote p,
+  .doc-prose :is(th, blockquote) { color: #000 !important; background: #fff !important; }
   .doc-prose a { text-decoration-color: currentColor; }
   .doc-prose :not(pre) > code { padding: 0; }
   .code-block, .code-block pre, .table-wrap { overflow: visible; border-color: #aaa; }
