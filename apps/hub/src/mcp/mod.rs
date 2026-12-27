@@ -24,7 +24,7 @@ use crate::error::ApiError;
 use crate::state::HubState;
 
 /// The authenticated Remote MCP caller identity.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum McpCaller {
     AdminBearer {
         credential_id: String,
@@ -79,20 +79,6 @@ impl McpCaller {
             McpMode::ReadOnly
         } else {
             mode
-        }
-    }
-
-    /// Credential proof for a Worker bearer, or `None` for Admin/OAuth callers.
-    pub(crate) fn worker_proof(&self) -> Option<store::access::WorkerProof> {
-        match self {
-            Self::Worker {
-                worker_id,
-                credential,
-            } => Some(store::access::WorkerProof::new(
-                worker_id.clone(),
-                credential,
-            )),
-            Self::AdminBearer { .. } | Self::OAuth(_) => None,
         }
     }
 }

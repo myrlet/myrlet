@@ -18,7 +18,7 @@ use tokio::sync::broadcast;
 use crate::auth::{extract_bearer, AdminCredential};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::read_bounded_json;
+use crate::http::{read_bounded_json, run_bounded};
 use crate::state::HubState;
 
 /// Authorization revalidation cadence shared by live streams.
@@ -61,20 +61,26 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
                 .into_response();
         }
     }
+    // Bound ingress, not a long-poll tool or a detached relay that owns its own permit.
+    // Do not carry stale credentials or a more permissive mode across a slow body read.
+    let admission = run_bounded(state.clone(), async {
+        let message = read_bounded_json(body, MAX_BODY_BYTES).await?;
+        let current = state.runtime_settings().await?;
+        if crate::mcp::authenticate(&state, &headers, &current).await? != caller {
+            return Err(ApiError::unauthorized());
+        }
+        Ok((message, current.mcp_mode.value.min(runtime.mcp_mode.value)))
+    })
+    .await;
+    let (message, mode) = match admission {
+        Ok(admitted) => admitted,
+        Err(error) => return unauthorized(&state, error),
+    };
     if state.is_shutting_down() {
         return ApiError::service_unavailable().into_response();
     }
-    let message = match read_bounded_json::<serde_json::Value>(body, MAX_BODY_BYTES).await {
-        Ok(message) => message,
-        Err(error) => return error.into_response(),
-    };
-    if let Some(proof) = caller.worker_proof() {
-        if let Err(error) = state.store.verify_worker_credential(proof).await {
-            return unauthorized(&state, ApiError::from(error));
-        }
-    }
     tracing::debug!(caller = %caller.label(), "remote MCP request");
-    match crate::mcp::handle_message(&state, &caller, runtime.mcp_mode.value, message).await {
+    match crate::mcp::handle_message(&state, &caller, mode, message).await {
         None => StatusCode::ACCEPTED.into_response(),
         Some(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
     }

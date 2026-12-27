@@ -32,6 +32,86 @@ fn live(connection_id: &str) -> LiveWorker {
     }
 }
 
+async fn mcp_admin() -> (HubState, HeaderMap, String) {
+    let mut state = state();
+    state.config.mcp.enabled = true;
+    state.config.mcp.allow_admin_token = true;
+    let (admin, _) = state
+        .store
+        .issue_admin_credential(protocol::now_ms())
+        .await
+        .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        format!("Bearer {}", admin.credential).parse().unwrap(),
+    );
+    (state, headers, admin.credential_id)
+}
+
+#[tokio::test]
+async fn mcp_body_obeys_command_capacity_after_authentication() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    let (state, headers, _) = mcp_admin().await;
+    let _all = state
+        .command_permits
+        .try_acquire_many(state.command_permits.available_permits() as u32)
+        .unwrap();
+    for (headers, expected) in [
+        (HeaderMap::new(), StatusCode::UNAUTHORIZED),
+        (headers, StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let response = mcp::post_mcp(State(state.clone()), headers, Body::empty()).await;
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn mcp_cancellation_returns_the_body_permit() {
+    let (state, headers, _) = mcp_admin().await;
+    let capacity = state.command_permits.available_permits();
+    let body = Body::from_stream(futures::stream::pending::<Result<String, std::io::Error>>());
+    let mut request = Box::pin(mcp::post_mcp(
+        axum::extract::State(state.clone()),
+        headers,
+        body,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    assert_eq!(state.command_permits.available_permits(), capacity - 1);
+    drop(request);
+    assert_eq!(state.command_permits.available_permits(), capacity);
+}
+
+#[tokio::test]
+async fn mcp_rechecks_authority_and_shutdown_after_reading_the_body() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    for revoke in [true, false] {
+        let (state, headers, credential) = mcp_admin().await;
+        let during_read = state.clone();
+        let body = Body::from_stream(futures::stream::once(async move {
+            if revoke {
+                during_read
+                    .store
+                    .revoke_admin_credential(credential, None, protocol::now_ms())
+                    .await
+                    .unwrap();
+            } else {
+                during_read.begin_shutdown();
+            }
+            Ok::<_, std::io::Error>(r#"{"jsonrpc":"2.0","method":"ping","id":1}"#)
+        }));
+        let response = mcp::post_mcp(State(state), headers, body).await;
+        if revoke {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(response.headers().contains_key("www-authenticate"));
+        } else {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+}
+
 /// Whether an `ApiError` is the `409 StaleWrite` a superseded connection receives.
 fn is_stale_write<T>(result: Result<T, ApiError>) -> bool {
     matches!(
