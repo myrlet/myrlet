@@ -21,8 +21,9 @@ import type {
   TaskReadResponse,
   TaskTreeResponse,
 } from "../api/types";
-import { deferred, emptyRoundStats, makeTaskRecord } from "../test/fixtures";
+import { deferred, emptyRoundStats, makeSnapshot, makeTaskRecord } from "../test/fixtures";
 import { useHub } from "./useHub";
+import { useObservations } from "./useObservations";
 import { useRoundDetail, useTaskRoundHistory } from "./useRoundHistory";
 import { useWorkspaceStore } from "./useWorkspaceStore";
 
@@ -32,6 +33,7 @@ const control = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   round: vi.fn(),
   rounds: vi.fn(),
+  activity: vi.fn(),
   spaces: vi.fn(),
   createCapability: vi.fn(),
   deleteCapability: vi.fn(),
@@ -64,6 +66,7 @@ vi.mock("../api/client", async (importOriginal) => {
     updateSecurityTrust = control.updateSettings;
     getTaskRound = control.round;
     getTaskRounds = control.rounds;
+    getTaskActivity = control.activity;
 
     getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
       return control.snapshot(this, signal);
@@ -131,6 +134,7 @@ beforeEach(() => {
   control.updateSettings.mockReset();
   control.round.mockReset();
   control.rounds.mockReset();
+  control.activity.mockReset();
   control.spaces.mockReset();
   control.createCapability.mockReset();
   control.deleteCapability.mockReset();
@@ -673,6 +677,40 @@ describe("useHub Snapshot freshness", () => {
 });
 
 describe("useHub SSE invalidation scope", () => {
+  it("coalesces same-seq tool corrections without rereading other cards or unchanged Rounds", async () => {
+    const tasks = ["task-1", "task-2"].map(id => makeSnapshot(id, {
+      status: "running", activityCount: 1, rounds: emptyRoundStats({ observed: 1, current: 1 }),
+    }));
+    control.snapshot.mockImplementation(async () => ({ ...snapshot(1), tasks: [...tasks], totalTasks: 2 }));
+    control.rounds.mockImplementation(async taskId => ({ rounds: [{ taskId, number: 1 }], nextAfter: null }));
+    let complete = false;
+    control.activity.mockImplementation(async taskId => ({
+      taskId, items: [{ seq: 5, receivedAtMs: 10, kind: "toolCall",
+        data: { name: "Read", status: complete ? "completed" : "running", isError: complete } }],
+      nextSeq: null, truncated: false,
+    }));
+    const { result } = renderHook(() => {
+      const hub = useHub();
+      return useObservations(hub.clientRef.current, hub.tasks, 0, hub.connection === "connected");
+    });
+    await act(async () => {});
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(result.current.get("task-1")?.tools?.[0].status).toBe("running");
+    complete = true;
+    control.activity.mockClear();
+    control.rounds.mockClear();
+    act(() => {
+      streamHandlers?.onEvent(envelope(10, "task.activity"));
+      streamHandlers?.onEvent(envelope(11, "task.activity"));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    expect(result.current.get("task-1")?.toolErrors).toEqual(new Set([5]));
+    expect(result.current.get("task-1")?.tools?.[0].status).toBe("completed");
+    expect(control.activity.mock.calls.map(([id]) => id)).toEqual(["task-1"]);
+    expect(control.rounds).not.toHaveBeenCalled();
+  });
+
   it("refreshes selected Round data on lifecycle corrections without a changed Task timestamp or count", async () => {
     const task = makeTaskRecord("task-1", { rounds: emptyRoundStats({ observed: 1, settled: 1 }) });
     control.task.mockResolvedValue({ task });

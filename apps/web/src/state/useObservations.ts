@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { HubClient } from "../api/client";
 import type { ToolCallData, RoundSummary, SnapshotTaskSummary } from "../api/types";
 import { isLiveState } from "../model/taskState";
-import { roundGeneration } from "./taskEntityCache";
+import { activityGeneration, roundGeneration } from "./taskEntityCache";
 
 function toolReport(seq: number, data: ToolCallData) {
   const input = data.input && typeof data.input === "object" ? data.input as Record<string, unknown> : {};
@@ -66,7 +66,7 @@ async function recentRounds(client: HubClient, task: SnapshotTaskSummary, signal
 
 /** Keep only recent summaries and a bounded activity window. Two reads leave room for SSE, navigation and cards. */
 export function useObservations(client: HubClient | null, tasks: readonly SnapshotTaskSummary[], hours: number, connected: boolean) {
-  const cache = useRef(new Map<string, { version: string; data: Observation }>());
+  const cache = useRef(new Map<string, { version: string; roundVersion: string; data: Observation }>());
   const inFlight = useRef(new Map<string, { version: string; controller: AbortController }>());
   const complete = useRef<((incomplete: boolean) => void) | null>(null);
   const [rows, setRows] = useState(new Map<string, Observation>());
@@ -112,14 +112,16 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
       }
     }
 
-    const wantedVersions = new Map<string, string>();
+    const wantedVersions = new Map<string, { version: string; roundVersion: string }>();
     for (const t of wanted) {
-      wantedVersions.set(t.id, [roundGeneration(client, t.id), t.status, t.rounds.observed, t.rounds.settled, t.activityCount, t.updatedAtMs].join("/"));
+      const roundVersion = [roundGeneration(client, t.id), t.status, t.rounds.observed, t.rounds.settled, t.updatedAtMs].join("/");
+      const version = `${roundVersion}/${t.activityCount}/${activityGeneration(client, t.id)}`;
+      wantedVersions.set(t.id, { version, roundVersion });
     }
 
     // Only abort in-flight requests that are no longer wanted or whose version changed.
     for (const [id, active] of inFlight.current) {
-      const nextVersion = wantedVersions.get(id);
+      const nextVersion = wantedVersions.get(id)?.version;
       if (nextVersion === undefined || nextVersion !== active.version) {
         active.controller.abort();
         inFlight.current.delete(id);
@@ -127,7 +129,7 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
     }
 
     const queue = wanted.filter(t => {
-      const version = wantedVersions.get(t.id)!;
+      const { version } = wantedVersions.get(t.id)!;
       if (cache.current.get(t.id)?.version === version) return false;
       if (inFlight.current.get(t.id)?.version === version) return false;
       return true;
@@ -141,15 +143,17 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
     // Changing the window can cancel a queued publish after reads populated the cache.
     if (removedAny || [...cache.current].some(([id, entry]) => rows.get(id) !== entry.data)) publish();
 
-    const read = async (t: SnapshotTaskSummary, signal: AbortSignal) => {
-      let sample: Observation | undefined, rounds: Observation["rounds"];
+    const read = async (t: SnapshotTaskSummary, roundVersion: string, signal: AbortSignal) => {
+      const previous = cache.current.get(t.id);
+      let rounds = previous?.roundVersion === roundVersion ? previous.data.rounds : undefined;
+      let sample: Observation | undefined;
       let incomplete = false;
       if (t.status === "running" && t.activityCount > 0) {
-        try { sample = await lastActivity(client, t, cache.current.get(t.id)?.data, signal); }
+        try { sample = await lastActivity(client, t, previous?.data, signal); }
         catch { incomplete = true; }
       }
       if (signal.aborted) return;
-      if (t.rounds.observed) {
+      if (t.rounds.observed && !rounds) {
         try { rounds = await recentRounds(client, t, signal); }
         catch { incomplete = true; }
       }
@@ -161,14 +165,14 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
     const pump = () => {
       while (queue.length && inFlight.current.size < 2 && !document.hidden) {
         const t = queue.shift()!;
-        const version = wantedVersions.get(t.id)!;
+        const { version, roundVersion } = wantedVersions.get(t.id)!;
         if (inFlight.current.has(t.id) || cache.current.get(t.id)?.version === version) continue;
         const controller = new AbortController();
         inFlight.current.set(t.id, { version, controller });
-        void read(t, controller.signal).then(result => {
+        void read(t, roundVersion, controller.signal).then(result => {
           if (!result || controller.signal.aborted) return;
           inFlight.current.delete(t.id);
-          cache.current.set(t.id, { version: result.incomplete ? "" : version, data: result.data });
+          cache.current.set(t.id, { version: result.incomplete ? "" : version, roundVersion, data: result.data });
           complete.current?.(result.incomplete);
         });
       }

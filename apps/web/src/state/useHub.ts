@@ -41,7 +41,7 @@ import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 import { useHubLogout } from "./useHubLogout";
 import { useHubInvalidations } from "./useHubInvalidations";
-import { invalidateTaskCache } from "./taskEntityCache";
+import { invalidateActivity, invalidateTaskCache } from "./taskEntityCache";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
@@ -266,11 +266,14 @@ export function useHub() {
       ) {
         return;
       }
-      // Registered links and artifacts can change without advancing updatedAtMs.
-      if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(eventTaskId(envelope));
+      const taskId = eventTaskId(envelope);
+      // Registered links, tool completions and Round results can change without advancing updatedAtMs.
+      if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(taskId);
+      if (envelope.kind === "task.activity" && taskId && clientRef.current) {
+        invalidateActivity(clientRef.current, taskId);
+      }
       if (envelope.kind === "task.lifecycle" && pendingRounds.current) {
-        const id = eventTaskId(envelope);
-        if (id) pendingRounds.current.add(id);
+        if (taskId) pendingRounds.current.add(taskId);
         else pendingRounds.current = null;
       }
       noteActivityHint(envelope);
@@ -278,7 +281,7 @@ export function useHub() {
       refreshIntentRef.current = mergeIntent(
         refreshIntentRef.current,
         refreshIntentFor(envelope.kind, {
-          taskId: eventTaskId(envelope),
+          taskId,
           selectedTaskId: selectedIdRef.current,
         }),
       );

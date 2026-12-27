@@ -13,6 +13,7 @@ interface Read {
 
 interface TaskRounds {
   generation: number;
+  activity: number;
   reads: Map<number, Read>;
 }
 
@@ -28,7 +29,7 @@ function roundsFor(client: HubClient, taskId: string) {
   }
   let task = session.tasks.get(taskId);
   if (!task) {
-    task = { generation: session.generation, reads: new Map() };
+    task = { generation: session.generation, activity: 0, reads: new Map() };
     session.tasks.set(taskId, task);
   }
   return task;
@@ -39,6 +40,15 @@ function roundsFor(client: HubClient, taskId: string) {
 export function roundGeneration(client: HubClient | null, taskId: string | null) {
   const session = client && sessions.get(client);
   return session && taskId ? session.tasks.get(taskId)?.generation ?? session.generation : 0;
+}
+
+/** A tool can complete in place without advancing activityCount or updatedAtMs. */
+export function invalidateActivity(client: HubClient, taskId: string) {
+  roundsFor(client, taskId).activity++;
+}
+
+export function activityGeneration(client: HubClient, taskId: string) {
+  return sessions.get(client)?.tasks.get(taskId)?.activity ?? 0;
 }
 
 export function invalidateTaskCache(client: HubClient | null, taskId: string | null = null) {
