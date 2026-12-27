@@ -189,6 +189,7 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
     assert_eq!(init["result"]["serverInfo"]["name"], "myrlet");
     assert!(init["result"]["capabilities"]["tools"].is_object());
     assert_eq!(init["result"]["capabilities"]["logging"], json!({}));
+    assert!(init["result"]["capabilities"].get("events").is_none());
     let instructions = init["result"]["instructions"]
         .as_str()
         .expect("initialize instructions string");
@@ -1228,6 +1229,7 @@ async fn mcp_degrades_silently_for_worker_credentials_and_unavailable_streams() 
     );
     let (status, stderr) = mcp.finish().await;
     assert!(status.success(), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
 
     // An Admin credential whose event stream answers 401 also degrades to tool-only mode.
     let hub = Hub::default();
@@ -1247,6 +1249,7 @@ async fn mcp_degrades_silently_for_worker_credentials_and_unavailable_streams() 
     assert_eq!(pong["result"], json!({}));
     let (status, stderr) = mcp.finish().await;
     assert!(status.success(), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
 }
 
 #[tokio::test]
@@ -1291,6 +1294,13 @@ async fn mcp_config_prints_json_and_toml_snippets_without_secrets_or_network() {
         "{out}"
     );
     assert!(!out.contains(&token) && !err.contains(&token));
+    for client in ["claude", "cursor", "codex"] {
+        let (_, raw, _) = run_with_env(&["mcp", "config", "--client", client], &env).await;
+        let (code, json, err) = run_with_env(&["--json", "mcp", "config", "--client", client], &env).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{err}");
+        assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), json!({"snippet": raw}));
+        assert!(!json.contains(&token) && !err.contains(&token));
+    }
     assert!(
         hub.all().is_empty(),
         "mcp config must be read-only and offline"

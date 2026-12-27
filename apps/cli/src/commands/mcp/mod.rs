@@ -111,6 +111,7 @@ impl<R: AsyncBufRead + Unpin> LineReader<R> {
 pub(super) fn config<W: Write>(
     env: &Env<'_>,
     client: crate::args::McpConfigClient,
+    json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let home = env.home.ok_or_else(|| {
@@ -139,6 +140,9 @@ pub(super) fn config<W: Write>(
             "[mcp_servers.myrlet]\ncommand = \"myrlet\"\nargs = [\"mcp\"]\nenv = {{ MYRLET_HUB_URL = {hub_json}, MYRLET_HOME = {home_json} }}\n"
         ),
     };
+    if json {
+        return super::render_result(crate::output::to_json(stdout, &json!({ "snippet": snippet })));
+    }
     stdout
         .write_all(snippet.as_bytes())
         .and_then(|()| stdout.flush())
