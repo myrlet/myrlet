@@ -236,3 +236,54 @@ async fn pull_invalid_mcp_round_does_not_poison_the_next_lifecycle_write() {
     success(home, &url, &["finish", ID]).await;
     assert_eq!(state.lock().unwrap().sent.len(), 3);
 }
+
+#[tokio::test]
+async fn stopped_worker_records_are_not_pull_claims_even_without_a_lock_or_wss() {
+    for case in ["uncertain", "process", "shim", "pending"] {
+        let (url, home, state) = pull_hub(None).await;
+        let home = home.path();
+        success(home, &url, &["claim", ID]).await;
+        let task = protocol::TaskId::new(ID).unwrap();
+        let store = execution::TaskStore::open(home.join("worker/tasks")).unwrap();
+        store
+            .update(&task, |record| {
+                if case == "uncertain" {
+                    record.started_at_ms = None;
+                    record.rounds.clear();
+                    record.lifecycle = Default::default();
+                    state.lock().unwrap().sent.clear();
+                    return;
+                }
+                record.execution_ref = Some(protocol::ExecutionRef::new("resident".to_owned()));
+                if case == "shim" {
+                    record.shim_pid = Some(1234);
+                    record.shim_socket = Some(record.task_dir.join("shim.sock"));
+                }
+                if case == "pending" {
+                    record
+                        .lifecycle
+                        .enqueue(protocol::LifecycleEvent::Closing, 42);
+                }
+            })
+            .unwrap()
+            .unwrap();
+        drop(store);
+        let before = record(home);
+        let reports = state.lock().unwrap().sent.clone();
+        for command in ["claim", "finish", "fail"] {
+            let (code, _, err) = run_with_home(&[command, ID], &url, None, home).await;
+            assert_ne!(code, ExitCode::SUCCESS, "{case}: {command}");
+            assert!(err.contains("resident Worker"), "{case}: {command}: {err}");
+        }
+        let result = mcp(
+            home,
+            &url,
+            "myrlet_settle_task",
+            json!({"task_id":ID,"outcome":"finished"}),
+        )
+        .await;
+        assert_eq!(result["isError"], true, "{case}");
+        assert_eq!(record(home), before, "{case}");
+        assert_eq!(state.lock().unwrap().sent, reports, "{case}");
+    }
+}

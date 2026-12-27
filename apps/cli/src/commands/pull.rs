@@ -100,11 +100,19 @@ async fn flush_lifecycle(
 ) -> Result<Vec<LifecycleReceipt>, CliError> {
     let mut receipts = Vec::new();
     loop {
-        let Some(record) = store.get(task_id) else {
+        let record = local_record(store, task_id)?;
+        // The resident Worker can stop while its shim survives. The lock serializes
+        // writers, but only Pull registers a start without a process identity. Never
+        // replay even a pending report for a resident or an uncertain launch.
+        if record.started_at_ms.is_none()
+            || record.execution_ref.is_some()
+            || record.shim_socket.is_some()
+            || record.shim_pid.is_some()
+        {
             return Err(CliError::Runtime(format!(
-                "no local Task record for {task_id}"
+                "Task {task_id} is not a Pull execution; restart the resident Worker"
             )));
-        };
+        }
         let Some(report) = record.lifecycle.head().cloned() else {
             break;
         };
