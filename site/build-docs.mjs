@@ -54,6 +54,7 @@ const CHROME = {
     themeLightTitle: 'Light',
     themeDarkTitle: 'Dark',
     searchLoading: 'Loading index…',
+    searchUnavailable: 'Search is unavailable. Reopen search to retry.',
     searchEmpty: 'Type to search the guides and their commands.',
     searchNoMatches: 'No matches for “{query}”.',
   },
@@ -86,6 +87,7 @@ const CHROME = {
     themeLightTitle: '浅色',
     themeDarkTitle: '深色',
     searchLoading: '正在加载索引…',
+    searchUnavailable: '搜索暂不可用。重新打开搜索以重试。',
     searchEmpty: '输入关键字以搜索指南及其中的命令。',
     searchNoMatches: '未找到“{query}”的匹配项。',
   },
@@ -1065,6 +1067,7 @@ function buildPageHtml(item, bodyHtml, toc) {
   }).replace(/</g, '\\u003c');
   const searchI18n = JSON.stringify({
     loading: chrome.searchLoading,
+    unavailable: chrome.searchUnavailable,
     empty: chrome.searchEmpty,
     noMatchesTemplate: chrome.searchNoMatches,
   }).replace(/</g, '\\u003c');
@@ -1156,11 +1159,12 @@ ${themeSegmentHtml(chrome)}
   <dialog class="search-dialog" id="search-dialog" aria-label="${escapeHtml(chrome.searchAria)}">
     <div class="search-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input class="search-input" id="search-input" type="text" inputmode="search" aria-label="${escapeHtml(chrome.searchAria)}" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <input class="search-input" id="search-input" type="text" inputmode="search" aria-label="${escapeHtml(chrome.searchAria)}" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint" aria-autocomplete="list">
       <button type="button" class="search-close" aria-label="${escapeHtml(chrome.close)}">×</button>
     </div>
-    <div class="search-results" id="search-results" role="listbox" aria-label="${escapeHtml(chrome.searchResults)}"></div>
-    <p class="search-hint">${escapeHtml(chrome.searchHint)}</p>
+    <p class="search-empty" id="search-status" role="status"></p>
+    <div class="search-results" id="search-results" hidden role="listbox" aria-label="${escapeHtml(chrome.searchResults)}"></div>
+    <p class="search-hint" id="search-hint">${escapeHtml(chrome.searchHint)}</p>
   </dialog>
 
   <div class="docs-layout">

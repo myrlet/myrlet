@@ -3,17 +3,19 @@
   const openBtn = document.getElementById('search-open');
   const input = document.getElementById('search-input');
   const results = document.getElementById('search-results');
-  if (!dialog || !openBtn || !input || !results) return;
+  const status = document.getElementById('search-status');
+  if (!dialog || !openBtn || !input || !results || !status) return;
 
   // The builder injects the active locale's copy; keep English as the fallback
   // so search.js still works if it is opened outside a generated page.
   const defaultStrings = {
     loading: 'Loading index…',
+    unavailable: 'Search is unavailable. Reopen search to retry.',
     empty: 'Type to search the guides and their commands.',
     noMatchesTemplate: 'No matches for “{query}”.',
   };
   const strings = Object.assign({}, defaultStrings, window.__MYRLET_DOCS_I18N__ || {});
-  const noMatches = (query) => strings.noMatchesTemplate.replace('{query}', query);
+  const noMatches = (query) => strings.noMatchesTemplate.replace('{query}', () => query);
 
   const isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
   const shortcut = isMac ? '⌘K' : 'Ctrl K';
@@ -23,7 +25,6 @@
 
   let pages = null;
   let loading = null;
-  let current = [];
   let active = -1;
 
   function escapeHtml(value) {
@@ -40,7 +41,17 @@
     return query.toLowerCase().split(/\s+/).filter(Boolean);
   }
 
-  function snippet(text, tokens) {
+  function highlighter(tokens) {
+    // Match literal terms on raw text; escape every fragment before adding markup.
+    const terms = [...new Set(tokens)].sort((a, b) => b.length - a.length);
+    const pattern = new RegExp(`(${terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'iu');
+    return text => text.split(pattern).map((part, i) =>
+      i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)
+    ).join('');
+  }
+
+  function snippet({ text, title }, tokens) {
+    if (text.startsWith(title)) text = text.slice(title.length).trim();
     const lower = text.toLowerCase();
     let index = -1;
     for (const token of tokens) {
@@ -64,12 +75,12 @@
           return response.json();
         })
         .then((data) => {
-          pages = Array.isArray(data.pages) ? data.pages : [];
+          if (!Array.isArray(data.pages)) throw new Error('Invalid search index');
+          pages = data.pages;
           return pages;
         })
         .catch(() => {
-          pages = [];
-          return pages;
+          loading = null; // Retry on the next open, not on every keystroke.
         });
     }
     return loading;
@@ -118,38 +129,33 @@
   }
 
   function render(query) {
-    if (!pages) {
-      results.innerHTML = `<div class="search-empty">${escapeHtml(strings.loading)}</div>`;
-      return;
-    }
-
-    current = query.trim() ? run(query) : [];
-    active = current.length > 0 ? 0 : -1;
-    input.setAttribute('aria-expanded', String(query.trim().length > 0));
-
-    if (query.trim().length === 0) {
+    const term = query.trim();
+    const current = pages && term ? run(term) : [];
+    active = current.length ? 0 : -1;
+    results.hidden = !current.length;
+    input.setAttribute('aria-expanded', String(!results.hidden));
+    if (results.hidden) {
       input.removeAttribute('aria-activedescendant');
-      results.innerHTML = `<div class="search-empty">${escapeHtml(strings.empty)}</div>`;
+      results.replaceChildren();
+      status.textContent = !pages ? (loading ? strings.loading : strings.unavailable)
+        : term ? noMatches(term) : strings.empty;
       return;
     }
 
-    if (current.length === 0) {
-      input.removeAttribute('aria-activedescendant');
-      results.innerHTML = `<div class="search-empty">${escapeHtml(noMatches(query.trim()))}</div>`;
-      return;
-    }
-
-    const tokens = tokensFor(query);
+    status.textContent = '';
+    const tokens = tokensFor(term);
+    const highlight = highlighter(tokens);
     results.innerHTML = current
       .map(({ page }, i) => {
         const href = page.slug === 'index' ? './' : `./${page.slug}`;
-        return `<a class="search-result" id="search-result-${i}" role="option" aria-selected="${i === active}" href="${href}" data-index="${i}">
-          <div class="search-result-title">${escapeHtml(page.title)}</div>
+        return `<a class="search-result" id="search-result-${i}" role="option" tabindex="-1" aria-selected="${i === active}" href="${href}" data-index="${i}">
+          <div class="search-result-title">${highlight(page.title)}</div>
           <div class="search-result-meta">${escapeHtml(page.section)}</div>
-          <div class="search-result-snippet">${escapeHtml(snippet(page.text, tokens))}</div>
+          <div class="search-result-snippet">${highlight(snippet(page, tokens))}</div>
         </a>`;
       })
       .join('');
+    results.scrollTop = 0;
     input.setAttribute('aria-activedescendant', 'search-result-0');
   }
 
@@ -157,10 +163,11 @@
     if (dialog.open) return;
     dialog.showModal();
     input.value = '';
-    results.innerHTML = `<div class="search-empty">${escapeHtml(strings.loading)}</div>`;
     input.focus();
-    await load();
-    render(input.value);
+    const pending = load();
+    render('');
+    await pending;
+    if (dialog.open) render(input.value);
   }
 
   openBtn.addEventListener('click', open);
@@ -169,6 +176,7 @@
   input.addEventListener('input', () => render(input.value));
 
   input.addEventListener('keydown', (event) => {
+    if (event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       dialog.close();
