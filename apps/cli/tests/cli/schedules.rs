@@ -35,6 +35,30 @@ async fn update_schedule_accepts_and_sends_an_idempotency_key() {
 }
 
 #[tokio::test]
+async fn schedule_update_rejects_a_stray_file_before_renaming() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let target = format!("schedule:{SCHEDULE_ID}");
+    let (code, _, err) = ok_err(
+        &[
+            "update",
+            &target,
+            "--name",
+            "Nightly",
+            "--file",
+            "ignored.json",
+            "--idempotency-key",
+            "sched-key",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(2u8), "{err}");
+    assert!(err.contains("--file"), "{err}");
+    assert!(hub.all().is_empty());
+}
+
+#[tokio::test]
 async fn owner_worker_can_delete_schedule_without_an_admin_credential() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

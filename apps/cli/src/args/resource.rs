@@ -909,7 +909,7 @@ impl UpdateArgs {
             Target::Document(_) => ("update doc:<id>", &[file, expected_revision]),
             Target::Policy => ("update policy", &[auto_approve]),
             Target::Settings => ("update settings", &[]),
-            Target::Schedule(_) => ("update schedule:<id>", &[key, file, name]),
+            Target::Schedule(_) => ("update schedule:<id>", &[key, name]),
             Target::Role(_) => ("update role:<name>", &[file, expected_revision]),
             Target::Webhook(_) => ("update webhook:<id>", &[]),
             Target::WorkerConfig => ("update worker-config", &[]),
