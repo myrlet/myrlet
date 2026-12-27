@@ -132,6 +132,7 @@ pub struct OwnerBriefTask {
 pub struct OwnerBriefInboxDecision {
     pub id: String,
     pub task_id: TaskId,
+    /// Absent when the Task was outside the bounded global Snapshot.
     pub space_id: Option<SpaceId>,
     pub created_at_ms: i64,
     pub markdown: String,
@@ -911,6 +912,31 @@ mod tests {
         let next_cursor = finished.next_cursor;
         assert!(truncated);
         assert_eq!(next_cursor, None);
+    }
+
+    #[test]
+    fn an_oversized_first_decision_advances_the_cursor_without_skipping_the_next() {
+        let first = pending_decision(
+            &format!("msg_{:032x}", 10),
+            100,
+            &"x".repeat(OWNER_BRIEF_PENDING_DECISION_BYTE_LIMIT),
+        );
+        let second = pending_decision(&format!("msg_{:032x}", 11), 99, "second");
+        let mut scan = OwnerBriefInboxScan::new();
+        assert_eq!(
+            scan.ingest_page(None, vec![first.clone(), second.clone()], None),
+            OwnerBriefInboxStep::Truncated
+        );
+        let result = scan.finish();
+        assert_eq!(result.messages.as_slice(), std::slice::from_ref(&first));
+        let cursor = result.next_cursor.unwrap();
+        assert_eq!(InboxCursor::decode(&cursor).unwrap().id, first.id);
+        let mut resumed = OwnerBriefInboxScan::new();
+        assert_eq!(
+            resumed.ingest_page(Some(&cursor), vec![second.clone()], None),
+            OwnerBriefInboxStep::Done
+        );
+        assert_eq!(resumed.finish().messages, [second]);
     }
 
     #[test]
