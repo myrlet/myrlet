@@ -64,7 +64,10 @@ pub(crate) async fn recover_surface(
         Err(error) => return Err(error),
     };
     let mut framer = Framer::new(0);
-    let mut recovery = RecoveryCodec::new(kind, task_dir, model);
+    let next_op = super::codec::recovered_id_base(0) as u64;
+    let startup =
+        (matches!(kind, HarnessKind::Acp) && rounds.is_empty() && turn_active).then_some(next_op);
+    let mut recovery = RecoveryCodec::new(kind, task_dir, model, startup);
     let mut replay = Vec::new();
     let mut follow_offset = 0;
     let mut capabilities = None;
@@ -110,7 +113,7 @@ pub(crate) async fn recover_surface(
     }
 
     let harness = kind.harness();
-    let machine = Machine::resume(
+    let mut machine = Machine::resume(
         harness.profile,
         completion_policy,
         lifecycle.closing_announced,
@@ -118,10 +121,14 @@ pub(crate) async fn recover_surface(
         next_round,
         turn_active,
         capabilities,
-        super::codec::recovered_id_base(0) as u64,
+        next_op,
     );
+    let codec = recovery.into_codec();
+    if startup.is_some() && codec.is_some() {
+        machine.resume_startup();
+    }
     Ok(RecoveredSurface {
-        codec: recovery.into_codec(),
+        codec,
         machine,
         replay,
         follow_offset,
@@ -134,6 +141,171 @@ mod tests {
     use crate::harness::state::{Action, Timer};
     use crate::LocalTaskRecord;
     use protocol::{ExecutorKind, LifecycleEvent, RoundEndReason, SlotId, TaskId};
+
+    #[tokio::test]
+    async fn acp_startup_follows_the_first_update_after_replay_without_resending() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let records = [
+            json!({"id":1,"result":{"protocolVersion":1}}),
+            json!({"id":2,"result":{"sessionId":"s"}}),
+            json!({"id":3,"result":{}}),
+        ];
+        std::fs::write(
+            &path,
+            records
+                .iter()
+                .flat_map(super::super::codec::line)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let update = |session, kind| {
+            json!({"method":"session/update", "params":{
+            "sessionId":session, "update":{"sessionUpdate":kind}}})
+        };
+        for rejected in [false, true] {
+            let mut queue = LifecycleQueue::default();
+            if rejected {
+                queue.enqueue(LifecycleEvent::Rejected { request_id: None }, 1);
+            }
+            let surface = recover_surface(
+                HarnessKind::Acp,
+                dir.path(),
+                &path,
+                Some("m"),
+                CompletionPolicy::Manual,
+                &[],
+                &queue,
+            )
+            .await
+            .unwrap();
+            assert!(surface.replay.is_empty());
+            let mut live = surface.codec.unwrap();
+            let mut machine = surface.machine;
+            let actions = machine.resume_drain();
+            assert!(live
+                .decode_value(&update("other", "tool_call"))
+                .events
+                .is_empty());
+            assert!(live.decode_value(&update("s", "plan")).events.is_empty());
+            let first = live.decode_value(&update("s", "tool_call"));
+            if rejected {
+                assert!(actions.is_empty() && first.events.is_empty());
+                continue;
+            }
+            let [Action::Arm {
+                timer: timer @ Timer::Reconcile(_),
+                ..
+            }] = actions.as_slice()
+            else {
+                panic!("expected only a reconciliation timer: {actions:?}");
+            };
+            assert_eq!(first.events, [Native::TurnStarted]);
+            assert!(matches!(
+                machine.native(Native::TurnStarted).as_slice(),
+                [Action::Lifecycle {
+                    event: LifecycleEvent::Begin {
+                        round_number: 1,
+                        request_id: None
+                    },
+                    ..
+                }]
+            ));
+            assert!(machine.timer(*timer).is_empty());
+            let terminal = json!({"id":4,"result":{"stopReason":"end_turn"}});
+            assert!(live
+                .decode_value(&json!({"id":99,"result":{"stopReason":"end_turn"}}))
+                .events
+                .is_empty());
+            let finished = live.decode_value(&terminal);
+            let actions: Vec<_> = finished
+                .events
+                .into_iter()
+                .flat_map(|event| machine.native(event))
+                .collect();
+            assert!(matches!(
+                actions.as_slice(),
+                [Action::Lifecycle {
+                    event: LifecycleEvent::Settle {
+                        round_number: 1,
+                        reason: RoundEndReason::Idle
+                    },
+                    ..
+                }]
+            ));
+            assert!(live.decode_value(&terminal).events.is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn recovered_acp_startup_reconciles_silence_and_replays_a_real_rejection() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let mut bytes = super::super::codec::line(&json!({"id":1,"result":{"protocolVersion":1}}));
+        bytes.extend(super::super::codec::line(
+            &json!({"id":2,"result":{"sessionId":"s"}}),
+        ));
+        for rejected in [false, true] {
+            if rejected {
+                bytes.extend(super::super::codec::line(
+                    &json!({"id":3,"error":{"message":"declined"}}),
+                ));
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            let surface = recover_surface(
+                HarnessKind::Acp,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &[],
+                &LifecycleQueue::default(),
+            )
+            .await
+            .unwrap();
+            let mut machine = surface.machine;
+            let mut actions = Vec::new();
+            for (span, events) in surface.replay {
+                machine.observe(span);
+                for event in events {
+                    actions.extend(machine.native(event));
+                }
+            }
+            actions.extend(machine.resume_drain());
+            let Action::Arm {
+                timer: timer @ Timer::Reconcile(_),
+                ..
+            } = actions[0]
+            else {
+                panic!()
+            };
+            if rejected {
+                assert!(matches!(
+                    &actions[1..],
+                    [Action::Lifecycle {
+                        event: LifecycleEvent::Rejected { request_id: None },
+                        ..
+                    }]
+                ));
+                assert!(machine.timer(timer).is_empty());
+            } else {
+                assert_eq!(actions.len(), 1);
+                assert!(matches!(
+                    machine.timer(timer).as_slice(),
+                    [
+                        Action::CloseStdin,
+                        Action::Arm {
+                            timer: Timer::CloseGrace,
+                            ..
+                        }
+                    ]
+                ));
+            }
+            assert_eq!(machine.open_round(), None);
+        }
+    }
 
     #[tokio::test]
     async fn child_agents_in_the_replay_window_do_not_seed_the_initial_machine() {

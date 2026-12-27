@@ -103,6 +103,7 @@ enum RecoveryHandshake {
     },
     Acp {
         init_request: i64,
+        startup: Option<Op>,
         session_request: Option<i64>,
         model_request: Option<i64>,
         cwd: PathBuf,
@@ -112,7 +113,7 @@ enum RecoveryHandshake {
 }
 
 impl RecoveryCodec {
-    pub fn new(kind: HarnessKind, cwd: &Path, model: Option<&str>) -> Self {
+    pub fn new(kind: HarnessKind, cwd: &Path, model: Option<&str>, startup: Option<Op>) -> Self {
         match kind {
             HarnessKind::Codex => {
                 let mut codec = codex::codec::Codec::default();
@@ -137,6 +138,7 @@ impl RecoveryCodec {
                     codec: Codec::Acp(codec),
                     handshake: RecoveryHandshake::Acp {
                         init_request,
+                        startup,
                         session_request: None,
                         model_request: None,
                         cwd: cwd.to_path_buf(),
@@ -197,6 +199,7 @@ impl RecoveryCodec {
             }
             RecoveryHandshake::Acp {
                 init_request,
+                startup,
                 session_request,
                 model_request,
                 cwd,
@@ -240,6 +243,8 @@ impl RecoveryCodec {
                                         }),
                                     );
                                     *model_request = Some(model_id);
+                                } else if let Some(op) = *startup {
+                                    codec.resume_startup(op);
                                 }
                             }
                         }
@@ -250,8 +255,14 @@ impl RecoveryCodec {
                 if let Some(pending) = *model_request {
                     if matches!(rpc(record), Rpc::Response { id, result: Ok(_) } if id == pending) {
                         *model_request = None;
+                        if let (Some(op), Codec::Acp(codec)) = (*startup, &mut self.codec) {
+                            codec.resume_startup(op);
+                        }
                     }
                     return Vec::new();
+                }
+                if startup.is_some() {
+                    return self.codec.decode_value(record).events;
                 }
                 match &mut self.codec {
                     Codec::Acp(codec) => codec.replay_active_decoded(record).events,
@@ -382,7 +393,7 @@ mod tests {
     #[test]
     fn replay_requires_an_open_session_and_resumes_after_seen_rpc_ids() {
         for kind in [HarnessKind::Acp, HarnessKind::Codex] {
-            let new = || RecoveryCodec::new(kind, Path::new("."), None);
+            let new = || RecoveryCodec::new(kind, Path::new("."), None, None);
             assert!(new().into_codec().is_none());
             let mut missing_init = new();
             missing_init.decode(&json!({"id":2,"result":{"sessionId":"s","thread":{"id":"t"}}}));
@@ -412,7 +423,7 @@ mod tests {
 
     #[test]
     fn a_late_pre_restart_ack_cannot_accept_a_different_steer() {
-        let mut replay = RecoveryCodec::new(HarnessKind::Codex, Path::new("."), None);
+        let mut replay = RecoveryCodec::new(HarnessKind::Codex, Path::new("."), None, None);
         replay.decode(&json!({"id":1,"result":{}}));
         replay.decode(&json!({"id":2,"result":{"thread":{"id":"t"}}}));
         replay.decode(&json!({"id":3,"result":{"turn":{"id":"turn"}}}));
@@ -434,7 +445,7 @@ mod tests {
 
     #[test]
     fn acp_prompt_settles_when_the_terminal_response_arrives_after_replay() {
-        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), None);
+        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), None, None);
         replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
         replay.decode(&json!({"id":2,"result":{"sessionId":"s"}}));
         replay.decode(&json!({"method":"session/update", "params":{"sessionId":"s",
@@ -453,7 +464,7 @@ mod tests {
 
     #[test]
     fn replay_cannot_offer_acp_control_before_the_requested_model_is_confirmed() {
-        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), Some("model"));
+        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), Some("model"), None);
         replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
         replay.decode(&json!({"id":2,"result":{"sessionId":"s"}}));
         replay.decode(&json!({"id":3,"error":{"message":"rejected"}}));

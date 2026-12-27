@@ -147,6 +147,14 @@ impl Codec {
         self.session_id.as_deref()
     }
 
+    /// Only the startup prompt has a deterministic id: the request immediately
+    /// following session/new or the requested session/set_model. Never resend it.
+    pub fn resume_startup(&mut self, op: Op) {
+        self.next_id += 1;
+        self.pending.insert(self.next_id, Pending::Prompt(op));
+        self.prompt_in_flight = true;
+    }
+
     pub fn resume_requests(&mut self) {
         self.next_id = crate::harness::codec::recovered_id_base(self.next_id);
     }
