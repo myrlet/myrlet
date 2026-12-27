@@ -9,7 +9,7 @@
 use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::space::GENERAL_SPACE_ID;
-use crate::workers::load_worker;
+use crate::workers::{load_worker, WorkerRow};
 use protocol::{
     DeleteSpaceGrantResponse, HubEventEnvelope, PutSpaceGrantRequest, SpaceAccessLevel,
     SpaceChangedPayload, SpaceGrant, SpaceGrantListResponse, SpaceId, WorkerApprovalStatus,
@@ -19,7 +19,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 const EVENT_SPACE_CHANGED: &str = "space.changed";
 
-fn parse_level(raw: &str) -> Result<SpaceAccessLevel, StoreError> {
+pub(crate) fn parse_level(raw: &str) -> Result<SpaceAccessLevel, StoreError> {
     SpaceAccessLevel::parse(raw)
         .ok_or_else(|| StoreError::corrupt(format!("unknown stored Space access level {raw}")))
 }
@@ -58,6 +58,19 @@ pub fn has_access(
         Err(StoreError::NotFound) => return Ok(false),
         Err(error) => return Err(error),
     };
+    check_access(&worker, space_id, required, || {
+        Ok(load_explicit_level(conn, space_id, worker_id)?.map(|(level, _, _)| level))
+    })
+}
+
+/// Single-row checks and queue projections must apply the same implicit grant and
+/// revocation rules. Only interpret an explicit grant when it can affect access.
+pub(crate) fn check_access(
+    worker: &WorkerRow,
+    space_id: &SpaceId,
+    required: SpaceAccessLevel,
+    explicit: impl FnOnce() -> Result<Option<SpaceAccessLevel>, StoreError>,
+) -> Result<bool, StoreError> {
     if worker.revoked {
         return Ok(false);
     }
@@ -66,7 +79,7 @@ pub fn has_access(
     {
         Some(SpaceAccessLevel::Collaborate)
     } else {
-        load_explicit_level(conn, space_id, worker_id)?.map(|(level, _, _)| level)
+        explicit()?
     };
     Ok(level.is_some_and(|level| level.covers(required)))
 }

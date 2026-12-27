@@ -18,8 +18,8 @@ use protocol::{
 };
 
 use crate::error::{stored_id, StoreError};
-use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
+use crate::{grants, inventory};
 use list::count_filtered_tasks_for;
 #[cfg(any(test, feature = "test-support"))]
 pub use list::{explain_global_task_list, explain_task_list, list_filtered_task_rows};
@@ -286,15 +286,26 @@ pub struct QueuedCursor {
 /// Queued Tasks in claim order — higher priority first, then FIFO `(created_at_ms, id)` —
 /// starting strictly after a cursor. Both the claimable scan and the wakeup scan page over
 /// exactly this order.
-const QUEUED_KEYSET_SQL: &str =
-    "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, \
-             source_task_id, handle, priority \
-     FROM tasks WHERE status = 'queued' \
-     AND (priority < ?1 OR (priority = ?1 AND (created_at_ms > ?2 \
-          OR (created_at_ms = ?2 AND id > ?3)))) \
-     ORDER BY priority DESC, created_at_ms ASC, id ASC LIMIT ?4";
+fn queued_keyset_sql(with_grant: bool) -> String {
+    // Project rather than filter: even an inaccessible Task must still advance the
+    // cursor and propagate a malformed definition. Wakeup needs no Worker grant.
+    let grant = if with_grant {
+        ", (SELECT access_level FROM space_worker_grants g \
+            WHERE g.worker_id = ?5 AND g.space_id = tasks.space_id) AS grant_level"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT id, created_at_ms, definition_json, title, space_id, parent_task_id, \
+             source_task_id, handle, priority{grant} \
+         FROM tasks WHERE status = 'queued' \
+         AND (priority < ?1 OR (priority = ?1 AND (created_at_ms > ?2 \
+              OR (created_at_ms = ?2 AND id > ?3)))) \
+         ORDER BY priority DESC, created_at_ms ASC, id ASC LIMIT ?4"
+    )
+}
 
-/// Bounds for [`QUEUED_KEYSET_SQL`]; an empty cursor starts before every queued Task.
+/// Bounds for [`queued_keyset_sql`]; an empty cursor starts before every queued Task.
 fn queued_keyset_bounds(after: Option<&QueuedCursor>) -> (i64, i64, &str) {
     after.map_or((i64::MAX, i64::MIN, ""), |cursor| {
         (
@@ -315,7 +326,7 @@ type RawQueuedDefinition = (
     i64,
 );
 
-/// The claim scan collects the raw batch but decodes only the tasks it visits.
+/// Read one queued definition, leaving the optional grant to the claim scan.
 fn queued_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, i64, RawQueuedDefinition)> {
     let id = row.get(0)?;
     let created_at_ms = row.get(1)?;
@@ -400,35 +411,43 @@ fn scan_claimable_for_worker(
     if limit == 0 {
         return Ok(ClaimablePage::default());
     }
-    let mut accessible: std::collections::HashMap<protocol::SpaceId, bool> =
-        std::collections::HashMap::new();
+    // Trust is stable under the store permit. The subsequent claim transaction still
+    // rechecks the winning Task, Worker, grant and Slot before committing.
+    let worker = match crate::workers::load_worker(conn, worker_id) {
+        Ok(worker) => Some(worker),
+        Err(StoreError::NotFound) => None,
+        Err(error) => return Err(error),
+    };
     let batch = i64::try_from(CLAIM_SCAN_BATCH.max(limit)).unwrap_or(i64::MAX);
-    let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
+    let mut stmt = conn.prepare(&queued_keyset_sql(true))?;
     let mut claimable = Vec::new();
     let mut cursor: Option<QueuedCursor> = after.cloned();
     loop {
         let (after_priority, after_ms, after_id) = queued_keyset_bounds(cursor.as_ref());
-        let rows = stmt
-            .query_map(
-                params![after_priority, after_ms, after_id, batch],
-                queued_row,
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-        let exhausted = i64::try_from(rows.len()).unwrap_or(i64::MAX) < batch;
-        for row in rows {
-            let (row_cursor, definition) = decode_queued_row(row)?;
-            let allowed = match accessible.get(&definition.space_id) {
-                Some(allowed) => *allowed,
-                None => {
-                    let allowed = crate::grants::has_access(
-                        conn,
-                        worker_id,
-                        &definition.space_id,
-                        SpaceAccessLevel::Collaborate,
-                    )?;
-                    accessible.insert(definition.space_id.clone(), allowed);
-                    allowed
-                }
+        let mut rows = stmt.query(params![
+            after_priority,
+            after_ms,
+            after_id,
+            batch,
+            worker_id.as_str()
+        ])?;
+        let mut visited = 0;
+        while let Some(row) = rows.next()? {
+            visited += 1;
+            let (row_cursor, definition) = decode_queued_row(queued_row(row)?)?;
+            let allowed = match &worker {
+                Some(worker) => grants::check_access(
+                    worker,
+                    &definition.space_id,
+                    SpaceAccessLevel::Collaborate,
+                    || {
+                        row.get::<_, Option<String>>("grant_level")?
+                            .as_deref()
+                            .map(grants::parse_level)
+                            .transpose()
+                    },
+                )?,
+                None => false,
             };
             cursor = Some(row_cursor.clone());
             if allowed && definition.is_supported_by(inventory) {
@@ -441,7 +460,7 @@ fn scan_claimable_for_worker(
                 }
             }
         }
-        if exhausted {
+        if visited < batch {
             break;
         }
     }
@@ -492,7 +511,7 @@ pub fn list_queued_tasks(
     after: Option<&QueuedCursor>,
     limit: usize,
 ) -> Result<QueuedPage, StoreError> {
-    let mut stmt = conn.prepare(QUEUED_KEYSET_SQL)?;
+    let mut stmt = conn.prepare(&queued_keyset_sql(false))?;
     // Fetch one extra row to learn whether a further page exists without a second query.
     let fetch = limit.saturating_add(1);
     let (after_priority, after_ms, after_id) = queued_keyset_bounds(after);
@@ -598,7 +617,7 @@ pub struct QueuedPage {
 /// `(priority DESC, created_at_ms ASC, id ASC)` order instead of sorting every queued Task.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_queued_scan(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {QUEUED_KEYSET_SQL}"))?;
+    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", queued_keyset_sql(false)))?;
     let rows = stmt.query_map(params![i64::MAX, i64::MIN, "", i64::MAX], |row| {
         row.get::<_, String>(3)
     })?;
