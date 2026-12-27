@@ -100,6 +100,67 @@ fn a_pending_artifact_or_link_blocks_settling() {
 }
 
 #[test]
+fn recovery_rejects_a_copy_owned_by_another_task_before_cleanup() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut owner = task_record(&tasks, "5TAK5W8A35EV69NH");
+    let copy = staged_file(&owner, "art_pending", b"pending");
+    owner
+        .deliverable_artifacts
+        .push(artifact("art_pending", copy.clone(), false));
+    persist(&owner);
+
+    let mut other = task_record(&tasks, "9A6VXQSWS9MCZ1JH");
+    staged_file(&other, "art_other", b"unrelated");
+    other
+        .deliverable_artifacts
+        .push(artifact("art_wrong", copy.clone(), true));
+    persist(&other);
+
+    let recovered = TaskStore::open(tasks).and_then(|store| store.reconcile_deliverables());
+    assert_eq!(std::fs::read(copy).unwrap(), b"pending");
+    assert!(recovered.is_err());
+}
+
+#[test]
+fn rejected_staging_update_does_not_replace_the_durable_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let record = task_record(&tasks, "5TAK5W8A35EV69NH");
+    let id = record.task_id.clone();
+    let store = TaskStore::open(tasks.clone()).unwrap();
+    store.register_if_absent(record).unwrap();
+    let update = store.update(&id, |record| {
+        let invalid = record.task_dir.join("artifacts/../result.md");
+        record
+            .deliverable_artifacts
+            .push(artifact("art_pending", invalid, false));
+    });
+    assert!(update.is_err());
+    assert!(store.get(&id).unwrap().deliverable_artifacts.is_empty());
+    let reopened = TaskStore::open(tasks).unwrap();
+    assert!(reopened.get(&id).unwrap().deliverable_artifacts.is_empty());
+}
+
+#[test]
+fn recovery_rejects_a_symlinked_staged_copy_without_unlinking_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut record = task_record(&tasks, "5TAK5W8A35EV69NH");
+    let original = staged_file(&record, "art_original", b"keep");
+    let link = original.with_file_name("art_link");
+    std::os::unix::fs::symlink(&original, &link).unwrap();
+    record
+        .deliverable_artifacts
+        .push(artifact("art_link", link.clone(), true));
+    persist(&record);
+
+    let recovered = TaskStore::open(tasks).and_then(|store| store.reconcile_deliverables());
+    assert!(link.is_symlink());
+    assert!(recovered.is_err());
+}
+
+#[test]
 fn recovery_releases_confirmed_copies_and_keeps_abandoned_staging() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());

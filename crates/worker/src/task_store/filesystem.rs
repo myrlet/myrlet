@@ -98,7 +98,27 @@ pub(super) fn load_record(
             expected,
         });
     }
+    verify_staging_paths(&record)?;
     Ok(Some(record))
+}
+
+/// A recovered path is used for both uploads and unlinking confirmed copies.
+/// It must name a direct child of this Task's staging directory, even if missing.
+pub(super) fn verify_staging_paths(record: &LocalTaskRecord) -> Result<(), StoreError> {
+    if record.deliverable_artifacts.is_empty() {
+        return Ok(());
+    }
+    let dir = super::TaskPaths::new(&record.task_dir).artifacts_dir();
+    for artifact in &record.deliverable_artifacts {
+        let path = &artifact.staged_path;
+        if path.parent() != Some(dir.as_path()) || path.file_name().is_none() {
+            return Err(StoreError::UnsafeTaskDir {
+                path: dir,
+                reason: "Artifact copy is outside this Task's staging directory".into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// The canonical private Task directory, derived through the protocol's `MyrletHome` layout.
