@@ -21,7 +21,7 @@ export function Popover({
         <Base.Positioner align={align} sideOffset={6} collisionPadding={8} className="z-popover">
           <Base.Popup
             aria-label={label}
-            className={`ui-popup max-h-[var(--available-height)] max-w-[calc(100vw-16px)] overflow-auto rounded-control border border-line bg-raised p-3 text-ink shadow-xl ${className ?? ""}`}
+            className={`ui-popup max-h-[var(--available-height)] max-w-[calc(100vw-16px)] overflow-auto rounded-control border border-line bg-raised p-3 text-ink ${className ?? ""}`}
           >
             {children}
           </Base.Popup>

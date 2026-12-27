@@ -103,7 +103,7 @@ await flow('home', 'topology active indicators history', async check => {
   await load();
   const filter = button('Filter Tasks');
   await check('topology', { typography: '.dock-badge', panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
-    text: compact ? '.atlas-compact-title' : '.triage-title' });
+    text: compact ? '.atlas-compact-title' : '.triage-title, .triage-head .task-card-status[data-status=running]' });
   const point = await page.evaluate(selector => {
     const box = document.querySelector(selector).getBoundingClientRect();
     return [box.left + box.width / 2, box.top + box.height / 2];
@@ -118,10 +118,13 @@ await flow('home', 'topology active indicators history', async check => {
   await gone('.workspace-filter-popover');
   await click('.space-picker-trigger');
   await ready('.space-picker-option');
-  await check('indicators', { panel: '.space-picker-menu', hit: '.space-picker-option', icons: '.space-picker-option [data-kind]' },
+  await key('ArrowDown');
+  await check('indicators', { panel: '.space-picker-menu', hit: '.space-picker-option',
+    focus: '.space-picker-option:focus-visible', text: '.space-picker-option [data-kind]', icons: '.space-picker-option [data-kind] svg' },
     () => ['pending', 'running', 'alert'].every((kind, i) => document.querySelector(`.space-picker-option [data-kind=${kind}]`)?.textContent === ['1', '3', '1'][i]), 'Space picker: expected 1 pending, 3 running, 1 alert');
   await key('Escape');
   await gone('.space-picker-menu');
+  await wait(() => document.activeElement.matches('.space-picker-trigger'));
   await click('.history-ledger-toggle');
   await ready('.history-preview-toggle');
   await click('.history-preview-toggle');
@@ -246,7 +249,7 @@ await flow('inbox', 'inbox folded pending receipt', async check => {
   await ready('input[type=radio]');
   await act('focus', '.inbox-row');
   await key('2');
-  await check('pending', { panel: ['.inbox-content', '.inbox-pending-age'], hit: '.inbox-decision-actions button' },
+  await check('pending', { panel: ['.inbox-content', '.inbox-pending-age'], hit: '.inbox-decision-actions button', text: '.inbox-state' },
     () => document.querySelector('input:checked')?.value === 'b', 'radio shortcut 2 did not choose Release');
   await click('.inbox-decision-actions button');
   await ready('.inbox-append-facts');

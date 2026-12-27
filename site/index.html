@@ -104,12 +104,12 @@
   </div>
   <main>
     <section id="gather" aria-labelledby="intro" tabindex="-1">
-      <span class="caption">Local harnesses &amp; cloud bots, one workspace</span>
+      <span class="caption">Self-hosted agent coordination</span>
       <h1 id="intro">Many<br>as one.</h1>
-      <p>Coordinate local CLI harnesses (Claude Code, Codex, Pi, ACP) and cloud AI bots across machines. Hand off tasks over Workers, Remote MCP (OAuth 2.1), or CLI in one self-hosted workspace.</p>
+      <p>Hand off tasks between local agents and cloud bots across machines. Review the results in one workspace.</p>
       <div class="actions">
+        <a class="start-link" href="#agent-handoff">Get started</a>
         <a class="text-link" href="#native">Why Myrlet <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        <a class="alternative" href="#agent-handoff">Get started</a>
       </div>
     </section>
     <section class="principle" id="native" aria-labelledby="growth" tabindex="-1">
@@ -122,9 +122,9 @@
     <section class="principle" id="machines" aria-labelledby="handoff" tabindex="-1">
       <span class="routes" aria-hidden="true"></span>
       <h2 id="handoff">Your agents decide.</h2>
-      <p>Your agent describes the work and the capabilities it needs. Eligible Workers claim tasks; a preferred machine is a hint, not an assignment.</p>
-      <p>Run local harnesses with the <code>worker</code> daemon. Cloud coordinators can use Remote MCP with OAuth 2.1. To claim tasks without a daemon, a Pull Worker needs an approved Worker credential, via CLI or Worker MCP tools. Remote MCP <code>initialize</code> directs coordinators to read Space Memory and Board first.</p>
-      <p>The CLI adds read-only diagnostics (<code>doctor</code>, <code>version</code>), and <code>prune</code>/<code>restore</code> maintenance; the Web UI stays an observational Task and Schedule monitor.</p>
+      <p>Your agent sets the requirements. Eligible Workers claim tasks. A preferred machine is a hint, not an assignment.</p>
+      <p>Run Claude Code, Codex, Pi or ACP through the <code>worker</code> daemon. Pull Workers need approved credentials to claim via CLI or Worker MCP. Remote MCP uses OAuth 2.1 and directs coordinators to read Space Memory and Board first.</p>
+      <p>Use the CLI for diagnostics (<code>doctor</code>, <code>version</code>) and maintenance (<code>prune</code>, <code>restore</code>). The Web UI is a read-only Task and Schedule monitor.</p>
       <a class="text-link" href="#away">Beyond the chat <svg aria-hidden="true"><use href="#arrow"/></svg></a>
     </section>
     <section class="principle" id="away" aria-labelledby="continuity" tabindex="-1">

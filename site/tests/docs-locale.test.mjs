@@ -426,6 +426,23 @@ test('the English-only Worker Harness guide is linked with 英文 and has no swi
   );
 });
 
+test('guide search separates localized feedback from selectable results', { skip }, async () => {
+  for (const locale of locales.values()) {
+    for (const { slug } of locale.items) {
+      const file = pageFile(locale, slug);
+      const html = await readPage(file);
+      const dialog = html.match(/<dialog [^>]*id="search-dialog"[\s\S]*?<\/dialog>/)?.[0] || '';
+      assert.match(dialog, /role="combobox"[^>]*aria-expanded="false"[^>]*aria-controls="search-results"[^>]*aria-describedby="search-hint"/, file);
+      assert.match(dialog, /id="search-status" role="status"><\/p>/, file);
+      assert.match(dialog, /id="search-results" hidden role="listbox"[^>]*><\/div>/, file);
+      assert.match(dialog, /id="search-hint">[^<]+<\/p>/, file);
+      const copy = JSON.parse(html.match(/window\.__MYRLET_DOCS_I18N__ = (.+);<\/script>/)?.[1] || '{}');
+      assert.match(copy.unavailable, locale.name === 'zh' ? /[一-鿿]/ : /[a-z]/i, file);
+      assert.notEqual(copy.unavailable, copy.noMatchesTemplate, file);
+    }
+  }
+});
+
 test('search indexes stay inside their own language', { skip }, async () => {
   for (const locale of locales.values()) {
     const indexFile = locale.output ? `${locale.output}/search-index.json` : 'search-index.json';

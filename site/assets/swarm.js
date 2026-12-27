@@ -284,11 +284,11 @@
     ant.delay = random() * 0.28;
     ant.stepsUntilPause = pauseInterval(ant);
   }
-  function populate() {
+  function populate(scatter) {
     const left = spread ? canvas.clientWidth * 0.198 / scale : 0;
     for (const ant of swarm) {
       const target = ant.target;
-      const distance = (0.045 + random() * 0.23) * ant.size;
+      const distance = (0.045 + random() * 0.23) * ant.size * scatter;
       const angle = ant.a + 0.8 * Math.sin(target.x * 15 + target.y * 13);
       ant.x = target.x + Math.cos(angle) * distance;
       ant.y = target.y + Math.sin(angle) * distance;
@@ -444,6 +444,7 @@
   }
   // Recolouring the stride frames preserves every ant’s position and gait.
   function refresh(instant = false) {
+    instant ||= reducedMotion.matches;
     const next = sceneIndex();
     if (next < 0) return;
     const accented = sections[next].classList.contains('principle');
@@ -481,12 +482,12 @@
     swarm.forEach(settle);
     queue();
   }
-  function restart() {
+  function restart(scatter) {
     boost = 0;
     previous = performance.now();
     if (canvas.width && !reducedMotion.matches) {
       reveal = sprites === accentSprites ? 1 : 0;
-      populate();
+      populate(scatter);
     }
     queue();
   }
@@ -512,10 +513,11 @@
   document.querySelectorAll('.routes, .prompt, .cursor').forEach(el => observer.observe(el));
   deck.addEventListener('scroll', () => { if (spread) queue(); }, { passive: true });
   reducedMotion.addEventListener('change', queue);
-  replay.addEventListener('click', restart);
+  replay.addEventListener('click', () => restart(1));
   stage.classList.add('ready');
   refresh();
   resize();
-  restart();
+  // Keep the mark legible on first paint. Replay gets the full approach.
+  restart(.24);
   replay.hidden = false;
 })();

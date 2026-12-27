@@ -236,17 +236,6 @@ pre code {
   height: 24px;
 }
 
-.brand-version {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-muted);
-  background: var(--bg-well);
-  border: 1px solid var(--border-subtle);
-  padding: 2px 7px;
-  border-radius: var(--radius-pill);
-}
-
 .topbar-actions {
   display: flex;
   align-items: center;
@@ -362,7 +351,7 @@ pre code {
 
 .hero-title {
   margin: 0;
-  font-size: clamp(2.4rem, 4.5vw, 3.6rem);
+  font-size: clamp(2rem, 4.5vw, 3.25rem);
   font-weight: 700;
   line-height: 1.08;
   letter-spacing: -0.035em;
@@ -384,15 +373,16 @@ pre code {
   gap: 10px;
 }
 
-.section {
-  padding: 80px 0;
+.container.missing-page {
+  max-width: 40rem;
+  padding-block: clamp(48px, 16dvh, 160px);
 }
+.missing-page .btn { min-height: 44px; }
 
 .pillar-tag {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent);
-  margin-bottom: 10px;
+  font: 600 15px var(--font-mono);
+  color: var(--annotation);
+  margin: 0 0 12px;
 }
 
 .mobile-nav {
@@ -445,7 +435,6 @@ pre code {
     display: block;
   }
 
-  .brand-version,
   .topbar-docs-label,
   .topbar-sep {
     display: none;

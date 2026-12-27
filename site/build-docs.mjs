@@ -54,6 +54,7 @@ const CHROME = {
     themeLightTitle: 'Light',
     themeDarkTitle: 'Dark',
     searchLoading: 'Loading index…',
+    searchUnavailable: 'Search is unavailable. Reopen search to retry.',
     searchEmpty: 'Type to search the guides and their commands.',
     searchNoMatches: 'No matches for “{query}”.',
   },
@@ -86,6 +87,7 @@ const CHROME = {
     themeLightTitle: '浅色',
     themeDarkTitle: '深色',
     searchLoading: '正在加载索引…',
+    searchUnavailable: '搜索暂不可用。重新打开搜索以重试。',
     searchEmpty: '输入关键字以搜索指南及其中的命令。',
     searchNoMatches: '未找到“{query}”的匹配项。',
   },
@@ -1065,6 +1067,7 @@ function buildPageHtml(item, bodyHtml, toc) {
   }).replace(/</g, '\\u003c');
   const searchI18n = JSON.stringify({
     loading: chrome.searchLoading,
+    unavailable: chrome.searchUnavailable,
     empty: chrome.searchEmpty,
     noMatchesTemplate: chrome.searchNoMatches,
   }).replace(/</g, '\\u003c');
@@ -1156,11 +1159,12 @@ ${themeSegmentHtml(chrome)}
   <dialog class="search-dialog" id="search-dialog" aria-label="${escapeHtml(chrome.searchAria)}">
     <div class="search-form">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input class="search-input" id="search-input" type="text" inputmode="search" aria-label="${escapeHtml(chrome.searchAria)}" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <input class="search-input" id="search-input" type="text" inputmode="search" aria-label="${escapeHtml(chrome.searchAria)}" placeholder="${escapeHtml(chrome.searchPlaceholder)}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-describedby="search-hint" aria-autocomplete="list">
       <button type="button" class="search-close" aria-label="${escapeHtml(chrome.close)}">×</button>
     </div>
-    <div class="search-results" id="search-results" role="listbox" aria-label="${escapeHtml(chrome.searchResults)}"></div>
-    <p class="search-hint">${escapeHtml(chrome.searchHint)}</p>
+    <p class="search-empty" id="search-status" role="status"></p>
+    <div class="search-results" id="search-results" hidden role="listbox" aria-label="${escapeHtml(chrome.searchResults)}"></div>
+    <p class="search-hint" id="search-hint">${escapeHtml(chrome.searchHint)}</p>
   </dialog>
 
   <div class="docs-layout">
@@ -1229,37 +1233,44 @@ ${themeControllerScript}
       compactToc?.addEventListener('click', (event) => {
         if (event.target.closest('a')) compactToc.open = false;
       });
-      const tocLinks = Array.from(document.querySelectorAll('.docs-toc .toc-link'));
-
-      if (tocLinks.length > 0) {
-        const headings = tocLinks
-          .map((link) => ({ link, target: document.getElementById(link.getAttribute('href').slice(1)) }))
-          .filter((entry) => entry.target);
-        const setActiveToc = (id) => {
-          headings.forEach(({ link, target }) => {
-            const active = target.id === id;
+      // A deep link or a scrollbar jump can land between two distant headings.
+      // Track the last heading above the reading line in both outlines.
+      const headings = [...document.querySelectorAll('.doc-prose h2, .doc-prose h3')];
+      if (headings.length) {
+        const links = [...document.querySelectorAll('.toc-link')];
+        let current;
+        const trackHeading = () => {
+          const line = parseFloat(getComputedStyle(headings[0]).scrollMarginTop) + 1;
+          // A short final section cannot scroll all the way up to the reading line.
+          const atEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+          const target = atEnd && document.querySelector('.doc-prose :is(h2, h3):target');
+          const heading = atEnd
+            ? (target && target.getBoundingClientRect().top >= line - 1 ? target : headings.at(-1))
+            : headings.findLast(h => h.getBoundingClientRect().top <= line) || headings[0];
+          if (heading === current) return;
+          current = heading;
+          for (const link of links) {
+            const active = link.getAttribute('href') === '#' + heading.id;
             link.classList.toggle('is-active', active);
             if (active) link.setAttribute('aria-current', 'location');
             else link.removeAttribute('aria-current');
-          });
-        };
-        if (headings.length > 0) {
-          setActiveToc(headings[0].target.id);
-          if ('IntersectionObserver' in window) {
-            const observer = new IntersectionObserver(
-              (entries) => {
-                const visible = entries
-                  .filter((entry) => entry.isIntersecting)
-                  .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-                if (visible.length > 0) {
-                  setActiveToc(visible[0].target.id);
-                }
-              },
-              { rootMargin: '-72px 0px -65% 0px', threshold: 0 }
-            );
-            headings.forEach(({ target }) => observer.observe(target));
           }
-        }
+        };
+        window.addEventListener('scroll', trackHeading, { passive: true });
+        window.addEventListener('resize', trackHeading);
+        window.addEventListener('hashchange', trackHeading);
+        document.fonts.ready.then(trackHeading);
+      }
+
+      // Only add a tab stop when there is more content to pan to.
+      if ('ResizeObserver' in window) {
+        const overflow = new ResizeObserver(entries => {
+          for (const { target } of entries) {
+            if (target.scrollWidth > target.clientWidth) target.tabIndex = 0;
+            else target.removeAttribute('tabindex');
+          }
+        });
+        document.querySelectorAll('.code-block pre, .table-wrap').forEach(el => overflow.observe(el));
       }
       const rawMarkdown = ${rawJson};
       const strings = ${copyStrings};
