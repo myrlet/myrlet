@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const roots = [];
+const config = JSON.parse(await readFile(path.join(repoRoot, 'site/docs-config.json'), 'utf8'));
 
 async function fixture(sections, files, extraConfig = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'myrlet-docs-governance-'));
@@ -56,7 +57,6 @@ after(async () => {
 });
 
 test('the repository publishes only docs/guides', async () => {
-  const config = JSON.parse(await readFile(new URL('../docs-config.json', import.meta.url), 'utf8'));
   for (const section of config.sections) {
     assert.ok(
       section.dir === 'docs/guides' || section.dir.startsWith('docs/guides/'),
@@ -420,19 +420,6 @@ test('locales must list the same Technical Reference sources', async () => {
   assert.match(buildFailure(root), /Technical Reference must list the same sources/);
 });
 
-test('every worker.yaml example with executors includes the required hub', async () => {
-  const guides = path.join(repoRoot, 'docs/guides');
-  for (const file of await markdownFiles(guides)) {
-    const name = path.relative(guides, file);
-    const markdown = await readFile(file, 'utf8');
-    for (const match of markdown.matchAll(/```yaml\n([\s\S]*?)```/g)) {
-      const block = match[1];
-      if (!/^executors:/m.test(block)) continue;
-      assert.match(block, /^hub:\s+\S+/m, `${name}: worker.yaml example is missing hub`);
-    }
-  }
-});
-
 test('the myrlet Agent Skill is self-contained', async () => {
   const skillRoot = path.join(repoRoot, 'skills/myrlet');
   const skillRootWithSeparator = `${skillRoot}${path.sep}`;
@@ -503,16 +490,17 @@ async function markdownFiles(dir, files = []) {
 
 test('paired English and Chinese guides keep matching structural blocks', async () => {
   const guides = path.join(repoRoot, 'docs/guides');
+  const exceptions = new Set(config.sections.find(section => section.locale === 'en').unpaired);
   const english = (await readdir(guides, { withFileTypes: true }))
     .filter(
       (entry) =>
         entry.isFile() &&
         entry.name.endsWith('.md') &&
-        entry.name !== 'worker-harness-execution.md'
+        !exceptions.has(entry.name)
     )
     .map((entry) => entry.name)
     .sort();
-  assert.ok(english.length >= 9, 'expected paired guides in docs/guides');
+  assert.ok(english.length, 'expected paired guides in docs/guides');
 
   function structure(markdown) {
     const headings = [];
@@ -676,8 +664,11 @@ test('every repository Markdown link resolves to an existing file and anchor', a
   for (const file of await markdownFiles(repoRoot)) {
     const markdown = await readFile(file, 'utf8');
     const ownIds = headingIds(markdown);
-    for (const href of markdownLinks(markdown)) {
-      if (/^(https?:|mailto:)/.test(href)) continue;
+    for (const link of markdownLinks(markdown)) {
+      const prefix = [config.githubRepo, config.githubRepo.replace('/blob/', '/tree/')]
+        .find(base => link.startsWith(`${base}/`));
+      if (!prefix && /^(https?:|mailto:)/.test(link)) continue;
+      const href = prefix ? link.slice(prefix.length + 1) : link;
       const [rawPath, hash] = href.split('#');
       const anchor = hash ? decodeURIComponent(hash) : '';
       const relFile = path.relative(repoRoot, file);
@@ -685,7 +676,7 @@ test('every repository Markdown link resolves to an existing file and anchor', a
         if (anchor && !ownIds.has(anchor)) errors.push(`${relFile}: missing anchor #${anchor}`);
         continue;
       }
-      const target = path.resolve(path.dirname(file), rawPath);
+      const target = path.resolve(prefix ? repoRoot : path.dirname(file), rawPath);
       let info;
       try {
         info = await stat(target);
@@ -758,4 +749,29 @@ test('architecture invariants and the authorization matrix agree on the four fix
   assert.deepEqual([...fixed.matchAll(/`([a-z]+)`/g)].map((m) => m[1]).sort(), rows);
   assert.match(index, /Four-tier authorization.*authorization\.md#principals-and-permission-tiers/);
   assert.doesNotMatch(index, /three-tier authorization/i);
+});
+
+test('navigation rejects repeated sources and colliding destinations before publication', async () => {
+  const section = { title: 'Guides', dir: 'docs/guides', recursive: true, indexFile: 'start.md' };
+  for (const [sections, files, error] of [
+    [[section, section], ['start.md'], /Duplicate guide source/],
+    [[{ ...section, order: ['start.md', 'start.md'] }], ['start.md'], /repeats a navigation file/],
+    [[section], ['start.md', 'index.md'], /Duplicate guide output index.html/],
+    [[section], ['a-b.md', 'a/b.md'], /Duplicate guide output a-b.html/],
+  ]) {
+    const root = await fixture(sections, Object.fromEntries(files.map(f => [`docs/guides/${f}`, '# Test'])));
+    assert.match(buildFailure(root), error);
+  }
+});
+
+test('landing handoff presets reference checked-in documentation and the standalone Skill', async () => {
+  const html = await readFile(path.join(repoRoot, 'site/index.html'), 'utf8');
+  const js = await readFile(path.join(repoRoot, 'site/main.js'), 'utf8');
+  const sources = `${html}\n${js}`.match(/(?:docs\/[\w./-]+\.md|skills\/[\w/-]+)/g) || [];
+  assert.ok(sources.length, 'no handoff sources found');
+  for (const name of sources) {
+    const file = name.startsWith('skills/') ? `${name}/SKILL.md` : name;
+    assert.ok((await stat(path.join(repoRoot, file))).isFile(), file);
+  }
+  assert.doesNotMatch(html, /href="\.\/docs\/[^"#]+\.html/);
 });

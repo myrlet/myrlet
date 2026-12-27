@@ -388,6 +388,9 @@ for (const sec of config.sections) {
   }
 
   const order = orderList.length > 0 ? orderList : Array.isArray(sec.include) ? sec.include : [];
+  if (new Set(order).size !== order.length) {
+    throw new Error(`Section "${sec.title}" repeats a navigation file`);
+  }
   const unpairedFiles = Array.isArray(sec.unpaired) ? sec.unpaired : [];
   const missingUnpaired = unpairedFiles.filter((file) => !files.includes(file));
   if (missingUnpaired.length > 0) {
@@ -476,7 +479,17 @@ for (const sec of config.sections) {
 
 const allItems = resolvedSections.flatMap((s) => s.items);
 const sourceToItem = new Map();
-for (const item of allItems) sourceToItem.set(item.source, item);
+// Validate actual destinations before locale Sets collapse duplicates or the output is cleared.
+const destinations = new Map();
+for (const item of allItems) {
+  if (sourceToItem.has(item.source)) throw new Error(`Duplicate guide source: ${item.source}`);
+  const target = path.posix.join(item.locale.output, `${item.slug}.html`);
+  if (destinations.has(target)) {
+    throw new Error(`Duplicate guide output ${target}: ${destinations.get(target)} and ${item.source}`);
+  }
+  sourceToItem.set(item.source, item);
+  destinations.set(target, item.source);
+}
 
 const localeItems = new Map();
 for (const name of localeInfos.keys()) {

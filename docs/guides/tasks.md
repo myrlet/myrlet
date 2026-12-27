@@ -6,7 +6,7 @@ Myrlet is CLI-first: these commands are usually run by your own coding Harness a
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** A Task keeps its ID, ownership, dependencies, claim, Slot, and live native execution across Rounds. A Round is one contiguous interval of actual work, numbered from 1. Two successive Rounds are separated by a real Worker-observed Idle boundary; running Steers without an intervening Idle stay in the same Round. A rejected input creates no Round.
 
-You need an owner-tier Worker credential or an Admin token for Task management. See [Owner Agent guide](agent-integration.md#authenticate).
+Manage Tasks with an `owner` API credential, an `owner`-tier Worker or Admin. For global observation only, use `readonly`. See [Owner Agent guide](agent-integration.md#authenticate).
 
 ## Create a draft and trigger it manually
 
@@ -32,7 +32,7 @@ Drafts release only through an explicit `trigger`. No successor Draft is created
 
 ## Schedule work with standalone Schedules
 
-Schedules are standalone records, not Drafts or Tasks. Any Owner-tier Worker or Admin may create, list, read, edit, pause, resume, and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing. The Web UI only monitors standalone Schedules read-only; create, edit, pause/resume, and delete them through the CLI or an Owner Agent.
+Schedules are standalone records, not Drafts or Tasks. Global readers can list and inspect them; `owner` or `admin` can create, edit, pause, resume and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing. The Web UI only monitors standalone Schedules read-only; create, edit, pause/resume, and delete them through the CLI or an Owner Agent.
 
 ```bash
 # Start five minutes from now, then repeat every 24 hours.
@@ -41,11 +41,11 @@ myrlet --json create schedule --name 'Dependency audit' --file task.json \
   --next-trigger-at-ms "$at_ms" --repeat-every-seconds 86400 \
   --idempotency-key audit-schedule-1
 myrlet --json list schedules
-myrlet --json show schedule:<schedule-id>
-myrlet --json update schedule:<schedule-id> --schedule-enabled false   # pause
-myrlet --json update schedule:<schedule-id> --schedule-enabled true    # resume
-myrlet --json update schedule:<schedule-id> --next-trigger-at-ms '<new-unix-ms>'
-myrlet --json delete schedule:<schedule-id>
+myrlet --json show 'schedule:<schedule-id>'
+myrlet --json update 'schedule:<schedule-id>' --schedule-enabled false   # pause
+myrlet --json update 'schedule:<schedule-id>' --schedule-enabled true    # resume
+myrlet --json update 'schedule:<schedule-id>' --next-trigger-at-ms '<new-unix-ms>'
+myrlet --json delete 'schedule:<schedule-id>'
 ```
 
 Retiming to an already-recorded occurrence instant is rejected as invalid input. An invalid template fails the firing transaction and creates no Task. Task definitions no longer carry `triggerAtMs`, `repeatEverySeconds`, or `repeat`.
@@ -87,7 +87,7 @@ Common submission options:
 
 `--preferred-model` is passed unchanged to the Harness that runs the Task. Worker inventory advertises the operator-maintained model lists per Executor, but the list is advisory: an explicit value that is not advertised is still accepted, and no validation against the advertised list occurs. When a Worker configures several named `acp` instances, `--preferred-executor-name` selects one by its exact alias, or an exact advertised model match prefers that instance; otherwise declaration order applies. Inspect a Worker with `myrlet show worker:<worker-id>` (add `--json` for the same inventory as structured data).
 
-Use a fresh idempotency key for a new request. Repeating the exact request with the same key returns the original receipt; a different caller reusing that key performs its own operation. Task writes print a receipt (`id`, `status`, `ownerWorkerId`), not the Task; read the current state with `show`.
+Use a unique `--idempotency-key` for each new submission. Retry a lost response with the same key and body. Keys are scoped by operation and effective caller: API and Web writers share a scope, not one per device; each Worker has its own. `submit` prints a receipt (`id`, `status`, `ownerWorkerId`); `trigger` returns `taskId` and `status`. Use `show` for current state.
 
 Wakeup scans and claim candidates visit ready `high`, then `normal`, then `low` Tasks, and keep FIFO arrival order within one priority. A claim still commits only for one named Task: priority never preempts, and multiple Workers or explicit claims can race so a lower-priority Task is not guaranteed to remain unclaimed. Priority never overrides dependency readiness: a `held` Task stays unclaimable regardless of priority. There is no priority aging or starvation guarantee. `list tasks` and `show` display the priority; see [Task Priority](../architecture/task-model.md#task-priority).
 
@@ -246,7 +246,7 @@ myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates same-Space sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
+Omitted fields stay unchanged; the CLI sends only the named fields and the Hub merges them. The submit-time `role` cannot be patched. `parentTaskId`, `sourceTaskId`, and `clientRef` are immutable. The Hub revalidates same-Space sibling rules and rejects cycles when the dependencies change, recomputes `held` ⇄ `queued`, and reissues wakeups. If a claim wins the race, the edit fails with `409 InvalidTransition` and the claimed Task keeps its execution context. See [Edits to an unclaimed Task](../architecture/task-model.md#edits-to-an-unclaimed-task).
 
 Once a Task is `starting`, `running`, `idle`, or `closing` it is claimed; its definition is fixed for that claim. Use control operations, not edits.
 
@@ -319,7 +319,7 @@ A Harness may maintain two optional files in its per-Task directory:
 
 The Worker validates and reconciles both. The Hub stores the latest Progress per Round and the latest Task Result, and Activity as one row per `(taskId, seq)`. Progress never changes Task status, and neither Progress nor Activity is a success/failure verdict. The full models are owned by [Harness integration](../architecture/harness-integration.md) and [Task model](../architecture/task-model.md).
 
-Each settled Round also records a **Round Result**: the last complete assistant/output message of that Round, captured from native evidence without another model call. It is immutable and may be `null` when no complete output exists. Read it with `show --round <number>`; the Task Result stays separate. There is no Summary field.
+The **Round Result** is the last complete assistant message or output captured at the Round boundary. Settlement does not wait for this separate report: it may be `null` or updated later. Re-read `myrlet show <task-id> --round <number>` after changes. The Task Result stays separate.
 
 Task lists and the Snapshot carry the derived `rounds` statistics (`current`, `observed`, `settled`, `settledReceivedAtMs` once settled, `completedSteps`, `knownSteps`, `activeMs`, `usage`) plus `claimReleasedAtMs`, `workerOnline`, and `controlAvailable`. Read the ordered Round history with `myrlet rounds`; `show --round` carries that Round's Progress steps and Result text. There is no whole-Task estimate or completion percentage, because unknown future work is not authoritative.
 
@@ -329,7 +329,7 @@ Task lists and the Snapshot carry the derived `rounds` statistics (`current`, `o
 
 The Task owns one actively maintained **Result** Markdown plus the **Artifacts** and **Links** registered while it ran. There is no Summary deliverable: the per-Round Result replaces that purpose. Changes to these outputs never alter Task status or a Round's outcome. The model is owned by [Deliverables](../architecture/deliverables.md).
 
-Outputs are registered from inside the execution by the Harness through the local control socket; a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The full reporting workflow, outcomes, and verification rules are covered in [Worker Harness Execution — Register Artifacts and Links](worker-harness-execution.md#register-artifacts-and-links). Artifacts persist with the Task independently of Worker-local log retention.
+Managed Harnesses register outputs through the Worker socket; Pull Workers can register directly via HTTP; a file becomes an Artifact only after `attach`, and a URL becomes a Link only after `link`. The full reporting workflow, outcomes, and verification rules are covered in [Worker Harness Execution — Register Artifacts and Links](worker-harness-execution.md#register-artifacts-and-links). Artifacts persist with the Task independently of Worker-local log retention.
 
 Read the metadata through `show`; download a confirmed Artifact with `myrlet download <task-id> <artifact-id> --output <path>`, which verifies the confirmed byte count and SHA-256 before publishing and never overwrites an existing file. The underlying route is `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}` with the same full-Task read authorization as other private Task content. The Hub never fetches, proxies, or caches a Link.
 
@@ -337,7 +337,7 @@ Read the metadata through `show`; download a confirmed Artifact with `myrlet dow
 
 **Goal:** obtain the exact Harness stdout for auditing or debugging.
 
-The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (Owner, Admin, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it with `myrlet download <task-id> --archive --output <path>` or from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The CLI verifies the response byte count and SHA-256 before publishing and never overwrites an existing file. The Hub keeps a confirmed archive by default; if the operator configures `archiveRetentionDays`, the stored file bytes are pruned after that age, its metadata remains for audit, and download returns `404`. The parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
+The Worker keeps the exact uncompressed Harness stdout as a separate per-Task archive, independent of the parsed Activity and the local log. A client with full Task visibility (`readonly`, `owner`, `admin`, the claiming Worker, or a Worker with `read` on the Task's Space) downloads it with `myrlet download <task-id> --archive --output <path>` or from `GET /v1/tasks/{id}/archive`; an absent or unconfirmed archive is `404`. The CLI verifies the response byte count and SHA-256 before publishing and never overwrites an existing file. The Hub keeps a confirmed archive by default; if the operator configures `archiveRetentionDays`, the stored file bytes are pruned after that age, its metadata remains for audit, and download returns `404`. The parse can differ from the raw bytes when the Harness emits unknown or malformed records. Raw output can contain secrets, so it follows the Task's read scope and never appears in summaries, the Snapshot, or related-Task reads. Bounds and upload mechanics are owned by [Harness integration — Raw Task archive](../architecture/harness-integration.md#raw-task-archive).
 
 ## Wait for a Round or an actionable Idle
 
@@ -380,7 +380,7 @@ myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space
 - `--until idle` waits for the current connection to prove a usable live control channel and report this Task among its live interactive executions. It uses only `liveTaskIds` freshness data, never a stored or heartbeat-inferred execution state. A previous idle sample or a stale connection never satisfies it. The rule is owned by [Worker protocol](../architecture/worker-protocol.md).
 - `--round <n>` wakes only after that Round has a durable settlement. It is the right boundary before reading a Round Result and deciding on Review/Fix input.
 - Omitting Task IDs with `--until idle`, `--until settled`, or `--round <n>` polls the visible non-archived fleet fresh on every round, so Tasks created or changing after the wait starts are included. `--until settled` uses the first successful fleet read as its settled-Round baseline and wakes only on a newer settlement; `--round <n>` wakes on any visible Task whose Round `n` is durably settled. Candidates are re-read authoritatively before the decision is printed, and SSE loss cannot hide the wake-up. A fleet decision has `remaining: []`.
-- `--until inbox` walks visible Inbox pages from newest toward `--after <cursor>` (or the baseline established on the first successful read), collects every newer message, and wakes when any exists. Its decision carries `messages` metadata and `inboxCursor`; pass that cursor to the next `--after`. `--until any` combines the fleet settlement baseline with the Inbox cursor and wakes on either a new Round settlement or a new Inbox message, returning outcome `any` with `terminal` and/or `messages`. Message creation, answers, and withdrawals emit the existing `inbox.changed` invalidation on Admin and Owner-tier streams; the waits use authoritative reads and do not depend on SSE delivery. Admin and Owner-tier Workers share Inbox visibility; ordinary Worker-tier credentials receive `403`. These waits are explicit polling and never automatically wake an Agent.
+- `--until inbox` follows `nextCursor` from the newest page back to the `--after` baseline (the first successful read if omitted). A match returns `messages` and an `inboxCursor` for the next wait. If the deadline interrupts scanning, keep the original cursor and deduplicate by message ID. `--until any` also wakes for a new fleet Round settlement and can return `terminal`, `messages`, or both. Global readers receive `inbox.changed`; ordinary Workers cannot read the Inbox. Waits verify state by HTTP and do not start an Agent.
 - `--until attention` is a high-signal Owner wait over explicit `@owner`/`@admin` Space Chat mentions (`--space <id>` scopes Space Chat to one Space; omit it to poll every visible Space), new unread or pending-decision Inbox messages, newly `failed` Tasks, approved Worker offline transitions, and new pending Workers. Routine Task transitions and peer chatter never wake it. It returns outcome `attention` with `terminal` (`failed` entries), `messages` with `inboxCursor`, `chatMentions`, and `workers`; already-failed Tasks and already-pending Workers on the first successful read are baseline.
 - Every wait rereads authoritative state after reconnecting; SSE events are invalidation hints only. Each event carries a monotonic `eventSeq` and Hub-process `epochId`. The global stream and `--until attention`, `--until settled`, or `--until any` accept `--after-event <seq>` to replay retained events after that cursor (`--json` outputs include `eventSeq` and `epochId`; resume-wait decisions also include them). If the cursor was evicted or the Hub restarted, the Hub emits `resyncRequired`; the CLI prints a fresh Snapshot for the global stream, sets `resyncRequired: true` on a wait decision, and you must reconcile with full reads. A missing or forbidden named target is fatal. A timeout is exit `8` with a decision object, not an error. Exact output and exit rules are in [CLI reference — Watch](../../skills/myrlet/references/cli.md#watch).
 

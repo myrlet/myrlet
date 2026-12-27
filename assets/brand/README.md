@@ -10,4 +10,4 @@ Use the static monochrome mark with its original square viewBox and clear space.
 | `favicon.svg` | Adaptive browser icon |
 | `readme-light.png`, `readme-dark.png` | README theme-aware banners |
 
-Run `node --test site/tests/build-docs.test.mjs` to verify inline paths and icons across surfaces.
+Run the [documentation checks](../../docs/contributing/verification.md#documentation-checks) in order. The brand checks compare inline paths and icons across surfaces; the suite also reads generated pages and SEO files.

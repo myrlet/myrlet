@@ -65,10 +65,10 @@ deliver live notifications using the standard MCP **`notifications/message`** JS
 notification rather than a custom protocol method:
 
 - **Remote MCP (`GET /mcp`)**: When `mcp.enabled` is true, an authenticated OAuth or opted-in
-  Admin caller may open `GET /mcp` (Streamable HTTP SSE) to receive live `notifications/message`
+  API bearer (including `readonly`) may open `GET /mcp` (Streamable HTTP SSE) to receive live `notifications/message`
   frames mapped from the shared `EventBroadcaster`. Stream authorization is revalidated on the
   60-second tick and before authority-affecting signals; a failed check closes the stream.
-- **Local stdio (`myrlet mcp`)**: An online stdio MCP session with Owner/Admin read access may
+- **Local stdio (`myrlet mcp`)**: An online stdio MCP session with global read access may
   subscribe to the Hub's `/v1/events` stream and emit matching high-signal hints as standard
   `notifications/message` frames on `stdout` without blocking concurrent tool calls.
 - **Frame shape**: Standard `notifications/message` params carry `level: "info"`,
@@ -88,8 +88,10 @@ For stateless cloud bots that cannot hold an open SSE/stdio connection, Remote M
 exposes webhook subscriptions through `events/list`, `events/subscribe`, and
 `events/unsubscribe`:
 
-- **Principals**: Available to OAuth subjects and opted-in Admin bearers only. Worker bearers
-  retain only the Worker-execution tool catalog.
+- **Principals**: OAuth subjects and opted-in `admin` or `owner` API bearers may use all three methods. Opted-in `readonly` can only list definitions. Worker bearers cannot use these methods. The tool mode does not grant or deny subscriptions.
+- **`events/list`** returns `{ events }` (definitions, not active subscriptions). Omit `cursor` or pass `null`.
+- **`events/subscribe`** takes `name`, filter `arguments`, and `delivery` with `mode: "webhook"`, `url` and a required signing `secret`. Non-null `cursor` and `maxAgeMs` are unsupported. Omitted or null `ttlMs` uses the finite default; negative values are invalid. The response is `{ id, refreshBefore, cursor: null, truncated: false }`.
+- **`events/unsubscribe`** takes the same `name`, `arguments` and `delivery.url` (optional `delivery.mode: "webhook"`), not a subscription ID or secret. It returns `{}`. See the [wire types](../../crates/protocol/src/events/wire.rs) and [event errors](../../crates/protocol/src/events/mod.rs) for invalid filters, unsupported options and callback failures.
 - **Deterministic identity & TTL**: Subscription identity is derived from principal, callback
   URL, event name, and canonical filter arguments (secret and expiry excluded). Default TTL is
   24 hours (clamped 60 s to 7 days), returned as `refreshBefore`. No automatic renewal.
@@ -100,7 +102,7 @@ exposes webhook subscriptions through `events/list`, `events/subscribe`, and
 - **Signing key storage**: Dynamic `whsec_` signing secrets are sealed with AES-256-GCM under
   `$MYRLET_HOME/hub/mcp-events.key` (`0600`), excluded from CLI output, exports, and backups
   ([Storage](storage.md#backup-archive-and-space-export)). The same Hub-local key seals dynamic
-  outbound webhook signing secrets and bearer tokens.
+  outbound webhook signing secrets bearer tokens and custom headers.
 - **Admin subscription management**: Admin principals can read the sanitized dynamic
   subscription list (`GET /v1/event-subscriptions`) and revoke one subscription by id
   (`DELETE /v1/event-subscriptions/{id}`; CLI `myrlet list event-subscriptions` and
@@ -148,9 +150,7 @@ dispatcher**:
     validation and optional signing secret/bearer token as static entries, no challenge
     handshake, and immediate effect on the shared dispatcher without restart.
 - **Lightweight dispatch & non-starving retries**:
-  - Notifications enqueue into a bounded in-memory queue (256 occurrences) and fan out across
-    a shared in-flight HTTP budget (8 concurrent requests), 10 s per-attempt timeout, and up to
-    4 total attempts with retry delays of 1 s, 5 s, and 15 s.
+  - See [fixed bounds](storage.md#fixed-constants) for queue capacity, concurrency, attempt timeout and retry delays.
   - **Concurrency slot release**: The dispatcher releases its in-flight permit immediately
     after each HTTP attempt completes and schedules retries on a background timer, so a slow or
     failing receiver never starves healthy receivers.

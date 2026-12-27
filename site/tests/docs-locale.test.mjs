@@ -344,6 +344,7 @@ test('both locales expose User & Operator, Agent, and Technical Reference areas'
     for (const required of [
       'docs/architecture/README.md',
       'docs/architecture/hub-api.md',
+      'docs/architecture/mcp-events.md',
       'docs/architecture/worker-protocol.md',
       'skills/myrlet/references/cli.md',
       'skills/myrlet/SKILL.md',

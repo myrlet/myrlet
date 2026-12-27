@@ -35,7 +35,7 @@ cargo build --release -p hub -p worker -p myrlet
 export REPO="$PWD"        # absolute repository path; re-export it in every new terminal
 ```
 
-The binaries land in `$REPO/target/release/`: `hub`, `worker`, and `myrlet`. Using the absolute path avoids a `PATH` entry the administrator shell may not have. Every command below runs from its own terminal, so set `REPO` there again (or paste the absolute path) if the shell is new. The full contributor check sequence is in [Development verification](../contributing/verification.md#local-checks).
+The binaries land in `$REPO/target/release/`: `hub`, `worker`, `myrlet-shim`, and `myrlet`. Keep the shim beside `worker` or on `PATH`; otherwise the daemon falls back to its internal shim. Using the absolute path avoids a `PATH` entry the administrator shell may not have. Every command below runs from its own terminal, so set `REPO` there again (or paste the absolute path) if the shell is new. The full contributor check sequence is in [Development verification](../contributing/verification.md#local-checks).
 
 ## 2. Start the Hub (terminal 1)
 
@@ -70,7 +70,7 @@ export REPO="$HOME/path/to/myrlet"                        # same repository path
 export MYRLET_HOME="$HOME/.local/share/myrlet-operator"   # separate from the Hub/Worker root
 export MYRLET_HUB_URL='http://127.0.0.1:4140'             # keep exported for later commands
 export HUB_HOME="$HOME/.local/share/myrlet"               # the Hub/Worker root from step 2
-install -d -m 0700 "$MYRLET_HOME"                         # login fails if the root is absent
+install -d -m 0700 "$MYRLET_HOME"  # Optional: login creates a missing operator root
 ```
 
 In terminal 3, create the shared Web login credential over Local Root. Local Root is a local OS capability over the **Hub's** `$MYRLET_HOME/hub/admin.sock`; it accepts only the OS administrator identity (UID 0 on macOS/Linux), so run it as root against the Hub root, not the operator root. Choose one:
@@ -88,12 +88,10 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-Open `http://127.0.0.1:4140` for the built-in Web UI and sign in with that passphrase or Web Admin Token. Open the Admin access dialog and click **Issue credential** (or run `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local` directly in terminal 3) to mint a one-time per-device CLI credential (`<credentialId>.<secret>`). On the operator machine (terminal 2), store it bound to the Hub origin — `myrlet login` automatically creates `$MYRLET_HOME` (`0700`, defaulting to `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet` when unset), infers `--credential-id` from the token, and remembers the Hub URL for later commands:
+Open `http://127.0.0.1:4140` and sign in. In **Admin access**, choose **Issue credential** with tier `admin`, or run `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local` in terminal 3. Paste the full `<credentialId>.<secret>` into the prompt in terminal 2. The CLI infers the ID, validates the credential and remembers the Hub origin. Without an explicit operator home, login creates `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet` with mode `0700`:
 
 ```bash
-"$REPO/target/release/myrlet" login --hub-url 'http://127.0.0.1:4140'
-# Or pipe non-interactively:
-printf '%s\n' '<credentialId>.<secret>' | "$REPO/target/release/myrlet" login --hub-url 'http://127.0.0.1:4140'
+"$REPO/target/release/myrlet" login --hub-url "$MYRLET_HUB_URL"
 ```
 
 Each CLI device gets its own independently revocable credential the same way; the secret is always read from stdin, never a command argument. `myrlet login` writes `$MYRLET_HOME/credentials.json` (`0600`); if `sudo` cannot execute the repository path, copy the binaries to a root-readable directory and use that path instead. The Web UI is a Task and Schedule monitor plus operator console (Space Chat, Inbox, coordinator Documents, shipped Roles, Workers, Spaces and grants, capabilities, scoped Prompts, Security & Trust, and Admin CLI credential issuance). Task submission, workflow authoring, standalone Schedule authoring, and direct live Harness control stay on `myrlet`; Space Chat can route explicit Admin mentions of `@task`, `@role`, or `@handle` through the ordinary Task `append` path to wake a live Task. The Hub keeps only a separate HttpOnly browser-session cookie; the credential is never stored by the browser.
@@ -109,8 +107,9 @@ The enrollment code is an Admin operation, so terminal 2 keeps the operator root
 code="$("$REPO/target/release/myrlet" --json enroll | jq -er '.enrollmentCode')"
 
 # Terminal 2 (operator): redeem it into the Hub/Worker root
-printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" pair --hub-url "$MYRLET_HUB_URL"
+worker_id="$(printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/myrlet" --json pair --hub-url "$MYRLET_HUB_URL" | jq -er '.workerId')"
+unset code
 ```
 
 Create `$HUB_HOME/worker/worker.yaml` with the Worker-level shape owned by [`worker.yaml`](../architecture/storage.md#workeryaml):
@@ -122,16 +121,18 @@ executors:
   - kind: claude
 ```
 
-The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Validate the file, approve the Worker from the operator context, then start it. The Worker reads only its own credential and never an Admin one:
+The Hub enables the Worker approval gate by default, so a freshly paired Worker is `pending` and claims nothing until an Admin approves it. Confirm that pairing returned an ID and approve it in the operator terminal. Then validate the configuration and start the Worker. The Worker reads only its own credential and never an Admin one:
 
 ```bash
 # Terminal 2 (operator): approve the pending Worker
-worker_id="$(jq -er '.workerId' "$HUB_HOME/worker/credentials.json")"
-"$REPO/target/release/myrlet" --json approve "worker:$worker_id"
+test -n "$worker_id" && \
+  "$REPO/target/release/myrlet" --json approve "worker:$worker_id"
 
 # Terminal 4 (Hub host, after the Hub is running): validate and start the Worker
+export REPO="$HOME/path/to/myrlet"
 export MYRLET_HOME="$HOME/.local/share/myrlet"
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
+export PATH="$REPO/target/release:$PATH"
 "$REPO/target/release/myrlet" check config
 
 # The Hub shares this data root, so the Worker needs the explicit acknowledgement.

@@ -148,7 +148,7 @@ ACP supports idle `append`, `pause` through `session/cancel`, and `manual` compl
 
 ## What a Harness does inside a Task
 
-Once the Worker launches the Harness, it talks to Myrlet only through the execution-local `myrlet` CLI on the Worker's control socket. It never receives Hub credentials and never contacts the Hub directly.
+A managed Harness normally reports through the execution-local `myrlet` CLI and the Worker socket. No credential is injected. Ordinary Hub commands issued via the CLI use the launching Worker’s bound credential and actual tier; see [CLI paths](../architecture/platform.md#execution-local-cli-commands).
 
 Run `myrlet context <task-id>` once at the start, then use the same Task ID for reporting. The mandatory bootstrap, the three scoped Prompts, per-Round Progress, the Task-wide Result, Artifacts and Links, and continuity rules are covered in [Worker Harness Execution](worker-harness-execution.md); exact contracts are owned by [Harness integration](../architecture/harness-integration.md).
 

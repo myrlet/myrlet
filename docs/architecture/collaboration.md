@@ -28,7 +28,7 @@ A **Role** is a static, Hub-stored Task creation template that bundles reusable 
 | `execution` | Default `TaskExecution` (`completionPolicy`, `timeoutSeconds`). |
 
 - **Submit-time resolution only:** When a Task is submitted with `role`, Hub fills omitted fields from the Role and composes the Task prompt from `promptKey` plus any task-specific prompt body. Once created, the Task is an ordinary Task with its own immutable snapshot; later edits or deletion of the Role affect only newly submitted Tasks and never mutate existing Tasks.
-- **Authorization & validation:** Admin owns Role create/update/delete; Admin and Owner-tier Workers may read Roles. If `promptKey` is set, Hub verifies that the referenced Named Prompt exists on Role write and at submit time (rejecting missing keys with `400 InvalidInput`).
+- **Authorization & validation:** Admin owns Role create/update/delete; global readers may read Roles. If `promptKey` is set, Hub verifies that the referenced Named Prompt exists on Role write and at submit time (rejecting missing keys with `400 InvalidInput`).
 - **No reconciler or replica manager:** Roles never manage replica counts, auto-respawn Tasks on Worker restart, or perform Hub-side stateful load balancing across instances. Scaling capacity simply submits another Task from the same Role.
 
 ### Readable Task Handles
@@ -48,15 +48,15 @@ Rather than adding a second message table beside `inbox_messages`, `inbox_messag
 
 | View | Filter | Audience |
 | --- | --- | --- |
-| **Space Chat** | `WHERE space_id = ? AND visibility = 'space'` | Admin, Owner-tier, and Workers with `read` / `collaborate` on that Space. |
-| **Shared Inbox** | `WHERE in_inbox = 1` | Admin and Owner-tier only (unchanged from [Authorization — Inbox authority](authorization.md#inbox-authority)). |
+| **Space Chat** | `WHERE space_id = ? AND visibility = 'space'` | Global readers and Workers with `read` / `collaborate` on that Space. |
+| **Shared Inbox** | `WHERE in_inbox = 1` | Global readers (unchanged from [Authorization — Inbox authority](authorization.md#inbox-authority)). |
 
 Key additions on `messages`:
 - `space_id` (`NOT NULL REFERENCES spaces(id) ON DELETE CASCADE`)
 - `sender_kind` (`'task' | 'owner' | 'admin'`):
   - `'task'`: requires both `task_id` and `sender_worker_id` (verified active claim on `task_id` inside `space_id`);
-  - `'owner'`: standalone Owner-tier Worker posting to a Space (`sender_worker_id IS NOT NULL`, `task_id IS NULL`);
-  - `'admin'`: Admin principal posting to a Space (`task_id IS NULL`, `sender_worker_id IS NULL`).
+  - `'owner'`: standalone `owner`-tier Worker posting to a Space (`sender_worker_id IS NOT NULL`, `task_id IS NULL`);
+  - `'admin'`: An API global writer or Web Admin posting to a Space (`task_id IS NULL`, `sender_worker_id IS NULL`).
 - `mentions_json` and `deliveries_json` (per-mention receipt: `appended`, `skipped_finished`, `inbox`, `attention`, `rate_limited`, `rejected`, plus optional `requestId`)
 - `in_inbox` (`0 | 1`) and `visibility` (`'space' | 'inbox_only'`, default `'space'`). Consistent with [Authorization — Inbox authority](authorization.md#inbox-authority), Admin and standalone Owner posts to Space Chat remain `in_inbox = 0` and never create Inbox entries on a Worker's behalf.
 - `inbox_answers` keeps its foreign key to `messages(id)` unchanged, so `#353` one-shot decision responses work seamlessly for Task-originated `@owner` messages posted in Space Chat.
@@ -65,7 +65,7 @@ Key additions on `messages`:
 
 Mention parsing is deterministic over `@task:<id>`, `@role:<name>`, `@<handle>`, `@owner`, and `@admin`, ignoring fenced code blocks and inline backtick spans; `@all` is rejected, repeated identical targets are deduplicated, and one message accepts at most five unique targets.
 
-1. **No `@mention` (passive log only):** Persists to the Space timeline (`in_inbox = 0`, `deliveries = []`) and wakes no Task. **`@all` / broadcast is explicitly excluded** to prevent broadcast storms and runaway token spend.
+1. **No `@mention`:** No Task is nudged (`deliveries = []`). A plain notice stays on the timeline only; a Task decision request also enters the Inbox (`in_inbox = 1`). **`@all` / broadcast is explicitly excluded** to prevent broadcast storms and runaway token spend.
 2. **Task target (`@task:<id>`, `@role:<name>`, or `@<handle>`):** Resolves the target Task within the same Space.
    - `@task:<id>` names one Task; `@<handle>` names the Space's non-terminal Task with that handle. `@role:<name>` resolves to the Space's live Task belonging to that Role — only `running` and `idle` Tasks qualify, and when several qualify the most recently updated live Task wins (ties: newest `created_at_ms`, then highest `taskId`). With no qualifying live Task, the receipt is `rejected`.
    - If a resolved Task is `finished`, `failed`, or `cancelled`, records `skipped_finished` without failing the post.
@@ -94,14 +94,14 @@ To keep living project views and cross-session Owner continuity inside Hub witho
 
 ### Authorization, Optimistic Locking, and 5-Revision History
 
-- **Coordinator-only access:** Both reads and writes require **`Admin` or `Owner-tier` Worker** (authorized before DB lookup to avoid 403/404 existence oracles). Ordinary execution Workers receive `403 Forbidden`, and these documents are **never** auto-injected into Task Context.
+- **Coordinator documents:** Reads require a global reader; writes require a global writer (authorized before DB lookup to avoid 403/404 existence oracles). Ordinary execution Workers receive `403 Forbidden`, and these documents are **never** auto-injected into Task Context.
 - **Optimistic locking & missing-Space semantics:** `GET /v1/documents/{id}` returns `404 NotFound` when the referenced Space does not exist; for an existing Space whose slot has not been written yet (or uninitialized `hub:memory`), it returns `revision: 0` with empty Markdown. `PUT /v1/documents/{id}` requires `expectedRevision` (`0` for first write) and returns `409 Conflict` with the current revision on mismatch so concurrent coordinator edits never silently overwrite each other.
 - **Bounded 5-revision rollback:** Inside the same SQLite write transaction, the previous revision (when present) is archived into `document_revisions` and pruned to retain at most the **5 most recent prior revisions** per document (`GET /v1/documents/{id}/revisions`).
 - **Lifecycle & wakeup hygiene:** Space-scoped documents cascade-delete with their Space (`ON DELETE CASCADE`). Document writes never invalidate Worker claim refusals.
 
 ## Explicit Non-Goals
 
-- No Worker-to-Worker mailboxes (all addressing is Task-level or Owner/Admin Inbox).
+- No Worker-to-Worker mailboxes (all addressing is Task-level or shared Inbox).
 - No `@all` or implicit Space-wide broadcast wake-ups.
 - No Hub-managed Role replica pools, auto-respawn reconcilers, or stateful load balancing.
 - No multi-page Space Wiki, arbitrary file trees, or automatic injection of Board/Memory into ordinary Tasks.

@@ -44,18 +44,16 @@ The Hub starts with no Admin credential; it does not read `MYRLET_ADMIN_TOKEN`. 
 Hub Local Root is the first-Admin path and the recovery path. It is available only to the OS administrator on the Hub host, over the local socket, never over HTTP:
 
 ```bash
-# On the Hub host, issue a per-device Admin CLI credential over Local Root; it prints the
-# single-token credential (`<credentialId>.<secret>`) once plus a copy-paste login command:
+# On the Hub host: issue one per-device token. Keep its output private.
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 
-# On another trusted operator machine, store the issued credential from stdin (or paste
-# interactively with echo disabled). `myrlet login` defaults `MYRLET_HOME` to
-# `$XDG_CONFIG_HOME/myrlet` (or `$HOME/.config/myrlet`), creates it with mode `0700`,
-# and remembers `--hub-url` as the default Hub for future CLI commands:
-printf '%s\n' '<credentialId>.<secret>' | myrlet login --hub-url 'https://hub.example.invalid'
+# On the trusted operator host: replace the example URL, then paste the token at the prompt.
+# For a private CA, uncomment before login and keep it set for subsequent commands.
+# export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'
+myrlet login --hub-url 'https://hub.example.invalid'
 ```
 
-To keep a separate operator root instead of the default `$XDG_CONFIG_HOME/myrlet`, export `MYRLET_HOME` first. Never point that root at a Worker or Harness environment. The credential is validated against the configured Hub and stored bound to its origin (`$MYRLET_HOME/credentials.json`, `0600`). When browser access is wanted, create the one shared Web login credential on the Hub host — either a passphrase (entered twice, echo disabled) or a random token (printed once):
+Use the full `<credentialId>.<secret>` via stdin. The CLI validates it, infers the ID and remembers the Hub origin. Login creates a missing operator root (`0700`): `MYRLET_HOME`, otherwise `$XDG_CONFIG_HOME/myrlet` or `$HOME/.config/myrlet`. Keep it separate from Worker and Harness accounts. For browser access, create **one** shared Web credential on the Hub host: enter a passphrase twice or generate a token.
 
 ```bash
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
@@ -63,19 +61,17 @@ sudo env MYRLET_HOME=/var/lib/myrlet myrlet create password --local
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create webtoken --local
 ```
 
-An authenticated Admin issues further per-device CLI credentials with `POST /v1/admin/credentials` (or the Web UI Admin access dialog); each returns the secret once and stores only its verifier. Store one on a machine by piping the secret to `myrlet login --credential-id <id>`. Revoke a lost device with `myrlet revoke credential:<credential-id>`; only Local Root can `revoke --all --local`. In a container, run Local Root commands as UID 0 inside the Hub container, for example `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet revoke --all --local`.
+An authenticated Admin can issue further per-device credentials via `POST /v1/admin/credentials` or the Web dialog. Revoke only a lost device with `myrlet revoke credential:<credential-id>`. For container Local Root operations, run as UID 0 inside the Hub container; for example, `docker exec --user 0 --env MYRLET_HOME=/var/lib/myrlet <hub-container> myrlet list credentials --local`.
 
-The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Configuration lives only in `$MYRLET_HOME/hub/hub.yaml`; environment variables never override it. To serve the API without the Web UI, set `uiEnabled: false` there. See [`hub.yaml`](../architecture/storage.md#hubyaml) for the accepted keys and [Fixed constants](../architecture/storage.md#fixed-constants) for the bounds. Put a TLS reverse proxy in front of the Hub for any non-loopback network.
+The Hub listens on `127.0.0.1:4140` by default and serves the Web UI same-origin. Startup defaults come from `$MYRLET_HOME/hub/hub.yaml`; Admin can override selected settings at runtime; environment variables never override it. To serve the API without the Web UI, set `uiEnabled: false` there. See [`hub.yaml`](../architecture/storage.md#hubyaml) for the accepted keys and [Fixed constants](../architecture/storage.md#fixed-constants) for the bounds. Put a TLS reverse proxy in front of the Hub for any non-loopback network.
 
 The Hub holds `hub/hub.lock` for its process lifetime. A second Hub on the same `MYRLET_HOME` exits non-zero naming the holder's PID; see [Single-instance locks](../architecture/storage.md#single-instance-locks).
 
 ### 2. Configure, enroll, and pair a Worker
 
-In an Admin shell (one that has run `myrlet login` and stored a credential), request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
+In the same Admin shell, issue a one-time code and deliver `enrollmentCode` privately to the Worker operator:
 
 ```bash
-export MYRLET_HUB_URL='https://hub.example.invalid'
-export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # private CA only
 myrlet --json enroll
 ```
 
@@ -85,9 +81,8 @@ Then redeem the code. Pairing prints the new Worker ID; keep it for approval.
 
 ```bash
 export MYRLET_HOME=/var/lib/myrlet
-export MYRLET_HUB_URL='https://hub.example.invalid'
 read -rs -p 'Enrollment code: ' code; printf '\n'
-printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair
 unset code
 ```
 
@@ -105,7 +100,7 @@ The approval gate is on by default. A newly paired Worker connects and reports i
 
 ```bash
 myrlet --json list workers
-myrlet --json approve worker:<worker-id>
+myrlet --json approve 'worker:<worker-id>'
 ```
 
 Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations are in the Web UI Workers page; **Settings → Security & Trust** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.

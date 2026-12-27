@@ -35,7 +35,7 @@ cargo build --release -p hub -p worker -p myrlet
 export REPO="$PWD"        # 仓库绝对路径；每个新终端都要重新导出
 ```
 
-二进制位于 `$REPO/target/release/`：`hub`、`worker` 和 `myrlet`。使用绝对路径可以避免依赖管理员 shell 可能没有的 `PATH` 条目。下面的每条命令都在自己的终端中运行，如果 shell 是新的，请在那里重新设置 `REPO`（或粘贴绝对路径）。完整的贡献者检查序列见[开发验证](../../contributing/verification.md#local-checks)。
+二进制位于 `$REPO/target/release/`：`hub`、`worker`、`myrlet-shim` 和 `myrlet`。请把 shim 放在 `worker` 旁边或 `PATH` 中，否则守护进程会回退到内置 shim。使用绝对路径可以避免依赖管理员 shell 可能没有的 `PATH` 条目。下面的每条命令都在自己的终端中运行，如果 shell 是新的，请在那里重新设置 `REPO`（或粘贴绝对路径）。完整的贡献者检查序列见[开发验证](../../contributing/verification.md#local-checks)。
 
 ## 2. 启动 Hub（终端 1）
 
@@ -70,7 +70,7 @@ export REPO="$HOME/path/to/myrlet"                        # 与步骤 1 相同�
 export MYRLET_HOME="$HOME/.local/share/myrlet-operator"   # 与 Hub/Worker 根分开
 export MYRLET_HUB_URL='http://127.0.0.1:4140'             # 后续命令保持导出
 export HUB_HOME="$HOME/.local/share/myrlet"               # 步骤 2 中的 Hub/Worker 根
-install -d -m 0700 "$MYRLET_HOME"                         # 根不存在时 login 会失败
+install -d -m 0700 "$MYRLET_HOME"  # 可选：login 会创建缺失的操作者根目录
 ```
 
 在终端 3 中通过 Local Root 创建共享 Web 登录凭据。Local Root 是仅作用于 **Hub** 的 `$MYRLET_HOME/hub/admin.sock` 的本地操作系统能力；它只接受操作系统管理员身份（macOS/Linux 上为 UID 0），因此请以 root 身份针对 Hub 根运行，而不是操作者根。二选一：
@@ -88,10 +88,10 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-打开 `http://127.0.0.1:4140` 使用内置 Web UI，并以该 passphrase 或 Web Admin Token 登录。打开 Admin access 对话框并点击 **Issue credential**，签发一条一次性每设备 Admin CLI 凭据；立即复制 secret。在操作者机器（终端 2）上将其绑定到 Hub 来源后保存：
+登录 `http://127.0.0.1:4140`，在 **Admin access** 中选择 **Issue credential** 并使用 `admin` 层级，或在终端 3 运行 `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local`。在终端 2 的交互提示中粘贴完整的 `<credentialId>.<secret>`。CLI 会推断 ID、验证凭据并记住 Hub 来源。未显式指定操作者目录时，login 会以 `0700` 创建 `$XDG_CONFIG_HOME/myrlet` 或 `$HOME/.config/myrlet`：
 
 ```bash
-printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '<credential-id>'
+"$REPO/target/release/myrlet" login --hub-url "$MYRLET_HUB_URL"
 ```
 
 每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务与 Schedule 监控器加操作者控制台（Space Chat、Inbox、协调文档、已发布的 Role、Worker、Space 与授权、capability、作用域 Prompt、Security & Trust 和 Admin CLI 凭据签发）。Task 提交、工作流编排、独立 Schedule 编排以及直接实时 Harness 控制仍在 `myrlet` 中完成；Space Chat 可以把 Admin 对 `@task`、`@role` 或 `@handle` 的显式提及经由普通 Task `append` 路径路由，以唤醒活动任务。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
@@ -107,8 +107,9 @@ printf '%s\n' '<secret>' | "$REPO/target/release/myrlet" login --credential-id '
 code="$("$REPO/target/release/myrlet" --json enroll | jq -er '.enrollmentCode')"
 
 # 终端 2（操作者）：将其兑换到 Hub/Worker 根
-printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
-  "$REPO/target/release/myrlet" pair --hub-url "$MYRLET_HUB_URL"
+worker_id="$(printf '%s\n' "$code" | env MYRLET_HOME="$HUB_HOME" \
+  "$REPO/target/release/myrlet" --json pair --hub-url "$MYRLET_HUB_URL" | jq -er '.workerId')"
+unset code
 ```
 
 创建 `$HUB_HOME/worker/worker.yaml`，其 Worker 级结构由 [`worker.yaml`](../../architecture/storage.md#workeryaml) 定义：
@@ -120,16 +121,18 @@ executors:
   - kind: claude
 ```
 
-Hub 默认启用 Worker 批准门禁，因此刚配对的 Worker 处于 `pending`，在 Admin 批准前不领取任何工作。验证该文件，在操作者上下文中批准 Worker，然后启动它。Worker 只读取自己的凭据，绝不读取 Admin 凭据：
+Hub 默认启用 Worker 批准门禁，因此刚配对的 Worker 处于 `pending`，在 Admin 批准前不领取任何工作。先在操作者终端确认配对成功并批准 Worker，再验证配置、启动服务。Worker 只读取自己的凭据，绝不读取 Admin 凭据：
 
 ```bash
 # 终端 2（操作者）：批准待批准的 Worker
-worker_id="$(jq -er '.workerId' "$HUB_HOME/worker/credentials.json")"
-"$REPO/target/release/myrlet" --json approve "worker:$worker_id"
+test -n "$worker_id" && \
+  "$REPO/target/release/myrlet" --json approve "worker:$worker_id"
 
 # 终端 4（Hub 主机，Hub 启动后）：验证并启动 Worker
+export REPO="$HOME/path/to/myrlet"
 export MYRLET_HOME="$HOME/.local/share/myrlet"
 chmod 600 "$MYRLET_HOME/worker/worker.yaml"
+export PATH="$REPO/target/release:$PATH"
 "$REPO/target/release/myrlet" check config
 
 # Hub 共享此数据根，因此 Worker 需要显式确认。

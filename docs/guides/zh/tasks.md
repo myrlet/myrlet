@@ -6,7 +6,7 @@ Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owne
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 一个 Task 在多个 Round 之间保留其 ID、所有权、依赖、claim、Slot 和实时原生执行。Round 是一段连续的实际工作时间，从 1 开始编号。相邻两个 Round 之间必须有 Worker 实际观测到的 Idle 边界；没有 Idle 分隔的连续跟进输入属于同一个 Round。被拒绝的输入不会创建 Round。
 
-你需要 owner 层级的 Worker 凭据或 Admin token 才能管理任务。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
+使用 `owner` API 凭据、`owner` 层级 Worker 或 Admin 管理任务。只需全局观察时使用 `readonly`。参见 [Owner Agent 指南](agent-integration.md#身份认证)。
 
 ## 创建草稿并手动触发
 
@@ -28,11 +28,11 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 触发会验证定义并应用常规就绪规则：当每个依赖条件都满足时为 `queued`，否则为 `held`。任务 ID 不变。Worker 的 claim 会提交 `starting`；实际执行打开第 1 个 Round 并把任务移到 `running`。不完整的草稿返回 `400 InvalidInput` 并保持草稿状态。草稿绝不被领取、唤醒或计入 queued 积压；符合条件的空闲 Worker 也无法释放它。
 
-草稿只能通过显式 `trigger` 手动释放，不再创建后继草稿。自动释放由独立的 Schedule 记录负责（`create schedule`、`update schedule:<id>`、`delete schedule:<id>`）；任何 Owner 级 Worker 或 Admin 都可管理 Schedule，Task 的 Owner 分配只是元数据。到期时在单个事务中根据模板创建普通 Task（不设 owner），并记录 occurrence 身份避免重复创建。
+草稿只能通过显式 `trigger` 手动释放，不再创建后继草稿。自动释放由独立的 Schedule 记录负责（`create schedule`、`update schedule:<id>`、`delete schedule:<id>`）。
 
 ## 使用独立 Schedule 安排工作
 
-Schedule 是独立记录，不是草稿或 Task。任何 Owner 层级 Worker 或 Admin 都可以创建、列出、读取、编辑、暂停、恢复和删除它们；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。Web UI 只对独立 Schedule 提供只读监控；创建、编辑、暂停/恢复和删除请通过 CLI 或 Owner Agent 完成。
+Schedule 是独立记录，不是草稿或 Task。全局读者可列出并查看，`owner` 或 `admin` 可创建、编辑、暂停、恢复及删除；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。Web UI 只对独立 Schedule 提供只读监控；创建、编辑、暂停/恢复和删除请通过 CLI 或 Owner Agent 完成。
 
 ```bash
 # 从五分钟后开始，然后每 24 小时重复。
@@ -41,11 +41,11 @@ myrlet --json create schedule --name 'Dependency audit' --file task.json \
   --next-trigger-at-ms "$at_ms" --repeat-every-seconds 86400 \
   --idempotency-key audit-schedule-1
 myrlet --json list schedules
-myrlet --json show schedule:<schedule-id>
-myrlet --json update schedule:<schedule-id> --schedule-enabled false   # 暂停
-myrlet --json update schedule:<schedule-id> --schedule-enabled true    # 恢复
-myrlet --json update schedule:<schedule-id> --next-trigger-at-ms '<new-unix-ms>'
-myrlet --json delete schedule:<schedule-id>
+myrlet --json show 'schedule:<schedule-id>'
+myrlet --json update 'schedule:<schedule-id>' --schedule-enabled false   # 暂停
+myrlet --json update 'schedule:<schedule-id>' --schedule-enabled true    # 恢复
+myrlet --json update 'schedule:<schedule-id>' --next-trigger-at-ms '<new-unix-ms>'
+myrlet --json delete 'schedule:<schedule-id>'
 ```
 
 把触发时间重设到已经记录的 occurrence 时刻会被拒绝为无效输入。无效模板会使触发事务失败且不创建 Task。Task 定义不再携带 `triggerAtMs`、`repeatEverySeconds` 或 `repeat`。
@@ -87,7 +87,7 @@ myrlet --json show '<task-id>'
 
 `--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行验证。当 Worker 配置多个具名 `acp` 实例时，`--preferred-executor-name` 可按精确别名选择实例，或按已公布模型的精确匹配优先选择该实例；否则按声明顺序选择。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
 
-为新请求使用新的幂等键。用相同键重复完全相同的请求会返回原始回执；不同调用者复用该键会执行自己的操作。任务写操作打印回执（`id`、`status`、`ownerWorkerId`），而不是任务本身；用 `show` 读取当前状态。
+每次新提交使用唯一的 `--idempotency-key`。丢失响应时，用原键和原请求体重试。幂等键按操作和有效调用者区分：API 与 Web 写入者共用一个作用域，不按设备隔离；每个 Worker 各自独立。`submit` 打印回执（`id`、`status`、`ownerWorkerId`），`trigger` 返回 `taskId` 和 `status`。用 `show` 查询当前状态。
 
 唤醒扫描和领取候选会按 `high`、`normal`、`low` 的顺序访问就绪任务，同一优先级内保持先进先出的到达顺序。一次 claim 仍只针对一个指定任务提交：优先级绝不抢占，多个 Worker 或显式 claim 可能竞争，因此不能保证较低优先级任务始终未被领取。优先级绝不凌驾于依赖就绪之上：`held` 任务无论优先级如何都不可领取。没有优先级老化或防饿死保证。`list tasks` 与 `show` 会展示优先级；参见[任务优先级](../../architecture/task-model.md#task-priority)。
 
@@ -244,7 +244,7 @@ myrlet --json update '<task-id>' --clear-capabilities
 myrlet --json update '<task-id>' --clear-preferred-worker
 ```
 
-省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同 Space 同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
+省略的字段保持不变；CLI 只发送指定的字段，由 Hub 合并。提交时的 `role` 不能通过 PATCH 修改。`parentTaskId`、`sourceTaskId` 和 `clientRef` 不可变。依赖变化时，Hub 会重新验证同 Space 同级规则并拒绝环路，重新计算 `held` ⇄ `queued`，并重新发出唤醒。如果 claim 在竞争中获胜，编辑会以 `409 InvalidTransition` 失败，已领取的任务保留其执行上下文。参见[对未领取任务的编辑](../../architecture/task-model.md#edits-to-an-unclaimed-task)。
 
 任务一旦进入 `starting`、`running`、`idle` 或 `closing` 就已领取，该 claim 期间定义固定不变。此后应使用控制操作，而不是编辑。
 
@@ -316,7 +316,7 @@ Harness 可以在其每任务目录中维护两个可选文件：
 
 Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，为 Task 保留最新 Task Result，并按 `(taskId, seq)` 为每个 Activity 保留一行。Progress 绝不改变任务状态，Progress 和 Activity 都不是成功/失败判定。完整模型由 [Harness 集成](../../architecture/harness-integration.md)和[任务模型](../../architecture/task-model.md)定义。
 
-每个结算的 Round 还会记录一个 **Round Result**：该 Round 最后一条完整的 assistant/输出消息，从原生证据捕获，不额外调用模型。它不可变，没有完整输出时可能为 `null`。用 `show --round <number>` 读取；Task Result 与它相互独立。不再有 Summary 字段。
+**Round Result** 是在 Round 边界捕获的最后一条完整助手消息或输出。结算不等待这份独立报告，它可能为 `null` 或稍后更新。发生变化后用 `myrlet show <task-id> --round <number>` 重读。Task Result 与它相互独立。
 
 任务列表和 Snapshot 携带派生的 `rounds` 统计（`current`、`observed`、`settled`、结算后的 `settledReceivedAtMs`、`completedSteps`、`knownSteps`、`activeMs`、`usage`）以及 `claimReleasedAtMs`、`workerOnline` 和 `controlAvailable`。用 `myrlet rounds` 读取有序 Round 历史；`show --round` 携带该 Round 的 Progress 步骤和 Result 文本。不存在整个任务的预估或完成百分比，因为未知的未来工作不是权威信息。
 
@@ -326,7 +326,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 任务拥有一份持续维护的 **Result** Markdown，以及运行期间注册的 **Artifact** 和 **Link**。不再有 Summary 交付物：每轮 Round Result 取代了它的作用。这些输出的变更绝不改变任务状态或 Round 的结果。模型由 [Deliverable](../../architecture/deliverables.md)定义。
 
-输出由 Harness 在执行内部通过本地控制套接字注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随任务持久保存，与 Worker 本地日志的保留期无关。
+托管 Harness 通过 Worker 套接字注册输出，Pull Worker 也可直接通过 HTTP 注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随任务持久保存，与 Worker 本地日志的保留期无关。
 
 通过 `show` 读取元数据；用 `myrlet download <task-id> <artifact-id> --output <path>` 下载已确认的 Artifact，它会在发布前校验确认的字节数和 SHA-256，且绝不覆盖现有文件。底层路由是 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`，与其他私有任务内容享有相同的完整任务读取授权。Hub 绝不抓取、代理或缓存 Link。
 
@@ -334,7 +334,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 **目标：** 取得确切的 Harness stdout，用于审计或调试。
 
-Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（Owner、Admin、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可用 `myrlet download <task-id> --archive --output <path>` 或从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。CLI 会在发布前校验响应的字节数与 SHA-256，且绝不覆盖现有文件。Hub 默认保留已确认的归档；如果操作者配置了 `archiveRetentionDays`，存储的归档文件字节会在该期限后被清理，元数据仍保留以供审计，下载返回 `404`。当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
+Worker 把确切的未压缩 Harness stdout 保存为独立的每任务归档，与解析后的 Activity 和本地日志无关。具有完整任务可见性的客户端（`readonly`、`owner`、`admin`、领取的 Worker 或对任务所在 Space 具有 `read` 的 Worker）可用 `myrlet download <task-id> --archive --output <path>` 或从 `GET /v1/tasks/{id}/archive` 下载它；缺失或未确认的归档为 `404`。CLI 会在发布前校验响应的字节数与 SHA-256，且绝不覆盖现有文件。Hub 默认保留已确认的归档；如果操作者配置了 `archiveRetentionDays`，存储的归档文件字节会在该期限后被清理，元数据仍保留以供审计，下载返回 `404`。当 Harness 发出未知或格式错误的记录时，解析结果可能与原始字节不同。原始输出可能包含机密，因此它遵循任务的读取范围，绝不出现于摘要、Snapshot 或相关任务读取中。边界和上传机制由 [Harness 集成 — 原始任务归档](../../architecture/harness-integration.md#raw-task-archive)定义。
 
 ## 等待某个 Round 或可操作的 Idle
 
@@ -377,7 +377,7 @@ myrlet --json watch --after-event '<eventSeq>' --until attention --space '<space
 - `--until idle` 等待当前连接证明存在可用的实时控制通道，并把该任务列入其交互式执行。它只使用 `liveTaskIds` 新鲜度数据，绝不使用存储或由心跳推断的执行状态。旧的 idle 采样或陈旧连接绝不满足它。该规则由 [Worker 协议](../../architecture/worker-protocol.md)定义。
 - `--round <n>` 只在该 Round 持久结算后唤醒。它是在读取 Round Result 并决定 Review/Fix 输入之前正确的边界。
 - 省略任务 ID 并结合 `--until idle`、`--until settled` 或 `--round <n>` 时，每轮都会重新读取可见的非归档任务集合，因此等待开始后创建或变化的任务也会纳入。`--until settled` 以第一次成功读取的集合结算基线为准，只在更新的 Round 结算后唤醒；`--round <n>` 在任一可见任务的 Round `n` 持久结算后唤醒。打印决策前会重新权威读取候选任务，SSE 丢失不会隐藏唤醒。集合等待的决策带有 `remaining: []`。
-- `--until inbox` 轮询最新可见 Inbox 页，当存在比 `--after <cursor>`（或第一次成功读取建立的基线）更新的消息时唤醒。其决策带有 `messages` 元数据和 `inboxCursor`；把该 cursor 传给下一次 `--after`。`--until any` 组合任务集合结算基线与收件箱 cursor，在任一新的 Round 结算或新的 Inbox 消息时唤醒，返回 `outcome: "any"`，带有 `terminal` 和/或 `messages`。消息创建、回答和撤回会在 Admin 与 Owner 层级流上发布现有的 `inbox.changed` 失效提示；等待使用权威读取，不依赖 SSE 送达。Admin 与 Owner 层级 Worker 共享收件箱可见性；普通 Worker 层级凭据返回 `403`。这些等待是显式轮询，不会自动唤醒 Agent。
+- `--until inbox` 从最新页沿 `nextCursor` 向前翻页，直到 `--after` 基线（省略时以首次成功读取为准）。匹配后返回 `messages` 和下次等待使用的 `inboxCursor`。若扫描因截止时间中断，保留原游标，按消息 ID 去重。`--until any` 也会在集群中有新 Round 结算时唤醒，可返回 `terminal`、`messages` 或两者。全局读者接收 `inbox.changed`；普通 Worker 不能读取 Inbox。等待通过 HTTP 核实状态，不会启动 Agent。
 - `--until attention` 是高信噪比 Owner 等待：显式 `@owner`/`@admin` Space Chat 提及（`--space <id>` 将 Space Chat 限定到一个 Space；省略则轮询所有可见 Space）、新的未读或待回答 decision Inbox 消息、新进入 `failed` 的任务、已批准 Worker 掉线以及新的 pending Worker。常规任务流转和同行闲聊不会唤醒它。返回 outcome `attention`，带有 `terminal`（`failed` 条目）、`messages` 与 `inboxCursor`、`chatMentions` 和 `workers`；第一次成功读取时已存在的 `failed` 任务与 pending Worker 作为基线，不触发唤醒。
 - 每次等待在重连后都会重读权威状态；SSE 事件只是失效提示。每条事件带有单调递增的 `eventSeq` 与 Hub 进程级 `epochId`。全局流以及 `--until attention`、`--until settled`、`--until any` 接受 `--after-event <seq>`，用于重放该游标之后的保留事件（`--json` 输出包含 `eventSeq` 与 `epochId`，续传等待的决策也包含它们）。若游标已被淘汰或 Hub 重启，Hub 返回 `resyncRequired`；全局流会打印新的 Snapshot，等待决策会设置 `resyncRequired: true`，此时必须通过完整读取进行对账。命名目标缺失或无权读取会直接失败。`--timeout` 统一限制定向、集合或 Inbox 等待；超时以 `8` 退出并输出决策对象，不是错误。确切输出与退出规则见 [CLI 参考 — Watch](../../../skills/myrlet/references/cli.md#watch)。
 

@@ -20,16 +20,19 @@ and the [Owner Agent guide](https://github.com/myrlet/myrlet/blob/main/docs/guid
 
 ```bash
 export MYRLET_HUB_URL='http://127.0.0.1:4140'
-export MYRLET_HOME='<data-root>'   # credentials.json (Admin) and worker/credentials.json
+export MYRLET_HOME='<data-root>'   # choose a trusted operator home OR the Worker home
 ```
 
-A Worker or Owner Agent uses its Worker credential at `$MYRLET_HOME/worker/credentials.json`
-and inherits the Hub-assigned `worker` or `owner` tier; there is no separate Agent credential.
-Admin commands need a per-device Admin CLI credential issued once by an authenticated Admin
-operation (`POST /v1/admin/credentials`, the Web Admin dialog, or `myrlet create credential --local`
-on the Hub host) and stored by piping the secret on stdin to `myrlet login --credential-id <id>`
-(the credential ID is optional when the Hub reports it). Never place tokens in arguments, committed
-files, Task prompts, or logs.
+For external coordination, ask Admin for `myrlet create credential --tier owner` and
+paste the complete issued token into `myrlet login --hub-url "$MYRLET_HUB_URL"` on the
+operator host. Use `readonly` for global observation, not administration. Only Admin can
+manage policy, Workers or credentials. Never place tokens in arguments, files in Git,
+Task prompts or logs.
+
+A managed Harness inherits the launching Worker's `worker` or `owner` tier via
+`MYRLET_CREDENTIAL_MODE=worker` and the bound `worker/credentials.json`. API owners
+can coordinate but cannot claim, report execution or send Task-originated messages.
+Use `myrlet whoami` to check the selected identity before acting.
 
 ## Start every Task with the context read
 
@@ -64,7 +67,7 @@ On conflict, reread and reconcile before writing.
 
 Before posting, check the entire message, including pasted text.
 
-- **Log only.** Omit mentions. Use a bare Task ID. A passive entry stays on the timeline.
+- **Log only.** Send a notice with no mentions. Use a bare Task ID. A Task decision enters the Inbox even without a mention.
 - **Signal the coordinator.** `@owner` or `@admin` raises attention. Verify that a coordinator
   is watching before relying on a response.
 - **Hand off work.** `@task:<id>`, `@role:<name>` and `@<handle>` resolve within the same
@@ -92,7 +95,7 @@ myrlet --json create message --task-id '<task-id>' --message 'How should we proc
 ```
 
 Keep the same key and body when retrying an uncertain write. A read marker conveys no
-approval and never resolves a decision. An Admin or Owner-tier Worker answers an open request
+approval and never resolves a decision. An `admin` or `owner` caller answers an open request
 with `myrlet --json answer message:<id> --choice-id <id>` or `--text '<response>'`; the Hub
 records one answer with attribution and forwards it once to the originating Task through
 normal Append. Inspect `appendResult` instead of treating a recorded answer as proof the work
@@ -135,12 +138,12 @@ myrlet --json show '<task-id>' --round 2
 myrlet --json tree '<task-id>'
 myrlet --json eligibility '<task-id>'
 myrlet --json activity '<task-id>'
-myrlet --json show worker:<worker-id>
+myrlet --json show 'worker:<worker-id>'
 ```
 
 A draft keeps its ID when released manually. Automatic release uses standalone Schedules
 (`create schedule --name <name> --file task.json --next-trigger-at-ms <ms> [--repeat-every-seconds <n>]`,
-`update schedule:<id>`, `delete schedule:<id>`). Any Owner-tier Worker or Admin coordinates a
+`update schedule:<id>`, `delete schedule:<id>`). Any `owner` or `admin` caller coordinates a
 Task; Task owner assignment is metadata only. Runs can overlap; disable or delete the Schedule
 to stop future releases. `show` includes `blockedBy`, the claim, derived `rounds` aggregates (current/observed/settled Round, completed/known steps, active time, optional usage), the one `deliverable`
 object, the run record (an absent `endOutcome` means unknown), `workerOnline`, `controlAvailable`, and `activityCount`. Read Round history with `rounds`, one Round (Progress and Round Result) with `show --round <n>`, and the Task Activity timeline with `activity` (a Task-global stream, not filtered by Round; filter client-side by each item's `roundNumber`). Download a
@@ -196,10 +199,10 @@ no Task IDs; omit `--after <cursor>` to start from the newest visible Inbox mess
 first successful read, then pass the decision's `inboxCursor` to the next wait. An Inbox or
 combined wake adds `messages` metadata (message IDs, sender, Task, createdAtMs) and
 `inboxCursor`; read full messages with `show message:<id>`. `--until any` returns outcome `any`
-with `terminal` Round entries, `messages`, or both. Admin and Owner-tier Worker credentials
+with `terminal` Round entries, `messages`, or both. Global readers
 read the shared Inbox and receive its `inbox.changed` invalidations; ordinary Worker-tier
 credentials cannot read it and receive `403`. A notice needs no answer, while a decision
-request remains pending after reading until an Admin or Owner-tier Worker answers it or the
+request remains pending after reading until an `admin` or `owner` caller answers it or the
 sending Worker withdraws it. Use `list messages --summary` for bounded per-Task
 `pendingDecisionCount` and `unreadNoticeCount` across all Inbox pages, and `show message:<id>`
 for choices, answer, and `appendResult`; these waits read authoritative Inbox state and do not
@@ -210,7 +213,7 @@ Space Chat message explicitly mentioning `@owner` or `@admin` (`--space <id>` sc
 Chat to one Space; omit it to poll every visible Space), a new unread Inbox message or pending
 decision request, a Task newly entering `failed`, an approved Worker going offline, or a new
 pending Worker awaiting approval. Routine `running`/`idle`/`finished` transitions and peer
-Space Chat handoffs without `@owner`/`@admin` never wake it. It accepts no Task IDs and no
+non-decision Space Chat handoffs without `@owner`/`@admin` never wake it. It accepts no Task IDs and no
 `--after`; it returns outcome `attention` with `terminal` (`failed` Task entries), `messages`
 and `inboxCursor` for Inbox signals, `chatMentions` for Space Chat mentions, and `workers`
 entries for Worker events. Already-failed Tasks and already-pending Workers present on the
@@ -281,12 +284,12 @@ Cancelling a prerequisite does **not** release dependents. Slot choice and
 
 ## Administration
 
-The Hub enables `requireWorkerApproval` by default: a paired Worker is `pending` until an Admin
+The Hub enables `requireWorkerApproval` by default: unless enrolled with `--auto-approve`, a paired Worker is `pending` until an Admin
 approves it ([Worker trust](https://github.com/myrlet/myrlet/blob/main/docs/architecture/authorization.md#worker-trust-and-approval)).
 
 ```bash
-myrlet --json approve worker:<worker-id>
-myrlet --json update worker:<worker-id> --permission-tier owner --name 'Builder'
+myrlet --json approve 'worker:<worker-id>'
+myrlet --json update 'worker:<worker-id>' --permission-tier owner --name 'Builder'
 myrlet --json list capabilities
 myrlet --json list spaces
 myrlet --json update space:release-1 --grant-worker '<worker-id>' --access collaborate
@@ -300,13 +303,13 @@ Each scope holds at most one Prompt; `update prompt:<id> --file` creates or repl
 `delete prompt:<id>` removes it. A fresh Hub seeds an editable Hub Prompt labeled **Myrlet
 default**; new Spaces and Workers start empty, and clearing a Prompt never triggers a hidden
 fallback. Independent named keys such as `review` are also valid Prompt IDs for explicit
-Owner retrieval (`myrlet show prompt:review`); they are never captured at claim or injected
-into Context automatically. Capability names must come from the Hub list.
+Owner retrieval (`myrlet show prompt:review`). A Role can incorporate a named Prompt into
+the Task text at submission; claim never loads it as another scope. Capability names must come from the Hub list.
 
 ## Report from a Harness
 
-Every execution-local command names its real Task ID and uses only `MYRLET_HOME`; it needs no
-Hub token. Start with one `context` read. The effective Hub Prompt asks for an initial truthful
+With the resident Worker socket, name the real Task ID; the daemon handles Hub authentication.
+For direct Pull reporting and its credential requirements see [CLI reference](references/cli.md#pull-worker-execution-direct-hub-http). Start with one `context` read. The effective Hub Prompt asks for an initial truthful
 Progress snapshot and an update whenever a step or estimate changes; a short Round may have one
 step. When a later Round message changes the goal, scope, rules, or output format, follow it and
 say in your reply or Progress detail which earlier instruction it replaced, without altering a

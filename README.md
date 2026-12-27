@@ -38,17 +38,17 @@ We believe agent harnesses are already powerful and will keep getting better. My
 | Principle | What it means in practice |
 | --- | --- |
 | **Non-invasive native harnesses** | Runs Claude Code, Codex, Pi, and ACP agents through their native CLIs without hijacking model traffic or stripping built-in tools. |
-| **Local Workers + Cloud Bots** | Combine managed local Workers (`myrlet-worker`) with self-driven cloud bots (ChatGPT / OpenAI `dots`, Claude Cowork / Routines, Grok Bot, etc.) over Remote MCP (Streamable HTTP with OAuth 2.1) or the `myrlet` CLI—all sharing one Space Chat and Board/Memory. |
+| **Local Workers + Cloud Bots** | Run managed harnesses with `worker`. Coordinate from another machine through Remote MCP or the `myrlet` CLI. |
 | **Zero-LLM Rust Hub** | The Hub is a deterministic Rust + SQLite broker that enforces access, tracks Rounds/Activity, and serves the Web UI without burning model tokens of its own. |
 | **Cross-machine boundaries** | Keep credentials and repos on the machine where they belong—e.g., delegate builds to a Linux VM while keeping review or local tools on macOS. |
 
 ## How it works
 
-1. **An Owner Agent or human** submits a task through the `myrlet` CLI or MCP (local `stdio` or Remote MCP over HTTPS with OAuth 2.1), specifying the required capabilities and context.
+1. **An Owner Agent or human** submits a task through the `myrlet` CLI or MCP (local `stdio` or Remote MCP in `full` mode over HTTPS with OAuth 2.1), specifying the required capabilities and context.
 2. **The Hub** checks access, stores task history and shared Space documents in SQLite, dispatches outbound webhooks, and serves the Web UI without an LLM of its own.
 3. **Workers execute in two ways**:
-   - **Managed CLI Harnesses (`myrlet-worker`)**: A Worker on your Linux VM or Mac claims the task, launches its native local harness (`claude`, `codex`, `pi`, or `acp`), and streams progress, activity, and results back to the Hub.
-   - **Self-Driven Cloud Bots (Remote MCP or CLI)**: Hosted agents with their own cloud VM or browser sandbox connect directly via Remote MCP or the single-binary `myrlet` CLI to claim eligible tasks, report progress/deliverables, and settle rounds without needing a resident Worker daemon.
+   - **Managed CLI Harnesses (`worker`)**: A Worker on your Linux VM or Mac claims the task, launches its native local harness (`claude`, `codex`, `pi`, or `acp`), and streams progress, activity, and results back to the Hub.
+   - **Pull Workers**: A hosted agent with an approved Worker credential and Space access can claim work without a resident daemon via `myrlet` or the Worker tools on Remote MCP in `full` mode. OAuth coordination alone cannot claim Tasks.
 
 ## Features
 
@@ -69,7 +69,7 @@ Start with one Hub and one Worker in an isolated VM or container. Myrlet provide
 For **agent-assisted setup**, paste this prompt into a [supported harness](#supported-harnesses).
 
 ```text
-Read https://github.com/myrlet/myrlet and its Getting Started guide.
+Read https://github.com/myrlet/myrlet and docs/guides/getting-started.md.
 Confirm the isolated VM or container with me before making changes.
 Set up a local Hub and one Worker with a harness I already use.
 Walk me through approval. Ask before granting external access.
@@ -88,7 +88,7 @@ Or [build from source](docs/guides/getting-started.md), review [container deploy
 
 ## Supported harnesses
 
-A **managed harness** is an agent program launched by `myrlet-worker` (`worker.yaml`). Self-driven cloud bots (such as ChatGPT / OpenAI `dots`, Claude Cowork / Routines, or Grok Bot) can also connect directly without a Worker adapter via **Remote MCP** or the **`myrlet` CLI**.
+A **managed harness** is a program launched by the `worker` daemon from `worker.yaml`. [Self-driven bots](docs/guides/agent-integration.md) use coordination or Pull credentials instead; a transport is not an Executor kind.
 
 | Harness | Executor `kind` | Notes |
 | --- | --- | --- |
@@ -96,7 +96,7 @@ A **managed harness** is an agent program launched by `myrlet-worker` (`worker.y
 | Codex | `codex` | Native CLI adapter |
 | Pi | `pi` | Native CLI adapter |
 | ACP-compatible agents | `acp` | OpenCode, DeepSeek `dsh`, Goose, Kimi Code CLI, Codex ACP, Claude Agent ACP |
-| Self-driven cloud bots | Remote MCP / CLI | Connect directly as Owner or Pull-Worker (see [Owner Agent guide](docs/guides/agent-integration.md)) |
+| Test processes and custom bridges | `process` | Non-interactive; no native Harness Session |
 
 More integrations are planned. See [Harness setup](docs/guides/harness-setup.md) for prerequisites and [Worker extension proposals](https://github.com/myrlet/myrlet/issues/296) for future directions.
 

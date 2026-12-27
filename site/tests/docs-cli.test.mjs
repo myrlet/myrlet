@@ -22,27 +22,17 @@ export function referenceCommandWords(source) {
   return words;
 }
 
-// Only shell examples carry invocations; JSON, YAML, and directory trees do not.
-function shellBlocks(markdown) {
+// Preserve source order: an inline cleanup can sit between two shell fences.
+function examples(markdown) {
   const blocks = [];
-  let current = null;
-  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
-    const fence = line.match(/^```([\w-]*)\s*$/);
-    if (fence) {
-      if (current) {
-        blocks.push(current);
-        current = null;
-      } else {
-        current = { language: fence[1], lines: [] };
-      }
-      continue;
+  const pattern = /^ *```([\w-]*) *\n([\s\S]*?)^ *``` *$|`(myrlet [^`\n]+)`/gm;
+  for (const [, language, body, inline] of markdown.replace(/\r\n/g, '\n').matchAll(pattern)) {
+    if (inline) blocks.push({ inline: true, lines: [inline] });
+    else if (['bash', 'sh', 'shell', 'zsh', 'console'].includes(language)) {
+      blocks.push({ inline: false, lines: body.replace(/\\\n\s*/g, ' ').split('\n') });
     }
-    if (current) current.lines.push(line);
   }
-  if (current) blocks.push(current);
-  return blocks.filter((block) =>
-    ['bash', 'sh', 'shell', 'zsh', 'console'].includes(block.language)
-  );
+  return blocks;
 }
 
 function stripQuotes(token) {
@@ -67,41 +57,56 @@ function inCommandPosition(prefix) {
   if (/^(?:sudo|env|command|exec)(?:\s+\S+)*$/.test(normalized)) return true;
   if (/^docker\s+exec(?:\s+\S+)*$/.test(normalized)) return true;
   if (/\$\(\s*$/.test(normalized)) return true;
-  return /[|;]\s*$/.test(normalized);
+  return /(?:[|;]|&&)\s*$/.test(normalized);
 }
 
-export function myrletCommandWord(line) {
-  const trimmed = line.trim();
-  if (!trimmed || trimmed.startsWith('#')) return null;
-  const tokens = trimmed.split(/\s+/);
-  const invocation = tokens.findIndex(
-    (token, index) =>
-      isMyrletExecutable(token) && inCommandPosition(tokens.slice(0, index).join(' '))
-  );
-  if (invocation === -1) return null;
-
-  let index = invocation + 1;
-  while (index < tokens.length && tokens[index].startsWith('-')) index += 1;
-  const word = stripQuotes(tokens[index] ?? '');
-  if (!word || /^(\.\.\.|…|<.*>)$/.test(word)) return null;
-  return word;
+// Compare command paths and option names, not example values. The Rust help
+// contract tests the reference; do not execute shell input from Markdown here.
+function commandPath([verb, target]) {
+  if (!target || target.startsWith('-') || target.startsWith('[')) return verb;
+  if (['list', 'chat', 'owner', 'webhook', 'check', 'import', 'mcp'].includes(verb)) {
+    return `${verb} ${target}`;
+  }
+  if (['create', 'show', 'update', 'delete', 'revoke', 'rotate', 'approve', 'answer'].includes(verb)) {
+    if (target.includes(':')) return `${verb} ${target.split(':')[0]}:`;
+    if (/^[a-z][a-z-]*$/.test(target)) return `${verb} ${target}`;
+  }
+  return verb;
 }
+
+const options = (text) => text.match(/--[a-z][a-z-]*/g) || [];
+const forms = new Map();
+for (const [, syntax] of referenceSource.matchAll(/^\| `myrlet ([^`]+)`/gm)) {
+  const key = commandPath(syntax.split(/\s+/));
+  if (!forms.has(key)) forms.set(key, new Set());
+  for (const flag of options(syntax)) forms.get(key).add(flag);
+}
+
+const exampleLines = markdown => examples(markdown).flatMap(block => block.lines);
 
 export function commandErrors(markdown, allowed) {
   const errors = [];
-  for (const block of shellBlocks(markdown)) {
-    for (const line of block.lines) {
-      const command = stripQuotes(line.trim());
-      if (!command.startsWith('#') && /(?:^|[\s/])worker\s+pair(?:\s|$)/.test(command)) {
-        errors.push(`pairing belongs to myrlet, not the Worker daemon: ${line.trim()}`);
-      }
-      const word = myrletCommandWord(line);
-      if (!word) continue;
-      if (word === 'tasks') {
-        errors.push(`nested \`tasks\` command "${line.trim()}" uses the removed grammar`);
-      } else if (!allowed.has(word)) {
-        errors.push(`unknown command "${word}" in "${line.trim()}"`);
-      }
+  for (const line of exampleLines(markdown)) {
+    const input = line.trim().replace(/(?:^|\s)#.*$/, '');
+    if (!input) continue;
+    if (/(?:^|[\s/])worker\s+pair(?:\s|$)/.test(stripQuotes(input))) {
+      errors.push(`pairing belongs to myrlet, not the Worker daemon: ${input}`);
+    }
+    if (/^(?:[^\s=]*\/)?myrlet-worker(?:\s|$)/.test(input)) errors.push(`unknown daemon: ${input}`);
+    const tokens = input.split(/\s+/);
+    const index = tokens.findIndex((token, i) =>
+      isMyrletExecutable(token) && inCommandPosition(tokens.slice(0, i).join(' ')));
+    if (index < 0) continue;
+    const tail = tokens.slice(index + 1).join(' ').split(/\s+[|;&]/)[0];
+    const args = tail.match(/'[^']*'|"[^"]*"|\S+/g)?.map(stripQuotes).filter(t => t !== '--json') || [];
+    const [verb] = args;
+    if (!verb || /^(?:--version|-V|-h|--help|…|<.*>|\.\.\.)$/.test(verb)) continue;
+    const key = commandPath(args);
+    if (verb === 'tasks') errors.push(`nested \`tasks\` command: ${input}`);
+    else if (!allowed.has(verb) || !forms.has(key)) errors.push(`unknown command "${key}": ${input}`);
+    else for (const token of args) {
+      const flag = token.match(/^\[?(--[a-z][a-z-]*)/)?.[1];
+      if (flag && flag !== '--help' && !forms.get(key).has(flag)) errors.push(`${key}: unknown ${flag}`);
     }
   }
   return errors;
@@ -180,10 +185,12 @@ test('every myrlet example in the guides and Skill uses one flat command word', 
   const allowed = referenceCommandWords(referenceSource);
   const errors = [];
   for (const file of [
+    path.join(repoRoot, 'README.md'),
     ...(await markdownFiles(path.join(repoRoot, 'docs/guides'))),
     ...(await markdownFiles(path.join(repoRoot, 'skills/myrlet'))),
   ]) {
     const markdown = await readFile(file, 'utf8');
+    assert.ok(!markdown.includes('`myrlet-worker`'), `${file}: use the worker executable`);
     for (const error of commandErrors(markdown, allowed)) {
       errors.push(`${path.relative(repoRoot, file)}: ${error}`);
     }
@@ -213,11 +220,107 @@ test('the scanner accepts flat commands, paths, sudo, and command substitution',
     '```bash',
     '# comment with `myrlet tasks submit` never counts',
     'myrlet --json submit --title x',
-    'sudo env MYRLET_HOME=/var/lib/myrlet myrlet list devices --local',
+    'sudo env MYRLET_HOME=/var/lib/myrlet myrlet list credentials --local',
     '"$REPO/target/release/myrlet" --json list tasks',
     'code="$("$REPO/target/release/myrlet" --json enroll | jq -er .enrollmentCode)"',
     'myrlet --json revoke --all --local',
     '```',
   ].join('\n');
   assert.deepEqual(commandErrors(markdown, allowed), []);
+});
+
+test('command paths distinguish resource kinds, locators and continuation options', () => {
+  const scan = text => commandErrors(text, referenceCommandWords(referenceSource));
+  for (const bad of ['list devices --local', 'show schedules:ID', 'chat send', 'list tasks --local']) {
+    assert.ok(scan('`myrlet ' + bad + '`').length, bad);
+  }
+  assert.equal(scan('```sh\nmyrlet show schedule:ID \\\n  --grants\n```').length, 1);
+  assert.deepEqual(scan('`myrlet --json show schedule:<id>` and `myrlet show space:<id> --grants`'), []);
+  assert.deepEqual(scan('```sh\nworker_data=/var/lib/myrlet-worker\ndocker run --name myrlet-worker image\n```'), []);
+});
+
+const guide = (locale, name) => readFile(path.join(repoRoot, 'docs/guides', locale, `${name}.md`), 'utf8');
+
+test('both locales retain operational flags, defaults and cursor distinctions', async () => {
+  const checkpoints = {
+    'getting-started': ['--hub-url', 'XDG_CONFIG_HOME', 'MYRLET_HOME', 'myrlet-shim'],
+    deployment: ['--hub-url', 'XDG_CONFIG_HOME', 'MYRLET_WORKER_EXECUTION_BOUNDARY'],
+    'hub-worker-management': ['--tier owner', '--tier readonly', '--label', 'enroll --auto-approve',
+      'update policy --auto-approve', 'SIGHUP', 'shutdownTimeoutMs', 'hubCaFile'],
+    tasks: ['--until inbox', 'nextCursor', 'inboxCursor', 'eventSeq', 'epochId', 'readonly'],
+    'agent-integration': ['--epoch', '--after-event', 'claimReleasedAtMs', 'controlAvailable', 'shim'],
+    'backup-and-recovery': ['mcp-events.key', 'restore --local', 'formatVersion', '--clear-headers', '--header-stdin'],
+    security: ['readonly', 'MYRLET_CREDENTIAL_MODE=worker'],
+  };
+  for (const locale of ['', 'zh']) {
+    for (const [name, terms] of Object.entries(checkpoints)) {
+      const text = (await guide(locale, name)).replace(/\s+/g, ' ');
+      for (const term of terms) assert.ok(text.includes(term), `${locale}/${name}: missing ${term}`);
+    }
+  }
+});
+
+// Distinguish the public pair receipt from the nested binding on disk. Never read a real home.
+function validWorkerIdProjection(line) {
+  const query = line.match(/\bjq\s+(?:-\w+\s+)*['"]?(\.[\w.]+)/)?.[1];
+  if (!query) return false;
+  if (line.includes('worker/credentials.json')) return query === '.credentials.workerId';
+  return /--json\s+pair\b/.test(line) && query === '.workerId';
+}
+
+test('bootstrap extracts the ID from the right source and checks it before approval', async () => {
+  assert.ok(validWorkerIdProjection("jq -er '.credentials.workerId' worker/credentials.json"));
+  assert.ok(!validWorkerIdProjection("jq -er '.workerId' worker/credentials.json"));
+  for (const locale of ['', 'zh']) {
+    const deployment = await guide(locale, 'deployment');
+    const ca = deployment.indexOf('MYRLET_HUB_CA_FILE');
+    assert.ok(ca >= 0 && ca < deployment.indexOf('myrlet login --hub-url'), `${locale}: set CA before login`);
+    const lines = exampleLines(await guide(locale, 'getting-started'));
+    const extract = lines.findIndex(l => l.includes('worker_id='));
+    assert.ok(extract >= 0 && validWorkerIdProjection(lines[extract]), `check ${locale} pair receipt`);
+    assert.ok(lines.slice(extract + 1).some(l => /-n .*\$worker_id.*approve .*\$worker_id/.test(l)));
+  }
+});
+
+function webhookSteps(markdown) {
+  const states = new Map();
+  for (const line of exampleLines(markdown)) {
+    const match = line.match(/\b(create|show|update|delete) webhook:([\w.-]+)|\bwebhook test ([\w.-]+)/);
+    if (!match) continue;
+    const id = match[2] ?? match[3];
+    if (!states.has(id)) states.set(id, []);
+    states.get(id).push(match[1] ?? 'test');
+  }
+  return states;
+}
+
+function validOrder(steps) {
+  return steps[0] === 'create' && steps.includes('test') &&
+    (!steps.includes('delete') || steps.indexOf('delete') === steps.length - 1);
+}
+
+test('webhook walkthrough tests a live example; recovery never ends by revoking new access', async () => {
+  const earlyDelete = [
+    '```sh', 'myrlet create webhook:demo', '```',
+    '`myrlet delete webhook:demo`',
+    '```sh', 'myrlet webhook test demo', '```',
+  ].join('\n');
+  assert.ok(!validOrder(webhookSteps(earlyDelete).get('demo')));
+  assert.ok(!validOrder(['show', 'create', 'test']));
+  assert.ok(validOrder(['create', 'test', 'delete']));
+  for (const locale of ['', 'zh']) {
+    const ops = await guide(locale, 'operations');
+    const flows = [...webhookSteps(ops)].filter(([, steps]) => steps.includes('create'));
+    assert.ok(flows.length);
+    for (const [id, steps] of flows) assert.ok(validOrder(steps), `${locale}/${id}: ${steps}`);
+    for (const text of [ops, await guide(locale, 'security'), await guide(locale, 'deployment')]) {
+      for (const { inline, lines } of examples(text)) {
+        if (inline) continue;
+        const commands = lines.filter(line => !line.trimStart().startsWith('#')).join('\n');
+        if (/\brevoke\b[^\n]*--all\b/.test(commands)) {
+          assert.ok(!/\b(create|rotate)\b/.test(commands), 'isolate emergency revocation from provisioning');
+        }
+      }
+    }
+  }
 });

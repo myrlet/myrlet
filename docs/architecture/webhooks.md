@@ -40,8 +40,9 @@ Both static and dynamic entries use the same fields and validation rules:
 
 For a dynamic `PATCH`, omitted fields stay unchanged, and an explicit JSON `null` clears an
 optional filter (`spaceId`/`taskId`/`workerId`), secret (`secret`/`bearerToken`), or custom
-header map (`headers`). A non-null `headers` object replaces the stored custom header map. The
-CLI exposes the same operations as `--clear-space`, `--clear-task-id`, `--clear-worker-id`,
+header map (`headers`). A non-null `headers` object replaces the stored custom header map.
+`headersPatch` instead applies incremental `set` and `clear` changes. It must specify at least
+one change and takes precedence over `headers`. The CLI exposes the same operations as `--clear-space`, `--clear-task-id`, `--clear-worker-id`,
 `--clear-secret`, `--clear-bearer-token`, `--clear-header <Name>`, and `--clear-headers`, and
 reads secret or custom header values only from standard input through `--secret-stdin`,
 `--bearer-token-stdin`, or `--header-stdin <Name>` (at most one `*-stdin` flag per invocation;
@@ -100,23 +101,7 @@ myrlet delete webhook:ops-dynamic
 
 ## Events
 
-Static and dynamic webhooks subscribe to the same six high-signal notifications defined in
-[Unified Notifications — Shared notification catalog](mcp-events.md#shared-notification-catalog),
-plus the test-only `webhook.test` event:
-
-| Event | Raised when | Minimal `data` fields |
-| --- | --- | --- |
-| `inbox.attention_required` | A new unread Inbox message or pending decision request is committed. | `message_id`, `space_id`, `task_id`, `attention_kind` |
-| `chat.owner_mentioned` | A Space Chat message explicitly mentions `@owner` or `@admin`. | `message_id`, `space_id`, `task_id` (nullable), `mentions` |
-| `task.failed` | A Task enters terminal `failed` for the first time. | `space_id`, `task_id`, `failed_at`, `failure_category` |
-| `task.finished` | A Task enters terminal `finished` through its authoritative Finish report. | `space_id`, `task_id`, `finished_at` |
-| `worker.offline` | A Worker's current connection ends without a replacement connection (suppressed on graceful Hub shutdown). | `worker_id`, `offline_at` |
-| `worker.pending_approval` | Pairing stores a Worker requiring Admin approval. | `worker_id` |
-| `webhook.test` | An Admin runs the explicit connectivity test for one webhook. | `{}` |
-
-High-frequency Activity, Progress, and Result updates are never webhook events. `webhook.test`
-is test-only and is rejected in `events` lists. An idempotent replay of a creating request
-commits nothing new and raises no notification.
+Subscribe to the six events in the [shared notification catalog](mcp-events.md#shared-notification-catalog), which defines their payload fields and triggers. High-frequency Activity, Progress and Result updates are not webhook events. An explicit [connectivity test](#connectivity-test) sends `webhook.test` with empty data; this name cannot appear in `events`. Replaying a committed request does not raise a new notification.
 
 ## Delivery
 
@@ -137,17 +122,10 @@ one in-memory Standard Webhooks dispatcher:
   - `webhook-signature`: when a `secret` is configured, `v1,<base64>` computed as
     HMAC-SHA256 over `"<eventId>.<timestamp>.<exact raw body bytes>"`. A webhook without a
     `secret` omits `webhook-signature`.
-- **Success and retries:** Any `2xx` response within the 10 s per-attempt timeout succeeds.
-  Timeouts, transport errors, `408`, `425`, `429`, and `5xx` are retried after 1 s, 5 s, and
-  15 s (four attempts total); `3xx`, `410`, `413`, and other `4xx` fail immediately without
-  retrying. The dispatcher releases its in-flight concurrency permit immediately after each
-  attempt finishes (before any retry backoff delay), so a slow or failing receiver never
-  starves healthy webhooks.
+- **Success and retries:** Follow the [shared dispatcher](mcp-events.md#unified-standard-webhooks-push-dispatcher) for status classification and the [fixed bounds](storage.md#fixed-constants) for timeouts and retry intervals.
 - **Transport policy:** Verified TLS, environment proxy variables ignored, redirects never
   followed; a configured `Authorization` bearer header is never forwarded to a redirect target.
-- **Failure and bounds:** The in-memory queue holds 256 occurrences and at most 8 HTTP attempts
-  run concurrently. When full or after the final attempt fails, the notification is dropped
-  with one structured warning (never logging the secret, bearer token, or URL).
+- **Failure and bounds:** On queue overflow or final failure the Hub drops the notification and logs a warning without secrets or target URLs.
 
 A disabled webhook receives no automatic deliveries. Dynamic webhook changes are read for each
 occurrence so a create, update, enable/disable, or delete takes effect immediately without a Hub
