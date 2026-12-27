@@ -30,7 +30,7 @@ const all = selector => [...document.querySelectorAll(selector)];
 const one = selector => document.querySelector(selector);
 const show = box => [box.x, box.y, box.width, box.height].map(Math.round).join(',');
 
-export function audit({ width, theme, panel, hit, text, icons, cards, axis, motion, focus }) {
+export function audit({ width, theme, panel, hit, text, icons, cards, axis, motion, focus, stableY, visibleRows, drag }) {
   const errors = [];
   let checks = 0;
   function check(pass, selector, reason) {
@@ -86,11 +86,38 @@ export function audit({ width, theme, panel, hit, text, icons, cards, axis, moti
       }
     }
   }
+  if (visibleRows) {
+    const { selector, min } = visibleRows;
+    const bottom = rect(one('.bench-split')).bottom;
+    const count = required(selector).filter(el => {
+      const b = rect(el);
+      return b.bottom <= bottom && el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    }).length;
+    check(count >= min, selector, `${count} complete rows in reader, expected at least ${min}`);
+  }
+  if (drag) {
+    const moved = rect(one('.atlas-minimap-viewport')).left - drag.left;
+    check(Math.abs(moved - drag.distance) <= 1, '.atlas-minimap-viewport', `moved ${moved}px for ${drag.distance}px drag`);
+  }
+  if (stableY) {
+    const tracks = required('.timeline-track');
+    check(tracks.length === stableY.length, '.timeline-track', 'track count changed while scrubbing');
+    tracks.forEach((el, i) => check(Math.abs(rect(el).top - stableY[i]) <= 1, `.timeline-track[${i}]`,
+      `track moved from ${stableY[i]} to ${rect(el).top}`));
+  }
   if (axis) {
     const wave = rect(one('.timeline-scrub'));
     for (const el of required('.timeline-axis > div, .timeline-track, .timeline-crosshair > span')) {
       const b = rect(el);
       check(Math.abs(b.left - wave.left) <= 1 && Math.abs(b.right - wave.right) <= 1, label(el), `track ${show(b)} vs wave ${show(wave)}`);
+    }
+    const cursor = rect(one('.timeline-crosshair'));
+    check(cursor.top >= wave.top - 1 && cursor.bottom <= wave.bottom + 1, '.timeline-crosshair', 'cursor covers labels');
+    const fraction = one('.timeline-scrub input').valueAsNumber / 1000;
+    for (const el of required('.timeline-crosshair > span, .timeline-track')) {
+      const guide = getComputedStyle(el, '::after');
+      const error = Math.abs(parseFloat(guide.left) - Math.min(rect(el).width - 1, fraction * rect(el).width));
+      check(guide.content !== 'none' && error <= 1, label(el), `guide drift ${error}px`);
     }
     const lanes = required('.lane-reading');
     const running = lanes.filter(el => el.textContent.startsWith('Running')).length;

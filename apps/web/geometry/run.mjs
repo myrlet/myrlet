@@ -38,7 +38,8 @@ async function run() {
   const { values } = parseArgs({ options: {
     width: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
   } });
-  const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans'];
+  const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans',
+    'extremes', 'interrupt', 'duty', 'scope', 'filtered'];
   if (values.help) {
     console.log(`npm run test:geometry [-- --width 1440|768|390 --theme light|dark --group NAME]
 Requires installed Web dependencies, Ego Lite and ego-browser on PATH.
@@ -51,18 +52,19 @@ Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environme
   const widths = [1440, 768, 390].filter(w => !values.width || String(w) === values.width);
   const themes = ['light', 'dark'].filter(t => !values.theme || t === values.theme);
   if (!widths.length || !themes.length) throw new Error('Expected --width 1440|768|390 and --theme light|dark');
-  const script = await readFile(new URL('scenes.js', import.meta.url), 'utf8');
+  const files = ['scenes.js', 'inspection.js'];
+  const script = (await Promise.all(files.map(file => readFile(new URL(file, import.meta.url), 'utf8')))).join('\n');
   await ego('skill');
   const server = await preview();
   let total = 0, passed = 0, checks = 0;
   try {
     for (const width of widths) for (const theme of themes) {
       const options = { space, url, width, theme, create: !reuse && !total, group: values.group };
-      const output = await ego('nodejs', `const options = ${JSON.stringify(options)};\n${script}`);
+      const output = await ego('nodejs', `const options = ${JSON.stringify(options)};\n${script}\nconsole.log('GEOMETRY ' + JSON.stringify(result));`);
       const line = output.split('\n').find(line => line.startsWith('GEOMETRY '));
       if (!line) throw new Error(`Missing Ego result for ${width}/${theme}: ${output.slice(-400)}`);
       const result = JSON.parse(line.slice('GEOMETRY '.length));
-      if (!result.total || (!values.group && result.total !== 45)) throw new Error('Incomplete scenario manifest');
+      if (!result.total || (!values.group && result.total !== 62)) throw new Error('Incomplete scenario manifest');
       console.log(`${width}/${theme}: ${result.passed}/${result.total} scenes, ${result.checks} checks`);
       for (const error of result.errors) console.error(`${width}/${theme} ${error}`);
       total += result.total;

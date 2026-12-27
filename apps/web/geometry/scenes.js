@@ -355,14 +355,16 @@ await flow('workers', 'collapse jump', async check => {
     () => document.querySelectorAll('.worker-section').length === 1, '.worker-section expected only offline worker');
   await click('.fleet-jump');
   await ready('.fleet-jump-menu');
-  await click('.fleet-jump-menu [role=menuitem] >> nth=9');
+  await page.snapshot();
+  await page.keyboard.type('compute-10');
+  await key('Enter');
   await gone('.fleet-jump-menu');
   const header = button('Inspect Worker compute-10');
   await check('jump', { panel: '.fleet-groups', hit: header, focus: header },
     () => document.querySelectorAll('.worker-section').length === 12, '.worker-section expected 12 workers');
 });
 
-await flow('spans', 'directory zoom crossPage', async check => {
+await flow('spans', 'directory zoom crossPage lastSpan', async check => {
   await load('trace');
   await btn('Span directory');
   await ready('.span-menu');
@@ -372,12 +374,15 @@ await flow('spans', 'directory zoom crossPage', async check => {
   await click('.span-menu [role=menuitem] >> nth=10');
   await gone('.span-menu');
   await btn('Zoom to 20 spans');
-  await check('zoom', { panel: '.activity-waterfall', hit: '.span-directory button' },
+  await check('zoom', { panel: ['.activity-waterfall', '.activity-wf-inspector-head', '.activity-wf-block'],
+    hit: ['.span-directory button', '.activity-wf-inspector-head button'] },
     () => document.querySelectorAll('.activity-wf-row').length === 20 && !!document.querySelector('[aria-posinset="1001"][aria-selected=true]'),
     'expected 20 spans starting at #1001');
   await click('.activity-wf-row >> nth=19');
   await key('ArrowDown');
   await check('crossPage', { panel: '.activity-wf-inspector', hit: selected, focus: `${selected}[aria-posinset="1021"]` },
     () => document.querySelector('.activity-wf-inspector').innerText.includes('#1021'), 'inspector should follow focus');
+  await key('End');
+  await check('lastSpan', { panel: '.activity-wf-list', hit: selected, focus: `${selected}[aria-posinset="1200"]` },
+    () => document.querySelector('.activity-wf-inspector').innerText.includes('#1200'), 'End missed final span');
 });
-console.log('GEOMETRY ' + JSON.stringify(result));
