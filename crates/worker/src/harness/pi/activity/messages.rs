@@ -30,7 +30,7 @@ fn content_index(obj: &Map<String, Value>) -> Option<usize> {
             None
         }
         None => {
-            tracing::warn!("skipping Pi content block with a non-integer contentIndex");
+            tracing::warn!("skipping Pi content block with a negative or non-integer contentIndex");
             None
         }
     }

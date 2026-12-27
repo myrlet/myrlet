@@ -89,7 +89,11 @@ pub(crate) async fn recover_surface(
                         Native::Capabilities { steer, interrupt } => {
                             capabilities = Some((*steer, *interrupt));
                         }
-                        Native::ChildAgentsChanged { active } => active_children = *active,
+                        Native::ChildAgentsChanged { active }
+                            if replay_from.is_none_or(|from| record.start < from) =>
+                        {
+                            active_children = *active;
+                        }
                         _ => {}
                     }
                 }

@@ -335,6 +335,9 @@ impl Codec {
             .as_ref()
             .is_none_or(|message| message.id != id);
         if starts_new {
+            // An unattributed warning belongs to the preceding block; close it before
+            // accepting a new attributed message so later chunks cannot merge across blocks.
+            self.finish_unattributed();
             self.finish_attributed();
             self.attributed_message = Some(AttributedMessage {
                 id: id.to_owned(),

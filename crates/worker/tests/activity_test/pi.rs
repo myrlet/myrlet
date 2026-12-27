@@ -851,6 +851,28 @@ fn pi_oversized_content_index_is_skipped_and_later_records_still_process() {
 }
 
 #[test]
+fn pi_content_index_cutoff_accepts_1023_and_rejects_1024() {
+    let stream = [
+        json!({"type":"session","id":"s-cutoff"}),
+        json!({"type":"agent_start"}),
+        json!({"type":"turn_start"}),
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":1023}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1023,"delta":"kept"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_start","contentIndex":1024}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1024,"delta":"discarded"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"kept"}],"stopReason":"stop"}}),
+        json!({"type":"agent_settled","aborted":false}),
+    ].iter().map(ToString::to_string).collect::<Vec<_>>().join("
+");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    assert!(events
+        .iter()
+        .any(|event| matches!(&event.data, p::ActivityData::Message(data) if data.text == "kept")));
+    assert!(events.iter().all(|event| !matches!(&event.data, p::ActivityData::Message(data) if data.text.contains("discarded"))));
+}
+
+#[test]
 fn pi_malformed_content_index_values_are_skipped_and_later_records_still_process() {
     let stream = [
         json!({"type":"message_start","message":{"role":"assistant"}}),
