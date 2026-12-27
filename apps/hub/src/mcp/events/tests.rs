@@ -585,6 +585,19 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         mock.url(),
         &secret,
     );
+    let worker_filtered = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "worker.offline",
+            json!({ "worker_id": ADMIN_WORKER_ID }),
+            mock.url(),
+            &signing_secret(8),
+        ),
+    )
+    .await;
+    assert!(worker_filtered.get("error").is_none(), "{worker_filtered}");
     let mut with_cursor = valid.clone();
     with_cursor["cursor"] = json!("token");
     let mut with_max_age = valid.clone();

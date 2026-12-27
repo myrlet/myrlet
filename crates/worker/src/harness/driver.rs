@@ -456,7 +456,7 @@ impl Driver {
                         input.close().await;
                     }
                 }
-                Action::Terminate => self.terminate()
+                Action::Terminate => self.terminate(),
                 Action::Reply { .. } => {}
                 Action::Arm { timer, after } => {
                     self.timers.push((Instant::now() + after, timer));
