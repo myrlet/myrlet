@@ -1259,3 +1259,22 @@ it("keeps notification deduplication across workspace remounts", async () => {
   expect(notify).toHaveBeenCalledTimes(1);
   expect(notify.mock.calls[0][3]).toBe("stable-alert");
 });
+
+it("keeps the covered canvas inert when switching Space under Inbox", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(390);
+  try {
+    const { container } = render(<Harness calls={[]} tasks={[TARGET, { ...ENDED, spaceId: "release" }]} client={client} />);
+    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    await screen.findByRole("dialog", { name: "Inbox" });
+    const board = container.querySelector(".view-body");
+    fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /release, 1 task/ }));
+    expect(container.querySelector(".view-body")).not.toBe(board);
+    expect(container.querySelector<HTMLElement>(".workspace-task-surface")?.inert).toBe(true);
+  } finally {
+    width.mockRestore();
+  }
+});

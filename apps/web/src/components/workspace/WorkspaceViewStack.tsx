@@ -24,7 +24,6 @@ const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ def
 export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   model, history, historyOpen, onHistoryOpenChange: setHistoryOpen,
   previewTask,
-  canvasInert = false,
   reading, openTask, clearSelection,
   workspaceRef,
   atlasRef,
@@ -35,7 +34,6 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   readonly historyOpen: boolean;
   readonly onHistoryOpenChange: (open: boolean) => void;
   readonly previewTask?: string | null;
-  readonly canvasInert?: boolean;
   readonly model: ReturnType<typeof useWorkspaceModel>;
   readonly reading: ReturnType<typeof useWorkspaceNavigation>["reading"];
   readonly openTask: ReturnType<typeof useWorkspaceNavigation>["open"];
@@ -119,108 +117,104 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   };
 
   return (
-    <div className="workspace-split" inert={canvasInert || undefined} data-view="board" data-projection={projection}>
-      <div className="workspace-task-surface">
-        <div className="view-body" data-view="board" ref={workspaceRef}>
-          <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
-            <div className="topology-column" data-history-only={historyOnly || undefined}>
-              <div className="topology-canvas-pane" inert={historyOpen || undefined}
-                id="workspace-projection" role="tabpanel" aria-labelledby={`projection-${projection}`}>
-                {projection === "topology" ? (
-                  <TaskGraphView
-                    camera={camera}
-                    previewTask={previewTask}
-                    tasks={matchingCards}
-                    allTasks={topology.canvasTasks}
-                    relationIndex={model.graph}
-                    filterActive={filterActive || focusWorkerName !== null}
-                    workers={workers}
-                    activeStatusLabel={activeStatusLabel}
-                    scopeKey={`${currentSpace ?? "none"}::${perspective}::${
-                      activeStatusLabel ?? "all"
-                    }::${model.focusWorkerId ?? "any"}`}
-                    onSelectTask={(taskId, order) => {
-                      openTask(taskId, "Topology", order);
-                    }}
-                    onClearSelection={clearSelection}
-                    onClearFilter={model.clearFilter}
-                    onShowAll={perspective !== "all" || focusWorkerName !== null ? () => {
-                      setFocusWorkerId(null);
-                      model.setPerspective("all");
-                      model.clearFilter();
-                    } : undefined}
-                    flyToTaskId={flyToTaskId}
-                    onFlightHandled={finishFlight}
-                    controlsRef={atlasRef}
-                    standaloneHistoryCount={standaloneHistoryCount}
-                    onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
-                  />
-                ) : (
-                  <Suspense fallback={<div className="surface-loading" role="status">Loading worker lanes…</div>}>
-                    <ByWorkerCanvas
-                      tasks={scopedTasks}
-                      workers={workers}
-                      relationTasks={relationTasks}
-                      selectedTaskId={previewTask ?? located}
-                      onSelectTask={(id, order) => openTask(id, "By Worker", order)}
-                    />
-                  </Suspense>
-                )}
-              </div>
-              <StandaloneHistoryLedger
-                key={currentSpace}
-                readingId={reading?.origin === "History" ? reading.id : undefined}
-                archiveOnly={model.archiveOnly}
+    <div className="view-body" data-view="board" ref={workspaceRef}>
+      <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
+        <div className="topology-column" data-history-only={historyOnly || undefined}>
+          <div className="topology-canvas-pane" inert={historyOpen || undefined}
+            id="workspace-projection" role="tabpanel" aria-labelledby={`projection-${projection}`}>
+            {projection === "topology" ? (
+              <TaskGraphView
+                camera={camera}
+                previewTask={previewTask}
+                tasks={matchingCards}
+                allTasks={topology.canvasTasks}
+                relationIndex={model.graph}
+                filterActive={filterActive || focusWorkerName !== null}
                 workers={workers}
-                finished={history.standaloneFinished}
-                cancelled={history.standaloneCancelled}
-                selectedTaskId={selectedTaskId}
-                onSelectTask={(id, order) => openTask(id, "History", order)}
-                open={historyOpen}
-                onToggleOpen={open => {
-                  if (open && (surface === "inbox" || surface === "chat")) onCloseListPanel();
-                  setHistoryOpen(open);
+                activeStatusLabel={activeStatusLabel}
+                scopeKey={`${currentSpace ?? "none"}::${perspective}::${
+                  activeStatusLabel ?? "all"
+                }::${model.focusWorkerId ?? "any"}`}
+                onSelectTask={(taskId, order) => {
+                  openTask(taskId, "Topology", order);
                 }}
-              />
-            </div>
-          </div>
-          {!boardMode ? (
-            <Suspense fallback={<div className="surface-loading" role="status">Loading task list…</div>}>
-              <TaskListPanel
-                positionRef={finderPosition}
-                rows={rows}
-                getSearchRows={model.getSearchRows}
-                canvasTaskIds={canvasTaskIds}
-                archiveToggle={{
-                  count: model.listArchivedCount,
-                  included: model.includeListArchived,
-                  onChange: model.setIncludeListArchived,
-                }}
-                workers={workers}
-                selectedTaskId={selectedTaskId}
-                allExpanded={allExpanded}
-                hasTreeRows={hasTreeRows}
-                filterActive={filterActive}
-                filterLabel={[perspective === "active" && "Active & Blocked", activeStatusLabel].filter(Boolean).join(" · ")}
-                focusWorkerName={focusWorkerName}
-                onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
-                onSelectTask={focusTaskOnCanvas}
-                onOpenDetail={(id, order) => {
-                  openTask(id, "List", order);
-                }}
-                onToggleExpand={toggleExpand}
-                onToggleExpandAll={toggleExpandAll}
-                onClearFilters={() => {
+                onClearSelection={clearSelection}
+                onClearFilter={model.clearFilter}
+                onShowAll={perspective !== "all" || focusWorkerName !== null ? () => {
+                  setFocusWorkerId(null);
                   model.setPerspective("all");
                   model.clearFilter();
-                }}
-                onClose={onCloseListPanel}
-                returnFocusRef={listTriggerRef}
+                } : undefined}
+                flyToTaskId={flyToTaskId}
+                onFlightHandled={finishFlight}
+                controlsRef={atlasRef}
+                standaloneHistoryCount={standaloneHistoryCount}
+                onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
               />
-            </Suspense>
-          ) : null}
+            ) : (
+              <Suspense fallback={<div className="surface-loading" role="status">Loading worker lanes…</div>}>
+                <ByWorkerCanvas
+                  tasks={scopedTasks}
+                  workers={workers}
+                  relationTasks={relationTasks}
+                  selectedTaskId={previewTask ?? located}
+                  onSelectTask={(id, order) => openTask(id, "By Worker", order)}
+                />
+              </Suspense>
+            )}
+          </div>
+          <StandaloneHistoryLedger
+            key={currentSpace}
+            readingId={reading?.origin === "History" ? reading.id : undefined}
+            archiveOnly={model.archiveOnly}
+            workers={workers}
+            finished={history.standaloneFinished}
+            cancelled={history.standaloneCancelled}
+            selectedTaskId={selectedTaskId}
+            onSelectTask={(id, order) => openTask(id, "History", order)}
+            open={historyOpen}
+            onToggleOpen={open => {
+              if (open && (surface === "inbox" || surface === "chat")) onCloseListPanel();
+              setHistoryOpen(open);
+            }}
+          />
         </div>
       </div>
+      {!boardMode ? (
+        <Suspense fallback={<div className="surface-loading" role="status">Loading task list…</div>}>
+          <TaskListPanel
+            positionRef={finderPosition}
+            rows={rows}
+            getSearchRows={model.getSearchRows}
+            canvasTaskIds={canvasTaskIds}
+            archiveToggle={{
+              count: model.listArchivedCount,
+              included: model.includeListArchived,
+              onChange: model.setIncludeListArchived,
+            }}
+            workers={workers}
+            selectedTaskId={selectedTaskId}
+            allExpanded={allExpanded}
+            hasTreeRows={hasTreeRows}
+            filterActive={filterActive}
+            filterLabel={[perspective === "active" && "Active & Blocked", activeStatusLabel].filter(Boolean).join(" · ")}
+            focusWorkerName={focusWorkerName}
+            onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
+            onSelectTask={focusTaskOnCanvas}
+            onOpenDetail={(id, order) => {
+              openTask(id, "List", order);
+            }}
+            onToggleExpand={toggleExpand}
+            onToggleExpandAll={toggleExpandAll}
+            onClearFilters={() => {
+              model.setPerspective("all");
+              model.clearFilter();
+            }}
+            onClose={onCloseListPanel}
+            returnFocusRef={listTriggerRef}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 });

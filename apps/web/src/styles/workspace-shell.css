@@ -9,5 +9,4 @@
 @import "./atlas/density.css" layer(components);
 @import "./atlas/card-metadata.css" layer(components);
 @import "./atlas/topology.css" layer(components);
-@import "./modals.css" layer(components);
 @import "./history.css" layer(components);

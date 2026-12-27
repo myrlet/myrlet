@@ -5,4 +5,6 @@
 @import "./badges.css" layer(components);
 /* The sign-in screen also uses the appearance segment. */
 @import "./workspace/settings.css" layer(components);
+/* ErrorBoundary must render even when the workspace chunk fails. */
+@import "./modals.css" layer(components);
 @import "./reduced-motion.css" layer(utilities);

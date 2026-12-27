@@ -9,6 +9,9 @@ export function useWorkerPanelDismiss(panel: RefObject<HTMLElement | null>, onCl
     const source = opener.current;
     function escape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      // Pairing leaves the inventory mounted; nested dialogs own their own Escape.
+      if (!root || root.closest('[hidden], [inert], [aria-hidden="true"]')) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="menu"]') !== root.closest('[role="dialog"]')) return;
       event.preventDefault();
       event.stopPropagation();
       close();

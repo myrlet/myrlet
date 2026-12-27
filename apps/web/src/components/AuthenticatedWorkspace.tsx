@@ -620,23 +620,28 @@ export function AuthenticatedWorkspace({
             />
           </div>
           <main id="workspace-content" ref={stage} tabIndex={-1} className="workspace-stage" aria-label="Workspace">
-            {/* Local camera, minimap search, staging and cursor belong to one Space. */}
-            <WorkspaceViewStack
-              key={currentSpace}
-              history={history}
-              historyOpen={historyOpen}
-              onHistoryOpenChange={setHistoryOpen}
-              previewTask={surface === "inbox" ? previewTask : null}
-              canvasInert={surface === "documents" && documentsFullscreen}
-              model={model}
-              reading={reading}
-              openTask={openTask}
-              clearSelection={clearSelection}
-              workspaceRef={workspaceRef}
-              atlasRef={atlasRef}
-              listTriggerRef={listTriggerRef}
-              relationTasks={tasks}
-            />
+            {/* Keep the drawer's inert target stable when switching Spaces. */}
+            <div className="workspace-split" data-view="board" data-projection={projection}
+              inert={(surface === "documents" && documentsFullscreen) || undefined}>
+              <div className="workspace-task-surface">
+                {/* Local camera, minimap search, staging and cursor belong to one Space. */}
+                <WorkspaceViewStack
+                  key={currentSpace}
+                  history={history}
+                  historyOpen={historyOpen}
+                  onHistoryOpenChange={setHistoryOpen}
+                  previewTask={surface === "inbox" ? previewTask : null}
+                  model={model}
+                  reading={reading}
+                  openTask={openTask}
+                  clearSelection={clearSelection}
+                  workspaceRef={workspaceRef}
+                  atlasRef={atlasRef}
+                  listTriggerRef={listTriggerRef}
+                  relationTasks={tasks}
+                />
+              </div>
+            </div>
             <Suspense fallback={loading}>
               {chatOpen && (
                 <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
