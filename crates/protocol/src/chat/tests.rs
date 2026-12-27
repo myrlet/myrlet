@@ -188,3 +188,36 @@ fn fenced_code_inside_a_link_label_is_still_code_but_label_text_is_prose() {
     let mentions = parse_mentions("[`@owner` and @admin](https://example.test/@owner)").unwrap();
     assert_eq!(mentions, vec![MentionTarget::Admin]);
 }
+
+#[test]
+fn malformed_link_runs_keep_prose_and_balanced_inner_destinations_distinct() {
+    let markdown = format!(
+        "{}{} @owner [visible](outer(@all)end) @admin",
+        "<".repeat(20_000),
+        "](".repeat(20_000)
+    );
+    assert_eq!(
+        parse_mentions(&markdown).unwrap(),
+        vec![MentionTarget::Owner, MentionTarget::Admin]
+    );
+    for literal in [
+        "[label](x\\) @all)",
+        "[label](x\\\n @all)",
+        "<<mailto:user@example.test/@all>",
+        "[broken](\n[inner](@all)",
+    ] {
+        assert!(parse_mentions(literal).unwrap().is_empty(), "{literal:?}");
+    }
+    for prose in [
+        "[label](x\n @all)",
+        "<prefix @all>",
+        "[label](\\(x) @all",
+        "[bad]( [label](@owner) @all",
+    ] {
+        assert_eq!(
+            parse_mentions(prose),
+            Err(SpaceMessageValidationError::BroadcastNotAllowed),
+            "{prose:?}"
+        );
+    }
+}

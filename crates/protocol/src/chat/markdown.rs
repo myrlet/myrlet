@@ -148,29 +148,29 @@ fn inline_code_span_end(bytes: &[u8], start: usize, mut cursor: usize) -> Option
     None
 }
 
-/// Return the index just past a Markdown inline link destination starting at `open_paren`.
-fn link_destination_end(bytes: &[u8], open_paren: usize) -> Option<usize> {
-    let mut cursor = open_paren;
-    let mut depth = 0usize;
-    while cursor < bytes.len() {
-        match bytes[cursor] {
-            b'\\' => cursor = (cursor + 2).min(bytes.len()),
-            b'(' => {
-                depth += 1;
-                cursor += 1;
+/// Match destination parentheses once, including nested links inside a malformed
+/// outer destination. An escaped newline does not end the destination.
+fn link_ends(bytes: &[u8]) -> Vec<usize> {
+    // Zero denotes an unmatched opening; a real end is always past `)`.
+    let mut ends = vec![0; bytes.len()];
+    let mut openings = Vec::new();
+    let mut iter = bytes.iter().enumerate();
+    while let Some((index, byte)) = iter.next() {
+        match byte {
+            b'\\' => {
+                iter.next();
             }
+            b'(' => openings.push(index),
             b')' => {
-                depth = depth.checked_sub(1)?;
-                cursor += 1;
-                if depth == 0 {
-                    return Some(cursor);
+                if let Some(start) = openings.pop() {
+                    ends[start] = index + 1;
                 }
             }
-            b'\n' => return None,
-            _ => cursor += 1,
+            b'\n' => openings.clear(),
+            _ => {}
         }
     }
-    None
+    ends
 }
 
 /// Return the index just past an autolink `<https://...>` or `<mailto:...>` target.
@@ -178,18 +178,11 @@ fn autolink_end(bytes: &[u8], open_angle: usize) -> Option<usize> {
     let rest = &bytes[open_angle + 1..];
     let offset = rest
         .iter()
-        .position(|&byte| byte == b'>' || byte == b'\n')?;
+        .position(|&byte| matches!(byte, b'<' | b'>') || byte.is_ascii_whitespace())?;
     if rest[offset] != b'>' {
         return None;
     }
     let inner = &rest[..offset];
-    if inner.is_empty()
-        || inner
-            .iter()
-            .any(|byte| byte.is_ascii_whitespace() || *byte == b'<')
-    {
-        return None;
-    }
     if inner.contains(&b':') || inner.contains(&b'@') {
         Some(open_angle + 1 + offset + 1)
     } else {
@@ -227,6 +220,7 @@ fn bare_url_end(bytes: &[u8], start: usize) -> Option<usize> {
 pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessageValidationError> {
     let bytes = markdown.as_bytes();
     let ignored = fenced_code_mask(bytes);
+    let mut destinations = None;
     let mut found = Vec::new();
     // Keep one overflow target as evidence, but continue parsing: a later malformed
     // or broadcast mention takes precedence over TooManyMentions.
@@ -268,8 +262,9 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
             }
         }
         if bytes[index] == b']' && bytes.get(index + 1) == Some(&b'(') {
-            if let Some(after_destination) = link_destination_end(bytes, index + 1) {
-                index = after_destination;
+            let ends = destinations.get_or_insert_with(|| link_ends(bytes));
+            if ends[index + 1] != 0 {
+                index = ends[index + 1];
                 continue;
             }
         }

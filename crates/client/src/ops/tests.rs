@@ -76,3 +76,18 @@ fn message_cursors_are_encoded_as_one_query_value() {
         );
     }
 }
+
+#[test]
+fn http_errors_keep_remediation_out_of_debug_logs() {
+    let body=br#"{"error":"InvalidInput","message":"check the request","hint":"private-marker", "field":"private-marker"}"#;
+    let error = ClientError::from_http_response(400, body);
+    let detail = error.http_detail().unwrap();
+    assert_eq!(detail.hint.as_deref(), Some("private-marker"));
+    assert!(error.to_string().contains("check the request"));
+    assert!(!format!("{error:#?} {detail:?}").contains("private-marker"));
+    let denied = ClientError::from_http_response(401, body);
+    let ClientError::Unauthorized(Some(detail)) = &denied else {
+        panic!("expected unauthorized")
+    };
+    assert!(!format!("{denied} {denied:?} {detail:?}").contains("private-marker"));
+}

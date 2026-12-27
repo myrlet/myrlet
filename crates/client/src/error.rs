@@ -1,5 +1,7 @@
 //! Client-side error surface: stable codes, retry hints, and HTTP body mapping.
 
+use std::fmt;
+
 use protocol::ErrorResponse;
 use thiserror::Error;
 
@@ -7,7 +9,7 @@ use thiserror::Error;
 ///
 /// Boxed behind [`ClientError::Http`] so the common `Result` stays small across every
 /// client call, and absent entirely when the Hub returned no decodable body.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct HttpDetail {
     /// Suggested remediation, when the Hub can name one.
     pub hint: Option<Box<str>>,
@@ -25,7 +27,7 @@ pub struct HttpDetail {
 ///
 /// The Hub distinguishes a missing header, a malformed scheme, and an unknown credential
 /// while still never naming a permission tier, so the client can replay the same split.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnauthorizedDetail {
     pub code: String,
     pub message: String,
@@ -33,7 +35,7 @@ pub struct UnauthorizedDetail {
 }
 
 /// Everything that can go wrong while talking to a Hub.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Clone, PartialEq, Eq, Error)]
 pub enum ClientError {
     #[error("invalid Hub URL: {0}")]
     InvalidUrl(String),
@@ -61,6 +63,37 @@ pub enum ClientError {
     Write(String),
     #[error("SSE stream exceeded the bounded buffer")]
     StreamOverflow,
+}
+
+// Keep structured remediation available to the operator, not in debug logs.
+impl fmt::Debug for HttpDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpDetail").finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for UnauthorizedDetail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnauthorizedDetail").finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for ClientError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Http { status, .. } => f
+                .debug_struct("Http")
+                .field("status", status)
+                .finish_non_exhaustive(),
+            Self::Unauthorized(_) => f.write_str("Unauthorized(..)"),
+            Self::InvalidUrl(_) => f.write_str("InvalidUrl(..)"),
+            Self::InvalidArgument(_) => f.write_str("InvalidArgument(..)"),
+            Self::Transport(_) => f.write_str("Transport(..)"),
+            Self::Decode(_) => f.write_str("Decode(..)"),
+            Self::Write(_) => f.write_str("Write(..)"),
+            Self::StreamOverflow => f.write_str("StreamOverflow"),
+        }
+    }
 }
 
 impl ClientError {
