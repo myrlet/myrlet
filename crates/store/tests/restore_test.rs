@@ -301,6 +301,32 @@ async fn a_path_traversal_entry_is_refused_and_never_written_outside() {
 }
 
 #[tokio::test]
+async fn forced_restore_rejects_orphaned_claims_before_replacing_the_target() {
+    let root = tempfile::tempdir().unwrap();
+    let hub_dir = sample_hub(root.path()).await;
+    let db = Connection::open(hub_dir.join("hub.sqlite")).unwrap();
+    db.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+    db.execute(
+        "INSERT INTO task_claims (task_id, worker_id, slot_id, executor_kind, claimed_at_ms, \
+         claimed_context_json) VALUES (?1, '0000000000000000', 'slot-1', 'claude', 1, '{}')",
+        [TASK_ID],
+    )
+    .unwrap();
+    drop(db);
+    let backup = root.path().join("orphan.tar.gz");
+    create_backup(&hub_dir, &backup, T0).unwrap();
+    let target = new_target(root.path(), "target");
+    let old = target.join("hub.sqlite");
+    write_private_file_atomic(&old, b"original").unwrap();
+
+    let error = restore_backup(&backup, &target, true).unwrap_err();
+    assert!(
+        matches!(error, RestoreError::Database(message) if message.contains("foreign_key_check"))
+    );
+    assert_eq!(std::fs::read(old).unwrap(), b"original");
+}
+
+#[tokio::test]
 async fn a_corrupt_restored_database_fails_integrity_verification() {
     let root = tempfile::tempdir().unwrap();
     let bytes = b"not a sqlite database";

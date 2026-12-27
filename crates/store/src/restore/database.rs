@@ -124,6 +124,13 @@ fn verify_database(path: &Path) -> Result<(), RestoreError> {
             "hub.sqlite is not a Myrlet database: missing general Space".into(),
         ));
     }
+    // SQLite's integrity_check does not check references between tables. Reject
+    // orphaned rows on the verification copy before --force moves any live data.
+    if read_only.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(RestoreError::Database(
+            "PRAGMA foreign_key_check found broken references".into(),
+        ));
+    }
     drop(statement);
     drop(read_only);
     remove_sqlite_sidecars(path)?;
