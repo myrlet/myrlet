@@ -694,3 +694,52 @@ async fn explicit_cancel_after_recovery_still_terminates_through_shim_socket() {
         .expect("worker stops")
         .expect("worker task");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_settlement_rearms_close_grace_and_releases_the_slot_after_restart() {
+    use std::io::Write;
+    let mut hub = support::start_with_claude_executor().await;
+    let (directory, home) = support::temp_home();
+    let fake = directory.path().join("claude");
+    write_fake_claude(&fake);
+    // Keep the process alive well past the close grace after the script observes EOF.
+    writeln!(
+        std::fs::OpenOptions::new()
+            .append(true)
+            .open(&fake)
+            .unwrap(),
+        "exec sleep 45"
+    )
+    .unwrap();
+    let yaml = config_for(&hub.url, &fake.display().to_string());
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_handshake().await;
+    claim_and_wait_idle(&mut hub, &home).await;
+    let dir = home.worker_tasks_dir().join(TASK);
+    assert!(
+        support::eventually(
+            || dir.join("turns.txt").exists()
+                && support::stored_record(&home, TASK)
+                    .is_some_and(|r| r.lifecycle.head().is_none()),
+            Duration::from_secs(5)
+        )
+        .await
+    );
+    support::stop_worker(worker, shutdown).await;
+    let record = support::stored_record(&home, TASK).unwrap();
+    let identity = ProcessIdentity::parse(record.execution_ref.as_ref().unwrap().as_str()).unwrap();
+    assert!(record.occupies_slot() && support::process_alive(identity.pgid));
+    let (worker, shutdown) = start_worker(&home, &yaml).await;
+    hub.complete_restart_handshake().await;
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK)
+                .is_some_and(|r| r.finish_acked() && !r.occupies_slot()),
+            Duration::from_secs(22)
+        )
+        .await
+    );
+    assert!(!support::process_alive(identity.pgid));
+    assert_eq!(turns_received(&dir), 1);
+    support::stop_worker(worker, shutdown).await;
+}

@@ -242,6 +242,11 @@ impl Machine {
         machine.close_requested = closing_announced;
         machine.open_round = open_round;
         machine.next_round = next_round;
+        // The only settled, live Auto turn that stays open for input was interrupted.
+        machine.interrupted_idle = completion_policy == CompletionPolicy::Auto
+            && !turn_active
+            && next_round > 1
+            && !closing_announced;
         machine.turn_active = turn_active;
         machine.turn_ready = turn_active;
         machine.runtime_capabilities =

@@ -364,7 +364,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             model.as_deref(),
             completion_policy,
             &record.rounds,
-            record.lifecycle.closing_announced,
+            &record.lifecycle,
         )
         .await
         .ok();
