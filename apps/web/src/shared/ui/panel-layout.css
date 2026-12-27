@@ -163,10 +163,23 @@
   border-bottom-color: var(--border-subtle);
 }
 .workspace-drawer .bench-bar h2 { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--type-body); font-weight: 600; white-space: nowrap; }
+.workspace-drawer .bench-bar h2 small { font-size: var(--type-fact); }
 .workspace-drawer small { font-weight: 400; color: var(--text-muted); }
 .workspace-drawer .bench-bar h2 svg, .workspace-drawer .bench-actions { flex: none; }
 .drawer-tools { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--surface-inline-inset); color: var(--text-secondary); font-size: var(--type-fact); flex-wrap: wrap; }
 .docs-reader, .docs-diff, .chat-feed { min-height: 0; overflow: auto; flex: 1; padding: var(--space-4); overflow-wrap: anywhere; }
 :is(.chat-filters, .docs-pane .drawer-tools[role="group"]) button:focus-visible { outline-offset: -2px; }
+.workspace-drawer :is(.inbox-empty, .chat-feed .hub-empty-hint) {
+  display: grid;
+  place-content: center;
+  min-height: min(24dvh, 12rem);
+  margin: 0;
+  padding: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--type-body);
+  line-height: 1.55;
+  text-align: center;
+  text-wrap: balance;
+}
 .docs-reader .result-markdown [tabindex="-1"]:focus, .chat-message[tabindex="-1"]:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 }

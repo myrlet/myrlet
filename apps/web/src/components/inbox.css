@@ -23,7 +23,6 @@
 }
 .inbox-task-scope button:hover { background: var(--bg-hover); color: var(--text-primary); }
 .inbox-task-scope button[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-selected); color: var(--accent); }
-.inbox-empty { padding: var(--space-5); text-align: center; color: var(--text-muted); }
 .inbox-pending-age {
   flex: none;
   padding: var(--space-1) var(--surface-inline-inset);

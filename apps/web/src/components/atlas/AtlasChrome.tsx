@@ -54,8 +54,7 @@ export function AtlasEmptyBoard({
           All quiet — no active tasks or dependency graphs
         </span>
         <span className="atlas-quiet-sub">
-          {standaloneHistoryCount} standalone history{" "}
-          {standaloneHistoryCount === 1 ? "task is" : "tasks are"} tucked below.
+          {standaloneHistoryCount} standalone {standaloneHistoryCount === 1 ? "task" : "tasks"} in History.
         </span>
         {onOpenHistory ? (
           <Button
@@ -75,8 +74,7 @@ export function AtlasEmptyBoard({
       <Waypoints size={20} aria-hidden="true" />
       <span className="pane-empty-title">No Tasks in this Space</span>
       <span>
-        Choose another Space, or submit Tasks from the Myrlet CLI or an enrolled
-        agent.
+        Choose another Space or submit a Task through the Myrlet CLI or an enrolled agent.
       </span>
     </div>
   );

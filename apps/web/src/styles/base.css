@@ -46,7 +46,7 @@ a:hover { text-decoration: underline; }
 /* Delay the indicator, never the workspace. Keep the clock across the HTML/React handoff. */
 #root:has(> .session-restoring[role="status"]) { animation: fade-in var(--duration-fast) var(--ease-out) 200ms backwards; }
 
-.session-restoring[role="status"] .session-restoring-title { margin: 0; color: var(--text-secondary); font-weight: 500; }
+.session-restoring[role="status"] .session-restoring-title { color: var(--text-secondary); font-weight: 500; }
 
 .session-restoring-card {
   display: flex;
@@ -59,11 +59,11 @@ a:hover { text-decoration: underline; }
   text-align: center;
 }
 
-.session-restoring-title { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--text-primary); }
+.session-restoring-title { margin: 0; font-size: var(--type-panel-title); line-height: 1.4; font-weight: 600; color: var(--text-primary); }
 
-.session-restoring-sub { margin: 0; font-size: var(--text-xs); color: var(--text-secondary); }
+.session-restoring-sub { margin: 0; font-size: var(--type-body); line-height: 1.55; text-wrap: pretty; color: var(--text-secondary); }
 
-.session-restoring-actions { display: flex; gap: var(--space-2); }
+.session-restoring-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-2); }
 
 @keyframes fade-in {
   from { opacity: 0; }
@@ -116,11 +116,13 @@ a:hover { text-decoration: underline; }
   height: 100%;
   padding: var(--space-6);
   text-align: center;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-size: var(--type-body);
+  line-height: 1.55;
+  text-wrap: balance;
 }
-
-.pane-empty-title { color: var(--text-primary); font-size: var(--text-md); font-weight: 600; }
+.pane-empty > span { max-width: 44ch; }
+.pane-empty-title { color: var(--text-primary); font-size: var(--type-item-title); font-weight: 600; line-height: 1.35; }
 
 .header-spacer { flex: 1 1 auto; min-width: var(--space-1); }
 

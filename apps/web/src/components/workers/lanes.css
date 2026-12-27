@@ -209,15 +209,13 @@
   transition: var(--transition-control);
 }
 .worker-outside-action:hover { border-color: var(--accent); color: var(--accent); }
+.worker-sections-inner:has(> .worker-fleet-empty:only-child) { min-height: 100%; }
 .worker-fleet-empty {
-  margin: 0;
-  font-size: var(--type-fact);
+  margin-block: auto;
   padding: var(--space-5) var(--space-4);
-  color: var(--text-secondary);
-  border: 1px dashed var(--border-default);
-  border-radius: var(--radius-xl);
   text-align: center;
 }
+.worker-fleet-empty p { font: 600 var(--type-item-title)/1.35 var(--font-sans); }
 @media (max-width: 768px) {
   .worker-slots-view { --lane-inset: var(--space-3); }
   .worker-sections { padding: var(--space-3) var(--lane-inset) var(--space-6); }
