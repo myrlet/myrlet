@@ -469,10 +469,14 @@ fn split_output_preview(output: &str, declared_original: Option<u64>) -> Option<
                     let head = &output[..start];
                     let tail = &output[tail_start..];
                     let retained = (head.len() + tail.len()) as u64;
-                    let original =
-                        declared_original.unwrap_or_else(|| retained.saturating_add(omitted));
-                    if retained.saturating_add(omitted) == original {
-                        return Some((head, tail, original));
+                    // Without an explicit original byte count (reasoning), only a
+                    // centered marker can be ours. The odd byte goes to the tail and
+                    // each end can lose up to three bytes at a UTF-8 boundary.
+                    let centered = head.len() <= tail.len() + 3 && tail.len() <= head.len() + 4;
+                    if let Some(original) = retained.checked_add(omitted) {
+                        if declared_original.map_or(centered, |declared| original == declared) {
+                            return Some((head, tail, original));
+                        }
                     }
                 }
             }
