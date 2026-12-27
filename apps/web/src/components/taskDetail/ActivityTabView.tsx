@@ -221,10 +221,6 @@ function ActivityTimeline({
 
   const [toolTarget, setToolTarget] = useState<{ seq: number } | null>(null);
   const showContext = useCallback((seq: number): void => {
-    if (filter === "errors") {
-      const source = matches.errors.find(item => item.seq === seq) ?? matches.errors[0];
-      if (source) setErrorOrigin({ seq: source.seq, query, searchOpen });
-    }
     pauseFollow();
     setContinueSearch(false);
     setSearchOpen(false);
@@ -232,7 +228,16 @@ function ActivityTimeline({
     setFilter("all");
     setQuery("");
     setToolTarget({ seq });
-  }, [filter, query, searchOpen, pauseFollow, matches.errors]);
+  }, [pauseFollow]);
+
+  // Only the errors view needs to capture the search state for Back. Other
+  // matching rows can keep the same callback while typing or paging.
+  const showErrorContext = useCallback((seq: number) => {
+    const source = matches.errors.find(item => item.seq === seq) ?? matches.errors[0];
+    if (source) setErrorOrigin({ seq: source.seq, query, searchOpen });
+    showContext(seq);
+  }, [query, searchOpen, showContext, matches.errors]);
+  const revealContext = filter === "errors" ? showErrorContext : showContext;
 
   function returnToErrors() {
     if (!errorOrigin) return;
@@ -365,7 +370,7 @@ function ActivityTimeline({
   }
   const complete = !activity.hasMore && (roundScoped || activity.items.length === task.activityCount);
   const onlyPlaceholdersLoaded = items.length > 0 && visibleItems.length === 0;
-  const contextAction = filter !== "all" || trimmedQuery !== "" ? showContext : undefined;
+  const contextAction = filter !== "all" || trimmedQuery !== "" ? revealContext : undefined;
   return (
     <section
       className="detail-section detail-section-inline log-stream"
@@ -434,7 +439,7 @@ function ActivityTimeline({
             <ToolDurations items={matches.tools} onLocate={seq => {
               setViewMode("stream");
               setExpanded(current => current.has(seq) ? current : new Set([...current, seq]));
-              showContext(seq);
+              revealContext(seq);
             }} />
             {shownItems.length > 1 && (
               <button
@@ -614,7 +619,7 @@ function ActivityTimeline({
               onLocateInStream={(seq) => {
                 setViewMode("stream");
                 setExpanded((current) => (current.has(seq) ? current : new Set([...current, seq])));
-                showContext(seq);
+                revealContext(seq);
               }}
             />
           ) : (
@@ -677,7 +682,7 @@ function ActivityTimeline({
                             located={located === item.seq}
                             onToggle={toggle}
                             onCopyText={onCopyText}
-                            onShowContext={filter === "errors" ? showContext : undefined}
+                            onShowContext={filter === "errors" ? showErrorContext : undefined}
                             onOpenWide={onOpenWide}
                             durationReferenceMs={durationReferences.get(item.seq)}
                           />

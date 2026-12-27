@@ -1,6 +1,6 @@
 /** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { useWorkspaceModel } from "../../state/useWorkspaceModel";
@@ -19,11 +19,11 @@ import type { FinderPosition } from "./TaskListPanel";
 
 const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ default: module.TaskListPanel })));
 
-export function WorkspaceViewStack({
+export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   model, history, historyOpen, onHistoryOpenChange: setHistoryOpen,
   previewTask,
   canvasInert = false,
-  nav,
+  reading, openTask, clearSelection,
   workspaceRef,
   atlasRef,
   listTriggerRef,
@@ -35,7 +35,9 @@ export function WorkspaceViewStack({
   readonly previewTask?: string | null;
   readonly canvasInert?: boolean;
   readonly model: ReturnType<typeof useWorkspaceModel>;
-  readonly nav: ReturnType<typeof useWorkspaceNavigation>;
+  readonly reading: ReturnType<typeof useWorkspaceNavigation>["reading"];
+  readonly openTask: ReturnType<typeof useWorkspaceNavigation>["open"];
+  readonly clearSelection: () => void;
   readonly workspaceRef: RefObject<HTMLDivElement | null>;
   readonly atlasRef: RefObject<TaskGraphControls | null>;
   readonly listTriggerRef?: RefObject<HTMLButtonElement | null>;
@@ -48,8 +50,8 @@ export function WorkspaceViewStack({
   const camera = useRef<CameraBookmark | null>(null);
   const finderPosition = useRef<FinderPosition | null>(null);
   useEffect(() => {
-    if (boardMode && nav.reading?.origin !== "List") finderPosition.current = null;
-  }, [boardMode, nav.reading?.origin]);
+    if (boardMode && reading?.origin !== "List") finderPosition.current = null;
+  }, [boardMode, reading?.origin]);
   const locateTask = useWorkspaceStore((s) => s.locateTask);
   const onCloseListPanel = useWorkspaceStore((s) => s.closeSurface);
   const {
@@ -135,9 +137,9 @@ export function WorkspaceViewStack({
                       activeStatusLabel ?? "all"
                     }::${model.focusWorkerId ?? "any"}`}
                     onSelectTask={(taskId, order) => {
-                      nav.open(taskId, "Topology", order);
+                      openTask(taskId, "Topology", order);
                     }}
-                    onClearSelection={nav.clearSelection}
+                    onClearSelection={clearSelection}
                     onClearFilter={model.clearFilter}
                     onShowAll={perspective !== "all" || focusWorkerName !== null ? () => {
                       setFocusWorkerId(null);
@@ -156,19 +158,19 @@ export function WorkspaceViewStack({
                     workers={workers}
                     relationTasks={relationTasks}
                     selectedTaskId={previewTask ?? located}
-                    onSelectTask={(id, order) => nav.open(id, "By Worker", order)}
+                    onSelectTask={(id, order) => openTask(id, "By Worker", order)}
                   />
                 )}
               </div>
               <StandaloneHistoryLedger
                 key={currentSpace}
-                readingId={nav.reading?.origin === "History" ? nav.reading.id : undefined}
+                readingId={reading?.origin === "History" ? reading.id : undefined}
                 archiveOnly={model.archiveOnly}
                 workers={workers}
                 finished={history.standaloneFinished}
                 cancelled={history.standaloneCancelled}
                 selectedTaskId={selectedTaskId}
-                onSelectTask={(id, order) => nav.open(id, "History", order)}
+                onSelectTask={(id, order) => openTask(id, "History", order)}
                 open={historyOpen}
                 onToggleOpen={open => {
                   if (open && (surface === "inbox" || surface === "chat")) onCloseListPanel();
@@ -199,7 +201,7 @@ export function WorkspaceViewStack({
                 onClearWorkerFilter={focusWorkerName !== null ? () => setFocusWorkerId(null) : undefined}
                 onSelectTask={focusTaskOnCanvas}
                 onOpenDetail={(id, order) => {
-                  nav.open(id, "List", order);
+                  openTask(id, "List", order);
                 }}
                 onToggleExpand={toggleExpand}
                 onToggleExpandAll={toggleExpandAll}
@@ -216,4 +218,4 @@ export function WorkspaceViewStack({
       </div>
     </div>
   );
-}
+});

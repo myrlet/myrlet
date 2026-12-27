@@ -120,3 +120,20 @@ it("publishes cached rounds when switching to Timeline before the batch timer fi
   expect(hook.result.current.get("run")?.rounds?.[0].number).toBe(1);
   expect(getTaskRounds).toHaveBeenCalledTimes(1);
 });
+
+it("does not republish identical Chat polls but observes same-id receipt changes", async () => {
+  const message: SpaceMessage = { id: "m", spaceId: "a", senderKind: "admin", markdown: "@owner",
+    createdAtMs: 10, mentions: ["owner"], deliveries: [], inInbox: false, visibility: "space" };
+  const listSpaceMessages = vi.fn(async () => ({ messages: [structuredClone(message)], nextCursor: null }));
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const { result } = renderHook(() => useSpaceFeed(client, "a", true, 0, true));
+  await waitFor(() => expect(result.current.ready).toBe(true));
+  const first = result.current.messages;
+  await act(() => result.current.load());
+  expect(result.current.messages).toBe(first);
+  message.deliveries = [{ target: "owner", outcome: "attention" }];
+  await act(() => result.current.load());
+  expect(result.current.messages).not.toBe(first);
+  expect(result.current.messages[0].deliveries).toEqual(message.deliveries);
+  expect(result.current.arrivals).toEqual([]);
+});

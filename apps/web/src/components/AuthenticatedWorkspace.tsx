@@ -623,7 +623,9 @@ export function AuthenticatedWorkspace({
               previewTask={surface === "inbox" ? previewTask : null}
               canvasInert={surface === "documents" && documentsFullscreen}
               model={model}
-              nav={navigation}
+              reading={reading}
+              openTask={openTask}
+              clearSelection={clearSelection}
               workspaceRef={workspaceRef}
               atlasRef={atlasRef}
               listTriggerRef={listTriggerRef}

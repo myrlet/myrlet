@@ -22,6 +22,7 @@ export function useActivityHints({
 }) {
   const [activityHint, setActivityHint] = useState<ActivityHint | null>(null);
   const activityRevisionRef = useRef(0);
+  const pending = useRef<ActivityHint | null>(null);
 
   /**
    * Follow the selected task. Another Task's frame must not replace a pending
@@ -35,14 +36,21 @@ export function useActivityHints({
         return;
       }
       activityRevisionRef.current += 1;
-      setActivityHint({
+      pending.current = {
         taskId,
         revision: activityRevisionRef.current,
         createdAtMs: envelope.createdAtMs,
-      });
+      };
     },
     [selectedIdRef],
   );
+
+  // Publish once at the existing Snapshot debounce deadline, not once per SSE frame.
+  const flushActivityHint = useCallback(() => {
+    const hint = pending.current;
+    pending.current = null;
+    if (hint && hint.taskId === selectedIdRef.current) setActivityHint(hint);
+  }, [selectedIdRef]);
 
   /**
    * A reconnect may have missed a `task.activity` frame. Ask the open Activity
@@ -53,10 +61,12 @@ export function useActivityHints({
       return;
     }
     activityRevisionRef.current += 1;
+    pending.current = null;
     setActivityHint({ taskId: null, revision: activityRevisionRef.current });
   }, [unmountedRef]);
 
   const resetActivityHints = useCallback(() => {
+    pending.current = null;
     activityRevisionRef.current = 0;
     setActivityHint(null);
   }, []);
@@ -64,6 +74,7 @@ export function useActivityHints({
   return {
     activityHint,
     noteActivityHint,
+    flushActivityHint,
     noteActivityReconnect,
     resetActivityHints,
   };

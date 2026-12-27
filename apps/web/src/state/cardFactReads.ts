@@ -2,6 +2,7 @@ import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
 import { cardFacts, cardRound, cardRoundNumber, type CardRound } from "../model/triage";
 import { invalidateTaskCache, readCachedTask, readCachedTaskRound, seedTaskCache } from "./taskEntityCache";
+import { sameJson } from "./sameJson";
 
 type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
@@ -40,7 +41,9 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
   function store(record: TaskRecord) {
     invalidated.delete(record.id);
     seedTaskCache(client, record);
-    cache.set(record.id, cardFacts(record));
+    const facts = cardFacts(record);
+    if (sameJson(cache.get(record.id), facts)) return;
+    cache.set(record.id, facts);
     changed();
   }
 

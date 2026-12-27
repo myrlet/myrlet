@@ -1121,3 +1121,25 @@ describe("useHub logout", () => {
     expect(result.current.logoutPending).toBe(false);
   });
 });
+
+it("publishes the latest selected Activity hint once per debounce window and drops abandoned hints", async () => {
+  const { result } = renderHook(() => useHub());
+  await connect(result);
+  control.snapshot.mockResolvedValue(snapshot(2));
+  await act(() => result.current.selectTask("task-1"));
+  const before = result.current.activityHint;
+  act(() => streamHandlers?.onEvent(envelope(1, "task.activity")));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  act(() => {
+    streamHandlers?.onEvent(envelope(2, "task.activity"));
+    streamHandlers?.onEvent({ ...envelope(3, "task.activity"), payload: { taskId: "task-2" } });
+  });
+  expect(result.current.activityHint).toBe(before);
+  await act(() => vi.advanceTimersByTimeAsync(50));
+  const latest = result.current.activityHint;
+  expect(latest).toMatchObject({ taskId: "task-1", createdAtMs: 2 });
+  act(() => streamHandlers?.onEvent(envelope(4, "task.activity")));
+  await act(() => result.current.selectTask("task-2"));
+  await act(() => vi.advanceTimersByTimeAsync(150));
+  expect(result.current.activityHint).toBe(latest);
+});
