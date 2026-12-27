@@ -56,6 +56,10 @@
   justify-content: center;
   padding-block: 0;
 }
+.bench-bar .bench-actions :is(.icon-button, .bench-close) {
+  inline-size: var(--workbench-control-min);
+  padding-inline: 0;
+}
 .bench-close { flex: none; justify-self: end; }
 .bench .detail-section-title { color: var(--text-secondary); font: 500 12px/1.4 var(--font-sans); letter-spacing: normal; text-transform: none; }
 .bench .detail-section-head { justify-content: space-between; }

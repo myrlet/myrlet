@@ -137,7 +137,7 @@
 .inbox-task > span { min-width: 0; }
 .inbox-task svg { display: inline; vertical-align: text-bottom; }
 .inbox-task:hover { color: var(--accent); }
-.inbox-source .icon-button { width: calc(2 * var(--space-6)); height: calc(2 * var(--space-6)); }
+.inbox-source .icon-button { width: var(--workbench-control-min); height: var(--workbench-control-min); }
 .inbox-details { width: min(296px, calc(100vw - 24px)); overflow-wrap: anywhere; font-size: var(--type-fact); }
 .inbox-details .context-values { margin-top: var(--space-2); }
 .inbox-details .context-values > div { flex-wrap: wrap; }

@@ -101,20 +101,21 @@
 .chat-participant-select {
   margin-inline-start: auto;
   max-width: 140px;
-  height: 24px;
+  height: var(--control-compact);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font: 500 var(--type-meta) var(--font-sans);
   cursor: pointer;
 }
 @container reader (max-width: 420px) {
+  .chat-search button:disabled { display: none; }
   .chat-filters { column-gap: var(--space-2); }
   .chat-participant-select { flex: 1 1 10ch; min-width: 10ch; height: var(--control-default); }
 }
-.chat-participant-select:hover { border-color: var(--border-default); color: var(--text-primary); }
+.chat-participant-select:hover { border-color: var(--border-strong); color: var(--text-primary); }
 .chat-routes button {
   border: 1px solid var(--border-subtle);
   background: var(--bg-well);
