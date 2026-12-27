@@ -33,6 +33,30 @@ function Sample({ name }) {
 
 const root = createRoot(document.getElementById('root'));
 const name = new URLSearchParams(location.search).get('sample');
-root.render(<Sample name={name} />);
+if (name === 'readonly') {
+  const meta = document.createElement('meta');
+  meta.name = 'myrlet-read-only';
+  meta.content = 'true';
+  document.head.append(meta);
+}
+if (name === 'cold') {
+  // Exercise App's actual restore timeout and retry without touching a Hub.
+  const { default: App } = await import('../src/App');
+  let first = true;
+  window.fetch = async (url, init) => {
+    const path = new URL(url, location.href).pathname;
+    if (path === '/v1/events') {
+      if (first) {
+        first = false;
+        return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+      }
+      return new Response(null, { status: 401 });
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  };
+  root.render(<App />);
+} else {
+  root.render(<Sample name={name} />);
+}
 
 window.audit = audit;

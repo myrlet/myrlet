@@ -74,5 +74,5 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
     if (!connected) setBusy(false);
     return () => { request.current?.abort(); request.current = null; };
   }, [load, connected]);
-  return { ...current, load, busy, merge, arrivals };
+  return { ...current, connected, load, busy, merge, arrivals };
 }

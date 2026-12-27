@@ -85,14 +85,13 @@ function edgeRounds(id) {
 
 export function workspace(count, sample) {
   const empty = sample === 'empty';
-  const fault = sample === 'fault';
+  let failActivity = sample === 'fault';
   const offline = sample === 'offline';
-  const readonly = sample === 'readonly';
   const duty = sample === 'duty';
   const extremes = sample === 'extremes' || duty;
   const history = id => extremes && id.startsWith('job') ? edgeRounds(id) : rounds(id);
   const workers = empty ? [] : Array.from({ length: count }, (_, i) => makeWorker(`node${i}`, {
-    name: `compute-${String(i + 1).padStart(2, '0')}`, online: !offline && i !== count - 1, activeTasks: offline ? 0 : 1, lastSeenAtMs: now - 5000,
+    name: `compute-${String(i + 1).padStart(2, '0')}`, online: i !== count - 1, activeTasks: 1, lastSeenAtMs: now - 5000,
   }));
   const tasks = empty ? [] : workers.map((w, i) => running(`job${i}`, {
     title: ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
@@ -125,7 +124,11 @@ export function workspace(count, sample) {
     getTaskRounds: async id => ({ rounds: history(id), nextAfter: null }),
     getTaskRound: async (id, n) => ({ ...history(id)[n - 1], progress: null, result: 'Checked' }),
     getTaskActivity: async (id, after, limit = 200) => {
-      if (fault) throw new Error('Synthetic Activity gateway timeout');
+      // Background observations read 100 items; fail only the first reader page.
+      if (failActivity && id === 'job0' && limit === 200) {
+        failActivity = false;
+        throw new Error('Activity request timed out.');
+      }
       const total = duty && id === 'job0' ? 180 : 12;
       const items = spans.slice(-total).map((item, i) => ({ ...item, seq: i + 1, roundNumber: total === 180 ? 20 : 3 }))
         .slice(after ?? 0, (after ?? 0) + limit);
@@ -161,7 +164,8 @@ export function workspace(count, sample) {
     })) : [{ id: 'general', name: 'General', createdAtMs: 1, updatedAtMs: now }], snapshot: null,
     selectedTree: null, detailLoading: false, detailError: null, lastSyncedAtMs: now,
     fetchWorkerDetail: async id => workerDetail(workers.find(w => w.workerId === id)),
-    capabilities: [], settings: { requireWorkerApproval: false }, adminAuthorization: readonly ? 'unknown' : 'confirmed', settingsError: null, adminAuthorization: 'confirmed',
+    capabilities: [], settings: { requireWorkerApproval: false }, settingsError: null,
+    adminAuthorization: sample === 'restricted' ? 'denied' : 'confirmed',
     logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {}, refreshSnapshot: async () => {}, failSession: () => {},
   };
 }
