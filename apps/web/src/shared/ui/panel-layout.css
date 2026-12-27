@@ -99,10 +99,10 @@
   .bench-nav > button[aria-label^="Back to "]:first-child { max-width: 100px; overflow: hidden; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .bench :is(.bench-copy, .bench-bar button, .bench-file, .round-row, .round-plan-link, .log-filters button) {
+  .bench :is(.bench-copy, .bench-bar button, .bench-file) {
     transition: var(--transition-control), scale var(--duration-base) var(--ease-settle);
   }
-  .bench :is(.bench-copy, .bench-bar button, .bench-file, .round-row, .round-plan-link, .log-filters button):active:enabled:not(:focus-visible) {
+  .bench :is(.bench-copy, .bench-bar button, .bench-file):active:enabled:not(:focus-visible) {
     scale: .97;
     transition-duration: calc(var(--duration-fast) / 2);
   }

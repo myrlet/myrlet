@@ -1,0 +1,90 @@
+/* ---- 4 Standard Responsive Breakpoints (1280 / 1024 / 768 / 640) ---- */
+@media (width > 640px) {
+  .settings-popover .mobile-drawer-item { display: none; }
+  .workspace-bar .drawer-trigger { width: var(--control-default); height: var(--control-default); }
+}
+
+@media (max-width: 1280px) {
+  .dock-extra-tools {
+    position: absolute;
+    bottom: calc(100% + var(--space-2));
+    left: 0;
+    background: var(--bg-raised);
+    padding: var(--space-1);
+    border-radius: var(--radius-xl);
+    border: 1px solid var(--border-default);
+    box-shadow: var(--dock-shadow);
+  }
+  .workspace-bar .mode-switch-list { padding-inline: var(--space-2); }
+  .workspace-bar .mode-switch-list > span,
+  .workspace-bar .mode-switch-list .kbd,
+  .dock-inbox-label,
+  .workspace-bar .brand-name,
+  .workspace-bar .workspace-nav-slash { display: none; }
+}
+
+@media (max-width: 1024px) {
+  .workspace-root { --dock-edge: var(--space-3); }
+  .workspace-bar { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-2); padding-inline: var(--space-2); }
+  .workspace-bar .telemetry-trigger > span:not(.connection-dot) { display: none; }
+  .workspace-bar .telemetry-trigger .fleet-trigger-icon { display: block; }
+  .workspace-chrome .space-picker-trigger { max-width: 150px; padding-inline: var(--space-1); gap: var(--space-1); }
+  .workspace-bar .space-picker-count { display: none; }
+  .workspace-chrome .space-picker-value { max-width: 94px; }
+
+  .workspace-bar-right { gap: 0; }
+  .workspace-bar-action,
+  .workspace-chrome .projection-switch-btn { padding-inline: var(--space-2); }
+  .workspace-root[data-drawer-open="true"] .signal-strip.attention { display: none; }
+}
+
+@media (max-width: 768px) {
+  .workspace-bar-left { flex: 1 1 auto; }
+  .workspace-bar .projection-switch-btn span { display: none; }
+  .workspace-bar .projection-switch-btn { min-width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
+  .workspace-bar .running-now-trigger { gap: var(--space-1); padding-inline: var(--space-1); justify-content: center; }
+  .running-now-chevron { display: none; }
+  .workspace-chrome .space-picker-trigger { max-width: 132px; }
+  .workspace-chrome .space-picker-value { max-width: 72px; }
+
+  .workspace-stage > .workspace-drawer { width: 100%; border: none; }
+}
+
+@media (640px < width <= 768px) {
+  .workspace-filter-trigger > span:first-of-type { display: none; }
+}
+
+@media (max-width: 640px) {
+  /* Scope and filters have their own row; reserve both rows above the canvas and drawers. */
+  .workspace-root { --dock-edge: var(--space-2); --dock-height: calc(2 * var(--workbench-control-min)); }
+  .workspace-bar { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 0 var(--space-1); }
+  .workspace-bar .dock-scope { grid-column: 1 / -1; }
+  .workspace-bar-right { max-width: 100%; overflow-x: auto; }
+  .workspace-bar-right button:focus-visible { outline-offset: -2px; }
+  .workspace-bar :is(.drawer-trigger, .telemetry-trigger) { display: none; }
+  .workspace-bar .workspace-quick { max-width: 50%; gap: 0; overflow-x: auto; }
+  .workspace-bar .island-token { flex: none; height: var(--workbench-control-min); }
+
+  .workspace-bar .space-picker-value { max-width: none; }
+  .workspace-bar .space-picker-trigger { max-width: 100%; }
+  .workspace-bar .inbox-trigger[data-pending] { width: auto; gap: var(--space-1); padding-inline: var(--space-1); }
+  .workspace-bar .projection-switch-btn { width: auto; padding-inline: var(--space-2); gap: var(--space-1); }
+  .workspace-filter-popover { width: calc(100vw - var(--space-4)); }
+  .history-ledger-toggle { padding-inline: var(--space-2); gap: var(--space-1); }
+  .history-ledger-toggle .history-ledger-chevron,
+  .dock-history-total { display: none; }
+  .worker-sections { padding-inline: var(--dock-edge); }
+  .bench.inbox-bench .bench-bar .dock-side { display: none; }
+  .digest .signal-strip { grid-template-columns: 1fr auto; padding: var(--space-1) var(--space-2); }
+  .digest-label { grid-column: 1 / -1; }
+  .digest button { height: var(--control-default); justify-self: start; }
+}
+
+@media (pointer: coarse) {
+  .mode-switch-btn .kbd { display: none; }
+  .workspace-filter-popover .perspective-btn,
+  .digest-body button,
+  .digest button,
+  .workspace-chrome .projection-switch-btn { height: auto; min-height: calc(2 * var(--space-6)); }
+  .icon-button { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
+}

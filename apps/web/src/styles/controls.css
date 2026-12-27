@@ -187,7 +187,7 @@
   white-space: nowrap;
 }
 
-/* Intrinsic-width tabs and filter groups share a single retargetable line. */
+/* Intrinsic-width tabs share a single retargetable line. */
 .selection-line {
   position: absolute;
   pointer-events: none;
@@ -199,7 +199,7 @@
   transform: scaleX(0);
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.bench-modes, .log-filters):not(:has(> button:focus-visible)) > .selection-line { transition: transform var(--duration-base) var(--ease-settle); }
+  .bench-modes:not(:has(> button:focus-visible)) > .selection-line { transition: transform var(--duration-base) var(--ease-settle); }
 }
 
 .hub-empty-hint {

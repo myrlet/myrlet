@@ -1,0 +1,194 @@
+.log-stream .activity-list { isolation: isolate; --activity-inline-inset: var(--space-3); padding: 0; margin: 0; list-style: none; }
+/* Round timeline:
+   Each Round shows its header + mini step progress bar + visible outcome,
+   with execution trace tucked into a quiet collapsible pill (latest expanded). */
+.activity-round-turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.activity-list > li:last-child .activity-round-turn { border-bottom: 0; }
+.activity-round-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.activity-round-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
+}
+.activity-round-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-finished-fg);
+  flex: none;
+}
+.activity-round-turn[data-open] .activity-round-dot { background: var(--status-running-fg); }
+.activity-round-turn[data-has-errors] .activity-round-dot { background: var(--status-cancelled-fg); }
+.activity-round-time { color: var(--text-primary); font-weight: 600; font-size: var(--type-body); }
+.activity-round-stamp { color: var(--text-muted); font-size: var(--type-meta); }
+.activity-round-metrics {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+}
+.activity-round-step-meter,
+.activity-round-tok-meter,
+.activity-round-dur-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.activity-round-step-segs {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-half);
+}
+.activity-round-step-segs i {
+  display: block;
+  width: 7px;
+  height: 4px;
+  border-radius: 1.5px;
+  background: var(--border-subtle);
+}
+.activity-round-step-segs i[data-done] { background: var(--status-finished-fg); }
+.activity-round-turn[data-open] .activity-round-step-segs i[data-done] { background: var(--accent); }
+.activity-round-tok-bar {
+  display: inline-flex;
+  width: 34px;
+  height: 4px;
+  gap: 1px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+}
+.activity-round-tok-bar i { display: block; height: 100%; }
+.activity-round-trigger {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: var(--space-half) 0 0;
+  padding-inline-start: calc(7px + var(--space-2));
+  color: var(--text-muted);
+  font-size: var(--type-fact);
+  line-height: 1.45;
+}
+.activity-round-trigger svg { flex: none; transform: translateY(2px); opacity: 0.75; }
+.activity-round-trigger span {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.activity-round-outcome {
+  margin: 0;
+  padding-inline-start: calc(7px + var(--space-2));
+  color: var(--text-primary);
+  font-size: var(--type-body);
+  line-height: 1.6;
+}
+.activity-round-more-link {
+  margin-inline-start: var(--space-2);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+.activity-round-more-link:hover { color: var(--accent); }
+.activity-round-trace {
+  padding-inline-start: calc(7px + var(--space-2));
+}
+.activity-trace-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  list-style: none;
+  cursor: pointer;
+  &::-webkit-details-marker { display: none; }
+}
+.activity-trace-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 24px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--bg-well);
+  color: var(--text-secondary);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  transition: var(--transition-colors);
+}
+.activity-trace-bar:hover .activity-trace-pill { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-default); }
+.activity-trace-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-muted);
+}
+.activity-round-chevron {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+.activity-round-trace[open] > .activity-trace-bar .activity-round-chevron { transform: rotate(90deg); }
+.activity-round-events {
+  list-style: none;
+  margin: var(--space-2) 0 0 var(--space-2);
+  padding: 0 0 0 var(--space-3);
+  border-inline-start: 1px solid var(--border-subtle);
+}
+.activity-round-errors { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--status-cancelled-fg); font-weight: 500; }
+.activity-round-summary-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-inline-start: calc(7px + var(--space-2));
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
+  font-size: var(--type-fact);
+}
+.activity-round-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--type-meta);
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-round-chevron { transition: none; }
+}
+.activity-round-events .log-line { scroll-margin-top: calc(var(--activity-top, 0px) + 40px); }
+.turn-boundary {
+  display: flex;
+  align-items: center;
+  height: 16px;
+  padding-inline: var(--activity-inline-inset);
+  gap: var(--space-1);
+  color: var(--text-muted);
+  cursor: pointer;
+  &::before { content: ""; width: 36px; border-top: 1px solid var(--border-default); }
+  &:is(:hover, :focus-visible) .log-chevron { opacity: 1; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .turn-boundary .log-chevron { opacity: 0; }
+}
+@media (pointer: coarse) { .turn-boundary { height: 24px; } }
