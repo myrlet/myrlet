@@ -125,8 +125,8 @@ export function useTaskActivity({
     async (mode: LoadMode): Promise<void> => {
       const client = clientRef.current;
       const requestTaskId = taskId;
-      // Either an unreadable Task read or no session means no read can start.
-      if (requestTaskId === null || client === null) {
+      // A queued sentinel callback can outlive its reader or selection.
+      if (!mountedRef.current || requestTaskId !== currentTaskRef.current || requestTaskId === null || client === null) {
         return;
       }
       const previous = loadedRef.current;
@@ -193,6 +193,7 @@ export function useTaskActivity({
             : "The Activity timeline could not be loaded.",
         );
       } finally {
+        if (abortRef.current === controller) abortRef.current = null;
         if (isCurrent()) {
           setLoading(false);
           setLoadingMore(false);

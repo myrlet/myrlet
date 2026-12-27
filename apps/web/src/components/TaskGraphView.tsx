@@ -445,7 +445,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   // Keep the full graph for camera, navigation and map. One extra card on each
   // side covers short pans. Never unmount a selection, drag or keyboard target.
   const large = spatial.nodes.length >= 120 && !tiled && !narrow;
-  const renderedNodes = !large ? spatial.nodes : spatial.nodes.filter(node => {
+  const visibleNodes = !large ? spatial.nodes : spatial.nodes.filter(node => {
     const id = node.task.id;
     if (id === selectedTaskId || id === pointer.nodeDragId || id === keyboardTask || id === zoomedId) return true;
     if (!viewport.width || !viewport.height) return false;
@@ -453,6 +453,13 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     return x + 2 * NODE_WIDTH >= viewWorld.x && x <= viewWorld.x + viewWorld.width + NODE_WIDTH &&
       y + 2 * NODE_HEIGHT >= viewWorld.y && y <= viewWorld.y + viewWorld.height + NODE_HEIGHT;
   });
+  // Small camera moves often keep exactly the same window. Compare node
+  // identities, not IDs: a new layout or corrected Task must still render.
+  const lastWindow = useRef(spatial.nodes);
+  const previous = lastWindow.current;
+  const renderedNodes = large && previous.length === visibleNodes.length &&
+    visibleNodes.every((node, i) => node === previous[i]) ? previous : visibleNodes;
+  useLayoutEffect(() => { lastWindow.current = renderedNodes; }, [renderedNodes]);
   const density = spatial.metrics ? tileDensity(view.scale, spatial.metrics) : densityFor(view.scale);
   const empty = layoutTasks.length === 0;
   const edgesForModel = useMemo(() => tiled ? NO_EDGES : edges, [tiled, edges]);

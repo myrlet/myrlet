@@ -160,7 +160,7 @@
   cursor: pointer;
 }
 
-.toast-action:hover { background: var(--bg-hover); }
+.toast-action:is(:hover, :focus-visible) { background: var(--bg-hover); }
 
 .toast-dismiss {
   flex: none;
@@ -176,4 +176,4 @@
   color: inherit;
 }
 
-.toast-dismiss:hover { background: var(--bg-hover); color: var(--text-primary); }
+.toast-dismiss:is(:hover, :focus-visible) { background: var(--bg-hover); color: var(--text-primary); }

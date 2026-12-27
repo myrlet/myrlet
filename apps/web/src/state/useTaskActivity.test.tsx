@@ -347,3 +347,39 @@ describe("useTaskActivity paging", () => {
     expect(textOf(result.current.items[0])).toBe("new");
   });
 });
+
+it("batches history reads without losing a late item, a correction or the partial cursor", async () => {
+  const rows = Array.from({ length: 1400 }, (_, i) => item(2 * i));
+  const get = vi.fn<HubClient["getTaskActivity"]>(async (_, after, limit) => {
+    const page = rows.filter(row => row.seq > (after ?? -1)).slice(0, limit);
+    return activityPage(structuredClone(page), page.at(-1)!.seq);
+  });
+  const clientRef = { current: activityClient({ getTaskActivity: get }) };
+  const { result } = renderHook(() => useTaskActivity({ taskId: "t1", clientRef }));
+  await act(() => result.current.retry());
+  for (let i = 1; i < 6; i++) await act(() => result.current.loadMore());
+  const old = result.current.items;
+  rows[1001] = messageItem(2002, "corrected");
+  rows.splice(1, 0, item(1));
+  get.mockClear();
+  await act(() => result.current.retry());
+  expect(get.mock.calls.map(([, after, limit]) => [after, limit])).toEqual([[null, 1000], [1996, 200], [2396, 200]]);
+  expect(result.current.items).toHaveLength(1201);
+  expect(result.current.items[1].seq).toBe(1);
+  expect(result.current.items[2]).toBe(old[1]);
+  expect(result.current.items[1002]).toEqual(messageItem(2002, "corrected"));
+  expect(result.current.items.at(-1)).toBe(old.at(-1));
+  await act(() => result.current.loadMore());
+  expect(get).toHaveBeenLastCalledWith("t1", 2398, 200, SIGNAL);
+});
+
+it("ignores a queued load-more callback after closing the reader", async () => {
+  const getTaskActivity = vi.fn(async () => activityPage([item(0)], 0));
+  const clientRef = { current: activityClient({ getTaskActivity }) };
+  const { result, unmount } = renderHook(() => useTaskActivity({ taskId: "t1", clientRef }));
+  await act(() => result.current.retry());
+  const queued = result.current.loadMore;
+  unmount();
+  await queued();
+  expect(getTaskActivity).toHaveBeenCalledOnce();
+});

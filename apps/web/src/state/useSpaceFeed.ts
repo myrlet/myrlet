@@ -3,6 +3,7 @@ import type { HubClient } from "../api/client";
 import type { SpaceMessage } from "../api/types";
 import { describeHubError } from "../api/errors";
 import { HubApiError } from "../api/http";
+import { sameJson } from "./sameJson";
 
 const empty = { messages: [] as SpaceMessage[], cursor: null as string | null, error: "", unavailable: false, ready: false };
 
@@ -32,8 +33,10 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
       const byId = new Map((gap ? [] : prior.messages).map(m => [m.id, m]));
       for (const m of messages) byId.set(m.id, m);
       const list = [...byId.values()].sort((a,b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id));
-      return { ...empty, client, space, ready: true, messages: list,
-        cursor: older || gap || !prior.ready ? cursor ?? null : prior.cursor };
+      const nextCursor = older || gap || !prior.ready ? cursor ?? null : prior.cursor;
+      // Polling an unchanged head must not invalidate every Dispatch consumer.
+      if (prior.ready && !prior.error && prior.cursor === nextCursor && sameJson(prior.messages, list)) return prev;
+      return { ...empty, client, space, ready: true, messages: list, cursor: nextCursor };
     });
   }, [client, space]);
   const load = useCallback(async (before: string | null = null) => {

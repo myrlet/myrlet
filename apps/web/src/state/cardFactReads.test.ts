@@ -224,3 +224,24 @@ it("rejects a late settled reply even when the next snapshot shares its timestam
     reads.dispose();
   }
 });
+
+it("publishes selected card facts only when their contents change, even at the same timestamp", async () => {
+  const publish = vi.fn();
+  const reads = createCardFactReads({} as HubClient, publish);
+  const task = makeTaskRecord("t", { updatedAtMs: 2 });
+  const update = async (record: typeof task) => {
+    reads.update([], new Set(), "t", record, []);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  };
+  try {
+    await update(task);
+    await update(structuredClone(task));
+    expect(publish).toHaveBeenCalledOnce();
+    await update({ ...task, deliverable: { ...task.deliverable,
+      links: [{ id: "pr", title: null, url: "https://github.com/example/project/pull/29" }] } });
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(publish.mock.calls[1][0].get("t").links[0].shortLabel).toBe("PR #29");
+  } finally {
+    reads.dispose();
+  }
+});

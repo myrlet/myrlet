@@ -21,7 +21,7 @@ import { useToasts } from "./state/useToasts";
 export default function App() {
   const hub = useHub();
   const appearance = useAppearance();
-  const { toasts, dismissToast, pauseToast, resumeToast, notify } = useToasts();
+  const { toasts, dismissToast, pauseToast, resumeToast, notify, announced } = useToasts(!!hub.session);
 
   if (!hub.session) {
     if (hub.restoring) {
@@ -77,6 +77,7 @@ export default function App() {
         theme={appearance.theme}
         onChangeTheme={appearance.setTheme}
         notify={notify}
+        announcedNotifications={announced}
       />
       <ToastStack
         toasts={toasts}

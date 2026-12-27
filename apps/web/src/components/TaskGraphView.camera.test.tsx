@@ -126,3 +126,30 @@ describe("TaskGraphView camera rendering", () => {
     expect(layerRenders.edges).toBe(0);
   });
 });
+
+it("skips the large-board card layer until the visible node set actually changes", async () => {
+  const tasks = Array.from({ length: 240 }, (_, i) => makeSnapshot(`sample-${i}`));
+  const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
+  const view = render(<TaskGraphView tasks={tasks} allTasks={tasks} workers={[]} filterActive={false}
+    activeStatusLabel={null} scopeKey="large" onClearFilter={NOOP} onSelectTask={NOOP}
+    onClearSelection={NOOP} controlsRef={controls} />);
+  const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
+  stageSize(stage);
+  act(() => window.dispatchEvent(new Event("resize")));
+  await settle(32);
+  act(() => controls.current?.resetZoom());
+  await settle(220);
+  const visible = () => Array.from(stage.querySelectorAll<HTMLElement>(".atlas-node"), n => n.dataset.taskId);
+  const initial = visible();
+  expect(initial.length).toBeGreaterThan(0);
+  expect(initial.length).toBeLessThan(tasks.length);
+  layerRenders.cards = 0;
+  const before = transformOf(view.container);
+  wheel(stage, { deltaY: 1 });
+  expect(transformOf(view.container)).not.toBe(before);
+  expect(visible()).toEqual(initial);
+  expect(layerRenders.cards).toBe(0);
+  wheel(stage, { deltaY: 1600 });
+  expect(visible()).not.toEqual(initial);
+  expect(layerRenders.cards).toBeGreaterThan(0);
+});

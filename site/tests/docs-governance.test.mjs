@@ -593,12 +593,20 @@ test('the MCP tool catalog matches architecture and Owner guides', async () => {
 
 });
 
+const retiredSpec = /\b(?:openapi\.ya?ml|docs\/api\/openapi)\b/i;
+
+test('distinguishes retired spec references from general OpenAPI prose', () => {
+  assert.match('[spec](../api/openapi.yaml#tasks)', retiredSpec);
+  assert.match('href="/docs/api/openapi"', retiredSpec);
+  assert.doesNotMatch('No published OpenAPI specification. See OpenAPI', retiredSpec);
+});
+
 test('removed OpenAPI spec references do not remain in documentation or the landing page', async () => {
   const files = [...(await markdownFiles(repoRoot)), path.join(repoRoot, 'site/index.html')];
   const errors = [];
   for (const file of files) {
     const text = await readFile(file, 'utf8');
-    if (/openapi(?:\.ya?ml)?|docs\/api\/openapi/i.test(text)) {
+    if (retiredSpec.test(text)) {
       errors.push(path.relative(repoRoot, file));
     }
   }
@@ -606,14 +614,7 @@ test('removed OpenAPI spec references do not remain in documentation or the land
 });
 
 test('MCP initialize guidance to read Space memory and board is documented', async () => {
-  for (const source of [
-    'apps/hub/src/mcp/mod.rs',
-    'apps/cli/src/commands/mcp/mod.rs',
-  ]) {
-    const code = await readFile(path.join(repoRoot, source), 'utf8');
-    assert.match(code, /doc:space:<space>:memory/, `${source} lost memory guidance`);
-    assert.match(code, /doc:space:<space>:board/, `${source} lost board guidance`);
-  }
+  // The Hub and CLI MCP suites exercise the actual initialize replies.
   for (const doc of [
     'docs/architecture/hub-api.md',
     'docs/architecture/platform.md',
@@ -656,6 +657,7 @@ test('owner guides and landing page cover read-only Schedules and CLI maintenanc
   }
   assert.match(readme, /Web UI monitors Schedules read-only/);
   assert.match(landing, /Space Memory and Board/);
+  assert.match(landing, /Remote MCP supports optional OAuth 2\.1/);
   assert.match(landing, /Task and Schedule monitor/);
 });
 

@@ -1099,7 +1099,7 @@ export interface DocumentRevisionsResponse {
 
 type MessageSenderKind = "task" | "owner" | "admin";
 type MessageVisibility = "space" | "inbox_only";
-type ChatDeliveryOutcome = "appended" | "skipped_finished" | "inbox" | "rate_limited" | "rejected";
+type ChatDeliveryOutcome = "appended" | "skipped_finished" | "attention" | "inbox" | "rate_limited" | "rejected";
 
 interface ChatDelivery {
   target: string;

@@ -8,8 +8,10 @@
 
 import type { HubClient } from "../api/client";
 import type { ActivityItem, TaskActivityResponse } from "../api/types";
+import { sameJson } from "./sameJson";
 
 export const PAGE_SIZE = 200;
+const MAX_REFRESH_PAGE = 1000;
 
 /** One Activity range plus the cursor needed to fetch the next page. */
 export interface LoadedActivity {
@@ -66,8 +68,14 @@ export async function readLoadedRange(
   const items: ActivityItem[] = [];
   let after: number | null = null;
   let extending = through === undefined;
+  let priorIndex = 0;
   while (true) {
-    const page: TaskActivityResponse = await client.getTaskActivity(taskId, after, PAGE_SIZE, signal);
+    // Batch only already-loaded history. The first read and live extension stay
+    // at 200; byte-limited replies still advance by the Hub's actual cursor.
+    const remaining = (previous?.items.length ?? 0) - items.length;
+    const fullPages = Math.floor(remaining / PAGE_SIZE);
+    const limit = Math.min(MAX_REFRESH_PAGE, Math.max(1, fullPages) * PAGE_SIZE);
+    const page: TaskActivityResponse = await client.getTaskActivity(taskId, after, limit, signal);
     const next = page.nextSeq;
     if (page.truncated && (next === null || next <= (after ?? -1))) {
       throw new Error("The Activity page did not advance.");
@@ -76,7 +84,11 @@ export async function readLoadedRange(
       if (previous?.hasMore && through !== undefined && item.seq > through) {
         return { client, taskId, items, nextAfter: through, hasMore: true };
       }
-      items.push(item);
+      // A late arrival may shift every subsequent row. Preserve unchanged row
+      // identities for ActivityRow without skipping any same-seq corrections.
+      const prior = previous?.items[priorIndex];
+      if (prior?.seq === item.seq) priorIndex++;
+      items.push(prior?.seq === item.seq && sameJson(prior, item) ? prior : item);
     }
     if (!page.truncated || next === null || extending || (previous?.hasMore && next === through)) {
       return { client, taskId, items, nextAfter: next, hasMore: page.truncated };

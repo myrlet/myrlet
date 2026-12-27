@@ -28,27 +28,35 @@ export interface ClassifiedLink extends LinkMetadata {
   readonly kind: LinkKind;
   readonly shortLabel: string;
   readonly fullLabel: string;
-  /** Lowercase repository/path key for PR review correlation, when applicable. */
+  /** Lowercase repository/path key (GitHub.com is the implicit host) for PR review correlation, when applicable. */
   readonly key: string | null;
 }
 
 const GENERIC_TITLES = /^(?:PR|MR|issue|commit|link|file|document)$/i;
 
+// GitLab's explicit /-/ separator lets us keep nested project namespaces
+// without treating arbitrary nested pages as repository links.
+function repositoryMatch(path: string) {
+  return path.match(/^\/([^/]+\/[^/]+(?:\/[^/]+)*)\/-\/(merge_requests|issues)\/(\d+)(?:\/|$)/)
+    ?? path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)(?:\/|$)/);
+}
+
 function classifyParsed(url: URL): Pick<ClassifiedLink, "kind" | "shortLabel" | "fullLabel" | "key"> {
   const host = url.hostname.toLowerCase();
   const github = host === "github.com";
   const codeHost = github || host === "gitlab.com";
+  const hostPrefix = github && !url.port ? "" : `${url.host}/`;
   const path = url.pathname;
   /* Recognize repository paths on arbitrary hosts (GitHub Enterprise, self-hosted
      GitLab, Gitea/Forgejo) so self-hosted links keep their semantic kind. */
-  const match = path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)(?:\/|$)/);
+  const match = repositoryMatch(path);
   if (match) {
     const [, repo, operation, number] = match;
     if (operation === "issues") {
       return {
         kind: github ? "github_issue" : "issue",
         shortLabel: `Issue #${number}`,
-        fullLabel: `${repo} #${number}`,
+        fullLabel: `${hostPrefix}${repo} #${number}`,
         key: null,
       };
     }
@@ -56,11 +64,11 @@ function classifyParsed(url: URL): Pick<ClassifiedLink, "kind" | "shortLabel" | 
     return {
       kind: github ? "github_pr" : "pull_request",
       shortLabel: merge ? `MR !${number}` : `PR #${number}`,
-      fullLabel: merge ? `${repo} !${number}` : `${repo} #${number}`,
-      key: `${repo}/${operation}/${number}`.toLowerCase(),
+      fullLabel: merge ? `${hostPrefix}${repo} !${number}` : `${hostPrefix}${repo} #${number}`,
+      key: `${hostPrefix}${repo}/${operation}/${number}`.toLowerCase(),
     };
   }
-  const commit = path.match(/\/commit\/([0-9a-f]{7,64})\/?$/i);
+  const commit = path.match(/^\/[^/]+\/[^/]+\/(?:[^/]+\/)*commit\/([0-9a-f]{7,64})\/?$/i);
   if (commit) {
     const short = commit[1].slice(0, 12);
     return { kind: "commit", shortLabel: short, fullLabel: short, key: null };
@@ -116,15 +124,9 @@ export function classifyLink(link: LinkMetadata): ClassifiedLink | null {
 export function linkTitle(link: ClassifiedLink): string {
   const clean = (link.title ?? "").trim().replace(/\s+/g, " ");
   if (clean && clean !== link.url && !GENERIC_TITLES.test(clean)) return clean;
+  if (link.kind === "github_pr" || link.kind === "pull_request" ||
+      link.kind === "github_issue" || link.kind === "issue") return link.shortLabel;
   const url = new URL(link.url);
-  const match = url.pathname.match(/\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)\/?$/);
-  if (match) {
-    return match[1] === "issues"
-      ? `Issue #${match[2]}`
-      : match[1] === "pull" || match[1] === "pulls"
-        ? `PR #${match[2]}`
-        : `MR !${match[2]}`;
-  }
   const part = url.pathname.split("/").filter(Boolean).pop();
   if (link.kind === "commit") return (part ?? url.hostname).slice(0, 12);
   return part || url.hostname;
@@ -152,8 +154,8 @@ export function linkRepoLabel(link: ClassifiedLink): string {
   const repoLink = link.kind === "github_pr" || link.kind === "github_issue"
     || link.kind === "pull_request" || link.kind === "issue" || link.kind === "commit";
   if (codeHost || repoLink) {
-    const repo = url.pathname.split("/").filter(Boolean).slice(0, 2).join("/");
-    if (repo) return repo;
+    const repo = repositoryMatch(url.pathname)?.[1] ?? url.pathname.split("/").filter(Boolean).slice(0, 2).join("/");
+    if (repo) return url.host === "github.com" ? repo : `${url.host}/${repo}`;
   }
   return url.hostname;
 }

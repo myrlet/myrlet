@@ -204,6 +204,7 @@ export function useHub() {
   const {
     activityHint,
     noteActivityHint,
+    flushActivityHint,
     noteActivityReconnect,
     resetActivityHints,
   } = useActivityHints({ selectedIdRef, unmountedRef });
@@ -245,9 +246,10 @@ export function useHub() {
       refreshTimerRef.current = null;
       const pending = refreshIntentRef.current;
       refreshIntentRef.current = NO_REFRESH;
+      flushActivityHint();
       void refreshAll(pending);
     }, REFRESH_DEBOUNCE_MS);
-  }, [refreshAll]);
+  }, [flushActivityHint, refreshAll]);
 
   const handleEvent = useCallback(
     (envelope: HubStreamEvent) => {

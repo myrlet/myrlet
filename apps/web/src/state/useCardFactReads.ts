@@ -6,6 +6,12 @@ import { createCardFactReads, type CardFactsMap, type CardRoundsMap } from "./ca
 const EMPTY: CardFactsMap = new Map();
 const NO_ROUNDS: CardRoundsMap = new Map();
 
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>) {
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
 /** A single observer covers the transformed canvas, worker lanes and compact rows. */
 function useVisibleCards() {
   const elements = useRef(new Map<HTMLElement, boolean>());
@@ -23,7 +29,8 @@ function useVisibleCards() {
         ids.add(element.dataset.taskId);
         if (element.dataset.density === "expanded" && !element.inert) expanded.add(element.dataset.taskId);
       }
-      setCards({ ids, expanded });
+      setCards(previous => sameIds(previous.ids, ids) && sameIds(previous.expanded, expanded)
+        ? previous : { ids, expanded });
     });
   }, []);
   const observeCard = useCallback(
@@ -33,7 +40,8 @@ function useVisibleCards() {
       elements.current.set(node, fallback);
       if (fallback) refresh();
       else {
-        observer.current ??= new IntersectionObserver((entries) => {
+        observer.current ??= new IntersectionObserver((entries, source) => {
+          if (observer.current !== source) return;
           for (const entry of entries) {
             const element = entry.target as HTMLElement;
             if (elements.current.has(element)) elements.current.set(element, entry.isIntersecting);
@@ -99,18 +107,19 @@ export function useCardFactReads(
       invalidateCardsRef.current = null;
     };
   }, [reads, invalidateCardsRef]);
+  // Viewport changes don't change the out-of-view failure/PR sample.
+  const recentFinished = useMemo(() => tasks.filter(t => t.status === "finished" && !t.archivedAtMs)
+    .sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 12), [tasks]);
   useLayoutEffect(() => {
     // SnapshotTaskSummary in #404 omits handles. Share the bounded card queue with Chat.
     const demand = new Set(cards.ids);
-    // A small recent terminal sample supplies reported failures and PR links outside the viewport.
-    for (const t of tasks.filter(t => t.status === "finished" && !t.archivedAtMs)
-      .sort((a,b) => b.updatedAtMs - a.updatedAtMs).slice(0, 12)) demand.add(t.id);
+    for (const t of recentFinished) demand.add(t.id);
     if (chatSpace) for (const task of tasks) {
       if (task.spaceId === chatSpace && task.status !== "finished" &&
           task.status !== "cancelled" && task.handle === undefined) demand.add(task.id);
     }
     reads?.update(tasks, demand, readingId, selected, tree, cards.expanded);
-  }, [reads, tasks, cards, readingId, selected, tree, revision, chatSpace]);
+  }, [reads, tasks, cards, readingId, selected, tree, revision, chatSpace, recentFinished]);
   return {
     observeCard,
     factsById: loaded?.client === client ? loaded.facts : EMPTY,
