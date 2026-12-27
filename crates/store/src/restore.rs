@@ -409,3 +409,18 @@ fn rollback_swap(
 fn injected_failure() -> RestoreError {
     RestoreError::Io(io::Error::other("injected restore install failure"))
 }
+
+#[test]
+fn replacing_an_ancestor_invalidates_the_verified_target() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent");
+    let target = parent.join("target");
+    fs::create_dir_all(&target).unwrap();
+    let expected = fs::metadata(&target).unwrap();
+    fs::rename(&parent, root.path().join("previous")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    assert!(matches!(
+        verify_target_identity(&target, &expected),
+        Err(RestoreError::InvalidTarget(_))
+    ));
+}
