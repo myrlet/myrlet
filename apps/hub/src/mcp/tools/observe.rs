@@ -167,13 +167,9 @@ impl AttentionWatcher {
         let mut mentions = Vec::new();
         for space_id in spaces {
             let key = space_id.as_str().to_owned();
-            let Some(baseline) = self.chat_baselines.get(&key).cloned() else {
-                // A Space created after the baseline starts armed at its newest message
-                // instead of replaying its existing history as new attention.
-                let newest = newest_space_message(state, &space_id).await?;
-                self.chat_baselines.insert(key, newest);
-                continue;
-            };
+            // The baseline covered the entire catalog. A Space added since then had no
+            // previous messages, just like an initially empty Space.
+            let baseline = self.chat_baselines.get(&key).and_then(Option::as_ref);
             let mut before: Option<SpaceMessageCursor> = None;
             let mut newest: Option<(i64, String)> = None;
             loop {
@@ -196,7 +192,7 @@ impl AttentionWatcher {
                 }
                 let mut reached_baseline = false;
                 for message in &page.messages {
-                    if !is_newer_space_message(message, baseline.as_ref()) {
+                    if !is_newer_space_message(message, baseline) {
                         reached_baseline = true;
                         break;
                     }
@@ -221,7 +217,7 @@ impl AttentionWatcher {
                 before = Some(next);
             }
             if let Some(newest) = newest {
-                if baseline.as_ref().is_none_or(|baseline| {
+                if baseline.is_none_or(|baseline| {
                     (newest.0, newest.1.as_str()) > (baseline.0, baseline.1.as_str())
                 }) {
                     self.chat_baselines.insert(key, Some(newest));
@@ -444,4 +440,45 @@ pub(super) async fn owner_brief(
         pending_inbox,
     );
     text(&brief)
+}
+
+#[tokio::test]
+async fn a_new_space_reports_its_first_mention_once_without_replaying_history() {
+    let home = tempfile::tempdir().unwrap();
+    let config = crate::config::HubConfig::load(Some(home.path())).unwrap();
+    let state = HubState::new(
+        config,
+        std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
+    );
+    let post = |space: &str| {
+        crate::http::chat::create_space_message(
+            &state,
+            super::coordinator(),
+            format!("mention-{space}"),
+            SpaceId::new(space),
+            protocol::CreateSpaceMessageRequest {
+                markdown: "please check @owner".into(),
+                from_task_id: None,
+                decision: None,
+            },
+            None,
+        )
+    };
+    post("general").await.unwrap();
+    let mut watcher = AttentionWatcher::baseline(&state, None).await.unwrap();
+    state
+        .store
+        .create_space(
+            protocol::CreateSpaceRequest {
+                id: SpaceId::new("ops"),
+                name: "Operations".into(),
+            },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let first = post("ops").await.unwrap();
+    let mentions = watcher.poll_chat(&state).await.unwrap();
+    assert_eq!(mentions, [WatchChatMention::from(first)]);
+    assert!(watcher.poll_chat(&state).await.unwrap().is_empty());
 }
