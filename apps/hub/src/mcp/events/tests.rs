@@ -578,7 +578,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         assert_eq!(response["error"]["code"], EVENT_ERROR_FORBIDDEN, "{method}");
     }
 
-    enroll_worker(&test.state.store, ADMIN_WORKER_ID).await;
     let secret = signing_secret(7);
     let valid = subscribe_params(
         "inbox.attention_required",
@@ -586,19 +585,6 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         mock.url(),
         &secret,
     );
-    let worker_filtered = call(
-        &test.state,
-        &test.admin,
-        "events/subscribe",
-        subscribe_params(
-            "worker.offline",
-            json!({ "worker_id": ADMIN_WORKER_ID }),
-            mock.url(),
-            &signing_secret(8),
-        ),
-    )
-    .await;
-    assert!(worker_filtered.get("error").is_none(), "{worker_filtered}");
     let mut with_cursor = valid.clone();
     with_cursor["cursor"] = json!("token");
     let mut with_max_age = valid.clone();
@@ -678,6 +664,20 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
     }
     assert_eq!(mock.hits(), 0);
 
+    enroll_worker(&test.state.store, ADMIN_WORKER_ID).await;
+    let worker_filtered = call(
+        &test.state,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "worker.offline",
+            json!({ "worker_id": ADMIN_WORKER_ID }),
+            mock.url(),
+            &signing_secret(8),
+        ),
+    )
+    .await;
+    assert!(worker_filtered.get("error").is_none(), "{worker_filtered}");
     let default_ttl = call(&test.state, &test.admin, "events/subscribe", valid.clone()).await;
     assert!(default_ttl.get("error").is_none(), "{default_ttl}");
     let id = default_ttl["result"]["id"].as_str().unwrap().to_owned();
