@@ -303,6 +303,23 @@ describe("ActivityTabView typed-kind support and raw archive download", () => {
     expect(screen.getByRole("button", { name: "Expand all" })).toBeTruthy();
   });
 
+  it("keeps Escape inside search when tabbing through the reset and close buttons", () => {
+    renderFinishedActivity("search-escape", allKinds, allKinds.length);
+    selectFilter("tools");
+    fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "cargo" } });
+    const reset = screen.getByRole("button", { name: "Reset Activity search and filter" });
+    reset.focus();
+    fireEvent.keyDown(reset, { key: "Escape" });
+    expect(document.activeElement).toBe(search);
+    expect(filterSelect().value).toBe("tools");
+    const close = screen.getByRole("button", { name: "Close search" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Search Activity" }));
+  });
+
   it("searches typed fields such as tool input, tool output, and background task descriptions", () => {
     const { container } = renderFinishedActivity("task-search", allKinds, allKinds.length);
     fireEvent.click(screen.getByRole("button", { name: "Search Activity" }));

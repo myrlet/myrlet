@@ -123,6 +123,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     if (typeof window === "undefined" || !task || !mode) return;
     try {
       const url = new URL(window.location.href);
+      if (url.searchParams.get("task") !== task.id) return;
       if (mode === "Activity") url.searchParams.set("tab", "activity");
       else url.searchParams.delete("tab");
       if (selectedRound != null && selectedRound > 0) url.searchParams.set("round", String(selectedRound));
