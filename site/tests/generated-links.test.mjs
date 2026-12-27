@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const siteRoot = fileURLToPath(new URL('..', import.meta.url));
+const { siteOrigin } = JSON.parse(await readFile(path.join(siteRoot, 'docs-config.json'), 'utf8'));
 const docsRoot = path.join(siteRoot, 'docs');
 
 const attribute = /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
@@ -54,7 +55,7 @@ async function anchorsFor(target) {
 
 async function resolveTarget(pageFile, rawPath) {
   const decoded = decodeEntities(rawPath).split('?')[0];
-  let target = path.resolve(path.dirname(pageFile), decoded);
+  let target = decoded.startsWith('/') ? path.resolve(siteRoot, `.${decoded}`) : path.resolve(path.dirname(pageFile), decoded);
   let info = null;
   if (decoded.endsWith('/')) {
     // `./` and `../` are directory references served by their `index.html`.
@@ -103,12 +104,13 @@ test(
   },
   async () => {
     const errors = [];
-    for (const name of ['index.html', ...pages.map(page => `docs/${page}`)]) {
+    for (const name of ['index.html', '404.html', ...pages.map(page => `docs/${page}`)]) {
       const pageFile = path.join(siteRoot, name);
       const html = await readFile(pageFile, 'utf8');
       const pageAnchors = await anchorsFor(pageFile);
       for (const match of html.matchAll(attribute)) {
-        const value = decodeEntities(match[1] ?? match[2] ?? '').trim();
+        let value = decodeEntities(match[1] ?? match[2] ?? '').trim();
+        if (siteOrigin && value.startsWith(`${siteOrigin}/`)) value = value.slice(siteOrigin.length);
         if (!value || isExternal(value)) continue;
         const [rawPath, hash = ''] = value.split('#');
         let anchor = '';
