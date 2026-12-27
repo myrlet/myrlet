@@ -281,9 +281,9 @@ impl ReasoningData {
     /// Re-fit `text` to at most `raw_budget` UTF-8 bytes while preserving the original text's
     /// head and tail and a single truncation marker.
     ///
-    /// Returns `false` when the budget cannot even hold the explicit marker. An already
-    /// bounded preview is split back into its retained head and tail before re-rendering, so
-    /// repeated guardrail passes never double-mark.
+    /// Returns `false` when the budget cannot even hold the explicit marker. Try each
+    /// budget on a fresh clone of the [`Self::bound_text`] result: only text that
+    /// exceeded the Worker limit can carry a truncation marker at this point.
     pub fn fit_text(&mut self, raw_budget: usize) -> bool {
         let Some(current) = self.text.as_ref() else {
             return true;
@@ -312,8 +312,8 @@ impl ReasoningData {
 
     fn fit_sources<'a>(&'a self, current: &'a str) -> (&'a str, &'a str, u64) {
         match split_output_preview(current, None) {
-            Some((head, tail, original)) => (head, tail, original),
-            None => (current, current, current.len() as u64),
+            Some(preview) if preview.2 > MAX_REASONING_TEXT_BYTES as u64 => preview,
+            _ => (current, current, current.len() as u64),
         }
     }
 }

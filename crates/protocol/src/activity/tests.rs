@@ -539,6 +539,20 @@ fn tool_output_preview_bounds_a_100kb_output() {
 }
 
 #[test]
+fn reasoning_refit_treats_a_short_centered_marker_as_literal() {
+    let side = "\u{1b}".repeat(2_000);
+    let original = format!("{side}\n... [truncated 123 bytes] ...\n{side}");
+    assert!(original.len() < MAX_REASONING_TEXT_BYTES);
+    assert!(serde_json::to_string(&original).unwrap().len() > MAX_REASONING_TEXT_BYTES);
+    let mut data = completed_reasoning(&original);
+    data.bound_text();
+    assert!(data.fit_text(512));
+    let fitted = data.text.unwrap();
+    let (_, _, size) = split_output_preview(&fitted, None).unwrap();
+    assert_eq!(size, original.len() as u64);
+}
+
+#[test]
 fn reasoning_refit_ignores_an_incidental_marker_in_the_retained_head() {
     let marker = "\n... [truncated 123 bytes] ...\n";
     let original = format!("HEAD{marker}{}TAIL", "\u{1b}".repeat(16_000));
