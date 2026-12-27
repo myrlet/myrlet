@@ -94,7 +94,7 @@ async function flow(name, names, run) {
 await flow('home', 'topology active indicators history', async check => {
   await load();
   const filter = button('Filter Tasks');
-  await check('topology', { panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
+  await check('topology', { typography: '.dock-badge', panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
     text: compact ? '.atlas-compact-title' : '.triage-title' });
   const point = await page.evaluate(selector => {
     const box = document.querySelector(selector).getBoundingClientRect();
@@ -135,7 +135,7 @@ await flow('lanes', 'worker staging timeline cursor hover fleet', async check =>
   await text('Timeline');
   await ready('.timeline-scrub input');
   const wave = { panel: '.timeline-wave', hit: '.timeline-scrub input', text: '.timeline-readout strong' };
-  await check('timeline', wave);
+  await check('timeline', { ...wave, typography: '.timeline-anchor, .timeline-readout, .timeline-axis time:first-child' });
   await act('focus', wave.hit);
   await key('Home');
   await key('PageUp');
@@ -252,7 +252,7 @@ await flow('task', 'overview rounds artifact stream waterfall trace', async chec
   await ready('.task-workbench');
   await click('[role=tab]:has-text("Overview")');
   await ready('.round-compare-panel');
-  await check('overview', { panel: ['.task-workbench', '.bench-reader[aria-label=Overview]'], hit: [close, '.round-compare-panel summary'], motion: '.task-workbench' });
+  await check('overview', { typography: '.bench-file small, .context-round-dur', panel: ['.task-workbench', '.bench-reader[aria-label=Overview]'], hit: [close, '.round-compare-panel summary'], motion: '.task-workbench' });
   await click('.round-compare-panel summary');
   await ready('.round-compare-panel[open]');
   await check('rounds', { panel: '.round-matrix', hit: '.round-matrix button:first-of-type', text: '.round-matrix strong', motion: '.round-matrix' },
@@ -352,7 +352,7 @@ await flow('map', 'locate', async check => {
 await flow('workers', 'collapse jump', async check => {
   await load('workers');
   await click('.fleet-fold >> nth=0');
-  await check('collapse', { panel: '.fleet-groups', hit: ['.fleet-jump', '.fleet-fold'] },
+  await check('collapse', { panel: '.fleet-groups', typography: '.fleet-fold, .fleet-jump', hit: ['.fleet-jump', '.fleet-fold'] },
     () => document.querySelectorAll('.worker-section').length === 1, '.worker-section expected only offline worker');
   await click('.fleet-jump');
   await ready('.fleet-jump-menu');

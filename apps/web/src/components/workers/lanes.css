@@ -400,7 +400,7 @@
   .slot-title { grid-column: 1 / -1; }
 }
 .timeline-stale { color: var(--text-muted); }
-.timeline-anchor { color: var(--text-secondary); }
+.timeline-anchor { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .timeline-window-note { font-size: var(--type-meta); color: var(--text-muted); padding-block: var(--space-1); }
 
 .timeline-strip:has(.timeline-point) { height: max(var(--control-compact), 1.5em); }
@@ -477,6 +477,7 @@
 .timeline-readout { flex-wrap: wrap; }
 
 .fleet-jump, .fleet-fold, .fleet-jump-menu [role="menuitem"] {
+  font-variant-numeric: tabular-nums;
   display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2);
   min-height: var(--workbench-control-min); color: var(--text-secondary); cursor: pointer;
   font-size: var(--type-fact); border-radius: var(--radius-md);

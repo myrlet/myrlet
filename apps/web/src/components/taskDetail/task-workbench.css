@@ -1257,7 +1257,7 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
   border-radius: var(--radius-md);
 }
 .bench-file:hover { color: var(--text-primary); background: var(--bg-hover); }
-.bench-file small { color: var(--text-muted); white-space: nowrap; font-size: 11px; }
+.bench-file small { font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; font-size: 11px; }
 .bench-file svg { flex: none; }
 .bench .activity-empty { min-height: 180px; display: grid; place-content: center; justify-items: center; color: var(--text-muted); }
 @media (max-width: 1024px) {
