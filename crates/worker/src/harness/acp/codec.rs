@@ -137,7 +137,7 @@ impl Codec {
 
     /// Bind the Session opened by `session/new`; `cwd` is reused by later `session/load`.
     pub fn opened(&mut self, result: &Value, cwd: &Path) -> Option<&str> {
-        let id = text(result, "sessionId")?;
+        let id = text(result, "sessionId").filter(|id| !id.trim().is_empty())?;
         self.session_id = Some(id.to_owned());
         self.cwd = Some(cwd.to_path_buf());
         self.session_id.as_deref()

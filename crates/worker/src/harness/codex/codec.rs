@@ -83,7 +83,10 @@ impl Codec {
 
     /// Bind the opened thread from the `thread/start` result.
     pub fn opened(&mut self, result: &Value) -> Option<&str> {
-        let id = result.get("thread").and_then(|thread| text(thread, "id"))?;
+        let id = result
+            .get("thread")
+            .and_then(|thread| text(thread, "id"))
+            .filter(|id| !id.trim().is_empty())?;
         self.thread_id = Some(id.to_owned());
         self.thread_id.as_deref()
     }

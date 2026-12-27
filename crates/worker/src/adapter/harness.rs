@@ -411,6 +411,13 @@ impl ExecutorAdapter for HarnessCliAdapter {
             timeout,
             on_exit,
         );
+        // The Worker can die after persisting the shim identity but before native
+        // initialization finishes. Keep the watcher and cancellation path above; do not
+        // publish control, replay a prompt, or treat a reachable shim as lost.
+        let Some(codec) = recovered.codec else {
+            tracing::warn!(task = %record.task_id, "watching recovered shim without an open native session");
+            return RecoveryOutcome::Live;
+        };
         self.sessions.start_recovered(NativeResume {
             harness: self.kind.harness(),
             task_id: record.task_id.clone(),
@@ -424,7 +431,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             lifecycle: Some(request.lifecycle),
             activity_boundaries: request.activity_boundaries,
             machine: recovered.machine,
-            codec: recovered.codec,
+            codec,
             replay: recovered.replay,
             follow_offset: recovered.follow_offset,
         });

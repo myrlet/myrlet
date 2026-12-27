@@ -384,6 +384,10 @@ mod tests {
             bad.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
             bad.decode(&json!({"id":2,"result":{}}));
             assert!(bad.into_codec().is_none());
+            let mut blank = new();
+            blank.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
+            blank.decode(&json!({"id":2,"result":{"sessionId":" ","thread":{"id":" "}}}));
+            assert!(blank.into_codec().is_none());
             let mut replay = new();
             replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
             replay.decode(&json!({"id":2,"result":{"sessionId":"s","thread":{"id":"t"}}}));

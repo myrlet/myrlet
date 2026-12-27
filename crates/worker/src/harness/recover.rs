@@ -15,7 +15,7 @@ use super::HarnessKind;
 
 /// What one recovered live execution needs to resume its driver.
 pub(crate) struct RecoveredSurface {
-    pub codec: Codec,
+    pub codec: Option<Codec>,
     pub machine: Machine,
     /// Complete native observations from the durable open-boundary onward, with their exact
     /// `events.jsonl` byte intervals, replayed before live following resumes.
@@ -125,12 +125,7 @@ pub(crate) async fn recover_surface(
         active_children,
     );
     Ok(RecoveredSurface {
-        codec: recovery.into_codec().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "incomplete native handshake in recovered capture",
-            )
-        })?,
+        codec: recovery.into_codec(),
         machine,
         replay,
         follow_offset,

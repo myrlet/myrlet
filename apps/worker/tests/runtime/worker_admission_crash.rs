@@ -135,6 +135,22 @@ async fn kill_during_a_slow_native_open_is_recovered_without_an_unowned_executio
     let (shutdown, rx) = watch::channel(false);
     let worker = tokio::spawn(async move { runtime.run(rx).await });
     hub.complete_restart_handshake().await;
+    let heartbeat = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame().await;
+            if frame["kind"] == "worker.heartbeat" {
+                break frame;
+            }
+        }
+    })
+    .await
+    .expect("heartbeat after adopting the shim");
+    assert!(
+        !heartbeat["payload"]["liveTaskIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == TASK)),
+        "the native handshake did not complete; control is unavailable"
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         support::process_alive(harness_pid),
