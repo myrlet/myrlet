@@ -304,12 +304,10 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tasks_parent ON tasks(parent_task_id);
-CREATE INDEX IF NOT EXISTS idx_tasks_status_created ON tasks(status, created_at_ms);
 -- The claim and wakeup scans order queued Tasks by priority then FIFO arrival; this index
 -- supplies `(priority DESC, created_at_ms ASC, id ASC)` for one status without sorting.
 CREATE INDEX IF NOT EXISTS idx_tasks_queued_order
     ON tasks(status, priority DESC, created_at_ms, id);
-CREATE INDEX IF NOT EXISTS idx_tasks_space ON tasks(space_id);
 -- Readable handles are unique per Space only while the Task is non-terminal.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_space_active_handle
     ON tasks(space_id, handle)

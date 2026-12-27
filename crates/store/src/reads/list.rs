@@ -7,10 +7,11 @@ use protocol::{TaskArchiveFilter, TaskCursor, TaskListQuery, WorkerId};
 
 use crate::error::StoreError;
 use crate::grants;
-use crate::task_row::{summary_row, TaskRow, CLAIM_SUMMARY_COLUMNS, TASK_SUMMARY_COLUMNS};
+use crate::task_row::{summary_row, summary_select, TaskRow};
 
 /// The cursor continuation, applied only to the list page and never to the count.
-const CURSOR_CLAUSE: &str = "(t.created_at_ms < ? OR (t.created_at_ms = ? AND t.id < ?))";
+/// A row-value bound lets SQLite seek both sort keys rather than filter a scanned prefix.
+const CURSOR_CLAUSE: &str = "(t.created_at_ms, t.id) < (?, ?)";
 
 /// Optional user filters over the `tasks` alias `t`, as clauses with their bound values.
 ///
@@ -88,19 +89,7 @@ pub fn list_filtered_task_rows_for(
     worker: Option<&WorkerId>,
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
     let limit = query.limit.unwrap_or(usize::MAX);
-    let (mut clauses, mut values) = base_filter(conn, query, worker)?;
-    if let Some(cursor) = query.cursor.as_deref().and_then(TaskCursor::decode) {
-        clauses.push(CURSOR_CLAUSE.to_string());
-        values.push(cursor.created_at_ms.into());
-        values.push(cursor.created_at_ms.into());
-        values.push(Value::Text(cursor.id.as_str().to_owned()));
-    }
-    values.push(
-        i64::try_from(limit.saturating_add(1))
-            .unwrap_or(i64::MAX)
-            .into(),
-    );
-    let sql = list_sql(&clauses);
+    let (sql, values) = page_query(conn, query, worker)?;
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(values), summary_row)?;
     let mut tasks = Vec::new();
@@ -113,13 +102,28 @@ pub fn list_filtered_task_rows_for(
 }
 
 /// The Task List page statement: user filters plus the cursor continuation, newest first.
-fn list_sql(clauses: &[String]) -> String {
-    format!(
-        "SELECT {TASK_SUMMARY_COLUMNS}, {CLAIM_SUMMARY_COLUMNS} FROM tasks t \
-         LEFT JOIN task_claims c ON c.task_id = t.id{} \
-         ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
-        where_clause(clauses)
-    )
+fn page_query(
+    conn: &Connection,
+    query: &TaskListQuery,
+    worker: Option<&WorkerId>,
+) -> Result<(String, Vec<Value>), StoreError> {
+    let (mut clauses, mut values) = base_filter(conn, query, worker)?;
+    if let Some(cursor) = query.cursor.as_deref().and_then(TaskCursor::decode) {
+        clauses.push(CURSOR_CLAUSE.to_string());
+        values.push(cursor.created_at_ms.into());
+        values.push(Value::Text(cursor.id.as_str().to_owned()));
+    }
+    values.push(
+        i64::try_from(query.limit.unwrap_or(usize::MAX).saturating_add(1))
+            .unwrap_or(i64::MAX)
+            .into(),
+    );
+    let sql = format!(
+        "{}{} ORDER BY t.created_at_ms DESC, t.id DESC LIMIT ?",
+        summary_select(),
+        where_clause(&clauses)
+    );
+    Ok((sql, values))
 }
 
 /// `EXPLAIN QUERY PLAN` for the unfiltered global Task List, the Snapshot read shape.
@@ -128,8 +132,16 @@ fn list_sql(clauses: &[String]) -> String {
 /// `(created_at_ms DESC, id DESC)` order instead of scanning and sorting every Task.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_global_task_list(conn: &Connection) -> Result<Vec<String>, StoreError> {
-    let (clauses, _) = base_filter(conn, &TaskListQuery::default(), None)?;
-    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {}", list_sql(&clauses)))
+    explain_task_list(conn, &TaskListQuery::default())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_task_list(
+    conn: &Connection,
+    query: &TaskListQuery,
+) -> Result<Vec<String>, StoreError> {
+    let (sql, _) = page_query(conn, query, None)?;
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
 
 /// Total Tasks matching the user filters within one Worker's Space read boundary.

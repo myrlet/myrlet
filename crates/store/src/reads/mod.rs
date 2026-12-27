@@ -22,7 +22,7 @@ use crate::inventory;
 use crate::task_row::{list_task_rows, load_task, TaskRow};
 use list::count_filtered_tasks_for;
 #[cfg(any(test, feature = "test-support"))]
-pub use list::{explain_global_task_list, list_filtered_task_rows};
+pub use list::{explain_global_task_list, explain_task_list, list_filtered_task_rows};
 
 /// Largest number of Task IDs bound into one SQL statement.
 ///

@@ -342,3 +342,98 @@ fn an_existing_webhook_and_enrollment_schema_gets_the_extension_columns() {
         .unwrap();
     assert_eq!(legacy, "legacy");
 }
+
+#[test]
+fn a_late_index_failure_rolls_back_the_entire_cutover_then_retries_once() {
+    let conn = legacy_database_with_nullable_task_status();
+    insert_legacy_task(&conn, "shell", None, "shell", 1, None, None);
+    insert_legacy_task(
+        &conn,
+        "child",
+        Some("shell"),
+        "shell",
+        2,
+        Some("queued"),
+        None,
+    );
+    conn.execute_batch(
+        "PRAGMA user_version = 17;
+         CREATE TABLE search_state (value INTEGER);
+         ALTER TABLE admin_credentials DROP COLUMN label;
+         CREATE INDEX idx_tasks_status_created ON tasks(status, created_at_ms);
+         CREATE INDEX idx_tasks_space ON tasks(space_id);
+         CREATE TABLE idx_tasks_status_created_id (conflict INTEGER);",
+    )
+    .unwrap();
+    let indexes = || {
+        conn.prepare(
+            "SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'tasks' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+    };
+    let before = indexes();
+    let error = initialize(&conn, false).unwrap_err();
+    assert!(
+        error.to_string().contains("idx_tasks_status_created_id"),
+        "{error}"
+    );
+    assert!(conn.is_autocommit());
+    assert_eq!(indexes(), before);
+    assert!(table_exists(&conn, "search_state").unwrap());
+    assert!(!table_columns(&conn, "admin_credentials").contains(&"label".to_owned()));
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM tasks WHERE status IS NULL OR parent_task_id = 'shell'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+
+    conn.execute_batch("DROP TABLE idx_tasks_status_created_id")
+        .unwrap();
+    initialize(&conn, false).unwrap();
+    let version = || {
+        conn.query_row("PRAGMA schema_version", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let migrated = version();
+    initialize(&conn, false).unwrap();
+    assert_eq!(version(), migrated, "no DDL on a current catalog");
+    let fresh = Connection::open_in_memory().unwrap();
+    initialize(&fresh, false).unwrap();
+    for name in ["idx_tasks_space_created", "idx_tasks_status_created_id"] {
+        let sql = |db: &Connection| {
+            db.query_row(
+                "SELECT sql FROM sqlite_schema WHERE type='index' AND name=?1",
+                [name],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(sql(&conn), sql(&fresh));
+    }
+    assert!(!indexes().iter().any(|name| matches!(
+        name.as_str(),
+        "idx_tasks_space" | "idx_tasks_status_created"
+    )));
+    assert_eq!(
+        conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        17
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT id FROM tasks WHERE parent_task_id IS NULL AND depth=1",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "child"
+    );
+}

@@ -15,6 +15,12 @@ pub(crate) use catalog::REQUIRED_TABLES;
 const SCHEMA: &str = include_str!("schema/core.sql");
 const MESSAGING: &str = include_str!("schema/messaging.sql");
 
+// The equality prefix serves filters and counts. The suffix matches the descending
+// page order, including multiple Tasks created in the same millisecond.
+const PAGE_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_tasks_space_created ON tasks(space_id, created_at_ms, id);
+    CREATE INDEX IF NOT EXISTS idx_tasks_status_created_id ON tasks(status, created_at_ms, id);";
+
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
@@ -51,6 +57,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(MESSAGING)?;
+    tx.execute_batch(PAGE_INDEXES)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.

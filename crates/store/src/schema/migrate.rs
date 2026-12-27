@@ -2,15 +2,25 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Transaction};
 
 use super::catalog::column_exists;
+use super::PAGE_INDEXES;
 
+/// No earlier cutover may commit if a later one fails. Journal mode changes only
+/// after commit, never inside a SQLite transaction.
 pub(super) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    drop_legacy_search_schema(conn)?;
-    cutover_legacy_coordination_rows(conn)?;
-    cutover_admin_credential_columns(conn)?;
-    ensure_extension_columns(conn)
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(LEGACY_SEARCH_DROP)?;
+    cutover_legacy_coordination_rows(&tx)?;
+    ensure_extension_columns(&tx)?;
+    tx.execute_batch(PAGE_INDEXES)?;
+    // Both old indexes are strict prefixes of the replacements.
+    tx.execute_batch(
+        "DROP INDEX IF EXISTS idx_tasks_space;
+         DROP INDEX IF EXISTS idx_tasks_status_created;",
+    )?;
+    tx.commit()
 }
 
 /// Drop obsolete full-text search tables and synchronization triggers from a recognized
@@ -32,48 +42,14 @@ DROP TABLE IF EXISTS document_search;
 DROP TABLE IF EXISTS search_state;
 "#;
 
-fn drop_legacy_search_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(LEGACY_SEARCH_DROP)?;
-    tx.commit()
-}
-
-/// Add the scoped-credential columns to a recognized database created by the immediately
-/// preceding pre-release schema. Both additions happen in one transaction, so an error
-/// never leaves a half-migrated `admin_credentials` table.
-fn cutover_admin_credential_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let mut columns = HashSet::new();
-    {
-        let mut stmt = conn.prepare("PRAGMA table_info(admin_credentials)")?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
-        for row in rows {
-            columns.insert(row?);
-        }
-    }
-    if columns.contains("tier") && columns.contains("label") {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    if !columns.contains("tier") {
-        tx.execute_batch(
-            "ALTER TABLE admin_credentials ADD COLUMN tier TEXT NOT NULL DEFAULT 'admin' \
-             CHECK (tier IN ('admin', 'owner', 'readonly'))",
-        )?;
-    }
-    if !columns.contains("label") {
-        tx.execute_batch("ALTER TABLE admin_credentials ADD COLUMN label TEXT")?;
-    }
-    tx.commit()
-}
-
 /// Remove legacy Coordination Group shell rows (`status IS NULL`) from an existing Hub
 /// database in one transaction, promoting their children to the nearest surviving ancestor.
 ///
 /// Coordination Groups had no execution state, claim, Round, dependency, or deliverable, so
 /// deleting the shell rows and recomputing the surviving children's tree position is enough
 /// to keep the Task Tree consistent under the unified ten-status model.
-fn cutover_legacy_coordination_rows(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let has_legacy: bool = conn.query_row(
+fn cutover_legacy_coordination_rows(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    let has_legacy: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE status IS NULL)",
         [],
         |row| row.get(0),
@@ -104,7 +80,6 @@ fn cutover_legacy_coordination_rows(conn: &Connection) -> Result<(), rusqlite::E
         }
         None
     }
-    let tx = conn.unchecked_transaction()?;
     let mut tasks: HashMap<String, StoredTask> = HashMap::new();
     {
         let mut stmt = tx
@@ -131,26 +106,18 @@ fn cutover_legacy_coordination_rows(conn: &Connection) -> Result<(), rusqlite::E
             );
         }
     }
-    let survivors: Vec<String> = tasks
+    let new_parents: HashMap<_, _> = tasks
         .iter()
         .filter(|(_, task)| !task.legacy)
-        .map(|(id, _)| id.clone())
+        .map(|(id, task)| (id.as_str(), effective_parent(task.parent.clone(), &tasks)))
         .collect();
-    let new_parents: HashMap<String, Option<String>> = survivors
-        .iter()
-        .map(|id| {
-            (
-                id.clone(),
-                effective_parent(tasks[id].parent.clone(), &tasks),
-            )
-        })
-        .collect();
-    for id in &survivors {
+    for (id, task) in tasks.iter().filter(|(_, task)| !task.legacy) {
         let mut root = id.clone();
         let mut depth = 1_i64;
         let mut seen = HashSet::from([id.clone()]);
-        let mut parent = new_parents.get(id).cloned().flatten();
-        while let Some(parent_id) = parent {
+        let parent = new_parents.get(id.as_str()).cloned().flatten();
+        let mut ancestor = parent.clone();
+        while let Some(parent_id) = ancestor {
             if !seen.insert(parent_id.clone()) {
                 root = id.clone();
                 depth = 1;
@@ -158,10 +125,8 @@ fn cutover_legacy_coordination_rows(conn: &Connection) -> Result<(), rusqlite::E
             }
             root = parent_id.clone();
             depth += 1;
-            parent = new_parents.get(&parent_id).cloned().flatten();
+            ancestor = new_parents.get(parent_id.as_str()).cloned().flatten();
         }
-        let task = &tasks[id];
-        let parent = new_parents.get(id).cloned().flatten();
         if task.parent == parent && task.root == root && task.depth == depth {
             continue;
         }
@@ -176,24 +141,32 @@ fn cutover_legacy_coordination_rows(conn: &Connection) -> Result<(), rusqlite::E
         [],
     )?;
     tx.execute("DELETE FROM tasks WHERE status IS NULL", [])?;
-    tx.commit()
+    Ok(())
 }
 
 /// Add columns introduced after a pre-release database was created. Existing rows keep
 /// their data, and a current database is left unchanged.
-fn ensure_extension_columns(conn: &Connection) -> Result<(), rusqlite::Error> {
-    let tx = conn.unchecked_transaction()?;
-    if !column_exists(&tx, "enrollment_codes", "auto_approve")? {
+fn ensure_extension_columns(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+    if !column_exists(tx, "admin_credentials", "tier")? {
+        tx.execute_batch(
+            "ALTER TABLE admin_credentials ADD COLUMN tier TEXT NOT NULL DEFAULT 'admin' \
+             CHECK (tier IN ('admin', 'owner', 'readonly'))",
+        )?;
+    }
+    if !column_exists(tx, "admin_credentials", "label")? {
+        tx.execute_batch("ALTER TABLE admin_credentials ADD COLUMN label TEXT")?;
+    }
+    if !column_exists(tx, "enrollment_codes", "auto_approve")? {
         tx.execute_batch(
             "ALTER TABLE enrollment_codes ADD COLUMN auto_approve INTEGER NOT NULL DEFAULT 0 \
              CHECK (auto_approve IN (0, 1));",
         )?;
     }
-    if !column_exists(&tx, "webhooks", "headers_nonce")? {
+    if !column_exists(tx, "webhooks", "headers_nonce")? {
         tx.execute_batch("ALTER TABLE webhooks ADD COLUMN headers_nonce BLOB;")?;
     }
-    if !column_exists(&tx, "webhooks", "headers_ciphertext")? {
+    if !column_exists(tx, "webhooks", "headers_ciphertext")? {
         tx.execute_batch("ALTER TABLE webhooks ADD COLUMN headers_ciphertext BLOB;")?;
     }
-    tx.commit()
+    Ok(())
 }
