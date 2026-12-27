@@ -364,6 +364,28 @@ async fn pair_without_config_uses_hub_url_and_stdin_only() {
     server.abort();
 }
 
+#[test]
+fn failed_pairing_does_not_disclose_the_hub_base_path() {
+    let (directory, _home) = worker_home();
+    let output = run_cli(
+        directory.path(),
+        &[
+            "--json",
+            "pair",
+            "--hub-url",
+            "http://127.0.0.1:0/private-prefix",
+        ],
+        Some("one-time-code\n"),
+    );
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success());
+    let error: Value = serde_json::from_str(stderr.trim()).unwrap();
+    assert_eq!(error["error"]["code"], "RuntimeError");
+    assert!(stderr.contains("pairing"));
+    assert!(!stderr.contains("private-prefix"));
+    assert!(stdout.is_empty());
+}
+
 /// A non-loopback plaintext HTTP Hub is warned about on `stderr` before the code is sent,
 /// while `--json` stdout stays one valid result object and no secret is printed.
 #[test]
