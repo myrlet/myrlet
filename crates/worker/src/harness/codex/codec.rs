@@ -91,8 +91,10 @@ impl Codec {
     /// Reconstruct a turn start from a replayed `turn/start` response whose original request
     /// correlation was lost with the previous Worker process. Returns whether this response
     /// established a new active turn for the machine replay.
-    pub fn replay_turn_response(&mut self, result: &Value) -> bool {
-        let Some(turn) = turn_id(result) else {
+    pub fn replay_turn_response(&mut self, id: i64, result: Result<Value, String>) -> bool {
+        // Failed replies and non-turn responses consume request IDs too.
+        self.next_id = self.next_id.max(id);
+        let Some(turn) = result.as_ref().ok().and_then(turn_id) else {
             return false;
         };
         let seq = self

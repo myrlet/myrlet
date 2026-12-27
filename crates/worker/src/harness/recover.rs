@@ -125,7 +125,12 @@ pub(crate) async fn recover_surface(
         active_children,
     );
     Ok(RecoveredSurface {
-        codec: recovery.into_codec(),
+        codec: recovery.into_codec().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "incomplete native handshake in recovered capture",
+            )
+        })?,
         machine,
         replay,
         follow_offset,
@@ -138,6 +143,46 @@ mod tests {
     use crate::harness::state::{Action, Timer};
     use crate::LocalTaskRecord;
     use protocol::{ExecutorKind, LifecycleEvent, RoundEndReason, SlotId, TaskId};
+
+    #[tokio::test]
+    async fn child_agents_in_the_replay_window_do_not_seed_the_initial_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let records = [
+            serde_json::json!({"type": "assistant"}),
+            serde_json::json!({
+                "type": "system", "subtype": "task_started", "task_id": "agent",
+                "task_type": "local_agent", "is_backgrounded": true,
+            }),
+        ];
+        std::fs::write(
+            &path,
+            records
+                .iter()
+                .flat_map(super::super::codec::line)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let mut surface = recover_surface(
+            HarnessKind::Claude,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[LocalRound::new(1, 1)],
+            &LifecycleQueue::default(),
+        )
+        .await
+        .unwrap();
+        assert!(!surface.machine.children_pending());
+        for (span, events) in surface.replay {
+            surface.machine.observe(span);
+            for event in events {
+                surface.machine.native(event);
+            }
+        }
+        assert!(surface.machine.children_pending());
+    }
 
     #[tokio::test]
     async fn recovery_drains_only_proven_closing_boundaries_before_and_after_ack() {

@@ -98,6 +98,7 @@ pub struct RecoveryCodec {
 enum RecoveryHandshake {
     None,
     Codex {
+        init_request: Option<i64>,
         thread_request: i64,
         opened: bool,
     },
@@ -116,12 +117,14 @@ impl RecoveryCodec {
         match kind {
             HarnessKind::Codex => {
                 let mut codec = codex::codec::Codec::default();
-                let _ = codec.request("initialize", codex::codec::Codec::initialize_params());
+                let (init_request, _) =
+                    codec.request("initialize", codex::codec::Codec::initialize_params());
                 let (method, params) = codex::codec::Codec::open_params(cwd, model);
                 let (thread_request, _) = codec.request(method, params);
                 Self {
                     codec: Codec::Codex(codec),
                     handshake: RecoveryHandshake::Codex {
+                        init_request: Some(init_request),
                         thread_request,
                         opened: false,
                     },
@@ -165,27 +168,34 @@ impl RecoveryCodec {
             RecoveryHandshake::None => self.codec.decode_value(record).events,
             RecoveryHandshake::Codex {
                 thread_request,
+                init_request,
                 opened,
             } => {
                 let decoded = self.codec.decode_value(record);
                 let mut events = decoded.events;
                 let mut rpc = decoded.rpc;
+                if let Some(pending) = *init_request {
+                    if rpc
+                        .iter()
+                        .any(|(id, result)| *id == pending && result.is_ok())
+                    {
+                        *init_request = None;
+                    }
+                    return Vec::new();
+                }
                 if !*opened {
                     if let Some((_, Ok(value))) = rpc.iter().find(|(id, _)| *id == *thread_request)
                     {
                         if let Codec::Codex(codec) = &mut self.codec {
-                            codec.opened(value);
-                            *opened = true;
+                            *opened = codec.opened(value).is_some();
                         }
                     }
                     return events;
                 }
                 if let Codec::Codex(codec) = &mut self.codec {
-                    for (_, result) in rpc.drain(..) {
-                        if let Ok(value) = result {
-                            if codec.replay_turn_response(&value) {
-                                events.push(Native::TurnStarted);
-                            }
+                    for (id, result) in rpc.drain(..) {
+                        if codec.replay_turn_response(id, result) {
+                            events.push(Native::TurnStarted);
                         }
                     }
                 }
@@ -244,10 +254,10 @@ impl RecoveryCodec {
                     return events;
                 }
                 if let Some(pending) = *model_request {
-                    if record.get("id").and_then(Value::as_i64) == Some(pending) {
+                    if matches!(rpc(record), Rpc::Response { id, result: Ok(_) } if id == pending) {
                         *model_request = None;
-                        return Vec::new();
                     }
+                    return Vec::new();
                 }
                 match &mut self.codec {
                     Codec::Acp(codec) => codec.replay_active_decoded(record, synthetic).events,
@@ -262,8 +272,18 @@ impl RecoveryCodec {
         self.synthetic_op
     }
 
-    pub fn into_codec(self) -> Codec {
-        self.codec
+    /// Never advertise a live control channel without the Session it would address.
+    pub fn into_codec(self) -> Option<Codec> {
+        match self.handshake {
+            RecoveryHandshake::None
+            | RecoveryHandshake::Codex { opened: true, .. }
+            | RecoveryHandshake::Acp {
+                opened: true,
+                model_request: None,
+                ..
+            } => Some(self.codec),
+            _ => None,
+        }
     }
 }
 
@@ -311,7 +331,8 @@ pub(super) fn rpc(record: &Value) -> Rpc<'_> {
 
 /// Frame one JSON-RPC 2.0 request, advancing the codec's monotone request id.
 pub(super) fn rpc_request(next_id: &mut i64, method: &str, params: Value) -> (i64, Vec<u8>) {
-    *next_id += 1;
+    // Recovered IDs originate on the wire. Even i64::MAX must not panic the Worker.
+    *next_id = next_id.wrapping_add(1);
     let id = *next_id;
     let record =
         serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -350,6 +371,42 @@ mod tests {
     use super::*;
     use crate::harness::state::Native;
     use protocol::Usage;
+
+    #[test]
+    fn replay_requires_an_open_session_and_resumes_after_seen_rpc_ids() {
+        for kind in [HarnessKind::Acp, HarnessKind::Codex] {
+            let new = || RecoveryCodec::new(kind, Path::new("."), None);
+            assert!(new().into_codec().is_none());
+            let mut missing_init = new();
+            missing_init.decode(&json!({"id":2,"result":{"sessionId":"s","thread":{"id":"t"}}}));
+            assert!(missing_init.into_codec().is_none());
+            let mut bad = new();
+            bad.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
+            bad.decode(&json!({"id":2,"result":{}}));
+            assert!(bad.into_codec().is_none());
+            let mut replay = new();
+            replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
+            replay.decode(&json!({"id":2,"result":{"sessionId":"s","thread":{"id":"t"}}}));
+            replay.decode(&json!({"id":12,"result":{"stopReason":"end_turn"}}));
+            replay.decode(&json!({"id":7,"result":{}}));
+            replay.decode(&json!({"method":"server/request", "id":99}));
+            let mut live = replay.into_codec().expect("recovered session");
+            let frame = live.encode(1, &Command::Prompt("next".into())).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&frame.bytes).unwrap()["id"],
+                13
+            );
+        }
+    }
+
+    #[test]
+    fn replay_cannot_offer_acp_control_before_the_requested_model_is_confirmed() {
+        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), Some("model"));
+        replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
+        replay.decode(&json!({"id":2,"result":{"sessionId":"s"}}));
+        replay.decode(&json!({"id":3,"error":{"message":"rejected"}}));
+        assert!(replay.into_codec().is_none());
+    }
 
     #[test]
     fn rpc_envelope_classifies_requests_notifications_responses_and_noise() {

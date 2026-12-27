@@ -153,7 +153,8 @@ impl Codec {
     pub fn replay_active_decoded(&mut self, record: &Value, synthetic_op: Op) -> Decoded {
         let mut decoded = Decoded::default();
         match rpc(record) {
-            Rpc::Response { result, .. } => {
+            Rpc::Response { id, result } => {
+                self.next_id = self.next_id.max(id);
                 let is_prompt = result
                     .as_ref()
                     .ok()
@@ -161,12 +162,9 @@ impl Codec {
                     .is_some()
                     || result.is_err();
                 if is_prompt {
-                    self.prompt_in_flight = true;
                     self.prompt_finished(synthetic_op, result, &mut decoded);
+                    self.turn_activity = false;
                 }
-                // Replayed updates may follow a staged session/load or the next prompt; keep
-                // the notification path active for the remaining live-replay window.
-                self.prompt_in_flight = true;
                 decoded
             }
             _ => {
@@ -822,6 +820,15 @@ mod tests {
                 reasoning_tokens: None,
             })
         );
+    }
+
+    #[test]
+    fn replayed_prompt_completion_fences_late_live_updates() {
+        let mut codec = opened(false);
+        codec.replay_active_decoded(&json!({"id":7,"result":{"stopReason":"end_turn"}}), 1);
+        assert!(!codec.prompt_in_flight);
+        assert!(codec.decode(&json!({"method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}}}})).events.is_empty());
     }
 
     #[test]
