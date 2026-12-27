@@ -450,3 +450,29 @@ pub fn read_activity(
         truncated,
     })
 }
+
+#[test]
+fn reasoning_preserves_summary_when_only_the_text_exceeds_the_budget() {
+    let mut item = ActivityItem::new(
+        0,
+        ActivityData::Reasoning(protocol::ReasoningData {
+            status: protocol::ActivityStatus::Completed,
+            text: None,
+            display_summary: Some(String::new()),
+            duration_ms: None,
+            estimated_tokens: None,
+        }),
+    );
+    let available = MAX_REASONING_PAYLOAD_BYTES - serialize_item(&item).unwrap().len();
+    let ActivityData::Reasoning(data) = &mut item.data else {
+        unreachable!()
+    };
+    data.display_summary = Some("s".repeat(available));
+    let expected = serialize_item(&item).unwrap();
+    assert_eq!(expected.len(), MAX_REASONING_PAYLOAD_BYTES);
+    let ActivityData::Reasoning(data) = &mut item.data else {
+        unreachable!()
+    };
+    data.text = Some("text".repeat(100));
+    assert_eq!(payload_json(&item).unwrap(), expected);
+}

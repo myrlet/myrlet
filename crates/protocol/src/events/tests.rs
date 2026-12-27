@@ -321,6 +321,8 @@ fn worker_offline_occurrence_carries_worker_and_authoritative_timestamp() {
     assert_eq!(body["name"], "worker.offline");
     assert_eq!(body["data"]["worker_id"], worker_id.as_str());
     assert_eq!(body["data"]["offline_at"], "2026-12-21T08:55:50Z");
+    assert_eq!(body["data"].as_object().unwrap().len(), 2);
+
     let (name, scope) =
         event_scope_from_webhook_body(&occurrence.encode_webhook_body().unwrap()).unwrap();
     assert_eq!(name, EventName::WorkerOffline);

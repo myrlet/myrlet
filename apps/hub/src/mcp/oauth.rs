@@ -92,7 +92,8 @@ impl OAuthVerifier {
     }
 
     /// Refresh keys at most once per cooldown when unauthenticated invalid-signature traffic
-    /// asks for a retry. Returns `None` while the cooldown is active.
+    /// asks for a retry. Reuse newer cached keys even during cooldown; return `None`
+    /// only when a new fetch is needed but still throttled.
     async fn refresh_after_invalid(&self, previous: Instant) -> Result<Option<CachedJwks>, String> {
         let _guard = self.refresh.lock().await;
         if let Some(cached) = self.cache.lock().await.as_ref() {

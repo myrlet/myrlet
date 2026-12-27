@@ -579,6 +579,9 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "--epoch", "epoch-old"],
         vec!["watch", "--epoch", "epoch-old", "--until", "attention"],
         vec!["watch", "--after-event", "1", "--epoch", ""],
+        vec!["watch", "--after-event", "1", "--epoch", "   "],
+        vec!["watch", "--after-event", "1", "--epoch", "a\nb"],
+        vec!["watch", "--after-event", "1", "--epoch", &"x".repeat(129)],
         vec![
             "watch",
             "VDEF9MW1430B91M0",
@@ -2630,6 +2633,45 @@ async fn global_watch_epoch_round_trips_and_reports_epoch_mismatch() {
         .expect("global watch opens the event stream")
         .path;
     assert_eq!(event_path, "/v1/events?after_event=4&epoch=epoch-old");
+}
+
+#[tokio::test]
+async fn settled_and_any_resume_forward_a_full_length_epoch() {
+    let epoch = "x".repeat(128);
+    for mode in ["settled", "any"] {
+        let hub = Hub::default();
+        let task = "ABCDEFGHJKMNPQRS";
+        set_status(&hub, task, "idle");
+        hub.task_settled.lock().unwrap().insert(task.to_owned(), 1);
+        set_event_frames(
+            &hub,
+            vec![json!({
+                "kind":"task.lifecycle", "createdAtMs":50,
+                "payload":{"taskId":task,"kind":"settle","status":"idle"},
+                "eventSeq":5, "epochId":epoch,
+            })],
+        );
+        let url = start(hub.clone()).await;
+        let (out, _) = ok(
+            &[
+                "--json",
+                "watch",
+                "--after-event",
+                "4",
+                "--epoch",
+                &epoch,
+                "--until",
+                mode,
+                "--timeout",
+                "5",
+            ],
+            &url,
+        )
+        .await;
+        assert_eq!(parse_decision(&out)["epochId"], epoch);
+        let expected = format!("/v1/events?after_event=4&epoch={epoch}");
+        assert!(hub.all().iter().any(|r| r.path == expected), "{mode}");
+    }
 }
 
 #[tokio::test]

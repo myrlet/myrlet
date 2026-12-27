@@ -126,7 +126,7 @@ def claude():
                       "tasks": [{"task_id": "a-moved", "task_type": "local_agent",
                                  "description": "moved child"}]})
                 emit({"type": "result", "subtype": "success", "is_error": False,
-                      "result": "STARTED"})
+                      "result": "PARENT_RESULT_RECORDED"})
 
                 def finish_moved_agent():
                     time.sleep(0.25)

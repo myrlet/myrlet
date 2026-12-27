@@ -152,7 +152,7 @@ pub enum RecoveryOutcome {
     Mismatched,
     /// The shim reported the Harness exited (optionally with its exit code).
     Exited { exit_code: Option<i32> },
-    /// The live driver and control channel were rebuilt.
+    /// The shim is monitored and cancellable. Only a rebuilt driver advertises control.
     Live,
 }
 

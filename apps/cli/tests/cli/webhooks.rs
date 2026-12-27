@@ -177,6 +177,22 @@ async fn create_update_and_delete_webhook_use_flat_commands_and_stdin_secrets() 
     assert_eq!(request.body["enabled"], true);
     assert_eq!(request.body["bearerToken"], "stdin-bearer-value");
 
+    ok(
+        &[
+            "--json",
+            "update",
+            "webhook:dynamic-hook",
+            "--space",
+            "general",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(
+        hub.all().last().unwrap().body,
+        json!({"spaceId": "general"})
+    );
+
     let (json, _) = ok(
         &[
             "--json",
@@ -290,6 +306,8 @@ async fn webhook_cli_rejects_missing_conflicting_or_empty_changes() {
             "https://hooks.example.test/h",
         ],
         vec!["update", "webhook:ops"],
+        vec!["update", "webhook:ops", "--archive-retention-days", "5"],
+        vec!["update", "settings", "--clear-headers"],
         vec!["update", "webhook:ops", "--secret-stdin", "--clear-secret"],
         vec![
             "update",
@@ -396,10 +414,7 @@ async fn update_webhook_header_flags_use_incremental_patch_operations() {
     let request = hub.all().pop().unwrap();
     assert_eq!(request.method, "PATCH");
     assert_eq!(request.path, "/v1/webhooks/dynamic-hook");
-    assert_eq!(
-        request.body["headers"],
-        json!({"X-API-Key": "header-secret-value"})
-    );
+    assert!(request.body.get("headers").is_none());
     assert_eq!(
         request.body["headersPatch"],
         json!({"set": {"X-API-Key": "header-secret-value"}})

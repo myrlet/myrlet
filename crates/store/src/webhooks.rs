@@ -509,6 +509,8 @@ fn apply_headers_patch(
     set: &BTreeMap<String, String>,
     clear: &[String],
 ) -> Result<BTreeMap<String, String>, StoreError> {
+    // Folding into the existing map would otherwise silently discard case-only duplicates.
+    protocol::validate_webhook_headers(set).map_err(StoreError::invalid)?;
     for name in clear {
         if !protocol::is_webhook_header_name(name)
             || protocol::is_reserved_webhook_header_name(name)
@@ -683,4 +685,14 @@ pub(crate) fn delete_webhook(conn: &Connection, id: &str) -> Result<(), StoreErr
         return Err(StoreError::NotFound);
     }
     Ok(())
+}
+
+#[test]
+fn a_header_patch_must_not_overwrite_case_only_duplicates_within_set() {
+    let current = BTreeMap::from([("X-Key".into(), "old".into())]);
+    let mut set = BTreeMap::from([("x-key".into(), "new".into())]);
+    assert_eq!(apply_headers_patch(&current, &set, &[]).unwrap(), set);
+    set.insert("X-Key".into(), "other".into());
+    let error = apply_headers_patch(&current, &set, &[]).unwrap_err();
+    assert!(error.to_string().contains("duplicate header name"));
 }

@@ -310,6 +310,8 @@ fn swap_into_target(
 ) -> Result<(), RestoreError> {
     let mut backup_temp = TempDirHandle::create(parent, ".myrlet-restore-backup-")?;
     let backup_dir = backup_temp.dir();
+    // Persist the backup directory name before moving old target entries into it.
+    parent.sync_all()?;
     let mut installed: Vec<OsString> = Vec::new();
 
     let result = (|| -> Result<(), RestoreError> {
@@ -406,4 +408,19 @@ fn rollback_swap(
 
 fn injected_failure() -> RestoreError {
     RestoreError::Io(io::Error::other("injected restore install failure"))
+}
+
+#[test]
+fn replacing_an_ancestor_invalidates_the_verified_target() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent");
+    let target = parent.join("target");
+    fs::create_dir_all(&target).unwrap();
+    let expected = fs::metadata(&target).unwrap();
+    fs::rename(&parent, root.path().join("previous")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    assert!(matches!(
+        verify_target_identity(&target, &expected),
+        Err(RestoreError::InvalidTarget(_))
+    ));
 }

@@ -389,6 +389,95 @@ fn foreign_sqlite_bytes() -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+#[test]
+fn duplicate_files_and_links_are_rejected_without_replacing_the_target() {
+    let root = tempfile::tempdir().unwrap();
+    let target = new_target(root.path(), "existing");
+    let existing = target.join("hub.yaml");
+    std::fs::write(&existing, b"original").unwrap();
+    let archive = root.path().join("invalid.tar.gz");
+    write_raw_entries(&archive, &[("hub.yaml", b"one"), ("hub.yaml", b"two")]);
+    assert!(
+        matches!(restore_backup(&archive, &target, true), Err(RestoreError::InvalidArchive(message)) if message.contains("duplicate"))
+    );
+    write_raw_entries(&archive, &[("/hub.yaml", b"absolute")]);
+    assert!(matches!(
+        restore_backup(&archive, &target, true),
+        Err(RestoreError::UnsafePath(_))
+    ));
+    for kind in [
+        tar::EntryType::Symlink,
+        tar::EntryType::Link,
+        tar::EntryType::Fifo,
+    ] {
+        let file = std::fs::File::create(&archive).unwrap();
+        let mut builder = tar::Builder::new(GzEncoder::new(file, Compression::default()));
+        let mut entry = tar::Header::new_gnu();
+        entry.set_entry_type(kind);
+        entry.set_size(0);
+        if kind == tar::EntryType::Fifo {
+            builder
+                .append_data(&mut entry, "hub.yaml", std::io::empty())
+                .unwrap();
+        } else {
+            builder
+                .append_link(&mut entry, "hub.yaml", "hub.sqlite")
+                .unwrap();
+        }
+        builder.into_inner().unwrap().finish().unwrap();
+        assert!(
+            matches!(restore_backup(&archive, &target, true), Err(RestoreError::InvalidArchive(message)) if message.contains("regular file"))
+        );
+    }
+    assert_eq!(std::fs::read(existing).unwrap(), b"original");
+}
+
+#[test]
+fn restore_rejects_unsupported_and_inconsistent_manifests_before_install() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let target = new_target(root.path(), "target");
+    let archive = root.path().join("manifest.tar.gz");
+    let file = json!({"path":"hub.yaml","sizeBytes":1,"sha256":sha256_hex(b"x")});
+    let manifest = |version: u32, files| {
+        serde_json::to_vec(&json!({
+            "formatVersion": version, "createdAtMs": T0, "hubVersion": "0.1.0",
+            "files": files, "excluded": []
+        }))
+        .unwrap()
+    };
+    let bytes = manifest(1, json!([]));
+    write_raw_entries(
+        &archive,
+        &[("manifest.json", &bytes), ("manifest.json", &bytes)],
+    );
+    assert!(
+        matches!(restore_backup(&archive, &target, false), Err(RestoreError::ManifestInvalid(message)) if message.contains("more than one"))
+    );
+    write_raw_entries(&archive, &[("manifest.json", &manifest(2, json!([])))]);
+    assert!(matches!(
+        restore_backup(&archive, &target, false),
+        Err(RestoreError::UnsupportedFormat(2))
+    ));
+    for (files, reason) in [
+        (json!([file, file]), "duplicate manifest path"),
+        (json!([]), "not listed"),
+        (
+            json!([{"path":"hub.sqlite","sizeBytes":1,"sha256":sha256_hex(b"x")}]),
+            "missing file",
+        ),
+    ] {
+        write_raw_entries(
+            &archive,
+            &[("hub.yaml", b"x"), ("manifest.json", &manifest(1, files))],
+        );
+        assert!(
+            matches!(restore_backup(&archive, &target, false), Err(RestoreError::ManifestInvalid(message)) if message.contains(reason))
+        );
+        assert_only_lock(&target);
+    }
+}
+
 #[tokio::test]
 async fn a_corrupt_gzip_trailer_is_rejected() {
     let root = tempfile::tempdir().unwrap();
@@ -546,6 +635,33 @@ async fn restored_tree_preserves_the_target_directories_owner() {
 /// Root-only check for the documented service-account deployment flow.
 #[tokio::test]
 async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
+    // Re-enter this test as the service account in a separate process. Dropping UID in
+    // the multi-threaded parent test process would affect unrelated tests.
+    if let Some(target) = std::env::var_os("MYRLET_TEST_RESTORED_SERVICE_DIR") {
+        // SAFETY: geteuid only reads the current process credential.
+        assert_eq!(unsafe { libc::geteuid() }, 65_534);
+        let target = std::path::PathBuf::from(target);
+        let _lock = InstanceLock::acquire(&target.join("hub.lock")).unwrap();
+        let store = HubStore::open(&target.join("hub.sqlite")).unwrap();
+        assert!(store
+            .list_spaces()
+            .await
+            .unwrap()
+            .spaces
+            .iter()
+            .any(|s| s.id.as_str() == "restore-test"));
+        store
+            .create_space(
+                CreateSpaceRequest {
+                    id: SpaceId::new("service-write"),
+                    name: "Created after restore".into(),
+                },
+                T0 + 1,
+            )
+            .await
+            .unwrap();
+        return;
+    }
     // SAFETY: geteuid takes no arguments and only reads the current process credential.
     if unsafe { libc::geteuid() } != 0 {
         return;
@@ -573,15 +689,13 @@ async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
         assert_eq!(metadata.gid(), service_uid, "{}", path.display());
     }
     use std::os::unix::process::CommandExt;
-    let status = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg(
-            "test -r \"$1/hub.sqlite\" && test -r \"$1/hub.yaml\" && \
-             if command -v flock >/dev/null 2>&1; then \
-             flock -n \"$1/hub.lock\" true; else test -w \"$1/hub.lock\"; fi",
-        )
-        .arg("sh")
-        .arg(&target)
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "root_restore_preserves_a_non_root_service_owner_and_lock_access",
+        ])
+        .env_clear()
+        .env("MYRLET_TEST_RESTORED_SERVICE_DIR", &target)
         .uid(service_uid)
         .gid(service_uid)
         .status()
@@ -590,6 +704,14 @@ async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
         status.success(),
         "the service account can read restored state and acquire its lock"
     );
+    let reopened = HubStore::open(&target.join("hub.sqlite")).unwrap();
+    assert!(reopened
+        .list_spaces()
+        .await
+        .unwrap()
+        .spaces
+        .iter()
+        .any(|s| s.id.as_str() == "service-write"));
 }
 
 #[tokio::test]

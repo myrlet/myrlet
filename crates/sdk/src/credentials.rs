@@ -57,12 +57,13 @@ pub async fn pair_with_hub(
     worker_id: Option<WorkerId>,
     credentials_path: &Path,
 ) -> Result<WorkerCredentials, CredentialsError> {
-    if protocol::canonical_origin(hub_url).is_none() || hub_url.contains(['?', '#']) {
+    let origin = protocol::canonical_origin(hub_url).ok_or(LoadError::Origin)?;
+    if hub_url.contains(['?', '#']) {
         return Err(LoadError::Origin.into());
     }
     crate::tls::warn_plaintext_hub(hub_url);
     let http = crate::tls::build_http_client(ca_file).map_err(|error| CredentialsError::Pair {
-        url: hub_url.to_owned(),
+        url: origin.clone(),
         message: error.to_string(),
     })?;
     let url = format!("{}/v1/worker/pair", hub_url.trim_end_matches('/'));
@@ -71,19 +72,19 @@ pub async fn pair_with_hub(
         worker_id,
     };
     let response = http
-        .post(&url)
+        .post(url)
         .json(&request)
         .send()
         .await
         .map_err(|error| CredentialsError::Pair {
-            url: url.clone(),
+            url: origin.clone(),
             message: http_transport::transport_message(error),
         })?;
     let status = response.status();
     let bytes = http_transport::read_limited(response, 2 * 1024 * 1024)
         .await
         .map_err(|error| CredentialsError::Pair {
-            url: url.clone(),
+            url: origin,
             message: error.to_string(),
         })?;
     if !status.is_success() {

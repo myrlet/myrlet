@@ -20,6 +20,21 @@ impl Machine {
         self.turn_ready = !self.profile.turn_id_required;
         self.next_op += 1;
         let op = self.next_op;
+        self.track_prompt(op, purpose);
+        self.out.push(Action::Native {
+            op,
+            command: Command::Prompt(text),
+        });
+    }
+
+    /// Reattach the startup prompt without a native write. Replayed or live evidence
+    /// disarms the existing reconciliation bound exactly as on an ordinary startup.
+    pub fn resume_startup(&mut self) {
+        self.track_prompt(self.next_op, Purpose::Prompt);
+        self.arm(Timer::Reconcile(self.next_op), super::RECONCILE_BOUND);
+    }
+
+    fn track_prompt(&mut self, op: super::Op, purpose: Purpose) {
         self.optimistic_prompt = Some(op);
         if matches!(purpose, Purpose::IdleAppend { .. }) {
             self.pending_idle_op = Some(op);
@@ -33,10 +48,6 @@ impl Machine {
                 staged: false,
             },
         );
-        self.out.push(Action::Native {
-            op,
-            command: Command::Prompt(text),
-        });
     }
 
     pub(super) fn arm(&mut self, timer: Timer, after: Duration) {

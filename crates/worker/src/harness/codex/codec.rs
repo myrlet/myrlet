@@ -83,16 +83,30 @@ impl Codec {
 
     /// Bind the opened thread from the `thread/start` result.
     pub fn opened(&mut self, result: &Value) -> Option<&str> {
-        let id = result.get("thread").and_then(|thread| text(thread, "id"))?;
+        let id = result
+            .get("thread")
+            .and_then(|thread| text(thread, "id"))
+            .filter(|id| !id.trim().is_empty())?;
         self.thread_id = Some(id.to_owned());
         self.thread_id.as_deref()
+    }
+
+    pub fn resume_requests(&mut self) {
+        self.next_id = crate::harness::codec::recovered_id_base(self.next_id);
+    }
+
+    /// Replaying a new Round crosses the same child boundary as writing its prompt.
+    pub fn begin_round(&mut self) {
+        self.pending_children.clear();
     }
 
     /// Reconstruct a turn start from a replayed `turn/start` response whose original request
     /// correlation was lost with the previous Worker process. Returns whether this response
     /// established a new active turn for the machine replay.
-    pub fn replay_turn_response(&mut self, result: &Value) -> bool {
-        let Some(turn) = turn_id(result) else {
+    pub fn replay_turn_response(&mut self, id: i64, result: Result<Value, String>) -> bool {
+        // Failed replies and non-turn responses consume request IDs too.
+        self.next_id = self.next_id.max(id);
+        let Some(turn) = result.as_ref().ok().and_then(turn_id) else {
             return false;
         };
         let seq = self
@@ -121,7 +135,7 @@ impl Codec {
                 // not keep the new Round waiting unless fresh collaboration evidence
                 // explicitly re-associates it. A parent turn started by the Harness inside
                 // the same open Round must retain the current Round's pending children.
-                self.pending_children.clear();
+                self.begin_round();
                 (
                     "turn/start",
                     json!({"threadId": thread, "input": input(message)}),

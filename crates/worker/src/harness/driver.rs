@@ -456,7 +456,7 @@ impl Driver {
                         input.close().await;
                     }
                 }
-                Action::Terminate => {}
+                Action::Terminate => self.terminate(),
                 Action::Reply { .. } => {}
                 Action::Arm { timer, after } => {
                     self.timers.push((Instant::now() + after, timer));
@@ -660,13 +660,16 @@ mod tests {
     use crate::harness::driver::Driver;
     use crate::harness::{HarnessKind, RoundSignal};
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_stopped_stdout_follower_ends_the_execution() {
+    async fn sleeping_execution() -> (
+        tempfile::TempDir,
+        NativeLaunch,
+        mpsc::Receiver<crate::adapter::HandlingEnded>,
+    ) {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().join("task");
         protocol::ensure_private_dir(&dir).unwrap();
         let runner = ProcessRunner::new();
-        let (on_exit, mut exited) = mpsc::channel(1);
+        let (on_exit, exited) = mpsc::channel(1);
         let args = ["-c".to_owned(), "exec sleep 30".to_owned()];
         let spec = SpawnSpec {
             program: Path::new("/bin/sh"),
@@ -682,12 +685,10 @@ mod tests {
         let task_id = TaskId::new("BBBB000000000001").unwrap();
         let spawned = runner.spawn("sh", &task_id, spec, on_exit).await.unwrap();
         let execution_ref: ExecutionRef = spawned.execution_ref.clone();
-        let registry = Arc::new(Registry::default());
-        // The follower cannot open its file, so no native record will ever arrive.
-        let (opened, _driver) = registry.start(NativeLaunch {
+        let launch = NativeLaunch {
             harness: HarnessKind::Claude.harness(),
             task_id,
-            execution_ref: execution_ref.clone(),
+            execution_ref,
             stdin: spawned.control_stdin.unwrap(),
             phase: spawned.phase,
             events_path: dir.join("missing.jsonl"),
@@ -699,7 +700,31 @@ mod tests {
             runner,
             lifecycle: None,
             activity_boundaries: None,
-        });
+        };
+        (temp, launch, exited)
+    }
+
+    #[tokio::test]
+    async fn replay_honors_termination_without_waiting_for_a_live_record() {
+        let (_home, launch, mut exited) = sleeping_execution().await;
+        let (published, _) = watch::channel(None);
+        let (_, lines) = mpsc::channel(1);
+        let mut driver = Driver::new(launch, published, lines);
+        driver.perform_replay(vec![super::Action::Terminate]).await;
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
+            .await
+            .expect("replayed termination ends the execution")
+            .unwrap();
+        assert_eq!(ended.execution_ref, driver.execution_ref);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stopped_stdout_follower_ends_the_execution() {
+        let (_home, launch, mut exited) = sleeping_execution().await;
+        let execution_ref = launch.execution_ref.clone();
+        let registry = Arc::new(Registry::default());
+        // The follower cannot open its file, so no native record will ever arrive.
+        let (opened, _driver) = registry.start(launch);
         assert_eq!(opened.await.unwrap(), Opened::Ready);
         let ended = tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
             .await
@@ -830,7 +855,7 @@ mod tests {
         let dir = temp.path().join("task");
         protocol::ensure_private_dir(&dir).unwrap();
         let runner = ProcessRunner::new();
-        let (on_exit, _exited) = mpsc::channel(1);
+        let (on_exit, mut exited) = mpsc::channel(1);
         let args = ["-c".to_owned(), "exec sleep 30".to_owned()];
         let spec = SpawnSpec {
             program: Path::new("/bin/sh"),
@@ -909,5 +934,9 @@ mod tests {
             driver.persistence_lost,
             "an unconfirmed lifecycle event stops further admission"
         );
+        tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

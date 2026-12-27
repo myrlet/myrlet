@@ -281,9 +281,9 @@ impl ReasoningData {
     /// Re-fit `text` to at most `raw_budget` UTF-8 bytes while preserving the original text's
     /// head and tail and a single truncation marker.
     ///
-    /// Returns `false` when the budget cannot even hold the explicit marker. An already
-    /// bounded preview is split back into its retained head and tail before re-rendering, so
-    /// repeated guardrail passes never double-mark.
+    /// Returns `false` when the budget cannot even hold the explicit marker. Try each
+    /// budget on a fresh clone of the [`Self::bound_text`] result: only text that
+    /// exceeded the Worker limit can carry a truncation marker at this point.
     pub fn fit_text(&mut self, raw_budget: usize) -> bool {
         let Some(current) = self.text.as_ref() else {
             return true;
@@ -312,8 +312,8 @@ impl ReasoningData {
 
     fn fit_sources<'a>(&'a self, current: &'a str) -> (&'a str, &'a str, u64) {
         match split_output_preview(current, None) {
-            Some((head, tail, original)) => (head, tail, original),
-            None => (current, current, current.len() as u64),
+            Some(preview) if preview.2 > MAX_REASONING_TEXT_BYTES as u64 => preview,
+            _ => (current, current, current.len() as u64),
         }
     }
 }
@@ -469,10 +469,14 @@ fn split_output_preview(output: &str, declared_original: Option<u64>) -> Option<
                     let head = &output[..start];
                     let tail = &output[tail_start..];
                     let retained = (head.len() + tail.len()) as u64;
-                    let original =
-                        declared_original.unwrap_or_else(|| retained.saturating_add(omitted));
-                    if retained.saturating_add(omitted) == original {
-                        return Some((head, tail, original));
+                    // Without an explicit original byte count (reasoning), only a
+                    // centered marker can be ours. The odd byte goes to the tail and
+                    // each end can lose up to three bytes at a UTF-8 boundary.
+                    let centered = head.len() <= tail.len() + 3 && tail.len() <= head.len() + 4;
+                    if let Some(original) = retained.checked_add(omitted) {
+                        if declared_original.map_or(centered, |declared| original == declared) {
+                            return Some((head, tail, original));
+                        }
                     }
                 }
             }

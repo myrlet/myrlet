@@ -211,7 +211,9 @@ fn write_runtime_overrides(
         params![
             overrides
                 .archive_retention_days
-                .map(|days| i64::try_from(days).unwrap_or(i64::MAX)),
+                .map(i64::try_from)
+                .transpose()
+                .map_err(|_| StoreError::invalid("archiveRetentionDays is out of range"))?,
             overrides.mcp_mode.map(McpMode::as_str),
             overrides.mcp_allow_admin_token.map(i64::from),
             subjects,
@@ -341,6 +343,18 @@ mod tests {
         assert_eq!(settings.mcp_mode.value, McpMode::ReadOnly);
         assert!(!settings.mcp_allow_admin_token.value);
         assert_eq!(settings.mcp_oauth_allowed_subjects.value, vec!["alice"]);
+    }
+
+    #[test]
+    fn retention_overflow_rejects_the_entire_patch_instead_of_clamping() {
+        let mut conn = store();
+        let request = serde_json::from_value(serde_json::json!({
+            "archiveRetentionDays": i64::MAX as u64 + 1, "mcpMode": "full"
+        }))
+        .unwrap();
+        let before = load_runtime_settings(&conn, &defaults()).unwrap();
+        assert!(update_runtime_settings(&mut conn, &request, &defaults(), 10).is_err());
+        assert_eq!(load_runtime_settings(&conn, &defaults()).unwrap(), before);
     }
 
     #[test]

@@ -116,10 +116,8 @@ pub(super) async fn update<W: Write>(
     }
     if let Some(name) = stdin.header {
         let value = read_secret(stdin.line, "webhook header value")?;
-        let set = BTreeMap::from([(name.to_owned(), value.clone())]);
-        request.headers = Some(Some(BTreeMap::from([(name.to_owned(), value)])));
         request.headers_patch = Some(protocol::WebhookHeadersPatch {
-            set,
+            set: BTreeMap::from([(name.to_owned(), value)]),
             clear: Vec::new(),
         });
     }

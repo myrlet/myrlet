@@ -12,7 +12,6 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use super::super::config::McpOAuthConfig;
-use super::super::jwt::{self, VerifyOutcome};
 use super::OAuthVerifier;
 
 struct TestKey {
@@ -139,23 +138,12 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
         .await
         .expect("request A reaches the blocked JWKS refresh");
 
-    // Request B deterministically snapshots the stale cache while A is still fetching.
-    // Its rotated token therefore fails against that snapshot exactly as in verify().
-    let stale = verifier.current_keys().await.expect("stale cached JWKS");
-    let previous = stale.fetched_at;
-    let parsed_new = jwt::parse(&new_token).expect("parse the rotated token");
-    assert_eq!(
-        jwt::verify_signature(&parsed_new, &stale.keys),
-        VerifyOutcome::InvalidSignature,
-        "the second request must fail against the stale cache"
-    );
-
-    // B asks for the post-invalid refresh using that stale timestamp. A still owns the
-    // refresh lock and has recorded the cooldown; releasing it lets both complete.
-    let request_b = tokio::spawn({
-        let verifier = Arc::clone(&verifier);
-        async move { verifier.refresh_after_invalid(previous).await }
-    });
+    // Drive the second verification all the way to the refresh lock before releasing A.
+    // The stale cache is still fresh, so current_keys does not need the refresh lock.
+    let allowed = ["alice".to_owned()];
+    let request_b = verifier.verify(&new_token, &allowed, &[]);
+    tokio::pin!(request_b);
+    assert!(futures::poll!(&mut request_b).is_pending());
     release_fetch.notify_one();
 
     let verified_a = tokio::time::timeout(Duration::from_secs(5), request_a)
@@ -165,17 +153,11 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
         .expect("request A verifies against the refreshed JWKS");
     assert_eq!(verified_a.subject.as_deref(), Some("alice"));
 
-    let refreshed = tokio::time::timeout(Duration::from_secs(5), request_b)
+    let verified_b = tokio::time::timeout(Duration::from_secs(5), request_b)
         .await
         .expect("request B completes")
-        .expect("request B task")
-        .expect("request B refresh succeeds")
         .expect("request B reuses the newer cached JWKS during the cooldown");
-    assert!(refreshed.fetched_at > previous);
-    assert_eq!(
-        jwt::verify_signature(&parsed_new, &refreshed.keys),
-        VerifyOutcome::Valid
-    );
+    assert_eq!(verified_b.subject.as_deref(), Some("alice"));
     assert_eq!(
         calls.load(Ordering::SeqCst),
         2,

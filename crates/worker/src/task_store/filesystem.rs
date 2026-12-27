@@ -4,6 +4,7 @@ use super::store::StoreError;
 use super::LocalTaskRecord;
 use protocol::TaskId;
 use protocol::{verify_private_dir, verify_private_file, MyrletHome};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Name of the Worker-private record inside each Task directory.
@@ -109,12 +110,20 @@ pub(super) fn verify_staging_paths(record: &LocalTaskRecord) -> Result<(), Store
         return Ok(());
     }
     let dir = super::TaskPaths::new(&record.task_dir).artifacts_dir();
+    let mut copies = HashSet::new();
     for artifact in &record.deliverable_artifacts {
         let path = &artifact.staged_path;
         if path.parent() != Some(dir.as_path()) || path.file_name().is_none() {
             return Err(StoreError::UnsafeTaskDir {
                 path: dir,
                 reason: "Artifact copy is outside this Task's staging directory".into(),
+            });
+        }
+        // A confirmed entry must never release a copy still owned by another entry.
+        if !copies.insert(path) {
+            return Err(StoreError::UnsafeTaskDir {
+                path: path.clone(),
+                reason: "multiple Artifacts reference the same staging copy".into(),
             });
         }
     }

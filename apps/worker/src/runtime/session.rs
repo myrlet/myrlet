@@ -11,7 +11,6 @@
 use std::future::Future;
 use std::time::Duration;
 
-use futures::SinkExt;
 use protocol::HubHeartbeatAckPayload;
 use protocol::HubWakeupPayload;
 use protocol::SlotId;
@@ -38,7 +37,7 @@ use crate::boundary::{self, Boundary};
 
 /// How one WSS session ended.
 pub(super) enum Outcome {
-    /// Shutdown was requested and `worker.bye` was sent.
+    /// Shutdown was requested and `worker.bye` was attempted if connected.
     Shutdown,
     /// The connection or lease was lost; reconnect with backoff.
     Lost,
@@ -155,8 +154,7 @@ impl RuntimeCore {
                     // Finish" hold even for an in-flight reconciliation that already passed
                     // the shutdown check before the socket closed.
                     self.session.clear_connection();
-                    self.send_bye(&mut sink).await;
-                    let _ = sink.close().await;
+                    self.send_bye(sink).await;
                     return Ok(Outcome::Shutdown);
                 }
                 Step::RetryCancel => {
@@ -364,15 +362,20 @@ impl RuntimeCore {
         Ok(())
     }
 
-    async fn send_bye(&self, sink: &mut HubSink) {
+    async fn send_bye(&self, sink: HubSink) {
         let payload = WorkerByePayload {
             reason: Some("worker shutting down".to_owned()),
         };
-        if let Err(error) = self
-            .send_frame(sink, WorkerWireKind::WorkerBye, None, payload)
-            .await
-        {
-            tracing::warn!(%error, "worker.bye could not be sent");
+        let bye = session::envelope(
+            &self.creds.worker_id,
+            WorkerWireKind::WorkerBye,
+            None,
+            payload,
+        );
+        // Leave room inside the process guard for local drain even if the peer stopped reading.
+        let budget = Duration::from_millis(self.shutdown_timeout_ms().min(1_000));
+        if let Err(error) = wss::send_and_close(sink, &bye, budget).await {
+            tracing::warn!(%error, "worker session could not close gracefully");
         }
     }
 

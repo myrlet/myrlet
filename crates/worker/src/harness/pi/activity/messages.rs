@@ -30,7 +30,7 @@ fn content_index(obj: &Map<String, Value>) -> Option<usize> {
             None
         }
         None => {
-            tracing::warn!("skipping Pi content block with a non-integer contentIndex");
+            tracing::warn!("skipping Pi content block with a negative or non-integer contentIndex");
             None
         }
     }
@@ -176,11 +176,8 @@ impl PiParser {
         let Some(message) = self.message.as_mut() else {
             return;
         };
-        if message.block_slot(index).is_none() {
-            return;
-        }
-        if matches!(message.blocks[index], BlockState::Other) {
-            message.blocks[index] = BlockState::Text {
+        if let Some(slot @ BlockState::Other) = message.block_slot(index) {
+            *slot = BlockState::Text {
                 text: String::new(),
                 completed: false,
             };
@@ -199,11 +196,8 @@ impl PiParser {
             return;
         }
         let message = self.message.as_mut().expect("message");
-        if message.block_slot(index).is_none() {
-            return;
-        }
-        if matches!(message.blocks[index], BlockState::Other) {
-            message.blocks[index] = BlockState::Thinking {
+        if let Some(slot @ BlockState::Other) = message.block_slot(index) {
+            *slot = BlockState::Thinking {
                 display: None,
                 duration_ms: None,
                 completed: false,
@@ -230,11 +224,11 @@ impl PiParser {
         }
         let text = {
             let message = self.message.as_mut().expect("message");
-            if message.block_slot(index).is_none() {
+            let Some(slot) = message.block_slot(index) else {
                 return;
-            }
-            if !matches!(message.blocks[index], BlockState::Text { .. }) {
-                message.blocks[index] = BlockState::Text {
+            };
+            if !matches!(slot, BlockState::Text { .. }) {
+                *slot = BlockState::Text {
                     text: String::new(),
                     completed: false,
                 };
@@ -242,7 +236,7 @@ impl PiParser {
             let BlockState::Text {
                 text: current,
                 completed,
-            } = &mut message.blocks[index]
+            } = slot
             else {
                 unreachable!();
             };
@@ -298,10 +292,10 @@ impl PiParser {
         let mut snapshot = None;
         {
             let message = self.message.as_mut().expect("message");
-            if message.block_slot(index).is_none() {
+            let Some(slot) = message.block_slot(index) else {
                 return;
-            }
-            match &mut message.blocks[index] {
+            };
+            match slot {
                 BlockState::Text {
                     text: current,
                     completed,
@@ -316,13 +310,13 @@ impl PiParser {
                 BlockState::ToolCall => {}
                 BlockState::Other => {
                     if thinking {
-                        message.blocks[index] = BlockState::Thinking {
+                        *slot = BlockState::Thinking {
                             display: None,
                             duration_ms: None,
                             completed: false,
                         };
                     } else if role == p::MessageRole::Assistant {
-                        message.blocks[index] = BlockState::Text {
+                        *slot = BlockState::Text {
                             text: text.clone(),
                             completed: false,
                         };

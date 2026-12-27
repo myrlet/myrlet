@@ -811,7 +811,6 @@ pub(super) struct WorkerConfigUpdateArgs {
     #[arg(
         long = "set-executor-models",
         value_name = "EXECUTOR=MODELS",
-        allow_hyphen_values = true,
         help_heading = "Worker config"
     )]
     set_executor_models: Vec<String>,
@@ -910,7 +909,7 @@ impl UpdateArgs {
             Target::Document(_) => ("update doc:<id>", &[file, expected_revision]),
             Target::Policy => ("update policy", &[auto_approve]),
             Target::Settings => ("update settings", &[]),
-            Target::Schedule(_) => ("update schedule:<id>", &[key, file, name]),
+            Target::Schedule(_) => ("update schedule:<id>", &[key, name]),
             Target::Role(_) => ("update role:<name>", &[file, expected_revision]),
             Target::Webhook(_) => ("update webhook:<id>", &[]),
             Target::WorkerConfig => ("update worker-config", &[]),

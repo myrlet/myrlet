@@ -399,7 +399,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     "Bearer adm_owner.owner-api-secret" => denied("owner"),
                     "Bearer adm_ro.readonly-api-secret" => denied("readonly"),
                     "Bearer owner-worker-secret" => denied("owner"),
-                    "Bearer adm_worker.owner-worker-secret" => (
+                    "Bearer adm_worker.owner-worker-secret" | "Bearer owner-api-secret" => (
                         StatusCode::UNAUTHORIZED,
                         Json(json!({ "error": "Unauthorized", "message": "unknown credential" })),
                     )

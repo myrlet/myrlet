@@ -182,6 +182,23 @@ pub async fn send<T: Serialize>(
         .map_err(|error| WssError::Transport(error.to_string()))
 }
 
+/// Flush the final envelope and close within one best-effort shutdown budget.
+/// Consume the sink: a timeout may leave a partially written frame.
+pub async fn send_and_close<T: Serialize>(
+    mut sink: HubSink,
+    envelope: &WorkerWireEnvelope<T>,
+    budget: std::time::Duration,
+) -> Result<(), WssError> {
+    let frame = encode(envelope)?;
+    tokio::time::timeout(budget, async {
+        sink.feed(frame).await?;
+        sink.close().await
+    })
+    .await
+    .map_err(|_| WssError::Transport("worker session close timed out".into()))?
+    .map_err(|error| WssError::Transport(error.to_string()))
+}
+
 /// Read the next envelope, skipping control frames. `None` means the stream closed.
 pub async fn next(source: &mut HubSource) -> Result<Option<WorkerWireEnvelope<Value>>, WssError> {
     loop {
@@ -316,6 +333,42 @@ mod tests {
             .await
             .expect("a stalled write must yield to reconnect");
         assert!(matches!(result, Err(WssError::Transport(_))));
+    }
+
+    #[tokio::test]
+    async fn a_responsive_peer_receives_bye_before_the_close_frame() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (sink, peer) = stalled_peer().await;
+        let mut reader =
+            HubSocket::from_raw_socket(HubStream::Plain(peer), Role::Server, None).await;
+        let bye = crate::session::envelope(
+            &protocol::WorkerId::new("0000000000000000").unwrap(),
+            WorkerWireKind::WorkerBye,
+            None,
+            protocol::WorkerByePayload { reason: None },
+        );
+        send_and_close(sink, &bye, Duration::from_secs(1))
+            .await
+            .unwrap();
+        let frame = reader.next().await.unwrap().unwrap();
+        assert_eq!(
+            decode(frame).unwrap().unwrap().kind,
+            WorkerWireKind::WorkerBye
+        );
+        assert!(matches!(reader.next().await, Some(Ok(Message::Close(_)))));
+    }
+
+    #[tokio::test]
+    async fn a_stalled_close_yields_to_local_shutdown_before_the_lease_expires() {
+        let (sink, _peer) = stalled_peer().await;
+        let mut frame: WorkerWireEnvelope<Value> = serde_json::from_str(&envelope_text()).unwrap();
+        frame.payload = json!("x".repeat(MAX_WS_FRAME_BYTES / 2));
+        tokio::time::pause();
+        let budget = Duration::from_millis(100);
+        let result = tokio::time::timeout(budget * 2, send_and_close(sink, &frame, budget))
+            .await
+            .expect("a stuck close must not prevent local drain");
+        assert!(matches!(result, Err(WssError::Transport(error)) if error.contains("timed out")));
     }
 
     #[tokio::test]

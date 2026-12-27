@@ -851,6 +851,32 @@ fn pi_oversized_content_index_is_skipped_and_later_records_still_process() {
 }
 
 #[test]
+fn pi_content_index_cutoff_accepts_1023_and_rejects_1024() {
+    let mut content = vec![serde_json::Value::Null; 1025];
+    content[1023] = json!({"type":"text","text":"kept snapshot"});
+    content[1024] = json!({"type":"text","text":"discarded snapshot"});
+    let stream = [
+        json!({"type":"message_start","message":{"role":"assistant"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1023,"delta":"kept delta"}}),
+        json!({"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1024,"delta":"discarded delta"}}),
+        json!({"type":"message_end","message":{"role":"assistant","content":content,"stopReason":"stop"}}),
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join("\n");
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream);
+    let messages: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.data {
+            p::ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(messages, ["kept delta", "kept snapshot"]);
+}
+
+#[test]
 fn pi_malformed_content_index_values_are_skipped_and_later_records_still_process() {
     let stream = [
         json!({"type":"message_start","message":{"role":"assistant"}}),

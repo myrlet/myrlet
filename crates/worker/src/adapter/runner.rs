@@ -463,7 +463,15 @@ impl ProcessRunner {
                 biased;
                 _ = sleep_until(deadline) => End::TimedOut,
                 _ = &mut cancel_rx => End::CancelRequested,
-                status = child.wait() => End::Exited(status),
+                status = async {
+                    let status = child.wait().await?;
+                    // A crashed shim can leave its Harness alive. Keep cancellation and
+                    // timeout selectable until the group itself has disappeared.
+                    while group_alive(Some(pgid)) {
+                        tokio::time::sleep(GROUP_POLL).await;
+                    }
+                    std::io::Result::Ok(status)
+                } => End::Exited(status),
             };
             let reason = match &end {
                 End::TimedOut => protocol::RoundEndReason::Timeout,
@@ -482,9 +490,6 @@ impl ProcessRunner {
                         if cancel_rx.try_recv().is_ok() {
                             let _ = sender.send(true);
                         }
-                    }
-                    while group_alive(Some(pgid)) {
-                        tokio::time::sleep(GROUP_POLL).await;
                     }
                     true
                 }
@@ -967,8 +972,7 @@ struct ShimCancelOutcome {
 }
 
 /// Cancel through the shim's own process-group termination, then reap the shim child and
-/// confirm the Harness group is gone. Falls back to the proven foreign-group path only when
-/// the shim socket failed while its Harness may still be live.
+/// confirm the Harness group is gone. A lost shim is never evidence of Harness exit.
 async fn cancel_shim_execution(
     client: &ShimClient,
     child: &mut tokio::process::Child,
@@ -998,14 +1002,15 @@ async fn cancel_shim_execution(
             ended: false,
         };
     }
-    let confirmed = !group_alive(Some(pgid));
-    if !confirmed {
+    if group_alive(Some(pgid)) {
+        // Never signal by pgid alone. The recorded boot and leader identity must match.
+        let _ = cancel_foreign_execution(execution_ref).await;
         while group_alive(Some(pgid)) {
             tokio::time::sleep(GROUP_POLL).await;
         }
     }
     ShimCancelOutcome {
-        confirmed,
+        confirmed: true,
         ended: true,
     }
 }
@@ -1414,6 +1419,29 @@ mod tests {
         let identity = ProcessIdentity::capture(pid).expect("capture process identity");
         let execution_ref = ExecutionRef::new(identity.encode());
         (child, identity, execution_ref)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reaped_shim_does_not_strand_its_verified_live_group_on_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ShimClient::new(dir.path().join("missing.sock"));
+        let mut shim = tokio::process::Command::new("/bin/true").spawn().unwrap();
+        shim.wait().await.unwrap();
+        let (mut child, identity, execution_ref) = spawn_adopted_group("exec sleep 30");
+        let pid = child.id().unwrap();
+        let reaper = tokio::spawn(async move { child.wait().await.unwrap() });
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            super::cancel_shim_execution(&client, &mut shim, &execution_ref, pid),
+        )
+        .await;
+        if result.is_err() {
+            let _ = super::cancel_foreign_execution(&execution_ref).await;
+        }
+        let outcome = result.expect("live group must not be left waiting on a dead shim");
+        assert!(outcome.confirmed && outcome.ended);
+        assert_eq!(probe_identity(&identity), Probe::Gone);
+        assert!(!reaper.await.unwrap().success());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
