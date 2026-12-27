@@ -32,6 +32,12 @@ export const spans = Array.from({ length: 1200 }, (_, i) => ({
     isError: i % 113 === 0, durationMs: i % 6 === 0 ? null : 110 + i % 5 * 70 },
 }));
 
+// A long unbroken tool label and nested, multiline evidence on a page boundary.
+spans[1000].data = { ...spans[1000].data, name: 'inspect_' + 'dependency_'.repeat(18),
+  input: { targets: [{ options: { parameters: { path: 'release/'.repeat(240) } } }] },
+  output: 'worker completed check\n'.repeat(140),
+};
+
 // A real local PNG, including the digest checked by the artifact reader.
 async function image() {
   const canvas = document.createElement('canvas');
@@ -96,6 +102,7 @@ export function workspace(count, sample) {
     }
     tasks.push(makeSnapshot('other', { spaceId: 'other', title: 'Check staging', status: 'queued' }));
   }
+  if (sample === 'board') tasks.splice(0, tasks.length, ...large);
   const records = new Map(tasks.map(task => [task.id, makeTaskRecord(task.id, {
     ...task, task: { title: task.title, handle: task.handle, prompt: 'Inspect changes and report compatibility.' },
     deliverable: makeDeliverable({ result: { markdown: 'Platform checks passed.', recordedAtMs: now, sha256: 'a'.repeat(64) }, artifacts: [artifact.file] }),

@@ -681,3 +681,20 @@ it("keeps all large-board tasks on the minimap and locates an offscreen title by
   expect(useWorkspaceStore.getState().locatedTaskId).toBe("sample-199");
   expect(view.container.querySelector('.atlas-node[data-selected="true"]')?.getAttribute("data-task-id")).toBe("sample-199");
 });
+
+it("keeps non-matches on the map as context but excludes them from keyboard location", async () => {
+  const tasks = Array.from({ length: 120 }, (_, i) => makeSnapshot(`sample-${i}`, { title: `Batch ${i}` }));
+  const view = render(<TaskGraphView tasks={tasks.slice(0, 1)} allTasks={tasks} filterActive workers={[]}
+    activeStatusLabel="Running" scopeKey="all" onClearFilter={NOOP} onSelectTask={NOOP}
+    onClearSelection={NOOP} controlsRef={{ current: null }} />);
+  stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
+  fireEvent(window, new Event("resize"));
+  await settle(32);
+  fireEvent.click(view.getByRole("button", { name: "Minimap" }));
+  expect(view.container.querySelectorAll(".atlas-minimap-node[data-filtered]")).toHaveLength(119);
+  const input = view.getByLabelText("Locate mapped task");
+  fireEvent.change(input, { target: { value: "Batch 119" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(view.getByText("No matches")).toBeTruthy();
+  expect(useWorkspaceStore.getState().locatedTaskId).toBeNull();
+});

@@ -638,6 +638,7 @@
   & .atlas-edge:not([data-highlighted], [data-hovered]) { opacity: .22; }
   & .atlas-group-head .atlas-rollup { display: none; }
 }
+.atlas-minimap-node[data-filtered] { opacity: .16; }
 .atlas-minimap-node[data-current] { outline: 2px solid var(--selection-ring); z-index: 1; }
 .map-find { display: grid; gap: var(--space-1); width: 176px; }
 .map-find button { min-height: var(--control-compact); font-size: var(--type-fact); color: var(--accent); }

@@ -543,6 +543,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               tiles={spatial.metrics}
               onToggleTiles={toggleTiles}
               nodes={spatial.nodes}
+              filteredOutIds={filteredOutIds}
               positions={positions}
               bounds={bounds}
               viewWorld={viewWorld}
