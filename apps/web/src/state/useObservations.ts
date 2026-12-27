@@ -135,7 +135,8 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
       timer = undefined;
       setRows(new Map(Array.from(cache.current, ([id, entry]) => [id, entry.data])));
     };
-    if (removedAny) publish();
+    // Changing the window can cancel a queued publish after reads populated the cache.
+    if (removedAny || [...cache.current].some(([id, entry]) => rows.get(id) !== entry.data)) publish();
 
     const run = async () => {
       while (queue.length && !disposed && !document.hidden) {

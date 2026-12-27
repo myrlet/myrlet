@@ -197,3 +197,18 @@ it("fits the latest settled round when no live interval is available", () => {
   fireEvent.click(view.getByText("12h"));
   expect(view.container.querySelector(".slot-history")).toBeNull();
 });
+
+it("scrubs loaded intervals without treating gaps as idle or changing the selected task", () => {
+  sample.clock = 3600000;
+  const live = makeSnapshot("live", { status: "running", workerOnline: true, claimedWorkerId: "a", slotId: "slot-1",
+    rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const view = render(timeline([live]));
+  const slider = view.getByRole("slider", { name: "Inspect loaded slot intervals" });
+  fireEvent.focus(slider);
+  expect(view.getByText("Running · R1")).toBeTruthy();
+  fireEvent.change(slider, { target: { value: "0" } });
+  expect(slider.getAttribute("aria-valuetext")).toContain("0 running");
+  expect(view.container.querySelector(".lane-reading")?.textContent).toBe("—");
+  fireEvent.blur(slider);
+  expect(view.container.querySelector(".timeline-crosshair")).toBeNull();
+});

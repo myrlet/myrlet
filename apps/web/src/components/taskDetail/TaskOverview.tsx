@@ -1,6 +1,7 @@
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import type { RoundSummary, TaskRecord } from "../../api/types";
 import { hasTaskInstructions, TaskInstructions } from "./TaskInstructions";
+import { RoundComparison } from "./RoundComparison";
 import { ResultAndArtifacts } from "./ResultAndArtifacts";
 import { MarkdownText } from "./MarkdownText";
 import { DetailSection } from "./DetailSection";
@@ -62,6 +63,7 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
           )}
         </div>
       )}
+      <RoundComparison rounds={rounds} task={task} open={openActivity} />
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>

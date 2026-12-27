@@ -1451,4 +1451,26 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 /* Task detail is a document sheet, not a dialog containing little cards. */
 .task-sheet .detail-section, .task-sheet .context-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-block: var(--space-4); }
 .task-workbench .bench-actions { gap: var(--space-2); }
+
+.round-compare-panel { font-size: var(--type-fact); color: var(--text-secondary); }
+.round-compare-panel summary { cursor: pointer; line-height: var(--control-default); color: var(--text-primary); }
+.round-compare-panel summary span { margin-inline-start: var(--space-2); color: var(--text-muted); }
+.round-matrix { max-height: min(35dvh, 300px); overflow: auto; scroll-padding-top: var(--control-default); }
+.round-matrix > * {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1.4fr 1fr 1fr;
+  gap: var(--space-2);
+  width: 100%;
+  align-items: center;
+  min-height: var(--surface-row-height);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.round-matrix > div { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
+.round-matrix > * > :first-child { text-align: start; }
+.round-matrix button { color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
+.round-matrix button:hover { background: var(--bg-hover); }
+.round-matrix button span { position: relative; padding-block: var(--space-1); }
+.round-matrix i { position: absolute; inset: auto 0 0 auto; height: 2px; background: var(--accent); opacity: .7; }
+.round-compare-panel small { display: block; margin-top: var(--space-2); font-size: var(--type-meta); }
 }

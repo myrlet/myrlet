@@ -1,0 +1,39 @@
+import type { RoundSummary, TaskRecord } from "../../api/types";
+import { formatDurationMs } from "../../format";
+import { tokenCount } from "../../model/triage";
+import { formatTokens } from "./TokenUsage";
+
+export function RoundComparison({ rounds, task, open }: {
+  rounds: readonly RoundSummary[]; task: TaskRecord; open: (round: number) => void;
+}) {
+  if (rounds.length < 2) return null;
+  const files = new Map<number, number>();
+  let unknown = 0;
+  for (const file of task.deliverable.artifacts) {
+    const n = file.sourceRoundNumber;
+    if (n == null) unknown++;
+    else files.set(n, (files.get(n) ?? 0) + 1);
+  }
+  const rows = rounds.map(r => {
+    const duration = r.endedAtMs != null && r.endedAtMs >= r.startedAtMs ? r.endedAtMs - r.startedAtMs : null;
+    const count = files.get(r.number);
+    return { n: r.number, values: [duration, tokenCount(r.usage), r.toolCallCount, count ?? (unknown ? null : 0)] };
+  });
+  const labels = ["Time", "Tokens", "Tools", "Files"];
+  const peaks = labels.map((_, i) => rows.reduce((max, row) => Math.max(max, row.values[i] ?? 0), 0));
+  return <details className="round-compare-panel">
+    <summary>Compare rounds <span>{rounds.length} of {task.rounds.observed} loaded</span></summary>
+    <div className="round-matrix tabular">
+      <div><span>Round</span>{labels.map(label => <span key={label}>{label}</span>)}</div>
+      {rows.map(({ n, values }) => <button type="button" key={n} onClick={() => open(n)}>
+        <strong>R{n}</strong>
+        {values.map((v, i) => <span key={labels[i]} title={`${labels[i]}: ${v == null ? "Not reported" : v + (i === 0 ? "ms" : "")}`}>
+          {v == null ? "—" : i === 0 ? formatDurationMs(v) : i === 1 ? formatTokens(v) : v}
+          {v != null && v > 0 && <i aria-hidden style={{ width: `${100 * v / peaks[i]}%` }} />}
+        </span>)}
+      </button>)}
+    </div>
+    <small>Each column scales to its loaded peak. — unavailable. Files count attributed artifacts only.
+      {unknown > 0 && ` ${unknown} without a round.`}</small>
+  </details>;
+}

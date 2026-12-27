@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TimelinePlot } from "./TimelinePlot";
+import { LaneReading, TimelinePlot } from "./TimelinePlot";
 import { slotMix } from "../../model/dispatch";
 import { concurrency } from "../../model/concurrency";
 import { chatHeader } from "../../model/chatHeader";
@@ -289,6 +289,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
                 </button> : <SlotHistory label={label} intervals={intervals} onOpen={onOpen} />}
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"
                   onClick={() => onOpenInboxForTask(claim.id)}>{pending === 1 ? "Decision" : `${pending} decisions`}</button>}
+                {!!hours && <LaneReading intervals={intervals} now={now} />}
               </span>
               {!!hours && (intervals.length
                 ? <LaneTrack label={label} intervals={intervals} events={events} since={since} now={now} width={width} onOpen={onOpen} />

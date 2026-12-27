@@ -292,12 +292,12 @@
 .timeline-tools { flex-wrap: wrap; min-height: var(--surface-row-height); position: sticky; top: 0; background: var(--bg-canvas); z-index: 3; }
 .timeline-tools button { min-height: var(--workbench-control-min); min-width: var(--workbench-control-min); }
 .timeline-plot { position: relative; --lane-name: clamp(400px, 45%, 680px); }
-.timeline-crosshair { position: absolute; inset: 0 0 0 calc(var(--lane-name) + var(--space-2)); z-index: 2; pointer-events: none; }
+.timeline-crosshair { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .timeline-crosshair i { position: absolute; inset-block: 0; width: 1px; background: color-mix(in srgb, var(--text-primary) 64%, transparent); }
 .timeline-readout { display: grid; gap: 4px; font-size: var(--type-meta); }
 .timeline-readout strong { font-weight: 550; color: var(--text-primary); }
 .timeline-limit { stroke: var(--text-muted); opacity: .7; }
-.timeline-lane, .timeline-axis, .timeline-wave {
+.timeline-lane, .timeline-axis, .timeline-wave, .timeline-crosshair {
   display: grid; grid-template-columns: var(--lane-name) minmax(0,1fr); gap: var(--space-2);
   align-items: center; min-height: 21px; font-variant-numeric: tabular-nums;
 }
@@ -376,7 +376,7 @@
 }
 @container lanes (max-width: 600px) {
   .timeline-plot { --lane-name: 0px; }
-  .timeline-lane, .timeline-axis, .timeline-wave { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .timeline-lane, .timeline-axis, .timeline-wave, .timeline-crosshair { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .timeline-lane { padding-bottom: var(--space-2); }
   .timeline-axis > span { display: none; }
   .slot-number { width: auto; }
@@ -452,4 +452,16 @@
 .timeline-body-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .slot-timeline[data-timed] .timeline-strip { border-radius: var(--radius-sm); }
 .slot-timeline[data-timed] .timeline-strip > span[data-state="Running"] { border-radius: var(--radius-sm); }
+
+/* Project the wave, ruler and guide onto the same grid as each Worker. */
+.timeline-plot:has(.timeline-wave) :is(.timeline-axis, .timeline-wave, .timeline-crosshair) {
+  margin-inline: calc(var(--space-4) + 1px);
+}
+.timeline-crosshair > span { position: relative; align-self: stretch; grid-column: -2; }
+.timeline-scrub { position: relative; min-width: 0; }
+.timeline-scrub svg { display: block; }
+.timeline-scrub input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: crosshair; }
+.timeline-scrub:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.lane-reading { flex: none; font-size: var(--type-meta); color: var(--accent); }
+.timeline-readout { flex-wrap: wrap; }
 }

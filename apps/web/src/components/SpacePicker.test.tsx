@@ -1,3 +1,8 @@
+import { makeSnapshot, makeWorker } from "../test/fixtures";
+import { buildTaskRelationIndex } from "../model/taskRelations";
+import { DispatchProvider } from "../state/DispatchContext";
+import { TaskCardFactsProvider } from "../state/TaskCardFacts";
+import type { useSpaceFeed } from "../state/useSpaceFeed";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ALL_TASKS } from "../model/taskSpaces";
@@ -21,4 +26,22 @@ it("closes the Space menu immediately on selection, including the current space"
     expect(screen.queryByRole("menu")).toBeNull();
   }
   expect(select).toHaveBeenCalledWith("docs", expect.anything());
+});
+
+it("labels the three signals separately and excludes archived failures and offline claims from live counts", () => {
+  const tasks = [
+    makeSnapshot("run", { status: "running", workerOnline: true, claimedWorkerId: "online" }),
+    makeSnapshot("stale", { status: "running", claimedWorkerId: "lost" }),
+    makeSnapshot("old", { status: "failed", archivedAtMs: 1 }),
+  ];
+  const workers = [makeWorker("online"), makeWorker("lost", { online: false })];
+  const view = render(<TaskCardFactsProvider tasks={tasks} graph={buildTaskRelationIndex(tasks)} workers={workers}
+    client={null} selected={null} connected inboxSummaryByTask={new Map([["run", { taskId: "run", pendingDecisionCount: 2, unreadNoticeCount: 0 }]])}>
+    <DispatchProvider tasks={tasks} connected client={null} byWorker={false} inspect={vi.fn()}
+      feed={{ messages: [], arrivals: [] } as unknown as ReturnType<typeof useSpaceFeed>}>
+      <SpacePicker spaces={[{ id: "general", name: "General", taskCount: 3 }]} currentSpace="general"
+        totalTaskCount={3} onSelectSpace={vi.fn()} />
+    </DispatchProvider>
+  </TaskCardFactsProvider>);
+  expect(view.getByRole("button", { name: /2 pending decisions, 1 running, 1 alert/ })).toBeTruthy();
 });

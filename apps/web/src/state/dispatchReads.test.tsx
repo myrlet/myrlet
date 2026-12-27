@@ -109,3 +109,14 @@ it("keeps the last two tool summaries and marks actual errors by seq", async () 
   await waitFor(() => expect(view.result.current.get("run")?.tools?.map(t => t.summary)).toEqual(["Read · file2", "Read · file3"]));
   expect(view.result.current.get("run")?.toolErrors).toEqual(new Set([2]));
 });
+
+it("publishes cached rounds when switching to Timeline before the batch timer fires", async () => {
+  const getTaskRounds = vi.fn().mockResolvedValue({ rounds: [{ taskId: "run", number: 1 }], nextAfter: null });
+  const client = { getTaskRounds } as unknown as HubClient;
+  const tasks = [makeSnapshot("run", { status: "running", rounds: emptyRoundStats({ observed: 1 }) })];
+  const hook = renderHook((hours: number) => useObservations(client, tasks, hours, true), { initialProps: 0 });
+  await act(async () => {});
+  hook.rerender(12);
+  expect(hook.result.current.get("run")?.rounds?.[0].number).toBe(1);
+  expect(getTaskRounds).toHaveBeenCalledTimes(1);
+});
