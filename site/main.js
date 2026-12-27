@@ -9,16 +9,29 @@
     themeColors.forEach(meta => { meta.content = paper; });
     document.documentElement.style.backgroundColor = paper;
   }
-  new MutationObserver(matchPageColor).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+  const theme = new MutationObserver(([change]) => {
+    if (change.oldValue !== document.documentElement.dataset.theme) matchPageColor();
+  });
+  theme.observe(document.documentElement, { attributeFilter: ['data-theme'], attributeOldValue: true });
 
   const deck = document.querySelector('main');
   const menu = document.querySelector('.mobile-nav');
   const chapterFor = hash => chapters.find(section => `#${section.id}` === hash);
-  let active;
+  let active, transition;
+  // A hidden <details open> must not keep intercepting wheel and keyboard input.
+  matchMedia('(max-width: 900px)').addEventListener('change', () => { menu.open = false; });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+  });
+  reducedMotion.addEventListener('change', () => {
+    transition?.cancel();
+    deck.style.removeProperty('translate');
+  });
 
   function showChapter(current, pace = 0) {
     if (!current || current === active) return;
     const previous = active;
+    transition?.cancel();
     deck.style.removeProperty('translate');
     const direction = chapters.indexOf(current) > chapters.indexOf(previous) ? 1 : -1;
     const moveFocus = previous?.contains(document.activeElement) || menu.contains(document.activeElement);
@@ -39,7 +52,7 @@
     if (!previous) return;
     deck.dispatchEvent(new CustomEvent('chapterchange', { detail: { pace } }));
     if (!reducedMotion.matches && pace) {
-      deck.animate([
+      transition = deck.animate([
         { opacity: .15, transform: `translateY(${direction * 28}px)` },
         { opacity: 1, transform: 'none' },
       ], { duration: 260, easing: getComputedStyle(deck).getPropertyValue('--ease-out') });
@@ -49,6 +62,7 @@
   function goTo(current, pace = 2.6, push = false) {
     if (!current) return;
     if (current === active) {
+      if (menu.contains(document.activeElement)) current.focus({ preventScroll: true });
       deck.scrollTop = 0;
       return;
     }
@@ -134,7 +148,7 @@
   deck.addEventListener('touchcancel', release);
 
   document.addEventListener('keydown', event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || menu.open || event.defaultPrevented ||
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || menu.open || event.defaultPrevented ||
         event.target.closest('select, input, textarea, [contenteditable]')) return;
     if (event.key === ' ' && event.target.closest('button, summary')) return;
     const next = ['ArrowDown', 'PageDown', 'ArrowRight'].includes(event.key) || (event.key === ' ' && !event.shiftKey);

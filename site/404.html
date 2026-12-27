@@ -15,14 +15,19 @@
     (() => {
       const root = document.documentElement;
       const key = 'myrlet.theme';
-      let preference = 'system';
-      try {
-        const stored = window.localStorage.getItem(key);
-        if (stored === 'system' || stored === 'light' || stored === 'dark') preference = stored;
-      } catch {}
-      const dark = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      root.dataset.theme = preference === 'system' ? (dark ? 'dark' : 'light') : preference;
-      root.dataset.themePreference = preference;
+      const media = matchMedia('(prefers-color-scheme: dark)');
+      const colors = [...document.querySelectorAll('meta[name="theme-color"]')];
+      const [light, dark] = colors.map(meta => meta.content);
+      function apply() {
+        let preference;
+        try { preference = localStorage.getItem(key); } catch {}
+        const night = preference === 'dark' || (preference !== 'light' && media.matches);
+        root.dataset.theme = night ? 'dark' : 'light';
+        colors.forEach(meta => { meta.content = night ? dark : light; });
+      }
+      apply();
+      media.addEventListener('change', apply);
+      window.addEventListener('storage', event => { if (event.key === key) apply(); });
     })();
   </script>
   <link rel="stylesheet" href="/styles.css">

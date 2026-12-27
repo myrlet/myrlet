@@ -177,7 +177,6 @@ p {
 .text-link, #agent-handoff .actions a { padding-block: .5rem; border-bottom: .1rem solid; }
 .text-link svg { width: 1.05em; height: 1.05em; transition: transform .18s var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .text-link:hover svg { transform: translateY(3px); } }
-#gather .actions { font-size: clamp(15px, 1.14vw, 1.1875rem); }
 .start-link {
   display: inline-flex;
   align-items: center;
@@ -244,7 +243,7 @@ pre {
 /* On wide screens the colony shares the full page with the type. The empty
    spans reserve space in the text flow and give the ants their destinations. */
 .routes, .cursor { display: none; }
-@media (min-width: 851px) and (min-height: 501px) {
+@media screen and (min-width: 851px) and (min-height: 501px) {
   .landing .stage {
     --spread: 1;
     inset: 0;
@@ -332,7 +331,7 @@ pre {
   .mobile-nav-menu a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .mobile-nav-menu { overflow-y: auto; max-height: calc(100dvh - var(--top) - 14px); }
 }
-@media (max-width: 850px) and (orientation: portrait), (max-width: 680px) {
+@media screen and (max-width: 850px) and (orientation: portrait), screen and (max-width: 680px) {
   .landing { --edge: 6vw; --top: 60px; --bottom: 60px; --stage-height: min(42svh, 430px); }
   .landing[data-scene]:not([data-scene="gather"]) { --stage-height: min(30svh, 320px); }
   .stage {
@@ -386,7 +385,7 @@ pre {
   .prompt-tools { flex-wrap: wrap; }
   #copy-prompt-btn { padding-inline: .7em; }
 }
-@media (max-height: 500px) and (min-width: 681px) {
+@media screen and (max-height: 500px) and (min-width: 681px) {
   .landing { --top: 48px; --bottom: 48px; }
   .stage { width: min(42vw, 78svh); left: 78%; }
   section { width: 55vw; padding-block: 52px; }
@@ -398,7 +397,7 @@ pre {
   h2 { font-size: min(5.5vw, 10svh); }
   p { font-size: 15px; line-height: 1.38; }
 }
-@media (max-height: 500px) and (max-width: 680px) {
+@media screen and (max-height: 500px) and (max-width: 680px) {
   .landing { --top: 46px; --bottom: 46px; }
   .landing::before { display: none; }
   #gather, section { padding-top: 62px; }
@@ -410,7 +409,7 @@ pre {
 }
 /* Leave room for the fixed navigation on compact displays. If enlarged
    text still runs long, main remains a native scroll area for this page. */
-@media (max-height: 650px) and (max-width: 680px) and (min-height: 501px) {
+@media screen and (max-height: 650px) and (max-width: 680px) and (min-height: 501px) {
   .landing { --top: 48px; --bottom: 48px; --stage-height: 37svh; }
   .landing[data-scene]:not([data-scene="gather"]) { --stage-height: 25svh; }
   .stage { width: calc(37svh - 56px); }
@@ -418,14 +417,29 @@ pre {
   section { padding-block: calc(25svh + 10px) 60px; }
   #agent-handoff h2 { font-size: 38px; }
 }
-@media (max-height: 650px) and (max-width: 960px), (max-height: 540px) {
+@media screen and (max-height: 650px) and (max-width: 960px), screen and (max-height: 540px) {
   .actions, .prompt, p { margin-top: 10px; }
   .prompt-tools { padding-block: 3px; }
   pre { padding-block: 2px 10px; font-size: 14px; line-height: 1.4; }
 }
 @media (prefers-reduced-motion: reduce) {
-  /* The shared 0.01ms transition otherwise cascades down each level of
-     inherited text colour when the paper changes from light to dark. */
-  .landing, .landing *, .landing::before, .landing *::before, .landing *::after { transition: none !important; }
   .replay:not([hidden]) { display: none; }
+}
+@media print {
+  .landing.interactive, .interactive main { height: auto; overflow: visible; }
+  header, footer, .stage, .landing::before, .landing .prompt-tools, .actions, .text-link,
+  .caption::before { display: none; }
+  .landing main section {
+    display: block;
+    min-height: 0;
+    width: auto;
+    margin: 0 0 24pt;
+    padding: 0;
+    break-inside: avoid;
+  }
+  .landing main section :is(h1, h2), #agent-handoff h2 { font-size: 22pt; }
+  .landing main section p, #gather p { max-width: none; font-size: 11pt; margin-top: 8pt; text-align: left; }
+  .landing .prompt { width: 100%; }
+  .landing main pre { font-size: 10pt; }
+  .landing code { color: inherit; background: none; }
 }

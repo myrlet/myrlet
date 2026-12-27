@@ -13,17 +13,20 @@
     return seed / 4294967296;
   }
 
+  // Use the same geometry for the sampling mask and the static, motion-free artwork.
   const mask = document.createElement('canvas');
   mask.width = mask.height = 450;
-  const ink = mask.getContext('2d', { willReadFrequently: true });
-  if (!ink) return;
+  let ink, highlightColor;
   // The sampling mask uses alpha for occupancy and red for the part of a
   // formation that tells the story. Display colours come from the theme.
   function highlight() {
-    ink.fillStyle = ink.strokeStyle = 'red';
+    ink.fillStyle = ink.strokeStyle = highlightColor;
   }
   // Each drawing is a destination for the same ants, never a second cloud.
   function sample(draw, stride, isLogo = false) {
+    ink = mask.getContext('2d', { willReadFrequently: true });
+    if (!ink) return [];
+    highlightColor = 'red';
     ink.clearRect(0, 0, 450, 450);
     ink.save();
     ink.scale(4.5, 4.5);
@@ -130,22 +133,6 @@
       ink.fill(new Path2D(path.getAttribute('d')), path.getAttribute('fill-rule') || 'nonzero');
     }
   }
-  const logo = sample(drawLogo, 4, true);
-  if (!logo.length) return;
-  for (const point of logo) {
-    const { x, y, k, a } = point;
-    swarm.push({
-      x,
-      y,
-      k,
-      a,
-      unit: 0.00225 + 0.00146 * k,
-      positions: [{ x, y }],
-      heading: a,
-      stride: random(),
-      speed: 0,
-    });
-  }
   const sections = [...document.querySelectorAll('main section')];
   const shapes = {
     gather: drawLogo,
@@ -154,13 +141,36 @@
     away: continuity,
     'agent-handoff': terminal,
   };
-  for (const section of sections.slice(1)) {
-    const points = sample(shapes[section.id], 2).map(({ x, y, accent }) => ({
-      x: x * .9,
-      y: y * .9,
-      accent,
-    }));
-    assign(swarm.slice(), points);
+  // Assign in chapter order, but only as far as the reader has travelled.
+  function prepare() {
+    if (!swarm.length) {
+      const logo = sample(drawLogo, 4, true);
+      if (!logo.length) return false;
+      for (const point of logo) {
+        const { x, y, k, a } = point;
+        swarm.push({
+          x,
+          y,
+          k,
+          a,
+          unit: 0.00225 + 0.00146 * k,
+          positions: [{ x, y }],
+          heading: a,
+          stride: random(),
+          speed: 0,
+        });
+      }
+    }
+    for (let i = swarm[0].positions.length; i <= page; i++) {
+      const points = sample(shapes[sections[i].id], 2).map(({ x, y, accent }) => ({
+        x: x * .9,
+        y: y * .9,
+        accent,
+      }));
+      if (!points.length) return false;
+      assign(swarm.slice(), points);
+    }
+    return true;
   }
 
   // Cache one stride in body coordinates. Each front/rear pair shares a stance
@@ -236,7 +246,7 @@
       size: width / scale,
     };
   }
-  function place() {
+  function frameForChapter() {
     const id = sections[page].id;
     let frame = { x: 0, y: 0, size: 1 };
     if (spread) {
@@ -246,10 +256,13 @@
       if (id === 'machines') frame = destination(routes, routes.offsetHeight * 1.36);
       if (id === 'agent-handoff') frame = destination(cursor, cursor.offsetWidth * 1.08);
     }
+    return frame;
+  }
+  function place(frame) {
     for (const ant of swarm) {
       const point = ant.positions[page];
       ant.target = { x: frame.x + frame.size * point.x, y: frame.y + frame.size * point.y };
-      ant.targetSize = spread && id === 'machines' ? frame.size * 1.18 : frame.size;
+      ant.targetSize = spread && sections[page].id === 'machines' ? frame.size * 1.18 : frame.size;
     }
   }
   // Keep the route diagram and terminal aligned with their headings on scroll.
@@ -392,33 +405,39 @@
   function momentum(now) {
     return boost * Math.exp(-Math.max(0, now - lastTurn) / 1050);
   }
-  function animate(now) {
-    request = 0;
-    // Bound the catch-up after a background tab resumes.
-    const dt = Math.min(0.12, Math.max(0, now - previous) / 1000 * (1 + momentum(now)));
-    previous = now;
-    if (!canvas.width) return;
+  function drawStill(frame, color, accent) {
+    const pixels = scale * ratio;
+    const size = frame.size * pixels * (page === 0 ? 1 : .9);
+    ink = ctx;
+    highlightColor = accent;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.save();
+    ctx.translate(canvas.width / 2 + frame.x * pixels, canvas.height / 2 + (frame.y + shift) * pixels);
+    ctx.scale(size / 100, size / 100);
+    ctx.translate(-50, -50);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.fillStyle = ctx.strokeStyle = color;
+    shapes[sections[page].id]();
+    ctx.restore();
+  }
+
+  function paint(dt, previousShift) {
     const centerX = canvas.width / 2;
     const pixels = scale * ratio;
     // Preserve distinct silhouettes even when a single ant is only a pixel wide.
     const density = spread ? 1 : 1 + .48 * clamp((520 - scale) / 320);
-    const previousShift = shift;
-    shift = scrollOffset();
     const centerY = canvas.height / 2 + shift * pixels;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const steps = Math.ceil(dt / 0.02);
     let moving = 0;
-    const still = reducedMotion.matches;
-    if (still) reveal = 1;
     const sizeStep = 1 - Math.exp(-dt * 3);
-    if (!still && swarm.some(ant => !ant.arrived)) {
+    if (swarm.some(ant => !ant.arrived)) {
       if (shift !== previousShift) {
         for (const ant of swarm) if (!ant.arrived) ant.y += previousShift - shift;
       }
       indexNeighbors();
     }
     for (const ant of swarm) {
-      if (still) settle(ant);
       if (!ant.arrived) {
         ant.size += (ant.targetSize - ant.size) * sizeStep;
         for (let i = 0; i < steps && !ant.arrived; i++) walk(ant, dt / steps);
@@ -439,85 +458,148 @@
       queue(); // Draw the last step even if every ant has stopped walking.
     } else if (moving) queue();
   }
+  let visible = false, dirty = true, scatter = .24, still = false;
+  let color, accent, scrolled = false;
   function queue() {
-    if (!request) request = requestAnimationFrame(animate);
+    if (visible && !document.hidden && !request) request = requestAnimationFrame(animate);
   }
-  // Recolouring the stride frames preserves every ant’s position and gait.
-  function refresh(instant = false) {
-    instant ||= reducedMotion.matches;
-    const next = sceneIndex();
-    if (next < 0) return;
-    const accented = sections[next].classList.contains('principle');
-    if (next !== page) {
-      reveal = instant || !accented ? 1 : 0;
-      const balance = spread && (sections[page].id === 'machines' || sections[next].id === 'machines');
-      page = next;
-      place();
-      const previousShift = shift;
-      shift = scrollOffset();
-      for (const ant of swarm) {
-        ant.y += previousShift - shift;
-        if (instant) settle(ant);
-        else depart(ant, balance);
-      }
-    }
-    const style = getComputedStyle(stage);
-    sprites = createSprites(style.getPropertyValue('--art').trim());
-    accentSprites = accented ? createSprites(style.getPropertyValue('--highlight').trim()) : sprites;
+  function pause() {
+    cancelAnimationFrame(request);
+    request = previous = 0;
+  }
+  function invalidate() {
+    dirty = true;
     queue();
   }
-  function resize() {
+  function resize(style) {
     const width = canvas.clientWidth, height = canvas.clientHeight;
-    if (!width || !height) {
-      canvas.width = canvas.height = 0;
+    const wide = style.getPropertyValue('--spread') === '1';
+    const dpr = Math.min(2, window.devicePixelRatio, 3200 / Math.max(width, height));
+    const resized = (!sprites && !still) || spread !== wide || ratio !== dpr || canvas.width !== Math.round(width * dpr) ||
+      canvas.height !== Math.round(height * dpr);
+    if (resized) {
+      spread = wide;
+      ratio = dpr;
+      scale = spread ? Math.min(width * .615, height * .97) : width / 1.4;
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+    }
+    return resized;
+  }
+  function refresh(now, previousShift) {
+    if (!canvas.clientWidth || !canvas.clientHeight) return;
+    dirty = false;
+    const style = getComputedStyle(stage);
+    const resized = resize(style);
+    const from = page;
+    page = sceneIndex();
+    const frame = frameForChapter();
+    shift = scrollOffset();
+    const art = style.getPropertyValue('--art').trim();
+    const highlight = style.getPropertyValue('--highlight').trim();
+    if (reducedMotion.matches) {
+      still = true;
+      scatter = 0;
+      drawStill(frame, art, highlight);
       return;
     }
-    spread = getComputedStyle(stage).getPropertyValue('--spread') === '1';
-    ratio = Math.min(2, window.devicePixelRatio, 3200 / Math.max(width, height));
-    scale = spread ? Math.min(width * .615, height * .97) : width / 1.4;
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
-    place();
-    shift = scrollOffset();
-    swarm.forEach(settle);
-    queue();
-  }
-  function restart(scatter) {
-    boost = 0;
-    previous = performance.now();
-    if (canvas.width && !reducedMotion.matches) {
-      reveal = sprites === accentSprites ? 1 : 0;
-      populate(scatter);
+    const accented = sections[page].classList.contains('principle');
+    if (!prepare()) {
+      stage.classList.remove('ready');
+      replay.hidden = true;
+      return;
     }
-    queue();
+    place(frame);
+    const instant = resized || still || !sprites || (from !== page && !boost);
+    const balance = spread && (sections[from].id === 'machines' || sections[page].id === 'machines');
+    for (const ant of swarm) {
+      if (instant || (from === page && ant.arrived)) settle(ant);
+      else if (from !== page) {
+        ant.y += previousShift - shift;
+        depart(ant, balance);
+      }
+    }
+    if (from !== page || instant || scatter) {
+      reveal = accented && (scatter || !instant) ? 0 : 1;
+      previousShift = shift;
+      previous = now;
+    }
+    still = false;
+    if (color !== art) sprites = createSprites(art);
+    if (accented && accent !== highlight) accentSprites = createSprites(highlight);
+    color = art;
+    if (accented) accent = highlight;
+    if (scatter) populate(scatter);
+    scatter = 0;
+    return previousShift;
   }
-  const changes = new MutationObserver(() => refresh());
+  function animate(now) {
+    request = 0;
+    if (document.hidden || !visible) return;
+    // Smaller marks and zoomed-out pages don't need full-rate paint. Never
+    // throttle a layout, preference or chapter change behind a walking frame.
+    if (!dirty && (ratio < 1 || scale < 420) && now - previous < 32) return queue();
+    let previousShift = shift;
+    if (dirty) {
+      previousShift = refresh(now, shift);
+      if (previousShift === undefined) return;
+    } else if (scrolled) {
+      shift = scrollOffset();
+    }
+    scrolled = false;
+    const dt = previous ? Math.min(.12, (now - previous) / 1000 * (1 + momentum(now))) : 0;
+    previous = now;
+    paint(dt, previousShift);
+  }
+
   const deck = document.querySelector('main');
-  deck.addEventListener('chapterchange', event => {
-    lastTurn = performance.now();
-    boost = event.detail.pace;
-    refresh(!boost);
+  const changes = new MutationObserver(([change]) => {
+    if (change.oldValue !== document.documentElement.dataset.theme) invalidate();
   });
-  changes.observe(document.documentElement, { attributeFilter: ['data-theme'] });
-  const observer = new ResizeObserver(() => {
-    if (canvas.width !== Math.round(canvas.clientWidth * ratio) ||
-        canvas.height !== Math.round(canvas.clientHeight * ratio)) {
-      resize();
-    } else if (spread) {
-      place();
-      swarm.forEach(ant => { if (ant.arrived) settle(ant); });
-      queue();
-    }
+  const sizes = new ResizeObserver(invalidate);
+  const view = new IntersectionObserver(entries => {
+    visible = entries.at(-1).isIntersecting;
+    if (visible) invalidate();
+    else pause();
   });
-  observer.observe(stage);
-  document.querySelectorAll('.routes, .prompt, .cursor').forEach(el => observer.observe(el));
-  deck.addEventListener('scroll', () => { if (spread) queue(); }, { passive: true });
-  reducedMotion.addEventListener('change', queue);
-  replay.addEventListener('click', () => restart(1));
+  function attach() {
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    view.observe(stage);
+    sizes.observe(stage);
+    document.querySelectorAll('.routes, .prompt, .cursor').forEach(el => sizes.observe(el));
+    changes.observe(document.documentElement, { attributeFilter: ['data-theme'], attributeOldValue: true });
+    window.addEventListener('resize', invalidate, { signal });
+    document.addEventListener('visibilitychange', () => document.hidden ? pause() : invalidate(), { signal });
+    deck.addEventListener('chapterchange', event => {
+      lastTurn = performance.now();
+      boost = event.detail.pace;
+      scatter = 0;
+      invalidate();
+    }, { signal });
+    deck.addEventListener('scroll', () => {
+      if (!spread) return;
+      scrolled = true;
+      if (still) invalidate();
+      else queue();
+    }, { passive: true, signal });
+    reducedMotion.addEventListener('change', invalidate, { signal });
+    replay.addEventListener('click', () => {
+      boost = 0;
+      scatter = 1;
+      invalidate();
+    }, { signal });
+    window.addEventListener('pagehide', () => {
+      visible = false;
+      pause();
+      listeners.abort();
+      view.disconnect();
+      sizes.disconnect();
+      changes.disconnect();
+    }, { once: true });
+  }
   stage.classList.add('ready');
-  refresh();
-  resize();
-  // Keep the mark legible on first paint. Replay gets the full approach.
-  restart(.24);
   replay.hidden = false;
+  attach();
+  window.addEventListener('pageshow', event => { if (event.persisted) attach(); });
 })();
