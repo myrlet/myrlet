@@ -1241,7 +1241,12 @@ ${themeControllerScript}
         let current;
         const trackHeading = () => {
           const line = parseFloat(getComputedStyle(headings[0]).scrollMarginTop) + 1;
-          const heading = headings.findLast(h => h.getBoundingClientRect().top <= line) || headings[0];
+          // A short final section cannot scroll all the way up to the reading line.
+          const atEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+          const target = atEnd && document.querySelector('.doc-prose :is(h2, h3):target');
+          const heading = atEnd
+            ? (target && target.getBoundingClientRect().top >= line - 1 ? target : headings.at(-1))
+            : headings.findLast(h => h.getBoundingClientRect().top <= line) || headings[0];
           if (heading === current) return;
           current = heading;
           for (const link of links) {
@@ -1253,6 +1258,7 @@ ${themeControllerScript}
         };
         window.addEventListener('scroll', trackHeading, { passive: true });
         window.addEventListener('resize', trackHeading);
+        window.addEventListener('hashchange', trackHeading);
         document.fonts.ready.then(trackHeading);
       }
 

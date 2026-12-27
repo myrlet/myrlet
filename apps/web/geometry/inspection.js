@@ -20,7 +20,7 @@ await flow('extremes', 'spaceNames singleRound twentyRounds missingRound', async
   await click('.space-picker-trigger');
   await ready('.space-picker-menu');
   await check('spaceNames', { panel: ['.space-picker-menu', '.space-picker-option-name'],
-    hit: '.space-picker-option', icons: '.space-picker-option [data-kind]' },
+    hit: '.space-picker-option', text: '.space-picker-option [data-kind]', icons: '.space-picker-option [data-kind] svg' },
     () => document.querySelectorAll('.space-picker-option-name').length === 3 &&
       !!document.querySelector('.space-picker-option [data-kind=alert]'), 'missing Space names or signals');
   await key('Escape');

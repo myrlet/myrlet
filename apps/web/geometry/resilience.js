@@ -5,7 +5,7 @@ await flow('restore', 'connecting timeout signIn', async check => {
   await check('connecting', { shell, panel: '.session-restoring-title', hit: [], text: '.session-restoring-title' },
     () => !!document.querySelector('.session-restoring[role=status]'), 'no initial status');
   await page.waitForFunction(() => !!document.querySelector('.session-restoring[role=alert]'), null, { timeout: 15000 });
-  await check('timeout', { shell, panel: '.session-restoring-card', hit: '.session-restoring-actions button' },
+  await check('timeout', { shell, panel: '.session-restoring-card', hit: '.session-restoring-actions button', text: '.session-restoring-sub' },
     () => document.querySelector('.session-restoring-title').innerText.includes('Could not reach'), 'restore did not time out');
   await text('Retry');
   await ready('.auth-shell');
@@ -15,21 +15,21 @@ await flow('restore', 'connecting timeout signIn', async check => {
 
 await flow('empty', 'tasks fleet inbox chat', async check => {
   await load('empty');
-  await check('tasks', { panel: '.atlas-empty', hit: button('Inbox') },
+  await check('tasks', { panel: '.atlas-empty', hit: button('Inbox'), text: '.atlas-empty span' },
     () => document.querySelector('.atlas-empty').innerText.includes('No Tasks in this Space'), 'missing Task guidance');
   await key('2');
   await ready('.worker-fleet-empty');
-  await check('fleet', { panel: '.worker-fleet-empty', hit: '.worker-fleet-empty button' },
+  await check('fleet', { panel: '.worker-fleet-empty', hit: '.worker-fleet-empty button', text: '.worker-fleet-empty p' },
     () => document.querySelector('.worker-fleet-empty').innerText.includes('No workers enrolled'), 'missing enrollment guidance');
   await btn('Inbox');
   await ready('.inbox-empty');
-  await check('inbox', { panel: drawer, hit: close },
+  await check('inbox', { panel: [drawer, '.inbox-empty'], hit: close, text: '.inbox-empty' },
     () => document.querySelector('.inbox-empty').innerText.startsWith('No '), 'inbox stuck loading');
   await key('Escape');
   await gone(drawer);
   await openDrawer('Space Chat', 'Space Chat');
   await ready('.chat-composer');
-  await check('chat', { panel: [drawer, '.chat-feed'], hit: close },
+  await check('chat', { panel: [drawer, '.chat-feed', '.chat-feed .hub-empty-hint'], hit: close, text: '.chat-feed .hub-empty-hint' },
     () => document.querySelector('.chat-feed').innerText.includes('No messages in this Space yet.'), 'empty chat stuck loading');
 });
 
