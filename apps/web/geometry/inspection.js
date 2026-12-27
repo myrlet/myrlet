@@ -210,7 +210,7 @@ await flow('micro', 'copyFeedback searchReset escLayers returnCurrent', async ch
   await page.keyboard.insertText('read 101');
   await stable();
   await check('searchReset', { panel: '.task-workbench', hit: '.activity-search-full' },
-    () => document.querySelectorAll('.log-line').length >= 1, 'search removed all matching loaded rows');
+    () => !!document.querySelector('.log-line'), 'search removed all matching loaded rows');
   await key('Escape');
   await check('escLayers', { panel: '.task-workbench', hit: close },
     () => !document.querySelector('.activity-search-full'), 'Escape did not close search first');
