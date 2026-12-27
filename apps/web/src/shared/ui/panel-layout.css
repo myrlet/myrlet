@@ -56,6 +56,10 @@
   justify-content: center;
   padding-block: 0;
 }
+.bench-bar .bench-actions :is(.icon-button, .bench-close) {
+  inline-size: var(--workbench-control-min);
+  padding-inline: 0;
+}
 .bench-close { flex: none; justify-self: end; }
 .bench .detail-section-title { color: var(--text-secondary); font: 500 12px/1.4 var(--font-sans); letter-spacing: normal; text-transform: none; }
 .bench .detail-section-head { justify-content: space-between; }
@@ -157,10 +161,6 @@
 .workspace-drawer .bench-bar h2 svg, .workspace-drawer .bench-actions { flex: none; }
 .drawer-tools { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--surface-inline-inset); color: var(--text-secondary); font-size: var(--type-fact); flex-wrap: wrap; }
 .docs-reader, .docs-diff, .chat-feed { min-height: 0; overflow: auto; flex: 1; padding: var(--space-4); overflow-wrap: anywhere; }
-@media (prefers-reduced-motion: no-preference) {
-  .workspace-drawer { animation: slide-workspace var(--duration-base) var(--ease-drawer); }
-  @keyframes slide-workspace { from { opacity: .5; transform: translateX(18px); } }
-}
 :is(.chat-filters, .docs-pane .drawer-tools[role="group"]) button:focus-visible { outline-offset: -2px; }
 .docs-reader .result-markdown [tabindex="-1"]:focus, .chat-message[tabindex="-1"]:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 }

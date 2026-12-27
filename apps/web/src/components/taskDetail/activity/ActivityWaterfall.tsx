@@ -1,16 +1,16 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { ActivityItem } from "../../../api/types";
-import { formatDurationMs } from "../../../format";
+import { formatDurationMs, formatTimestamp } from "../../../format";
+import { activityDurationMs } from "../../../model/activityTiming";
+import { isPlainKey } from "../../../shared/ui/isPlainKey";
 import { useCopyFeedback } from "../../../shared/hooks/useCopyFeedback";
-import { reportedError } from "../activityFacts";
+import { activityDisplayTime, activityTimeSourceLabel, reportedError } from "../activityFacts";
+import { DropdownMenu, MenuItem } from "../../../shared/ui/DropdownMenu";
+import { ActivityStamp } from "./rowParts";
 
-function itemDurationMs(item: ActivityItem): number | null {
-  if (item.kind === "toolCall" || item.kind === "reasoning" || item.kind === "backgroundTask") {
-    return typeof item.data.durationMs === "number" ? item.data.durationMs : null;
-  }
-  return null;
-}
+const PAGE = 100;
+const DETAIL = 20;
 
 function itemLabel(item: ActivityItem): string {
   switch (item.kind) {
@@ -50,9 +50,6 @@ function itemPayloadText(item: ActivityItem): { input?: string; output?: string 
   return {};
 }
 
-const GAP_THRESHOLD_MS = 10_000;
-const COMPRESSED_GAP_MS = 1_500;
-
 export function ActivityWaterfall({
   items,
   onLocateInStream,
@@ -60,72 +57,46 @@ export function ActivityWaterfall({
   readonly items: readonly ActivityItem[];
   readonly onLocateInStream: (seq: number) => void;
 }) {
-  const { spans, rows } = useMemo(() => {
-    const list = items.filter((item) => item.kind !== "lifecycle");
-    const times = list.map((it) => it.timestampMs ?? it.receivedAtMs).filter((t): t is number => typeof t === "number");
-    const minT = times.length ? Math.min(...times) : 0;
-    const raw = list.map((item, idx) => {
-      const start = item.timestampMs ?? item.receivedAtMs ?? (minT + idx * 1000);
-      const dur = itemDurationMs(item);
-      const end = start + (dur ?? 200);
-      return { item, start, end, dur };
-    });
-
-    // Fold idle gaps > 10s into fixed visual width so multi-round tasks stay legible.
-    let virtualCursor = 0;
-    let prevEnd = raw[0]?.start ?? minT;
-    const mapped = raw.map((entry, idx) => {
-      let gapMs = 0;
-      if (idx > 0) {
-        const delta = entry.start - prevEnd;
-        if (delta > GAP_THRESHOLD_MS) {
-          gapMs = delta;
-          virtualCursor += COMPRESSED_GAP_MS;
-        } else if (delta > 0) {
-          virtualCursor += delta;
-        }
-      }
-      const vStart = virtualCursor;
-      const vDur = entry.dur ?? 200;
-      virtualCursor = Math.max(virtualCursor, vStart + vDur);
-      prevEnd = Math.max(prevEnd, entry.end);
-      return { ...entry, gapMs, vStart, vDur };
-    });
-    const totalVirtual = Math.max(1000, virtualCursor);
-
-    const builtSpans = mapped.map((entry) => {
-      const leftPct = Math.max(0, Math.min(96, (entry.vStart / totalVirtual) * 100));
-      const widthPct = Math.max(1.5, Math.min(100 - leftPct, ((entry.dur ?? totalVirtual * 0.02) / totalVirtual) * 100));
-      const tone = reportedError(entry.item) ? "error"
-        : entry.item.kind === "reasoning" ? "reasoning"
-          : entry.item.kind === "toolCall" ? "tool"
-            : "message";
-      return {
-        item: entry.item,
-        leftPct,
-        widthPct,
-        dur: entry.dur,
-        offsetMs: Math.max(0, entry.start - minT),
-        tone,
-        gapMs: entry.gapMs,
-      };
-    });
-
-    const builtRows: Array<
-      | { kind: "gap"; key: string; gapMs: number }
-      | { kind: "span"; span: (typeof builtSpans)[number] }
-    > = [];
-    for (const span of builtSpans) {
-      if (span.gapMs > 0) {
-        builtRows.push({ kind: "gap", key: `gap-${span.item.seq}`, gapMs: span.gapMs });
-      }
-      builtRows.push({ kind: "span", span });
-    }
-    return { spans: builtSpans, rows: builtRows };
-  }, [items]);
-
+  const spans = useMemo(() => items.filter(item => item.kind !== "lifecycle").map(item => {
+    const time = activityDisplayTime(item);
+    return { item, time, native: time?.source === "source" ? time.ms : null, dur: activityDurationMs(item) };
+  }), [items]);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(() => spans[0]?.item.seq ?? null);
-  const selected = spans.find((s) => s.item.seq === selectedSeq) ?? spans[0] ?? null;
+  const [zoomed, setZoomed] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const focusNext = useRef(false);
+  const current = Math.max(0, spans.findIndex(s => s.item.seq === selectedSeq));
+  const selected = spans[current];
+  const large = spans.length > PAGE;
+  const size = large && zoomed ? DETAIL : PAGE;
+  const start = Math.floor(current / size) * size;
+  const page = spans.slice(start, start + size);
+  // Window by sequence, not by clock. Only native times set the local axis.
+  let origin = Infinity;
+  let right = -Infinity;
+  for (const { native, dur } of page) {
+    if (native === null) continue;
+    origin = Math.min(origin, native);
+    right = Math.max(right, native + (dur ?? 0));
+  }
+  const scale = Math.max(1, right - origin);
+  useLayoutEffect(() => {
+    const viewport = list.current;
+    if (!viewport) return;
+    viewport.scrollTop = 0;
+    if (large) viewport.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [start, size, large]);
+  useLayoutEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  });
+  function jump(index: number) {
+    const span = spans[index];
+    if (!span || index === current) return;
+    focusNext.current = true;
+    setSelectedSeq(span.item.seq);
+  }
   const payload = selected ? itemPayloadText(selected.item) : null;
   const inputCopy = useCopyFeedback();
   const outputCopy = useCopyFeedback();
@@ -136,43 +107,69 @@ export function ActivityWaterfall({
 
   return (
     <div className="activity-waterfall" aria-label="Activity waterfall">
-      <div className="activity-wf-list" role="listbox" aria-label="Execution spans">
+      {large && <nav className="span-directory tabular" aria-label="Loaded span navigation">
+        <DropdownMenu label="Span directory" align="start" className="span-menu" trigger={
+          <button type="button" aria-label="Span directory">{start + 1}–{start + page.length} / {spans.length} ▾</button>
+        }>
+          {Array.from({ length: Math.ceil(spans.length / PAGE) }, (_, i) => {
+            const first = spans[i * PAGE].item;
+            const last = spans[Math.min(spans.length, (i + 1) * PAGE) - 1].item;
+            return <MenuItem key={first.seq} onClick={() => jump(i * PAGE)}>
+              #{first.seq}–#{last.seq}{first.roundNumber != null && first.roundNumber === last.roundNumber && ` · R${first.roundNumber}`}
+            </MenuItem>;
+          })}
+        </DropdownMenu>
+        <button type="button" aria-label="Previous spans" disabled={!start} onClick={() => jump(start - size)}>←</button>
+        <button type="button" aria-label="Next spans" disabled={start + size >= spans.length} onClick={() => jump(start + size)}>→</button>
+        <button type="button" aria-label="Zoom to 20 spans" aria-pressed={zoomed}
+          title="Scale native time to a local group of 20 loaded spans" onClick={() => setZoomed(!zoomed)}>20 spans</button>
+      </nav>}
+      <div ref={list} className="activity-wf-list" role="listbox" aria-label="Execution spans">
         <div className="activity-wf-axis tabular">
-          <span>Span</span>
-          <span>Timeline ({spans.length})</span>
+          <span>Event · time source</span>
+          <span>{large ? "Native · window" : "Native time"}</span>
           <span>Duration</span>
         </div>
-        {rows.map((row) => {
-          if (row.kind === "gap") {
-            return (
-              <div
-                key={row.key}
-                role="separator"
-                className="flex items-center justify-center gap-2 border-y border-dashed border-[var(--border-subtle)] bg-[var(--bg-well)] px-3 py-1 text-[length:var(--type-meta)] text-[var(--text-muted)] tabular"
-              >
-                <span>… {formatDurationMs(row.gapMs)} idle …</span>
-              </div>
-            );
-          }
-          const { span } = row;
-          const active = selected?.item.seq === span.item.seq;
+        {page.map(({ item, native, dur }, offset) => {
+          const index = start + offset;
+          const left = native === null ? null : `${100 * (native - origin) / scale}%`;
+          const tone = reportedError(item) ? "error" : item.kind === "toolCall" ? "tool" : item.kind;
           return (
             <button
-              key={span.item.seq}
+              key={item.seq}
               type="button"
               role="option"
-              aria-selected={active}
+              aria-posinset={index + 1}
+              aria-setsize={spans.length}
+              aria-selected={selected?.item.seq === item.seq}
               className="activity-wf-row"
-              data-tone={span.tone}
-              onClick={() => setSelectedSeq(span.item.seq)}
+              data-tone={tone}
+              tabIndex={selected?.item.seq === item.seq ? 0 : -1}
+              onKeyDown={event => {
+                if (!isPlainKey(event)) return;
+                let next: number;
+                switch (event.key) {
+                  case "ArrowUp": next = Math.max(0, index - 1); break;
+                  case "ArrowDown": next = Math.min(spans.length - 1, index + 1); break;
+                  case "Home": next = 0; break;
+                  case "End": next = spans.length - 1; break;
+                  default: return;
+                }
+                event.preventDefault();
+                if (next !== index) jump(next);
+              }}
+              onClick={() => setSelectedSeq(item.seq)}
             >
-              <span className="activity-wf-name truncate">{itemLabel(span.item)}</span>
+              <span className="activity-wf-name truncate">
+                {itemLabel(item)}
+                <ActivityStamp timestampMs={item.timestampMs} receivedAtMs={item.receivedAtMs} seq={item.seq} />
+              </span>
               <span className="activity-wf-track" aria-hidden="true">
-                <i style={{ left: `${span.leftPct}%`, width: `${span.widthPct}%` }} />
+                {left !== null && (dur !== null && dur > 0
+                  ? <i style={{ left, width: `${100 * dur / scale}%` }} />
+                  : <span className="activity-wf-point" style={{ left }} />)}
               </span>
-              <span className="activity-wf-dur tabular">
-                {span.dur != null ? formatDurationMs(span.dur) : "—"}
-              </span>
+              <span className="activity-wf-dur tabular">{formatDurationMs(dur) ?? "Unknown"}</span>
             </button>
           );
         })}
@@ -193,10 +190,13 @@ export function ActivityWaterfall({
             </button>
           </div>
           <div className="activity-wf-inspector-meta tabular">
-            <span>Offset +{formatDurationMs(selected.offsetMs) ?? "0s"}</span>
-            {selected.dur != null && <span>Took {formatDurationMs(selected.dur)}</span>}
+            <span>{selected.time
+              ? `${activityTimeSourceLabel(selected.time.source)} · ${formatTimestamp(selected.time.ms)}`
+              : "Sequence only · time unknown"}</span>
+            <span>{selected.dur === null ? "Duration unknown" : `Took ${formatDurationMs(selected.dur)}`}</span>
             {selected.item.roundNumber != null && <span>Round {selected.item.roundNumber}</span>}
           </div>
+          <span className="activity-wf-key">Position uses native event time only. Dots mark events; bar length shows reported duration.</span>
           {payload?.input && (
             <div className="activity-wf-block">
               <div className="activity-wf-label flex items-center justify-between gap-2">

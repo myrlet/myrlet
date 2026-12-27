@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { TimelinePlot } from "./TimelinePlot";
+import { LaneReading, TimelinePlot } from "./TimelinePlot";
 import { slotMix } from "../../model/dispatch";
 import { concurrency } from "../../model/concurrency";
 import { chatHeader } from "../../model/chatHeader";
@@ -8,6 +8,7 @@ import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { useTaskClock } from "../../state/TaskClockContext";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
+import { FleetGroups } from "./FleetGroups";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
 import { workerState } from "./workerFilters";
 import { TaskCardStatus } from "../StatusBadge";
@@ -250,10 +251,10 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
       {allOutside && <div className="timeline-window-note" role="status">
         {occupied.length} occupied {occupied.length === 1 ? "slot" : "slots"} retained · before this {hours}h window
       </div>}
-      {groups.map(({ worker, claims }) => {
+      <FleetGroups groups={groups} selectedTaskId={selectedTaskId}>{({ worker, claims }) => {
         const rows = ordered.filter(row => row.id === worker.workerId);
         const hidden = Math.max(0, worker.activeTasks - claims.length);
-        return <section className="worker-section" key={worker.workerId}
+        return <section className="worker-section" key={worker.workerId} data-fleet-id={worker.workerId}
           data-state={workerState(worker)} data-empty={!rows.length && !hidden || undefined} tabIndex={-1} aria-label={workerLabel(worker)}>
           <WorkerLaneHeader worker={worker} claims={claims} onSelect={() => inspectWorker(worker.workerId)} />
           {rows.map(({ key, intervals, slotId, claim }) => {
@@ -289,6 +290,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
                 </button> : <SlotHistory label={label} intervals={intervals} onOpen={onOpen} />}
                 {!!pending && onOpenInboxForTask && claim && <button type="button" className="slot-decision"
                   onClick={() => onOpenInboxForTask(claim.id)}>{pending === 1 ? "Decision" : `${pending} decisions`}</button>}
+                {!!hours && <LaneReading intervals={intervals} now={now} />}
               </span>
               {!!hours && (intervals.length
                 ? <LaneTrack label={label} intervals={intervals} events={events} since={since} now={now} width={width} onOpen={onOpen} />
@@ -304,7 +306,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
             <button type="button" className="worker-outside-action" onClick={() => inspectWorker(worker.workerId)}>Inspect worker</button>
           </div>}
         </section>;
-      })}
+      }}</FleetGroups>
     </TimelinePlot>
     </div>
   </section>;

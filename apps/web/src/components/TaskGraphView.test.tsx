@@ -665,3 +665,19 @@ describe("TaskGraphView standalone columns", () => {
     expect(node.style.height).toBe(stdHeight);
   });
 });
+
+it("keeps all large-board tasks on the minimap and locates an offscreen title by keyboard", async () => {
+  const tasks = Array.from({ length: 200 }, (_, i) => makeSnapshot(`sample-${i}`, { title: `Batch ${i}` }));
+  const controls = { current: null } as MutableRefObject<TaskGraphControls | null>;
+  const view = renderGraph(tasks, controls, { selectedTaskId: null });
+  stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
+  fireEvent(window, new Event("resize"));
+  await settle(32);
+  fireEvent.click(view.getByRole("button", { name: "Minimap" }));
+  expect(view.container.querySelectorAll(".atlas-minimap-node")).toHaveLength(tasks.length);
+  const input = view.getByLabelText("Locate mapped task");
+  fireEvent.change(input, { target: { value: "Batch 199" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(useWorkspaceStore.getState().locatedTaskId).toBe("sample-199");
+  expect(view.container.querySelector('.atlas-node[data-selected="true"]')?.getAttribute("data-task-id")).toBe("sample-199");
+});

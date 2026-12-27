@@ -306,20 +306,17 @@ function ActivityTimeline({
     // Later Activity refreshes replace `items` but must not toggle the row
     // closed, and must not scroll the reader back while it is reading.
     if (appliedFocusRef.current === focusSeq) return;
-    appliedFocusRef.current = focusSeq;
     setExpanded((current) => (current.has(focusSeq) ? current : new Set([...current, focusSeq])));
-    const scrollToTarget = (): void => {
-      revealRow(focusSeq)
-        ?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-    };
+    revealRow(focusSeq);
+    // Wait for disclosures to open. A refresh may replace the row before paint;
+    // only consume the request once its target has actually been revealed.
     const frame = window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(scrollToTarget);
+      const row = revealRow(focusSeq);
+      if (!row) return;
+      appliedFocusRef.current = focusSeq;
+      row.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     });
-    const timer = window.setTimeout(scrollToTarget, 140);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
-    };
+    return () => window.cancelAnimationFrame(frame);
   }, [activity.items, focusSeq, revealRow]);
 
   const timelineEntries = useMemo(

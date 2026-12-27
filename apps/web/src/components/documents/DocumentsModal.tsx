@@ -2,7 +2,7 @@ import "./documents.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { Button, IconButton } from "../../shared/ui/Button";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { BookOpen, ChevronDown, History, Maximize2, Minimize2, RefreshCw } from "lucide-react";
+import { BookOpen, History, Maximize2, Minimize2, RefreshCw } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { DocumentRecord, DocumentRevision, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
@@ -11,7 +11,6 @@ import { formatCompactDateTime, formatTimestamp } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { lineDiff } from "../../model/lineDiff";
 import { Dialog } from "../../shared/ui/Dialog";
-import { DropdownMenu, MenuItem } from "../../shared/ui/DropdownMenu";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
 import { MarkdownText } from "../taskDetail/MarkdownText";
 import { ResultSections } from "../taskDetail/ResultSections";
@@ -63,7 +62,7 @@ export function DocumentsModal(props: Props) {
     setConfirmClose(false);
     props.onClose();
   };
-  return <WorkspaceDrawer page={fullscreen} label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
+  return <WorkspaceDrawer guardClose={dirty} page={fullscreen} label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
     header={<>
       <h2><BookOpen size={16} />Board &amp; Memory {tab !== "Hub memory" && <small className="truncate" title={spaceId}>{spaceId}</small>}</h2>
       <div className="drawer-tools" role="group" aria-label="Document slots">
@@ -230,13 +229,24 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
       </div>
       {history ? <>
         {prior ? <>
+          <ol className="docs-revisions" aria-label="Prior revisions">
+            {revisions?.map(r => <li key={r.revision}>
+              <button type="button" aria-pressed={r.revision === prior.revision}
+                aria-label={`Compare revision ${r.revision} with revision ${doc.revision}`}
+                onClick={() => compare(r)}>
+                <span>rev {r.revision}</span>
+                <time dateTime={new Date(r.savedAtMs).toISOString()} title={formatTimestamp(r.savedAtMs)}>
+                  {formatCompactDateTime(r.savedAtMs)}
+                </time>
+                <span>{r.revision === prior.revision ? "Comparing" : "Compare"}</span>
+              </button>
+            </li>)}
+          </ol>
           <div className="drawer-tools">
-            <DropdownMenu label="Prior revisions" align="start" trigger={<Button size="sm">rev {prior.revision} → rev {doc.revision} <ChevronDown size={12} /></Button>}>
-              {revisions?.map(r => <MenuItem className="settings-menu-item" key={r.revision} onClick={() => compare(r)}>rev {r.revision} · {formatCompactDateTime(r.savedAtMs)}</MenuItem>)}
-            </DropdownMenu>
+            <strong>rev {prior.revision} → rev {doc.revision}</strong>
             {canManage && <Button size="sm" variant="ghost" onClick={() => edit(prior.markdown)}>Restore as draft</Button>}
           </div>
-          <pre className="docs-diff mono" aria-label="Changes from prior revision to current">{changes.map(({kind, text}, i) =>
+          <pre key={prior.revision} className="docs-diff mono" tabIndex={0} aria-label="Changes from prior revision to current">{changes.map(({kind, text}, i) =>
             <span key={i} data-change={kind}>{kind === "added" ? "+ " : kind === "removed" ? "− " : "  "}{text}{"\n"}</span>)}</pre>
         </> : !error && <EmptyState>{revisions ? "No prior revisions." : "Loading revisions…"}</EmptyState>}
       </> : draft !== null && !preview ? (

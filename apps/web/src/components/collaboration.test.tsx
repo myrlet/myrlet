@@ -16,6 +16,7 @@ import { SchedulesModal } from "./schedules/SchedulesModal";
 import { DocumentsModal } from "./documents/DocumentsModal";
 import { useSpaceFeed } from "../state/useSpaceFeed";
 import { SpaceChatWorkbench } from "./chat/SpaceChatWorkbench";
+import { WorkspaceDrawer } from "./workspace/WorkspaceDrawer";
 
 afterEach(cleanup);
 
@@ -33,7 +34,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       promptKey: "review-checklist",
       spaceId: "myrlet",
       tags: ["web"],
-      routing: { requiredCapabilities: ["node"], preferredExecutorKind: "claude", preferredWorkerId: null },
+      routing: { requiredCapabilities: ["node"], preferredExecutorKind: "claude", preferredWorkerId: "studio-a" },
       execution: { preferredModel: "claude-sonnet-4", completionPolicy: "manual", timeoutSeconds: null },
       createdAtMs: 1_700_000_000_000,
       updatedAtMs: 1_700_000_000_000,
@@ -50,6 +51,10 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
 
     await waitFor(() => expect(view.getByText("Frontend code review blueprint")).toBeTruthy());
     expect(view.getByText("role:web-reviewer")).toBeTruthy();
+    expect(view.getByText("Hard constraints").parentElement?.textContent).toContain("node");
+    expect(view.getByText("Soft preferences").parentElement?.textContent).toContain("studio-a");
+    expect(view.getByText("Soft preferences").parentElement?.textContent).toContain("claude");
+    expect(view.getByText("Execution hints").parentElement?.textContent).toContain("claude-sonnet-4");
 
     expect(view.queryByText(/New Role|Edit|Delete/)).toBeNull();
     fireEvent.click(view.getByLabelText("Copy submit command"));
@@ -428,11 +433,16 @@ it("shows revision changes in one reader and restores only through an explicit r
   const prior = { revision: 2, markdown: "# Project\nold", savedAtMs: 11, updatedBy: null };
   const putDocument = vi.fn().mockResolvedValue({ ...current, revision: 4, markdown: prior.markdown });
   const client = { getDocument: vi.fn().mockResolvedValue(current), putDocument,
-    listDocumentRevisions: vi.fn().mockResolvedValue({ revisions: [prior] }) } as unknown as HubClient;
+    listDocumentRevisions: vi.fn().mockResolvedValue({ revisions: [prior, { ...prior, revision: 1, markdown: "initial" }] }) } as unknown as HubClient;
   const view = render(<DocumentsModal clientRef={{ current: client }} spaceId="x" workers={[]} canManage onClose={vi.fn()} onCopyText={vi.fn()} />);
   fireEvent.click(await view.findByText("Revisions"));
   const diff = await view.findByLabelText("Changes from prior revision to current");
   expect(diff.textContent).toContain("− old\n+ new");
+  const list = within(view.getByRole("list", { name: "Prior revisions" }));
+  expect(list.getAllByRole("button")).toHaveLength(2);
+  fireEvent.click(list.getByRole("button", { name: "Compare revision 1 with revision 3" }));
+  expect(view.getByLabelText("Changes from prior revision to current").textContent).toContain("− initial");
+  fireEvent.click(list.getByRole("button", { name: "Compare revision 2 with revision 3" }));
   fireEvent.click(view.getByText("Restore as draft"));
   expect(putDocument).not.toHaveBeenCalled();
   fireEvent.click(view.getByText("Save rev 4"));
@@ -483,5 +493,83 @@ it("keeps narrow row labels visible only while the table overflows and leaves ro
     expect(disconnect).toHaveBeenCalled();
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("searches loaded chat by PR or keyword without following incoming messages or fetching older pages", async () => {
+  const first: SpaceMessage = { id: "a", spaceId: "review", senderKind: "admin", createdAtMs: 1,
+    markdown: "[merged] https://github.com/org/repo/pull/423\nFirst pass", mentions: [], deliveries: [], inInbox: false, visibility: "space" };
+  const second = { ...first, id: "b", createdAtMs: 2, markdown: "Second PASS" };
+  const listSpaceMessages = vi.fn().mockResolvedValue({ messages: [second, first], nextCursor: "older" });
+  const client = { listSpaceMessages } as unknown as HubClient;
+  let merge: (rows: SpaceMessage[]) => void;
+  function Chat() {
+    const feed = useSpaceFeed(client, "review", true, 0, true);
+    merge = feed.merge;
+    return <SpaceChatWorkbench onCopyText={vi.fn()} clientRef={{ current: client }} spaceId="review" feed={feed}
+      workers={[]} canPost={false} fallbackRef={createRef<HTMLButtonElement>()} onOpenTask={vi.fn()} onClose={vi.fn()} />;
+  }
+  const view = render(<Chat />);
+  await view.findByText("Second PASS");
+  const log = view.getByRole("log");
+  Object.defineProperty(log, "scrollHeight", { configurable: true, value: 700 });
+  Object.defineProperty(log, "clientHeight", { configurable: true, value: 200 });
+  const active = () => log.querySelector('[aria-current="true"]')?.textContent;
+  fireEvent.click(view.getByRole("button", { name: "Search loaded messages" }));
+  const input = view.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "#42" } });
+  expect(view.getByText("No matches in loaded messages")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "#423" } });
+  expect(active()).toContain("First pass");
+  fireEvent.change(input, { target: { value: "pass" } });
+  expect(view.getByText("1 / 2")).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(active()).toContain("Second PASS");
+  log.scrollTop = 490;
+  fireEvent.scroll(log);
+  act(() => merge([{ ...first, id: "c", createdAtMs: 3, markdown: "Another pass" }]));
+  expect(log.scrollTop).toBe(490);
+  expect(active()).toContain("Second PASS");
+  fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
+  expect(active()).toContain("First pass");
+  fireEvent.change(input, { target: { value: "absent" } });
+  expect(view.getByText("No matches in loaded messages")).toBeTruthy();
+  expect(listSpaceMessages).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(view.queryByRole("searchbox")).toBeNull();
+  expect(log.scrollTop).toBe(700);
+});
+
+it("returns to Settings if the desktop drawer trigger cannot take focus", () => {
+  const trigger = createRef<HTMLButtonElement>();
+  function Surface({ open }: { open: boolean }) {
+    return <>
+      <button className="workspace-settings-trigger">Settings</button>
+      <button ref={trigger} disabled>Chat</button>
+      {open && <WorkspaceDrawer label="Chat" header="Chat" fallbackRef={trigger} onClose={vi.fn()}>Messages</WorkspaceDrawer>}
+    </>;
+  }
+  const view = render(<Surface open />);
+  expect(document.activeElement).toBe(view.getByRole("dialog"));
+  view.rerender(<Surface open={false} />);
+  expect(document.activeElement).toBe(view.getByText("Settings"));
+});
+
+it.each([true, false])("dismisses immediately without capturing a dirty drawer or reduced motion (guard: %s)", guard => {
+  const start = vi.fn();
+  const close = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+  Object.defineProperty(document, "startViewTransition", { configurable: true, value: start });
+  vi.stubGlobal("matchMedia", () => ({ matches: guard }));
+  try {
+    const view = render(<WorkspaceDrawer label="Board" header="Board" guardClose={guard} onClose={close}>Draft</WorkspaceDrawer>);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+    if (original) Object.defineProperty(document, "startViewTransition", original);
+    else Reflect.deleteProperty(document, "startViewTransition");
   }
 });

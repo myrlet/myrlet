@@ -22,6 +22,7 @@ import { TaskOverview } from "./taskDetail/TaskOverview";
 import { useTaskRoundHistory } from "../state/useRoundHistory";
 import { hasTaskInstructions } from "./taskDetail/TaskInstructions";
 import { reportPosition, useReportPosition } from "./taskDetail/useReportPosition";
+import { ContextDivider } from "./taskDetail/ContextDivider";
 import { TaskContext } from "./taskDetail/TaskContext";
 
 const modes = ["Overview", "Activity"] as const;
@@ -348,6 +349,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onInspectWorkers={onInspectWorkers}
             overviewRounds={history.rounds}
           />
+          <ContextDivider />
           {(mode === "Overview" || saved) && (
             <Activity mode={mode === "Overview" ? "visible" : "hidden"}>
               <section className="bench-reader detail-body" role="tabpanel" aria-label="Overview">

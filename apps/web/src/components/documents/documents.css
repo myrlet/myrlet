@@ -25,6 +25,9 @@
 .docs-pane .hub-empty-hint .docs-diff { flex: none; padding: 0; overflow: visible; }
 .docs-pane .hub-empty-hint > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .docs-pane .docs-reader:focus-visible { outline-offset: -2px; }
+@container reader (width > 760px) {
+  .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+}
 @container reader (max-width: 760px) {
   .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); row-gap: 0; padding-bottom: 0; }
   .docs-pane .bench-actions { grid-area: 1 / 2; }
@@ -39,7 +42,7 @@
 .docs-info time { white-space: nowrap; }
 .docs-info > span { min-width: 0; font-size: var(--type-meta); overflow-wrap: anywhere; }
 @container reader (max-width: 600px) {
-  .docs-info { flex-basis: 0; }
+  .docs-info { flex-basis: 0; row-gap: 0; }
   .docs-info > span { flex-basis: 100%; }
 }
 .docs-draft { color: var(--status-queued-fg); font-weight: 550; }
@@ -47,13 +50,53 @@
 .docs-footer > span { margin-inline-end: auto; font-size: var(--type-meta); }
 .docs-footer [data-over] { color: var(--status-cancelled-fg); }
 .docs-reader .result-markdown > :is(h1,h2,h3) { scroll-margin-top: var(--space-3); }
+@container reader (max-width: 420px) {
+  .docs-meta .button-ghost span { display: none; }
+}
 @container reader (width < 360px) {
   .docs-pane .bench-bar { padding-inline: var(--space-2); }
   .docs-pane .docs-editor { margin-block: var(--space-2); }
-  .docs-meta .button-ghost span { display: none; }
   .docs-meta, .docs-footer { gap: var(--space-2); }
 }
 .docs-editor { flex: 1; min-height: 0; resize: none; padding: var(--space-3); margin: var(--space-4) var(--surface-inline-inset); background: var(--bg-canvas); border: 1px solid var(--border-default); border-radius: var(--radius-md); color: var(--text-primary); font-size: var(--type-body); line-height: 1.65; }
+.docs-revisions {
+  flex: none;
+  margin: 0;
+  padding: var(--space-1) var(--doc-inset);
+  list-style: none;
+  max-height: 35%;
+  overflow: auto;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.docs-revisions button {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-5) var(--space-2);
+  width: 100%;
+  min-height: var(--workbench-row-min);
+  text-align: left;
+  font-size: var(--type-fact);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.docs-revisions button::before {
+  content: "";
+  position: absolute;
+  left: var(--space-2);
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+.docs-revisions button:hover { background: var(--bg-hover); }
+.docs-revisions button[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
+.docs-revisions button[aria-pressed="true"]::before { background: currentColor; }
+.docs-pane > .docs-diff { min-height: 5em; overflow: auto; overflow-wrap: anywhere; }
 .docs-diff { margin: 0; padding-inline: 0; font-size: var(--type-fact); white-space: pre-wrap; line-height: 1.65; }
 .docs-diff span { display: block; padding-inline: var(--surface-inline-inset); }
 .docs-diff [data-change="removed"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }

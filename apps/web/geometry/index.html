@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta http-equiv="Content-Security-Policy" content="connect-src ws://127.0.0.1:5192; img-src 'self' blob: data:; form-action 'none'" />
+    <title>Myrlet geometry fixture</title>
+    <script>
+      // A document-local store, never the operator's preferences or credentials.
+      const values = new Map();
+      Object.defineProperty(window, 'localStorage', { value: {
+        getItem: key => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, String(value)),
+        removeItem: key => values.delete(key),
+      } });
+      const dark = matchMedia('(prefers-color-scheme: dark)');
+      const theme = () => document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light';
+      dark.addEventListener('change', theme);
+      theme();
+      window.faults = [];
+      addEventListener('error', event => faults.push(event.message));
+      addEventListener('unhandledrejection', event => faults.push(String(event.reason)));
+      addEventListener('securitypolicyviolation', event => faults.push(event.violatedDirective));
+    </script>
+    <link rel="stylesheet" href="/src/styles/app.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./workspace.jsx"></script>
+  </body>
+</html>

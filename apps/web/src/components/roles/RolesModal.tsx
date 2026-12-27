@@ -101,20 +101,36 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onI
                   )}
                 </span>
               )],
-              ["Harness / Model", <span className="mono">{selectedRole.routing.preferredExecutorKind ?? "default"}
-                {selectedRole.execution.preferredModel && ` · ${selectedRole.execution.preferredModel}`}</span>],
-              ["Completion Policy", selectedRole.execution.completionPolicy ?? "auto"],
-              ["Required Capabilities", selectedRole.routing.requiredCapabilities?.length ? (
-                <span className="flex flex-wrap gap-1">
-                  {selectedRole.routing.requiredCapabilities.map(c => <span key={c} className="hub-pill mono">{c}</span>)}
-                </span>
-              ) : <span className="text-muted">None</span>],
               ["Tags (with auto tag)", <span className="flex flex-wrap gap-1">
                 <span className="hub-pill hub-pill-accent mono">role:{selectedRole.name}</span>
                 {selectedRole.tags.map(t => <span key={t} className="hub-pill mono">{t}</span>)}
               </span>],
               ["Updated", <span className="tabular">{formatCompactDateTime(selectedRole.updatedAtMs)}</span>],
             ]} />
+            <section className="grid gap-2">
+              <h4 className="font-semibold">Hard constraints</h4>
+              <PropertyList items={[
+                ["Required Capabilities", selectedRole.routing.requiredCapabilities?.length ? (
+                  <span className="flex flex-wrap gap-1">
+                    {selectedRole.routing.requiredCapabilities.map(c => <span key={c} className="hub-pill mono">{c}</span>)}
+                  </span>
+                ) : <span className="text-muted">None</span>],
+              ]} />
+            </section>
+            <section className="grid gap-2">
+              <h4 className="font-semibold">Soft preferences</h4>
+              <PropertyList items={[
+                ["Preferred Worker", <span className="mono">{selectedRole.routing.preferredWorkerId ?? "No preference"}</span>],
+                ["Preferred Harness", selectedRole.routing.preferredExecutorKind ?? "No preference"],
+              ]} />
+            </section>
+            <section className="grid gap-2">
+              <h4 className="font-semibold">Execution hints</h4>
+              <PropertyList items={[
+                ["Preferred Model", <span className="mono">{selectedRole.execution.preferredModel ?? "Harness default"}</span>],
+                ["Completion Policy", selectedRole.execution.completionPolicy ?? "auto"],
+              ]} />
+            </section>
             <CommandBlock title="Submit with this Role" command={cliSnippet} label="Copy submit command"
               onCopy={() => onCopyText("Role submit command", cliSnippet)} />
           </>}

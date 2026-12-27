@@ -1,3 +1,4 @@
+import { ActivityWaterfall } from "./activity/ActivityWaterfall";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -592,7 +593,7 @@ describe("ActivityTabView focus idempotency", () => {
     });
     expect(expandState(view.container)).toBe("true");
     const scrollsAfterFocus = scroll.mock.calls.length;
-    expect(scrollsAfterFocus).toBeGreaterThan(0);
+    expect(scrollsAfterFocus).toBe(1);
 
     // A hint-driven refresh replaces the items array; the same focus target
     // must stay open and must not scroll the reader again.
@@ -1564,4 +1565,76 @@ it("scopes rows, errors, search and parent indentation to explicit round provena
   expect(screen.getByText("No activity attributed to Round 3.")).toBeTruthy();
   view.rerender(show(activity));
   expect(optionText("all", view.container)).toContain("(4)");
+});
+
+it("never synthesizes an event time, duration or idle interval in Waterfall", () => {
+  const items: ActivityItem[] = [
+    { seq: 1, kind: "reasoning", timestampMs: 20_000, data: { status: "completed" } },
+    { seq: 3, kind: "toolCall", timestampMs: -1, receivedAtMs: 50_000,
+      data: { name: "Read", status: "completed", durationMs: 42 } },
+    { seq: 6, kind: "message", data: { role: "user", status: "completed", text: "Continue" } },
+    { seq: 8, kind: "toolCall", timestampMs: 0, data: { name: "Run", status: "completed", durationMs: 0 } },
+    { seq: 9, kind: "toolCall", timestampMs: 5_000, data: { name: "Edit", status: "completed", durationMs: 2_000 } },
+  ];
+  const view = renderFinishedActivity("waterfall", items, items.length);
+  fireEvent.click(screen.getByRole("button", { name: "Waterfall" }));
+  const list = screen.getByRole("listbox", { name: "Execution spans" });
+  const rows = within(list).getAllByRole("option");
+  expect(rows.map(row => row.querySelector<HTMLElement>(".log-time")?.dataset.timeSource))
+    .toEqual(["source", "receipt", "sequence", "source", "source"]);
+  expect(rows[0].textContent).toContain("Native");
+  expect(rows[0].querySelector(".activity-wf-point")).toBeTruthy();
+  expect(rows[1].textContent).toContain("Hub");
+  expect(rows[1].textContent).toContain("42ms");
+  expect(rows[2].textContent).toContain("#006");
+  expect(rows[3].textContent).toContain("0ms");
+  expect(list.querySelectorAll(".activity-wf-track i")).toHaveLength(1);
+  expect(rows[4].querySelector("i")?.style.left).toBe("25%");
+  expect(rows[4].querySelector("i")?.style.width).toBe("10%");
+  expect(list.textContent).not.toContain("idle");
+  fireEvent.click(rows[2]);
+  expect(screen.getByText(/Sequence only/)).toBeTruthy();
+  expect(screen.getByText("Duration unknown")).toBeTruthy();
+  const corrected: ActivityItem = { seq: 6, kind: "reasoning", timestampMs: 6_000, data: { status: "completed", durationMs: 700 } };
+  view.rerender(<ActivityTabView task={makeTaskRecord("waterfall", { status: "finished", activityCount: items.length })}
+    activity={makeActivityState(items.map(i => i.seq === 6 ? corrected : i))} onCopyText={vi.fn()} />);
+  expect(rows[2].getAttribute("aria-selected")).toBe("true");
+  expect(screen.getByText("Took 700ms")).toBeTruthy();
+});
+
+it("keeps one tab stop in Waterfall and moves selection with unmodified navigation keys", () => {
+  const items: ActivityItem[] = [2, 7, 9].map(seq => ({ seq, kind: "output", data: { text: `output ${seq}` } }));
+  renderFinishedActivity("waterfall", items, items.length);
+  fireEvent.click(screen.getByRole("button", { name: "Waterfall" }));
+  const rows = within(screen.getByRole("listbox", { name: "Execution spans" })).getAllByRole("option");
+  expect(rows.map(row => row.tabIndex)).toEqual([0, -1, -1]);
+  for (const [key, from, to] of [["ArrowDown", 0, 1], ["End", 1, 2], ["ArrowUp", 2, 1], ["Home", 1, 0]] as const) {
+    fireEvent.keyDown(rows[from], { key });
+    expect(document.activeElement).toBe(rows[to]);
+    expect(rows[to].getAttribute("aria-selected")).toBe("true");
+    expect(rows.filter(row => row.tabIndex === 0)).toEqual([rows[to]]);
+  }
+  fireEvent.keyDown(rows[0], { key: "ArrowDown", metaKey: true });
+  expect(document.activeElement).toBe(rows[0]);
+});
+
+it("bounds Waterfall rows and preserves sparse sequence selection through zoom and keyboard jumps", () => {
+  const items: ActivityItem[] = Array.from({ length: 1201 }, (_, i) => ({
+    seq: i * 3, kind: "output", data: { text: `message ${i}` },
+  }));
+  const view = render(<ActivityWaterfall items={items} onLocateInStream={vi.fn()} />);
+  const rows = () => view.container.querySelectorAll<HTMLButtonElement>(".activity-wf-row");
+  expect(rows()).toHaveLength(100);
+  fireEvent.click(view.getByRole("button", { name: "Next spans" }));
+  expect(rows()[0].getAttribute("aria-posinset")).toBe("101");
+  fireEvent.click(view.getByRole("button", { name: "Zoom to 20 spans" }));
+  expect(rows()).toHaveLength(20);
+  fireEvent.keyDown(rows()[0], { key: "End" });
+  expect(rows()).toHaveLength(1);
+  expect(document.activeElement).toBe(rows()[0]);
+  expect(rows()[0].getAttribute("aria-setsize")).toBe("1201");
+  expect(view.container.querySelector(".activity-wf-inspector-head")?.textContent).toContain("#3600");
+  expect(view.container.querySelector(".activity-wf-track")?.childElementCount).toBe(0);
+  fireEvent.keyDown(rows()[0], { key: "Home" });
+  expect(rows()[0].getAttribute("aria-posinset")).toBe("1");
 });

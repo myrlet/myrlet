@@ -24,6 +24,12 @@
 .inbox-task-scope button:hover { background: var(--bg-hover); color: var(--text-primary); }
 .inbox-task-scope button[aria-pressed="true"] { border-color: var(--accent); background: var(--bg-selected); color: var(--accent); }
 .inbox-empty { padding: var(--space-5); text-align: center; color: var(--text-muted); }
+.inbox-pending-age {
+  flex: none;
+  padding: var(--space-1) var(--surface-inline-inset);
+  font-size: var(--type-fact);
+  color: var(--text-secondary);
+}
 .inbox-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; scrollbar-gutter: stable; }
 .inbox-item {
   position: relative;
@@ -92,22 +98,17 @@
   font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  opacity: 0.55;
-  transition: opacity var(--duration-fast) var(--ease-out);
 }
-.inbox-item:is(:hover, :focus-within, [data-open]) .inbox-task-short { opacity: 1; }
-.inbox-quick-read {
-  position: absolute;
-  inset-inline-end: var(--space-2);
-  inset-block-end: var(--space-2);
-  width: 26px;
-  height: 26px;
-  opacity: 0;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  transition: opacity var(--duration-fast) var(--ease-out);
+.inbox-item:has(> .inbox-quick-read) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-inline-end: var(--space-2);
 }
-.inbox-item:is(:hover, :focus-within) .inbox-quick-read { opacity: 1; }
+.inbox-quick-read { width: var(--control-default); height: var(--control-default); }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .inbox-item:not(:hover, :focus-within) .inbox-quick-read { opacity: 0; pointer-events: none; }
+}
 .inbox-content { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
 @media (prefers-reduced-motion: no-preference) {
   .inbox-content { animation: inbox-reveal var(--duration-fast) var(--ease-out); }
@@ -136,7 +137,7 @@
 .inbox-task > span { min-width: 0; }
 .inbox-task svg { display: inline; vertical-align: text-bottom; }
 .inbox-task:hover { color: var(--accent); }
-.inbox-source .icon-button { width: calc(2 * var(--space-6)); height: calc(2 * var(--space-6)); }
+.inbox-source .icon-button { width: var(--workbench-control-min); height: var(--workbench-control-min); }
 .inbox-details { width: min(296px, calc(100vw - 24px)); overflow-wrap: anywhere; font-size: var(--type-fact); }
 .inbox-details .context-values { margin-top: var(--space-2); }
 .inbox-details .context-values > div { flex-wrap: wrap; }
@@ -219,7 +220,10 @@
 .inbox-decision-actions button { min-height: var(--workbench-control-min); }
 .inbox-decision-actions, .inbox-decision-meta { justify-content: space-between; color: var(--text-muted); font-size: var(--type-meta); }
 .inbox-decision-receipt p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.inbox-append-outcome { display: block; color: var(--text-secondary); overflow-wrap: anywhere; }
+.inbox-append-facts { margin: var(--space-1) 0 0; font-size: var(--type-fact); }
+.inbox-append-facts > div { display: grid; grid-template-columns: 12ch minmax(0, 1fr); gap: var(--space-2); }
+.inbox-append-facts dt { color: var(--text-secondary); }
+.inbox-append-facts dd { margin: 0; overflow-wrap: anywhere; }
 .inbox-append-outcome[data-outcome="accepted"] { color: var(--status-online-fg); }
 .inbox-append-outcome:is([data-outcome="rejected"], [data-outcome="uncertain"]) { color: var(--status-queued-fg); }
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) and (not (any-pointer: coarse)) {

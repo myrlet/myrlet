@@ -1,0 +1,18 @@
+import { fireEvent, render } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
+import { RoundComparison } from "./RoundComparison";
+
+it("compares only reported metrics and attributes files to their source round", () => {
+  const file = { name: "log", id: "a", sizeBytes: 3, mediaType: null, sha256: "abc" };
+  const task = makeTaskRecord("task", { deliverable: makeDeliverable({ artifacts: [file, { ...file, id: "b", sourceRoundNumber: 2 }] }) });
+  const row = { taskId: task.id, number: 1, startedAtMs: 500, endedAtMs: null, usage: null, reason: null,
+    requestId: null, completedSteps: 0, knownSteps: 0, hasResult: false };
+  const open = vi.fn();
+  const view = render(<RoundComparison rounds={[row, { ...row, number: 2, endedAtMs: 700, toolCallCount: 0 }]} task={task} open={open} />);
+  const buttons = view.container.querySelectorAll("button");
+  expect(buttons[0].textContent).toBe("R1————");
+  expect(buttons[1].textContent).toBe("R2200ms—01");
+  fireEvent.click(buttons[1]);
+  expect(open).toHaveBeenCalledWith(2);
+});

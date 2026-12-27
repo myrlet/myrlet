@@ -321,7 +321,7 @@
 .log-line:is(button, summary) { cursor: pointer; }
 .log-line:is(button, summary):hover, .log-line[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-primary); }
 .log-time, .log-kind, .log-status, .activity-trailing-group { font-size: 11px; color: var(--text-muted); flex: none; white-space: nowrap; }
-.log-time { font-family: var(--font-mono); width: 8ch; font-variant-numeric: tabular-nums; }
+.log-time { font-family: var(--font-mono); width: 15ch; font-variant-numeric: tabular-nums; }
 .log-kind { display: grid; place-items: center; width: 18px; }
 .log-command-name {
   display: none;
@@ -579,13 +579,24 @@
   align-items: start;
   padding-block: var(--space-3);
 }
-@media (max-width: 768px) {
-  .activity-waterfall { grid-template-columns: 1fr; }
+@container reader (max-width: 670px) {
+  .activity-waterfall { grid-template-columns: minmax(0, 1fr); }
+  .activity-waterfall .activity-wf-list {
+    max-height: clamp(160px, 30dvh, 320px);
+    overflow-y: auto;
+    scroll-padding-top: var(--control-compact);
+  }
+  .activity-wf-axis {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--bg-surface);
+  }
 }
 .activity-wf-list { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .activity-wf-axis {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) 52px;
+  grid-template-columns: minmax(102px, 36%) minmax(0, 1fr) 56px;
   gap: var(--space-2);
   padding: 0 var(--space-2) var(--space-1);
   border-bottom: 1px solid var(--border-subtle);
@@ -596,7 +607,7 @@
 .activity-wf-axis > :last-child { text-align: end; }
 .activity-wf-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr) 52px;
+  grid-template-columns: minmax(102px, 36%) minmax(0, 1fr) 56px;
   align-items: center;
   gap: var(--space-2);
   width: 100%;
@@ -613,12 +624,24 @@
 .activity-wf-row:hover { background: var(--bg-hover); color: var(--text-primary); }
 .activity-wf-row[aria-selected="true"] { background: var(--bg-selected); color: var(--text-primary); }
 .activity-wf-name { font-weight: 500; }
+.activity-wf-name .log-time { display: block; width: auto; font-weight: 400; }
+.activity-wf-key { font-size: var(--type-meta); color: var(--text-secondary); }
+.activity-wf-point {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  top: 1px;
+  transform: translateX(-50%);
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
 .activity-wf-track {
   position: relative;
   display: block;
   height: 8px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--border-subtle) 65%, transparent);
+  &:empty { background: none; }
 }
 .activity-wf-track i {
   position: absolute;
@@ -626,6 +649,15 @@
   bottom: 0;
   border-radius: var(--radius-pill);
   background: var(--accent);
+}
+/* Keep the start legible even when the measured interval is subpixel. */
+.activity-wf-track i::before {
+  content: "";
+  position: absolute;
+  inset-block: -1px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: inherit;
 }
 .activity-wf-row[data-tone="reasoning"] .activity-wf-track i { background: var(--usage-output); }
 .activity-wf-row[data-tone="message"] .activity-wf-track i { background: var(--status-finished-fg); }
@@ -683,5 +715,19 @@
 
 @media (pointer: coarse) {
   .tool-duration-item, .activity-util-btn { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
+}
+
+.span-directory { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.span-directory button, .span-menu [role="menuitem"] {
+  min-height: var(--workbench-control-min); min-width: var(--workbench-control-min);
+  display: flex; align-items: center; justify-content: center; font-size: var(--type-fact);
+  border-radius: var(--radius-md); padding-inline: var(--space-2); color: var(--text-secondary); cursor: pointer;
+}
+.span-directory button:disabled { opacity: .5; cursor: default; }
+.span-directory button:enabled:hover, .span-menu [data-highlighted] { background: var(--bg-hover); }
+.span-directory button[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
+@container reader (min-width: 671px) {
+  .span-directory + .activity-wf-list { max-height: 54dvh; overflow: auto; scroll-padding-top: var(--control-compact); }
+  .span-directory + .activity-wf-list .activity-wf-axis { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
 }
 }

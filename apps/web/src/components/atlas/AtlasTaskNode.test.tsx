@@ -527,7 +527,7 @@ describe("Atlas Task card information allocation", () => {
 
 
     expect(container.querySelector(".triage-owner")).toBeTruthy();
-    expect(container.querySelector(".atlas-node")?.getAttribute("style")).toContain("height: 120px");
+    expect(container.querySelector(".atlas-node")?.getAttribute("style")).toContain("height: 160px");
     expect(container.querySelector(".triage-open")?.getAttribute("aria-label")).toContain("Slot 2");
     expect(textOf(container, ".task-card-status")).toBe("Last observed · Running");
     expect(container.querySelector(".task-card-status")?.getAttribute("data-stale")).toBe("true");

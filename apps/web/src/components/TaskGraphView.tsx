@@ -442,27 +442,38 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     ...previous, panX: previous.panX + dx, panY: previous.panY + dy,
   })), [setView]);
   const viewWorld = visibleWorldRect(view, viewport);
+  // Keep the full graph for camera, navigation and map. One extra card on each
+  // side covers short pans. Never unmount a selection, drag or keyboard target.
+  const large = spatial.nodes.length >= 120 && !tiled && !narrow;
+  const renderedNodes = !large ? spatial.nodes : spatial.nodes.filter(node => {
+    const id = node.task.id;
+    if (id === selectedTaskId || id === pointer.nodeDragId || id === keyboardTask || id === zoomedId) return true;
+    if (!viewport.width || !viewport.height) return false;
+    const { x, y } = positions.get(id) ?? node;
+    return x + 2 * NODE_WIDTH >= viewWorld.x && x <= viewWorld.x + viewWorld.width + NODE_WIDTH &&
+      y + 2 * NODE_HEIGHT >= viewWorld.y && y <= viewWorld.y + viewWorld.height + NODE_HEIGHT;
+  });
   const density = spatial.metrics ? tileDensity(view.scale, spatial.metrics) : densityFor(view.scale);
   const empty = layoutTasks.length === 0;
   const edgesForModel = useMemo(() => tiled ? NO_EDGES : edges, [tiled, edges]);
   const model = useMemo(() => ({
-    layout: { nodes: spatial.nodes, width: dynamicFrames.width, height: dynamicFrames.height },
+    layout: { nodes: renderedNodes, width: dynamicFrames.width, height: dynamicFrames.height },
     positions,
     edges: edgesForModel,
     cardMetrics: spatial.metrics,
     workerById,
     density,
     filteredOutIds,
-    relationTaskIds: relatedIds,
+    relationTaskIds: isolateSubgraph?.nodeIds ?? relatedIds,
     selectedTaskId,
   }), [
-    spatial.nodes, dynamicFrames.width, dynamicFrames.height, positions, edgesForModel,
-    spatial.metrics, workerById, density, filteredOutIds, relatedIds, selectedTaskId,
+    renderedNodes, dynamicFrames.width, dynamicFrames.height, positions, edgesForModel,
+    spatial.metrics, workerById, density, filteredOutIds, relatedIds, isolateSubgraph, selectedTaskId,
   ]);
   const focus = useMemo(() => ({
     overlayOpen,
     selectedTaskId,
-    hoveredTaskId,
+    hoveredTaskId: isolateSubgraph ? null : hoveredTaskId,
     subgraph: activeSubgraph,
     onHover: setHoveredTaskId,
     onKeyboardTask: setKeyboardTask,
@@ -472,12 +483,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onFit: fit,
     onSelectTask,
   }), [
-    overlayOpen, selectedTaskId, hoveredTaskId, activeSubgraph, setHoveredTaskId,
+    overlayOpen, selectedTaskId, hoveredTaskId, activeSubgraph, isolateSubgraph, setHoveredTaskId,
     onReveal, zoomToCard, zoomedId, fit, onSelectTask,
   ]);
 
   return (
-    <div className="atlas-board">
+    <div className="atlas-board" data-large={large || undefined}>
       <AtlasCanvas
         stageRef={stageRef}
         frame={{ view, panning: pointer.panning, animating }}
@@ -536,6 +547,10 @@ export function TaskGraphView(props: TaskGraphViewProps) {
               bounds={bounds}
               viewWorld={viewWorld}
               onPanTo={panToWorldPoint}
+              onLocate={id => {
+                useWorkspaceStore.getState().locateTask(id);
+                controlsRef.current?.flyToTask(id, 1);
+              }}
               zoomPercent={zoomPercent}
               zoomIn={zoomIn}
               zoomOut={zoomOut}

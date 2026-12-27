@@ -1,7 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { makeSnapshot, makeWorker } from "../../test/fixtures";
+import type { HubClient } from "../../api/client";
+import { TaskCardFactsProvider } from "../../state/TaskCardFacts";
+import { buildTaskRelationIndex } from "../../model/taskRelations";
+import { makeSnapshot, makeWorker, makeTaskRecord, makeDeliverable } from "../../test/fixtures";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 
 afterEach(cleanup);
@@ -80,4 +83,28 @@ it("keeps abnormal termination distinct from Finished in the count and row", () 
     makeSnapshot("done", { status: "finished" })]} cancelled={[]} selectedTaskId={null} onSelectTask={vi.fn()} />);
   expect(screen.getByText("1 finished · 1 failed")).toBeTruthy();
   expect(screen.getByText("Task error").closest("button")?.querySelector('svg[data-status="failed"]')).toBeTruthy();
+});
+
+it("reads an archived result on expansion only and keeps opening the task separate", async () => {
+  const tasks = ["a", "b"].map(id => makeSnapshot(id, { status: "finished", archivedAtMs: 5, activityCount: 7 }));
+  const getTask = vi.fn(async (id: string) => ({ task: makeTaskRecord(id, { status: "finished", archivedAtMs: 5,
+    deliverable: makeDeliverable({ result: id === "a" ? { markdown: "**Ready for review**", sha256: "digest", recordedAtMs: 1 } : null }) }) }));
+  const onSelect = vi.fn();
+  render(<TaskCardFactsProvider graph={buildTaskRelationIndex(tasks)} tasks={tasks} workers={[]} selected={null}
+    client={{ getTask } as unknown as HubClient}>
+    <StandaloneHistoryLedger open finished={tasks} cancelled={[]} selectedTaskId={null} onSelectTask={onSelect} />
+  </TaskCardFactsProvider>);
+  expect(getTask).not.toHaveBeenCalled();
+  const preview = screen.getByRole("button", { name: "Result preview for Task a" });
+  fireEvent.click(preview);
+  expect(await screen.findByText("Ready for review")).toBeTruthy();
+  expect(screen.getByText(/7 events/)).toBeTruthy();
+  expect(getTask).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Result preview for Task b" }));
+  expect(await screen.findByText("No task result reported.")).toBeTruthy();
+  expect(screen.queryByText("Ready for review")).toBeNull();
+  expect(preview.getAttribute("aria-expanded")).toBe("false");
+  expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Task b"));
+  expect(onSelect).toHaveBeenCalledWith("b", ["a", "b"]);
 });

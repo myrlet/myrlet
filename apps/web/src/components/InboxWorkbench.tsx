@@ -6,6 +6,7 @@ import { formatCompactDateTime, formatTimestamp } from "../format";
 import { compactInboxPreview, inboxSemantic } from "../model/triage";
 import { workerOsFamily } from "../model/workerInventory";
 import { workerLabel } from "../model/workerPresence";
+import { useTaskClock } from "../state/TaskClockContext";
 import type { useInbox } from "../state/useInbox";
 import { Popover } from "../shared/ui/Popover";
 import { isPlainKey } from "../shared/ui/isPlainKey";
@@ -38,6 +39,13 @@ interface Props {
 
 const filters = ["All", "Unread", "Pending", "Blocked", "Failed", "Merged"] as const;
 type Filter = typeof filters[number];
+
+function PendingAge({ since }: { since: number }) {
+  const elapsed = useTaskClock() - since;
+  const age = elapsed < 0 || !Number.isFinite(elapsed) ? formatTimestamp(since)
+    : elapsed < 60_000 ? "<1m" : `${Math.floor(elapsed / 60_000)}m`;
+  return <span className="inbox-pending-age tabular" title={formatTimestamp(since)}>Oldest loaded · {age}</span>;
+}
 
 function messageRow(message: InboxMessage) {
   const parsed = inboxSemantic(message.markdown);
@@ -75,7 +83,9 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   const rows = useMemo(() => loaded.filter(m => !taskFilter || m.taskId === taskFilter).map(messageRow)
     .sort((a, b) => Number(b.state === "Pending") - Number(a.state === "Pending")), [loaded, taskFilter]);
   const counts = { All: rows.length, Unread: 0, Pending: 0, Blocked: 0, Merged: 0, Failed: 0 };
+  let oldestPending = Infinity;
   for (const { state, message } of rows) {
+    if (state === "Pending") oldestPending = Math.min(oldestPending, message.createdAtMs);
     if (message.readAtMs == null) counts.Unread++;
     if (state === "Pending" || state === "Blocked" || state === "Merged" || state === "Failed") counts[state]++;
   }
@@ -243,6 +253,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
         </button>
       ) : null)}
     </div>}
+    {filter === "Pending" && Number.isFinite(oldestPending) && <PendingAge since={oldestPending} />}
     <nav className="inbox-list" ref={list} aria-label="Messages" inert={taskOpen ? true : undefined}>
       {visible.map(({ message, markdown, state, preview }) => {
         const { id, taskId, senderWorkerId, createdAtMs } = message;
@@ -327,7 +338,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                     if (!answerMessage) return;
                     const version = selectionVersion.current;
                     void answerMessage(message, payload).then(success => {
-                      if (!success || version !== selectionVersion.current) return;
+                      // In Pending, advancing would immediately filter out the submitted receipt.
+                      if (!success || version !== selectionVersion.current || filter === "Pending") return;
                       const next = visibleRef.current.find(row => row.state === "Pending" && row.message.id !== id);
                       if (next) select(next.message.id, true, true);
                     });

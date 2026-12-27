@@ -142,27 +142,6 @@
 .plan-meter[data-historical] > span[data-status="running"],
 .plan-meter[data-historical] > span[data-status="blocked"] { background: var(--text-muted); opacity: 0.42; }
 
-.task-section-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  min-width: calc(2 * var(--space-6));
-  min-height: var(--workbench-control-min);
-  max-width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--type-fact);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.task-section-link:hover { text-decoration: underline; }
-.task-section-link:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 .task-deliverable-list { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
 .task-deliverable {
   display: flex;
@@ -1174,7 +1153,34 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 }
 .bench-bar .bench-modes button:hover:not(:disabled) { background: transparent; }
 .bench-modes button[aria-selected="true"] { color: var(--text-primary); }
-.bench-split { display: grid; grid-template-columns: clamp(284px, 24vw, 320px) minmax(0, 1fr); min-height: 0; flex: 1; }
+.bench-split {
+  --context-width: clamp(284px, 24vw, 320px);
+  display: grid;
+  grid-template-columns: var(--context-width) 0 minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.context-divider {
+  position: relative;
+  z-index: 1;
+  width: var(--space-3);
+  justify-self: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.context-divider::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  transition: var(--transition-colors);
+}
+.context-divider:is(:hover, :focus-visible, :active)::after { background: var(--accent); }
+.context-divider:focus-visible { outline-offset: -2px; }
+@media (max-width: 1024px) { .context-divider { display: none; } }
 .bench-context, .bench .bench-reader { min-width: 0; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 0; display: block; }
 .bench-context {
   display: flex;
@@ -1287,7 +1293,7 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 .bench .bench-outputs { gap: var(--space-4); scroll-margin-top: var(--space-5); }
 @container reader (min-width: 560px) {
   .bench .bench-outputs .detail-section:not(.bench-result) { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: baseline; }
-  .bench-outputs .detail-section > [role="alert"] { grid-column: 1 / -1; }
+  .bench-outputs .detail-section > :is([role="alert"], figure) { grid-column: 1 / -1; }
   .bench-outputs .detail-section :is(.output-links, .output-files) { grid-column: 2; }
 }
 .bench .bench-outputs .detail-section { gap: var(--space-2); }
@@ -1445,4 +1451,26 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 /* Task detail is a document sheet, not a dialog containing little cards. */
 .task-sheet .detail-section, .task-sheet .context-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-block: var(--space-4); }
 .task-workbench .bench-actions { gap: var(--space-2); }
+
+.round-compare-panel { font-size: var(--type-fact); color: var(--text-secondary); }
+.round-compare-panel summary { cursor: pointer; line-height: var(--control-default); color: var(--text-primary); }
+.round-compare-panel summary span { margin-inline-start: var(--space-2); color: var(--text-muted); }
+.round-matrix { max-height: min(35dvh, 300px); overflow: auto; scroll-padding-top: var(--control-default); }
+.round-matrix > * {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1.4fr 1fr 1fr;
+  gap: var(--space-2);
+  width: 100%;
+  align-items: center;
+  min-height: var(--surface-row-height);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+.round-matrix > div { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
+.round-matrix > * > :first-child { text-align: start; }
+.round-matrix button { color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
+.round-matrix button:hover { background: var(--bg-hover); }
+.round-matrix button span { position: relative; padding-block: var(--space-1); }
+.round-matrix i { position: absolute; inset: auto 0 0 auto; height: 2px; background: var(--accent); opacity: .7; }
+.round-compare-panel small { display: block; margin-top: var(--space-2); font-size: var(--type-meta); }
 }
