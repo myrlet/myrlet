@@ -313,6 +313,47 @@ describe("useTaskDetail read path", () => {
 });
 
 describe("useTaskDetail full read and detail-only invalidation", () => {
+  it("finishes the foreground selection before one trailing full refresh", async () => {
+    const task = makeTaskRecord("first");
+    const initial = deferred<TaskReadResponse>();
+    const getTask = vi.fn<HubClient["getTask"]>().mockReturnValueOnce(initial.promise)
+      .mockResolvedValue(readOf(makeTaskRecord("first", { task: { title: "updated" } })));
+    const getTaskTree = vi.fn(async () => treeOf(task));
+    const clientRef = { current: detailClient({ getTask, getTaskTree }) };
+    const { result } = renderHook(() => useTaskDetail({ clientRef, onAuthFailure: vi.fn() }));
+    let selecting!: Promise<void>;
+    act(() => { selecting = result.current.selectTask(task.id); });
+    await act(async () => {
+      await result.current.refreshSelected(true);
+      await result.current.refreshSelected(false);
+    });
+    expect(getTask.mock.calls[0][1]?.aborted).toBe(false);
+    expect(result.current.detailLoading).toBe(true);
+    await act(async () => { initial.resolve(readOf(task)); await selecting; });
+    expect(getTask).toHaveBeenCalledTimes(2);
+    expect(getTaskTree).toHaveBeenCalledTimes(2);
+    expect(result.current.selectedTask?.task.title).toBe("updated");
+    expect(result.current.detailLoading).toBe(false);
+  });
+
+  it("ignores a superseded 404 even before the replacement record resolves", async () => {
+    const task = makeTaskRecord("selected");
+    const { result, getTask } = renderTaskDetail(task);
+    await act(() => result.current.selectTask(task.id));
+    const older = deferred<TaskReadResponse>();
+    const newer = deferred<TaskReadResponse>();
+    getTask.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    let first!: Promise<void>, second!: Promise<void>;
+    act(() => {
+      first = result.current.refreshSelected();
+      second = result.current.refreshSelected();
+    });
+    await act(async () => { older.reject(new HubApiError(404, "NotFound", "missing")); await first; });
+    expect(result.current.detailError).toBeNull();
+    await act(async () => { newer.resolve(readOf(task)); await second; });
+    expect(result.current.selectedTask).toBe(task);
+  });
+
   it("keeps loading until the delayed Tree arrives on the initial full read", async () => {
     const task = makeTaskRecord("child", {
       rootTaskId: "root",

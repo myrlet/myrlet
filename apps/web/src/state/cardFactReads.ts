@@ -1,19 +1,20 @@
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord } from "../api/types";
 import { cardFacts, cardRound, cardRoundNumber, type CardRound } from "../model/triage";
-import { invalidateTaskCache, readCachedTask, readCachedTaskRound, seedTaskCache } from "./taskEntityCache";
+import { readCachedTaskRound, roundGeneration } from "./taskEntityCache";
 import { sameJson } from "./sameJson";
 
 type CardFacts = ReturnType<typeof cardFacts>;
 export type CardFactsMap = ReadonlyMap<string, CardFacts | null>;
 export type CardRoundsMap = ReadonlyMap<string, CardRound>;
-type Demand = { version: number; round: number | null; settled: boolean; needsTask: boolean };
+type Demand = { version: number; generation: number; round: number | null; settled: boolean; needsTask: boolean };
 const MAX_READS = 3;
 
 /** One workspace client owns its reads. Reconcile demand by id, independently of Snapshot identity. */
 export function createCardFactReads(client: HubClient, publish: (facts: CardFactsMap, rounds: CardRoundsMap) => void) {
   const cache = new Map<string, CardFacts | null>();
   const rounds = new Map<string, CardRound>();
+  const generations = new Map<string, number>();
   // A revision fences replies that started before a link was added or removed.
   const invalidated = new Map<string, symbol>();
   const active = new Map<string, AbortController>();
@@ -31,7 +32,6 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
   }
 
   function invalidate(taskId: string | null) {
-    invalidateTaskCache(client, taskId);
     const ids = taskId === null ? new Set([...cache.keys(), ...active.keys()]) : [taskId];
     for (const id of ids) {
       if (cache.has(id) || active.has(id)) invalidated.set(id, Symbol());
@@ -40,21 +40,22 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
 
   function store(record: TaskRecord) {
     invalidated.delete(record.id);
-    seedTaskCache(client, record);
     const facts = cardFacts(record);
     if (sameJson(cache.get(record.id), facts)) return;
     cache.set(record.id, facts);
     changed();
   }
 
-  async function read(id: string, { version, round, settled }: Demand, controller: AbortController) {
+  async function read(id: string, { version, generation, round, settled }: Demand, controller: AbortController) {
     const current = () => active.get(id) === controller && !controller.signal.aborted;
     if (round !== null) {
       try {
-        const detail = await readCachedTaskRound(client, id, round, controller.signal);
+        const detail = await readCachedTaskRound(client, id, round, controller.signal, version);
         const latest = wanted.get(id);
         if (current() && latest?.version === version && latest.round === round && latest.settled === settled &&
+            generation === roundGeneration(client, id) &&
             detail.taskId === id && detail.number === round && (detail.endedAtMs !== null) === settled) {
+          generations.set(id, generation);
           rounds.set(id, cardRound(detail, version));
           changed();
         }
@@ -67,7 +68,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     const revision = invalidated.get(id);
     if (current() && demand?.needsTask && demand.version === version) {
       try {
-        const response = await readCachedTask(client, id, controller.signal);
+        const response = await client.getTask(id, controller.signal);
         const latest = wanted.get(id);
         if (current() && latest?.needsTask && revision === invalidated.get(id) &&
             "task" in response && response.task.id === id && response.task.updatedAtMs >= latest.version) {
@@ -85,7 +86,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     const latest = wanted.get(id);
     const changedDuringRead = invalidated.has(id) && revision !== invalidated.get(id);
     if (latest && (controller.signal.aborted || latest.version > version || changedDuringRead ||
-        (latest.round !== null && (latest.round !== round || latest.settled !== settled)))) {
+        (latest.round !== null && (latest.round !== round || latest.settled !== settled || latest.generation !== generation)))) {
       pending.add(id);
     }
     pump();
@@ -118,8 +119,9 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     for (const [id, plan] of rounds) {
       const task = byId.get(id);
       if (!task || cardRoundNumber(task, true) !== plan.number || (task.status === "idle") !== !!plan.settled ||
-          task.updatedAtMs !== plan.updatedAtMs) {
+          task.updatedAtMs !== plan.updatedAtMs || generations.get(id) !== roundGeneration(client, id)) {
         rounds.delete(id);
+        generations.delete(id);
         changed();
       }
     }
@@ -157,7 +159,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
       const round = rounds.has(id) ? null : cardRoundNumber(task, idlePlan || expanded?.has(id));
       const needsTask = id !== readingId && (invalidated.has(id) || (cache.get(id)?.updatedAtMs ?? -1) < task.updatedAtMs);
       if (round === null && !needsTask) continue;
-      wanted.set(id, { version: task.updatedAtMs, round, settled: task.status === "idle", needsTask });
+      wanted.set(id, { version: task.updatedAtMs, generation: roundGeneration(client, id), round, settled: task.status === "idle", needsTask });
       if (!active.has(id)) pending.add(id);
     }
     for (const [id, controller] of active) {
@@ -177,6 +179,7 @@ export function createCardFactReads(client: HubClient, publish: (facts: CardFact
     cache.clear();
     invalidated.clear();
     rounds.clear();
+    generations.clear();
   }
   return { update, invalidate, dispose };
 }

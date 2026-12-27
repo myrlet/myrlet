@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { ActivityItem, TaskActivityResponse } from "../api/types";
+import { useActivityAutoRead } from "./useActivityAutoRead";
 import { useTaskActivity } from "./useTaskActivity";
 
 afterEach(cleanup);
@@ -122,6 +123,29 @@ function pagingClient(items: ActivityItem[] = [item(1)]) {
 const SIGNAL = expect.any(AbortSignal);
 
 describe("useTaskActivity paging", () => {
+  it("reconciles the loaded range on reconnect even after a failed continuation", async () => {
+    const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>()
+      .mockResolvedValueOnce(activityPage([toolItem(1, "Read", "running")], 1))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementation(async (_, after) => after === null
+        ? activityPage([toolItem(1, "Read", "completed", "done")], 1)
+        : activityPage([item(2)]));
+    const clientRef = { current: activityClient({ getTaskActivity }) };
+    const { result, rerender } = renderHook((revision: number) => {
+      const state = useTaskActivity({ taskId: "t1", clientRef });
+      useActivityAutoRead(state, { taskId: "t1", active: true, activityCount: 2, hint: { taskId: null, revision } });
+      return state;
+    }, { initialProps: 0 });
+    await act(async () => {});
+    await act(() => result.current.loadMore());
+    expect(result.current.error).toBe("offline");
+    await act(async () => rerender(1));
+    expect(outputOf(result.current.items[0])).toBe("done");
+    expect(result.current.error).toBeNull();
+    await act(() => result.current.loadMore());
+    expect(getTaskActivity.mock.calls.map(call => call[1])).toEqual([null, 1, null, 1]);
+  });
+
   it("reads the first page from after=null and exposes pagination", async () => {
     const client = pagingClient([messageItem(0, "p")]);
     const clientRef = { current: client };

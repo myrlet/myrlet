@@ -39,8 +39,8 @@ export interface TaskActivityState {
   readonly error: string | null;
   readonly hasMore: boolean;
   readonly loadMore: () => Promise<void>;
-  /** Re-read the loaded range; the tab's explicit Retry for a failed read. */
-  readonly retry: () => Promise<void>;
+  /** Explicit Retry repeats the failed page; invalidation always reconciles from the head. */
+  readonly retry: (mode?: "refresh") => Promise<void>;
   /**
    * The tab has captured items but nothing has been read yet: the first read is
    * expected to start now. It is derived from existing state (no loaded range
@@ -130,15 +130,8 @@ export function useTaskActivity({
         return;
       }
       const previous = loadedRef.current;
-      // A layout/effect callback for a newly selected Task can run before the
-      // reset effect below. Never let that callback page or refresh against the
-      // previous Task's range.
-      const usablePrevious =
-        previous !== null &&
-        previous.client === client &&
-        previous.taskId === requestTaskId
-          ? previous
-          : null;
+      // A callback can run before the selection reset effect.
+      const usablePrevious = previous?.client === client && previous.taskId === requestTaskId ? previous : null;
       if (mode === "more" && (usablePrevious === null || usablePrevious.nextAfter === null)) {
         return;
       }
@@ -239,7 +232,7 @@ export function useTaskActivity({
 
   const loadMore = useCallback(() => load("more"), [load]);
   const retry = useCallback(
-    () => load(failedModeRef.current ?? (loadedRef.current === null ? "first" : "refresh")),
+    (mode?: "refresh") => load(mode ?? failedModeRef.current ?? (loadedRef.current === null ? "first" : "refresh")),
     [load],
   );
 

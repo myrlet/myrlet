@@ -21,13 +21,17 @@ import type {
   TaskReadResponse,
   TaskTreeResponse,
 } from "../api/types";
-import { deferred, makeTaskRecord } from "../test/fixtures";
+import { deferred, emptyRoundStats, makeTaskRecord } from "../test/fixtures";
 import { useHub } from "./useHub";
+import { useRoundDetail, useTaskRoundHistory } from "./useRoundHistory";
 import { useWorkspaceStore } from "./useWorkspaceStore";
 
 const control = vi.hoisted(() => ({
   snapshot: vi.fn(),
   settings: vi.fn(),
+  updateSettings: vi.fn(),
+  round: vi.fn(),
+  rounds: vi.fn(),
   spaces: vi.fn(),
   createCapability: vi.fn(),
   deleteCapability: vi.fn(),
@@ -57,6 +61,9 @@ vi.mock("../api/client", async (importOriginal) => {
     async listCapabilities() { return { capabilities: [] }; }
     createCapability = control.createCapability;
     deleteCapability = control.deleteCapability;
+    updateSecurityTrust = control.updateSettings;
+    getTaskRound = control.round;
+    getTaskRounds = control.rounds;
 
     getSnapshot(signal?: AbortSignal): Promise<GlobalSnapshot> {
       return control.snapshot(this, signal);
@@ -121,6 +128,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   control.snapshot.mockReset();
   control.settings.mockReset();
+  control.updateSettings.mockReset();
+  control.round.mockReset();
+  control.rounds.mockReset();
   control.spaces.mockReset();
   control.createCapability.mockReset();
   control.deleteCapability.mockReset();
@@ -663,6 +673,50 @@ describe("useHub Snapshot freshness", () => {
 });
 
 describe("useHub SSE invalidation scope", () => {
+  it("refreshes selected Round data on lifecycle corrections without a changed Task timestamp or count", async () => {
+    const task = makeTaskRecord("task-1", { rounds: emptyRoundStats({ observed: 1, settled: 1 }) });
+    control.task.mockResolvedValue({ task });
+    const round = { taskId: task.id, number: 1, hasResult: false, result: null };
+    const corrected = { ...round, hasResult: true, result: "corrected" };
+    control.round.mockResolvedValueOnce(round).mockResolvedValue(corrected);
+    control.rounds.mockResolvedValueOnce({ rounds: [round], nextAfter: null })
+      .mockResolvedValue({ rounds: [corrected], nextAfter: null });
+    const { result } = renderHook(() => {
+      const hub = useHub();
+      const history = useTaskRoundHistory(hub.selectedTask, hub.clientRef);
+      const detail = useRoundDetail({ taskId: hub.selectedTask?.id ?? null, number: 1,
+        clientRef: hub.clientRef, revision: hub.selectedTask?.updatedAtMs });
+      return { ...hub, history, detail };
+    });
+    await connect(result);
+    await act(() => result.current.selectTask(task.id));
+    expect(result.current.detail.detail?.result).toBeNull();
+    control.snapshot.mockResolvedValue(snapshot(2));
+    await emitEvent({ ...envelope(1, "task.lifecycle"), payload: { taskId: "other", roundNumber: 1 } });
+    expect(control.round).toHaveBeenCalledTimes(1);
+    await emitEvent({ ...envelope(2, "task.lifecycle"), payload: { taskId: task.id, roundNumber: 1 } });
+    expect(result.current.detail.detail?.result).toBe("corrected");
+    expect(result.current.history.rounds[0].hasResult).toBe(true);
+    control.round.mockResolvedValue({ ...corrected, result: "after gap" });
+    await act(() => result.current.refresh());
+    expect(result.current.detail.detail?.result).toBe("after gap");
+  });
+
+  it("keeps a confirmed settings write when a prior GET arrives late and reconciliation fails", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    const old = deferred<SecurityTrustSettings>();
+    control.settings.mockReturnValueOnce(old.promise).mockRejectedValueOnce(new Error("offline"));
+    control.snapshot.mockResolvedValue(snapshot(2));
+    control.updateSettings.mockResolvedValue({ requireWorkerApproval: true });
+    await emitEvent(envelope(1, "settings.security_trust"));
+    await act(async () => { await result.current.updateSecurityTrust({ requireWorkerApproval: true }); });
+    expect(result.current.settings?.requireWorkerApproval).toBe(true);
+    await act(async () => old.resolve({ requireWorkerApproval: false }));
+    expect(result.current.settingsError).toBe("offline");
+    expect(result.current.settings?.requireWorkerApproval).toBe(true);
+  });
+
   async function selectTaskForHints(): Promise<void> {
     const { result } = renderHook(() => useHub());
     await connect(result);

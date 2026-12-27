@@ -13,7 +13,7 @@
  * tier cannot read it.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
@@ -40,19 +40,25 @@ export function useSecurityTrust({
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [adminAuthorization, setAdminAuthorization] =
     useState<AdminAuthorization>("unknown");
+  const revision = useRef(0);
+  const commitSettings = useCallback((stored: SecurityTrustSettings) => {
+    revision.current++;
+    setSettings(stored);
+    setSettingsError(null);
+  }, []);
 
   const loadSettings = useCallback(
     async (client: HubClient, signal?: AbortSignal): Promise<void> => {
+      const started = ++revision.current;
       try {
         const stored = await client.getSecurityTrust(signal);
         signal?.throwIfAborted();
-        if (clientRef.current !== client) {
+        if (clientRef.current !== client || revision.current !== started) {
           return;
         }
         // Only the Admin principal may read this endpoint.
         setAdminAuthorization("confirmed");
-        setSettings(stored);
-        setSettingsError(null);
+        commitSettings(stored);
       } catch (settingsReadError) {
         signal?.throwIfAborted();
         if (clientRef.current !== client) {
@@ -64,9 +70,10 @@ export function useSecurityTrust({
         }
         if (settingsReadError instanceof HubApiError && settingsReadError.status === 403) {
           // Explicit denial: the session is not the Admin principal.
+          revision.current++;
           setAdminAuthorization("denied");
           setSettings(null);
-        }
+        } else if (revision.current !== started) return;
         // Any other failure is transient. Keep the last confirmed/denied
         // authority and the last readable policy; never infer Admin from it.
         setSettingsError(
@@ -76,10 +83,11 @@ export function useSecurityTrust({
         );
       }
     },
-    [clientRef, failSession],
+    [clientRef, failSession, commitSettings],
   );
 
   const clearSettings = useCallback(() => {
+    revision.current++;
     setSettings(null);
     setSettingsError(null);
     setAdminAuthorization("unknown");
@@ -90,8 +98,7 @@ export function useSecurityTrust({
     settingsError,
     /** Authoritative Admin authority; consult this, never `session != null`. */
     adminAuthorization,
-    setSettings,
-    setSettingsError,
+    commitSettings,
     loadSettings,
     clearSettings,
   };
