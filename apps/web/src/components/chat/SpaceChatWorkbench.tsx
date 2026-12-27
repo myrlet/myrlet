@@ -124,7 +124,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     setLocated(!focusMessageId);
   }, [focusMessageId]);
   useLayoutEffect(() => {
-    if (searching || located || !feed.ready || feed.error) return;
+    if (searching || located || !feed.ready || feed.error || !feed.connected) return;
     if (match.current) {
       follow.current = false;
       // The finder releases its modal focus scope after the drawer mounts.
@@ -139,7 +139,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       pages.current.add(feed.cursor);
       void feed.load(feed.cursor);
     }
-  }, [searching, located, feed.ready, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
+  }, [searching, located, feed.ready, feed.connected, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
   const tail = useRef<string | undefined>(undefined);
   const [pending, setPending] = useState(0);
   const savedScroll = useRef<number | null>(null);
@@ -260,7 +260,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
             setQuery("");
           }
         }}><Search size={14} /></IconButton>
-      <IconButton label="Refresh Space Chat" disabled={feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></IconButton>
+      <IconButton label="Refresh Space Chat" disabled={!feed.connected || feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></IconButton>
     </>}>
     {feed.error && <EmptyState>{feed.error}</EmptyState>}
     {!located && feed.ready && !feed.error && <EmptyState>
@@ -328,8 +328,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         if (atEnd) setPending(0);
       }}>
       <div>
-        {feed.cursor && <Button size="sm" disabled={feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</Button>}
-        {!feed.error && !feed.messages.length && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
+        {feed.cursor && <Button size="sm" disabled={!feed.connected || feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</Button>}
+        {!feed.error && !feed.messages.length && (feed.connected || feed.ready) && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
         {!!messages.length && !visible.length && <EmptyState>No matching messages on loaded pages.</EmptyState>}
         {visible.map(({ msg, task, header, deliveries }, index) => {
           const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
@@ -422,6 +422,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       {(guard || error) && <p role="alert">{guard || error}</p>}
       <div className="drawer-tools"><span>{names.size ? `${names.size}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter"}</span>
         <Button size="sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</Button></div>
-    </form> : !canPost && <div className="drawer-tools">Read only</div>}
+    </form> : !feed.connected ? (
+      <div className="drawer-tools" role="status">Waiting for the Hub to reconnect. Chat updates are paused.</div>
+    ) : !canPost && <div className="drawer-tools">Read only</div>}
   </WorkspaceDrawer>;
 }

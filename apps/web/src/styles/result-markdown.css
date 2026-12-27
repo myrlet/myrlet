@@ -46,7 +46,7 @@
   border: 1px solid var(--border-subtle);
   text-align: left;
   white-space: normal;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   vertical-align: top;
 }
 .result-markdown a svg { display: inline-block; margin-inline-start: var(--space-1); }
@@ -86,7 +86,7 @@
   & .result-code { position: relative; margin-block: var(--space-3); }
   & .result-code pre { margin: 0; padding-inline-end: calc(2 * var(--space-6)); }
   & .result-code button { position: absolute; inset: 6px 6px auto auto; }
-  & :is(th, td) { min-width: 4.5em; padding: var(--space-2); border-width: 0 0 1px; overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
+  & :is(th, td) { min-width: 4.5em; padding: var(--space-2); border-width: 0 0 1px; font-variant-numeric: tabular-nums; }
   & th { background: transparent; color: var(--text-secondary); border-color: var(--border-default); }
   & :is(th, td) :is(code, a) { overflow-wrap: anywhere; }
   & :is(th, td) code { white-space: normal; }

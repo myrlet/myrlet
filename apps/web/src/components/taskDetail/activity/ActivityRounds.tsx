@@ -11,7 +11,7 @@ import { MarkdownText } from "../MarkdownText";
 import { formatTokens } from "../TokenUsage";
 import { reportedError } from "../activityFacts";
 
-function RoundInlineSummary({
+export function RoundInlineSummary({
   task,
   roundNumber,
   clientRef,

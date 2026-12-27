@@ -36,35 +36,50 @@ async function preview() {
 
 async function run() {
   const { values } = parseArgs({ options: {
-    width: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
+    width: { type: 'string' }, zoom: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
   } });
-  const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans'];
+  const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans',
+    'extremes', 'interrupt', 'duty', 'scope', 'filtered', 'micro', 'long', 'restore', 'empty', 'access', 'reader'];
   if (values.help) {
-    console.log(`npm run test:geometry [-- --width 1440|768|390 --theme light|dark --group NAME]
+    console.log(`npm run test:geometry [-- --width 1920|1440|768|390 --zoom .9|1.1|1.25 --theme light|dark --group NAME]
+--zoom models the effective CSS viewport and DPR, not browser chrome or pinch zoom.
 Requires installed Web dependencies, Ego Lite and ego-browser on PATH.
 Reuses the 127.0.0.1:5192 Vite preview or starts a temporary one. No Hub required.
+Unfiltered runs also repeat the long-text group at 90%, 110% and 125% on 1440px.
 Runs all groups unless filtered: ${groups.join(', ')}.
 Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environment.`);
     return 0;
   }
   if (values.group != null && !groups.includes(values.group)) throw new Error('Unknown --group. See --help.');
-  const widths = [1440, 768, 390].filter(w => !values.width || String(w) === values.width);
+  const zoom = values.zoom ? Number(values.zoom) : 1;
+  if (!Number.isFinite(zoom) || zoom < .5 || zoom > 2) throw new Error('Expected --zoom between .5 and 2');
+  const widths = [1920, 1440, 768, 390].filter(w => !values.width || String(w) === values.width);
   const themes = ['light', 'dark'].filter(t => !values.theme || t === values.theme);
-  if (!widths.length || !themes.length) throw new Error('Expected --width 1440|768|390 and --theme light|dark');
-  const script = await readFile(new URL('scenes.js', import.meta.url), 'utf8');
+  if (!widths.length || !themes.length) throw new Error('Expected --width 1920|1440|768|390 and --theme light|dark');
+  const files = ['scenes.js', 'inspection.js', 'resilience.js'];
+  const script = (await Promise.all(files.map(file => readFile(new URL(file, import.meta.url), 'utf8')))).join('\n');
   await ego('skill');
   const server = await preview();
   let total = 0, passed = 0, checks = 0;
   try {
-    for (const width of widths) for (const theme of themes) {
-      const options = { space, url, width, theme, create: !reuse && !total, group: values.group };
-      const output = await ego('nodejs', `const options = ${JSON.stringify(options)};\n${script}`);
+    const runs = widths.flatMap(width => themes.map(theme => ({ width, theme, zoom, group: values.group })));
+    if (!values.group && !values.width && !values.theme && !values.zoom) {
+      for (const ratio of [.9, 1.1, 1.25]) {
+        for (const theme of themes) runs.push({ width: 1440, theme, zoom: ratio, group: 'long' });
+      }
+    }
+    for (const run of runs) {
+      const label = `${run.width}/${run.theme}${run.zoom === 1 ? '' : ` @${Number((run.zoom * 100).toFixed(2))}%`}`;
+      const options = { space, url, ...run, create: !reuse && !total };
+      const output = await ego('nodejs', `const options = ${JSON.stringify(options)};\n${script}\nconsole.log('GEOMETRY ' + JSON.stringify(result));`);
       const line = output.split('\n').find(line => line.startsWith('GEOMETRY '));
-      if (!line) throw new Error(`Missing Ego result for ${width}/${theme}: ${output.slice(-400)}`);
+      if (!line) throw new Error(`Missing Ego result for ${label}: ${output.slice(-400)}`);
       const result = JSON.parse(line.slice('GEOMETRY '.length));
-      if (!result.total || (!values.group && result.total !== 45)) throw new Error('Incomplete scenario manifest');
-      console.log(`${width}/${theme}: ${result.passed}/${result.total} scenes, ${result.checks} checks`);
-      for (const error of result.errors) console.error(`${width}/${theme} ${error}`);
+      if (!result.total || (!run.group && result.total !== 92) || (run.group === 'long' && result.total !== 5)) {
+        throw new Error(`${label} incomplete scenario manifest: ${result.total}`);
+      }
+      console.log(`${label}: ${result.passed}/${result.total} scenes, ${result.checks} checks`);
+      for (const error of result.errors) console.error(`${label} ${error}`);
       total += result.total;
       passed += result.passed;
       checks += result.checks;

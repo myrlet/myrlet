@@ -342,6 +342,7 @@
   color: var(--accent);
 }
 .dock-badge {
+  font-variant-numeric: tabular-nums;
   display: inline-grid;
   place-items: center;
   min-width: var(--space-5);
@@ -760,8 +761,12 @@
     transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-base) var(--ease-settle);
   }
   @starting-style {
-    .workspace-stage > .workspace-drawer { opacity: 0; transform: translateX(var(--space-3)); }
-    .workspace-stage > .workspace-drawer[data-left] { transform: translateX(calc(-1 * var(--space-3))); }
+    .workspace-stage > .workspace-drawer { opacity: 0; }
+    /* A full-width drawer has no horizontal room to enter without enlarging the stage. */
+    @media (width > 768px) {
+      .workspace-stage > .workspace-drawer { transform: translateX(var(--space-3)); }
+      .workspace-stage > .workspace-drawer[data-left] { transform: translateX(calc(-1 * var(--space-3))); }
+    }
     .history-ledger-drawer[data-open="true"] { opacity: 0; transform: translateY(6px); }
   }
 }
@@ -1113,7 +1118,7 @@
 
 .space-picker-trigger[aria-expanded="true"] .space-picker-chevron { transform: rotate(180deg); }
 
-.space-picker-menu { gap: var(--space-1); }
+.space-picker-menu { gap: var(--space-1); width: max-content; max-width: min(30rem, 100vw - var(--space-4)); }
 
 /* Every option reserves the leading check and aligns its count on the right. */
 .space-picker-option {
@@ -1149,7 +1154,7 @@
 
 .space-picker-check { display: inline-flex; align-items: center; justify-content: center; color: var(--accent); }
 
-.space-picker-option-name { min-width: 0; font-size: var(--type-body); text-align: left; }
+.space-picker-option-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; padding-block: var(--space-1); font-size: var(--type-body); text-align: left; }
 
 .space-signals, .space-signals > span, .space-picker-option-count {
   display: inline-flex; align-items: center; gap: var(--space-1); flex: none;

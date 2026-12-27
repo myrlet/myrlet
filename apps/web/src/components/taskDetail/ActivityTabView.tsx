@@ -13,7 +13,7 @@ import { toggleIn } from "../../shared/toggleIn";
 import { useActivityUiCache } from "../../state/ActivityUiCacheContext";
 import type { TaskActivityState } from "../../state/useTaskActivity";
 import { useActivityScroll } from "./useActivityScroll";
-import { ActivityRounds } from "./activity/ActivityRounds";
+import { ActivityRounds, RoundInlineSummary } from "./activity/ActivityRounds";
 import { ActivityWaterfall } from "./activity/ActivityWaterfall";
 import { ReasoningGroupSummary, ToolGroupSummary } from "./activity/activityGroups";
 import { buildTimelineEntries, computeNativeChildren } from "./activity/activityTimelineModel";
@@ -65,6 +65,7 @@ function ActivityTimeline({
   groupNative = false,
 }: ActivityTabViewProps) {
   const roundScoped = round !== null;
+  const [summaryOpen, setSummaryOpen] = useState(false);
   // Pages and cursors are Task-wide. Scope before grouping, searching or counting.
   const items = useMemo(() => round == null ? activity.items : activity.items.filter(item => item.roundNumber === round),
     [activity.items, round]);
@@ -382,7 +383,22 @@ function ActivityTimeline({
     >
       <div ref={controlsRef} className="activity-controls activity-controls-unified"
         hidden={(!hasTimeline || onlyPlaceholdersLoaded) && !searchOpen && !activity.hasMore && !roundBar}>
-        {roundBar}
+        {roundBar && (
+          <div className="flex flex-wrap items-center gap-2">
+            {roundBar}
+            {roundScoped && clientRef && (
+              <button
+                type="button"
+                className="bench-copy"
+                aria-label={`Plan and result for Round ${round}`}
+                aria-expanded={summaryOpen}
+                onClick={() => setSummaryOpen(open => !open)}
+              >
+                Plan &amp; result
+              </button>
+            )}
+          </div>
+        )}
         <div className="log-controls">
           <div className="log-controls-left">
             {matches.errors.length > 0 && (
@@ -468,7 +484,22 @@ function ActivityTimeline({
           </div>
         </div>
         {searchOpen ? (
-          <label className="activity-search activity-search-full">
+          <div
+            className="activity-search activity-search-full"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (query !== "") {
+                beforeFilter();
+                setQuery("");
+                setContinueSearch(false);
+                searchField.current?.focus({ preventScroll: true });
+              } else {
+                closeSearch();
+              }
+            }}
+          >
             <Search size={13} strokeWidth={1.75} aria-hidden="true" />
             <input
               ref={searchField}
@@ -483,19 +514,22 @@ function ActivityTimeline({
                 setQuery(event.target.value);
                 setContinueSearch(false);
               }}
-              onKeyDown={(event) => {
-                if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-                event.preventDefault();
-                event.stopPropagation();
-                if (query !== "") {
-                  beforeFilter();
+            />
+            {trimmedQuery && filter !== "all" ? (
+              <button
+                type="button"
+                className="bench-copy"
+                aria-label="Reset Activity search and filter"
+                onClick={() => {
+                  selectFilter("all");
                   setQuery("");
                   setContinueSearch(false);
-                } else {
-                  closeSearch();
-                }
-              }}
-            />
+                  searchField.current?.focus();
+                }}
+              >
+                Reset
+              </button>
+            ) : null}
             <button
               type="button"
               className="activity-search-close"
@@ -505,9 +539,12 @@ function ActivityTimeline({
             >
               <X size={12} strokeWidth={1.75} aria-hidden="true" />
             </button>
-          </label>
+          </div>
         ) : null}
       </div>
+      {summaryOpen && roundScoped && clientRef && (
+        <RoundInlineSummary task={task} roundNumber={round} clientRef={clientRef} onCopyText={onCopyText} />
+      )}
       {activity.error ? (
         <div className="alert alert-error" role="alert">
           <span>{activity.error}</span>
@@ -573,6 +610,7 @@ function ActivityTimeline({
           ) : viewMode === "waterfall" ? (
             <ActivityWaterfall
               items={shownItems}
+              onCopyText={onCopyText}
               onLocateInStream={(seq) => {
                 setViewMode("stream");
                 setExpanded((current) => (current.has(seq) ? current : new Set([...current, seq])));

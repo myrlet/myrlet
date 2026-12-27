@@ -1,10 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Check, Copy } from "lucide-react";
+import { ArrowUpRight, Copy } from "lucide-react";
 import type { ActivityItem } from "../../../api/types";
 import { formatDurationMs, formatTimestamp } from "../../../format";
 import { activityDurationMs } from "../../../model/activityTiming";
 import { isPlainKey } from "../../../shared/ui/isPlainKey";
-import { useCopyFeedback } from "../../../shared/hooks/useCopyFeedback";
 import { activityDisplayTime, activityTimeSourceLabel, reportedError } from "../activityFacts";
 import { DropdownMenu, MenuItem } from "../../../shared/ui/DropdownMenu";
 import { ActivityStamp } from "./rowParts";
@@ -52,9 +51,11 @@ function itemPayloadText(item: ActivityItem): { input?: string; output?: string 
 
 export function ActivityWaterfall({
   items,
+  onCopyText,
   onLocateInStream,
 }: {
   readonly items: readonly ActivityItem[];
+  readonly onCopyText: (label: string, text: string) => void;
   readonly onLocateInStream: (seq: number) => void;
 }) {
   const spans = useMemo(() => items.filter(item => item.kind !== "lifecycle").map(item => {
@@ -98,8 +99,6 @@ export function ActivityWaterfall({
     setSelectedSeq(span.item.seq);
   }
   const payload = selected ? itemPayloadText(selected.item) : null;
-  const inputCopy = useCopyFeedback();
-  const outputCopy = useCopyFeedback();
 
   if (spans.length === 0) {
     return <p className="activity-empty text-muted" role="status">No spans to inspect in this filter.</p>;
@@ -160,7 +159,7 @@ export function ActivityWaterfall({
               }}
               onClick={() => setSelectedSeq(item.seq)}
             >
-              <span className="activity-wf-name truncate">
+              <span className="activity-wf-name truncate" title={itemLabel(item)}>
                 {itemLabel(item)}
                 <ActivityStamp timestampMs={item.timestampMs} receivedAtMs={item.receivedAtMs} seq={item.seq} />
               </span>
@@ -178,7 +177,7 @@ export function ActivityWaterfall({
         <aside className="activity-wf-inspector" aria-label="Span inspector">
           <div className="activity-wf-inspector-head">
             <div>
-              <strong>{itemLabel(selected.item)}</strong>
+              <strong title={itemLabel(selected.item)}>{itemLabel(selected.item)}</strong>
               <span className="mono muted"> #{selected.item.seq}</span>
             </div>
             <button
@@ -204,13 +203,11 @@ export function ActivityWaterfall({
                 <button
                   type="button"
                   className="bench-copy"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(payload.input!).catch(() => undefined);
-                    inputCopy.flash();
-                  }}
+                  aria-label="Copy input"
+                  onClick={() => onCopyText("Activity input", payload.input!)}
                 >
-                  {inputCopy.copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
-                  {inputCopy.copied ? "Copied" : "Copy"}
+                  <Copy size={11} aria-hidden />
+                  Copy
                 </button>
               </div>
               <pre>{payload.input.slice(0, 1200)}</pre>
@@ -223,13 +220,11 @@ export function ActivityWaterfall({
                 <button
                   type="button"
                   className="bench-copy"
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(payload.output!).catch(() => undefined);
-                    outputCopy.flash();
-                  }}
+                  aria-label="Copy output"
+                  onClick={() => onCopyText("Activity output", payload.output!)}
                 >
-                  {outputCopy.copied ? <Check size={11} aria-hidden /> : <Copy size={11} aria-hidden />}
-                  {outputCopy.copied ? "Copied" : "Copy"}
+                  <Copy size={11} aria-hidden />
+                  Copy
                 </button>
               </div>
               <pre>{payload.output.slice(0, 1600)}</pre>

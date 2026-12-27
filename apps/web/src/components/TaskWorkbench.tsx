@@ -123,6 +123,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     if (typeof window === "undefined" || !task || !mode) return;
     try {
       const url = new URL(window.location.href);
+      if (url.searchParams.get("task") !== task.id) return;
       if (mode === "Activity") url.searchParams.set("tab", "activity");
       else url.searchParams.delete("tab");
       if (selectedRound != null && selectedRound > 0) url.searchParams.set("round", String(selectedRound));
@@ -146,14 +147,6 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   const readerSelector = `.bench-reader[aria-label="${mode}"]`;
   const readingReport = mode === "Overview";
   useReportPosition(split, readingReport ? readerSelector : undefined, saved, task?.id);
-  useLayoutEffect(() => {
-    if (mode !== "Activity" || selectedRound == null || !split.current) return;
-    const section = split.current.querySelector<HTMLElement>(`[data-source-round="${selectedRound}"]`);
-    if (!section) return;
-    const details = section.querySelector<HTMLDetailsElement>("details.activity-round-trace");
-    if (details && !details.open) details.open = true;
-    section.scrollIntoView?.({ block: "start", behavior: "smooth" });
-  }, [mode, selectedRound]);
   function visitRelation(next: string) {
     if (!reading || reading.id === next) return;
     const pane = split.current;
@@ -364,6 +357,13 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity">
               <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
                 <InlineExecutionDetails
+                  round={selectedRound}
+                  roundBar={selectedRound != null && <div className="flex items-center gap-2 text-secondary">
+                    <span className="tabular">Round {selectedRound}</span>
+                    <button type="button" className="bench-copy" onClick={() => openView("Activity", null, "all")}>
+                      All rounds
+                    </button>
+                  </div>}
                   initialFilter={choice?.activityFilter}
                   rounds={history.rounds}
                   task={task}

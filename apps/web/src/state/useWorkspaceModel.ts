@@ -14,6 +14,7 @@ import { countStatuses } from "../model/taskIndex";
 import { isTaskArchived } from "../model/taskFilters";
 import { workerLabel } from "../model/workerPresence";
 import { useTaskFilters } from "./useTaskFilters";
+import { useWorkspaceStore } from "./useWorkspaceStore";
 import { useTaskSpaces } from "./useTaskSpaces";
 import { useWorkspaceOutline } from "./useWorkspaceOutline";
 
@@ -72,11 +73,15 @@ export function useWorkspaceModel({
      not the old Space's filter applied to unfamiliar Tasks. */
   const changeSpace = useCallback(
     (space: string) => {
+      if (space !== currentSpace) {
+        useWorkspaceStore.getState().clearLocation();
+        setFocusWorkerId(null);
+      }
       clearStatuses();
       setListChoice(null);
       setSpace(space);
     },
-    [clearStatuses, setSpace],
+    [clearStatuses, currentSpace, setSpace],
   );
 
   /* A Worker's tasks are one quick filter away from the Workers workbench. */

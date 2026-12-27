@@ -11,6 +11,7 @@ import type { AtlasCardMetrics } from "./atlasProjection";
 export interface AtlasToolbarProps {
   readonly tiles?: AtlasCardMetrics;
   readonly onToggleTiles: () => void;
+  readonly filteredOutIds: ReadonlySet<string> | null;
   readonly nodes: AtlasLayout["nodes"];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly bounds: AtlasFramingBounds | null;
@@ -52,6 +53,7 @@ function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick
 
 export function AtlasToolbar({
   nodes,
+  filteredOutIds,
   tiles,
   onToggleTiles,
   positions,
@@ -174,7 +176,7 @@ export function AtlasToolbar({
         </div>}
       </div>
       {mapOpen && bounds !== null && (
-        <AtlasMinimap selected={selectedTaskId} onLocate={onLocate} tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
+        <AtlasMinimap filteredOutIds={filteredOutIds} selected={selectedTaskId} onLocate={onLocate} tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
           viewWorld={viewWorld} onPanTo={onPanTo} onClose={closeMap} />
       )}
     </div>

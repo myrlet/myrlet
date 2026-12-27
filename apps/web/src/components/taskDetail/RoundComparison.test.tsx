@@ -13,6 +13,7 @@ it("compares only reported metrics and attributes files to their source round", 
   const buttons = view.container.querySelectorAll("button");
   expect(buttons[0].textContent).toBe("R1————");
   expect(buttons[1].textContent).toBe("R2200ms—01");
+  expect(buttons[1].querySelector('[title="Time: 200ms"] i')).toBeNull();
   fireEvent.click(buttons[1]);
   expect(open).toHaveBeenCalledWith(2);
 });

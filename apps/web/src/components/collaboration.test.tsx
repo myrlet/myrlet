@@ -573,3 +573,15 @@ it.each([true, false])("dismisses immediately without capturing a dirty drawer o
     else Reflect.deleteProperty(document, "startViewTransition");
   }
 });
+
+it("distinguishes a disconnected chat from loading or read-only access", () => {
+  function Offline() {
+    const feed = useSpaceFeed(null, "general", false, 0, true);
+    return <SpaceChatWorkbench clientRef={{ current: null }} spaceId="general" workers={[]} canPost={false}
+      feed={feed} fallbackRef={{ current: null }} onCopyText={vi.fn()} onOpenTask={vi.fn()} onClose={vi.fn()} />;
+  }
+  const view = render(<Offline />);
+  expect(view.getByText(/Chat updates are paused/)).toBeTruthy();
+  expect(view.queryByText(/Loading Space Chat|Read only/)).toBeNull();
+  expect(view.getByRole("button", { name: "Refresh Space Chat" }).hasAttribute("disabled")).toBe(true);
+});

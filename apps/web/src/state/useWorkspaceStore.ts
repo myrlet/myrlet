@@ -29,6 +29,7 @@ interface WorkspaceState {
   setLayoutMode: (layoutMode: WorkspaceProjection) => void;
   openTaskWorkbench: (reading: ReadingSession) => void;
   clearSelection: () => void;
+  clearLocation: () => void;
   locateTask: (id: string) => void;
   openWorkersWorkbench: (workerId?: string, spaceId?: string) => void;
   openInbox: (taskId?: string, messageId?: string) => void;
@@ -60,6 +61,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set) => ({
     isolated: false,
   })),
   openTaskWorkbench: (reading) => set({ surface: { kind: "task", reading }, locatedTaskId: null }),
+  clearLocation: () => set({ locatedTaskId: null, isolated: false }),
   clearSelection: () => set({ surface: null, locatedTaskId: null, isolated: false }),
   openWorkersWorkbench: (workerId, spaceId) =>
     set({ surface: { kind: "workers", workerId: workerId ?? null, spaceId }, locatedTaskId: null, isolated: false }),

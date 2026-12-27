@@ -1,15 +1,19 @@
 // Executed inside ego-browser nodejs; options is supplied by run.mjs.
-const { width, theme, group, url, space } = options;
+const { theme, group, url, space, zoom = 1 } = options;
+// Page-scale emulation is pinch zoom: it does not exercise layout breakpoints.
+// Model desktop zoom via its CSS viewport and DPR, without changing user settings.
+const width = Math.round(options.width / zoom);
+const height = Math.round((options.width === 390 ? 844 : 900) / zoom);
 const task = options.create ? await createTaskSpace(space) : await useTaskSpace(space);
 const page = task.page('p1');
 const compact = width < 840;
-const phone = width === 390;
+const phone = width <= 640;
 const result = { total: 0, passed: 0, checks: 0, errors: [] };
 const media = reduce => page.cdp('Emulation.setEmulatedMedia', { features: [
   { name: 'prefers-color-scheme', value: theme },
   { name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' },
 ] });
-await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: 1, mobile: false });
+await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: zoom, mobile: false });
 await page.cdp('Page.bringToFront');
 await media(false);
 const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
@@ -55,8 +59,13 @@ const drawer = '.workspace-drawer';
 async function load(sample = 'desk') {
   await page.goto(`${url}?space=general&sample=${sample}&view=${sample === 'workers' ? 'workers' : 'topology'}`);
   if (await page.title() !== 'Myrlet geometry fixture') throw new Error('Unexpected preview, stopping');
+  const metrics = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
+  if (metrics[0] !== width || metrics[1] !== height || Math.abs(metrics[2] - zoom) > .001) {
+    throw new Error(`Expected ${width}x${height} at DPR ${zoom}; got ${metrics}`);
+  }
   await page.snapshot();
-  await ready(sample === 'trace' ? '.span-directory' : sample === 'workers' ? '.fleet-fold' : compact ? '.atlas-compact-row' : '.atlas-node');
+  const surfaces = { cold: '.session-restoring', empty: '.atlas-empty', trace: '.span-directory', workers: '.fleet-fold' };
+  await ready(surfaces[sample] ?? (compact ? '.atlas-compact-row' : '.atlas-node'));
   await settle();
 }
 
@@ -93,7 +102,7 @@ async function flow(name, names, run) {
 await flow('home', 'topology active indicators history', async check => {
   await load();
   const filter = button('Filter Tasks');
-  await check('topology', { panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
+  await check('topology', { typography: '.dock-badge', panel: stage, hit: [filter, '.space-picker-trigger', button('Inbox')], cards: 6,
     text: compact ? '.atlas-compact-title' : '.triage-title' });
   const point = await page.evaluate(selector => {
     const box = document.querySelector(selector).getBoundingClientRect();
@@ -134,7 +143,7 @@ await flow('lanes', 'worker staging timeline cursor hover fleet', async check =>
   await text('Timeline');
   await ready('.timeline-scrub input');
   const wave = { panel: '.timeline-wave', hit: '.timeline-scrub input', text: '.timeline-readout strong' };
-  await check('timeline', wave);
+  await check('timeline', { ...wave, typography: '.timeline-anchor, .timeline-readout, .timeline-axis time:first-child' });
   await act('focus', wave.hit);
   await key('Home');
   await key('PageUp');
@@ -251,7 +260,7 @@ await flow('task', 'overview rounds artifact stream waterfall trace', async chec
   await ready('.task-workbench');
   await click('[role=tab]:has-text("Overview")');
   await ready('.round-compare-panel');
-  await check('overview', { panel: ['.task-workbench', '.bench-reader[aria-label=Overview]'], hit: [close, '.round-compare-panel summary'], motion: '.task-workbench' });
+  await check('overview', { typography: '.bench-file small, .context-round-dur', panel: ['.task-workbench', '.bench-reader[aria-label=Overview]'], hit: [close, '.round-compare-panel summary'], motion: '.task-workbench' });
   await click('.round-compare-panel summary');
   await ready('.round-compare-panel[open]');
   await check('rounds', { panel: '.round-matrix', hit: '.round-matrix button:first-of-type', text: '.round-matrix strong', motion: '.round-matrix' },
@@ -351,18 +360,20 @@ await flow('map', 'locate', async check => {
 await flow('workers', 'collapse jump', async check => {
   await load('workers');
   await click('.fleet-fold >> nth=0');
-  await check('collapse', { panel: '.fleet-groups', hit: ['.fleet-jump', '.fleet-fold'] },
+  await check('collapse', { panel: '.fleet-groups', typography: '.fleet-fold, .fleet-jump', hit: ['.fleet-jump', '.fleet-fold'] },
     () => document.querySelectorAll('.worker-section').length === 1, '.worker-section expected only offline worker');
   await click('.fleet-jump');
   await ready('.fleet-jump-menu');
-  await click('.fleet-jump-menu [role=menuitem] >> nth=9');
+  await page.snapshot();
+  await page.keyboard.type('compute-10');
+  await key('Enter');
   await gone('.fleet-jump-menu');
   const header = button('Inspect Worker compute-10');
   await check('jump', { panel: '.fleet-groups', hit: header, focus: header },
     () => document.querySelectorAll('.worker-section').length === 12, '.worker-section expected 12 workers');
 });
 
-await flow('spans', 'directory zoom crossPage', async check => {
+await flow('spans', 'directory zoom crossPage lastSpan', async check => {
   await load('trace');
   await btn('Span directory');
   await ready('.span-menu');
@@ -372,12 +383,15 @@ await flow('spans', 'directory zoom crossPage', async check => {
   await click('.span-menu [role=menuitem] >> nth=10');
   await gone('.span-menu');
   await btn('Zoom to 20 spans');
-  await check('zoom', { panel: '.activity-waterfall', hit: '.span-directory button' },
+  await check('zoom', { panel: ['.activity-waterfall', '.activity-wf-inspector-head', '.activity-wf-block'],
+    hit: ['.span-directory button', '.activity-wf-inspector-head button'] },
     () => document.querySelectorAll('.activity-wf-row').length === 20 && !!document.querySelector('[aria-posinset="1001"][aria-selected=true]'),
     'expected 20 spans starting at #1001');
   await click('.activity-wf-row >> nth=19');
   await key('ArrowDown');
   await check('crossPage', { panel: '.activity-wf-inspector', hit: selected, focus: `${selected}[aria-posinset="1021"]` },
     () => document.querySelector('.activity-wf-inspector').innerText.includes('#1021'), 'inspector should follow focus');
+  await key('End');
+  await check('lastSpan', { panel: '.activity-wf-list', hit: selected, focus: `${selected}[aria-posinset="1200"]` },
+    () => document.querySelector('.activity-wf-inspector').innerText.includes('#1200'), 'End missed final span');
 });
-console.log('GEOMETRY ' + JSON.stringify(result));

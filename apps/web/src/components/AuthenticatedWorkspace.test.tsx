@@ -364,6 +364,19 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(document.querySelector(".view-body")?.getAttribute("data-view")).toBe("board");
   });
 
+  it("drops a previous Space's location and isolation without dismissing Inbox", async () => {
+    render(<Harness calls={[]} tasks={[TARGET, { ...OTHER, spaceId: "release" }]} />);
+    act(() => {
+      const store = useWorkspaceStore.getState();
+      store.locateTask(TARGET.id);
+      store.setIsolated(true);
+      store.openInbox();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /release, 1 task/ }));
+    expect(useWorkspaceStore.getState()).toMatchObject({ locatedTaskId: null, isolated: false, surface: { kind: "inbox" } });
+  });
+
   it("scopes execution statistics to the chosen Space and keeps capacity global", async () => {
     render(<Harness calls={[]} tasks={[TARGET, { ...ENDED, spaceId: "release" }]} />);
     const statistics = async () => {

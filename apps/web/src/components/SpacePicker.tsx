@@ -129,7 +129,7 @@ export function SpacePicker({
               <span className="space-picker-check" aria-hidden>
                 {currentSpace === option.value && <Check size={12} />}
               </span>
-              <span className="space-picker-option-name truncate" title={option.name}>
+              <span className="space-picker-option-name" title={option.name}>
                 {option.name}
               </span>
               <span className="space-picker-option-count tabular">

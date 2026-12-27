@@ -403,12 +403,14 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
       else url.searchParams.delete("space");
       if (projection === "workers") url.searchParams.set("view", "workers");
       else url.searchParams.delete("view");
-      if (reading?.id) url.searchParams.set("task", reading.id);
-      else {
-        url.searchParams.delete("task");
+      // Do not rebind the outgoing reader's tab and round to a different task.
+      // A deep link already naming the incoming task keeps its explicit scope.
+      if (!reading || url.searchParams.get("task") !== reading.id) {
         url.searchParams.delete("tab");
         url.searchParams.delete("round");
       }
+      if (reading) url.searchParams.set("task", reading.id);
+      else url.searchParams.delete("task");
       if (surface && isSettingsSection(surface)) {
         url.searchParams.set("panel", "settings");
         url.searchParams.set("section", surface);
@@ -604,7 +606,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             />
           </div>
           <div className="workspace-stage">
+            {/* Local camera, minimap search, staging and cursor belong to one Space. */}
             <WorkspaceViewStack
+              key={currentSpace}
               history={history}
               historyOpen={historyOpen}
               onHistoryOpenChange={setHistoryOpen}

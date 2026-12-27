@@ -21,6 +21,8 @@ export function RoundComparison({ rounds, task, open }: {
   });
   const labels = ["Time", "Tokens", "Tools", "Files"];
   const peaks = labels.map((_, i) => rows.reduce((max, row) => Math.max(max, row.values[i] ?? 0), 0));
+  // Missing values are not zero; a constant column has nothing to compare.
+  const varies = peaks.map((peak, i) => rows.some(row => row.values[i] != null && row.values[i] !== peak));
   return <details className="round-compare-panel">
     <summary>Compare rounds <span>{rounds.length} of {task.rounds.observed} loaded</span></summary>
     <div className="round-matrix tabular">
@@ -29,7 +31,7 @@ export function RoundComparison({ rounds, task, open }: {
         <strong>R{n}</strong>
         {values.map((v, i) => <span key={labels[i]} title={`${labels[i]}: ${v == null ? "Not reported" : v + (i === 0 ? "ms" : "")}`}>
           {v == null ? "—" : i === 0 ? formatDurationMs(v) : i === 1 ? formatTokens(v) : v}
-          {v != null && v > 0 && <i aria-hidden style={{ width: `${100 * v / peaks[i]}%` }} />}
+          {varies[i] && v != null && v > 0 && <i aria-hidden style={{ width: `${100 * v / peaks[i]}%` }} />}
         </span>)}
       </button>)}
     </div>
