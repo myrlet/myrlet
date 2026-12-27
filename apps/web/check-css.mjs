@@ -28,15 +28,15 @@ for (const file of files) {
     const line = source.slice(0, match.index).split("\n").length;
     violations.push(`${file}:${line}: forbidden cross-tree selector "${match[1]}:has(" (use host data-* attribute)`);
   }
-  // 3. Every @import in app.css (except tailwind.css) must specify an explicit layer(...).
-  if (file.endsWith("src/styles/app.css")) {
-    for (const match of source.matchAll(/^@import\s+"([^"]+)"([^;]*);/gm)) {
-      const target = match[1];
-      const rest = match[2];
-      if (target !== "./tailwind.css" && !/\blayer\((?:theme|base|components|utilities)\)/.test(rest)) {
-        const line = source.slice(0, match.index).split("\n").length;
-        violations.push(`${file}:${line}: unlayered @import "${target}" in app.css`);
-      }
+  // 3. Global and lazy CSS entries must assign imports to a layer.
+  // Tailwind itself establishes the layer order.
+  for (const match of source.matchAll(/^[ \t]*@import\s+["']([^"']+)["']([^;]*);/gm)) {
+    const [, target, rest] = match;
+    if (file === "src/styles/app.css" && target === "./tailwind.css") continue;
+    if (file === "src/styles/tailwind.css" && target === "tailwindcss") continue;
+    if (!/\blayer\((?:theme|base|components|utilities)\)/.test(rest)) {
+      const line = source.slice(0, match.index).split("\n").length;
+      violations.push(`${file}:${line}: unlayered @import "${target}"`);
     }
   }
   // 4. @media viewport width breakpoints must use the 4 standard tiers (640, 768, 1024, 1280).

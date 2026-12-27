@@ -33,6 +33,7 @@
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
 
   /* Spacing ----------------------------------------------------------- */
+  --space-half: calc(var(--space-1) / 2);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -81,12 +82,19 @@
   --terminal-bg: #0d1117;
   --terminal-fg: #e6edf3;
   --terminal-border: #21262d;
+  --terminal-hover: rgba(255, 255, 255, 0.08);
+  --terminal-hover-border: rgba(255, 255, 255, 0.24);
 
-  /* Overlay stacking order -------------------------------------------- */
+  /* Harness marks and usage tracks ------------------------------------ */
+  --harness-pi: light-dark(#64748b, #94a3b8);
+  --harness-claude: #d97757;
   --usage-cache-read: #16adba;
   --usage-input: #508df3;
   --usage-output: #696edc;
 
+  /* Local controls and sticky headers do not follow global overlays. */
+  --shadow-switch: 0 1px 1px rgba(0, 0, 0, 0.2);
+  --z-local: 1;
   --z-canvas: 1;
   --z-chrome: 20;
   --z-workbench: 40;

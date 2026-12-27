@@ -4,8 +4,17 @@
 @import "./controls.css" layer(components);
 @import "./badges.css" layer(components);
 @import "./workspace.css" layer(components);
+@import "./workspace/telemetry.css" layer(components);
+@import "./workspace/dock.css" layer(components);
+@import "./workspace/surfaces.css" layer(components);
+@import "./workspace/responsive.css" layer(components);
+@import "./workspace/settings.css" layer(components);
+@import "./workspace/filters.css" layer(components);
 @import "./spatial-canvas.css" layer(components);
 @import "./work-atlas-nodes.css" layer(components);
+@import "./atlas/density.css" layer(components);
+@import "./atlas/card-metadata.css" layer(components);
+@import "./atlas/topology.css" layer(components);
 @import "./modals.css" layer(components);
 @import "./history.css" layer(components);
 @import "./reduced-motion.css" layer(utilities);

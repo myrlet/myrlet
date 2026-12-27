@@ -1,0 +1,166 @@
+/* One scrollport, one baseline per event. Keep source evidence selectable on expansion. */
+.log-stream { min-width: 0; gap: var(--space-2); }
+/* Anchoring to the first visible row would move the live end on expansion. */
+.log-stream[data-pinned] { overflow-anchor: none; }
+.bench .log-stream .activity-controls-unified {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-chrome);
+  background: var(--bg-surface);
+  margin: 0;
+  display: flex;
+  align-items: stretch;
+  flex-flow: column nowrap;
+  gap: var(--space-1);
+  padding: var(--space-1) 0 var(--space-2);
+  border: 0;
+}
+.log-controls-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.activity-error-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--status-cancelled-bg);
+  color: var(--status-cancelled-fg);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  cursor: pointer;
+  transition: var(--transition-colors);
+}
+.activity-error-pill[aria-pressed="true"] {
+  background: var(--status-cancelled-fg);
+  color: var(--bg-surface);
+}
+.activity-filter-select {
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: 500 var(--type-meta)/1 var(--font-sans);
+  cursor: pointer;
+  outline: none;
+  transition: var(--transition-colors);
+}
+.activity-filter-select:hover,
+.activity-filter-select:focus-visible {
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+.activity-controls-unified[data-flow] { position: static; }
+.log-stream .activity-controls-unified[hidden] { display: none; }
+.log-controls, .activity-toolbar-utilities { display: flex; align-items: center; }
+.activity-scope { font-size: var(--type-meta); }
+.log-controls { flex-wrap: wrap; gap: var(--space-2) var(--space-3); min-width: 0; }
+
+.log-controls .activity-toolbar-utilities button {
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
+  height: auto;
+  justify-content: center;
+  padding-block: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-stream .activity-empty:has(.search-trail) { min-height: 72px; }
+
+.log-controls .activity-toolbar-utilities {
+  gap: var(--space-1);
+  min-height: var(--control-compact);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.log-controls [data-following] { color: var(--accent); }
+.log-controls .bench-copy { min-height: var(--control-compact); }
+
+@container reader (max-width: 670px) {
+  .log-controls .bench-copy span { display: none; }
+}
+@container reader (max-width: 410px) {
+  .log-controls { gap: var(--space-1); }
+}
+
+.activity-search {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 140px;
+  height: var(--control-compact);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  color: var(--text-muted);
+}
+
+.activity-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--accent-soft); }
+
+.activity-search-input {
+  min-height: 24px;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  outline: none;
+}
+
+.activity-search-input::placeholder { color: var(--text-muted); }
+
+.activity-controls-unified .activity-search-full { flex: none; min-width: 0; max-width: none; margin-top: 0; }
+
+/* One closing affordance, including when WebKit supplies its own cancel icon. */
+.activity-search-input::-webkit-search-cancel-button { appearance: none; }
+.activity-search-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.activity-search-close:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+.task-activity-tab-pane { display: flex; flex-direction: column; gap: var(--space-2); }
+
+/* Give the empty timeline the same space as a filled reading pane. */
+.task-activity-tab-pane:has(.activity-empty),
+.task-activity-tab-pane .detail-section:has(.activity-empty) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.activity-empty {
+  flex: 1;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+.activity-empty p { max-width: 260px; margin: 0; text-align: center; font-size: var(--type-body); }
+
+.activity-more { align-self: flex-start; }
