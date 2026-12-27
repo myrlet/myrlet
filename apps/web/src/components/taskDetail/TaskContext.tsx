@@ -5,7 +5,7 @@ import { PriorityMark } from "../TaskCard";
 import { WorkerMark } from "../workers/WorkerMark";
 import { ModelGlyph } from "../workers/ModelGlyph";
 import { useMemo, useState, type ReactNode } from "react";
-import { formatCount, formatDuration, formatDurationMs, formatTimestamp, RUN_END_OUTCOME_LABELS, slotLabel } from "../../format";
+import { formatCount, formatDurationMs, formatTimestamp, RUN_END_OUTCOME_LABELS, slotLabel } from "../../format";
 import { pressure } from "../../model/dispatch";
 import { CalendarClock, ChevronDown, Copy, Monitor, Timer, Clock3 } from "lucide-react";
 import type { RoundSummary, TaskRecord } from "../../api/types";
@@ -276,7 +276,7 @@ export function TaskContext({
             ) : null}
             <ul className="context-round-list">
               {[...overviewRounds].reverse().map(round => {
-                const dur = round.endedAtMs == null ? "Running" : formatDuration(round.startedAtMs, round.endedAtMs);
+                const dur = round.endedAtMs == null ? "Running" : formatDurationMs(round.endedAtMs - round.startedAtMs) ?? "—";
                 const steps = round.knownSteps > 0 ? `${round.completedSteps}/${round.knownSteps}` : null;
                 return (
                   <li key={round.number}>

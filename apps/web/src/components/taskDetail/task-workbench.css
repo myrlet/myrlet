@@ -1266,7 +1266,10 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 @media (max-width: 768px) {
   .bench-split { grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; overflow: auto; }
   .context-toggle { display: inline-flex; margin-inline-start: auto; min-height: calc(2 * var(--space-6)); }
+  .context-round-row, .activity-wf-inspector .bench-copy, .activity-controls .bench-copy { min-height: var(--control-default); }
   .context-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+  /* The shared scrollport needs room for the reader, not a second round list. */
+  .bench-context:has(.context-toggle[aria-expanded="false"]) .context-round-list,
   .bench-context:has(.context-toggle[aria-expanded="false"]) > .context-bottom,
   .bench-context:has(.context-toggle[aria-expanded="false"]) .context-top > :not(header, .round-history-list, .cancellation-diagnostic) {
     display: none;
