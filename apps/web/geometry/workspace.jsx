@@ -1,6 +1,8 @@
 import { audit } from './probe';
 import { useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ToastStack } from '../src/components/ToastStack';
+import { useToasts } from '../src/state/useToasts';
 import { AuthenticatedWorkspace } from '../src/components/AuthenticatedWorkspace';
 import { TaskGraphView } from '../src/components/TaskGraphView';
 import { ActivityWaterfall } from '../src/components/taskDetail/activity/ActivityWaterfall';
@@ -15,7 +17,11 @@ function Desk({ count, sample }) {
   const [selected, select] = useState(null);
   const selectTask = useCallback(async id => select(id), []);
   const hub = { ...source, selectTask, selectedTask: source.records.get(selected) ?? null };
-  return <AuthenticatedWorkspace hub={hub} baseUrl="" theme="system" onChangeTheme={noop} notify={noop} />;
+  const { toasts, dismissToast, pauseToast, resumeToast, notify } = useToasts();
+  return <>
+    <AuthenticatedWorkspace hub={hub} baseUrl="" theme="system" onChangeTheme={noop} notify={notify} />
+    <ToastStack toasts={toasts} onDismiss={dismissToast} onPause={pauseToast} onResume={resumeToast} />
+  </>;
 }
 
 function Sample({ name }) {
@@ -26,7 +32,7 @@ function Sample({ name }) {
       {tasks ? <TaskGraphView tasks={tasks} allTasks={tasks} workers={[]} scopeKey={name}
         filterActive={false} activeStatusLabel={null} onClearFilter={noop} controlsRef={{ current: null }}
         onSelectTask={id => useWorkspaceStore.getState().locateTask(id)} onClearSelection={noop} />
-        : <div className="bench-reader detail-body"><ActivityWaterfall items={spans} onLocateInStream={noop} /></div>}
+        : <div className="bench-reader detail-body"><ActivityWaterfall items={spans} onCopyText={noop} onLocateInStream={noop} /></div>}
     </div>
   </div>;
 }

@@ -72,6 +72,7 @@
 .activity-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 var(--focus-ring-width) var(--accent-soft); }
 
 .activity-search-input {
+  min-height: 24px;
   flex: 1 1 auto;
   min-width: 0;
   border: 0;

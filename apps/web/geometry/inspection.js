@@ -190,31 +190,66 @@ await flow('filtered', 'mapFilter mapDrag', async check => {
   await check('mapDrag', { panel: '.atlas-minimap', hit: '.atlas-minimap-body', drag: { left, distance: 10 } });
 });
 
-await flow('micro', 'copyFeedback searchReset escLayers returnCurrent', async check => {
+await flow('micro', 'searchReset clearQuery escLayers copyDenied copyFeedback returnCurrent copyResult', async check => {
   await load('duty');
   await click(card('job0'));
-  await ready('.task-workbench');
-  await click('[role=tab]:has-text("Activity")');
-  await ready('.log-line');
-  const copy = '.activity-io-copy, .bench-copy';
-  const hasCopy = await page.evaluate(selector => !!document.querySelector(selector), copy);
-  if (hasCopy) {
-    await click(copy);
-    await check('copyFeedback', { panel: '.task-workbench', hit: copy }, () => true, 'copy feedback missing');
-  } else {
-    await check('copyFeedback', { panel: '.task-workbench', hit: close }, () => true, 'no copy control in loaded state');
-  }
+  const filter = 'select[aria-label="Filter Activity"]';
+  await ready(filter);
+  await page.snapshot();
+  await page.selectOption(filter, 'tools');
   await btn('Search Activity');
-  await ready('.activity-search-full');
-  await page.keyboard.insertText('read 101');
-  await stable();
-  await check('searchReset', { panel: '.task-workbench', hit: '.activity-search-full' },
-    () => !!document.querySelector('.log-line'), 'search removed all matching loaded rows');
+  const input = '.activity-search-input';
+  await ready(input);
+  const search = async () => {
+    await page.snapshot();
+    await page.fill(input, 'read 1121');
+    await wait(() => document.querySelectorAll('.log-line').length === 1);
+  };
+  await search();
+  await btn('Reset Activity search and filter');
+  await check('searchReset', { panel: '.activity-search-full', hit: input, focus: input },
+    () => document.querySelector('select[aria-label="Filter Activity"]').value === 'all' &&
+      !document.activeElement.value && document.querySelectorAll('.log-line').length === 180, 'combined reset failed');
+  await search();
   await key('Escape');
-  await check('escLayers', { panel: '.task-workbench', hit: close },
-    () => !document.querySelector('.activity-search-full'), 'Escape did not close search first');
+  await check('clearQuery', { panel: '.activity-search-full', hit: input, focus: input },
+    () => !document.activeElement.value && document.querySelectorAll('.log-line').length === 180, 'first Escape should clear only');
+  await key('Escape');
+  await check('escLayers', { panel: '.task-workbench', hit: close, focus: button('Search Activity') },
+    () => !document.querySelector('.activity-search-full'), 'second Escape should close search');
+  await click('button[title="Switch to Waterfall timeline view"]');
+  const copy = button('Copy input');
+  await ready(copy);
+  await page.evaluate(selector => {
+    // Never touch the operator's clipboard, including on successful writes.
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async value => {
+        if (!window.allowCopy) throw new Error('denied');
+        window.lastCopy = value;
+      },
+    } });
+    window.copyWidth = document.querySelector(selector).getBoundingClientRect().width;
+  }, copy);
+  await click(copy);
+  await check('copyDenied', { panel: '.toast-stack', hit: '.toast-dismiss' },
+    () => document.querySelector('.toast[data-tone=error] .toast-message')?.textContent === 'Could not copy Activity input' &&
+      !document.querySelector('.activity-wf-block').innerText.includes('Copied') &&
+      document.querySelector('[aria-label="Copy input"]').getBoundingClientRect().width === window.copyWidth, 'false success or shifted button');
+  await page.evaluate(() => { window.allowCopy = true; });
+  await click(copy);
+  await check('copyFeedback', { panel: '.toast-stack', hit: '.toast-dismiss' },
+    () => window.lastCopy === 'sample 1020' && document.querySelector('.toast[data-tone=neutral] .toast-message')?.textContent === 'Copied Activity input',
+    'wrong payload or missing success notice');
   await key('Escape');
   await gone('.task-workbench');
-  await check('returnCurrent', { panel: stage, hit: card('job0') },
-    () => document.activeElement?.matches(`${card('job0')}, ${card('job0')} *`), 'focus did not return to current task');
+  await check('returnCurrent', { panel: stage, hit: card('job0'), focus: compact ? card('job0') : `${card('job0')} .triage-open` });
+  await click(card('job0'));
+  await click('[role=tab]:has-text("Overview")');
+  await ready('.bench-result .bench-copy');
+  await btn('Copy Task ID');
+  await wait(() => window.lastCopy === 'job0');
+  await click('.bench-result .bench-copy');
+  await check('copyResult', { panel: '.bench-result', hit: close },
+    () => window.lastCopy === 'Platform checks passed.' && document.querySelector('.toast-stack').innerText.includes('Copied Task Result'),
+    'wrong result or missing feedback');
 });

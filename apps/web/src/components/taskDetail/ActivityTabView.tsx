@@ -468,7 +468,7 @@ function ActivityTimeline({
           </div>
         </div>
         {searchOpen ? (
-          <label className="activity-search activity-search-full">
+          <div className="activity-search activity-search-full">
             <Search size={13} strokeWidth={1.75} aria-hidden="true" />
             <input
               ref={searchField}
@@ -496,6 +496,21 @@ function ActivityTimeline({
                 }
               }}
             />
+            {trimmedQuery && filter !== "all" ? (
+              <button
+                type="button"
+                className="bench-copy"
+                aria-label="Reset Activity search and filter"
+                onClick={() => {
+                  selectFilter("all");
+                  setQuery("");
+                  setContinueSearch(false);
+                  searchField.current?.focus();
+                }}
+              >
+                Reset
+              </button>
+            ) : null}
             <button
               type="button"
               className="activity-search-close"
@@ -505,7 +520,7 @@ function ActivityTimeline({
             >
               <X size={12} strokeWidth={1.75} aria-hidden="true" />
             </button>
-          </label>
+          </div>
         ) : null}
       </div>
       {activity.error ? (
@@ -573,6 +588,7 @@ function ActivityTimeline({
           ) : viewMode === "waterfall" ? (
             <ActivityWaterfall
               items={shownItems}
+              onCopyText={onCopyText}
               onLocateInStream={(seq) => {
                 setViewMode("stream");
                 setExpanded((current) => (current.has(seq) ? current : new Set([...current, seq])));

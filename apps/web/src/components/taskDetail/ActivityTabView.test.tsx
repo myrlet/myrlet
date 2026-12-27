@@ -1622,7 +1622,8 @@ it("bounds Waterfall rows and preserves sparse sequence selection through zoom a
   const items: ActivityItem[] = Array.from({ length: 1201 }, (_, i) => ({
     seq: i * 3, kind: "output", data: { text: `message ${i}` },
   }));
-  const view = render(<ActivityWaterfall items={items} onLocateInStream={vi.fn()} />);
+  const copy = vi.fn();
+  const view = render(<ActivityWaterfall items={items} onCopyText={copy} onLocateInStream={vi.fn()} />);
   const rows = () => view.container.querySelectorAll<HTMLButtonElement>(".activity-wf-row");
   expect(rows()).toHaveLength(100);
   fireEvent.click(view.getByRole("button", { name: "Next spans" }));
@@ -1634,6 +1635,8 @@ it("bounds Waterfall rows and preserves sparse sequence selection through zoom a
   expect(document.activeElement).toBe(rows()[0]);
   expect(rows()[0].getAttribute("aria-setsize")).toBe("1201");
   expect(view.container.querySelector(".activity-wf-inspector-head")?.textContent).toContain("#3600");
+  fireEvent.click(view.getByRole("button", { name: "Copy output" }));
+  expect(copy).toHaveBeenCalledWith("Activity output", "message 1200");
   expect(view.container.querySelector(".activity-wf-track")?.childElementCount).toBe(0);
   fireEvent.keyDown(rows()[0], { key: "Home" });
   expect(rows()[0].getAttribute("aria-posinset")).toBe("1");
