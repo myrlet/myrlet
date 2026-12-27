@@ -32,7 +32,8 @@ interface ToastTimerEntry {
   startedAtMs: number;
 }
 
-export function useToasts() {
+export function useToasts(active = true) {
+  const [announced] = useState(() => new Set<string>());
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const timersRef = useRef<Map<string, ToastTimerEntry>>(new Map());
 
@@ -125,17 +126,20 @@ export function useToasts() {
     [schedule],
   );
 
-  useEffect(
-    () => () => {
+  // The queue stays mounted above the workspace, including StrictMode's
+  // initial effect replay. End its lifetime on sign-out or session loss.
+  useEffect(() => {
+    if (!active) {
+      announced.clear();
+      setToasts(current => current.length ? [] : current);
+    }
+    return () => {
       for (const entry of timersRef.current.values()) {
-        if (entry.timer !== null) {
-          window.clearTimeout(entry.timer);
-        }
+        if (entry.timer !== null) window.clearTimeout(entry.timer);
       }
       timersRef.current.clear();
-    },
-    [],
-  );
+    };
+  }, [active, announced]);
 
-  return { toasts, dismissToast, pauseToast, resumeToast, notify };
+  return { toasts, dismissToast, pauseToast, resumeToast, notify, announced };
 }

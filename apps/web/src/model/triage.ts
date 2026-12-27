@@ -34,6 +34,13 @@ export interface ClassifiedLink extends LinkMetadata {
 
 const GENERIC_TITLES = /^(?:PR|MR|issue|commit|link|file|document)$/i;
 
+// GitLab's explicit /-/ separator lets us keep nested project namespaces
+// without treating arbitrary nested pages as repository links.
+function repositoryMatch(path: string) {
+  return path.match(/^\/([^/]+\/[^/]+(?:\/[^/]+)*)\/-\/(merge_requests|issues)\/(\d+)(?:\/|$)/)
+    ?? path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)(?:\/|$)/);
+}
+
 function classifyParsed(url: URL): Pick<ClassifiedLink, "kind" | "shortLabel" | "fullLabel" | "key"> {
   const host = url.hostname.toLowerCase();
   const github = host === "github.com";
@@ -42,7 +49,7 @@ function classifyParsed(url: URL): Pick<ClassifiedLink, "kind" | "shortLabel" | 
   const path = url.pathname;
   /* Recognize repository paths on arbitrary hosts (GitHub Enterprise, self-hosted
      GitLab, Gitea/Forgejo) so self-hosted links keep their semantic kind. */
-  const match = path.match(/^\/([^/]+\/[^/]+)\/(?:-\/)?(pull|pulls|merge_requests|issues)\/(\d+)(?:\/|$)/);
+  const match = repositoryMatch(path);
   if (match) {
     const [, repo, operation, number] = match;
     if (operation === "issues") {
@@ -147,7 +154,7 @@ export function linkRepoLabel(link: ClassifiedLink): string {
   const repoLink = link.kind === "github_pr" || link.kind === "github_issue"
     || link.kind === "pull_request" || link.kind === "issue" || link.kind === "commit";
   if (codeHost || repoLink) {
-    const repo = url.pathname.split("/").filter(Boolean).slice(0, 2).join("/");
+    const repo = repositoryMatch(url.pathname)?.[1] ?? url.pathname.split("/").filter(Boolean).slice(0, 2).join("/");
     if (repo) return url.host === "github.com" ? repo : `${url.host}/${repo}`;
   }
   return url.hostname;

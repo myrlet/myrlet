@@ -133,3 +133,12 @@ it("only treats semantic inbox markers at the message prefix as status", () => {
   expect(inboxSemantic("Please inspect [failed] in the log").semantic).toBeNull();
   expect(inboxSemantic("```text\n[decision]\n```").semantic).toBeNull();
 });
+
+it("keeps GitLab subgroups in related MR and issue titles and repository labels", () => {
+  const repo = "gitlab.com/company/group/project";
+  for (const [suffix, title] of [["merge_requests/5/diffs", "MR !5"], ["issues/7", "Issue #7"]]) {
+    const link = classifyLink({ id: "ref", title: null, url: `https://${repo}/-/${suffix}` })!;
+    expect(linkTitle(link)).toBe(title);
+    expect(linkRepoLabel(link)).toBe(repo);
+  }
+});
