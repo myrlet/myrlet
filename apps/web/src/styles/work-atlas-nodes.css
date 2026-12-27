@@ -12,7 +12,8 @@
   text-align: left;
   transition:
     var(--transition-surface),
-    opacity var(--duration-base) var(--ease-out),
+    opacity var(--duration-base) var(--ease-settle),
+    outline-color var(--duration-fast) var(--ease-out),
     transform var(--duration-fast) var(--ease-out);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
@@ -27,7 +28,11 @@
    Workbench views while preserving step progress bars on the canvas. */
 .atlas-node[data-density="regular"] .token-track { display: none; }
 :is(.atlas-node, .worker-slots-view .slot-task-card)[data-status="held"] { border-style: dashed; border-color: var(--atlas-queued-amber-border); }
-.atlas-node[data-dragging="true"] { z-index: var(--z-chrome); }
+.atlas-node[data-dragging="true"] { z-index: var(--z-chrome); transition: none; }
+.atlas-stage .atlas-node:not([data-selected="true"], [data-related], :focus-within) {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+}
 .atlas-node[data-filtered="out"] { opacity: 0.4; pointer-events: none; }
 
 .atlas-node[data-related="true"] { border-color: var(--selection-ring); transition-duration: var(--duration-base); }

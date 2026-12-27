@@ -592,7 +592,7 @@ describe("ActivityTabView focus idempotency", () => {
     });
     expect(expandState(view.container)).toBe("true");
     const scrollsAfterFocus = scroll.mock.calls.length;
-    expect(scrollsAfterFocus).toBeGreaterThan(0);
+    expect(scrollsAfterFocus).toBe(1);
 
     // A hint-driven refresh replaces the items array; the same focus target
     // must stay open and must not scroll the reader again.

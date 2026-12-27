@@ -554,3 +554,22 @@ it("returns to Settings if the desktop drawer trigger cannot take focus", () => 
   view.rerender(<Surface open={false} />);
   expect(document.activeElement).toBe(view.getByText("Settings"));
 });
+
+it.each([true, false])("dismisses immediately without capturing a dirty drawer or reduced motion (guard: %s)", guard => {
+  const start = vi.fn();
+  const close = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(document, "startViewTransition");
+  Object.defineProperty(document, "startViewTransition", { configurable: true, value: start });
+  vi.stubGlobal("matchMedia", () => ({ matches: guard }));
+  try {
+    const view = render(<WorkspaceDrawer label="Board" header="Board" guardClose={guard} onClose={close}>Draft</WorkspaceDrawer>);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(close).toHaveBeenCalledOnce();
+    expect(start).not.toHaveBeenCalled();
+    view.unmount();
+  } finally {
+    vi.unstubAllGlobals();
+    if (original) Object.defineProperty(document, "startViewTransition", original);
+    else Reflect.deleteProperty(document, "startViewTransition");
+  }
+});

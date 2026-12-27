@@ -453,16 +453,16 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     workerById,
     density,
     filteredOutIds,
-    relationTaskIds: relatedIds,
+    relationTaskIds: isolateSubgraph?.nodeIds ?? relatedIds,
     selectedTaskId,
   }), [
     spatial.nodes, dynamicFrames.width, dynamicFrames.height, positions, edgesForModel,
-    spatial.metrics, workerById, density, filteredOutIds, relatedIds, selectedTaskId,
+    spatial.metrics, workerById, density, filteredOutIds, relatedIds, isolateSubgraph, selectedTaskId,
   ]);
   const focus = useMemo(() => ({
     overlayOpen,
     selectedTaskId,
-    hoveredTaskId,
+    hoveredTaskId: isolateSubgraph ? null : hoveredTaskId,
     subgraph: activeSubgraph,
     onHover: setHoveredTaskId,
     onKeyboardTask: setKeyboardTask,
@@ -472,7 +472,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     onFit: fit,
     onSelectTask,
   }), [
-    overlayOpen, selectedTaskId, hoveredTaskId, activeSubgraph, setHoveredTaskId,
+    overlayOpen, selectedTaskId, hoveredTaskId, activeSubgraph, isolateSubgraph, setHoveredTaskId,
     onReveal, zoomToCard, zoomedId, fit, onSelectTask,
   ]);
 

@@ -62,7 +62,7 @@ export function DocumentsModal(props: Props) {
     setConfirmClose(false);
     props.onClose();
   };
-  return <WorkspaceDrawer page={fullscreen} label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
+  return <WorkspaceDrawer guardClose={dirty} page={fullscreen} label="Board & Memory" className="docs-pane" fallbackRef={props.returnFocusRef} onClose={requestClose}
     header={<>
       <h2><BookOpen size={16} />Board &amp; Memory {tab !== "Hub memory" && <small className="truncate" title={spaceId}>{spaceId}</small>}</h2>
       <div className="drawer-tools" role="group" aria-label="Document slots">

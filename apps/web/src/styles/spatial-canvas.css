@@ -420,7 +420,7 @@
 
 .atlas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
 
-.atlas-world[data-animating="true"] { transition: transform var(--duration-base) var(--ease-out); }
+.atlas-world[data-animating="true"] { transition: transform var(--duration-base) var(--ease-settle); }
 
 .atlas-edges { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
 
@@ -428,8 +428,8 @@
   fill: none;
   stroke-linecap: round;
   opacity: 0.9;
-  transition: stroke 140ms var(--ease-out), stroke-width 140ms var(--ease-out),
-    opacity 140ms var(--ease-out);
+  transition: stroke var(--duration-fast) var(--ease-out), stroke-width var(--duration-fast) var(--ease-out),
+    opacity var(--duration-base) var(--ease-settle);
 }
 
 .atlas-edge-label text {

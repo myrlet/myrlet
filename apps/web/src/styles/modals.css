@@ -20,8 +20,10 @@
   [data-dialog-enter] { transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-base) var(--ease-settle); }
   [data-dialog-shade][data-ending-style], .bench[data-dialog-enter][data-ending-style] { opacity: 0; transition-duration: var(--duration-fast); }
   .bench[data-dialog-enter][data-ending-style] { transform: translateY(var(--space-1)) scale(.985); }
+  .task-workbench[data-dialog-enter][data-ending-style] { transform: translateY(var(--space-1)); }
   @starting-style {
     [data-dialog-shade] { opacity: 0; }
+    .task-workbench[data-dialog-enter] { transform: translateY(var(--space-2)); }
     [data-dialog-enter] { opacity: 0; transform: translateY(var(--space-1)) scale(.985); }
   }
 }

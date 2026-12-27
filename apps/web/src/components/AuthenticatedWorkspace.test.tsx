@@ -266,7 +266,8 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     fireEvent.change(search, { target: { value: "Ended" } });
     const row = ledger.getByText("Ended visible").closest<HTMLButtonElement>(".history-ledger-row")!;
     fireEvent.click(row);
-    expect(await screen.findByRole("dialog", { name: "Task workbench" })).toBeTruthy();
+    // The first archived Task loads the workbench chunk on demand.
+    expect(await screen.findByRole("dialog", { name: "Task workbench" }, { timeout: 5000 })).toBeTruthy();
     expect(ledger.getByRole("button", { name: /^History/, hidden: true }).getAttribute("aria-expanded")).toBe("true");
     expect((ledger.getByRole("searchbox", { name: "Search history", hidden: true }) as HTMLInputElement).value).toBe("Ended");
     expect(row.dataset.reading).toBe("true");
