@@ -64,7 +64,7 @@ Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environme
       const line = output.split('\n').find(line => line.startsWith('GEOMETRY '));
       if (!line) throw new Error(`Missing Ego result for ${width}/${theme}: ${output.slice(-400)}`);
       const result = JSON.parse(line.slice('GEOMETRY '.length));
-      if (!result.total || (!values.group && result.total !== 62)) throw new Error('Incomplete scenario manifest');
+      if (!result.total || (!values.group && result.total !== 63)) throw new Error('Incomplete scenario manifest');
       console.log(`${width}/${theme}: ${result.passed}/${result.total} scenes, ${result.checks} checks`);
       for (const error of result.errors) console.error(`${width}/${theme} ${error}`);
       total += result.total;

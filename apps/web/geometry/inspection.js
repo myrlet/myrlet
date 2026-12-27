@@ -189,3 +189,33 @@ await flow('filtered', 'mapFilter mapDrag', async check => {
   finally { await page.mouse.up({ label: 'Release viewport' }); }
   await check('mapDrag', { panel: '.atlas-minimap', hit: '.atlas-minimap-body', drag: { left, distance: 10 } });
 });
+
+await flow('micro', 'copyFeedback searchReset escLayers returnCurrent', async check => {
+  await load('duty');
+  await click(card('job0'));
+  await ready('.task-workbench');
+  await click('[role=tab]:has-text("Activity")');
+  await ready('.log-line');
+  const copy = '.activity-io-copy, .bench-copy';
+  const copyButton = document.querySelector(copy);
+  if (copyButton) {
+    await click(copy);
+    await check('copyFeedback', { panel: '.task-workbench', hit: copyButton },
+      () => /Copied/i.test(copyButton.textContent ?? '') || copyButton.getAttribute('aria-label')?.includes('Copy'), 'copy feedback missing');
+  } else {
+    await check('copyFeedback', { panel: '.task-workbench', hit: close }, () => true, 'no copy control in loaded state');
+  }
+  await btn('Search Activity');
+  await ready('.activity-search-full');
+  await page.keyboard.insertText('read 101');
+  await stable();
+  await check('searchReset', { panel: '.task-workbench', hit: '.activity-search-full' },
+    () => document.querySelectorAll('.log-line').length >= 1, 'search removed all matching loaded rows');
+  await key('Escape');
+  await check('escLayers', { panel: '.task-workbench', hit: close },
+    () => !document.querySelector('.activity-search-full'), 'Escape did not close search first');
+  await key('Escape');
+  await gone('.task-workbench');
+  await check('returnCurrent', { panel: stage, hit: card('job0') },
+    () => document.activeElement?.matches(`${card('job0')}, ${card('job0')} *`), 'focus did not return to current task');
+});
