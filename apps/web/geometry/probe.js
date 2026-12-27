@@ -30,7 +30,7 @@ const all = selector => [...document.querySelectorAll(selector)];
 const one = selector => document.querySelector(selector);
 const show = box => [box.x, box.y, box.width, box.height].map(Math.round).join(',');
 
-export function audit({ width, theme, panel, hit, text, icons, cards, axis, motion, focus, stableY, visibleRows, drag }) {
+export function audit({ width, theme, panel, hit, text, icons, cards, axis, motion, focus, stableY, visibleRows, drag, typography }) {
   const errors = [];
   let checks = 0;
   function check(pass, selector, reason) {
@@ -98,6 +98,13 @@ export function audit({ width, theme, panel, hit, text, icons, cards, axis, moti
   if (drag) {
     const moved = rect(one('.atlas-minimap-viewport')).left - drag.left;
     check(Math.abs(moved - drag.distance) <= 1, '.atlas-minimap-viewport', `moved ${moved}px for ${drag.distance}px drag`);
+  }
+  if (typography) {
+    for (const el of required(typography)) {
+      const style = getComputedStyle(el);
+      check(style.fontVariantNumeric.includes('tabular-nums'), `${typography} (${label(el)})`, 'numeric column is not tabular-nums');
+      check(el.scrollWidth <= el.clientWidth + 1, `${typography} (${label(el)})`, `text overflows ${el.scrollWidth - el.clientWidth}px`);
+    }
   }
   if (stableY) {
     const tracks = required('.timeline-track');

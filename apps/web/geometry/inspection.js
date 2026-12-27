@@ -40,7 +40,7 @@ await flow('extremes', 'spaceNames singleRound twentyRounds missingRound', async
     el.getBoundingClientRect().height >= 1 && el.innerText === '10ms'));
   if (!precise) throw new Error('.context-round-dur expected visible 10ms in Details');
   if (compact) await btn('Task details');
-  await check('twentyRounds', { panel: '.round-matrix', hit: '.round-matrix button:first-of-type',
+  await check('twentyRounds', { panel: '.round-matrix', hit: '.round-matrix button:first-of-type', typography: '.round-matrix button span',
     visibleRows: { selector: '.round-matrix button', min: 5 } },
     () => document.querySelectorAll('.round-matrix button').length === 20 &&
       document.querySelector('[title="Time: 10ms"]')?.innerText === '10ms' &&
