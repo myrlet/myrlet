@@ -36,12 +36,12 @@ async function preview() {
 
 async function run() {
   const { values } = parseArgs({ options: {
-    width: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
+    width: { type: 'string' }, zoom: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
   } });
   const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans',
     'extremes', 'interrupt', 'duty', 'scope', 'filtered'];
   if (values.help) {
-    console.log(`npm run test:geometry [-- --width 1440|768|390 --theme light|dark --group NAME]
+    console.log(`npm run test:geometry [-- --width 1920|1440|768|390 --zoom .9|1.1|1.25 --theme light|dark --group NAME]
 Requires installed Web dependencies, Ego Lite and ego-browser on PATH.
 Reuses the 127.0.0.1:5192 Vite preview or starts a temporary one. No Hub required.
 Runs all groups unless filtered: ${groups.join(', ')}.
@@ -49,7 +49,9 @@ Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environme
     return 0;
   }
   if (values.group != null && !groups.includes(values.group)) throw new Error('Unknown --group. See --help.');
-  const widths = [1440, 768, 390].filter(w => !values.width || String(w) === values.width);
+  const zoom = values.zoom ? Number(values.zoom) : 1;
+  if (!Number.isFinite(zoom) || zoom < .5 || zoom > 2) throw new Error('Expected --zoom between .5 and 2');
+  const widths = [1920, 1440, 768, 390].filter(w => !values.width || String(w) === values.width);
   const themes = ['light', 'dark'].filter(t => !values.theme || t === values.theme);
   if (!widths.length || !themes.length) throw new Error('Expected --width 1440|768|390 and --theme light|dark');
   const files = ['scenes.js', 'inspection.js'];
@@ -59,7 +61,7 @@ Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environme
   let total = 0, passed = 0, checks = 0;
   try {
     for (const width of widths) for (const theme of themes) {
-      const options = { space, url, width, theme, create: !reuse && !total, group: values.group };
+      const options = { space, url, width, zoom, theme, create: !reuse && !total, group: values.group };
       const output = await ego('nodejs', `const options = ${JSON.stringify(options)};\n${script}\nconsole.log('GEOMETRY ' + JSON.stringify(result));`);
       const line = output.split('\n').find(line => line.startsWith('GEOMETRY '));
       if (!line) throw new Error(`Missing Ego result for ${width}/${theme}: ${output.slice(-400)}`);

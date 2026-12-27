@@ -1,5 +1,5 @@
 // Executed inside ego-browser nodejs; options is supplied by run.mjs.
-const { width, theme, group, url, space } = options;
+const { width, theme, group, url, space, zoom = 1 } = options;
 const task = options.create ? await createTaskSpace(space) : await useTaskSpace(space);
 const page = task.page('p1');
 const compact = width < 840;
@@ -10,6 +10,7 @@ const media = reduce => page.cdp('Emulation.setEmulatedMedia', { features: [
   { name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' },
 ] });
 await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: 1, mobile: false });
+await page.cdp('Emulation.setPageScaleFactor', { pageScaleFactor: zoom });
 await page.cdp('Page.bringToFront');
 await media(false);
 const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
