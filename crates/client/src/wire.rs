@@ -1,11 +1,11 @@
-//! Request encoding shared by the Task and Worker operation modules.
+//! Shared request encoding for authenticated Hub operations.
 
 use serde::Serialize;
 
-/// Serialize a request DTO once into the exact bytes sent on the wire.
-///
-/// These DTOs contain only strings, numbers, options, and maps, so serialization
-/// cannot fail; a failure here is a programming error rather than a Hub response.
-pub fn encode_json<T: Serialize>(value: &T) -> Vec<u8> {
-    serde_json::to_vec(value).expect("request DTOs always serialize")
+use crate::error::ClientError;
+
+/// Fail before sending anything, without exposing values from a serializer's diagnostic.
+pub(crate) fn encode_json(value: &impl Serialize) -> Result<Vec<u8>, ClientError> {
+    serde_json::to_vec(value)
+        .map_err(|_| ClientError::InvalidArgument("could not encode JSON request".into()))
 }

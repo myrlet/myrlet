@@ -29,7 +29,7 @@ pub struct Client {
 impl fmt::Debug for Client {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client")
-            .field("base_url", &self.base_url)
+            .field("base_url", &"<redacted>")
             .field("bearer", &"<redacted>")
             .finish_non_exhaustive()
     }
@@ -134,24 +134,7 @@ impl Client {
             .await
     }
 
-    /// Authenticated `POST` with an explicit optional idempotency key and request body.
-    pub(crate) async fn post(
-        &self,
-        path: &str,
-        idempotency_key: Option<&str>,
-        body: Vec<u8>,
-    ) -> Result<bytes::Bytes, ClientError> {
-        self.exchange(
-            reqwest::Method::POST,
-            path,
-            true,
-            idempotency_key,
-            Some(body),
-        )
-        .await
-    }
-
-    /// Authenticated PUT or PATCH with a JSON body and a typed JSON response.
+    /// Authenticated POST, PUT or PATCH with a JSON body and a typed JSON response.
     pub(crate) async fn write_json<R: DeserializeOwned>(
         &self,
         method: reqwest::Method,
@@ -165,7 +148,7 @@ impl Client {
                 path,
                 true,
                 idempotency_key,
-                Some(encode_json(request)),
+                Some(encode_json(request)?),
             )
             .await?;
         decode_direct(&body)
@@ -228,7 +211,15 @@ pub struct HealthProbe {
 
 /// Single-pass JSON decode into a canonical DTO (never routes through `serde_json::Value`).
 pub(crate) fn decode_direct<R: DeserializeOwned>(body: &[u8]) -> Result<R, ClientError> {
-    serde_json::from_slice(body).map_err(|error| ClientError::Decode(error.to_string()))
+    // The serde message can contain arbitrary response values (including credentials).
+    serde_json::from_slice(body).map_err(|error| {
+        ClientError::Decode(format!(
+            "invalid JSON response ({:?} at line {}, column {})",
+            error.classify(),
+            error.line(),
+            error.column()
+        ))
+    })
 }
 
 /// Reject an ID or capability name that is not one validated URL path segment.
@@ -266,3 +257,6 @@ pub(crate) fn message_page_path(
 fn encode_query_value(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
+
+#[cfg(test)]
+mod tests;

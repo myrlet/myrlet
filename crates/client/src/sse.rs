@@ -115,9 +115,7 @@ pub(crate) fn decode_hub_stream_event(
     if frame.data.trim().is_empty() {
         return Ok(None);
     }
-    serde_json::from_str::<HubStreamEvent>(&frame.data)
-        .map(Some)
-        .map_err(|error| ClientError::Decode(format!("invalid Hub event: {error}")))
+    crate::ops::decode_direct(frame.data.as_bytes()).map(Some)
 }
 
 #[cfg(test)]

@@ -1,15 +1,15 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{bounded_limit, parse_request_id, parse_space};
+use super::{bounded_limit, control_id, parse_space, INVALID_REQUEST_ID};
 use crate::id::{TaskId, WorkerId};
 use crate::task::{
     Dependency, TaskDefinition, TaskDefinitionPresence, TaskExecution, TaskHandle, TaskPriority,
     TaskRouting, TaskStatus,
 };
 use crate::{
-    CancelTaskRequest, RoleName, TaskArchiveFilter, TaskControlRequest, TaskListQuery,
-    MAX_TASK_LIST_LIMIT,
+    CancelTaskRequest, ControlRequestError, RoleName, TaskArchiveFilter, TaskControlRequest,
+    TaskListQuery, MAX_TASK_LIST_LIMIT,
 };
 
 #[derive(Deserialize)]
@@ -33,10 +33,6 @@ impl ListTasksArgs {
             Some(raw) => TaskArchiveFilter::parse(raw)
                 .ok_or_else(|| "archived must be include, exclude, or only".to_owned())?,
         };
-        let limit = match default_limit {
-            Some(default) => Some(self.limit.unwrap_or(default)),
-            None => self.limit,
-        };
         Ok(TaskListQuery {
             status: self.status,
             parent_task_id: self.parent_task_id,
@@ -44,7 +40,7 @@ impl ListTasksArgs {
             claimed_worker_id: self.claimed_worker_id,
             owner_worker_id: self.owner_worker_id,
             archived,
-            limit,
+            limit: self.limit.or(default_limit),
             cursor: self.cursor,
         })
     }
@@ -153,15 +149,26 @@ pub struct AppendTaskArgs {
     pub after_round: Option<u32>,
 }
 
+// Validate once against the same bounds as HTTP, preserving MCP's request_id spelling.
+fn validated_control(
+    task_id: TaskId,
+    request: TaskControlRequest,
+) -> Result<(TaskId, TaskControlRequest), String> {
+    request.validate().map_err(|error| match error {
+        ControlRequestError::RequestId => INVALID_REQUEST_ID.to_owned(),
+        other => other.to_string(),
+    })?;
+    Ok((task_id, request))
+}
+
 impl AppendTaskArgs {
     pub fn into_request(self) -> Result<(TaskId, TaskControlRequest), String> {
         let request = TaskControlRequest::Append {
-            request_id: parse_request_id(self.request_id)?,
+            request_id: control_id(self.request_id),
             message: self.message,
             after_round: self.after_round,
         };
-        request.validate().map_err(|error| error.to_string())?;
-        Ok((self.task_id, request))
+        validated_control(self.task_id, request)
     }
 }
 
@@ -175,10 +182,9 @@ pub struct CloseTaskArgs {
 impl CloseTaskArgs {
     pub fn into_request(self) -> Result<(TaskId, TaskControlRequest), String> {
         let request = TaskControlRequest::Close {
-            request_id: parse_request_id(self.request_id)?,
+            request_id: control_id(self.request_id),
         };
-        request.validate().map_err(|error| error.to_string())?;
-        Ok((self.task_id, request))
+        validated_control(self.task_id, request)
     }
 }
 

@@ -7,7 +7,6 @@ use protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_id, Client};
-use crate::wire::encode_json;
 
 impl Client {
     /// The whole Space catalog (`GET /v1/spaces`).
@@ -25,7 +24,8 @@ impl Client {
 
     /// Create one Space (`POST /v1/spaces`).
     pub async fn create_space(&self, request: &CreateSpaceRequest) -> Result<Space, ClientError> {
-        decode_direct(&self.post("/v1/spaces", None, encode_json(request)).await?)
+        self.write_json(reqwest::Method::POST, "/v1/spaces", None, request)
+            .await
     }
 
     /// Update one Space (`PATCH /v1/spaces/{id}`).

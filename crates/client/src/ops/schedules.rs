@@ -1,6 +1,5 @@
 use super::{decode_direct, Client};
 use crate::error::ClientError;
-use crate::wire::encode_json;
 
 impl Client {
     /// List standalone Schedules (`GET /v1/schedules`).
@@ -22,11 +21,13 @@ impl Client {
         idempotency_key: &str,
         request: &protocol::CreateScheduleRequest,
     ) -> Result<protocol::Schedule, ClientError> {
-        decode_direct(
-            &self
-                .post("/v1/schedules", Some(idempotency_key), encode_json(request))
-                .await?,
+        self.write_json(
+            reqwest::Method::POST,
+            "/v1/schedules",
+            Some(idempotency_key),
+            request,
         )
+        .await
     }
 
     /// Edit one Schedule (`PATCH /v1/schedules/{id}`).

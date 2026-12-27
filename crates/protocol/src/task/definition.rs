@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Dependency, TaskExecution, TaskHandle, TaskPriority, TaskRouting};
@@ -136,7 +138,7 @@ impl<R> TaskDefinitionSeed<R> {
 ///
 /// The reference parameter is `TaskId` for submitted definitions and `TaskReference` for
 /// raw bundle entries, whose parent and dependency fields may name a bundle-local `clientRef`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", bound(serialize = "R: Serialize"))]
 pub struct TaskDefinition<R = TaskId> {
     pub client_ref: Option<String>,
@@ -172,6 +174,16 @@ pub struct TaskDefinition<R = TaskId> {
     pub handle: Option<TaskHandle>,
     #[serde(skip)]
     pub presence: TaskDefinitionPresence,
+}
+
+impl<R: fmt::Debug> fmt::Debug for TaskDefinition<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaskDefinition")
+            .field("priority", &self.priority)
+            .field("prompt_bytes", &self.prompt.len())
+            .field("dependency_count", &self.dependencies.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'de, R> Deserialize<'de> for TaskDefinition<R>

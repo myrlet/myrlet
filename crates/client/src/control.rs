@@ -7,8 +7,7 @@
 use protocol::{TaskControlReply, TaskControlRequest, TaskId};
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, Client};
-use crate::wire::encode_json;
+use crate::ops::Client;
 
 impl Client {
     /// Relay one Append Message to the Task's live execution.
@@ -18,6 +17,7 @@ impl Client {
         request: &TaskControlRequest,
     ) -> Result<TaskControlReply, ClientError> {
         let path = format!("/v1/tasks/{id}/control");
-        decode_direct(&self.post(&path, None, encode_json(request)).await?)
+        self.write_json(reqwest::Method::POST, &path, None, request)
+            .await
     }
 }

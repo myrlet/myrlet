@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::CompletionPolicy;
@@ -47,7 +49,7 @@ impl TaskRouting {
 }
 
 /// Execution hints passed through to the Harness without Hub interpretation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskExecution {
     /// Absent means the Harness default; an explicit value passes through unchanged.
@@ -59,4 +61,14 @@ pub struct TaskExecution {
     pub completion_policy: CompletionPolicy,
     #[serde(default)]
     pub parameters: serde_json::Map<String, serde_json::Value>,
+}
+
+impl fmt::Debug for TaskExecution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaskExecution")
+            .field("timeout_seconds", &self.timeout_seconds)
+            .field("completion_policy", &self.completion_policy)
+            .field("parameter_count", &self.parameters.len())
+            .finish_non_exhaustive()
+    }
 }

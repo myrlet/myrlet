@@ -9,7 +9,6 @@ use protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_id, Client};
-use crate::wire::encode_json;
 
 impl Client {
     /// Merged static and dynamic outbound webhooks (`GET /v1/webhooks`).
@@ -33,17 +32,8 @@ impl Client {
         if !is_webhook_id(&request.id) {
             return Err(invalid_id());
         }
-        decode_direct(
-            &self
-                .exchange(
-                    reqwest::Method::POST,
-                    "/v1/webhooks",
-                    true,
-                    None,
-                    Some(encode_json(request)),
-                )
-                .await?,
-        )
+        self.write_json(reqwest::Method::POST, "/v1/webhooks", None, request)
+            .await
     }
 
     /// Update one dynamic SQLite webhook (`PATCH /v1/webhooks/{id}`).

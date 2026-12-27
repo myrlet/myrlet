@@ -5,7 +5,6 @@ use protocol::{
 };
 
 use crate::ops::{decode_direct, invalid_id, message_page_path, Client};
-use crate::wire::encode_json;
 use crate::ClientError;
 
 fn message_path(id: &str) -> Result<String, ClientError> {
@@ -44,11 +43,8 @@ impl Client {
         key: &str,
         request: &CreateMessageRequest,
     ) -> Result<InboxMessage, ClientError> {
-        decode_direct(
-            &self
-                .post("/v1/inbox", Some(key), encode_json(request))
-                .await?,
-        )
+        self.write_json(reqwest::Method::POST, "/v1/inbox", Some(key), request)
+            .await
     }
 
     pub async fn update_message(
@@ -74,6 +70,7 @@ impl Client {
         request: &AnswerMessageRequest,
     ) -> Result<InboxMessage, ClientError> {
         let path = format!("{}/answer", message_path(id)?);
-        decode_direct(&self.post(&path, Some(key), encode_json(request)).await?)
+        self.write_json(reqwest::Method::POST, &path, Some(key), request)
+            .await
     }
 }

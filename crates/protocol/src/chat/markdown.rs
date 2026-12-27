@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use super::{MentionTarget, SpaceMessageValidationError, MAX_SPACE_MESSAGE_MENTIONS};
 use crate::id::TaskId;
 use crate::role::RoleName;
@@ -117,16 +115,12 @@ fn fenced_code_mask(bytes: &[u8]) -> Vec<bool> {
         let include_newline = (line_end + usize::from(line_end < bytes.len())).min(bytes.len());
         let line = &bytes[line_start..line_end];
         if let Some((opened, opened_len)) = fence {
-            for slot in &mut ignored[line_start..include_newline] {
-                *slot = true;
-            }
+            ignored[line_start..include_newline].fill(true);
             if fence_close_on_line(line, opened, opened_len) {
                 fence = None;
             }
         } else if let Some((opened, opened_len)) = fence_open_on_line(line) {
-            for slot in &mut ignored[line_start..include_newline] {
-                *slot = true;
-            }
+            ignored[line_start..include_newline].fill(true);
             fence = Some((opened, opened_len));
         }
         line_start = include_newline;
@@ -135,12 +129,8 @@ fn fenced_code_mask(bytes: &[u8]) -> Vec<bool> {
 }
 
 /// Return the index just past an inline code span starting with the backtick run at `start`.
-fn inline_code_span_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut opening_len = 0;
-    while start + opening_len < bytes.len() && bytes[start + opening_len] == b'`' {
-        opening_len += 1;
-    }
-    let mut cursor = start + opening_len;
+fn inline_code_span_end(bytes: &[u8], start: usize, mut cursor: usize) -> Option<usize> {
+    let opening_len = cursor - start;
     while cursor < bytes.len() {
         if bytes[cursor] != b'`' {
             cursor += 1;
@@ -238,7 +228,13 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
     let bytes = markdown.as_bytes();
     let ignored = fenced_code_mask(bytes);
     let mut found = Vec::new();
-    let mut seen = HashSet::new();
+    // Keep one overflow target as evidence, but continue parsing: a later malformed
+    // or broadcast mention takes precedence over TooManyMentions.
+    let mut remember = |target| {
+        if found.len() <= MAX_SPACE_MESSAGE_MENTIONS && !found.contains(&target) {
+            found.push(target);
+        }
+    };
     let mut index = 0;
     while index < bytes.len() {
         if ignored[index] {
@@ -258,7 +254,7 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
             while run_end < bytes.len() && bytes[run_end] == b'`' {
                 run_end += 1;
             }
-            if let Some(after_span) = inline_code_span_end(bytes, index) {
+            if let Some(after_span) = inline_code_span_end(bytes, index, run_end) {
                 index = after_span;
             } else {
                 index = run_end;
@@ -307,11 +303,7 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
             }
             let role = RoleName::new(&markdown[name_start..name_end])
                 .map_err(|_| SpaceMessageValidationError::InvalidRoleMention)?;
-            let target = MentionTarget::Role(role);
-            let key = target.target();
-            if seen.insert(key) {
-                found.push(target);
-            }
+            remember(MentionTarget::Role(role));
             index = name_end;
             continue;
         }
@@ -357,10 +349,7 @@ pub fn parse_mentions(markdown: &str) -> Result<Vec<MentionTarget>, SpaceMessage
                 }
             }
         };
-        let key = target.target();
-        if seen.insert(key) {
-            found.push(target);
-        }
+        remember(target);
         index = end;
     }
     if found.len() > MAX_SPACE_MESSAGE_MENTIONS {

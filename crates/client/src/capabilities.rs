@@ -7,7 +7,6 @@ use protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, invalid_id, Client};
-use crate::wire::encode_json;
 
 impl Client {
     /// Read the Admin-managed capability list (`GET /v1/capabilities`).
@@ -20,10 +19,8 @@ impl Client {
         &self,
         request: &CreateCapabilityRequest,
     ) -> Result<CreateCapabilityResponse, ClientError> {
-        let body = self
-            .post("/v1/capabilities", None, encode_json(request))
-            .await?;
-        decode_direct(&body)
+        self.write_json(reqwest::Method::POST, "/v1/capabilities", None, request)
+            .await
     }
 
     /// Remove one capability name (`DELETE /v1/capabilities/{name}`).

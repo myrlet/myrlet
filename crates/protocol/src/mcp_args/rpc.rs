@@ -17,10 +17,7 @@ pub struct InvalidMessageId;
 pub fn message_id(object: &Map<String, Value>) -> Result<Option<Value>, InvalidMessageId> {
     match object.get("id") {
         None => Ok(None),
-        Some(Value::String(_)) => Ok(object.get("id").cloned()),
-        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => {
-            Ok(object.get("id").cloned())
-        }
+        Some(id) if id.is_string() || id.is_i64() || id.is_u64() => Ok(Some(id.clone())),
         Some(_) => Err(InvalidMessageId),
     }
 }
@@ -99,7 +96,7 @@ pub fn tool_call_parameters(
     };
     let arguments = match params.get("arguments") {
         None | Some(Value::Null) => None,
-        Some(Value::Object(_)) => params.get("arguments").cloned(),
+        Some(arguments @ Value::Object(_)) => Some(arguments.clone()),
         Some(_) => {
             return Err((
                 -32602,
@@ -140,7 +137,18 @@ pub fn logging_set_level(params: Option<&Value>) -> Result<(), (i64, String)> {
 }
 
 pub fn parse_arguments<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
-    serde_json::from_value(arguments).map_err(|error| format!("invalid arguments: {error}"))
+    // Serde can quote the entire rejected string or key. Only return the error class.
+    serde_json::from_value(arguments).map_err(|error| {
+        let detail = error.to_string();
+        let reason = if detail.starts_with("unknown field ") {
+            "unknown field"
+        } else if detail.starts_with("missing field ") {
+            "missing field"
+        } else {
+            "invalid value"
+        };
+        format!("invalid arguments: {reason}")
+    })
 }
 
 pub fn success_response(id: Value, result: Value) -> Value {

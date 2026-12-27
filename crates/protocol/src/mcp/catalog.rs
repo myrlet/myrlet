@@ -4,57 +4,43 @@ use serde_json::Value;
 
 use super::McpMode;
 
-/// One MCP tool name with its single source of mode and caller classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpTool {
-    ListTasks,
-    ShowTask,
-    SubmitTask,
-    AppendTask,
-    CloseTask,
-    CancelTask,
-    RetryTask,
-    ChatPost,
-    ChatList,
-    ListMessages,
-    AnswerMessage,
-    ShowDoc,
-    UpdateDoc,
-    WatchAttention,
-    Stats,
-    ListWorkers,
-    ListRoles,
-    OwnerBrief,
-    ClaimTask,
-    ReportProgress,
-    ReportResult,
-    RegisterLink,
-    SettleTask,
-}
-
-/// One MCP tool's single definition: its catalog name, Hub mode, and caller class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ToolDef {
-    tool: McpTool,
-    name: &'static str,
-    mode: McpMode,
-    worker_only: bool,
-}
-
-/// The one ordered tool table: `TOOLS_JSON` mirrors this list for wire schemas and
-/// annotations, and every Rust classification derives from it.
+// Keep tool names and authorization metadata exhaustive without fallback values or
+// a second lookup. The wire schemas in tools.json follow this same order.
 macro_rules! tool_defs {
     ($(($tool:ident, $name:literal, $mode:ident, $worker:literal)),* $(,)?) => {
-        &[$(ToolDef {
-            tool: McpTool::$tool,
-            name: $name,
-            mode: McpMode::$mode,
-            worker_only: $worker,
-        }),*]
+        /// One MCP tool name with its single source of mode and caller classification.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum McpTool { $($tool,)* }
+
+        impl McpTool {
+            /// Every tool in catalog order.
+            pub fn all() -> impl Iterator<Item = Self> {
+                [$(Self::$tool,)*].into_iter()
+            }
+
+            pub fn parse(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$tool),)*
+                    _ => None,
+                }
+            }
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$tool => $name,)* }
+            }
+
+            pub fn mode(self) -> McpMode {
+                match self { $(Self::$tool => McpMode::$mode,)* }
+            }
+
+            pub fn worker_only(self) -> bool {
+                match self { $(Self::$tool => $worker,)* }
+            }
+        }
     };
 }
 
-const TOOL_DEFS: &[ToolDef] = tool_defs![
+tool_defs![
     (ListTasks, "myrlet_list_tasks", ReadOnly, false),
     (ShowTask, "myrlet_show_task", ReadOnly, false),
     (SubmitTask, "myrlet_submit_task", Full, false),
@@ -79,39 +65,6 @@ const TOOL_DEFS: &[ToolDef] = tool_defs![
     (RegisterLink, "myrlet_register_link", LightActions, true),
     (SettleTask, "myrlet_settle_task", Full, true),
 ];
-
-impl McpTool {
-    /// Every tool in catalog order.
-    pub fn all() -> impl Iterator<Item = Self> {
-        TOOL_DEFS.iter().map(|def| def.tool)
-    }
-
-    fn definition(self) -> &'static ToolDef {
-        TOOL_DEFS
-            .iter()
-            .find(|def| def.tool == self)
-            .expect("every McpTool has one ToolDef")
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        TOOL_DEFS
-            .iter()
-            .find(|def| def.name == name)
-            .map(|def| def.tool)
-    }
-
-    pub fn name(self) -> &'static str {
-        self.definition().name
-    }
-
-    pub fn mode(self) -> McpMode {
-        self.definition().mode
-    }
-
-    pub fn worker_only(self) -> bool {
-        self.definition().worker_only
-    }
-}
 
 /// The complete MCP tool catalog, including standard tool annotations.
 pub fn mcp_tools() -> &'static [Value] {
@@ -145,10 +98,7 @@ pub fn mcp_tools_for_caller(mode: McpMode, worker: bool) -> Vec<&'static Value> 
             tool.get("name")
                 .and_then(Value::as_str)
                 .and_then(McpTool::parse)
-                .is_some_and(|tool| {
-                    let def = tool.definition();
-                    def.worker_only == worker && def.mode <= mode
-                })
+                .is_some_and(|tool| tool.worker_only() == worker && tool.mode() <= mode)
         })
         .collect()
 }

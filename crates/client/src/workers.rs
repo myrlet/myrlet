@@ -8,7 +8,6 @@ use protocol::{
 
 use crate::error::ClientError;
 use crate::ops::{decode_direct, Client};
-use crate::wire::encode_json;
 
 impl Client {
     /// Issue a one-time Worker pairing code (`POST /v1/enrollment-codes`).
@@ -16,10 +15,8 @@ impl Client {
         &self,
         req: &CreateEnrollmentCodeRequest,
     ) -> Result<CreateEnrollmentCodeResponse, ClientError> {
-        let body = self
-            .post("/v1/enrollment-codes", None, encode_json(req))
-            .await?;
-        decode_direct(&body)
+        self.write_json(reqwest::Method::POST, "/v1/enrollment-codes", None, req)
+            .await
     }
 
     /// List enrolled Workers with connectivity and inventory (`GET /v1/workers`).

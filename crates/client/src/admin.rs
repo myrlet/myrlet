@@ -43,8 +43,7 @@ impl HubAdmin {
         &self,
         request: &IssueAdminCredentialRequest,
     ) -> Result<IssueAdminCredentialResponse, ClientError> {
-        let body = serde_json::to_vec(request)
-            .map_err(|error| ClientError::InvalidArgument(error.to_string()))?;
+        let body = crate::wire::encode_json(request)?;
         let response = self
             .exchange(reqwest::Method::POST, "/v1/admin/credentials", Some(body))
             .await?;

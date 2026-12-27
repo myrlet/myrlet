@@ -1,3 +1,5 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use super::{CancelState, Dependency, DependencyCondition, TaskDefinition, TaskStatus};
@@ -39,7 +41,7 @@ pub struct BlockingDependency {
 /// The claim fields are written by the committed claim and released only when proven safe;
 /// the one Deliverable holds the Task Result, Artifact metadata, and Links; the Round
 /// aggregates are derived from durable Rounds; the run record holds the final native facts.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRecord {
     pub id: TaskId,
@@ -116,12 +118,22 @@ pub struct TaskRecord {
     pub subtree: SubtreeCounts,
 }
 
+impl fmt::Debug for TaskRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaskRecord")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .field("depth", &self.depth)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Limited one-hop projection of a Task related to a Worker's assigned Task.
 ///
 /// It carries only relationship identifiers, title, status, and hierarchy/dependency
 /// relationships. A worker-tier read never receives the related Task's prompt, input,
 /// metadata, claim, Progress, Result, Summary, run record, or Activity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelatedTaskSummary {
     pub id: TaskId,
@@ -133,6 +145,16 @@ pub struct RelatedTaskSummary {
     pub blocked_by: Vec<BlockingDependency>,
     pub title: String,
     pub status: TaskStatus,
+}
+
+impl fmt::Debug for RelatedTaskSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RelatedTaskSummary")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .field("depth", &self.depth)
+            .finish_non_exhaustive()
+    }
 }
 
 /// `task.owner_changed` event payload, written on every takeover.

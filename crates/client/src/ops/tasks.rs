@@ -7,7 +7,6 @@ use protocol::{
 
 use super::{decode_direct, Client};
 use crate::error::ClientError;
-use crate::wire::encode_json;
 
 impl Client {
     /// Bounded Task summary page (`GET /v1/tasks`) with optional filters and cursor.
@@ -55,14 +54,14 @@ impl Client {
         idempotency_key: &str,
         def: &TaskDefinition,
     ) -> Result<TaskReceipt, ClientError> {
-        let body = self
-            .post(
+        let response: protocol::SubmitTaskResponse = self
+            .write_json(
+                reqwest::Method::POST,
                 "/v1/tasks",
                 Some(idempotency_key),
-                encode_json(&def.submission_json()),
+                &def.submission_json(),
             )
             .await?;
-        let response: protocol::SubmitTaskResponse = decode_direct(&body)?;
         Ok(response.task)
     }
 
@@ -73,15 +72,18 @@ impl Client {
         idempotency_key: &str,
         def: &TaskDefinition,
     ) -> Result<TaskReceipt, ClientError> {
-        let body = self
-            .post("/v1/tasks/drafts", Some(idempotency_key), encode_json(def))
-            .await?;
-        decode_direct(&body)
+        self.write_json(
+            reqwest::Method::POST,
+            "/v1/tasks/drafts",
+            Some(idempotency_key),
+            def,
+        )
+        .await
     }
 
     /// Manually release an existing draft Task (`POST /v1/tasks/{id}/trigger`).
     ///
-    /// The Task ID never changes; a repeat draft's response carries `nextDraftId`.
+    /// The Task ID never changes.
     pub async fn trigger_task(
         &self,
         idempotency_key: &str,
@@ -89,10 +91,8 @@ impl Client {
         request: &TriggerTaskRequest,
     ) -> Result<TriggerTaskResponse, ClientError> {
         let path = format!("/v1/tasks/{id}/trigger");
-        let body = self
-            .post(&path, Some(idempotency_key), encode_json(request))
-            .await?;
-        decode_direct(&body)
+        self.write_json(reqwest::Method::POST, &path, Some(idempotency_key), request)
+            .await
     }
 
     /// Submit an atomic Task bundle (`POST /v1/task-bundles/import`).
@@ -102,10 +102,8 @@ impl Client {
         req: &TaskBundleImportRequest,
     ) -> Result<TaskBundleImportResponse, ClientError> {
         let path = "/v1/task-bundles/import";
-        let body = self
-            .post(path, Some(idempotency_key), encode_json(req))
-            .await?;
-        decode_direct(&body)
+        self.write_json(reqwest::Method::POST, path, Some(idempotency_key), req)
+            .await
     }
 
     /// Read one Task within the credential's visibility (`GET /v1/tasks/{id}`).
@@ -160,10 +158,8 @@ impl Client {
         req: &CancelTaskRequest,
     ) -> Result<TaskReceipt, ClientError> {
         let path = format!("/v1/tasks/{id}/cancel");
-        let body = self
-            .post(&path, Some(idempotency_key), encode_json(req))
-            .await?;
-        decode_direct(&body)
+        self.write_json(reqwest::Method::POST, &path, Some(idempotency_key), req)
+            .await
     }
 
     /// Take ownership of a Task (`POST /v1/tasks/{id}/owner`); emits `task.owner_changed`.
@@ -173,14 +169,13 @@ impl Client {
         id: &TaskId,
     ) -> Result<TaskReceipt, ClientError> {
         let path = format!("/v1/tasks/{id}/owner");
-        let body = self
-            .post(
-                &path,
-                Some(idempotency_key),
-                encode_json(&TakeOwnershipRequest {}),
-            )
-            .await?;
-        decode_direct(&body)
+        self.write_json(
+            reqwest::Method::POST,
+            &path,
+            Some(idempotency_key),
+            &TakeOwnershipRequest {},
+        )
+        .await
     }
 
     /// Read one page of a Task's Activity timeline (`GET /v1/tasks/{id}/activity`).
@@ -193,15 +188,7 @@ impl Client {
         after: Option<u64>,
         limit: Option<usize>,
     ) -> Result<ActivityPage, ClientError> {
-        let mut path = format!("/v1/tasks/{id}/activity");
-        let mut separator = '?';
-        if let Some(after) = after {
-            path.push_str(&format!("{separator}after={after}"));
-            separator = '&';
-        }
-        if let Some(limit) = limit {
-            path.push_str(&format!("{separator}limit={limit}"));
-        }
+        let path = page_path(format!("/v1/tasks/{id}/activity"), after, limit);
         decode_direct(&self.get(&path).await?)
     }
 
@@ -215,15 +202,7 @@ impl Client {
         after: Option<u32>,
         limit: Option<u32>,
     ) -> Result<RoundPage, ClientError> {
-        let mut path = format!("/v1/tasks/{id}/rounds");
-        let mut separator = '?';
-        if let Some(after) = after {
-            path.push_str(&format!("{separator}after={after}"));
-            separator = '&';
-        }
-        if let Some(limit) = limit {
-            path.push_str(&format!("{separator}limit={limit}"));
-        }
+        let path = page_path(format!("/v1/tasks/{id}/rounds"), after, limit);
         decode_direct(&self.get(&path).await?)
     }
 
@@ -232,4 +211,32 @@ impl Client {
     pub async fn round(&self, id: &TaskId, number: u32) -> Result<RoundDetail, ClientError> {
         decode_direct(&self.get(&format!("/v1/tasks/{id}/rounds/{number}")).await?)
     }
+}
+
+fn page_path(
+    mut path: String,
+    after: Option<impl std::fmt::Display>,
+    limit: Option<impl std::fmt::Display>,
+) -> String {
+    let mut separator = '?';
+    if let Some(after) = after {
+        path.push_str(&format!("?after={after}"));
+        separator = '&';
+    }
+    if let Some(limit) = limit {
+        path.push_str(&format!("{separator}limit={limit}"));
+    }
+    path
+}
+
+#[test]
+fn numeric_page_filters_keep_order_and_width() {
+    let path = |after: Option<u64>, limit: Option<usize>| page_path("/page".into(), after, limit);
+    assert_eq!(path(None, None), "/page");
+    assert_eq!(path(None, Some(5)), "/page?limit=5");
+    assert_eq!(path(Some(0), None), "/page?after=0");
+    assert_eq!(
+        path(Some(u64::MAX), Some(usize::MAX)),
+        format!("/page?after={}&limit={}", u64::MAX, usize::MAX)
+    );
 }

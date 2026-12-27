@@ -5,6 +5,8 @@ mod markdown;
 
 pub use markdown::parse_mentions;
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::id::{SpaceId, TaskId, WorkerId};
@@ -79,7 +81,7 @@ wire_tokens! {
 }
 
 /// One per-mention delivery receipt persisted in `deliveries_json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDelivery {
     pub target: String,
@@ -88,8 +90,16 @@ pub struct MessageDelivery {
     pub request_id: Option<String>,
 }
 
+impl fmt::Debug for MessageDelivery {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessageDelivery")
+            .field("outcome", &self.outcome)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One unified Space Chat message record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceMessage {
     pub id: String,
@@ -113,8 +123,18 @@ pub struct SpaceMessage {
     pub visibility: MessageVisibility,
 }
 
+impl fmt::Debug for SpaceMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SpaceMessage")
+            .field("sender_kind", &self.sender_kind)
+            .field("markdown_bytes", &self.markdown.len())
+            .field("delivery_count", &self.deliveries.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// `POST /v1/spaces/{spaceId}/messages` request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateSpaceMessageRequest {
     pub markdown: String,
@@ -122,6 +142,15 @@ pub struct CreateSpaceMessageRequest {
     pub from_task_id: Option<TaskId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision: Option<InboxDecision>,
+}
+
+impl fmt::Debug for CreateSpaceMessageRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CreateSpaceMessageRequest")
+            .field("markdown_bytes", &self.markdown.len())
+            .field("has_decision", &self.decision.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl CreateSpaceMessageRequest {
@@ -165,12 +194,21 @@ impl MentionTarget {
 }
 
 /// `GET /v1/spaces/{spaceId}/messages` response: newest first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceMessagePage {
     pub messages: Vec<SpaceMessage>,
     /// Opaque continuation; `null` on the last page.
     pub next_cursor: Option<String>,
+}
+
+impl fmt::Debug for SpaceMessagePage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SpaceMessagePage")
+            .field("message_count", &self.messages.len())
+            .field("has_next_cursor", &self.next_cursor.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Opaque `before` continuation of `GET /v1/spaces/{spaceId}/messages`.

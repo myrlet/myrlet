@@ -16,15 +16,9 @@ pub struct InvalidTaskHandle(&'static str);
 /// Whether `raw` is a syntactically valid Task handle, without checking reserved words.
 pub fn is_task_handle_format(raw: &str) -> bool {
     let bytes = raw.as_bytes();
-    let Some(&first) = bytes.first() else {
-        return false;
-    };
-    let Some(&last) = bytes.last() else {
-        return false;
-    };
     bytes.len() <= MAX_TASK_HANDLE_CHARS
-        && first.is_ascii_alphanumeric()
-        && last.is_ascii_alphanumeric()
+        && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
         && bytes
             .iter()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')

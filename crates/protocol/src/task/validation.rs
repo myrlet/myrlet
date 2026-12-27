@@ -9,15 +9,11 @@ use super::{
 use crate::id::{is_space_id, TaskId};
 
 impl<R: AsRef<str>> TaskDefinition<R> {
-    fn validate_executable(&self) -> Result<(), TaskValidationError> {
-        self.validate_common(true)
-    }
-
     fn validate_common(&self, require_prompt: bool) -> Result<(), TaskValidationError> {
         if self.title.trim().is_empty() {
             return Err(TaskValidationError::EmptyTitle);
         }
-        if self.title.chars().count() > MAX_TITLE_CHARS {
+        if self.title.chars().nth(MAX_TITLE_CHARS).is_some() {
             return Err(TaskValidationError::TitleTooLong);
         }
         if require_prompt && self.prompt.trim().is_empty() {
@@ -100,7 +96,7 @@ impl TaskDefinition<TaskId> {
 
     /// Validate an executable definition before the Hub authorizes execution.
     pub fn validate(&self) -> Result<(), TaskValidationError> {
-        self.validate_executable()
+        self.validate_common(true)
     }
 
     /// Validate a draft definition: every bound applies, but a draft may keep a blank prompt
@@ -118,13 +114,8 @@ impl TaskDefinition<TaskId> {
 impl TaskDefinition<TaskReference> {
     /// Validate one raw bundle task before local `clientRef` resolution.
     pub fn validate_bundle(&self) -> Result<(), TaskValidationError> {
-        if self.role.is_some() {
-            // Role resolution may compose the Named Prompt before the Hub validates the
-            // resolved executable snapshot.
-            self.validate_common(false)
-        } else {
-            self.validate_executable()
-        }
+        // Role resolution may supply the prompt before validation of the final snapshot.
+        self.validate_common(self.role.is_none())
     }
 }
 
@@ -133,7 +124,10 @@ pub(crate) fn validate_tag_list(tags: &[String]) -> Result<(), TaskValidationErr
     if tags.len() > MAX_TAGS {
         return Err(TaskValidationError::TooManyTags);
     }
-    if tags.iter().any(|tag| tag.chars().count() > MAX_TAG_CHARS) {
+    if tags
+        .iter()
+        .any(|tag| tag.chars().nth(MAX_TAG_CHARS).is_some())
+    {
         return Err(TaskValidationError::TagTooLong);
     }
     Ok(())

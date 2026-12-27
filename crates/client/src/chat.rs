@@ -3,7 +3,6 @@
 use protocol::{CreateSpaceMessageRequest, SpaceId, SpaceMessage, SpaceMessagePage};
 
 use crate::ops::{decode_direct, invalid_id, message_page_path, Client};
-use crate::wire::encode_json;
 use crate::ClientError;
 
 impl Client {
@@ -37,6 +36,7 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/spaces/{space_id}/messages");
-        decode_direct(&self.post(&path, Some(key), encode_json(request)).await?)
+        self.write_json(reqwest::Method::POST, &path, Some(key), request)
+            .await
     }
 }
