@@ -464,4 +464,16 @@
 .timeline-scrub:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .lane-reading { flex: none; font-size: var(--type-meta); color: var(--accent); }
 .timeline-readout { flex-wrap: wrap; }
+
+.fleet-jump, .fleet-fold, .fleet-jump-menu [role="menuitem"] {
+  display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2);
+  min-height: var(--workbench-control-min); color: var(--text-secondary); cursor: pointer;
+  font-size: var(--type-fact); border-radius: var(--radius-md);
+}
+.fleet-fold { width: 100%; font-weight: 550; }
+.fleet-jump { color: var(--accent); }
+.fleet-jump:hover, .fleet-fold:hover, .fleet-jump-menu [data-highlighted] { background: var(--bg-hover); }
+.fleet-jump-menu { width: min(300px, 92vw); overflow-wrap: anywhere; }
+.fleet-groups .worker-section { scroll-margin-top: var(--view-header-height); }
+.fleet-groups .worker-section + .worker-section { margin-top: var(--space-1); }
 }

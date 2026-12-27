@@ -716,4 +716,18 @@
 @media (pointer: coarse) {
   .tool-duration-item, .activity-util-btn { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
 }
+
+.span-directory { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.span-directory button, .span-menu [role="menuitem"] {
+  min-height: var(--workbench-control-min); min-width: var(--workbench-control-min);
+  display: flex; align-items: center; justify-content: center; font-size: var(--type-fact);
+  border-radius: var(--radius-md); padding-inline: var(--space-2); color: var(--text-secondary); cursor: pointer;
+}
+.span-directory button:disabled { opacity: .5; cursor: default; }
+.span-directory button:enabled:hover, .span-menu [data-highlighted] { background: var(--bg-hover); }
+.span-directory button[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
+@container reader (min-width: 671px) {
+  .span-directory + .activity-wf-list { max-height: 54dvh; overflow: auto; scroll-padding-top: var(--control-compact); }
+  .span-directory + .activity-wf-list .activity-wf-axis { position: sticky; top: 0; z-index: 1; background: var(--bg-surface); }
+}
 }

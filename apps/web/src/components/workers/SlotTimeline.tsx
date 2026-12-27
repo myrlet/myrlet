@@ -8,6 +8,7 @@ import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { useTaskClock } from "../../state/TaskClockContext";
 import { compareSlotOrder } from "../../model/taskRouting";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
+import { FleetGroups } from "./FleetGroups";
 import { WorkerLaneHeader } from "./WorkerLaneHeader";
 import { workerState } from "./workerFilters";
 import { TaskCardStatus } from "../StatusBadge";
@@ -250,10 +251,10 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
       {allOutside && <div className="timeline-window-note" role="status">
         {occupied.length} occupied {occupied.length === 1 ? "slot" : "slots"} retained · before this {hours}h window
       </div>}
-      {groups.map(({ worker, claims }) => {
+      <FleetGroups groups={groups} selectedTaskId={selectedTaskId}>{({ worker, claims }) => {
         const rows = ordered.filter(row => row.id === worker.workerId);
         const hidden = Math.max(0, worker.activeTasks - claims.length);
-        return <section className="worker-section" key={worker.workerId}
+        return <section className="worker-section" key={worker.workerId} data-fleet-id={worker.workerId}
           data-state={workerState(worker)} data-empty={!rows.length && !hidden || undefined} tabIndex={-1} aria-label={workerLabel(worker)}>
           <WorkerLaneHeader worker={worker} claims={claims} onSelect={() => inspectWorker(worker.workerId)} />
           {rows.map(({ key, intervals, slotId, claim }) => {
@@ -305,7 +306,7 @@ export function SlotTimeline({ tasks, groups, selectedTaskId, onOpen, onHover, o
             <button type="button" className="worker-outside-action" onClick={() => inspectWorker(worker.workerId)}>Inspect worker</button>
           </div>}
         </section>;
-      })}
+      }}</FleetGroups>
     </TimelinePlot>
     </div>
   </section>;

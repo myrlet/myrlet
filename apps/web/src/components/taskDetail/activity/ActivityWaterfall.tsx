@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
 import type { ActivityItem } from "../../../api/types";
 import { formatDurationMs, formatTimestamp } from "../../../format";
@@ -6,7 +6,11 @@ import { activityDurationMs } from "../../../model/activityTiming";
 import { isPlainKey } from "../../../shared/ui/isPlainKey";
 import { useCopyFeedback } from "../../../shared/hooks/useCopyFeedback";
 import { activityDisplayTime, activityTimeSourceLabel, reportedError } from "../activityFacts";
+import { DropdownMenu, MenuItem } from "../../../shared/ui/DropdownMenu";
 import { ActivityStamp } from "./rowParts";
+
+const PAGE = 100;
+const DETAIL = 20;
 
 function itemLabel(item: ActivityItem): string {
   switch (item.kind) {
@@ -53,25 +57,46 @@ export function ActivityWaterfall({
   readonly items: readonly ActivityItem[];
   readonly onLocateInStream: (seq: number) => void;
 }) {
-  const { spans, origin, scale } = useMemo(() => {
-    // Retain seq order even if source clocks disagree. Receipt time is not a native event time.
-    let origin = Infinity;
-    let right = -Infinity;
-    const spans = items.filter(item => item.kind !== "lifecycle").map(item => {
-      const time = activityDisplayTime(item);
-      const dur = activityDurationMs(item);
-      const native = time?.source === "source" ? time.ms : null;
-      if (native !== null) {
-        origin = Math.min(origin, native);
-        right = Math.max(right, native + (dur ?? 0));
-      }
-      return { item, time, native, dur };
-    });
-    return { spans, origin, scale: Math.max(1, right - origin) };
-  }, [items]);
-
+  const spans = useMemo(() => items.filter(item => item.kind !== "lifecycle").map(item => {
+    const time = activityDisplayTime(item);
+    return { item, time, native: time?.source === "source" ? time.ms : null, dur: activityDurationMs(item) };
+  }), [items]);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(() => spans[0]?.item.seq ?? null);
-  const selected = spans.find((s) => s.item.seq === selectedSeq) ?? spans[0] ?? null;
+  const [zoomed, setZoomed] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  const focusNext = useRef(false);
+  const current = Math.max(0, spans.findIndex(s => s.item.seq === selectedSeq));
+  const selected = spans[current];
+  const large = spans.length > PAGE;
+  const size = large && zoomed ? DETAIL : PAGE;
+  const start = Math.floor(current / size) * size;
+  const page = spans.slice(start, start + size);
+  // Window by sequence, not by clock. Only native times set the local axis.
+  let origin = Infinity;
+  let right = -Infinity;
+  for (const { native, dur } of page) {
+    if (native === null) continue;
+    origin = Math.min(origin, native);
+    right = Math.max(right, native + (dur ?? 0));
+  }
+  const scale = Math.max(1, right - origin);
+  useLayoutEffect(() => {
+    const viewport = list.current;
+    if (!viewport) return;
+    viewport.scrollTop = 0;
+    if (large) viewport.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [start, size, large]);
+  useLayoutEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  });
+  function jump(index: number) {
+    const span = spans[index];
+    if (!span || index === current) return;
+    focusNext.current = true;
+    setSelectedSeq(span.item.seq);
+  }
   const payload = selected ? itemPayloadText(selected.item) : null;
   const inputCopy = useCopyFeedback();
   const outputCopy = useCopyFeedback();
@@ -82,13 +107,31 @@ export function ActivityWaterfall({
 
   return (
     <div className="activity-waterfall" aria-label="Activity waterfall">
-      <div className="activity-wf-list" role="listbox" aria-label="Execution spans">
+      {large && <nav className="span-directory tabular" aria-label="Loaded span navigation">
+        <DropdownMenu label="Span directory" align="start" className="span-menu" trigger={
+          <button type="button" aria-label="Span directory">{start + 1}–{start + page.length} / {spans.length} ▾</button>
+        }>
+          {Array.from({ length: Math.ceil(spans.length / PAGE) }, (_, i) => {
+            const first = spans[i * PAGE].item;
+            const last = spans[Math.min(spans.length, (i + 1) * PAGE) - 1].item;
+            return <MenuItem key={first.seq} onClick={() => jump(i * PAGE)}>
+              #{first.seq}–#{last.seq}{first.roundNumber != null && first.roundNumber === last.roundNumber && ` · R${first.roundNumber}`}
+            </MenuItem>;
+          })}
+        </DropdownMenu>
+        <button type="button" aria-label="Previous spans" disabled={!start} onClick={() => jump(start - size)}>←</button>
+        <button type="button" aria-label="Next spans" disabled={start + size >= spans.length} onClick={() => jump(start + size)}>→</button>
+        <button type="button" aria-label="Zoom to 20 spans" aria-pressed={zoomed}
+          title="Scale native time to a local group of 20 loaded spans" onClick={() => setZoomed(!zoomed)}>20 spans</button>
+      </nav>}
+      <div ref={list} className="activity-wf-list" role="listbox" aria-label="Execution spans">
         <div className="activity-wf-axis tabular">
           <span>Event · time source</span>
-          <span>Native time</span>
+          <span>{large ? "Native · window" : "Native time"}</span>
           <span>Duration</span>
         </div>
-        {spans.map(({ item, native, dur }, index) => {
+        {page.map(({ item, native, dur }, offset) => {
+          const index = start + offset;
           const left = native === null ? null : `${100 * (native - origin) / scale}%`;
           const tone = reportedError(item) ? "error" : item.kind === "toolCall" ? "tool" : item.kind;
           return (
@@ -96,6 +139,8 @@ export function ActivityWaterfall({
               key={item.seq}
               type="button"
               role="option"
+              aria-posinset={index + 1}
+              aria-setsize={spans.length}
               aria-selected={selected?.item.seq === item.seq}
               className="activity-wf-row"
               data-tone={tone}
@@ -111,8 +156,7 @@ export function ActivityWaterfall({
                   default: return;
                 }
                 event.preventDefault();
-                setSelectedSeq(spans[next].item.seq);
-                event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus();
+                if (next !== index) jump(next);
               }}
               onClick={() => setSelectedSeq(item.seq)}
             >

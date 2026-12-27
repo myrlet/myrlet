@@ -6,7 +6,7 @@
  * toolbar; clicking anywhere in the body pans the stage to that world point.
  */
 
-import { useRef, type MouseEvent, type PointerEvent } from "react";
+import { memo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { ChevronDown } from "lucide-react";
 
 import {
@@ -23,6 +23,8 @@ import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtla
 import { cardWidthFor, projectedCardHeight, type AtlasCardMetrics } from "./atlasProjection";
 
 interface AtlasMinimapProps {
+  readonly selected: string | null;
+  readonly onLocate: (id: string) => void;
   readonly tiles?: AtlasCardMetrics;
   readonly nodes: AtlasLayout["nodes"];
   readonly positions: ReadonlyMap<string, AtlasPosition>;
@@ -35,7 +37,7 @@ interface AtlasMinimapProps {
 }
 
 export function AtlasMinimap({
-  tiles,
+  tiles, selected, onLocate,
   nodes,
   positions,
   bounds,
@@ -44,12 +46,21 @@ export function AtlasMinimap({
   onPanTo,
   onClose,
 }: AtlasMinimapProps) {
+  const [query, setQuery] = useState("");
   const drag = useRef<{ id: number; x: number; y: number; moved: boolean } | null>(null);
   if (bounds === null) return null;
   const widthFor = (id: string) => tiles ? cardWidthFor(tiles, id) : NODE_WIDTH;
   const minimapScale = minimapScaleFor(bounds);
   const viewport = minimapRectFor(bounds, minimapScale, viewWorld);
 
+  const term = query.trim().toLowerCase();
+  const matches = term ? nodes.filter(({ task }) =>
+    `${task.title} ${task.id} @${task.handle ?? ""}`.toLowerCase().includes(term)) : [];
+  function locateNext() {
+    if (!matches.length) return;
+    const index = matches.findIndex(node => node.task.id === selected);
+    onLocate(matches[(index + 1) % matches.length].task.id);
+  }
   const pan = (point: AtlasPosition) => {
     onPanTo({
       x: Math.max(bounds.minX, Math.min(bounds.minX + bounds.width, point.x)),
@@ -106,6 +117,15 @@ export function AtlasMinimap({
           <ChevronDown size={12} aria-hidden="true" />
         </button>
       </div>
+      {nodeCount >= 120 && <div className="map-find">
+        <input className="input" type="search" aria-label="Locate mapped task" placeholder="Title, ID or @handle"
+          value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
+            if (event.key !== "Enter" || !matches.length || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            locateNext();
+          }} />
+        {term && <button type="button" disabled={!matches.length} onClick={locateNext}>{matches.length ? `Locate next · ${matches.length}` : "No matches"}</button>}
+      </div>}
       <button
         type="button"
         className="atlas-minimap-body"
@@ -137,26 +157,7 @@ export function AtlasMinimap({
         }}
         style={{ position: "relative", width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT, padding: 0 }}
       >
-        {nodes.map((node) => {
-          const position = positions.get(node.task.id);
-          if (!position) return null;
-          const point = minimapPointFor(bounds, minimapScale, position);
-          return (
-            <span
-              key={node.task.id}
-              className="atlas-minimap-node"
-              data-tone={taskStateMeta(node.task.status).tone}
-              aria-hidden="true"
-              style={{
-                position: "absolute",
-                left: point.x,
-                top: point.y,
-                width: Math.max(2, widthFor(node.task.id) * minimapScale),
-                height: Math.max(2, (tiles ? projectedCardHeight(node.task.status, tiles) : nodeHeightFor(node.task.status)) * minimapScale),
-              }}
-            />
-          );
-        })}
+        <MapMarkers nodes={nodes} positions={positions} bounds={bounds} tiles={tiles} selected={selected} />
         <span
           className="atlas-minimap-viewport"
           aria-hidden="true"
@@ -172,3 +173,30 @@ export function AtlasMinimap({
     </div>
   );
 }
+
+// Panning only moves the viewport rectangle, not hundreds of node markers.
+const MapMarkers = memo(function MapMarkers({ nodes, positions, bounds, tiles, selected }:
+  Pick<AtlasMinimapProps, "nodes" | "positions" | "tiles" | "selected"> & { bounds: AtlasFramingBounds }) {
+  const minimapScale = minimapScaleFor(bounds);
+  return nodes.map((node) => {
+    const position = positions.get(node.task.id);
+    if (!position) return null;
+    const point = minimapPointFor(bounds, minimapScale, position);
+    return (
+      <span
+        key={node.task.id}
+        className="atlas-minimap-node"
+        data-current={node.task.id === selected || undefined}
+        data-tone={taskStateMeta(node.task.status).tone}
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          left: point.x,
+          top: point.y,
+          width: Math.max(2, (tiles ? cardWidthFor(tiles, node.task.id) : NODE_WIDTH) * minimapScale),
+          height: Math.max(2, (tiles ? projectedCardHeight(node.task.status, tiles) : nodeHeightFor(node.task.status)) * minimapScale),
+        }}
+      />
+    );
+  });
+});

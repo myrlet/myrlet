@@ -1,3 +1,4 @@
+import { ActivityWaterfall } from "./activity/ActivityWaterfall";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1615,4 +1616,25 @@ it("keeps one tab stop in Waterfall and moves selection with unmodified navigati
   }
   fireEvent.keyDown(rows[0], { key: "ArrowDown", metaKey: true });
   expect(document.activeElement).toBe(rows[0]);
+});
+
+it("bounds Waterfall rows and preserves sparse sequence selection through zoom and keyboard jumps", () => {
+  const items: ActivityItem[] = Array.from({ length: 1201 }, (_, i) => ({
+    seq: i * 3, kind: "output", data: { text: `message ${i}` },
+  }));
+  const view = render(<ActivityWaterfall items={items} onLocateInStream={vi.fn()} />);
+  const rows = () => view.container.querySelectorAll<HTMLButtonElement>(".activity-wf-row");
+  expect(rows()).toHaveLength(100);
+  fireEvent.click(view.getByRole("button", { name: "Next spans" }));
+  expect(rows()[0].getAttribute("aria-posinset")).toBe("101");
+  fireEvent.click(view.getByRole("button", { name: "Zoom to 20 spans" }));
+  expect(rows()).toHaveLength(20);
+  fireEvent.keyDown(rows()[0], { key: "End" });
+  expect(rows()).toHaveLength(1);
+  expect(document.activeElement).toBe(rows()[0]);
+  expect(rows()[0].getAttribute("aria-setsize")).toBe("1201");
+  expect(view.container.querySelector(".activity-wf-inspector-head")?.textContent).toContain("#3600");
+  expect(view.container.querySelector(".activity-wf-track")?.childElementCount).toBe(0);
+  fireEvent.keyDown(rows()[0], { key: "Home" });
+  expect(rows()[0].getAttribute("aria-posinset")).toBe("1");
 });

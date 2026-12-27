@@ -15,6 +15,7 @@ export interface AtlasToolbarProps {
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly bounds: AtlasFramingBounds | null;
   readonly viewWorld: { x: number; y: number; width: number; height: number };
+  readonly onLocate: (id: string) => void;
   readonly onPanTo: (point: AtlasPosition) => void;
   readonly zoomPercent: number;
   readonly zoomIn: () => void;
@@ -57,6 +58,7 @@ export function AtlasToolbar({
   bounds,
   viewWorld,
   onPanTo,
+  onLocate,
   zoomPercent,
   zoomIn,
   zoomOut,
@@ -172,7 +174,7 @@ export function AtlasToolbar({
         </div>}
       </div>
       {mapOpen && bounds !== null && (
-        <AtlasMinimap tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
+        <AtlasMinimap selected={selectedTaskId} onLocate={onLocate} tiles={tiles} nodes={nodes} positions={positions} bounds={bounds} nodeCount={nodes.length}
           viewWorld={viewWorld} onPanTo={onPanTo} onClose={closeMap} />
       )}
     </div>

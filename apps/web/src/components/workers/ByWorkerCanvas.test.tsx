@@ -301,3 +301,16 @@ describe("ByWorkerCanvas", () => {
     expect(labels()).toEqual([1, 2, 3, 4].map((slot) => `Slot ${slot}`));
   });
 });
+
+it("folds large fleets by reported state and reveals the Worker containing a newly located claim", () => {
+  const workers = Array.from({ length: 12 }, (_, index) => makeWorker(`w${index}`, { online: index !== 11 }));
+  const tasks = [makeSnapshot("live", { claimedWorkerId: "w2", status: "running", slotId: "slot-1" })];
+  const canvas = (selectedTaskId: string | null) => <ByWorkerCanvas tasks={tasks} workers={workers}
+    selectedTaskId={selectedTaskId} onSelectTask={vi.fn()} />;
+  const view = render(canvas(null));
+  fireEvent.click(screen.getByRole("button", { name: "Online · 11" }));
+  expect(view.container.querySelectorAll(".worker-section")).toHaveLength(1);
+  view.rerender(canvas("live"));
+  expect(view.container.querySelectorAll(".worker-section")).toHaveLength(12);
+  expect(view.container.querySelector('.slot-open[aria-pressed="true"]')).toBeTruthy();
+});

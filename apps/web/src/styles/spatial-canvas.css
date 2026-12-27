@@ -631,3 +631,15 @@
   55% { opacity: 1; transform: translate(-7px, calc(var(--approach) * 2px)) rotate(calc(var(--approach) * -12deg)); }
   to { opacity: 1; transform: none; }
 }
+
+/* Dense overviews keep state, title, references and the inspected relationship. */
+.atlas-board[data-large] .atlas-stage[data-low-zoom] {
+  & .atlas-node:not([data-selected="true"], [data-related], :focus-within) { box-shadow: none; }
+  & .atlas-edge:not([data-highlighted], [data-hovered]) { opacity: .22; }
+  & .atlas-group-head .atlas-rollup { display: none; }
+}
+.atlas-minimap-node[data-current] { outline: 2px solid var(--selection-ring); z-index: 1; }
+.map-find { display: grid; gap: var(--space-1); width: 176px; }
+.map-find button { min-height: var(--control-compact); font-size: var(--type-fact); color: var(--accent); }
+.map-find button:disabled { color: var(--text-muted); }
+.atlas-minimap:has(.map-find) { max-height: calc(100dvh - var(--dock-clear) - var(--dock-foot)); overflow-y: auto; }
