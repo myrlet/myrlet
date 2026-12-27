@@ -42,16 +42,19 @@ myrlet --json answer 'message:<消息 ID>' --choice-id publish --idempotency-key
 
 在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
 
-全局读者（`readonly`、`owner`、`admin`）可读共享 Inbox；普通 Worker 层级凭据返回 `403`。Admin 会话可在 Web 界面打开 **Inbox** 阅读消息、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需轮询：
+全局读者（`readonly`、`owner`、`admin`）可读共享 Inbox；普通 Worker 层级凭据返回 `403`。Admin 会话可在 Web 界面打开 **Inbox** 阅读消息、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需自行编写轮询循环：
 
 ```bash
 myrlet --json list messages --limit 20
 myrlet --json list messages --summary
 myrlet --json show 'message:<消息 ID>'
+# 仅限 Admin：按需选择共享已读状态。
 myrlet update 'message:<消息 ID>' --read
 myrlet update 'message:<消息 ID>' --unread
+# 另一种操作，仅限原发送 Worker：撤回未回答的请求。
 myrlet update 'message:<消息 ID>' --withdraw
 
+# 等待 Inbox 消息时切回全局读者。
 # 等待新的可见 Inbox 消息；用 --after 传入上次的 inboxCursor。
 myrlet --json watch --until inbox --timeout 600
 # 一次等待：新的可见任务集合 Round 结算或新的 Inbox 消息。

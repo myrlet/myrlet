@@ -125,7 +125,7 @@ myrlet --json update space:release-1 --name 'Release 1 (Q4)'
 
 `general` always exists and cannot be deleted. A Space referenced by any Task, including a terminal Task, cannot be deleted. Tasks select one with `--space`; an unknown id is rejected. Deleting a Space also deletes its explicit grants and Space Prompt.
 
-`general` grants `collaborate` to every approved Worker. Every other Space is restricted until an Admin grants a Worker `read` (discovery only) or `collaborate` (claim, run, and live control).
+`general` grants `collaborate` to every approved Worker. Every other Space is restricted until an Admin grants a Worker `read` (discovery and full Task reads, including unredacted raw archives, but not claims or live control) or `collaborate` (claim, run, and live control).
 
 ```bash
 myrlet --json update space:release-1 --grant-worker '<worker-id>' --access collaborate

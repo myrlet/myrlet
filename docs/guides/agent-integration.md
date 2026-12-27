@@ -42,16 +42,19 @@ Keep the returned message ID. An answer records one choice ID or nonblank free t
 
 Record an observed product defect in your own notes before saying it is recorded, and open an issue only when the maintainer asks.
 
-Global readers (`readonly`, `owner`, `admin`) can read the shared Inbox; ordinary Worker-tier credentials receive `403`. In the Web UI, an Admin session can open **Inbox** to read messages, open their linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI and wait for new messages without polling:
+Global readers (`readonly`, `owner`, `admin`) can read the shared Inbox; ordinary Worker-tier credentials receive `403`. In the Web UI, an Admin session can open **Inbox** to read messages, open their linked task, or choose **Mark as read** or **Mark as unread** for everyone. The shared Inbox survives Hub restarts. You can also use the CLI and wait for new messages without writing your own polling loop:
 
 ```bash
 myrlet --json list messages --limit 20
 myrlet --json list messages --summary
 myrlet --json show 'message:<id>'
+# Admin only: choose the desired shared read marker.
 myrlet update 'message:<id>' --read
 myrlet update 'message:<id>' --unread
+# Alternative for the originating Worker only: withdraw an unanswered request.
 myrlet update 'message:<id>' --withdraw
 
+# Return to a global reader for Inbox waits.
 # Wait for a new visible Inbox message; pass the previous inboxCursor with --after.
 myrlet --json watch --until inbox --timeout 600
 # One wake for either a new fleet Round settlement or a new Inbox message.

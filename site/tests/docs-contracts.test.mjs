@@ -51,6 +51,7 @@ test('credential domains retain distinct defaults and representative read/write 
   assert.doesNotMatch(product, /(?:three|3)[ -](?:fixed )?permission tiers|drafts? support manual and time-based release/i);
   const rules = [
     [reference, 'myrlet show policy', /^Admin$/],
+    [reference, 'myrlet watch ', /task visibility/i],
     [reference, 'myrlet show schedule:', /global reader/i],
     [reference, 'myrlet create message', /claiming worker/i],
     [reference, 'myrlet update doc:', /global writer/i],
@@ -118,6 +119,14 @@ test('HTTP receipts document their actual fields and distinguish empty DELETE re
   assert.match(api, /DELETE[^\n]*`204 No Content`/);
   assert.ok(worker.includes('Myrlet-Connection-Id') && worker.includes('direct-HTTP'));
   assert.ok(worker.includes('localReceipt') && worker.includes('hubConfirmed'));
+  const auth = await architecture('authorization');
+  assert.doesNotMatch(auth, /token required on every Worker HTTP write|changes arrive only by reconnect/i);
+  assert.ok(auth.includes('worker.heartbeat') && auth.includes('worker.hello'));
+  for (const locale of ['', 'zh/']) {
+    const management = await read(`docs/guides/${locale}hub-worker-management.md`);
+    const grants = management.split('\n').filter(l => l.includes('`read`') && l.includes('`collaborate`'));
+    assert.ok(grants.some(line => /archive|归档/i.test(line)), `${locale}Space read includes archives`);
+  }
 });
 
 test('MCP tool mode increments, Worker-only classification and batch limits match both transports', async () => {
@@ -141,6 +150,8 @@ test('MCP tool mode increments, Worker-only classification and batch limits matc
   }
   const progress = catalog.find(t => t.name === 'myrlet_report_progress').inputSchema;
   assert.ok(progress.required.includes('progress') && progress.properties.progress.type === 'array');
+  const progressRule = api.split(/\n(?=- )/).find(part => part.includes('`myrlet_report_progress`') && part.includes('`progress`'));
+  assert.ok(progressRule && /requir\w*[^.]*`progress`[^.]*array/i.test(progressRule), 'inline progress array');
   const rpc = await architecture('mcp-events');
   const handlers = await read('apps/hub/src/mcp/events/mod.rs');
   const methods = [...handlers.matchAll(/"(events\/\w+)"\s*=>/g)].map(m => m[1]);
@@ -149,16 +160,28 @@ test('MCP tool mode increments, Worker-only classification and batch limits matc
   for (const method of methods) {
     assert.ok(rpc.includes('`' + method + '`') && api.includes('`' + method + '`'), method);
   }
-  for (const name of ['EventSubscribeParams', 'EventSubscribeResponse', 'EventUnsubscribeParams']) {
-    for (const field of fields(await protocol('events/wire'), name)) {
-      assert.ok(rpc.includes(field), `${name}.${field}`);
+  const wireTypes = await protocol('events/wire');
+  const entries = rpc.split(/\n(?=- )/);
+  for (const [method, types] of [
+    ['events/list', ['EventListResponse']],
+    ['events/subscribe', ['EventSubscribeParams', 'EventSubscriptionDelivery', 'EventSubscribeResponse']],
+    ['events/unsubscribe', ['EventUnsubscribeParams', 'EventUnsubscribeDelivery']],
+  ]) {
+    const entry = entries.find(text => text.startsWith('- **`' + method + '`'));
+    assert.ok(entry, `missing ${method} entry`);
+    const tokens = new Set(codeTokens(entry).flatMap(token => token.match(/\w+/g) || []));
+    for (const name of types) {
+      for (const key of fields(wireTypes, name)) assert.ok(tokens.has(key), `${method}: ${name}.${key}`);
     }
   }
+  const recovery = api.split(/\n\n/).find(p => p.includes('`-32000`'));
+  assert.ok(recovery && /not executed/i.test(recovery) && /read\b[^.]*retr/i.test(recovery),
+    'distinguish skipped requests and read back before retrying');
   const limits = await protocol('mcp_frames');
   for (const [key, unit] of [['MCP_MAX_BATCH_ITEMS', 'batch'], ['MCP_MAX_RESPONSE_BYTES', 'MiB']]) {
     const value = limits.match(new RegExp(`${key}:\\s*usize\\s*=\\s*([\\d_ *]+);`))[1];
     const amount = value.replaceAll('_', '').split('*').reduce((a, b) => a * Number(b), 1);
-    assert.ok(api.includes(`${unit === 'MiB' ? amount / 2 ** 20 : amount} ${unit}`), key);
+    assert.ok(recovery.includes(`${unit === 'MiB' ? amount / 2 ** 20 : amount} ${unit}`), key);
   }
   assert.ok(api.includes('-32000') && api.includes('-32600'));
 });

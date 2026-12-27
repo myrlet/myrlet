@@ -48,6 +48,8 @@ Hub Local Root is the first-Admin path and the recovery path. It is available on
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 
 # On the trusted operator host: replace the example URL, then paste the token at the prompt.
+# For a private CA, uncomment before login and keep it set for subsequent commands.
+# export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'
 myrlet login --hub-url 'https://hub.example.invalid'
 ```
 
@@ -67,11 +69,9 @@ The Hub holds `hub/hub.lock` for its process lifetime. A second Hub on the same 
 
 ### 2. Configure, enroll, and pair a Worker
 
-In an Admin shell (one that has run `myrlet login` and stored a credential), request a one-time enrollment code and deliver the `enrollmentCode` value to the Worker operator through a private channel. When the Hub uses a private CA, also point the Admin CLI at the CA bundle:
+In the same Admin shell, issue a one-time code and deliver `enrollmentCode` privately to the Worker operator:
 
 ```bash
-export MYRLET_HUB_URL='https://hub.example.invalid'
-export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # private CA only
 myrlet --json enroll
 ```
 
@@ -81,9 +81,8 @@ Then redeem the code. Pairing prints the new Worker ID; keep it for approval.
 
 ```bash
 export MYRLET_HOME=/var/lib/myrlet
-export MYRLET_HUB_URL='https://hub.example.invalid'
 read -rs -p 'Enrollment code: ' code; printf '\n'
-printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair
 unset code
 ```
 

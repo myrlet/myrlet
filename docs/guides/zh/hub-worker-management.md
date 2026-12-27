@@ -125,7 +125,7 @@ myrlet --json update space:release-1 --name 'Release 1 (Q4)'
 
 `general` 始终存在且不可删除。被任何任务（包括终态任务）引用的 Space 不可删除。任务用 `--space` 选择一个 Space；未知 id 会被拒绝。删除 Space 会同时删除其显式授权和 Space Prompt。
 
-`general` 向每个已批准的 Worker 授予 `collaborate`。其他 Space 默认受限，直到 Admin 授予 Worker `read`（仅发现并读取任务）或 `collaborate`（还可领取并运行排队任务，以及对同一 Space 中另一个实时任务执行 Append/Interrupt/Close）。
+`general` 向每个已批准的 Worker 授予 `collaborate`。其他 Space 默认受限，直到 Admin 授予 Worker `read`（可发现并完整读取任务，包括未经脱敏的原始归档，但不能据此领取或实时控制）或 `collaborate`（还可领取并运行排队任务，以及对同一 Space 中另一个实时任务执行 Append/Interrupt/Close）。
 
 ```bash
 myrlet --json update space:release-1 --grant-worker '<worker-id>' --access collaborate

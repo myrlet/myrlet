@@ -48,6 +48,8 @@ Hub Local Root 是首个 Admin 的路径，也是恢复路径。它只对 Hub �
 sudo env MYRLET_HOME=/var/lib/myrlet myrlet create credential --local
 
 # 在可信的操作者主机替换示例 URL，按提示粘贴完整凭据。
+# 私有 CA：登录前取消下一行注释，并在后续命令中保持设置。
+# export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'
 myrlet login --hub-url 'https://hub.example.invalid'
 ```
 
@@ -67,11 +69,9 @@ Hub 在其进程生命周期内持有 `hub/hub.lock`。同一个 `MYRLET_HOME` �
 
 ### 2. 配置、登记并配对 Worker
 
-在 Admin shell（已运行 `myrlet login` 并保存凭据的 shell）中，申请一次性登记码，并通过私密渠道把 `enrollmentCode` 值交给 Worker 操作者。当 Hub 使用私有 CA 时，还要让 Admin CLI 指向 CA 包：
+在同一 Admin 终端签发一次性登记码，通过私密渠道将 `enrollmentCode` 交给 Worker 操作者：
 
 ```bash
-export MYRLET_HUB_URL='https://hub.example.invalid'
-export MYRLET_HUB_CA_FILE='/etc/myrlet/hub-ca.pem'   # 仅私有 CA 需要
 myrlet --json enroll
 ```
 
@@ -81,9 +81,8 @@ myrlet --json enroll
 
 ```bash
 export MYRLET_HOME=/var/lib/myrlet
-export MYRLET_HUB_URL='https://hub.example.invalid'
 read -rs -p 'Enrollment code: ' code; printf '\n'
-printf '%s\n' "$code" | myrlet pair --hub-url "$MYRLET_HUB_URL"
+printf '%s\n' "$code" | myrlet pair
 unset code
 ```
 

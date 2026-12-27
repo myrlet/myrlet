@@ -48,15 +48,15 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 恢复每个 Worker 的 `worker/tasks/` 目录对 Result 与 Round 同步很重要。卷缺失、读取失败或不完整恢复都无法证明操作者清除了 Result，因此它会保留 Hub 副本；只有恢复后确认缺失或为空才会清除它。旧的 Round 目录在恢复后绝不能归到更新的 Round；Worker 从自己的串行化状态解析当前 Round，而不是按文件顺序。
 
-顺序：停止 Worker、停止 Hub、恢复 Hub 数据库和 Artifact 与归档目录、恢复 Worker 数据根、启动 Hub，然后启动 Worker。请把数据库和 `hub/artifacts/`、`hub/archives/` 一起恢复；未恢复文件的元数据仍会列出，但无法下载。
+顺序：停止 Worker、停止 Hub、恢复 Hub 数据库和 Artifact 与归档目录、恢复 Worker 数据根、启动 Hub、核对回调，再启动 Worker。请把数据库和 `hub/artifacts/`、`hub/archives/` 一起恢复；未恢复文件的元数据仍会列出，但无法下载。
 
 1. 干净地停止 Worker 和 Hub（`SIGTERM`）。
 2. 在 Hub 主机上以 OS 管理员身份把备份恢复到已停止的 Hub 目录（此处为 `$MYRLET_HOME/hub/`），例如 `sudo env MYRLET_HOME=/var/lib/myrlet myrlet restore --local --input /var/lib/myrlet/hub-backup.tar.gz --target /var/lib/myrlet/hub`。`restore` 会校验 `manifest.json` 及每个文件的大小与 SHA-256，拒绝不安全的路径；除非显式给出 `--force`，否则拒绝除 `hub.lock` 外还有内容的目标，并且目标 `hub.lock` 被持有时始终拒绝。安装暂存树之前，它先把 `hub.sqlite` 复制到私有临时目录，以只读方式校验该副本（拒绝空库或外来库）的 `PRAGMA integrity_check` 与 Myrlet 表结构，再仅在该副本上启用 WAL 模式并要求非 busy 的 `TRUNCATE` checkpoint。它恢复 `hub.sqlite`、`hub.yaml`、`archives/` 与 `artifacts/`，仅安装归档中的原始文件并写入私有的 `0600`/`0700` 权限，不留下 SQLite 辅助文件，同时保留目标目录的所有者与组到恢复树和锁文件。目标必须是已存在、权限为私有的目录，并归属于 Hub 服务账号；仅在停止 Hub 并确认没有活跃锁后使用 `--force`。
 3. 恢复每个 Worker 的 `worker/` 目录，包括 `credentials.json` 和 `tasks/`。
 4. 恢复 `worker.yaml` 以及未被备份恢复的 `hub.yaml`，并保持文件模式为私有。
-5. 启动 Hub，然后启动 Worker。
-6. 验证 Worker 握手，并提交一个任务以确认其进入 `starting`、打开 Round、达到 `finished` 且 `claimReleasedAtMs` 已设置。
-7. 没有原密钥时，重新订阅动态 MCP 回调，重新配置或轮换动态 Webhook 密钥、bearer token 和自定义请求头。取得接收方授权后发送测试并核对投递回执。
+5. 先启动 Hub。若缺少原密钥，在恢复投递期间保持受影响的动态 Webhook 禁用。重新订阅动态 MCP 回调，轮换或重新录入 Webhook 签名密钥和 bearer token。
+6. 若自定义请求头无法解密，由 Admin 通过 PATCH 整体替换 `headers`，**不传** `headersPatch`。增量操作需要读取旧值。另一种方法是在获准丢弃旧值后，先用 `--clear-headers`，再逐个用 `--header-stdin <Name>` 录入。经接收方许可测试并核对回执，再重新启用投递。
+7. 启动 Worker。验证握手、核对原 claim，提交一个小型自动任务，确认它达到 `finished` 且 `claimReleasedAtMs` 已设置。
 
 恢复后绝不盲目重放 claim。备份时仍在执行的任务可能已失去原生 stdin；Hub 保留最后确认的生命周期与连接性，无法证明可用控制通道的 Worker 不会伪造恢复后的控制。如果恢复后的任务没有进展，请参见[运维 — Harness 退出后任务仍被 claim](operations.md#harness-退出后任务仍被-claim)。
 

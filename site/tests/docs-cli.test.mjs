@@ -22,27 +22,17 @@ export function referenceCommandWords(source) {
   return words;
 }
 
-// Keep shell examples separate from JSON, YAML and directory trees.
-function shellBlocks(markdown) {
+// Preserve source order: an inline cleanup can sit between two shell fences.
+function examples(markdown) {
   const blocks = [];
-  let current = null;
-  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
-    const fence = line.trimStart().match(/^```([\w-]*)\s*$/);
-    if (fence) {
-      if (current) {
-        blocks.push(current);
-        current = null;
-      } else {
-        current = { language: fence[1], lines: [] };
-      }
-      continue;
+  const pattern = /^ *```([\w-]*) *\n([\s\S]*?)^ *``` *$|`(myrlet [^`\n]+)`/gm;
+  for (const [, language, body, inline] of markdown.replace(/\r\n/g, '\n').matchAll(pattern)) {
+    if (inline) blocks.push({ inline: true, lines: [inline] });
+    else if (['bash', 'sh', 'shell', 'zsh', 'console'].includes(language)) {
+      blocks.push({ inline: false, lines: body.replace(/\\\n\s*/g, ' ').split('\n') });
     }
-    if (current) current.lines.push(line);
   }
-  if (current) blocks.push(current);
-  return blocks.filter((block) =>
-    ['bash', 'sh', 'shell', 'zsh', 'console'].includes(block.language)
-  );
+  return blocks;
 }
 
 function stripQuotes(token) {
@@ -92,14 +82,7 @@ for (const [, syntax] of referenceSource.matchAll(/^\| `myrlet ([^`]+)`/gm)) {
   for (const flag of options(syntax)) forms.get(key).add(flag);
 }
 
-function exampleLines(markdown) {
-  const shell = shellBlocks(markdown).flatMap(({ lines }) =>
-    lines.join('\n').replace(/\\\n\s*/g, ' ').split('\n')
-  );
-  const prose = markdown.replace(/^ *```[\s\S]*?^ *```/gm, '');
-  const inline = [...prose.matchAll(/`(myrlet [^`\n]+)`/g)].map(m => m[1]);
-  return [...shell, ...inline];
-}
+const exampleLines = markdown => examples(markdown).flatMap(block => block.lines);
 
 export function commandErrors(markdown, allowed) {
   const errors = [];
@@ -266,7 +249,7 @@ test('both locales retain operational flags, defaults and cursor distinctions', 
       'update policy --auto-approve', 'SIGHUP', 'shutdownTimeoutMs', 'hubCaFile'],
     tasks: ['--until inbox', 'nextCursor', 'inboxCursor', 'eventSeq', 'epochId', 'readonly'],
     'agent-integration': ['--epoch', '--after-event', 'claimReleasedAtMs', 'controlAvailable', 'shim'],
-    'backup-and-recovery': ['mcp-events.key', 'restore --local', 'formatVersion'],
+    'backup-and-recovery': ['mcp-events.key', 'restore --local', 'formatVersion', '--clear-headers', '--header-stdin'],
     security: ['readonly', 'MYRLET_CREDENTIAL_MODE=worker'],
   };
   for (const locale of ['', 'zh']) {
@@ -289,6 +272,9 @@ test('bootstrap extracts the ID from the right source and checks it before appro
   assert.ok(validWorkerIdProjection("jq -er '.credentials.workerId' worker/credentials.json"));
   assert.ok(!validWorkerIdProjection("jq -er '.workerId' worker/credentials.json"));
   for (const locale of ['', 'zh']) {
+    const deployment = await guide(locale, 'deployment');
+    const ca = deployment.indexOf('MYRLET_HUB_CA_FILE');
+    assert.ok(ca >= 0 && ca < deployment.indexOf('myrlet login --hub-url'), `${locale}: set CA before login`);
     const lines = exampleLines(await guide(locale, 'getting-started'));
     const extract = lines.findIndex(l => l.includes('worker_id='));
     assert.ok(extract >= 0 && validWorkerIdProjection(lines[extract]), `check ${locale} pair receipt`);
@@ -314,7 +300,12 @@ function validOrder(steps) {
 }
 
 test('webhook walkthrough tests a live example; recovery never ends by revoking new access', async () => {
-  assert.ok(!validOrder(['create', 'delete', 'test']));
+  const earlyDelete = [
+    '```sh', 'myrlet create webhook:demo', '```',
+    '`myrlet delete webhook:demo`',
+    '```sh', 'myrlet webhook test demo', '```',
+  ].join('\n');
+  assert.ok(!validOrder(webhookSteps(earlyDelete).get('demo')));
   assert.ok(!validOrder(['show', 'create', 'test']));
   assert.ok(validOrder(['create', 'test', 'delete']));
   for (const locale of ['', 'zh']) {
@@ -323,7 +314,8 @@ test('webhook walkthrough tests a live example; recovery never ends by revoking 
     assert.ok(flows.length);
     for (const [id, steps] of flows) assert.ok(validOrder(steps), `${locale}/${id}: ${steps}`);
     for (const text of [ops, await guide(locale, 'security'), await guide(locale, 'deployment')]) {
-      for (const { lines } of shellBlocks(text)) {
+      for (const { inline, lines } of examples(text)) {
+        if (inline) continue;
         const commands = lines.filter(line => !line.trimStart().startsWith('#')).join('\n');
         if (/\brevoke\b[^\n]*--all\b/.test(commands)) {
           assert.ok(!/\b(create|rotate)\b/.test(commands), 'isolate emergency revocation from provisioning');

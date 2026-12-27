@@ -201,13 +201,14 @@ executors:
 
 ## CLI / API Credential
 
-The CLI/API credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). For ordinary operator CLI commands (never for `hub`/`worker` daemons, `--local`, or Worker setup commands), an unset `MYRLET_HOME` defaults to `$XDG_CONFIG_HOME/myrlet` (or `$HOME/.config/myrlet`), and `myrlet login` creates the directory (`0700`) if absent. It is a single-Hub record containing the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, optional `tier` (`admin`, `owner`, or `readonly`), and the plaintext `token`. When `MYRLET_HUB_URL` is unset, the CLI uses the stored `hubOrigin` as its default Hub URL. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`. This is a local credential store for the trusted operator's CLI machine; in the normal remote-admin flow, it is not the Hub/Worker service volume. Hub-local `--local` commands use the Hub's explicit `$MYRLET_HOME` only to locate `hub/admin.sock` and do not write this credential file.
+The CLI/API credential is stored at `$MYRLET_HOME/credentials.json` with owner-only permissions (`0600` on POSIX). For ordinary operator CLI commands (never for `hub`/`worker` daemons, `--local`, or Worker setup commands), an unset `MYRLET_HOME` defaults to `$XDG_CONFIG_HOME/myrlet` (or `$HOME/.config/myrlet`), and `myrlet login` creates the directory (`0700`) if absent. It is a single-Hub record containing the canonical `hubOrigin` (`scheme://host[:port]`), `credentialId`, optional `tier` (`admin`, `owner`, or `readonly`), and the plaintext `token`. When `MYRLET_HUB_URL` is unset, the CLI uses the stored `hubOrigin` as its default Hub URL. The Worker credential remains separate at `$MYRLET_HOME/worker/credentials.json`. This is a local credential store for the trusted operator's CLI machine; in the normal remote-admin flow, it is not the Hub/Worker service volume. Socket-based `--local` commands use the Hub's explicit `$MYRLET_HOME` only to locate `hub/admin.sock` and do not write this credential file. Offline `restore --local` does not consult that root.
 
 Credential discovery, Hub-origin binding, and the fail-closed rules are
 owned by [Authorization — Admin CLI credentials](authorization.md#admin-cli-credentials) and the
-[CLI reference](../../skills/myrlet/references/cli.md). Without `MYRLET_CREDENTIAL_MODE`, the CLI
-reads the root-level file first and falls back to `worker/credentials.json` only when it is absent,
-unsafe, or unreadable; a readable but rejected Admin credential fails closed. With
+[CLI reference](../../skills/myrlet/references/cli.md). Without `MYRLET_CREDENTIAL_MODE`, ordinary Hub commands prefer
+`MYRLET_ADMIN_TOKEN`, then the root-level file. Commands allowing a Worker credential may
+fall back to `worker/credentials.json` if the root file is absent, unsafe or unreadable; a readable
+but rejected credential fails closed. With
 `MYRLET_CREDENTIAL_MODE=worker` (set by the Worker for launched Harnesses), only the bound Worker
 credential is used and there is no Admin fallback. This layout and mode do not isolate same-UID processes; see
 [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
@@ -221,7 +222,7 @@ Hub and Worker configuration lives only in YAML; environment variables never ove
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. Required explicitly for `hub`, `worker`, `--local`, and Worker setup commands; ordinary operator CLI commands default to `$XDG_CONFIG_HOME/myrlet` (or `$HOME/.config/myrlet`) when unset. |
+| `MYRLET_HOME` | Hub, Worker, CLI | Absolute data root on a local filesystem, outside any Git checkout. Required explicitly for `hub`, `worker`, socket-based `--local` operations and Worker setup commands. Offline `restore --local` uses the explicit target instead; ordinary operator CLI commands default to `$XDG_CONFIG_HOME/myrlet` (or `$HOME/.config/myrlet`) when unset. |
 | `MYRLET_ADMIN_TOKEN` | CLI only | Optional non-interactive override containing an ordinary revocable CLI/API credential (`admin`, `owner`, or `readonly`; the Hub enforces the stored tier server-side). The Hub ignores it; it never grants Local Root authority. Do not set it on a Worker service; the Worker removes it from every Harness environment, and `MYRLET_CREDENTIAL_MODE=worker` ignores it. |
 | `MYRLET_CREDENTIAL_MODE` | CLI only | Set to `worker` by the Worker for every launched Harness. The CLI uses only `worker/credentials.json` bound to the configured Hub; missing, invalid, or unmatched credentials fail closed with no Admin fallback. Absent or empty preserves ordinary lookup. This selects an identity and is not same-UID credential isolation. |
 | `MYRLET_HUB_URL` | CLI | Hub base URL; the CLI has no YAML. When unset, falls back to the stored `hubOrigin` in `$MYRLET_HOME/credentials.json`, then `http://127.0.0.1:4140`. Set from the Worker's configured `hub` for launched Harnesses. |

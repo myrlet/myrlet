@@ -67,7 +67,7 @@ On conflict, reread and reconcile before writing.
 
 Before posting, check the entire message, including pasted text.
 
-- **Log only.** Omit mentions. Use a bare Task ID. A passive entry stays on the timeline.
+- **Log only.** Send a notice with no mentions. Use a bare Task ID. A Task decision enters the Inbox even without a mention.
 - **Signal the coordinator.** `@owner` or `@admin` raises attention. Verify that a coordinator
   is watching before relying on a response.
 - **Hand off work.** `@task:<id>`, `@role:<name>` and `@<handle>` resolve within the same
