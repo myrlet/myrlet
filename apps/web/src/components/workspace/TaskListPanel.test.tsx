@@ -157,3 +157,21 @@ it("keeps the PR column and aligned placeholders when rendering a mixed PR resul
   expect(plainRow.querySelector(".list-panel-pr")?.textContent).toBe("—");
   expect(plainRow.querySelector(".list-panel-pr")?.getAttribute("data-empty")).toBe("true");
 });
+
+it("leaves composing input alone and clears search before closing from a row", () => {
+  const inspect = vi.fn();
+  const close = vi.fn();
+  render(<TaskListPanel rows={rows} workers={[]} selectedTaskId={null} allExpanded={false}
+    hasTreeRows={false} filterActive={false} onSelectTask={vi.fn()} onOpenDetail={inspect}
+    onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()} onClearFilters={vi.fn()} onClose={close} />);
+  const input = screen.getByRole<HTMLInputElement>("combobox");
+  fireEvent.change(input, { target: { value: rows[0].title } });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(inspect).not.toHaveBeenCalled();
+  const row = screen.getAllByRole("treeitem")[0];
+  act(() => row.focus());
+  fireEvent.keyDown(row, { key: "Escape" });
+  expect(input.value).toBe("");
+  expect(document.activeElement).toBe(input);
+  expect(close).not.toHaveBeenCalled();
+});

@@ -17,7 +17,7 @@ import type { TaskSpaceSummary } from "../../model/taskSpaces";
 type ScopeKind = "hub" | "space" | "worker" | "named";
 
 /** One selectable Prompt: Hub, Space, Worker, or an independent named key. */
-export interface ScopeTarget {
+export interface PromptSelection {
   /** The Prompt ID: `hub`, `space:<spaceId>`, `worker:<workerId>`, or a named key. */
   readonly id: string;
   readonly kind: ScopeKind;
@@ -27,7 +27,7 @@ export interface ScopeTarget {
   readonly promptName: string;
 }
 
-export type PromptSelection = ScopeTarget;
+export const hubPrompt: PromptSelection = { id: "hub", kind: "hub", label: "Hub", promptName: "myrlet" };
 
 export interface PromptScopeTreeProps {
   readonly spaces: readonly TaskSpaceSummary[];
@@ -37,18 +37,18 @@ export interface PromptScopeTreeProps {
   /** Scopes with in-memory unsaved edits. */
   readonly unsavedScopes?: ReadonlyMap<string, string>;
   readonly selection: PromptSelection | null;
-  readonly onSelect: (target: ScopeTarget) => void;
+  readonly onSelect: (target: PromptSelection) => void;
 }
 
 interface ScopeRowProps {
-  readonly target: ScopeTarget;
+  readonly target: PromptSelection;
   readonly summary: PromptSummary | null;
   readonly unsaved: boolean;
   readonly selection: PromptSelection | null;
-  readonly onSelect: (target: ScopeTarget) => void;
+  readonly onSelect: (target: PromptSelection) => void;
 }
 
-const SCOPE_ICONS = {
+export const SCOPE_ICONS = {
   hub: Globe,
   space: Folder,
   worker: Server,
@@ -114,12 +114,11 @@ export function PromptScopeTree({
   selection,
   onSelect,
 }: PromptScopeTreeProps) {
-  const hub: ScopeTarget = { id: "hub", kind: "hub", label: "Hub", promptName: "myrlet" };
   const namedPrompts = Array.from(configured.values()).filter(
     (item) => item.id !== "hub" && !item.id.startsWith("space:") && !item.id.startsWith("worker:"),
   );
 
-  function renderRow(target: ScopeTarget, summary = configured.get(target.id) ?? null) {
+  function renderRow(target: PromptSelection, summary = configured.get(target.id) ?? null) {
     return (
       <li key={target.id}>
         <ScopeRow
@@ -164,15 +163,7 @@ export function PromptScopeTree({
           <span className="prompts-section-badge">myrlet</span>
         </header>
         <ul className="prompts-scope-list">
-          <li>
-            <ScopeRow
-              target={hub}
-              summary={configured.get(hub.id) ?? null}
-              unsaved={unsavedScopes?.has(hub.id) ?? false}
-              selection={selection}
-              onSelect={onSelect}
-            />
-          </li>
+          {renderRow(hubPrompt)}
         </ul>
       </section>
 

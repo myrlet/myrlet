@@ -1,74 +1,30 @@
-/**
- * Right pane of the Prompts modal.
- *
- * Selecting a scope previews its one Markdown Prompt (rendered read-only) or
- * states plainly that the scope is unset. Management is inline: edit or create
- * with a textarea, save with one `PUT`, or delete with a confirmation. The
- * UTF-8 byte size and the 64 KiB limit sit next to the editor, and a Hub error
- * is surfaced inline instead of being swallowed.
- */
-
-import { Button } from "../../shared/ui/Button";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, FileText, Folder, Globe, Pencil, Server, Trash2 } from "lucide-react";
-
+import { useEffect, useRef, useState } from "react";
+import { Copy, Pencil, Trash2 } from "lucide-react";
+import type { HubClient } from "../../api/client";
 import type { PromptRecord, PromptSummary } from "../../api/types";
 import { formatRelativeTime } from "../../format";
-import type { PromptSelection } from "./PromptScopeTree";
+import { Button } from "../../shared/ui/Button";
 import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
+import { EffectivePrompt, PromptMarkdown } from "./EffectivePrompt";
+import { formatBytes, PROMPT_MAX_BYTES, PromptEditor } from "./PromptEditor";
+import { SCOPE_ICONS, type PromptSelection } from "./PromptScopeTree";
 
-const ResultMarkdown = lazy(() => import("../ResultMarkdown"));
-
-/** Hard upper bound the Hub enforces on one Prompt's UTF-8 byte length. */
-const PROMPT_MAX_BYTES = 64 * 1024;
-
-export interface PromptPreviewProps {
-  readonly selection: PromptSelection | null;
-  readonly summary: PromptSummary | null;
-  readonly record: PromptRecord | null;
-  readonly loading: boolean;
-  readonly error: string | null;
-  /**
-   * True while a save or delete is in flight for the selected scope. Edit, Create,
-   * and Delete stay disabled until it settles, so one scope never has two writes.
-   */
-  readonly saving: boolean;
-  readonly canManage?: boolean;
-  /** Inline error from the last save/delete attempt. */
-  readonly actionError: string | null;
-  /** In-memory unsaved draft for this scope, if any. */
-  readonly unsavedDraft?: string;
-  /** Report draft changes (`null` clears the in-memory draft). */
-  readonly onDraftChange?: (text: string | null) => void;
-  readonly effectiveOpen?: boolean;
-  readonly effectiveLoading?: boolean;
-  readonly effectiveParts?: readonly { label: string; promptName: string; text: string }[] | null;
-  readonly onToggleEffective?: () => void;
-  readonly onCopyText: (label: string, text: string) => void;
-  readonly onSave: (text: string) => Promise<boolean>;
-  readonly onDelete: () => Promise<boolean>;
-  readonly onDismissActionError: () => void;
-}
-
-const SCOPE_ICONS = {
-  hub: Globe,
-  space: Folder,
-  worker: Server,
-  named: FileText,
-} as const;
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kib = bytes / 1024;
-  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
-  return `${(kib / 1024).toFixed(1)} MiB`;
-}
-
-const encoder = new TextEncoder();
-
-/** UTF-8 byte length, the unit the Hub enforces for the 64 KiB bound. */
-function utf8ByteLength(text: string): number {
-  return encoder.encode(text).length;
+interface PromptPreviewProps {
+  client: HubClient | null;
+  revision: string;
+  selection: PromptSelection;
+  summary?: PromptSummary;
+  record: PromptRecord | null;
+  loading: boolean;
+  error: string | null;
+  saving: boolean;
+  canManage: boolean;
+  unsavedDraft?: string;
+  onDraftChange: (text: string | null) => void;
+  onCopyText: (label: string, text: string) => void;
+  actionError: string | null;
+  dismissError: () => void;
+  onWrite: (text: string | null) => Promise<boolean>;
 }
 
 function scopePhrase(selection: PromptSelection): string {
@@ -86,143 +42,47 @@ function emptyScopeHint(selection: PromptSelection): string {
   return "Describe this Worker’s tools and environment.";
 }
 
-/** A blank or whitespace-only Prompt is rejected by the Hub; mirror it locally. */
-function validatePromptText(text: string): string | null {
-  if (text.trim() === "") {
-    return "A Prompt cannot be blank.";
-  }
-  const bytes = utf8ByteLength(text);
-  if (bytes > PROMPT_MAX_BYTES) {
-    return `The Prompt is ${formatBytes(bytes)}; the limit is ${formatBytes(PROMPT_MAX_BYTES)}.`;
-  }
-  return null;
-}
-
-export function PromptPreview(props: PromptPreviewProps) {
-  const {
-    selection,
-    summary,
-    record,
-    loading,
-    error,
-    saving,
-    canManage = true,
-    actionError,
-    unsavedDraft,
-    onDraftChange,
-    effectiveOpen = false,
-    effectiveLoading = false,
-    effectiveParts = null,
-    onToggleEffective,
-    onCopyText,
-    onSave,
-    onDelete,
-    onDismissActionError,
-  } = props;
-
-  const [editing, setEditing] = useState(unsavedDraft !== undefined);
-  const [draft, setDraft] = useState(unsavedDraft ?? "");
-  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false);
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const editTrigger = useRef<HTMLButtonElement | null>(null);
+/** Keyed by scope: confirmations, focus and write errors never move to another record. */
+export function PromptPreview({
+  client, revision, selection, summary, record, loading, error, saving, canManage, unsavedDraft,
+  onDraftChange, onCopyText, onWrite, actionError, dismissError,
+}: PromptPreviewProps) {
+  const [startedEdit, setStartedEdit] = useState(false);
+  const [effectiveOpen, setEffectiveOpen] = useState(false);
+  const deletion = useInlineConfirmation<true>(saving);
+  const confirmDelete = deletion.value !== null;
+  const editTrigger = useRef<HTMLButtonElement>(null);
   const restoreTrigger = useRef(false);
-  const {
-    value: pendingDelete,
-    cancelRef: cancelDeleteRef,
-    open: openDeleteConfirm,
-    cancel: cancelDeleteConfirm,
-    close: closeDeleteConfirm,
-    onKeyDown: deleteConfirmKeyDown,
-  } = useInlineConfirmation<true>(saving);
-  const confirmDelete = pendingDelete !== null;
+  const editing = canManage && (startedEdit || unsavedDraft !== undefined);
+  const draft = unsavedDraft ?? record?.text ?? "";
+  const supportsEffective = selection.kind === "space" || selection.kind === "worker";
+  const Icon = SCOPE_ICONS[selection.kind];
+  const pendingTitle = "Wait for the pending write to finish";
 
   useEffect(() => {
-    closeDeleteConfirm();
-    setConfirmDiscardEdit(false);
-    if (unsavedDraft !== undefined) {
-      setDraft(unsavedDraft);
-      setEditing(true);
-    } else {
-      setEditing(false);
-    }
-    // Only re-initialize when switching scopes; live draft edits update `unsavedDraft`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection?.id]);
-
-  useEffect(() => {
-    if (!editing && unsavedDraft === undefined) {
-      setDraft(record?.text ?? "");
-    }
-  }, [record?.text, editing, unsavedDraft]);
-
-  useEffect(() => {
-    if (editing) {
-      editorRef.current?.focus();
-    } else if (restoreTrigger.current) {
+    if (!editing && restoreTrigger.current) {
       restoreTrigger.current = false;
       editTrigger.current?.focus({ preventScroll: true });
     }
   }, [editing]);
 
-  const draftBytes = useMemo(() => utf8ByteLength(draft), [draft]);
-  const localError = editing ? validatePromptText(draft) : null;
-
-  if (selection === null) {
-    return (
-      <main className="prompts-preview" aria-label="Prompt preview">
-        <div className="prompts-preview-empty">Select a scope to preview its Prompt.</div>
-      </main>
-    );
+  function beginEdit() {
+    dismissError();
+    setStartedEdit(true);
   }
 
-  const Icon = SCOPE_ICONS[selection.kind];
-
-  const pendingTitle = "Wait for the pending write to finish";
-
-  const isDirty = editing && draft !== (record?.text ?? "");
-
-  const beginEdit = (): void => {
-    if (saving || !canManage) return;
-    setDraft(unsavedDraft ?? record?.text ?? "");
-    setConfirmDiscardEdit(false);
-    onDismissActionError();
-    closeDeleteConfirm();
-    setEditing(true);
-  };
-
-  const cancelEdit = (): void => {
+  function cancelEdit() {
     restoreTrigger.current = true;
-    setConfirmDiscardEdit(false);
-    setEditing(false);
-    setDraft(record?.text ?? "");
-    onDraftChange?.(null);
-    onDismissActionError();
-  };
+    setStartedEdit(false);
+    onDraftChange(null);
+    dismissError();
+  }
 
-  const requestCancelEdit = (): void => {
-    if (isDirty) {
-      setConfirmDiscardEdit(true);
-      return;
-    }
-    cancelEdit();
-  };
-
-  const handleDraftChange = (nextText: string): void => {
-    setDraft(nextText);
-    const savedText = record?.text ?? "";
-    onDraftChange?.(nextText === savedText ? null : nextText);
-  };
-
-  const save = async (): Promise<void> => {
-    if (localError !== null) return;
-    const saved = await onSave(draft);
-    if (saved) setEditing(false);
-  };
-
-  const confirmRemove = async (): Promise<void> => {
-    const removed = await onDelete();
-    if (removed) closeDeleteConfirm();
-  };
+  async function submit(text: string | null) {
+    if (saving || !canManage || !await onWrite(text)) return;
+    setStartedEdit(false);
+    deletion.close();
+  }
 
   return (
     <main className="prompts-preview" aria-label="Prompt preview">
@@ -260,17 +120,17 @@ export function PromptPreview(props: PromptPreviewProps) {
             )}
           </div>
         </div>
-        {!editing && (record || onToggleEffective) ? (
+        {!editing && (record || supportsEffective) ? (
           <div
             className="prompts-preview-tools"
             style={confirmDelete ? { display: "none" } : undefined}
           >
-            {onToggleEffective && (
+            {supportsEffective && (
               <button
                 type="button"
                 className="prompts-copy-btn"
                 aria-pressed={effectiveOpen}
-                onClick={onToggleEffective}
+                onClick={() => setEffectiveOpen(open => !open)}
                 title="Preview combined Hub → Scope delivery order"
               >
                 <span>{effectiveOpen ? "Single scope" : "Effective preview"}</span>
@@ -305,8 +165,8 @@ export function PromptPreview(props: PromptPreviewProps) {
                   className="prompts-copy-btn prompts-delete-btn"
                   onClick={(event) => {
                     if (saving) return;
-                    onDismissActionError();
-                    openDeleteConfirm(true, event.currentTarget);
+                    dismissError();
+                    deletion.open(true, event.currentTarget);
                   }}
                   disabled={saving}
                   title={saving ? pendingTitle : "Delete Prompt"}
@@ -333,94 +193,40 @@ export function PromptPreview(props: PromptPreviewProps) {
       ) : null}
 
       {editing ? (
-        <div className="prompts-editor">
-          <label className="prompts-editor-label" htmlFor="prompts-editor-text">
-            Markdown
-          </label>
-          <textarea
-            id="prompts-editor-text"
-            ref={editorRef}
-            className="prompts-editor-textarea"
-            value={draft}
-            readOnly={saving}
-            spellCheck={false}
-            aria-describedby="prompts-editor-size"
-            onChange={(event) => handleDraftChange(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !saving && localError === null) {
-                event.preventDefault();
-                void save();
-                return;
-              }
-              if (event.key === "Escape" && !saving) {
-                event.preventDefault();
-                event.stopPropagation();
-                requestCancelEdit();
-              }
-            }}
-          />
-          {confirmDiscardEdit ? (
-            <div className="prompts-confirm" role="alertdialog" aria-label="Discard unsaved Prompt draft">
-              <p className="prompts-confirm-text">Discard unsaved edits to {scopePhrase(selection)}?</p>
-              <div className="prompts-confirm-actions">
-                <Button size="sm" onClick={() => setConfirmDiscardEdit(false)}>Keep editing</Button>
-                <Button size="sm" variant="danger" onClick={cancelEdit}>Discard</Button>
-              </div>
-            </div>
-          ) : null}
-          <div className="prompts-editor-foot">
-            <span
-              id="prompts-editor-size"
-              className="prompts-editor-size tabular"
-              data-over={draftBytes > PROMPT_MAX_BYTES ? "true" : undefined}
-            >
-              {formatBytes(draftBytes)} / {formatBytes(PROMPT_MAX_BYTES)}
-            </span>
-            {localError !== null ? (
-              <span className="prompts-editor-error" role="alert">
-                {localError}
-              </span>
-            ) : null}
-            <span className="header-spacer" />
-            <Button
-              size="sm"
-              onClick={requestCancelEdit}
-              disabled={saving}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="sm" variant="primary"
-              onClick={() => void save()}
-              aria-busy={saving ? "true" : undefined}
-              disabled={saving || localError !== null}
-            >
-              {saving ? "Saving…" : "Save"}
-            </Button>
-          </div>
-        </div>
+        <PromptEditor
+          draft={draft}
+          dirty={unsavedDraft !== undefined}
+          saving={saving}
+          scope={scopePhrase(selection)}
+          onChange={text => {
+            setStartedEdit(true);
+            onDraftChange(!loading && !error && text === (record?.text ?? "") ? null : text);
+          }}
+          onSave={() => void submit(draft)}
+          onCancel={cancelEdit}
+        />
       ) : confirmDelete ? (
         <div
           className="prompts-confirm"
           role="alertdialog"
           aria-label="Confirm Prompt deletion"
-          onKeyDown={deleteConfirmKeyDown}
+          onKeyDown={deletion.onKeyDown}
         >
           <p className="prompts-confirm-text">
             Delete the Prompt for {scopePhrase(selection)}? This cannot be undone.
           </p>
           <div className="prompts-confirm-actions">
             <Button
-              ref={cancelDeleteRef}
+              ref={deletion.cancelRef}
               size="sm"
-              onClick={cancelDeleteConfirm}
+              onClick={deletion.cancel}
               disabled={saving}
             >
               Cancel
             </Button>
             <Button
               size="sm" variant="danger"
-              onClick={() => void confirmRemove()}
+              onClick={() => void submit(null)}
               aria-busy={saving ? "true" : undefined}
               disabled={saving}
             >
@@ -428,33 +234,12 @@ export function PromptPreview(props: PromptPreviewProps) {
             </Button>
           </div>
         </div>
-      ) : effectiveOpen ? (
-        <div className="prompts-preview-content">
-          {effectiveLoading ? (
-            <p className="prompts-empty">Loading effective prompt chain…</p>
-          ) : !effectiveParts || effectiveParts.length === 0 ? (
-            <p className="prompts-empty">No configured prompts in this chain.</p>
-          ) : (
-            <div className="flex flex-col gap-5">
-              {effectiveParts.map((part, idx) => (
-                <section key={part.promptName} className="flex flex-col gap-2">
-                  <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5 text-[length:var(--type-meta)] text-[var(--text-muted)]">
-                    <span className="font-medium text-[var(--text-secondary)]">
-                      {idx + 1}. {part.label}
-                    </span>
-                    <span className="mono">{part.promptName}</span>
-                  </header>
-                  <Suspense fallback={<pre className="prompts-raw-text">{part.text}</pre>}>
-                    <ResultMarkdown markdown={part.text} />
-                  </Suspense>
-                </section>
-              ))}
-            </div>
-          )}
-        </div>
       ) : (
         <div className="prompts-preview-content">
-          {error !== null ? (
+          {effectiveOpen ? (
+            <EffectivePrompt client={client} revision={revision} selection={selection}
+              record={record} loading={loading} error={error} />
+          ) : error !== null ? (
             <p className="prompts-empty prompts-error" role="alert">
               {error}
             </p>
@@ -481,9 +266,7 @@ export function PromptPreview(props: PromptPreviewProps) {
               ) : null}
             </div>
           ) : (
-            <Suspense fallback={<pre className="prompts-raw-text">{record.text}</pre>}>
-              <ResultMarkdown markdown={record.text} />
-            </Suspense>
+            <PromptMarkdown text={record.text} />
           )}
         </div>
       )}

@@ -1,15 +1,16 @@
 import "./documents.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
 import { Button, IconButton } from "../../shared/ui/Button";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { BookOpen, History, Maximize2, Minimize2, RefreshCw } from "lucide-react";
 import type { HubClient } from "../../api/client";
-import type { DocumentRecord, DocumentRevision, WorkerRecord } from "../../api/types";
+import type { DocumentRecord, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
 import { HubApiError } from "../../api/http";
 import { formatCompactDateTime, formatTimestamp } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
-import { lineDiff } from "../../model/lineDiff";
+import { useInlineConfirmation } from "../../shared/ui/useInlineConfirmation";
+import { ConflictDiff, DocumentHistory } from "./DocumentHistory";
 import { Dialog } from "../../shared/ui/Dialog";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
 import { MarkdownText } from "../taskDetail/MarkdownText";
@@ -94,15 +95,12 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   id: string; setEditing: (editing: boolean) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const [doc, setDoc] = useState<DocumentRecord>();
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; conflict?: boolean } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const cancel = useInlineConfirmation<true>(saving);
   const [preview, setPreview] = useState(false);
   const [history, showHistory] = useState(false);
-  const [revisions, setRevisions] = useState<DocumentRevision[]>();
-  const [prior, compare] = useState<DocumentRevision>();
-  const [conflictDoc, setConflictDoc] = useState<DocumentRecord | null>(null);
   const readerScroll = useRef(0);
   const editorScroll = useRef(0);
   const reader = useRef<HTMLDivElement>(null);
@@ -122,42 +120,32 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
       block.scrollIntoView?.({ block: "center", inline: "nearest" });
     }
   }, [id, initialId, searchTerm]);
-  const [reload, refresh] = useState(0);
   const client = clientRef.current;
   useEffect(() => {
+    if (doc) return;
+    if (!client) {
+      setError({ message: "Documents are unavailable without a Hub connection." });
+      return;
+    }
+    setError(null);
     const controller = new AbortController();
     const { signal } = controller;
-    setError("");
-    if (history) {
-      client?.listDocumentRevisions(id, undefined, signal).then(page => {
-        if (signal.aborted) return;
-        setRevisions(page.revisions);
-        compare(page.revisions[0]);
-      }).catch(err => { if (!signal.aborted) setError(describeHubError(err, "Revisions unavailable.")); });
-    } else if (!doc) {
-      client?.getDocument(id, signal).then(next => {
-        if (!signal.aborted && next.id === id) setDoc(next);
-      }).catch(err => {
-        if (!signal.aborted) setError(err instanceof HubApiError && err.status === 404
-          ? "This document is unavailable on this Hub or the Space no longer exists." : describeHubError(err, "Could not load document."));
-      });
-    }
+    void client.getDocument(id, signal).then(next => {
+      if (!signal.aborted && next.id === id) setDoc(next);
+    }).catch(err => {
+      if (!signal.aborted) setError({ message: err instanceof HubApiError && err.status === 404
+        ? "This document is unavailable on this Hub or the Space no longer exists." : describeHubError(err, "Could not load document.") });
+    });
     return () => controller.abort();
-  }, [client, id, history, doc, reload]);
-  const changes = useMemo(() => prior && doc ? lineDiff(prior.markdown, doc.markdown) : [], [prior, doc]);
-  const conflictDiff = useMemo(
-    () => (conflictDoc && draft !== null ? lineDiff(conflictDoc.markdown, draft) : []),
-    [conflictDoc, draft],
-  );
+  }, [client, id, doc]);
   const edit = (value: string | null) => {
     if (value !== null) editorScroll.current = reader.current?.scrollTop ?? 0;
     setDraft(value);
-    setConfirmCancel(false);
-    setConflictDoc(null);
+    cancel.close();
     setEditing(value !== null);
     setPreview(false);
     showHistory(false);
-    setError("");
+    setError(null);
   };
   const togglePreview = () => {
     if (editor.current) {
@@ -175,20 +163,17 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   const bytes = new TextEncoder().encode(draft ?? doc?.markdown ?? "").length;
   const save = async () => {
     if (!canManage || !client || !doc || draft === null || !dirty || saving || bytes > 65536) return;
+    setError(null);
     setSaving(true);
     try {
       const saved = await client.putDocument(id, { markdown: draft, expectedRevision: doc.revision });
       setDoc(saved);
-      setConflictDoc(null);
       edit(null);
     } catch (err) {
       if (err instanceof HubApiError && err.status === 409) {
-        setError(`Revision conflict${err.revision != null ? ` · Hub rev ${err.revision}` : ""}. Review the diff or copy your draft before reloading.`);
-        void client.getDocument(id).then(latest => {
-          if (latest.id === id) setConflictDoc(latest);
-        }).catch(() => undefined);
+        setError({ conflict: true, message: `Revision conflict${err.revision != null ? ` · Hub rev ${err.revision}` : ""}. Review the diff or copy your draft before reloading.` });
       } else {
-        setError(describeHubError(err, "Could not save document."));
+        setError({ message: describeHubError(err, "Could not save document.") });
       }
     } finally { setSaving(false); }
   };
@@ -198,19 +183,10 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
   const markdown = draft ?? doc?.markdown;
   const draftStatus = saving ? "Saving…" : dirty ? "Unsaved changes" : null;
   return <>
-    {error && <div role="status" className="hub-empty-hint">{error}
+    {error && <div role="status" className="hub-empty-hint">{error.message}
       {draft !== null && <div><Button size="sm" onClick={() => onCopyText("draft", draft)}>Copy draft</Button>
-        <Button size="sm" onClick={() => { edit(null); setDoc(undefined); refresh(n => n + 1); }}>Discard &amp; reload</Button></div>}
-      {conflictDoc && conflictDiff.length > 0 && (
-        <pre className="docs-diff mono" aria-label={`Conflict diff against Hub rev ${conflictDoc.revision}`}>
-          {conflictDiff.map(({ kind, text }, i) => (
-            <span key={i} data-change={kind}>
-              {kind === "added" ? "+ " : kind === "removed" ? "− " : "  "}
-              {text}{"\n"}
-            </span>
-          ))}
-        </pre>
-      )}
+        <Button size="sm" onClick={() => { edit(null); setDoc(undefined); }}>Discard &amp; reload</Button></div>}
+      {error.conflict && client && draft !== null && <ConflictDiff client={client} id={id} draft={draft} />}
     </div>}
     {!doc ? !error && <EmptyState>Loading document…</EmptyState> : <>
       <div className="drawer-tools docs-meta">
@@ -223,39 +199,19 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
         {!history && (!draftEditing || preview) && markdown && sections.length > 1 &&
           <ResultSections headings={sections} documentReader={reader} />}
         {draft === null ? <>
-          <Button size="sm" variant="ghost" aria-label="Revisions" title="Revisions" aria-pressed={history} onClick={() => { setRevisions(undefined); compare(undefined); showHistory(!history); }}><History size={13} /><span>Revisions</span></Button>
+          <Button size="sm" variant="ghost" aria-label="Revisions" title="Revisions" aria-pressed={history} onClick={() => showHistory(!history)}><History size={13} /><span>Revisions</span></Button>
           {!canManage ? <span>Read only</span> : !history && <Button size="sm" onClick={() => edit(doc.markdown)}>Edit</Button>}
         </> : <Button size="sm" onClick={togglePreview}>{preview ? "Write" : "Preview"}</Button>}
       </div>
-      {history ? <>
-        {prior ? <>
-          <ol className="docs-revisions" aria-label="Prior revisions">
-            {revisions?.map(r => <li key={r.revision}>
-              <button type="button" aria-pressed={r.revision === prior.revision}
-                aria-label={`Compare revision ${r.revision} with revision ${doc.revision}`}
-                onClick={() => compare(r)}>
-                <span>rev {r.revision}</span>
-                <time dateTime={new Date(r.savedAtMs).toISOString()} title={formatTimestamp(r.savedAtMs)}>
-                  {formatCompactDateTime(r.savedAtMs)}
-                </time>
-                <span>{r.revision === prior.revision ? "Comparing" : "Compare"}</span>
-              </button>
-            </li>)}
-          </ol>
-          <div className="drawer-tools">
-            <strong>rev {prior.revision} → rev {doc.revision}</strong>
-            {canManage && <Button size="sm" variant="ghost" onClick={() => edit(prior.markdown)}>Restore as draft</Button>}
-          </div>
-          <pre key={prior.revision} className="docs-diff mono" tabIndex={0} aria-label="Changes from prior revision to current">{changes.map(({kind, text}, i) =>
-            <span key={i} data-change={kind}>{kind === "added" ? "+ " : kind === "removed" ? "− " : "  "}{text}{"\n"}</span>)}</pre>
-        </> : !error && <EmptyState>{revisions ? "No prior revisions." : "Loading revisions…"}</EmptyState>}
-      </> : draft !== null && !preview ? (
+      {history && client ? (
+        <DocumentHistory client={client} doc={doc} onRestore={canManage ? edit : undefined} />
+      ) : draft !== null && !preview ? (
         <textarea ref={editor} className="docs-editor mono" aria-label={`Edit ${id}`} disabled={saving || !canManage}
           value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+            if (!e.nativeEvent.isComposing && !e.defaultPrevented && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
               e.preventDefault();
-              void save();
+              if (!cancel.value) void save();
             }
           }}
           placeholder="Write Markdown…" />
@@ -264,17 +220,17 @@ function DocumentSlot({ clientRef, id, initialId, searchTerm, canManage, workers
           {markdown ? <MarkdownText markdown={markdown} onCopyText={onCopyText} onSections={readerReady} /> : <p className="text-muted">No content yet.</p>}
         </div>
       )}
-      {draft !== null && <div className="drawer-tools docs-footer">
+      {draft !== null && <div className="drawer-tools docs-footer" onKeyDown={cancel.value ? cancel.onKeyDown : undefined}>
         <span data-over={bytes > 65536 || undefined}>{bytes.toLocaleString()} / 65,536 bytes</span>
-        {confirmCancel ? (
+        {cancel.value ? (
           <>
             <span className="docs-draft" role="status">Discard unsaved changes?</span>
-            <Button size="sm" onClick={() => setConfirmCancel(false)}>Keep editing</Button>
+            <Button ref={cancel.cancelRef} size="sm" onClick={cancel.cancel}>Keep editing</Button>
             <Button size="sm" variant="danger" onClick={() => edit(null)}>Discard</Button>
           </>
         ) : (
           <>
-            <Button size="sm" disabled={saving} onClick={() => { if (dirty) setConfirmCancel(true); else edit(null); }}>Cancel</Button>
+            <Button size="sm" disabled={saving} onClick={() => { if (dirty) cancel.open(true, editor.current ?? reader.current); else edit(null); }}>Cancel</Button>
             <Button variant="primary" size="sm" disabled={!canManage || saving || bytes > 65536 || !dirty} aria-busy={saving} onClick={save}>Save rev {doc.revision + 1}</Button>
           </>
         )}
