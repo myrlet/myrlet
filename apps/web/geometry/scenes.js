@@ -1,16 +1,19 @@
 // Executed inside ego-browser nodejs; options is supplied by run.mjs.
-const { width, theme, group, url, space, zoom = 1 } = options;
+const { theme, group, url, space, zoom = 1 } = options;
+// Page-scale emulation is pinch zoom: it does not exercise layout breakpoints.
+// Model desktop zoom via its CSS viewport and DPR, without changing user settings.
+const width = Math.round(options.width / zoom);
+const height = Math.round((options.width === 390 ? 844 : 900) / zoom);
 const task = options.create ? await createTaskSpace(space) : await useTaskSpace(space);
 const page = task.page('p1');
 const compact = width < 840;
-const phone = width === 390;
+const phone = width <= 640;
 const result = { total: 0, passed: 0, checks: 0, errors: [] };
 const media = reduce => page.cdp('Emulation.setEmulatedMedia', { features: [
   { name: 'prefers-color-scheme', value: theme },
   { name: 'prefers-reduced-motion', value: reduce ? 'reduce' : 'no-preference' },
 ] });
-await page.cdp('Emulation.setDeviceMetricsOverride', { width, height: phone ? 844 : 900, deviceScaleFactor: 1, mobile: false });
-await page.cdp('Emulation.setPageScaleFactor', { pageScaleFactor: zoom });
+await page.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: zoom, mobile: false });
 await page.cdp('Page.bringToFront');
 await media(false);
 const frames = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
@@ -56,6 +59,10 @@ const drawer = '.workspace-drawer';
 async function load(sample = 'desk') {
   await page.goto(`${url}?space=general&sample=${sample}&view=${sample === 'workers' ? 'workers' : 'topology'}`);
   if (await page.title() !== 'Myrlet geometry fixture') throw new Error('Unexpected preview, stopping');
+  const metrics = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
+  if (metrics[0] !== width || metrics[1] !== height || Math.abs(metrics[2] - zoom) > .001) {
+    throw new Error(`Expected ${width}x${height} at DPR ${zoom}; got ${metrics}`);
+  }
   await page.snapshot();
   await ready(sample === 'trace' ? '.span-directory' : sample === 'workers' ? '.fleet-fold' : compact ? '.atlas-compact-row' : '.atlas-node');
   await settle();

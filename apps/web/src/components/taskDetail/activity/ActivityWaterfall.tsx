@@ -159,7 +159,7 @@ export function ActivityWaterfall({
               }}
               onClick={() => setSelectedSeq(item.seq)}
             >
-              <span className="activity-wf-name truncate">
+              <span className="activity-wf-name truncate" title={itemLabel(item)}>
                 {itemLabel(item)}
                 <ActivityStamp timestampMs={item.timestampMs} receivedAtMs={item.receivedAtMs} seq={item.seq} />
               </span>
@@ -177,7 +177,7 @@ export function ActivityWaterfall({
         <aside className="activity-wf-inspector" aria-label="Span inspector">
           <div className="activity-wf-inspector-head">
             <div>
-              <strong>{itemLabel(selected.item)}</strong>
+              <strong title={itemLabel(selected.item)}>{itemLabel(selected.item)}</strong>
               <span className="mono muted"> #{selected.item.seq}</span>
             </div>
             <button

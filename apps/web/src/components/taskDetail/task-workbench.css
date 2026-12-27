@@ -1195,6 +1195,10 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 .context-toggle { display: none; }
 .bench-context h2 {
   margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
   font-size: var(--text-xl);
   font-weight: 600;
   line-height: 1.28;
@@ -1304,7 +1308,7 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 .bench .bench-outputs .bench-result { gap: var(--space-2); }
 .bench-actions .activity-util-btn { justify-content: center; }
 @media (max-width: 768px) {
-  .bench-context h2 { font-size: var(--type-panel-title); }
+  .bench-context h2 { font-size: var(--type-panel-title); -webkit-line-clamp: unset; }
 }
 
 .task-workbench { height: 92dvh; }

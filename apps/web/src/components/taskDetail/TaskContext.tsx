@@ -141,7 +141,7 @@ export function TaskContext({
     <aside className="bench-context bg-canvas" aria-label="Task context">
       <div className="context-top">
       <header>
-        <h2>{m.title}</h2>
+        <h2 title={m.title}>{m.title}</h2>
         <div className="bench-facts">
           <TaskStatusBadge state={m.status} />
           <PriorityMark priority={m.priority} />

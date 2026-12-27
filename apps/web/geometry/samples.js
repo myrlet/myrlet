@@ -85,6 +85,12 @@ function edgeRounds(id) {
 
 export function workspace(count, sample) {
   const empty = sample === 'empty';
+  const long = sample === 'long';
+  const hash = 'a09cfe16'.repeat(80);
+  const link = `https://example.invalid/builds/${hash}`;
+  const report = `## Release\n\n| SHA | Build |\n| --- | --- |\n| ${hash} | ${link} |`;
+  const activity = long ? [{ ...spans[1000], data: { ...spans[1000].data, input: { ['parameter_' + hash]: link } } },
+    ...spans.slice(-11)] : spans;
   let failActivity = sample === 'fault';
   const offline = sample === 'offline';
   const duty = sample === 'duty';
@@ -94,7 +100,7 @@ export function workspace(count, sample) {
     name: `compute-${String(i + 1).padStart(2, '0')}`, online: i !== count - 1, activeTasks: 1, lastSeenAtMs: now - 5000,
   }));
   const tasks = empty ? [] : workers.map((w, i) => running(`job${i}`, {
-    title: ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
+    title: long && i === 0 ? '服务端状态核对'.repeat(36) + link : ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
     claimedWorkerId: w.workerId, workerOnline: w.online, handle: `work-${i}`, rounds: stats, activityCount: 12,
   }));
   if (!empty) tasks.push(finished, blocked('held', 'job0', 'Publish release notes'), makeSnapshot('queued', { title: 'Verify output', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
@@ -113,7 +119,7 @@ export function workspace(count, sample) {
   if (sample === 'board') tasks.splice(0, tasks.length, ...large);
   const records = new Map(tasks.map(task => [task.id, makeTaskRecord(task.id, {
     ...task, task: { spaceId: task.spaceId, title: task.title, handle: task.handle, prompt: 'Inspect changes and report compatibility.' },
-    deliverable: makeDeliverable({ result: { markdown: 'Platform checks passed.', recordedAtMs: now, sha256: 'a'.repeat(64) }, artifacts: [artifact.file] }),
+    deliverable: makeDeliverable({ result: { markdown: long ? report : 'Platform checks passed.', recordedAtMs: now, sha256: 'a'.repeat(64) }, artifacts: [artifact.file] }),
   })]));
   let message = {
     id: 'decision', senderWorkerId: 'node0', taskId: 'job0', createdAtMs: now - 1870000, readAtMs: null,
@@ -130,7 +136,7 @@ export function workspace(count, sample) {
         throw new Error('Activity request timed out.');
       }
       const total = duty && id === 'job0' ? 180 : 12;
-      const items = spans.slice(-total).map((item, i) => ({ ...item, seq: i + 1, roundNumber: total === 180 ? 20 : 3 }))
+      const items = activity.slice(-total).map((item, i) => ({ ...item, seq: i + 1, roundNumber: total === 180 ? 20 : 3 }))
         .slice(after ?? 0, (after ?? 0) + limit);
       const nextSeq = items.at(-1)?.seq ?? null;
       return { taskId: id, items, nextSeq, truncated: nextSeq != null && nextSeq < total };
@@ -139,10 +145,10 @@ export function workspace(count, sample) {
     listRoles: async () => ({ roles: [role] }),
     listSpaceGrants: async () => ({ grants: [] }),
     listSpaceMessages: async spaceId => ({ nextCursor: null, messages: empty ? [] : ['PR 42 ready', 'Check artifacts', 'Review PR 43'].map((markdown, i) => ({
-      id: `msg${i}`, spaceId, senderKind: 'task', taskId: 'job0', senderWorkerId: 'node0', markdown, createdAtMs: now - (i + 1) * 60000,
+      id: `msg${i}`, spaceId, senderKind: 'task', taskId: 'job0', senderWorkerId: 'node0', markdown: long && i === 0 ? link : markdown, createdAtMs: now - (i + 1) * 60000,
       mentions: [], deliveries: [], inInbox: false, visibility: 'space',
     })) }),
-    getDocument: async id => ({ id, spaceId: 'general', revision: 3, markdown: '## Release\n\nReview build 3', updatedAtMs: now, updatedBy: actor }),
+    getDocument: async id => ({ id, spaceId: 'general', revision: 3, markdown: long ? report : '## Release\n\nReview build 3', updatedAtMs: now, updatedBy: actor }),
     listDocumentRevisions: async () => ({ revisions: [2, 1].map(revision => ({
       revision, markdown: `## Release\n\nReview build ${revision}`, savedAtMs: now - (3 - revision) * 60000, updatedBy: actor,
     })) }),

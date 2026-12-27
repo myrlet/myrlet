@@ -746,6 +746,8 @@
 .token-tip { width: 210px; font-variant-numeric: tabular-nums; white-space: normal; }
 .triage-footer .card-prs { flex: none; }
 .atlas-group-head .atlas-group-title { flex: 1; max-width: none; min-width: 0; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+/* Expanded groups reserve one fixed-height heading above the first node. */
+.atlas-group-head > .atlas-group-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .atlas-group-head .atlas-rollup {
   display: inline-flex; align-items: center; gap: var(--space-3); margin-left: auto; flex: none; white-space: nowrap;
   font-size: clamp(var(--type-fact), calc(10px / var(--atlas-zoom, 1)), 16px);

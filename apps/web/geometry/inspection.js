@@ -253,3 +253,51 @@ await flow('micro', 'searchReset clearQuery escLayers copyDenied copyFeedback re
     () => window.lastCopy === 'Platform checks passed.' && document.querySelector('.toast-stack').innerText.includes('Copied Task Result'),
     'wrong result or missing feedback');
 });
+
+await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async check => {
+  await load('long');
+  await check('groupTitle', { panel: stage, cards: 6, hit: card('job0') }, () => {
+    const name = document.querySelector('[data-task-id=job0] :is(.triage-title,.atlas-compact-title)');
+    if (!(name?.title.length > 900)) return false;
+    if (document.querySelector('.atlas-compact-list')) return true;
+    const title = document.querySelector('.atlas-group-title');
+    const box = title.getBoundingClientRect();
+    const head = title.parentElement.getBoundingClientRect();
+    return title.title === name.title && box.top >= head.top - 1 && box.bottom <= head.bottom + 1;
+  }, 'long group label covers neighboring cards or missing full title');
+  await click(card('job0'));
+  const filter = 'select[aria-label="Filter Activity"]';
+  await ready(filter);
+  await page.snapshot();
+  await page.selectOption(filter, 'all');
+  await click('button[title="Switch to Waterfall timeline view"]');
+  await ready('.activity-wf-block');
+  await check('toolName', { panel: ['.activity-waterfall', '.activity-wf-inspector-head', '.activity-wf-block'], hit: close }, () => {
+    const name = document.querySelector('.activity-wf-inspector-head strong');
+    return name.title.length > 200 && name.title === name.textContent && name.getBoundingClientRect().height <= 3 * parseFloat(getComputedStyle(name).lineHeight) + 1 &&
+      document.querySelector('.activity-wf-block pre').innerText.includes('parameter_');
+  }, 'inspector name unbounded or long parameter missing');
+  await click('[role=tab]:has-text("Overview")');
+  await ready('.bench-result table');
+  await check('resultTable', { panel: ['.bench-result', '.bench-result .result-table-scroll'], hit: close }, () => {
+    const title = document.querySelector('.bench-context h2');
+    return title.title.length > 900 && document.querySelector('.bench-result td').textContent.length === 640 &&
+      document.querySelector('.bench-facts').getBoundingClientRect().bottom <= document.querySelector('.bench-split').getBoundingClientRect().bottom;
+  }, 'task facts pushed out of reader or long SHA missing');
+  await key('Escape');
+  await gone('.task-workbench');
+  await openDrawer('Space Chat', 'Space Chat');
+  await ready('.chat-toggle');
+  await click('.chat-toggle');
+  await check('longChat', { panel: [drawer, '.chat-prose'], hit: close },
+    () => !!document.querySelector('.chat-toggle[aria-expanded=true]') && document.querySelector('.chat-feed').innerText.includes('example.invalid'),
+    'long message not expandable');
+  await key('Escape');
+  await gone(drawer);
+  await openDrawer('Board and Memory', 'Board & Memory');
+  await ready('.docs-reader table');
+  await check('boardScroll', { panel: [drawer, '.docs-reader'], hit: [button('Revisions'), close] }, () => {
+    const scroll = document.querySelector('.docs-reader .result-table-scroll');
+    return scroll.querySelectorAll('td').length === 2 && (scroll.scrollWidth <= scroll.clientWidth + 1 || getComputedStyle(scroll).overflowX === 'auto');
+  }, 'wide document table lost its own scroll surface');
+});
