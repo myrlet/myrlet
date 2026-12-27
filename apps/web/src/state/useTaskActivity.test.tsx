@@ -7,6 +7,7 @@
  */
 
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../api/client";
@@ -346,6 +347,35 @@ describe("useTaskActivity paging", () => {
     });
     expect(textOf(result.current.items[0])).toBe("new");
   });
+});
+
+it("does not page a previous Task range during a pre-reset selection callback", async () => {
+  const client = pagingClient([messageItem(1, "old")]);
+  const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>(async () =>
+    activityPage([messageItem(1, "old")], 1),
+  );
+  client.getTaskActivity = getTaskActivity;
+  const clientRef = { current: client };
+  const view = renderHook(
+    ({ taskId }: { taskId: string }) => {
+      const state = useTaskActivity({ taskId, clientRef });
+      useLayoutEffect(() => {
+        if (taskId === "t2") void state.loadMore();
+      }, [state.loadMore, taskId]);
+      return state;
+    },
+    { initialProps: { taskId: "t1" } },
+  );
+
+  await act(async () => {
+    await view.result.current.retry();
+  });
+  expect(view.result.current.items.map((entry) => entry.seq)).toEqual([1]);
+  getTaskActivity.mockClear();
+
+  view.rerender({ taskId: "t2" });
+  expect(getTaskActivity).not.toHaveBeenCalled();
+  expect(view.result.current.items).toEqual([]);
 });
 
 it("batches history reads without losing a late item, a correction or the partial cursor", async () => {

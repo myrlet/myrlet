@@ -130,7 +130,15 @@ export function useTaskActivity({
         return;
       }
       const previous = loadedRef.current;
-      const usablePrevious = previous !== null && previous.client === client ? previous : null;
+      // A layout/effect callback for a newly selected Task can run before the
+      // reset effect below. Never let that callback page or refresh against the
+      // previous Task's range.
+      const usablePrevious =
+        previous !== null &&
+        previous.client === client &&
+        previous.taskId === requestTaskId
+          ? previous
+          : null;
       if (mode === "more" && (usablePrevious === null || usablePrevious.nextAfter === null)) {
         return;
       }
