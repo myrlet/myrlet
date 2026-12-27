@@ -310,6 +310,8 @@ fn swap_into_target(
 ) -> Result<(), RestoreError> {
     let mut backup_temp = TempDirHandle::create(parent, ".myrlet-restore-backup-")?;
     let backup_dir = backup_temp.dir();
+    // Persist the backup directory name before moving old target entries into it.
+    parent.sync_all()?;
     let mut installed: Vec<OsString> = Vec::new();
 
     let result = (|| -> Result<(), RestoreError> {

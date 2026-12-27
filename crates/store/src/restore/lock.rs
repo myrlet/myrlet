@@ -59,23 +59,24 @@ impl TargetLock {
                 )));
             }
         }
-        if metadata.uid() != uid || metadata.gid() != gid {
-            chown_fd(&file, uid, gid)?;
-        }
-        file.set_len(0)?;
-        file.seek(SeekFrom::Start(0))?;
-        file.write_all(format!("{}\n", std::process::id()).as_bytes())?;
-        let updated = file.metadata()?;
-        if updated.nlink() != 1 {
-            return Err(RestoreError::Lock(
-                "target hub.lock gained a hard link during restore".into(),
-            ));
-        }
-        verify_lock_entry(target, &updated)?;
-        Ok(Self { file })
+        let mut lock = Self { file };
+        lock.write_pid(target, uid, gid)?;
+        Ok(lock)
     }
 
-    /// Confirm the opened lock descriptor is still the directory's single-link lock entry.
+    fn write_pid(&mut self, target: &DirHandle, uid: u32, gid: u32) -> Result<(), RestoreError> {
+        // The directory entry could have changed between open and acquiring the lock.
+        self.verify(target)?;
+        let metadata = self.file.metadata()?;
+        if metadata.uid() != uid || metadata.gid() != gid {
+            chown_fd(&self.file, uid, gid)?;
+        }
+        self.file.set_len(0)?;
+        self.file.seek(SeekFrom::Start(0))?;
+        writeln!(self.file, "{}", std::process::id())?;
+        self.verify(target)
+    }
+
     pub(super) fn verify(&self, target: &DirHandle) -> Result<(), RestoreError> {
         let metadata = self.file.metadata()?;
         if metadata.nlink() != 1 {
@@ -103,4 +104,22 @@ fn verify_lock_entry(target: &DirHandle, metadata: &Metadata) -> Result<(), Rest
         ));
     }
     Ok(())
+}
+
+#[test]
+fn replaced_lock_is_rejected_before_writing_the_pid() {
+    let root = tempfile::tempdir().unwrap();
+    let target = DirHandle::open(root.path()).unwrap();
+    let path = root.path().join(HUB_LOCK_NAME);
+    let mut file = open_new_or_existing_lock(&target, HUB_LOCK_NAME).unwrap();
+    file.write_all(b"preserve").unwrap();
+    file.try_lock().unwrap();
+    let old = root.path().join("previous");
+    std::fs::rename(&path, &old).unwrap();
+    std::fs::write(&path, b"replacement").unwrap();
+    let meta = file.metadata().unwrap();
+    let mut lock = TargetLock { file };
+    assert!(lock.write_pid(&target, meta.uid(), meta.gid()).is_err());
+    assert_eq!(std::fs::read(old).unwrap(), b"preserve");
+    assert_eq!(std::fs::read(path).unwrap(), b"replacement");
 }

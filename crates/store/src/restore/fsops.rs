@@ -287,7 +287,8 @@ impl DirHandle {
                 child.chown_tree(uid, gid)?;
             }
         }
-        Ok(())
+        // Persist staged directory entries bottom-up before the swap.
+        self.sync_all()
     }
 
     pub(super) fn entry_stat(&self, name: &OsStr) -> io::Result<EntryStat> {

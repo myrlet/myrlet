@@ -389,6 +389,32 @@ fn foreign_sqlite_bytes() -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+#[test]
+fn duplicate_files_and_links_are_rejected_without_replacing_the_target() {
+    let root = tempfile::tempdir().unwrap();
+    let target = new_target(root.path(), "existing");
+    let existing = target.join("hub.yaml");
+    std::fs::write(&existing, b"original").unwrap();
+    let archive = root.path().join("invalid.tar.gz");
+    write_raw_entries(&archive, &[("hub.yaml", b"one"), ("hub.yaml", b"two")]);
+    assert!(
+        matches!(restore_backup(&archive, &target, true), Err(RestoreError::InvalidArchive(message)) if message.contains("duplicate"))
+    );
+    let file = std::fs::File::create(&archive).unwrap();
+    let mut builder = tar::Builder::new(GzEncoder::new(file, Compression::default()));
+    let mut link = tar::Header::new_gnu();
+    link.set_entry_type(tar::EntryType::Symlink);
+    link.set_size(0);
+    builder
+        .append_link(&mut link, "hub.yaml", "hub.sqlite")
+        .unwrap();
+    builder.into_inner().unwrap().finish().unwrap();
+    assert!(
+        matches!(restore_backup(&archive, &target, true), Err(RestoreError::InvalidArchive(message)) if message.contains("regular file"))
+    );
+    assert_eq!(std::fs::read(existing).unwrap(), b"original");
+}
+
 #[tokio::test]
 async fn a_corrupt_gzip_trailer_is_rejected() {
     let root = tempfile::tempdir().unwrap();
@@ -546,6 +572,23 @@ async fn restored_tree_preserves_the_target_directories_owner() {
 /// Root-only check for the documented service-account deployment flow.
 #[tokio::test]
 async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
+    // Re-enter this test as the service account in a separate process. Dropping UID in
+    // the multi-threaded parent test process would affect unrelated tests.
+    if let Some(target) = std::env::var_os("MYRLET_TEST_RESTORED_SERVICE_DIR") {
+        // SAFETY: geteuid only reads the current process credential.
+        assert_eq!(unsafe { libc::geteuid() }, 65_534);
+        let target = std::path::PathBuf::from(target);
+        let _lock = InstanceLock::acquire(&target.join("hub.lock")).unwrap();
+        let store = HubStore::open(&target.join("hub.sqlite")).unwrap();
+        assert!(store
+            .list_spaces()
+            .await
+            .unwrap()
+            .spaces
+            .iter()
+            .any(|s| s.id.as_str() == "restore-test"));
+        return;
+    }
     // SAFETY: geteuid takes no arguments and only reads the current process credential.
     if unsafe { libc::geteuid() } != 0 {
         return;
@@ -573,15 +616,13 @@ async fn root_restore_preserves_a_non_root_service_owner_and_lock_access() {
         assert_eq!(metadata.gid(), service_uid, "{}", path.display());
     }
     use std::os::unix::process::CommandExt;
-    let status = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg(
-            "test -r \"$1/hub.sqlite\" && test -r \"$1/hub.yaml\" && \
-             if command -v flock >/dev/null 2>&1; then \
-             flock -n \"$1/hub.lock\" true; else test -w \"$1/hub.lock\"; fi",
-        )
-        .arg("sh")
-        .arg(&target)
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "root_restore_preserves_a_non_root_service_owner_and_lock_access",
+        ])
+        .env_clear()
+        .env("MYRLET_TEST_RESTORED_SERVICE_DIR", &target)
         .uid(service_uid)
         .gid(service_uid)
         .status()
