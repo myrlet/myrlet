@@ -16,7 +16,7 @@ use protocol::{
 };
 
 use crate::access::Coordinator;
-use crate::archive::{ArchiveDownload, ArchiveFile};
+use crate::archive::ArchiveFile;
 use crate::deliverable::ArtifactDownload;
 use crate::{
     activity, archive, bundle, capability, claim, commands, deliverable, reads, scoped,
@@ -306,7 +306,7 @@ impl HubStore {
     pub async fn read_archive(
         &self,
         task_id: TaskId,
-    ) -> Result<Option<ArchiveDownload>, StoreError> {
+    ) -> Result<Option<archive::ArchiveDownload>, StoreError> {
         let Some(archive) = self.open_archive(task_id).await? else {
             return Ok(None);
         };
