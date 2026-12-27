@@ -578,6 +578,7 @@ async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries(
         assert_eq!(response["error"]["code"], EVENT_ERROR_FORBIDDEN, "{method}");
     }
 
+    enroll_worker(&test.state.store, ADMIN_WORKER_ID).await;
     let secret = signing_secret(7);
     let valid = subscribe_params(
         "inbox.attention_required",
