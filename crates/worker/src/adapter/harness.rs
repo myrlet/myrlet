@@ -419,14 +419,11 @@ impl ExecutorAdapter for HarnessCliAdapter {
             return RecoveryOutcome::Live;
         };
         self.sessions.start_recovered(NativeResume {
-            harness: self.kind.harness(),
             task_id: record.task_id.clone(),
             execution_ref,
             stdin: ControlInput::Shim(client),
             phase,
             events_path: record.events_path(),
-            task_dir: record.task_dir.clone(),
-            completion_policy,
             runner: self.runner.clone(),
             lifecycle: Some(request.lifecycle),
             activity_boundaries: request.activity_boundaries,

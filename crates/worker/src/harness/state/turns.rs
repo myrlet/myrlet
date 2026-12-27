@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use protocol::CompletionPolicy;
+use protocol::{CompletionPolicy, ControlOutcome, ControlReason};
 
 use super::{
-    anticipated_correlation, Action, Call, Command, InFlight, Machine, Purpose, Timer, CLOSE_GRACE,
+    anticipated_correlation, Action, Call, Command, InFlight, Machine, Op, Purpose, Timer,
+    CLOSE_GRACE,
 };
 
 impl Machine {
@@ -174,5 +175,51 @@ impl Machine {
             },
             text,
         );
+    }
+
+    pub(super) fn on_steer_consumed(&mut self, op: Op) {
+        self.pending_steers.remove(&op);
+        // Mark an in-flight (for example timed-out) Steer consumed as well, so a delayed
+        // acceptance response cannot re-arm a pending entry for already consumed input.
+        if let Some(flight) = self.inflight.get_mut(&op) {
+            if matches!(flight.purpose, Purpose::Steer { .. }) {
+                flight.consumed = true;
+            }
+        }
+        // Consumption may arrive just before the next native turn's start record (Claude
+        // Code emits command_lifecycle before system/init). Never settle the Round from
+        // consumption alone while the turn is not active.
+    }
+
+    pub(super) fn on_steer_cancelled(&mut self, op: Op) {
+        self.pending_steers.remove(&op);
+        if let Some(InFlight {
+            purpose: Purpose::Steer { call },
+            ..
+        }) = self.inflight.get(&op)
+        {
+            let call = *call;
+            self.inflight.remove(&op);
+            self.reply(
+                call,
+                ControlOutcome::Rejected,
+                Some(ControlReason::NoActiveTurn),
+            );
+        }
+        self.advance();
+    }
+
+    /// Withdraw Pi's stale native queue through a tracked command whose success or
+    /// explicit empty-queue evidence is required before pending state is cleared or Idle is
+    /// released. One cleanup is enough while another is already outstanding.
+    pub(super) fn withdraw_stale_queue(&mut self) {
+        if self
+            .inflight
+            .values()
+            .any(|flight| matches!(flight.purpose, Purpose::CleanupQueue))
+        {
+            return;
+        }
+        self.issue(Purpose::CleanupQueue, Command::ClearQueue);
     }
 }

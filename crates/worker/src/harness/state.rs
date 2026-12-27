@@ -13,12 +13,9 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use protocol::{
-    CompletionPolicy, ControlAnswer, ControlOperation, ControlOutcome, ControlReason,
-    RoundEndReason, TaskControlPayload, NATIVE_CONTROL_BOUND_MS,
-};
+use protocol::{CompletionPolicy, NATIVE_CONTROL_BOUND_MS};
 
-use super::recent::{Fingerprint, Recent, Registered};
+use super::recent::Recent;
 
 /// Bound for one native command response.
 pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
@@ -40,6 +37,8 @@ const _: () = assert!(STAGED_LOAD_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as
 
 mod control;
 mod handlers;
+mod requests;
+mod rounds;
 mod settlement;
 mod timers;
 mod turns;
@@ -275,50 +274,6 @@ impl Machine {
         self.take()
     }
 
-    /// Apply one control request. Its answer is an [`Action::Reply`] for `call`, now or once
-    /// the native outcome is observed.
-    pub fn control(&mut self, call: Call, request: &TaskControlPayload) -> Vec<Action> {
-        // A close or interrupt carries no message; its empty fingerprint can never match an
-        // append, so reusing an ID across operations is detected as a reused request.
-        let fingerprint = Fingerprint {
-            operation: request.operation,
-            message: request.message.clone().unwrap_or_default(),
-            after_round: request.after_round,
-        };
-        // Registered before any native write, so a repeat can never apply twice.
-        let early = match self.recent.register(&request.request_id, fingerprint) {
-            Registered::Fresh => None,
-            Registered::Answered(answer) => Some(answer),
-            Registered::InFlight => Some(self.answer(
-                ControlOutcome::Uncertain,
-                Some(ControlReason::RequestInFlight),
-                running_correlation(self.open_round),
-            )),
-            Registered::Reused => Some(self.answer(
-                ControlOutcome::Rejected,
-                Some(ControlReason::RequestIdReused),
-                running_correlation(self.open_round),
-            )),
-        };
-        if let Some(answer) = early {
-            self.out.push(Action::Reply { call, answer });
-            return self.take();
-        }
-        match request.operation {
-            ControlOperation::Append => {
-                self.on_append(
-                    call,
-                    &request.request_id,
-                    request.message.clone().unwrap_or_default(),
-                    request.after_round,
-                );
-            }
-            ControlOperation::Interrupt => self.on_interrupt(call, &request.request_id),
-            ControlOperation::Close => self.on_close(call, &request.request_id),
-        }
-        self.take()
-    }
-
     /// Apply one decoded native observation.
     pub fn native(&mut self, event: Native) -> Vec<Action> {
         if !self.ended {
@@ -415,58 +370,6 @@ impl Machine {
         }
     }
 
-    fn on_steer_consumed(&mut self, op: Op) {
-        self.pending_steers.remove(&op);
-        // Mark an in-flight (for example timed-out) Steer consumed as well, so a delayed
-        // acceptance response cannot re-arm a pending entry for already consumed input.
-        if let Some(flight) = self.inflight.get_mut(&op) {
-            if matches!(flight.purpose, Purpose::Steer { .. }) {
-                flight.consumed = true;
-            }
-        }
-        // Consumption may arrive just before the next native turn's start record (Claude
-        // Code emits command_lifecycle before system/init). Never settle the Round from
-        // consumption alone while the turn is not active.
-    }
-
-    fn on_steer_cancelled(&mut self, op: Op) {
-        self.pending_steers.remove(&op);
-        let call = match self.inflight.get_mut(&op) {
-            Some(flight) if matches!(flight.purpose, Purpose::Steer { .. }) => {
-                let call = match &flight.purpose {
-                    Purpose::Steer { call } => *call,
-                    _ => unreachable!(),
-                };
-                flight.timed_out = true;
-                Some(call)
-            }
-            _ => None,
-        };
-        if let Some(call) = call {
-            self.inflight.remove(&op);
-            self.reply(
-                call,
-                ControlOutcome::Rejected,
-                Some(ControlReason::NoActiveTurn),
-            );
-        }
-        self.advance();
-    }
-
-    /// Withdraw Pi's stale native queue through a tracked command whose success or
-    /// explicit empty-queue evidence is required before pending state is cleared or Idle is
-    /// released. One cleanup is enough while another is already outstanding.
-    pub(super) fn withdraw_stale_queue(&mut self) {
-        if self
-            .inflight
-            .values()
-            .any(|flight| matches!(flight.purpose, Purpose::CleanupQueue))
-        {
-            return;
-        }
-        self.issue(Purpose::CleanupQueue, Command::ClearQueue);
-    }
-
     /// Whether an explicitly tracked child agent still blocks Round settlement.
     pub(super) fn children_pending(&self) -> bool {
         self.active_children > 0
@@ -484,209 +387,6 @@ impl Machine {
             && !self.close_requested
             && !self.control_lost
             && self.pending_interrupt.is_none()
-    }
-
-    fn answer(
-        &self,
-        outcome: ControlOutcome,
-        reason: Option<ControlReason>,
-        correlation: Correlation,
-    ) -> ControlAnswer {
-        ControlAnswer {
-            outcome,
-            reason,
-            round_number: correlation.round_number,
-            starts_round: correlation.starts_round,
-        }
-    }
-
-    /// Answer `call` once and record the answer for a repeated request ID.
-    fn reply(&mut self, call: Call, outcome: ControlOutcome, reason: Option<ControlReason>) {
-        let Some(pending) = self.calls.remove(&call) else {
-            return;
-        };
-        let answer = self.answer(outcome, reason, pending.correlation);
-        self.recent.record(&pending.request_id, answer.clone());
-        self.out.push(Action::Reply { call, answer });
-    }
-
-    fn reply_delivery_unknown(&mut self, call: Call) {
-        self.reply(
-            call,
-            ControlOutcome::Uncertain,
-            Some(ControlReason::NativeDeliveryUnknown),
-        );
-    }
-
-    fn issue(&mut self, purpose: Purpose, command: Command) {
-        self.next_op += 1;
-        let op = self.next_op;
-        self.inflight.insert(
-            op,
-            InFlight {
-                purpose,
-                timed_out: false,
-                consumed: false,
-                staged: false,
-            },
-        );
-        self.out.push(Action::Native { op, command });
-    }
-
-    /// Whether the execution is genuinely usable idle and the anticipated Round is `number`.
-    fn idle_anticipates(&self, number: u32) -> bool {
-        self.is_usable_idle() && self.next_round == number
-    }
-
-    /// Whether an `afterRound` guard matches what this execution can actually accept now.
-    ///
-    /// The guard never infers from a stale prior idle: a message that starts a new Round must
-    /// name the Round it expects to follow, and a message into the running Round must name
-    /// that running Round.
-    fn guard_matches(&self, after_round: Option<u32>) -> bool {
-        match (after_round, self.open_round) {
-            (None, _) => true,
-            // `afterRound == current`: append into the Round that is genuinely running.
-            (Some(guard), Some(open)) => guard == open,
-            // `afterRound == last settled`: only a genuine usable idle anticipates the next.
-            (Some(guard), None) => self.idle_anticipates(guard.saturating_add(1)),
-        }
-    }
-
-    /// Open the next Round before the currently observed evidence record begins.
-    fn ensure_round(&mut self) {
-        if self.open_round.is_some()
-            || self.ended
-            || !self.turn_active && self.native_queued == 0
-            || (self.next_round > 1 && self.pending_idle_request.is_none())
-        {
-            return;
-        }
-        let number = self.next_round;
-        self.next_round = self.next_round.saturating_add(1);
-        self.interrupted_idle = false;
-        self.open_round = Some(number);
-        let request_id = self.pending_idle_request.take();
-        self.pending_idle_op = None;
-        self.out.push(Action::Lifecycle {
-            event: protocol::LifecycleEvent::Begin {
-                round_number: number,
-                request_id,
-            },
-            end_offset: self.span.start,
-        });
-    }
-
-    /// Remember native text and usage for the open Round. Neither opens nor settles it.
-    fn note(&mut self, text: Option<String>, usage: Option<protocol::Usage>) {
-        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
-            self.captured_text = Some(crate::activity::bounded(
-                text,
-                protocol::MAX_OUTPUT_TEXT_BYTES,
-            ));
-        }
-        if let Some(usage) = usage {
-            self.captured_usage.accumulate(&usage);
-        }
-    }
-
-    /// End the open Round at the end of the record that drained the work.
-    fn settle_round(&mut self, reason: RoundEndReason) {
-        let Some(number) = self.open_round.take() else {
-            return;
-        };
-        self.pending_idle_request = None;
-        self.active_children = 0;
-        let text = self.captured_text.take();
-        let usage = std::mem::take(&mut self.captured_usage);
-        let usage = (usage != protocol::Usage::default()).then_some(usage);
-        if text.is_some() || usage.is_some() {
-            self.out.push(Action::RoundFacts { text, usage });
-        }
-        self.out.push(Action::Lifecycle {
-            event: protocol::LifecycleEvent::Settle {
-                round_number: number,
-                reason,
-            },
-            end_offset: self.span.end,
-        });
-    }
-
-    /// Publish the one Closing transition exactly once, before the caller is woken or any
-    /// termination begins. Close, control loss and reconciliation all converge here.
-    fn announce_closing(&mut self) {
-        if self.closing_announced || self.ended {
-            return;
-        }
-        self.closing_announced = true;
-        self.out.push(Action::Lifecycle {
-            event: protocol::LifecycleEvent::Closing,
-            end_offset: self.span.end,
-        });
-    }
-
-    /// A conclusively rejected input that started no Round leaves the execution idle without
-    /// inventing a boundary. Only the op that still owns the anticipated Round may reject it;
-    /// a stale no-run for an older input never clears a newer anticipation.
-    fn reject_idle(&mut self, op: Op, request_id: Option<String>) {
-        if self.pending_idle_op != Some(op) {
-            return;
-        }
-        self.pending_idle_request = None;
-        self.pending_idle_op = None;
-        // A latched Close already moved the Task to closing; a late no-run must not report a
-        // return to idle.
-        if self.close_requested || self.closing || self.ended {
-            return;
-        }
-        if let Some(request_id) = request_id {
-            self.out.push(Action::Lifecycle {
-                event: protocol::LifecycleEvent::Rejected {
-                    request_id: Some(request_id),
-                },
-                end_offset: self.span.end,
-            });
-        }
-    }
-
-    /// A definitive no-run for the startup prompt: the execution stays usable idle with no
-    /// Round. Auto retains its settlement behavior; manual stays available for the next
-    /// explicit Append.
-    fn no_run(&mut self) {
-        if !self.close_requested {
-            self.out.push(Action::Lifecycle {
-                event: protocol::LifecycleEvent::Rejected { request_id: None },
-                end_offset: self.span.end,
-            });
-        }
-        self.turn_active = false;
-        self.turn_ready = false;
-        self.optimistic_prompt = None;
-        self.advance();
-    }
-
-    /// The active turn is the one `op`'s prompt optimistically started and no native record
-    /// has reconciled: only this prompt may release it.
-    fn owns_turn(&self, op: Op) -> bool {
-        self.optimistic_prompt == Some(op)
-    }
-
-    /// Native evidence (a turn-start record or a settlement) has reconciled the optimistic
-    /// turn, so a later response for that prompt no longer owns it.
-    fn corroborate_turn(&mut self, op: Op) {
-        if self.optimistic_prompt == Some(op) {
-            self.optimistic_prompt = None;
-        }
-    }
-
-    /// Release the optimistic turn only when `op` still owns it; an older response must never
-    /// clear the state of a newer turn.
-    fn release_owned_turn(&mut self, op: Op) {
-        if self.optimistic_prompt == Some(op) {
-            self.optimistic_prompt = None;
-            self.turn_active = false;
-            self.turn_ready = false;
-        }
     }
 }
 
