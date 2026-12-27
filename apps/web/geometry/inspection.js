@@ -190,7 +190,7 @@ await flow('filtered', 'mapFilter mapDrag', async check => {
   await check('mapDrag', { panel: '.atlas-minimap', hit: '.atlas-minimap-body', drag: { left, distance: 10 } });
 });
 
-await flow('micro', 'searchReset clearQuery escLayers copyDenied copyFeedback returnCurrent copyResult', async check => {
+await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied copyFeedback returnCurrent copyResult copyStream', async check => {
   await load('duty');
   await click(card('job0'));
   const filter = 'select[aria-label="Filter Activity"]';
@@ -205,6 +205,13 @@ await flow('micro', 'searchReset clearQuery escLayers copyDenied copyFeedback re
     await page.fill(input, 'read 1121');
     await wait(() => document.querySelectorAll('.log-line').length === 1);
   };
+  await search();
+  await key('Tab');
+  await wait(() => document.activeElement.ariaLabel === 'Reset Activity search and filter');
+  await key('Escape');
+  await check('escapeReset', { panel: '.activity-search-full', hit: input, focus: input }, () =>
+    !document.activeElement.value && document.querySelector('select[aria-label="Filter Activity"]').value === 'tools',
+    'Escape on Reset closed the reader or cleared the filter');
   await search();
   await btn('Reset Activity search and filter');
   await check('searchReset', { panel: '.activity-search-full', hit: input, focus: input },
@@ -252,6 +259,19 @@ await flow('micro', 'searchReset clearQuery escLayers copyDenied copyFeedback re
   await check('copyResult', { panel: '.bench-result', hit: close },
     () => window.lastCopy === 'Platform checks passed.' && document.querySelector('.toast-stack').innerText.includes('Copied Task Result'),
     'wrong result or missing feedback');
+  await click('[role=tab]:has-text("Activity")');
+  await ready(filter);
+  await page.snapshot();
+  await page.selectOption(filter, 'all');
+  await btn('Search Activity');
+  await ready(input);
+  await search();
+  await click('.log-line');
+  await ready('.activity-io-copy');
+  await click('.activity-io-copy[aria-label="Copy input"]');
+  await check('copyStream', { panel: '.toast-stack', hit: '.toast-dismiss' }, () =>
+    window.lastCopy === 'sample 1120' && document.querySelector('.toast-stack').innerText.includes('Copied Tool input') &&
+    !document.querySelector('.activity-io-copy').innerText.includes('Copied'), 'stream payload or notice changed');
 });
 
 await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async check => {
@@ -294,10 +314,24 @@ await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async
     'long message not expandable');
   await key('Escape');
   await gone(drawer);
+  // The drawer covers the stage on narrow screens. Sample during its entrance,
+  // not just after settling, to catch a transient strip of horizontal overflow.
+  if (width <= 768) await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const panel = document.querySelector('.workspace-drawer.docs-pane');
+      if (!panel) return;
+      observer.disconnect();
+      const root = document.querySelector('.workspace-root');
+      window.drawerEntryWidth = root.scrollWidth;
+      window.drawerEntryLeft = panel.getBoundingClientRect().left;
+    });
+    observer.observe(document.querySelector('.workspace-stage'), { childList: true, subtree: true });
+  });
   await openDrawer('Board and Memory', 'Board & Memory');
   await ready('.docs-reader table');
   await check('boardScroll', { panel: [drawer, '.docs-reader'], hit: [button('Revisions'), close] }, () => {
     const scroll = document.querySelector('.docs-reader .result-table-scroll');
+    if (innerWidth <= 768 && !(window.drawerEntryWidth <= innerWidth + 1 && Math.abs(window.drawerEntryLeft) <= 1)) return false;
     return scroll.querySelectorAll('td').length === 2 && (scroll.scrollWidth <= scroll.clientWidth + 1 || getComputedStyle(scroll).overflowX === 'auto');
-  }, 'wide document table lost its own scroll surface');
+  }, 'drawer overflow during entry or missing local table scroll');
 });

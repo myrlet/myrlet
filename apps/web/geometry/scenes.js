@@ -64,7 +64,8 @@ async function load(sample = 'desk') {
     throw new Error(`Expected ${width}x${height} at DPR ${zoom}; got ${metrics}`);
   }
   await page.snapshot();
-  await ready(sample === 'trace' ? '.span-directory' : sample === 'workers' ? '.fleet-fold' : compact ? '.atlas-compact-row' : '.atlas-node');
+  const surfaces = { cold: '.session-restoring', empty: '.atlas-empty', trace: '.span-directory', workers: '.fleet-fold' };
+  await ready(surfaces[sample] ?? (compact ? '.atlas-compact-row' : '.atlas-node'));
   await settle();
 }
 

@@ -30,7 +30,7 @@ const all = selector => [...document.querySelectorAll(selector)];
 const one = selector => document.querySelector(selector);
 const show = box => [box.x, box.y, box.width, box.height].map(Math.round).join(',');
 
-export function audit({ width, theme, panel, hit, text, icons, cards, axis, motion, focus, stableY, visibleRows, drag, typography }) {
+export function audit({ width, theme, shell = '.workspace-root', panel, hit, text, icons, cards, axis, motion, focus, stableY, visibleRows, drag, typography }) {
   const errors = [];
   let checks = 0;
   function check(pass, selector, reason) {
@@ -45,7 +45,7 @@ export function audit({ width, theme, panel, hit, text, icons, cards, axis, moti
   check(!window.faults.length, 'window', [...new Set(window.faults)].join('; '));
   check(innerWidth === width && document.documentElement.dataset.theme === theme, 'html', `got ${innerWidth}/${document.documentElement.dataset.theme}`);
   check(!performance.getEntriesByType('resource').some(e => new URL(e.name).pathname.startsWith('/v1/')), 'network', 'Hub request');
-  for (const selector of ['html', 'body', '#root', '.workspace-root', ...[panel].flat()]) {
+  for (const selector of ['html', 'body', '#root', shell, ...[panel].flat()]) {
     for (const el of required(selector)) {
       const box = rect(el);
       check(box.width && box.height && box.left >= -1 && box.right <= width + 1, selector, `viewport bounds [${show(box)}]`);
