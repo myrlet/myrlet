@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { InboxMessage, InboxPage } from "../api/types";
+import { deferred } from "../test/fixtures";
 import { useInbox } from "./useInbox";
 
 afterEach(cleanup);
@@ -18,6 +19,93 @@ function mount(client: HubClient) {
   return { fail, ...renderHook(({ session, revision }) => useInbox(session, revision, true, fail),
     { initialProps: { session: client as HubClient | null, revision: 0 } }) };
 }
+
+const older: InboxMessage = { ...message("old"), decision: { choices: [] } };
+const answered: InboxMessage = {
+  ...older,
+  answer: {
+    text: "yes", answeredAtMs: 10, answeredBy: { kind: "admin" },
+    appendResult: { taskId: older.taskId, requestId: "reply", operation: "append", outcome: "accepted", startsRound: false },
+  },
+};
+
+function mountPinned(client: HubClient) {
+  const fail = vi.fn();
+  vi.spyOn(client, "listInbox").mockResolvedValue(page("a", "older"));
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  return renderHook((revision: number) => useInbox(client, revision, true, fail, older.id), { initialProps: 0 });
+}
+
+it("rereads a pinned decision on Inbox invalidation without dropping it during the read", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const refresh = deferred<InboxMessage>();
+  const read = vi.spyOn(client, "getInboxMessage").mockResolvedValueOnce(older).mockReturnValueOnce(refresh.promise);
+  const { result, rerender } = mountPinned(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+  rerender(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(result.current.messages[0]).toEqual(older);
+  await act(async () => refresh.resolve(answered));
+  expect(result.current.messages[0]).toEqual(answered);
+});
+
+it.each(["answer", "withdraw"] as const)("immediately applies a pinned %s and fences stale point reads", async operation => {
+  const client = new HubClient({ baseUrl: "" });
+  const stale = deferred<InboxMessage>();
+  const read = vi.spyOn(client, "getInboxMessage")
+    .mockResolvedValueOnce(older).mockReturnValueOnce(stale.promise).mockResolvedValue(older);
+  const withdrawn = { ...older, withdrawnAtMs: 20 };
+  vi.spyOn(client, "answerInboxMessage").mockResolvedValue(answered);
+  vi.spyOn(client, "withdrawInboxMessage").mockResolvedValue(withdrawn);
+  const { result, rerender } = mountPinned(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+  rerender(1);
+  await act(async () => {
+    const ok = operation === "answer"
+      ? await result.current.answerMessage(older, { text: "yes" })
+      : await result.current.withdrawMessage(older);
+    expect(ok).toBe(true);
+  });
+  const updated = operation === "answer" ? answered : withdrawn;
+  expect(result.current.messages[0]).toEqual(updated);
+  expect(read.mock.calls[1][1]?.aborted).toBe(true);
+  await act(async () => stale.resolve(older));
+  expect(result.current.messages[0]).toEqual(updated);
+});
+
+it("never shows a pending form from a list read started before the answer committed", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const stale = deferred<InboxPage>();
+  const reload = deferred<InboxPage>();
+  const original = { messages: [older], nextCursor: null };
+  vi.spyOn(client, "listInbox").mockResolvedValueOnce(original).mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(reload.promise);
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  vi.spyOn(client, "answerInboxMessage").mockResolvedValue(answered);
+  const { result, rerender } = mount(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+  rerender({ session: client, revision: 1 });
+  await act(async () => { await result.current.answerMessage(older, { text: "yes" }); });
+  await act(async () => stale.resolve(original));
+  expect(result.current.messages[0]).toEqual(answered);
+  await act(async () => reload.resolve({ messages: [answered], nextCursor: null }));
+  expect(result.current.loading).toBe(false);
+});
+
+it("does not report an aborted answer as successful after unmount", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const response = deferred<InboxMessage>();
+  vi.spyOn(client, "getInboxMessage").mockResolvedValue(older);
+  const write = vi.spyOn(client, "answerInboxMessage").mockReturnValue(response.promise);
+  const { result, unmount } = mountPinned(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+  let submitted!: Promise<boolean>;
+  act(() => { submitted = result.current.answerMessage(older, { text: "yes" }); });
+  unmount();
+  expect(write.mock.calls[0][3]?.aborted).toBe(true);
+  response.resolve(answered);
+  expect(await submitted).toBe(false);
+});
 
 it("keeps the last visible message across live insertions and short pages", async () => {
   const client = new HubClient({ baseUrl: "" });

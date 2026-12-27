@@ -1008,6 +1008,48 @@ async fn activity_from_a_successful_submit_survives_an_identity_write_failure() 
     running.stop().await;
 }
 
+/// The shim exited without a ready line. Its exit is not proof that no Harness launched.
+#[tokio::test(flavor = "multi_thread")]
+async fn lost_shim_ready_keeps_the_registered_slot_uncertain() {
+    use execution::{shim::ShimProgram, HarnessCliAdapter, HarnessKind};
+
+    const TASK: &str = "QFQRDA5W964XHN5D";
+    let mut hub = support::start_with_claude_executor().await;
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/sh"),
+        ExecutorKind::Claude,
+        Arc::new(HarnessCliAdapter::with_args_and_shim(
+            HarnessKind::Claude,
+            Some("/bin/sh".into()),
+            Vec::new(),
+            ShimProgram::Binary("/bin/true".into()),
+        )),
+    );
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    wait_for_task(&running.home, TASK).await;
+
+    // Cancel waits for admission to finish, so we're observing the post-handshake state.
+    hub.send_frame(hub.cancel_frame(TASK));
+    let answer = wait_for_frame(&mut hub, "task.cancelled", Duration::from_secs(5))
+        .await
+        .expect("cancel answer");
+    assert_eq!(answer["payload"]["state"], "uncertain");
+    let record = support::stored_record(&running.home, TASK).unwrap();
+    assert!(record.execution_ref.is_none());
+    assert!(record.submit_error.is_none());
+    assert!(record.lifecycle.head().is_none());
+    assert!(record.finish.is_none());
+    assert!(!record.group_observed_gone);
+    assert_eq!(
+        support::occupied_slots(&running.home),
+        [SlotId::new("slot-1")]
+    );
+    running.stop().await;
+}
+
 /// A post-registration `submit()` failure does not strand the Task: the Worker records the
 /// start failure, reports a zero-round terminated diagnostic before Finish, releases the
 /// Slot, and never uploads a fabricated Activity `seq 0`.

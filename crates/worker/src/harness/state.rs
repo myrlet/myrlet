@@ -229,7 +229,7 @@ impl Machine {
     pub fn resume(
         profile: Profile,
         completion_policy: CompletionPolicy,
-        started: bool,
+        closing_announced: bool,
         open_round: Option<u32>,
         next_round: u32,
         turn_active: bool,
@@ -237,15 +237,31 @@ impl Machine {
         active_children: usize,
     ) -> Self {
         let mut machine = Self::new(profile, completion_policy);
-        machine.started = started;
+        machine.started = true;
+        machine.closing_announced = closing_announced;
+        machine.close_requested = closing_announced;
         machine.open_round = open_round;
         machine.next_round = next_round;
+        // The only settled, live Auto turn that stays open for input was interrupted.
+        machine.interrupted_idle = completion_policy == CompletionPolicy::Auto
+            && !turn_active
+            && next_round > 1
+            && !closing_announced;
         machine.turn_active = turn_active;
         machine.turn_ready = turn_active;
         machine.runtime_capabilities =
             capabilities.map(|(steer, interrupt)| RuntimeCapabilities { steer, interrupt });
         machine.active_children = active_children;
         machine
+    }
+
+    /// Closing may have been checkpointed after the last settlement but before stdin
+    /// closed. Resume the ordinary drain without reissuing the control or its report.
+    pub fn resume_drain(&mut self) -> Vec<Action> {
+        if self.closing_announced {
+            self.advance();
+        }
+        self.take()
     }
 
     /// Deliver the startup prompt exactly once.

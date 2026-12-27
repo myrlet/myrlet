@@ -9,7 +9,7 @@ use protocol::{
     OwnerBriefInboxStep, SnapshotWorker, SpaceId, SpaceMessage, SpaceMessageCursor, TaskId,
     TaskStatus, WatchAttentionArgs, WatchChatMention, WatchDecision, WatchInboxMessage,
     WatchTerminal, WatchWorkerTracker, WorkerListResponse, MAX_INBOX_LIMIT,
-    MAX_SPACE_MESSAGE_LIMIT, MAX_TASK_LIST_LIMIT, OWNER_BRIEF_INBOX_TIME_BUDGET_MS,
+    MAX_SPACE_MESSAGE_LIMIT, OWNER_BRIEF_INBOX_TIME_BUDGET_MS,
 };
 use tokio::sync::broadcast;
 use tokio::time::Instant;
@@ -92,7 +92,7 @@ impl AttentionWatcher {
             .messages
             .first()
             .map(|message| (message.created_at_ms, message.id.clone()));
-        let failed = failed_ids(state).await?;
+        let failed = store(state.store.failed_task_ids().await)?;
         let mut workers = WatchWorkerTracker::new();
         workers.arm(&worker_snapshots(state).await?);
         let mut chat_baselines = HashMap::new();
@@ -132,7 +132,7 @@ impl AttentionWatcher {
             }
         }
 
-        let current_failed = failed_ids(state).await?;
+        let current_failed = store(state.store.failed_task_ids().await)?;
         let terminals: Vec<WatchTerminal> = current_failed
             .iter()
             .filter(|id| !self.failed.contains(*id))
@@ -291,40 +291,6 @@ fn is_newer_space_message(message: &SpaceMessage, baseline: Option<&(i64, String
     baseline.is_none_or(|baseline| {
         (message.created_at_ms, message.id.as_str()) > (baseline.0, baseline.1.as_str())
     })
-}
-
-/// Walk every authoritative `failed` Task page so a failure beyond one page is never missed.
-async fn failed_ids(state: &HubState) -> Result<HashSet<TaskId>, String> {
-    let mut ids = HashSet::new();
-    let mut cursor: Option<String> = None;
-    loop {
-        let page = store(
-            state
-                .store
-                .list_tasks(protocol::TaskListQuery {
-                    status: Some(TaskStatus::Failed),
-                    limit: Some(MAX_TASK_LIST_LIMIT),
-                    archived: protocol::TaskArchiveFilter::Include,
-                    cursor: cursor.clone(),
-                    ..Default::default()
-                })
-                .await,
-        )?;
-        let truncated = page.truncated;
-        let next_cursor = page.next_cursor;
-        ids.extend(page.tasks.into_iter().map(|task| task.id));
-        if !truncated {
-            break;
-        }
-        let Some(next) = next_cursor else {
-            break;
-        };
-        if cursor.as_deref() == Some(next.as_str()) {
-            break;
-        }
-        cursor = Some(next);
-    }
-    Ok(ids)
 }
 
 async fn worker_snapshots(state: &HubState) -> Result<Vec<SnapshotWorker>, String> {

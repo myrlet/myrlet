@@ -83,6 +83,13 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   const visible = rows.filter(({ state, message }) => filter === "All" || message.id === open ||
     (filter === "Unread" ? message.readAtMs == null : state === filter));
   const current = visible.find(row => row.message.id === selected) ?? visible[0];
+  // Leaving and reopening the same row is a new selection, even if the old
+  // submission is still in flight. Never move focus for a superseded selection.
+  const selectionVersion = useRef(0);
+  const visibleRef = useRef(visible);
+  useLayoutEffect(() => () => { selectionVersion.current += 1; },
+    [current?.message.id, open, filter, taskFilter, taskOpen, focusTaskId, focusMessageId]);
+  useLayoutEffect(() => { visibleRef.current = visible; }, [visible]);
   const index = visible.indexOf(current);
   const target = targetTask ? rows.find(row => row.message.taskId === targetTask) : null;
   const waitingForPending = targetTask && !!inbox.summaryByTask?.get(targetTask)?.pendingDecisionCount && target?.state !== "Pending";
@@ -317,9 +324,12 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                 <InboxDecision message={message} form={form} drafts={drafts} disabled={!canWrite || !answerMessage}
                   submitting={decision?.kind === "answer" && !decision.error} error={decision?.error}
                   onAnswer={payload => {
-                    const nextPending = rows.find(r => r.state === "Pending" && r.message.id !== id);
-                    void Promise.resolve(answerMessage?.(message, payload)).then(() => {
-                      if (nextPending) select(nextPending.message.id, true, true);
+                    if (!answerMessage) return;
+                    const version = selectionVersion.current;
+                    void answerMessage(message, payload).then(success => {
+                      if (!success || version !== selectionVersion.current) return;
+                      const next = visibleRef.current.find(row => row.state === "Pending" && row.message.id !== id);
+                      if (next) select(next.message.id, true, true);
                     });
                   }} />
               )

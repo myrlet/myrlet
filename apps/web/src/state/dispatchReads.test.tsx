@@ -1,8 +1,8 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
-import type { SpaceMessage } from "../api/types";
-import { emptyRoundStats, makeSnapshot } from "../test/fixtures";
+import type { SpaceMessage, TaskActivityResponse } from "../api/types";
+import { deferred, emptyRoundStats, makeSnapshot } from "../test/fixtures";
 import { useReviewHistory } from "./useVisit";
 import { useSpaceFeed } from "./useSpaceFeed";
 import { useObservations } from "./useObservations";
@@ -19,7 +19,34 @@ it("follows sparse Activity sequences and keeps the last event even when Round r
   expect(hook.result.current.get("run")?.activity).toEqual([[902, 555]]);
   expect(getTaskActivity).toHaveBeenLastCalledWith("run", 800, 100, expect.any(AbortSignal));
   hook.unmount();
-  expect(getTaskActivity.mock.calls[0][3].aborted).toBe(true);
+  expect(getTaskActivity.mock.calls[0][3].aborted).toBe(false);
+});
+
+it("cancels only in-flight observations on session switch and unmount, not every prior read", async () => {
+  const pending = deferred<TaskActivityResponse>();
+  const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>().mockImplementation(async taskId => {
+    if (taskId === "active") return pending.promise;
+    return { taskId, items: [], nextSeq: null, truncated: false };
+  });
+  const reads: Pick<HubClient, "getTaskActivity"> = { getTaskActivity };
+  const tasks = [...Array.from({ length: 16 }, (_, i) => String(i)), "active"]
+    .map(id => makeSnapshot(id, { status: "running", activityCount: 1 }));
+  const view = renderHook((client: HubClient) => useObservations(client, tasks, 0, true), {
+    initialProps: reads as HubClient,
+  });
+  await waitFor(() => expect(view.result.current.size).toBe(16));
+  const completed = getTaskActivity.mock.calls.slice(0, 16).map(call => call[3]);
+  const active = getTaskActivity.mock.calls[16][3];
+  expect(active?.aborted).toBe(false);
+  view.rerender({ ...reads } as HubClient);
+  expect(active?.aborted).toBe(true);
+  expect(completed.every(signal => signal?.aborted === false)).toBe(true);
+  await waitFor(() => expect(getTaskActivity).toHaveBeenCalledTimes(34));
+  const current = getTaskActivity.mock.calls[33][3];
+  expect(current?.aborted).toBe(false);
+  view.unmount();
+  expect(current?.aborted).toBe(true);
+  await act(async () => pending.resolve({ taskId: "active", items: [], nextSeq: null, truncated: false }));
 });
 
 it("isolates Space changes, historical pagination and live deliveries", async () => {

@@ -61,6 +61,15 @@ pub fn get_task(conn: &Connection, task_id: &TaskId) -> Result<TaskRecord, Store
     batch::record(conn, &load_task(conn, task_id)?)
 }
 
+const FAILED_TASK_IDS_SQL: &str = "SELECT id FROM tasks WHERE status = 'failed'";
+
+/// Attention watches compare all failed IDs, including archived Tasks, without projecting summaries.
+pub(crate) fn failed_task_ids(conn: &Connection) -> Result<HashSet<TaskId>, StoreError> {
+    let mut statement = conn.prepare(FAILED_TASK_IDS_SQL)?;
+    let rows = statement.query_map([], |row| stored_id("tasks.id", row.get(0)?))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Count bytes after JSON escaping, including the array brackets and separators.
 pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 

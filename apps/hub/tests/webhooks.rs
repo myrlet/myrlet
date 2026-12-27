@@ -82,7 +82,7 @@ async fn start_mock(
     (format!("http://{address}"), rx)
 }
 
-fn load_yaml(contents: &str) -> Result<HubConfig, hub::ConfigError> {
+fn yaml_home(contents: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let hub_dir = home.path().join("hub");
     std::fs::create_dir(&hub_dir).unwrap();
@@ -98,7 +98,36 @@ fn load_yaml(contents: &str) -> Result<HubConfig, hub::ConfigError> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    HubConfig::load(Some(home.path()))
+    home
+}
+
+fn load_yaml(contents: &str) -> Result<HubConfig, hub::ConfigError> {
+    HubConfig::load(Some(yaml_home(contents).path()))
+}
+
+#[test]
+fn invalid_webhook_yaml_never_echoes_input_in_logs_or_stderr() {
+    for yaml in [
+        "webhooks:\n  - {id: demo, secret: snippet-sentinel, headers: [}\n",
+        "webhooks:\n  - {id: demo, bearerToken: snippet-sentinel, enabled: scalar-sentinel}\n",
+    ] {
+        let home = yaml_home(yaml);
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_hub"))
+            .env("MYRLET_HOME", home.path())
+            .env("RUST_LOG", "error")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        for stream in [&output.stdout, &output.stderr] {
+            let text = String::from_utf8_lossy(stream);
+            assert!(
+                text.contains("hub/hub.yaml is not valid YAML: line ")
+                    && text.contains(", column "),
+                "{text}"
+            );
+            assert!(!text.contains("sentinel") && !text.contains("bearerToken"));
+        }
+    }
 }
 
 async fn recv(seen: &mut mpsc::UnboundedReceiver<Captured>) -> Captured {

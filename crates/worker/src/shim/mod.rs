@@ -233,7 +233,13 @@ impl ShimClient {
     }
 
     pub(crate) async fn close_stdin(&self) -> io::Result<()> {
-        self.checked(&ShimRequest::CloseStdin).await
+        // A stalled peer must not prevent the driver from arming CloseGrace.
+        tokio::time::timeout(
+            crate::harness::state::RESPONSE_BOUND,
+            self.checked(&ShimRequest::CloseStdin),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "shim close_stdin timed out"))?
     }
 
     pub(crate) async fn cancel(&self) -> io::Result<()> {
@@ -242,7 +248,14 @@ impl ShimClient {
 
     /// Query the shim for the live Harness identity and exit code once exited.
     pub(crate) async fn status(&self) -> io::Result<ShimStatus> {
-        let response = self.request(&ShimRequest::Status).await?;
+        // Recovery runs before the Worker connects. A wedged or older shim must not
+        // prevent the remaining Tasks from being recovered. Allow an in-flight cancel.
+        let response = tokio::time::timeout(
+            crate::process_group::CANCEL_ACK_BOUND,
+            self.request(&ShimRequest::Status),
+        )
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "shim status timed out"))??;
         if !response.ok {
             return Err(io::Error::other(
                 response
@@ -293,6 +306,53 @@ impl ControlInput {
 mod tests {
     use super::{ShimProgram, MYRLET_SHIM, WORKER_PROGRAM};
     use std::path::Path;
+
+    #[tokio::test]
+    async fn stalled_close_reply_after_successful_status_has_a_deadline() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("shim.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let client = super::ShimClient::new(socket);
+        let server = async {
+            let mut status = BufReader::new(listener.accept().await.unwrap().0);
+            let mut line = String::new();
+            status.read_line(&mut line).await.unwrap();
+            assert!(line.contains("status"));
+            status.get_mut().write_all(b"{\"ok\":true,\"status\":{\"alive\":true,\"pgid\":1,\"executionRef\":\"fixture\"}}\n").await.unwrap();
+            let mut close = BufReader::new(listener.accept().await.unwrap().0);
+            line.clear();
+            close.read_line(&mut line).await.unwrap();
+            assert!(line.contains("close_stdin"));
+            // The client must give up and disconnect without any response.
+            assert_eq!(close.read_line(&mut line).await.unwrap(), 0);
+        };
+        let calls = async {
+            assert!(client.status().await.unwrap().alive);
+            let error = client.close_stdin().await.unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        };
+        let bound = crate::harness::state::RESPONSE_BOUND + std::time::Duration::from_secs(2);
+        tokio::time::timeout(bound, async { tokio::join!(server, calls) })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn unresponsive_status_probe_has_a_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("shim.sock");
+        // The kernel accepts the connection, but the shim never reads or replies.
+        let _listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let client = super::ShimClient::new(socket);
+        let result = tokio::time::timeout(
+            crate::process_group::CANCEL_ACK_BOUND + std::time::Duration::from_secs(2),
+            client.status(),
+        )
+        .await
+        .expect("an unresponsive shim cannot block Worker restart");
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    }
 
     fn executable(path: &Path) {
         std::fs::write(path, b"#!/bin/sh\n").expect("write executable");

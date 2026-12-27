@@ -1,9 +1,10 @@
 /** Task Result presentation: the active Markdown deliverable only, with no separate Summary. */
-import { cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { HubClient } from "../../api/client";
 import { HubApiError } from "../../api/http";
-import { makeDeliverable, makeTaskRecord } from "../../test/fixtures";
+import { deferred, makeDeliverable, makeTaskRecord } from "../../test/fixtures";
 import { ResultAndArtifacts } from "./ResultAndArtifacts";
 
 afterEach(cleanup);
@@ -103,6 +104,101 @@ it("keeps attachments download-only, without reading their bytes on render", () 
   expect(screen.getAllByRole("button", { name: /Download/ })).toHaveLength(4);
   expect(view.container.querySelector("img,iframe,object")).toBeNull();
   expect(client.getTaskArtifact).not.toHaveBeenCalled();
+});
+
+describe("image preview ownership", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function gallery(sha256 = "") {
+    const createObjectURL = vi.fn(() => "blob:preview");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+    const getTaskArtifact = vi.fn<HubClient["getTaskArtifact"]>();
+    const client: Pick<HubClient, "getTaskArtifact"> = { getTaskArtifact };
+    const clientRef = { current: client as HubClient };
+    const artifacts = ["a", "b"].map(id => ({ id, name: `${id}.png`, sizeBytes: 1, mediaType: "image/png", sha256 }));
+    const element = (id: string, files = artifacts) => (
+      <ResultAndArtifacts task={makeTaskRecord(id, { deliverable: makeDeliverable({ artifacts: files }) })} clientRef={clientRef} />
+    );
+    const view = render(element("first"));
+    const preview = (id: string) => fireEvent.click(screen.getByRole("button", { name: `Preview ${id}.png` }));
+    return { ...view, element, artifacts, preview, getTaskArtifact, createObjectURL, revokeObjectURL };
+  }
+
+  it("ignores superseded errors and late bytes without clearing the current preview", async () => {
+    const view = gallery();
+    const first = deferred<Blob>();
+    const second = deferred<Blob>();
+    const third = deferred<Blob>();
+    view.getTaskArtifact.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
+    view.preview("a");
+    view.preview("b");
+    expect(view.getTaskArtifact.mock.calls[0][2]?.aborted).toBe(true);
+    await act(async () => first.reject(new Error("stale preview")));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Preview b.png" }).textContent).toContain("Loading");
+
+    view.rerender(view.element("next"));
+    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(true);
+    view.preview("a");
+    await act(async () => third.resolve(new Blob(["a"])));
+    await act(async () => second.resolve(new Blob(["b"])));
+    expect(screen.getByRole("img", { name: "a.png" }).getAttribute("src")).toBe("blob:preview");
+    expect(view.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(view.revokeObjectURL).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close image preview" }));
+    view.unmount();
+    expect(view.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(view.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("revokes a detached preview but keeps a different loading image on the same Task", async () => {
+    const view = gallery();
+    const next = deferred<Blob>();
+    view.getTaskArtifact.mockResolvedValueOnce(new Blob(["a"])).mockReturnValueOnce(next.promise);
+    view.preview("a");
+    await screen.findByRole("img", { name: "a.png" });
+    view.preview("b");
+    view.rerender(view.element("first", [view.artifacts[1]]));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(view.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(false);
+    await act(async () => next.resolve(new Blob(["b"])));
+    expect(screen.getByRole("img", { name: "b.png" })).toBeTruthy();
+  });
+
+  it.each(["removed", "replaced"])("aborts a %s image without losing a retained preview", async change => {
+    const view = gallery();
+    const late = deferred<Blob>();
+    view.getTaskArtifact.mockResolvedValueOnce(new Blob(["b"])).mockReturnValueOnce(late.promise);
+    view.preview("b");
+    await screen.findByRole("img", { name: "b.png" });
+    view.preview("a");
+    const [a, b] = view.artifacts;
+    view.rerender(view.element("first", change === "removed" ? [b] : [{ ...a, sha256: "ff".repeat(32) }, b]));
+    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(true);
+    await act(async () => late.resolve(new Blob(["a"])));
+    expect(view.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(view.revokeObjectURL).not.toHaveBeenCalled();
+    expect(screen.getByRole("img", { name: "b.png" })).toBeTruthy();
+  });
+
+  it("never allocates a URL after unmount during digest verification", async () => {
+    const view = gallery("00".repeat(32));
+    const digest = deferred<ArrayBuffer>();
+    const verify = vi.fn(() => digest.promise);
+    vi.stubGlobal("crypto", { subtle: { digest: verify } });
+    view.getTaskArtifact.mockResolvedValue(Object.assign(new Blob(["a"]), { arrayBuffer: async () => new ArrayBuffer(1) }));
+    view.preview("a");
+    await waitFor(() => expect(verify).toHaveBeenCalledTimes(1));
+    view.unmount();
+    expect(view.getTaskArtifact.mock.calls[0][2]?.aborted).toBe(true);
+    await act(async () => digest.resolve(new ArrayBuffer(32)));
+    expect(view.createObjectURL).not.toHaveBeenCalled();
+  });
 });
 
 it("keeps unregistered GitHub links inside the original report", async () => {

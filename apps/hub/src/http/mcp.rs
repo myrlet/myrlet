@@ -11,8 +11,8 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::Stream;
-use protocol::{EventName, HubStreamEvent};
-use serde_json::{json, Map, Value};
+use protocol::{mcp_notification_frame, HubStreamEvent};
+use serde_json::json;
 use tokio::sync::broadcast;
 
 use crate::auth::{extract_bearer, AdminCredential};
@@ -75,8 +75,8 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
     }
     tracing::debug!(caller = %caller.label(), "remote MCP request");
     match crate::mcp::handle_message(&state, &caller, runtime.mcp_mode.value, message).await {
-        crate::mcp::MessageOutcome::Accepted => StatusCode::ACCEPTED.into_response(),
-        crate::mcp::MessageOutcome::Json(value) => Json(value).into_response(),
+        None => StatusCode::ACCEPTED.into_response(),
+        Some(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
     }
 }
 
@@ -207,7 +207,7 @@ fn mcp_event_stream(
                     {
                         break;
                     }
-                    if let Some(frame) = notification_frame(&event, resync_required) {
+                    if let Some(frame) = mcp_notification_frame(&event, resync_required) {
                         resync_required = false;
                         if let Ok(frame) = Event::default().event("message").json_data(&frame) {
                             yield Ok(frame);
@@ -275,30 +275,6 @@ fn affects_authority(auth: &McpStreamAuth, kind: &str) -> bool {
     }
 }
 
-/// Map one of the six shared high-signal catalog notifications to a standard MCP
-/// `notifications/message` JSON-RPC frame. Other Hub invalidations are ignored.
-fn notification_frame(event: &HubStreamEvent, resync_required: bool) -> Option<Value> {
-    EventName::parse(&event.kind)?;
-    let payload = event.payload.as_object()?;
-    let mut data = Map::new();
-    data.insert("eventId".to_owned(), payload.get("eventId")?.clone());
-    data.insert("name".to_owned(), payload.get("name")?.clone());
-    data.insert("timestamp".to_owned(), payload.get("timestamp")?.clone());
-    data.insert("data".to_owned(), payload.get("data")?.clone());
-    if resync_required {
-        data.insert("resyncRequired".to_owned(), Value::Bool(true));
-    }
-    Some(json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/message",
-        "params": {
-            "level": "info",
-            "logger": "myrlet",
-            "data": Value::Object(data),
-        }
-    }))
-}
-
 /// Attach `WWW-Authenticate` to a Remote MCP `401` so OAuth-capable clients can discover
 /// the protected-resource metadata.
 fn unauthorized(state: &HubState, error: ApiError) -> Response {
@@ -321,6 +297,7 @@ fn unauthorized(state: &HubState, error: ApiError) -> Response {
 mod tests {
     use super::*;
     use protocol::HubEventEnvelope;
+    use serde_json::Value;
 
     fn stream_event(kind: &str, payload: Value) -> HubStreamEvent {
         HubStreamEvent::new(
@@ -351,7 +328,7 @@ mod tests {
                 "cursor": null
             }),
         );
-        let frame = notification_frame(&event, false).expect("catalog event maps");
+        let frame = mcp_notification_frame(&event, false).expect("catalog event maps");
         assert_eq!(frame["jsonrpc"], "2.0");
         assert_eq!(frame["method"], "notifications/message");
         assert_eq!(frame["params"]["level"], "info");
@@ -364,13 +341,13 @@ mod tests {
         );
         assert!(frame["params"]["data"].get("resyncRequired").is_none());
 
-        let resync = notification_frame(&event, true).expect("catalog event maps");
+        let resync = mcp_notification_frame(&event, true).expect("catalog event maps");
         assert_eq!(resync["params"]["data"]["resyncRequired"], true);
     }
 
     #[test]
     fn non_catalog_invalidations_do_not_become_notifications() {
         let event = stream_event("task.updated", json!({ "taskId": "T" }));
-        assert!(notification_frame(&event, false).is_none());
+        assert!(mcp_notification_frame(&event, false).is_none());
     }
 }

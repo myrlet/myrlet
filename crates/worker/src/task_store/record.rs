@@ -160,6 +160,13 @@ pub struct PendingLink {
 pub struct LifecycleQueue {
     next_seq: u64,
     pending: std::collections::VecDeque<LifecycleReport>,
+    /// Historical lifecycle fact, not a control request. ACK removes the report but cannot
+    /// undo the announced transition or allow a later Idle settlement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) closing_announced: bool,
+    /// A rejected startup is positive evidence of no turn, not a missing Begin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) startup_rejected: bool,
 }
 
 impl Default for LifecycleQueue {
@@ -167,12 +174,20 @@ impl Default for LifecycleQueue {
         Self {
             next_seq: 1,
             pending: Default::default(),
+            closing_announced: false,
+            startup_rejected: false,
         }
     }
 }
 
 impl LifecycleQueue {
     pub fn enqueue(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
+        match event {
+            LifecycleEvent::Closing => self.closing_announced = true,
+            LifecycleEvent::Rejected { request_id: None } => self.startup_rejected = true,
+            LifecycleEvent::Begin { .. } => self.startup_rejected = false,
+            _ => {}
+        }
         let seq = self.next_seq;
         self.next_seq = seq.checked_add(1).expect("lifecycle sequence exhausted");
         self.pending.push_back(LifecycleReport {
@@ -400,6 +415,24 @@ pub struct LocalTaskRecord {
 }
 
 impl LocalTaskRecord {
+    /// The Hub enters Closing implicitly on ordinary Auto completion (including
+    /// a startup rejection). Remember that fact alongside the report, not as an
+    /// extra Closing event. Manual Idle and interrupted Auto turns stay usable.
+    pub fn enqueue_driver_event(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
+        if matches!(
+            event,
+            LifecycleEvent::Settle {
+                reason: protocol::RoundEndReason::Idle,
+                ..
+            } | LifecycleEvent::Rejected { request_id: None }
+        ) && self.task_definition.as_ref().is_some_and(|task| {
+            task.execution.completion_policy == protocol::CompletionPolicy::Auto
+        }) {
+            self.lifecycle.closing_announced = true;
+        }
+        self.lifecycle.enqueue(event, observed_at_ms);
+    }
+
     /// A freshly claimed Task with nothing executed or reported yet.
     pub fn new(
         task_id: TaskId,

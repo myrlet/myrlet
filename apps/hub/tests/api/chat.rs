@@ -303,6 +303,51 @@ async fn task_mentions_route_append_with_deterministic_request_id_and_provenance
 }
 
 #[tokio::test]
+async fn expired_chat_key_uses_a_fresh_id_before_append_and_replays_the_receipt() {
+    let hub = start().await;
+    let (worker, credential, mut socket, connection) = hub.enrolled().await;
+    let target = hub
+        .claim_one(&mut socket, &credential, &connection, "chat-expiry")
+        .await;
+    let url = "/v1/spaces/general/messages";
+    let key = "reusable-chat-key";
+    let mut ids = std::collections::HashSet::new();
+    for generation in 0..3 {
+        let body = json!({"markdown": format!("round {generation} @task:{target}")}).to_string();
+        let request = spawn_chat_post(&hub, "general", ADMIN.into(), key.into(), body.clone());
+        let frame = next_control(&mut socket).await;
+        reply_control(&mut socket, &worker, &frame, "accepted").await;
+        let (status, message) = request.await.unwrap();
+        assert_eq!(status, 201, "{message}");
+        let id = message["id"].as_str().unwrap();
+        assert!(ids.insert(id.to_owned()));
+        assert_eq!(frame["payload"]["requestId"], format!("chat_{id}_{target}"));
+        let replay = hub.post_admin(url, Some(key), Some(&body)).await;
+        assert_eq!(replay, (201, message));
+        let sweep = hub
+            .store()
+            .prune_retained(
+                0,
+                0,
+                hub.state().config.home.hub_artifacts_dir(),
+                0,
+                i64::MAX / 2,
+            )
+            .await
+            .unwrap();
+        assert!(sweep.idempotency_keys > 0);
+    }
+    assert_eq!(
+        hub.get_admin(url).await.1["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_no_control_frame(&mut socket).await;
+}
+
+#[tokio::test]
 async fn timed_out_chat_retry_reuses_one_message_and_request_id_with_one_append() {
     let hub = start().await;
     let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =

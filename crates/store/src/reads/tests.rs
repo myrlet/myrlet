@@ -163,6 +163,33 @@ fn seed(conn: &Connection, prefix: usize, count: usize, now_ms: i64) {
     tx.commit().unwrap();
 }
 
+#[test]
+fn failed_task_ids_includes_archived_rows_across_pages_in_one_indexed_read() {
+    let conn = initialized_connection();
+    let count = protocol::MAX_TASK_LIST_LIMIT + 1;
+    seed(&conn, 0, count, 1);
+    conn.execute("UPDATE tasks SET status = 'failed'", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE tasks SET archived_at_ms = 2 WHERE id = ?1",
+        [seed_id(0, 0).as_str()],
+    )
+    .unwrap();
+    seed(&conn, 1, 1, 3);
+
+    let (ids, statements) = count_statements(&conn, failed_task_ids).unwrap();
+    assert_eq!(statements, 1);
+    assert_eq!(ids, (0..count).map(|i| seed_id(0, i)).collect());
+    let plan =
+        crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {FAILED_TASK_IDS_SQL}"))
+            .unwrap();
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("SEARCH tasks") && step.contains("status=?")),
+        "{plan:?}"
+    );
+}
+
 /// A Snapshot issues the same fixed number of statements whatever the Task count is;
 /// only crossing a parameter chunk (500 IDs) may add statements.
 #[test]

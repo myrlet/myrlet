@@ -108,10 +108,26 @@ impl ProcessRunner {
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
     ) -> Result<Spawned, AdapterError> {
+        // Validate before either child can exist. No watcher may fail after launch while
+        // trying to construct its timer, even if an invalid Task bypassed Hub validation.
+        let deadline = spec
+            .timeout
+            .map(|duration| {
+                tokio::time::Instant::now()
+                    .checked_add(duration)
+                    .ok_or_else(|| AdapterError::Spawn {
+                        executor: executor.to_owned(),
+                        source: std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "execution timeout is not representable",
+                        ),
+                    })
+            })
+            .transpose()?;
         if matches!(spec.stdin, StdinMode::Control) {
             if let Some(program) = self.shim_program.clone() {
                 return self
-                    .spawn_shim(executor, task_id, spec, on_exit, &program)
+                    .spawn_shim(executor, task_id, spec, on_exit, &program, deadline)
                     .await;
             }
         }
@@ -195,9 +211,7 @@ impl ProcessRunner {
         let active = Arc::clone(&self.active);
         let watched = execution_ref.clone();
         let watched_task = task_id.clone();
-        let timeout = spec.timeout;
         tokio::spawn(async move {
-            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
             // Wait for the leader without reaping it: the unreaped zombie pins the
             // process-group ID so any descendant cleanup is signalled safely.
             let end = match pgid
@@ -350,6 +364,7 @@ impl ProcessRunner {
         spec: SpawnSpec<'_>,
         on_exit: Sender<HandlingEnded>,
         shim_program: &ShimProgram,
+        deadline: Option<tokio::time::Instant>,
     ) -> Result<Spawned, AdapterError> {
         let spawn_error = |source: std::io::Error| AdapterError::Spawn {
             executor: executor.to_owned(),
@@ -393,13 +408,11 @@ impl ProcessRunner {
             }
         }
         let mut child = command.spawn().map_err(spawn_error)?;
-        let shim_pid = child
-            .id()
-            .ok_or_else(|| spawn_error(std::io::Error::other("spawned shim has no PID")))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| spawn_error(std::io::Error::other("shim stdout was not piped")))?;
+        let uncertain = || AdapterError::Uncertain {
+            executor: executor.to_owned(),
+        };
+        let shim_pid = child.id().ok_or_else(uncertain)?;
+        let stdout = child.stdout.take().ok_or_else(uncertain)?;
         let mut line = String::new();
         let read = tokio::time::timeout(Duration::from_secs(10), async {
             use tokio::io::{AsyncBufReadExt, BufReader};
@@ -407,31 +420,29 @@ impl ProcessRunner {
         })
         .await;
         let response = match read {
-            Ok(Ok(_)) if !line.is_empty() => serde_json::from_str::<ShimResponse>(&line).ok(),
+            Ok(Ok(_)) if line.ends_with('\n') => serde_json::from_str::<ShimResponse>(&line).ok(),
             _ => None,
         };
-        let Some(response) = response else {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(spawn_error(std::io::Error::other(format!(
-                "shim did not report a ready identity for {}",
-                spec.program.display()
-            ))));
-        };
-        if !response.ok {
-            let message = response
-                .error
-                .unwrap_or_else(|| "shim failed to launch the Harness".to_owned());
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(spawn_error(std::io::Error::other(message)));
-        }
-        let Some(status) = response.status else {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(spawn_error(std::io::Error::other(
-                "shim ready reply carried no status",
-            )));
+        let status = match response {
+            Some(ShimResponse {
+                ok: true,
+                status: Some(status),
+                error: None,
+            }) if status.alive && status.pgid != 0 && !status.execution_ref.is_empty() => status,
+            Some(ShimResponse {
+                ok: false,
+                error: Some(message),
+                status: None,
+            }) => {
+                // Only an explicit pre-launch refusal proves that no Harness exists.
+                let _ = child.kill().await;
+                return Err(spawn_error(std::io::Error::other(message)));
+            }
+            _ => {
+                // Reaping the shim says nothing about the separate Harness process group.
+                let _ = child.kill().await;
+                return Err(uncertain());
+            }
         };
         let execution_ref = ExecutionRef::new(status.execution_ref);
         let pgid = status.pgid;
@@ -447,9 +458,7 @@ impl ProcessRunner {
         let watched = execution_ref.clone();
         let watched_task = task_id.clone();
         let cancel_client = client.clone();
-        let timeout = spec.timeout;
         tokio::spawn(async move {
-            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
             let end = tokio::select! {
                 biased;
                 _ = sleep_until(deadline) => End::TimedOut,
@@ -594,7 +603,16 @@ impl ProcessRunner {
         let watched_task = task_id.clone();
         let cancel_client = client.clone();
         tokio::spawn(async move {
-            let deadline = timeout.map(|duration| tokio::time::Instant::now() + duration);
+            // An old checkpoint may carry a timeout this host cannot represent. The
+            // existing execution still needs its exit and cancel watcher; don't kill it
+            // early or mistake a timer overflow for proof that handling ended.
+            let deadline = timeout.and_then(|duration| {
+                let deadline = tokio::time::Instant::now().checked_add(duration);
+                if deadline.is_none() {
+                    tracing::warn!(task = %watched_task, "recovered timeout is beyond the clock range; watching without a deadline");
+                }
+                deadline
+            });
             let end = tokio::select! {
                 biased;
                 _ = sleep_until(deadline) => AdoptedEnd::TimedOut,
@@ -1132,6 +1150,63 @@ mod tests {
     };
     use crate::process_group::{group_alive, probe_identity, Probe, ProcessIdentity};
     use crate::shim::ShimClient;
+
+    #[tokio::test]
+    async fn unrepresentable_timeout_is_rejected_before_direct_or_shim_spawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let stdout = dir.path().join("events.jsonl");
+        let stderr = dir.path().join("stderr.log");
+        let spec = super::SpawnSpec {
+            program: std::path::Path::new("/bin/true"),
+            args: &[],
+            stdin: super::StdinMode::Control,
+            current_dir: Some(dir.path()),
+            stdout_path: &stdout,
+            stderr_path: &stderr,
+            timeout: Some(Duration::from_secs(u64::MAX)),
+            hub_url: None,
+            hub_ca_file: None,
+        };
+        for runner in [
+            super::ProcessRunner::new(),
+            super::ProcessRunner::with_shim(super::ShimProgram::Binary("/bin/true".into())),
+        ] {
+            let (tx, _) = tokio::sync::mpsc::channel(1);
+            let result = runner.spawn("test", &task, spec, tx).await;
+            assert!(matches!(
+                result,
+                Err(super::AdapterError::Spawn { source, .. })
+                    if source.kind() == std::io::ErrorKind::InvalidInput
+            ));
+            assert!(!stdout.exists() && !stderr.exists());
+        }
+    }
+
+    #[tokio::test]
+    async fn unrepresentable_recovered_timeout_keeps_the_exit_watcher() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ShimClient::new(dir.path().join("missing.sock"));
+        let (mut child, identity, execution_ref) = spawn_adopted_group("exec sleep 30");
+        let runner = super::ProcessRunner::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let _phase = runner.adopt_shim(
+            execution_ref.clone(),
+            TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            client,
+            999_999,
+            Some(identity),
+            Some(Duration::from_secs(u64::MAX)),
+            tx,
+        );
+        child.kill().await.expect("end the recovered execution");
+        let ended = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("the watcher observes the disappearance")
+            .expect("the watcher did not panic");
+        assert_eq!(ended.execution_ref, execution_ref);
+        assert_eq!(ended.reason, protocol::RoundEndReason::Terminated);
+    }
 
     #[test]
     fn capture_files_are_private_and_append() {

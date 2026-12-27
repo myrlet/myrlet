@@ -20,7 +20,7 @@ export interface SettingsWorkbenchNavValue {
 export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavValue | null>(null);
 
 export function SettingsDialog({ label, description, icon, meta, wide, onRefresh, busy, onClose,
-  initialFocus, returnFocus, closeRef, error, children, compact }: {
+  initialFocus, returnFocus, closeRef, error, children, compact, beforeLeave = leave => leave() }: {
   label: string;
   description?: ReactNode;
   icon?: ReactNode;
@@ -35,10 +35,13 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   children: ReactNode;
   wide?: boolean;
   compact?: boolean;
+  /** Dismissal and switching sections both unmount the current pane. */
+  beforeLeave?: (leave: () => void) => void;
 }) {
   const fallback = useRef<HTMLButtonElement>(null);
   const close = closeRef ?? fallback;
   const nav = useContext(SettingsWorkbenchNavContext);
+  const requestClose = () => beforeLeave(onClose);
   const useWorkbench = nav !== null;
   const groups = useWorkbench
     ? (["Workspace", "Security"] as const)
@@ -60,7 +63,7 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
         <IconButton label={`Refresh ${label}`} title="Refresh" onClick={onRefresh} disabled={busy}>
           <RefreshCw size={15} className={busy ? "spin" : undefined} aria-hidden />
         </IconButton>
-        <IconButton ref={close} label={`Close ${label}`} title="Close (Esc)" onClick={onClose}><X size={16} aria-hidden /></IconButton>
+        <IconButton ref={close} label={`Close ${label}`} title="Close (Esc)" onClick={requestClose}><X size={16} aria-hidden /></IconButton>
       </header>
       {error && <div className="px-4 pt-2">
         <div className="alert alert-error flex items-center justify-between gap-2" role="alert">
@@ -73,7 +76,7 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   );
 
   return (
-    <Dialog label={label} onClose={onClose} initialFocus={initialFocus ?? close} returnFocus={returnFocus}
+    <Dialog label={label} onClose={requestClose} initialFocus={initialFocus ?? close} returnFocus={returnFocus}
       className={useWorkbench
         ? "dialog-panel settings-dialog settings-workbench"
         : wide
@@ -91,7 +94,9 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
                     type="button"
                     className="settings-workbench-nav-item"
                     aria-current={nav.activeId === item.id ? "page" : undefined}
-                    onClick={() => nav.onSelect(item.id)}
+                    onClick={() => {
+                      if (item.id !== nav.activeId) beforeLeave(() => nav.onSelect(item.id));
+                    }}
                   >
                     {item.icon}
                     <span>{item.label}</span>

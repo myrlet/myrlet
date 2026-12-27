@@ -2642,3 +2642,89 @@ async fn remote_mcp_handles_logging_set_level_and_validates_params() {
     let missing = post_rpc(&hub, ADMIN, 5, "logging/setLevel", None).await;
     assert_eq!(missing.body["error"]["code"], -32602, "{}", missing.body);
 }
+
+#[tokio::test]
+async fn remote_mcp_limits_batches_before_dispatch_and_preserves_notification_only_status() {
+    let hub = start_mcp(admin_only(McpMode::Full)).await;
+    let mut rows = vec![
+        json!({"jsonrpc":"2.0", "method":"notifications/initialized"});
+        protocol::MCP_MAX_BATCH_ITEMS + 1
+    ];
+    let accepted = send(
+        &hub,
+        "POST",
+        "/mcp",
+        Some(ADMIN),
+        Some(Value::Array(rows.clone())),
+    )
+    .await;
+    assert_eq!(accepted.status, 202);
+    assert!(accepted.body.is_null());
+    rows[0] = rpc(
+        1,
+        "tools/call",
+        Some(
+            json!({"name":"myrlet_submit_task", "arguments":{"title":"must not submit", "prompt":"no"}}),
+        ),
+    );
+    rows[1] = rpc(2, "tools/list", None);
+    let rejected = send(&hub, "POST", "/mcp", Some(ADMIN), Some(Value::Array(rows))).await;
+    assert_eq!(rejected.body.as_array().unwrap().len(), 2);
+    assert_eq!(rejected.body[0]["id"], 1);
+    assert_eq!(rejected.body[1]["id"], 2);
+    assert_eq!(rejected.body[0]["error"]["code"], -32600);
+    let list = post_rpc(
+        &hub,
+        ADMIN,
+        3,
+        "tools/call",
+        Some(json!({"name":"myrlet_list_tasks"})),
+    )
+    .await;
+    let page: Value =
+        serde_json::from_str(list.body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(page["totalTasks"], 0);
+}
+
+#[tokio::test]
+async fn remote_mcp_response_budget_retains_the_first_write_and_skips_the_next() {
+    let hub = start_mcp(admin_only(McpMode::Full)).await;
+    let update = |id, revision, markdown: &str| {
+        rpc(
+            id,
+            "tools/call",
+            Some(json!({
+                "name":"myrlet_update_doc", "arguments":{"doc_id":"hub:memory", "markdown": markdown, "expected_revision":revision}
+            })),
+        )
+    };
+    let show = |id| {
+        rpc(
+            id,
+            "tools/call",
+            Some(json!({"name":"myrlet_show_doc", "arguments":{"doc_id":"hub:memory"}})),
+        )
+    };
+    let mut calls = vec![update(1, 0, &"\\".repeat(protocol::MAX_DOCUMENT_BYTES))];
+    calls.extend((2..31).map(show));
+    calls.push(update(31, 1, "must not run"));
+    let reply = send(&hub, "POST", "/mcp", Some(ADMIN), Some(Value::Array(calls))).await;
+    assert_eq!(reply.status, 200);
+    assert!(serde_json::to_vec(&reply.body).unwrap().len() <= protocol::MCP_MAX_RESPONSE_BYTES);
+    let responses = reply.body.as_array().unwrap();
+    assert_eq!(responses.len(), 31);
+    let revision = |response: &Value| {
+        let doc: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        doc["revision"].as_u64().unwrap()
+    };
+    assert_eq!(revision(&responses[0]), 1);
+    assert_eq!(responses[30]["id"], 31);
+    assert_eq!(
+        responses[30]["error"]["code"],
+        protocol::MCP_LIMIT_ERROR_CODE
+    );
+    let current = send(&hub, "POST", "/mcp", Some(ADMIN), Some(show(32))).await;
+    assert_eq!(revision(&current.body), 1);
+}

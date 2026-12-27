@@ -7,7 +7,8 @@
 //! are never archived.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -86,15 +87,20 @@ pub fn create_backup(
 
     let snapshot_dir = tempfile::Builder::new()
         .prefix("myrlet-backup-")
+        .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .map_err(|_| BackupError::Snapshot)?;
     let snapshot_path = snapshot_dir.path().join("hub.sqlite");
+    // SQLite would otherwise create the destination with a umask-dependent mode.
+    protocol::write_private_file_atomic(&snapshot_path, &[]).map_err(|_| BackupError::Snapshot)?;
     snapshot_database(&hub_dir.join("hub.sqlite"), &snapshot_path)?;
 
     let mut entries = vec![ArchiveEntry::new("hub.sqlite".to_string(), snapshot_path)];
     let config = hub_dir.join("hub.yaml");
-    if fs::symlink_metadata(&config).is_ok_and(|metadata| metadata.file_type().is_file()) {
-        entries.push(ArchiveEntry::new("hub.yaml".to_string(), config));
+    match fs::symlink_metadata(&config) {
+        Ok(_) => entries.push(ArchiveEntry::new("hub.yaml".to_string(), config)),
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(BackupError::Archive),
     }
     collect_tree(&hub_dir.join("archives"), "archives", &mut entries)?;
     collect_tree(&hub_dir.join("artifacts"), "artifacts", &mut entries)?;
@@ -182,11 +188,14 @@ fn collect_tree(
     archive_prefix: &str,
     entries: &mut Vec<ArchiveEntry>,
 ) -> Result<(), BackupError> {
-    if !root.exists() {
-        return Ok(());
+    match fs::symlink_metadata(root) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err(BackupError::Archive),
     }
     let mut stack = vec![(root.to_path_buf(), archive_prefix.to_string())];
     while let Some((directory, prefix)) = stack.pop() {
+        protocol::verify_private_dir(&directory).map_err(|_| BackupError::Archive)?;
         let mut children: Vec<_> = fs::read_dir(&directory)
             .map_err(|_| BackupError::Archive)?
             .collect::<Result<Vec<_>, _>>()
@@ -194,10 +203,13 @@ fn collect_tree(
         children.sort_by_key(|entry| entry.file_name());
         for child in children {
             let name = child.file_name().to_string_lossy().into_owned();
-            if name.starts_with(UPLOAD_STAGING_PREFIX) {
+            let file_type = child.file_type()?;
+            if file_type.is_symlink() {
+                return Err(BackupError::Archive);
+            }
+            if file_type.is_file() && name.starts_with(UPLOAD_STAGING_PREFIX) {
                 continue;
             }
-            let file_type = child.file_type().map_err(|_| BackupError::Archive)?;
             let path = child.path();
             let archive_path = format!("{prefix}/{name}");
             if file_type.is_dir() {
@@ -216,7 +228,7 @@ fn append_file(
     entry: &ArchiveEntry,
     now_ms: i64,
 ) -> Result<(u64, String), BackupError> {
-    let file = File::open(&entry.source).map_err(|_| BackupError::Archive)?;
+    let file = protocol::open_private_read(&entry.source).map_err(|_| BackupError::Archive)?;
     let size = file.metadata().map_err(|_| BackupError::Archive)?.len();
     let mut reader = HashingReader::new(file);
     let mut header = tar_header(size, now_ms);

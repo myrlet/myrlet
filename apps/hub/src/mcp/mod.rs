@@ -161,47 +161,31 @@ pub(crate) fn worker_live_connection_error() -> ApiError {
     )
 }
 
-/// The HTTP outcome of one JSON-RPC body.
-pub(crate) enum MessageOutcome {
-    /// Notifications only: `202 Accepted` with no response body.
-    Accepted,
-    /// One JSON-RPC response (or batch array).
-    Json(Value),
-}
-
-/// Handle one parsed JSON-RPC message or batch under the configured safety mode.
+/// Serialize incrementally under the shared budget. None means notifications only.
 pub(crate) async fn handle_message(
     state: &HubState,
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
-) -> MessageOutcome {
-    match message {
-        Value::Array(entries) => {
-            if entries.is_empty() {
-                return MessageOutcome::Json(error_response(
-                    Value::Null,
-                    -32600,
-                    "Invalid Request",
-                ));
-            }
-            let mut responses = Vec::new();
-            for entry in entries {
-                if let Some(response) = handle_single(state, caller, mode, entry).await {
-                    responses.push(response);
-                }
-            }
-            if responses.is_empty() {
-                MessageOutcome::Accepted
-            } else {
-                MessageOutcome::Json(Value::Array(responses))
-            }
+) -> Option<Vec<u8>> {
+    let (batch, entries) = match message {
+        Value::Array(entries) if entries.len() > protocol::MCP_MAX_BATCH_ITEMS => {
+            return protocol::reject_mcp_batch(&entries);
         }
-        other => match handle_single(state, caller, mode, other).await {
-            Some(response) => MessageOutcome::Json(response),
-            None => MessageOutcome::Accepted,
-        },
+        Value::Array(entries) if !entries.is_empty() => (true, entries),
+        other => (false, vec![other]),
+    };
+    let mut responses = protocol::McpResponses::new(batch);
+    for entry in entries {
+        if !responses.can_dispatch() {
+            if let Some(id) = protocol::mcp_reply_id(&entry) {
+                responses.skip(id);
+            }
+        } else if let Some(response) = handle_single(state, caller, mode, entry).await {
+            responses.push(response);
+        }
     }
+    responses.finish()
 }
 
 async fn handle_single(

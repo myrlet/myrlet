@@ -1,5 +1,5 @@
 import { IconButton } from "../../shared/ui/Button";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Copy, Download, Eye, File, FileCode2, FileImage, FileText, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -161,25 +161,45 @@ export function ResultAndArtifacts({
   } | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewRequest = useRef<{ controller: AbortController; artifact: TaskArtifact } | null>(null);
   const previewUrlRef = useRef<string | null>(null);
-  const clearPreview = () => {
+  const releasePreview = () => {
+    previewRequest.current?.controller.abort();
+    previewRequest.current = null;
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
       previewUrlRef.current = null;
     }
+  };
+  const clearPreview = () => {
+    releasePreview();
+    setPreviewLoadingId(null);
     setPreview(null);
     setPreviewError(null);
   };
-  useEffect(() => {
+  const previewClient = clientRef?.current;
+  useLayoutEffect(() => {
     clearPreview();
-    setPreviewLoadingId(null);
-    return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
-    };
-  }, [task.id]);
+    return releasePreview;
+  }, [task.id, previewClient]);
+  useLayoutEffect(() => {
+    // A deliverable refresh can remove a file without unmounting this Task.
+    // A visible image and an in-flight replacement can belong to different files.
+    const retained = (artifact: TaskArtifact) => task.deliverable.artifacts.some(
+      file => file.id === artifact.id && file.sha256 === artifact.sha256,
+    );
+    const request = previewRequest.current;
+    if (request && !retained(request.artifact)) {
+      request.controller.abort();
+      previewRequest.current = null;
+      setPreviewLoadingId(null);
+    }
+    if (preview && previewUrlRef.current === preview.url && !retained(preview.artifact)) {
+      URL.revokeObjectURL(preview.url);
+      previewUrlRef.current = null;
+      setPreview(null);
+    }
+  }, [task.deliverable.artifacts, preview]);
   const openImagePreview = (artifact: TaskArtifact) => {
     const client = clientRef?.current ?? null;
     if (!client) {
@@ -190,36 +210,49 @@ export function ResultAndArtifacts({
       clearPreview();
       return;
     }
+    previewRequest.current?.controller.abort();
+    const controller = new AbortController();
+    previewRequest.current = { controller, artifact };
+    const current = () => previewRequest.current?.controller === controller && !controller.signal.aborted && clientRef?.current === client;
     setPreviewError(null);
     setPreviewLoadingId(artifact.id);
     void client
-      .getTaskArtifact(task.id, artifact.id)
+      .getTaskArtifact(task.id, artifact.id, controller.signal)
       .then(async (blob) => {
+        if (!current()) return;
         if (blob.size !== artifact.sizeBytes) {
           setPreviewError(unavailableMessage(artifact.name));
           return;
         }
         if (artifact.sha256 && typeof crypto !== "undefined" && crypto.subtle && typeof blob.arrayBuffer === "function") {
-          const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+          const bytes = await blob.arrayBuffer();
+          if (!current()) return;
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          if (!current()) return;
           const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
           if (hex.toLowerCase() !== artifact.sha256.toLowerCase()) {
             setPreviewError(unavailableMessage(artifact.name));
             return;
           }
         }
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
         const url = URL.createObjectURL(blob);
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = url;
         setPreview({ id: artifact.id, name: artifact.name, url, artifact });
       })
       .catch((cause: unknown) => {
+        if (!current()) return;
         if (cause instanceof HubApiError && cause.status === 404) {
           setPreviewError(unavailableMessage(artifact.name));
           return;
         }
         setPreviewError(cause instanceof Error ? cause.message : "Could not load image preview.");
       })
-      .finally(() => setPreviewLoadingId(null));
+      .finally(() => {
+        if (!current()) return;
+        previewRequest.current = null;
+        setPreviewLoadingId(null);
+      });
   };
 
   const markdown = result && hasResult(task) ? result.markdown : null;
@@ -314,7 +347,7 @@ export function ResultAndArtifacts({
                     <button
                       type="button"
                       className="task-section-link"
-                      disabled={previewLoadingId !== null}
+                      disabled={previewLoadingId === file.id}
                       aria-pressed={preview?.id === file.id}
                       aria-label={`Preview ${file.name}`}
                       onClick={() => openImagePreview(artifact)}

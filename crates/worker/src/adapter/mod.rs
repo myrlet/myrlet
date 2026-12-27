@@ -254,6 +254,10 @@ pub struct SpawnSpec<'a> {
 /// Local submission failure observed before any execution handle exists.
 #[derive(Debug, Error)]
 pub enum AdapterError {
+    /// The shim started but did not establish whether it launched the Harness. The
+    /// registered Task must retain its Slot, just as after a crash before identity capture.
+    #[error("shim did not confirm the launch outcome for executor {executor}")]
+    Uncertain { executor: String },
     #[error("failed to spawn executor {executor}: {source}")]
     Spawn {
         executor: String,

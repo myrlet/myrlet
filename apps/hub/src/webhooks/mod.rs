@@ -28,7 +28,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::Sha256;
 use store::{HubStore, StoredWebhook, StoredWebhookWithSecrets};
-use tokio::sync::{mpsc, watch, Mutex, Semaphore};
+use tokio::sync::{mpsc, watch, Mutex, OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::mcp::config::McpConfig;
@@ -82,6 +82,7 @@ pub struct Webhooks {
     mcp: McpConfig,
     tx: mpsc::Sender<Arc<EventOccurrence>>,
     rx: Mutex<Option<mpsc::Receiver<Arc<EventOccurrence>>>>,
+    pending: Arc<Semaphore>,
     in_flight: Arc<Semaphore>,
     client: reqwest::Client,
     pub(crate) callback: CallbackSender,
@@ -130,6 +131,7 @@ impl Webhooks {
             mcp,
             tx,
             rx: Mutex::new(Some(rx)),
+            pending: Arc::new(Semaphore::new(QUEUE_DEPTH)),
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             client,
             callback,
@@ -184,6 +186,19 @@ impl Webhooks {
         }
     }
 
+    /// Bound fan-out across all targets, including jobs waiting for HTTP or in backoff.
+    /// On overload stop dispatching this occurrence rather than spawn more waiters.
+    fn reserve_delivery(&self, event: WebhookEvent) -> Option<OwnedSemaphorePermit> {
+        let permit = self.pending.clone().try_acquire_owned().ok();
+        if permit.is_none() {
+            tracing::warn!(
+                event = event.as_str(),
+                "outbound delivery budget full; remaining notification targets dropped"
+            );
+        }
+        permit
+    }
+
     async fn fan_out(self: &Arc<Self>, occurrence: Arc<EventOccurrence>) {
         let Ok(body) = occurrence.encode_webhook_body() else {
             tracing::warn!(
@@ -206,11 +221,15 @@ impl Webhooks {
             {
                 continue;
             }
+            let Some(pending) = self.reserve_delivery(event_name) else {
+                return;
+            };
             let this = self.clone();
             let webhook = webhook.clone();
             let occurrence = occurrence.clone();
             let body = body.clone();
             tokio::spawn(async move {
+                let _pending = pending;
                 this.deliver_static(&webhook, &occurrence, &body).await;
             });
         }
@@ -234,10 +253,14 @@ impl Webhooks {
             {
                 continue;
             }
+            let Some(pending) = self.reserve_delivery(event_name) else {
+                return;
+            };
             let this = self.clone();
             let occurrence = occurrence.clone();
             let body = body.clone();
             tokio::spawn(async move {
+                let _pending = pending;
                 this.deliver_static(&webhook, &occurrence, &body).await;
             });
         }
@@ -256,11 +279,15 @@ impl Webhooks {
             if !occurrence.data.matches(&subscription.filter) {
                 continue;
             }
+            let Some(pending) = self.reserve_delivery(event_name) else {
+                return;
+            };
             let this = self.clone();
             let occurrence = occurrence.clone();
             let body = body.clone();
             let subscription_id = subscription.id;
             tokio::spawn(async move {
+                let _pending = pending;
                 this.deliver_dynamic(&subscription_id, &occurrence, &body)
                     .await;
             });

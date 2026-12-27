@@ -236,3 +236,60 @@ async fn a_relative_backup_output_is_refused() {
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
 }
+
+#[test]
+fn backup_rejects_symlinks_and_non_private_tree_entries_without_publishing() {
+    use std::fs::{set_permissions, Permissions};
+    use std::os::unix::fs::symlink;
+    use store::backup::{create_backup, BackupError};
+
+    for tree in ["archives", "artifacts"] {
+        for case in [
+            "root",
+            "dangling",
+            "nested",
+            "staging",
+            "directory_mode",
+            "file_mode",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let hub_dir = root.path().join("hub");
+            let _store = HubStore::open(&hub_dir.join("hub.sqlite")).unwrap();
+            let outside = root.path().join("outside");
+            ensure_private_dir(&outside).unwrap();
+            write_private_file_atomic(&outside.join("unrelated"), b"not backup data").unwrap();
+            let path = hub_dir.join(tree);
+            match case {
+                "root" => symlink(&outside, &path).unwrap(),
+                "dangling" => symlink(root.path().join("missing"), &path).unwrap(),
+                _ => {
+                    ensure_private_dir(&path).unwrap();
+                    let nested = path.join(TASK_ID);
+                    ensure_private_dir(&nested).unwrap();
+                    match case {
+                        "nested" => symlink(&outside, nested.join("link")).unwrap(),
+                        "staging" => symlink(&outside, nested.join(".myrlet-upload-link")).unwrap(),
+                        "directory_mode" => {
+                            set_permissions(&nested, Permissions::from_mode(0o755)).unwrap()
+                        }
+                        "file_mode" => {
+                            let file = nested.join("public");
+                            write_private_file_atomic(&file, b"data").unwrap();
+                            set_permissions(file, Permissions::from_mode(0o644)).unwrap();
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            let output = root.path().join("backup.tar.gz");
+            assert!(
+                matches!(
+                    create_backup(&hub_dir, &output, T0),
+                    Err(BackupError::Archive)
+                ),
+                "{tree}/{case}"
+            );
+            assert!(!output.exists());
+        }
+    }
+}

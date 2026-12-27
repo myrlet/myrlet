@@ -1,8 +1,10 @@
 /** Admin access management: one-time per-device CLI credential issuance and revocation. */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SettingsWorkbenchNavContext } from "../shared/ui/SettingsDialog";
+import { deferred } from "../test/fixtures";
 import { AdminAccessPanel } from "./AdminAccessPanel";
 
 afterEach(cleanup);
@@ -48,6 +50,64 @@ describe("AdminAccessPanel", () => {
     expect(screen.getByText(/adm_issued/)).toBeTruthy();
     // The old approve/deny client methods are not part of the panel.
     expect((hub as unknown as Record<string, unknown>).approveAdminDeviceRequest).toBeUndefined();
+  });
+
+  it("guards dismissal, section changes and repeat submits while issuing and until the secret is stored", async () => {
+    const response = deferred<{ credentialId: string; credential: string }>();
+    const hub = client({ issueAdminCredential: vi.fn().mockReturnValue(response.promise) });
+    const onClose = vi.fn();
+    const onSelect = vi.fn();
+    render(
+      <SettingsWorkbenchNavContext.Provider value={{
+        activeId: "adminAccess", onSelect,
+        items: [{ id: "spaces", label: "Spaces", group: "Workspace", icon: null }],
+      }}>
+        <AdminAccessPanel open onClose={onClose} client={hub as never} />
+      </SettingsWorkbenchNavContext.Provider>,
+    );
+    await screen.findByText("adm_1");
+    const issue = screen.getByRole("button", { name: "Issue credential" }) as HTMLButtonElement;
+    const form = screen.getByRole("form", { name: "Issue CLI credential" });
+    const spaces = screen.getByRole("button", { name: "Spaces" });
+    const close = screen.getByRole("button", { name: "Close Admin access" });
+    fireEvent.click(issue);
+    expect(issue.disabled).toBe(true);
+    fireEvent.submit(form);
+    fireEvent.click(close);
+    fireEvent.click(spaces);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => response.resolve({ credentialId: "adm_new", credential: "shown once" }));
+    expect(issue.disabled).toBe(true);
+    fireEvent.submit(form);
+    expect(hub.issueAdminCredential).toHaveBeenCalledTimes(1);
+    fireEvent.click(close);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep open" }));
+    expect(screen.getByTestId("issued-admin-credential").textContent).toBe("shown once");
+    fireEvent.click(spaces);
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close anyway" }));
+    expect(onSelect).toHaveBeenCalledWith("spaces");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("allows issuing again after explicit storage and honors confirmed dismissal", async () => {
+    const onClose = vi.fn();
+    const hub = client();
+    render(<AdminAccessPanel open onClose={onClose} client={hub as never} />);
+    await screen.findByText("adm_1");
+    const issue = screen.getByRole("button", { name: "Issue credential" });
+    fireEvent.click(issue);
+    fireEvent.click(await screen.findByRole("button", { name: "Stored it" }));
+    expect(screen.queryByTestId("issued-admin-credential")).toBeNull();
+    fireEvent.click(issue);
+    expect(hub.issueAdminCredential).toHaveBeenCalledTimes(2);
+    await screen.findByTestId("issued-admin-credential");
+    fireEvent.click(screen.getByRole("button", { name: "Close Admin access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close anyway" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes issued credentials when another administrator revokes one", async () => {

@@ -74,7 +74,8 @@ export function AdminAccessPanel({
   const [issued, setIssued] = useState<IssueAdminCredentialResponse | null>(null);
   const [tier, setTier] = useState<ApiCredentialTier>("admin");
   const [label, setLabel] = useState("");
-  const [confirmCloseIssued, setConfirmCloseIssued] = useState(false);
+  const leaveConfirmation = useInlineConfirmation<{ leave: () => void }>();
+  const clearLeave = leaveConfirmation.close;
   const [busy, setBusy] = useState<string | null>(null);
   const { copied, flash } = useCopyFeedback();
   const loginCmdCopy = useCopyFeedback();
@@ -128,11 +129,11 @@ export function AdminAccessPanel({
       setIssued(null);
       setTier("admin");
       setLabel("");
-      setConfirmCloseIssued(false);
+      clearLeave();
       void load();
     }
     return () => { inFlight.current = null; };
-  }, [closeRevokeConfirm, open, load]);
+  }, [clearLeave, closeRevokeConfirm, open, load]);
 
   const lastRevision = useRef(revision);
   useEffect(() => {
@@ -144,17 +145,19 @@ export function AdminAccessPanel({
     return null;
   }
 
+  const issueDisabled = busy !== null || issued !== null || labelTooLong;
   const issue = async (): Promise<void> => {
-    if (!client || labelTooLong) {
+    if (!client || issueDisabled) {
       return;
     }
+    closeRevokeConfirm();
     setBusy("issue");
     try {
       const request = trimmedLabel ? { tier, label: trimmedLabel } : { tier };
       const response = await client.issueAdminCredential(request);
       setIssued(response);
       setLabel("");
-      await load();
+      void load();
     } catch (error) {
       setState((current) => ({
         ...current,
@@ -166,7 +169,7 @@ export function AdminAccessPanel({
   };
 
   const revoke = async (credentialId: string): Promise<void> => {
-    if (!client) {
+    if (!client || busy !== null) {
       return;
     }
     setBusy(credentialId);
@@ -184,12 +187,11 @@ export function AdminAccessPanel({
     }
   };
 
-  const requestClose = (): void => {
-    if (issued !== null) {
-      setConfirmCloseIssued(true);
-      return;
-    }
-    onClose();
+  const beforeLeave = (leave: () => void): void => {
+    if (busy === "issue") return;
+    if (!issued) return leave();
+    const trigger = document.activeElement;
+    leaveConfirmation.open({ leave }, trigger instanceof HTMLElement ? trigger : null);
   };
 
   const copyIssuedCredential = (): void => {
@@ -212,8 +214,9 @@ export function AdminAccessPanel({
   };
 
   return (
-    <SettingsDialog label="Admin access" onClose={requestClose} returnFocus={returnFocusRef}
+    <SettingsDialog label="Admin access" onClose={onClose} returnFocus={returnFocusRef}
       busy={state.loading} onRefresh={() => void load()}
+      beforeLeave={beforeLeave}
       description="Issue per-device CLI/API credentials scoped to admin, owner, or readonly, or revoke issued ones. The secret is shown once; only its verifier is stored. The shared Web login credential is never shown.">
       <div className="dialog-body">
         {state.error ? (
@@ -241,7 +244,7 @@ export function AdminAccessPanel({
                   size="sm"
                   onClick={() => {
                     setIssued(null);
-                    setConfirmCloseIssued(false);
+                    clearLeave();
                   }}
                 >
                   Stored it
@@ -257,17 +260,18 @@ export function AdminAccessPanel({
                   </Button>
                 </div>
               </div>
-              {confirmCloseIssued ? (
-                <div className="flex flex-wrap items-center gap-2 pt-1" role="alertdialog" aria-label="Confirm closing before storing credential">
+              {leaveConfirmation.value ? (
+                <div className="flex flex-wrap items-center gap-2 pt-1" role="alertdialog" aria-label="Confirm closing before storing credential"
+                  onKeyDown={leaveConfirmation.onKeyDown}>
                   <span className="settings-hint">Closing now permanently hides this secret.</span>
-                  <Button size="sm" onClick={() => setConfirmCloseIssued(false)}>Keep open</Button>
+                  <Button size="sm" ref={leaveConfirmation.cancelRef} onClick={leaveConfirmation.cancel}>Keep open</Button>
                   <Button
                     size="sm"
                     variant="danger"
                     onClick={() => {
                       setIssued(null);
-                      setConfirmCloseIssued(false);
-                      onClose();
+                      clearLeave();
+                      leaveConfirmation.value?.leave();
                     }}
                   >
                     Close anyway
@@ -317,10 +321,10 @@ export function AdminAccessPanel({
               type="submit"
               variant="primary"
               size="sm"
-              disabled={busy === "issue" || labelTooLong}
+              disabled={issueDisabled}
             >
               <Plus size={12} aria-hidden="true" />
-              Issue credential
+              {busy === "issue" ? "Issuing…" : "Issue credential"}
             </Button>
             {labelTooLong ? (
               <p className="settings-hint settings-hint-error w-full" role="alert">
@@ -361,7 +365,7 @@ export function AdminAccessPanel({
                       variant="ghost"
                       style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
                       onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
-                      disabled={busy === credential.credentialId}
+                      disabled={busy !== null}
                     >
                       Revoke
                     </Button>

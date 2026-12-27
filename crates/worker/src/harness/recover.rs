@@ -6,7 +6,7 @@ use std::path::Path;
 
 use protocol::CompletionPolicy;
 
-use crate::task_store::LocalRound;
+use crate::task_store::{LifecycleQueue, LocalRound};
 
 use super::codec::{Codec, RecoveryCodec};
 use super::follow::Framer;
@@ -33,7 +33,7 @@ pub(crate) async fn recover_surface(
     model: Option<&str>,
     completion_policy: CompletionPolicy,
     rounds: &[LocalRound],
-    has_execution: bool,
+    lifecycle: &LifecycleQueue,
 ) -> io::Result<RecoveredSurface> {
     use tokio::io::AsyncReadExt;
 
@@ -54,10 +54,9 @@ pub(crate) async fn recover_surface(
         },
         |round| round.number.saturating_add(1),
     );
-    let turn_active = match open_round {
-        Some(_) => true,
-        None => rounds.is_empty() && has_execution,
-    };
+    // Zero Rounds alone cannot distinguish a prompt awaiting evidence from a
+    // definitive rejection. Only the latter is already safe to drain on Close.
+    let turn_active = open_round.is_some() || (rounds.is_empty() && !lifecycle.startup_rejected);
 
     let mut file = match tokio::fs::File::open(events_path).await {
         Ok(file) => Some(file),
@@ -114,7 +113,7 @@ pub(crate) async fn recover_surface(
     let machine = Machine::resume(
         harness.profile,
         completion_policy,
-        has_execution,
+        lifecycle.closing_announced,
         open_round.map(|round| round.number),
         next_round,
         turn_active,
@@ -127,4 +126,105 @@ pub(crate) async fn recover_surface(
         replay,
         follow_offset,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::state::{Action, Timer};
+    use crate::LocalTaskRecord;
+    use protocol::{ExecutorKind, LifecycleEvent, RoundEndReason, SlotId, TaskId};
+
+    #[tokio::test]
+    async fn recovery_drains_only_proven_closing_boundaries_before_and_after_ack() {
+        use CompletionPolicy::{Auto, Manual};
+        use LifecycleEvent::{Begin, Closing, Rejected, Settle};
+        let begin = Begin {
+            round_number: 1,
+            request_id: None,
+        };
+        let idle = Settle {
+            round_number: 1,
+            reason: RoundEndReason::Idle,
+        };
+        let interrupted = Settle {
+            round_number: 1,
+            reason: RoundEndReason::Interrupted,
+        };
+        let rejected = Rejected { request_id: None };
+        for (policy, events, drain) in [
+            (Auto, vec![begin.clone(), idle.clone()], true),
+            (Manual, vec![begin.clone(), idle], false),
+            (Auto, vec![begin, interrupted], false),
+            (Manual, vec![rejected.clone()], false),
+            (Auto, vec![rejected.clone()], true),
+            (Manual, vec![rejected, Closing], true),
+            // An unconfirmed startup might still have work to drain.
+            (Manual, vec![Closing], false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut record = LocalTaskRecord::new(
+                TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+                SlotId::new("slot-1"),
+                ExecutorKind::Pi,
+                dir.path().into(),
+            );
+            record.task_definition = Some(
+                serde_json::from_value(serde_json::json!({
+                    "title":"test", "prompt":"prompt", "execution":{"completionPolicy":policy}
+                }))
+                .unwrap(),
+            );
+            for event in &events {
+                match event {
+                    Begin { .. } => record.rounds.push(LocalRound::new(1, 1)),
+                    Settle { .. } => record.rounds[0].ended_at_ms = Some(2),
+                    _ => {}
+                }
+                record.enqueue_driver_event(event.clone(), 2);
+            }
+            for acked in [false, true] {
+                if acked {
+                    while let Some(report) = record.lifecycle.head() {
+                        record.lifecycle.acknowledge(report.seq);
+                    }
+                }
+                let bytes = serde_json::to_vec(&record.lifecycle).unwrap();
+                let queue: LifecycleQueue = serde_json::from_slice(&bytes).unwrap();
+                let mut machine = recover_surface(
+                    HarnessKind::Pi,
+                    dir.path(),
+                    &record.events_path(),
+                    None,
+                    policy,
+                    &record.rounds,
+                    &queue,
+                )
+                .await
+                .unwrap()
+                .machine;
+                let actions = machine.resume_drain();
+                if drain {
+                    assert!(
+                        matches!(
+                            &actions[..],
+                            [
+                                Action::CloseStdin,
+                                Action::Arm {
+                                    timer: Timer::CloseGrace,
+                                    ..
+                                }
+                            ]
+                        ),
+                        "{policy:?} {events:?} acked={acked}: {actions:?}"
+                    );
+                    assert!(!machine.control_available());
+                    assert!(machine.resume_drain().is_empty());
+                } else {
+                    assert!(actions.is_empty(), "{policy:?} {events:?}: {actions:?}");
+                    assert_eq!(machine.control_available(), !events.contains(&Closing));
+                }
+            }
+        }
+    }
 }

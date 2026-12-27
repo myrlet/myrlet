@@ -119,7 +119,7 @@ impl RuntimeCore {
             if !apply_round_event(record, &event, observed_at_ms, end_offset, facts.as_ref()) {
                 return;
             }
-            record.lifecycle.enqueue(event, observed_at_ms);
+            record.enqueue_driver_event(event, observed_at_ms);
         })
         .await
         .map_err(|error| error.to_string())?

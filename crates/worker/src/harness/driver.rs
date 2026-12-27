@@ -167,7 +167,8 @@ pub(crate) async fn run_recovered(
             driver.perform_replay(actions).await;
         }
     }
-    publish(&driver.machine, &driver.published);
+    let actions = driver.machine.resume_drain();
+    driver.perform_replay(actions).await;
     driver.serve(&mut commands).await;
 }
 

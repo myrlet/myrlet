@@ -183,9 +183,14 @@ impl RuntimeCore {
                     task = %task_id,
                     kind = kind.as_str(),
                     %error,
-                    "adapter submission failed after registration; converging handling"
+                    "adapter submission failed after registration"
                 );
                 match error {
+                    AdapterError::Uncertain { .. } => {
+                        // Registration already checkpointed this exact state: no proven
+                        // identity, no definite start failure, and no Finish. Retain the Slot.
+                        return;
+                    }
                     AdapterError::Spawn { .. } => {
                         self.record_start_failure(&task_id, message).await;
                     }

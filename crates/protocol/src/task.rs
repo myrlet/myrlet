@@ -875,6 +875,14 @@ impl<R: AsRef<str>> TaskDefinition<R> {
                 return Err(TaskValidationError::PreferredModelTooLong);
             }
         }
+        // A whole-execution bound must fit the signed millisecond clock used by recovery.
+        if self
+            .execution
+            .timeout_seconds
+            .is_some_and(|seconds| seconds > i64::MAX as u64 / 1_000)
+        {
+            return Err(TaskValidationError::TimeoutTooLong);
+        }
         Ok(())
     }
 }
@@ -973,6 +981,8 @@ pub enum TaskValidationError {
     InvalidExecutorName,
     #[error("execution.preferredModel exceeds the maximum size")]
     PreferredModelTooLong,
+    #[error("execution.timeoutSeconds exceeds the supported duration")]
+    TimeoutTooLong,
 }
 
 /// Derived per-status counts for a Task subtree; never changes the Parent's status.
@@ -1123,6 +1133,20 @@ mod tests {
     fn definition() -> TaskDefinition {
         let raw = r#"{"title":"Verify the build","prompt":"Run the test suite."}"#;
         serde_json::from_str(raw).unwrap()
+    }
+
+    #[test]
+    fn execution_timeout_must_fit_the_recovery_clock() {
+        let mut task = definition();
+        task.execution.timeout_seconds = Some(i64::MAX as u64 / 1_000);
+        task.validate().unwrap();
+        for seconds in [i64::MAX as u64 / 1_000 + 1, u64::MAX] {
+            task.execution.timeout_seconds = Some(seconds);
+            let rejected = Err(TaskValidationError::TimeoutTooLong);
+            assert_eq!(task.validate(), rejected);
+            assert_eq!(task.validate_draft(), rejected);
+            assert_eq!(task.validate_schedule(), rejected);
+        }
     }
 
     #[test]

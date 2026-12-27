@@ -31,15 +31,17 @@ async fn slot_occupied_claim_avoids_slot_and_claims_next_slot() {
         matches!(&second, Report::Claim { slot_id, .. } if slot_id == "slot-2"),
         "after SlotOccupied the Worker avoids slot-1 and retries slot-2: {second:?}"
     );
+    // Admission creates the directory before it atomically publishes task.json.
+    let expected = vec![SlotId::new("slot-2")];
     assert!(
         eventually(
-            || home.worker_tasks_dir().join(TASK).exists(),
+            || support::occupied_slots(&home) == expected,
             Duration::from_secs(5)
         )
         .await,
-        "the claim on slot-2 is admitted"
+        "the claim on slot-2 is durably admitted: {:?}",
+        support::occupied_slots(&home)
     );
-    assert_eq!(support::occupied_slots(&home), vec![SlotId::new("slot-2")]);
 
     run.stop().await;
 }

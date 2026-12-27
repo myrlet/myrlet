@@ -29,7 +29,7 @@ pub(super) async fn claim_task(
     let args: ClaimTaskArgs = parse(arguments)?;
     let request = args.into_request()?;
     let claimed = pull::claim(env, request).await.map_err(message)?;
-    text(&claimed)
+    text(&claimed.map(|(claim, _)| claim))
 }
 
 pub(super) async fn report_progress(

@@ -65,5 +65,11 @@ async fn embedded_ui_never_shadows_the_api_and_respects_the_toggle() {
     assert!(content_type.contains("text/html"), "{content_type}");
     assert_eq!(headers["x-frame-options"], "DENY");
     assert_eq!(headers["x-content-type-options"], "nosniff");
-    assert!(headers.contains_key("content-security-policy"));
+    let policy = headers["content-security-policy"].to_str().unwrap();
+    let directives: Vec<_> = policy.split(';').map(str::trim).collect();
+    // Artifact previews use an object URL; it is not a script or connection source.
+    assert!(directives.contains(&"img-src 'self' data: blob:"));
+    assert_eq!(policy.matches("blob:").count(), 1);
+    assert!(directives.contains(&"script-src 'self'"));
+    assert!(directives.contains(&"connect-src 'self'"));
 }

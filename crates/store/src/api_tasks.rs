@@ -85,6 +85,7 @@ store_facade! {
     {
         reads::get_task_tree(conn, &task_id, direction, max_depth, limit)
     }
+    failed_task_ids() -> HashSet<TaskId> { reads::failed_task_ids(conn) }
     list_tasks(query: TaskListQuery) -> TaskListResponse { reads::list_tasks(conn, &query) }
     list_tasks_for_worker(worker_id: WorkerId, query: TaskListQuery)
         -> TaskListResponse

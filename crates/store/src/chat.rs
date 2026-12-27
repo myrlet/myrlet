@@ -41,6 +41,7 @@ pub enum MentionResolution {
 /// Authorized Space Chat creation plan before any live Append is sent.
 #[derive(Debug, Clone)]
 pub struct SpaceMessagePreflight {
+    pub message_id: String,
     pub request_digest: String,
     pub sender: SpaceMessageSender,
     pub space_id: SpaceId,
@@ -220,6 +221,30 @@ fn classify_status(target: String, task_id: TaskId, raw_status: Option<&str>) ->
     }
 }
 
+/// Stable opaque message ID for one Space Chat create operation.
+///
+/// Deriving it from the caller-scoped idempotency scope keeps the message ID and every
+/// mention's deterministic `chat_<message_id>_<target_id>` request ID stable across a timeout
+/// retry, even after a Hub restart or a detached task that never committed its idempotency
+/// row. The caller-scoped idempotency record still owns the committed response replay.
+fn deterministic_message_id(caller: &str, key: &str) -> String {
+    let seed = format!("space_message.create:{}:{caller}:{key}", caller.len());
+    let digest = protocol::sha256_hex(seed.as_bytes());
+    format!("msg_{}", &digest[..32])
+}
+
+// A retained message outlives its idempotency row. Walk a stable chain of candidates
+// under the caller-key gate so an uncommitted retry still relays the same request ID.
+fn available_message_id(conn: &Connection, caller: &str, key: &str) -> Result<String, StoreError> {
+    let mut id = deterministic_message_id(caller, key);
+    let mut occupied = conn.prepare("SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)")?;
+    while occupied.query_row([&id], |row| row.get::<_, bool>(0))? {
+        let digest = protocol::sha256_hex(format!("space_message.next:{id}").as_bytes());
+        id = format!("msg_{}", &digest[..32]);
+    }
+    Ok(id)
+}
+
 /// Authorize, check idempotency, and resolve deterministic mentions for one new message.
 pub(crate) fn preflight(
     conn: &mut Connection,
@@ -247,6 +272,7 @@ pub(crate) fn preflight(
         let message: SpaceMessage = serde_json::from_str(&hit.response_json)?;
         return Ok(SpaceMessagePreparation::Replay(message));
     }
+    let message_id = available_message_id(&tx, caller.idempotency_caller(), key)?;
     let mentions = parsed.iter().map(MentionTarget::target).collect::<Vec<_>>();
     let has_owner_or_admin = protocol::mentions_include_owner_or_admin(&mentions);
     let in_inbox = sender.kind == MessageSenderKind::Task
@@ -272,6 +298,7 @@ pub(crate) fn preflight(
     }
     tx.commit()?;
     Ok(SpaceMessagePreparation::Ready(SpaceMessagePreflight {
+        message_id,
         request_digest: digest,
         sender,
         space_id: space_id.clone(),
@@ -288,7 +315,6 @@ pub(crate) fn record(
     conn: &mut Connection,
     key: &str,
     caller: &Coordinator,
-    message_id: String,
     plan: SpaceMessagePreflight,
     deliveries: Vec<MessageDelivery>,
     now_ms: i64,
@@ -311,7 +337,7 @@ pub(crate) fn record(
          decision_json, mentions_json, deliveries_json, in_inbox, visibility, created_at_ms) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'space', ?11)",
         params![
-            message_id,
+            plan.message_id,
             plan.space_id.as_str(),
             plan.sender.kind.as_str(),
             plan.sender.worker_id.as_ref().map(WorkerId::as_str),
@@ -325,7 +351,7 @@ pub(crate) fn record(
         ],
     )?;
     let message = SpaceMessage {
-        id: message_id,
+        id: plan.message_id,
         space_id: plan.space_id,
         sender_kind: plan.sender.kind,
         sender_worker_id: plan.sender.worker_id,
@@ -415,4 +441,21 @@ pub(crate) fn list_space_messages(
         messages,
         next_cursor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deterministic_message_id;
+
+    #[test]
+    fn chat_message_id_is_scoped_to_caller_and_idempotency_key() {
+        let id = deterministic_message_id("admin", "retry-key");
+        assert!(protocol::is_message_id(&id), "{id}");
+        assert_eq!(id, deterministic_message_id("admin", "retry-key"));
+        assert_ne!(id, deterministic_message_id("admin", "other-key"));
+        assert_ne!(
+            id,
+            deterministic_message_id("0000000000000000", "retry-key")
+        );
+    }
 }
