@@ -389,6 +389,33 @@ impl HubState {
         self.install_connection(worker_id, live);
     }
 
+    /// Queue overflow and shutdown can disconnect a Worker even while a heartbeat
+    /// holds its async fence. Serialize both snapshots with connection cleanup.
+    pub(crate) fn record_heartbeat(
+        &self,
+        worker_id: &WorkerId,
+        connection_id: &str,
+        live_task_ids: Vec<TaskId>,
+        metrics: Option<protocol::WorkerMetricSample>,
+        now: i64,
+    ) -> bool {
+        let connections = self
+            .connections
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !connections
+            .get(worker_id)
+            .is_some_and(|live| live.connection_id == connection_id)
+        {
+            return false;
+        }
+        self.set_live_presence(worker_id, connection_id, Some(live_task_ids));
+        if let Some(sample) = metrics {
+            self.metrics.record(worker_id.clone(), sample, now);
+        }
+        true
+    }
+
     /// Replace one connection's live-presence set. `None` drops it (connection lost,
     /// replaced, or a heartbeat the Worker stopped reporting). A `Some` value proves the
     /// Worker still holds a usable interactive execution for each named Task.
@@ -721,6 +748,50 @@ mod tests {
         );
     }
 
+    fn sample(seq: u64) -> protocol::WorkerMetricSample {
+        serde_json::from_value(serde_json::json!({
+            "sampleSeq": seq,
+            "sampledAtMs": 1_000,
+            "intervalMs": 10_000,
+            "scope": "container",
+            "cpu": {"usageCores": 1.0, "capacityCores": 2.0},
+            "memory": {"usedBytes": 1, "capacityBytes": 2},
+            "disk": {
+                "totalBytes": 10,
+                "availableBytes": 5,
+                "readBytesPerSecond": 1.0,
+                "writeBytesPerSecond": 2.0
+            }
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_heartbeat_cannot_restore_snapshots_after_a_forced_disconnect() {
+        let (_home, state) = state();
+        let worker = WorkerId::new("0000000000000000").unwrap();
+        let task = TaskId::new("0000000000000001").unwrap();
+        let (tx, _rx) = mpsc::channel(1);
+        state.install_connection(
+            worker.clone(),
+            LiveWorker {
+                connection_id: "old".into(),
+                tx,
+            },
+        );
+        assert!(state.send_or_reconnect(&worker, "queued".into()));
+        // A cancellation overflows the queue while the heartbeat is waiting on the store.
+        state
+            .fenced(&worker, "old", || async {
+                assert!(!state.send_or_reconnect(&worker, "overflow".into()));
+                assert!(!state.record_heartbeat(&worker, "old", vec![task], Some(sample(5)), 5));
+            })
+            .await
+            .expect("the heartbeat entered the fence");
+        assert!(state.metrics.latest(&worker).is_none());
+        assert!(state.live_presence.read().unwrap().is_empty());
+    }
+
     /// Old unregister cleanup after a replacement is installed must leave the replacement
     /// online, keep its presence and metrics, and publish no stale offline invalidation.
     #[test]
@@ -728,23 +799,6 @@ mod tests {
         let (_home, state) = state();
         let worker = WorkerId::new("0000000000000000").unwrap();
         let task = TaskId::new("0000000000000001").unwrap();
-        let sample = |seq: u64| -> protocol::WorkerMetricSample {
-            serde_json::from_value(serde_json::json!({
-                "sampleSeq": seq,
-                "sampledAtMs": 1_000,
-                "intervalMs": 10_000,
-                "scope": "container",
-                "cpu": {"usageCores": 1.0, "capacityCores": 2.0},
-                "memory": {"usedBytes": 1, "capacityBytes": 2},
-                "disk": {
-                    "totalBytes": 10,
-                    "availableBytes": 5,
-                    "readBytesPerSecond": 1.0,
-                    "writeBytesPerSecond": 2.0
-                }
-            }))
-            .unwrap()
-        };
         let (old_tx, _old_rx) = mpsc::channel(CONNECTION_QUEUE);
         state.install_connection(
             worker.clone(),

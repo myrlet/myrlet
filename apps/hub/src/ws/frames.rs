@@ -272,28 +272,22 @@ async fn heartbeat(
             if persist {
                 state.store.touch_worker_seen(worker.clone(), now).await?;
             }
-            // Every heartbeat replaces the sample, so a Task the Worker stopped reporting is
-            // cleared rather than left as a stale actionable `idle`.
-            state.set_live_presence(worker_id, connection_id, Some(live_task_ids));
-            // Record under the same fence so a superseded session can never write its sample
-            // after a replacement connection forgot the snapshot.
-            if let Some(sample) = metrics {
-                state.metrics.record(worker_id.clone(), sample, now);
-            }
             // A hot-reloaded inventory is latest-only like `worker.hello`: replace it under
             // the same fence, never from a superseded connection.
             let event = match inventory {
                 Some(inventory) => state.store.record_inventory(worker, inventory, now).await?,
                 None => None,
             };
-            Ok::<_, StoreError>(event)
+            let current =
+                state.record_heartbeat(worker_id, connection_id, live_task_ids, metrics, now);
+            Ok::<_, StoreError>((event, current))
         })
         .await;
     let Some(recorded) = recorded else {
         return Dispatched::Superseded;
     };
-    let event = match recorded {
-        Ok(event) => event,
+    let (event, current) = match recorded {
+        Ok(result) => result,
         Err(error) => return heartbeat_outcome(Err(error), worker_id, now),
     };
     liveness.seen_at_ms = now;
@@ -303,6 +297,9 @@ async fn heartbeat(
     if let Some(event) = event {
         state.publish_event(Some(event));
         request_wakeup(state);
+    }
+    if !current {
+        return Dispatched::Superseded;
     }
     heartbeat_outcome(Ok(()), worker_id, now)
 }
