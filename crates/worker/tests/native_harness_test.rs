@@ -897,7 +897,8 @@ async fn claude_foreground_agent_moved_to_background_keeps_round_open_until_term
     let execution_ref = submitted.expect("submit");
     let task_dir = fixture.task_dir.clone();
     wait_for("the moved agent task_updated and parent result", || {
-        events_contain(&task_dir, "task_updated") && events_contain(&task_dir, "STARTED")
+        events_contain(&task_dir, "task_updated")
+            && events_contain(&task_dir, "PARENT_RESULT_RECORDED")
     })
     .await;
     tokio::time::sleep(Duration::from_millis(40)).await;

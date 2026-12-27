@@ -334,10 +334,9 @@ impl Codec {
             .attributed_message
             .as_ref()
             .is_none_or(|message| message.id != id);
+        // Even a resumed message ID separates consecutive unattributed blocks.
+        self.finish_unattributed();
         if starts_new {
-            // An unattributed warning belongs to the preceding block; close it before
-            // accepting a new attributed message so later chunks cannot merge across blocks.
-            self.finish_unattributed();
             self.finish_attributed();
             self.attributed_message = Some(AttributedMessage {
                 id: id.to_owned(),
@@ -823,6 +822,18 @@ mod tests {
                 reasoning_tokens: None,
             })
         );
+    }
+
+    #[test]
+    fn unattributed_blocks_do_not_span_attributed_chunks_of_the_same_message() {
+        let mut codec = opened(false);
+        codec.append_message("warning", None);
+        codec.append_message("working", Some("a"));
+        codec.append_message("unrelated", None);
+        codec.append_message("...", Some("a"));
+        codec.append_message("final ", None);
+        codec.append_message("answer", None);
+        assert_eq!(codec.final_message_text().as_deref(), Some("final answer"));
     }
 
     #[test]
