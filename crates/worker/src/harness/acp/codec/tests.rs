@@ -242,6 +242,9 @@ fn malformed_load_responses_never_release_the_staged_prompt() {
         json!({"id":2,"error":null}),
         json!({"id":2,"method":false,"result":{}}),
         json!({"id":2,"jsonrpc":"1.0","result":{}}),
+        json!({"id":2,"result":false}),
+        json!({"id":2,"result":null}),
+        json!({"id":2,"result":[]}),
     ] {
         assert_eq!(decode(&mut codec, invalid), Decoded::default());
     }

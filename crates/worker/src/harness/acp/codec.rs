@@ -218,6 +218,13 @@ impl Codec {
             Rpc::Notification { method } => {
                 self.notification(method, record, &mut decoded);
             }
+            // An empty object is a valid session/load result. A scalar, array or
+            // null must not consume the staged request or release the prompt.
+            Rpc::Response {
+                id,
+                result: Ok(value),
+            } if !value.is_object()
+                && matches!(self.pending.get(&id), Some(Pending::Load { .. })) => {}
             Rpc::Response { id, result } => match self.pending.remove(&id) {
                 Some(Pending::Load { op, message }) => match result {
                     Ok(_) => {

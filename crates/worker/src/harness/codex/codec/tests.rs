@@ -188,6 +188,10 @@ fn malformed_start_ack_does_not_open_a_round_or_consume_the_request() {
         r#"{"id":1}"#,
         r#"{"id":1,"error":false}"#,
         r#"{"id":1,"result":{},"error":{}}"#,
+        r#"{"id":1,"result":false}"#,
+        r#"{"id":1,"result":null}"#,
+        r#"{"id":1,"result":{}}"#,
+        r#"{"id":1,"result":{"turn":{"id":" "}}}"#,
     ] {
         for event in decode(&mut codec, raw).events {
             assert!(machine.native(event).is_empty());
@@ -203,4 +207,37 @@ fn malformed_start_ack_does_not_open_a_round_or_consume_the_request() {
         machine.native(event);
     }
     assert_eq!(machine.open_round(), Some(1));
+}
+
+#[test]
+fn a_malformed_steer_result_is_not_acceptance_or_a_turn_start() {
+    let mut codec = opened();
+    decode(
+        &mut codec,
+        r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"t"}}}"#,
+    );
+    codec.encode(7, &Command::Steer("more".into())).unwrap();
+    for raw in [
+        r#"{"id":1,"result":false}"#,
+        r#"{"id":1,"result":{"turn":{"id":"wrong"}}}"#,
+    ] {
+        assert_eq!(decode(&mut codec, raw), Decoded::default());
+    }
+    let ack = decode(&mut codec, r#"{"id":1,"result":{"turnId":"t"}}"#);
+    assert!(matches!(
+        ack.events.as_slice(),
+        [Native::Response {
+            op: 7,
+            result: Ok(_)
+        }]
+    ));
+    codec.encode(8, &Command::Interrupt).unwrap();
+    let ack = decode(&mut codec, r#"{"id":2,"result":{}}"#);
+    assert!(matches!(
+        ack.events.as_slice(),
+        [Native::Response {
+            op: 8,
+            result: Ok(_)
+        }]
+    ));
 }

@@ -50,11 +50,13 @@ pub struct Codec {
     terminal_children: HashSet<String>,
 }
 
-/// One outstanding request: the [`Op`] it answers and its monotone turn sequence.
+/// The expected result shape belongs to the request. Only a prompt may establish
+/// a new native turn, fenced by its monotone request sequence.
 #[derive(Debug, Clone, Copy)]
-struct Pending {
-    op: Op,
-    seq: u64,
+enum Pending {
+    Start { op: Op, seq: u64 },
+    Steer(Op),
+    Interrupt(Op),
 }
 
 impl Codec {
@@ -125,9 +127,7 @@ impl Codec {
 
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<Vec<u8>> {
         let thread = self.thread_id.clone()?;
-        // Only a prompt starts a new native turn; it gets the next monotone sequence.
-        // Interrupt addresses the active turn and carries the last adopted sequence.
-        let (method, params, seq) = match command {
+        let (method, params, pending) = match command {
             Command::Prompt(message) => {
                 self.next_turn_seq += 1;
                 let seq = self.next_turn_seq;
@@ -141,7 +141,7 @@ impl Codec {
                 (
                     "turn/start",
                     json!({"threadId": thread, "input": input(message)}),
-                    seq,
+                    Pending::Start { op, seq },
                 )
             }
             Command::Interrupt => {
@@ -149,7 +149,7 @@ impl Codec {
                 (
                     "turn/interrupt",
                     json!({"threadId": thread, "turnId": turn}),
-                    self.adopted_seq.unwrap_or(0),
+                    Pending::Interrupt(op),
                 )
             }
             Command::Steer(message) => {
@@ -164,13 +164,13 @@ impl Codec {
                         "clientUserMessageId": client_id,
                         "input": input(message),
                     }),
-                    self.adopted_seq.unwrap_or(0),
+                    Pending::Steer(op),
                 )
             }
             Command::ClearQueue => return None,
         };
         let (id, bytes) = self.request(method, params);
-        self.pending.insert(id, Pending { op, seq });
+        self.pending.insert(id, pending);
         Some(bytes)
     }
 
@@ -181,27 +181,51 @@ impl Codec {
             Rpc::Notification { method } => {
                 self.notification_event(method, record, &mut decoded);
             }
-            Rpc::Response { id, result } => match self.pending.remove(&id) {
-                Some(Pending { op, seq }) => {
-                    // The correlated answer is always emitted so its own prompt is
-                    // reconciled. Turn ownership then follows this response's turn id:
-                    // a response may start that turn only if its request sequence is
-                    // newer than the highest settled one and no newer turn owns control,
-                    // so a delayed response can never resurrect a settled turn whatever
-                    // its turn id's position in any bounded window.
-                    let started = result.as_ref().ok().and_then(turn_id).map(str::to_owned);
-                    decoded.events.push(Native::Response {
-                        op,
-                        result: result.map(|_| NativeReply::default()),
-                    });
-                    if let Some(turn) = started {
-                        if self.adopt(&turn, seq) {
-                            decoded.events.push(Native::TurnStarted);
-                        }
+            Rpc::Response { id, result } => {
+                let Some(pending) = self.pending.get(&id).copied() else {
+                    decoded.rpc.push((id, result));
+                    return decoded;
+                };
+                // Validate before removing the correlation. A malformed success is
+                // neither an ACK nor a refusal; the real reply can still arrive.
+                let (op, started) = match pending {
+                    Pending::Start { op, seq } => {
+                        let started = if let Ok(value) = &result {
+                            let Some(turn) = turn_id(value).filter(|id| !id.trim().is_empty())
+                            else {
+                                return decoded;
+                            };
+                            self.adopt(turn, seq)
+                        } else {
+                            false
+                        };
+                        (op, started)
                     }
+                    Pending::Steer(op) => {
+                        if result.as_ref().is_ok_and(|value| {
+                            text(value, "turnId").is_none_or(|id| id.trim().is_empty())
+                        }) {
+                            return decoded;
+                        }
+                        (op, false)
+                    }
+                    Pending::Interrupt(op) => {
+                        if result.as_ref().is_ok_and(|value| !value.is_object()) {
+                            return decoded;
+                        }
+                        (op, false)
+                    }
+                };
+                self.pending.remove(&id);
+                // Reconcile the original prompt before delivering any new start evidence.
+                decoded.events.push(Native::Response {
+                    op,
+                    result: result.map(|_| NativeReply::default()),
+                });
+                if started {
+                    decoded.events.push(Native::TurnStarted);
                 }
-                None => decoded.rpc.push((id, result)),
-            },
+            }
             Rpc::Ignored => {}
         }
         decoded
