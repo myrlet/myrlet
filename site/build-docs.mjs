@@ -1229,37 +1229,38 @@ ${themeControllerScript}
       compactToc?.addEventListener('click', (event) => {
         if (event.target.closest('a')) compactToc.open = false;
       });
-      const tocLinks = Array.from(document.querySelectorAll('.docs-toc .toc-link'));
-
-      if (tocLinks.length > 0) {
-        const headings = tocLinks
-          .map((link) => ({ link, target: document.getElementById(link.getAttribute('href').slice(1)) }))
-          .filter((entry) => entry.target);
-        const setActiveToc = (id) => {
-          headings.forEach(({ link, target }) => {
-            const active = target.id === id;
+      // A deep link or a scrollbar jump can land between two distant headings.
+      // Track the last heading above the reading line in both outlines.
+      const headings = [...document.querySelectorAll('.doc-prose h2, .doc-prose h3')];
+      if (headings.length) {
+        const links = [...document.querySelectorAll('.toc-link')];
+        let current;
+        const trackHeading = () => {
+          const line = parseFloat(getComputedStyle(headings[0]).scrollMarginTop) + 1;
+          const heading = headings.findLast(h => h.getBoundingClientRect().top <= line) || headings[0];
+          if (heading === current) return;
+          current = heading;
+          for (const link of links) {
+            const active = link.getAttribute('href') === '#' + heading.id;
             link.classList.toggle('is-active', active);
             if (active) link.setAttribute('aria-current', 'location');
             else link.removeAttribute('aria-current');
-          });
-        };
-        if (headings.length > 0) {
-          setActiveToc(headings[0].target.id);
-          if ('IntersectionObserver' in window) {
-            const observer = new IntersectionObserver(
-              (entries) => {
-                const visible = entries
-                  .filter((entry) => entry.isIntersecting)
-                  .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-                if (visible.length > 0) {
-                  setActiveToc(visible[0].target.id);
-                }
-              },
-              { rootMargin: '-72px 0px -65% 0px', threshold: 0 }
-            );
-            headings.forEach(({ target }) => observer.observe(target));
           }
-        }
+        };
+        window.addEventListener('scroll', trackHeading, { passive: true });
+        window.addEventListener('resize', trackHeading);
+        document.fonts.ready.then(trackHeading);
+      }
+
+      // Only add a tab stop when there is more content to pan to.
+      if ('ResizeObserver' in window) {
+        const overflow = new ResizeObserver(entries => {
+          for (const { target } of entries) {
+            if (target.scrollWidth > target.clientWidth) target.tabIndex = 0;
+            else target.removeAttribute('tabindex');
+          }
+        });
+        document.querySelectorAll('.code-block pre, .table-wrap').forEach(el => overflow.observe(el));
       }
       const rawMarkdown = ${rawJson};
       const strings = ${copyStrings};
