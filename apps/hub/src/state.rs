@@ -446,11 +446,16 @@ impl HubState {
     /// A handshake uses this after re-authenticating and storing the reported inventory
     /// inside the same fence, so inventory and current connection always come from one
     /// session and a rotate/revoke that committed first is observed before admission.
-    pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) {
+    pub(crate) fn install_connection(&self, worker_id: WorkerId, live: LiveWorker) -> bool {
         let mut guard = self
             .connections
             .write()
             .unwrap_or_else(PoisonError::into_inner);
+        // A handshake can finish after shutdown has drained the map. Check under
+        // the same write lock so it is either included in that drain or refused.
+        if self.is_shutting_down() {
+            return false;
+        }
         let registered = !guard.contains_key(&worker_id);
         let replaced = guard.insert(worker_id.clone(), live);
         if let Some(replaced) = replaced {
@@ -461,6 +466,7 @@ impl HubState {
         if registered {
             self.publish_presence(&worker_id, true);
         }
+        true
     }
 
     /// Finish one already-removed connection's cleanup while the caller holds the connections
@@ -620,9 +626,17 @@ impl HubState {
         )
     }
 
-    /// Begin the shutdown drain: refuse new mutations and end open SSE streams.
+    /// Refuse new mutations, stop the background loops and close SSE and WSS sessions.
     pub fn begin_shutdown(&self) {
         self.shutdown.send_replace(true);
+        self.wakeup_notify.notify_one();
+        let mut connections = self
+            .connections
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (worker_id, live) in connections.drain() {
+            self.cleanup_connection(&worker_id, &live, true);
+        }
     }
 
     /// A signal that fires once [`HubState::begin_shutdown`] has been called.
@@ -658,6 +672,29 @@ mod tests {
         };
         let state = HubState::new(config, Arc::new(HubStore::open_in_memory().unwrap()));
         (home, state)
+    }
+
+    #[test]
+    fn shutdown_closes_sessions_and_refuses_late_handshakes() {
+        let (_home, state) = state();
+        let worker = WorkerId::new("0000000000000000").unwrap();
+        let install = |connection: &str| {
+            let (tx, rx) = mpsc::channel(CONNECTION_QUEUE);
+            state.install_connection(
+                worker.clone(),
+                LiveWorker {
+                    connection_id: connection.into(),
+                    tx,
+                },
+            );
+            rx
+        };
+        let current = install("current");
+        state.begin_shutdown();
+        assert!(current.is_closed());
+        let late = install("late");
+        assert!(late.is_closed());
+        assert!(!state.is_online(&worker));
     }
 
     #[test]
