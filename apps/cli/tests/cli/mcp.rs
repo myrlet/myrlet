@@ -1296,9 +1296,13 @@ async fn mcp_config_prints_json_and_toml_snippets_without_secrets_or_network() {
     assert!(!out.contains(&token) && !err.contains(&token));
     for client in ["claude", "cursor", "codex"] {
         let (_, raw, _) = run_with_env(&["mcp", "config", "--client", client], &env).await;
-        let (code, json, err) = run_with_env(&["--json", "mcp", "config", "--client", client], &env).await;
+        let (code, json, err) =
+            run_with_env(&["--json", "mcp", "config", "--client", client], &env).await;
         assert_eq!(code, ExitCode::SUCCESS, "{err}");
-        assert_eq!(serde_json::from_str::<Value>(&json).unwrap(), json!({"snippet": raw}));
+        assert_eq!(
+            serde_json::from_str::<Value>(&json).unwrap(),
+            json!({"snippet": raw})
+        );
         assert!(!json.contains(&token) && !err.contains(&token));
     }
     assert!(

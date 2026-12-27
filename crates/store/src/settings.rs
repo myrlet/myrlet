@@ -350,7 +350,8 @@ mod tests {
         let mut conn = store();
         let request = serde_json::from_value(serde_json::json!({
             "archiveRetentionDays": i64::MAX as u64 + 1, "mcpMode": "full"
-        })).unwrap();
+        }))
+        .unwrap();
         let before = load_runtime_settings(&conn, &defaults()).unwrap();
         assert!(update_runtime_settings(&mut conn, &request, &defaults(), 10).is_err());
         assert_eq!(load_runtime_settings(&conn, &defaults()).unwrap(), before);

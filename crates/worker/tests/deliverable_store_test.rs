@@ -135,11 +135,20 @@ fn duplicate_staging_paths_are_rejected_before_persistence_or_cleanup() {
     store.register_if_absent(record.clone()).unwrap();
     let duplicate = artifact("art_confirmed", copy.clone(), true);
     assert!(store
-        .update(&record.task_id, |r| r.deliverable_artifacts.push(duplicate.clone()))
+        .update(&record.task_id, |r| r
+            .deliverable_artifacts
+            .push(duplicate.clone()))
         .is_err());
     drop(store);
     let store = TaskStore::open(tasks.clone()).unwrap();
-    assert_eq!(store.get(&record.task_id).unwrap().deliverable_artifacts.len(), 1);
+    assert_eq!(
+        store
+            .get(&record.task_id)
+            .unwrap()
+            .deliverable_artifacts
+            .len(),
+        1
+    );
     drop(store);
 
     record.deliverable_artifacts.push(duplicate);

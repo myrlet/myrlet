@@ -396,7 +396,10 @@ impl Verb {
                     return Err(usage("--epoch requires --after-event"));
                 }
                 if let Some(epoch) = &epoch {
-                    if epoch.trim().is_empty() || epoch.len() > 128 || epoch.chars().any(char::is_control) {
+                    if epoch.trim().is_empty()
+                        || epoch.len() > 128
+                        || epoch.chars().any(char::is_control)
+                    {
                         return Err(usage(
                             "--epoch must be a nonblank 1-128 byte identifier without control characters",
                         ));

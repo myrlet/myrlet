@@ -177,8 +177,21 @@ async fn create_update_and_delete_webhook_use_flat_commands_and_stdin_secrets() 
     assert_eq!(request.body["enabled"], true);
     assert_eq!(request.body["bearerToken"], "stdin-bearer-value");
 
-    ok(&["--json", "update", "webhook:dynamic-hook", "--space", "general"], &url).await;
-    assert_eq!(hub.all().last().unwrap().body, json!({"spaceId": "general"}));
+    ok(
+        &[
+            "--json",
+            "update",
+            "webhook:dynamic-hook",
+            "--space",
+            "general",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(
+        hub.all().last().unwrap().body,
+        json!({"spaceId": "general"})
+    );
 
     let (json, _) = ok(
         &[

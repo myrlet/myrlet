@@ -141,7 +141,10 @@ pub(super) fn config<W: Write>(
         ),
     };
     if json {
-        return super::render_result(crate::output::to_json(stdout, &json!({ "snippet": snippet })));
+        return super::render_result(crate::output::to_json(
+            stdout,
+            &json!({ "snippet": snippet }),
+        ));
     }
     stdout
         .write_all(snippet.as_bytes())

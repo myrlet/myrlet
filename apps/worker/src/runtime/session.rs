@@ -366,7 +366,12 @@ impl RuntimeCore {
         let payload = WorkerByePayload {
             reason: Some("worker shutting down".to_owned()),
         };
-        let bye = session::envelope(&self.creds.worker_id, WorkerWireKind::WorkerBye, None, payload);
+        let bye = session::envelope(
+            &self.creds.worker_id,
+            WorkerWireKind::WorkerBye,
+            None,
+            payload,
+        );
         // Leave room inside the process guard for local drain even if the peer stopped reading.
         let budget = Duration::from_millis(self.shutdown_timeout_ms().min(1_000));
         if let Err(error) = wss::send_and_close(sink, &bye, budget).await {

@@ -609,7 +609,8 @@ async fn login_stores_the_qualified_bearer_when_the_bare_secret_was_rejected() {
         &url,
         home.path(),
         "owner-api-secret\n",
-    ).await;
+    )
+    .await;
     assert_eq!(code, ExitCode::SUCCESS);
     let stored = protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
     assert_eq!(stored.token, "adm_owner.owner-api-secret");

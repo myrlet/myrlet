@@ -281,7 +281,8 @@ async fn oidc_discovery(State(stub): State<Stub>, headers: HeaderMap) -> Respons
         DiscoveryReply::MissingTrailingSlash => Json(json!({
             "issuer": format!("{}/idp", stub.base_url),
             "jwks_uri": format!("{}/idp/jwks.json", stub.base_url),
-        })).into_response(),
+        }))
+        .into_response(),
         DiscoveryReply::MissingJwksUri => Json(json!({
             "issuer": format!("{}/idp/", stub.base_url),
         }))
