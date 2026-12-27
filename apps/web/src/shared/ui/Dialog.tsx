@@ -41,9 +41,11 @@ export function Dialog({
   return (
     <Base.Root
       open={!closing}
-      onOpenChange={(open) => {
+      onOpenChange={(open, details) => {
         if (open || closing) return;
-        if (workbench && animate.current && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
+        // A keyboard dismissal must release the focus scope before the next Tab.
+        const keyboard = details.reason === "escape-key" || (details.reason === "close-press" && details.event.detail === 0);
+        if (!keyboard && workbench && animate.current && window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches) {
           setClosing(true);
         } else onClose();
       }}

@@ -339,6 +339,10 @@ it("opens the live plan from Activity and removes stale step text when the worke
   fireEvent.click(await screen.findByRole("button", { name: label }));
   expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Activity/, selected: true }));
   expect(client.getTaskRound).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("region", { name: "Round 3 activity" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "All rounds" }));
+  expect(screen.queryByRole("region", { name: "Round 3 activity" })).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: /Activity/, selected: true }));
 });
 
 it("keeps the last Idle plan accessible without treating it as live or counting earlier rounds", async () => {

@@ -44,7 +44,7 @@ export function InlineExecutionDetails({
   });
 
   // Keep the live Activity subscription while offering a useful starting point.
-  const empty = !task.activityCount && !activity.items.length && !activity.loading &&
+  const empty = round == null && !task.activityCount && !activity.items.length && !activity.loading &&
     !activity.awaitingFirstPage && !activity.error;
   const preview = empty && fallback ? markdownParagraphs(fallback.text)[0] : null;
   return (
