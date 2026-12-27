@@ -120,12 +120,12 @@ describe("image preview ownership", () => {
     const client: Pick<HubClient, "getTaskArtifact"> = { getTaskArtifact };
     const clientRef = { current: client as HubClient };
     const artifacts = ["a", "b"].map(id => ({ id, name: `${id}.png`, sizeBytes: 1, mediaType: "image/png", sha256 }));
-    const element = (id: string) => (
-      <ResultAndArtifacts task={makeTaskRecord(id, { deliverable: makeDeliverable({ artifacts }) })} clientRef={clientRef} />
+    const element = (id: string, files = artifacts) => (
+      <ResultAndArtifacts task={makeTaskRecord(id, { deliverable: makeDeliverable({ artifacts: files }) })} clientRef={clientRef} />
     );
     const view = render(element("first"));
     const preview = (id: string) => fireEvent.click(screen.getByRole("button", { name: `Preview ${id}.png` }));
-    return { ...view, element, preview, getTaskArtifact, createObjectURL, revokeObjectURL };
+    return { ...view, element, artifacts, preview, getTaskArtifact, createObjectURL, revokeObjectURL };
   }
 
   it("ignores superseded errors and late bytes without clearing the current preview", async () => {
@@ -153,6 +153,37 @@ describe("image preview ownership", () => {
     view.unmount();
     expect(view.revokeObjectURL).toHaveBeenCalledTimes(1);
     expect(view.revokeObjectURL).toHaveBeenCalledWith("blob:preview");
+  });
+
+  it("revokes a detached preview but keeps a different loading image on the same Task", async () => {
+    const view = gallery();
+    const next = deferred<Blob>();
+    view.getTaskArtifact.mockResolvedValueOnce(new Blob(["a"])).mockReturnValueOnce(next.promise);
+    view.preview("a");
+    await screen.findByRole("img", { name: "a.png" });
+    view.preview("b");
+    view.rerender(view.element("first", [view.artifacts[1]]));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(view.revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(false);
+    await act(async () => next.resolve(new Blob(["b"])));
+    expect(screen.getByRole("img", { name: "b.png" })).toBeTruthy();
+  });
+
+  it.each(["removed", "replaced"])("aborts a %s image without losing a retained preview", async change => {
+    const view = gallery();
+    const late = deferred<Blob>();
+    view.getTaskArtifact.mockResolvedValueOnce(new Blob(["b"])).mockReturnValueOnce(late.promise);
+    view.preview("b");
+    await screen.findByRole("img", { name: "b.png" });
+    view.preview("a");
+    const [a, b] = view.artifacts;
+    view.rerender(view.element("first", change === "removed" ? [b] : [{ ...a, sha256: "ff".repeat(32) }, b]));
+    expect(view.getTaskArtifact.mock.calls[1][2]?.aborted).toBe(true);
+    await act(async () => late.resolve(new Blob(["a"])));
+    expect(view.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(view.revokeObjectURL).not.toHaveBeenCalled();
+    expect(screen.getByRole("img", { name: "b.png" })).toBeTruthy();
   });
 
   it("never allocates a URL after unmount during digest verification", async () => {

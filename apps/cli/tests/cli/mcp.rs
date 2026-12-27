@@ -1394,3 +1394,42 @@ async fn mcp_rejects_oversized_batches_before_writing_or_expanding_tools() {
     assert!(hub.all().is_empty());
     assert!(mcp.finish().await.0.success());
 }
+
+#[tokio::test]
+async fn mcp_cancellation_after_dispatch_preserves_the_single_write_receipt() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (sent, mut writes) = tokio::sync::mpsc::channel(2);
+    let app = Router::new().route(
+        "/v1/tasks/:id/cancel",
+        post(move || {
+            let sent = sent.clone();
+            async move {
+                let (release, wait) = tokio::sync::oneshot::channel();
+                sent.send(release).await.unwrap();
+                wait.await.unwrap();
+                Json(json!({"id":TASK_ID,"status":"cancelled","ownerWorkerId":"0000000000000000"}))
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut mcp = McpSession::start(&url).await;
+    mcp.send(&json!({"jsonrpc":"2.0", "id":41, "method":"tools/call",
+        "params":{"name":"myrlet_cancel_task", "arguments":{"task_id":TASK_ID,"reason":"stop", "idempotency_key":"committed-41"}}
+    })).await;
+    let release = tokio::time::timeout(Duration::from_secs(5), writes.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    mcp.notify_with_params("notifications/cancelled", json!({"requestId":41}))
+        .await;
+    // A pong proves the server read the cancellation before the Hub sent its ACK.
+    assert_eq!(mcp.request(json!(42), "ping", None).await["id"], 42);
+    release.send(()).unwrap();
+    let receipt = mcp.recv().await;
+    assert_eq!(receipt["id"], 41);
+    assert_eq!(assert_tool_ok(&receipt)["status"], "cancelled");
+    assert!(mcp.finish().await.0.success()); // also checks for extra stdout frames
+    assert!(writes.try_recv().is_err());
+    server.abort();
+}

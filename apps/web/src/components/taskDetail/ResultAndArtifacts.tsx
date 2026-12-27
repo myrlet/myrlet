@@ -161,10 +161,10 @@ export function ResultAndArtifacts({
   } | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const previewRequest = useRef<AbortController | null>(null);
+  const previewRequest = useRef<{ controller: AbortController; artifact: TaskArtifact } | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const releasePreview = () => {
-    previewRequest.current?.abort();
+    previewRequest.current?.controller.abort();
     previewRequest.current = null;
     if (previewUrlRef.current) {
       URL.revokeObjectURL(previewUrlRef.current);
@@ -182,6 +182,24 @@ export function ResultAndArtifacts({
     clearPreview();
     return releasePreview;
   }, [task.id, previewClient]);
+  useLayoutEffect(() => {
+    // A deliverable refresh can remove a file without unmounting this Task.
+    // A visible image and an in-flight replacement can belong to different files.
+    const retained = (artifact: TaskArtifact) => task.deliverable.artifacts.some(
+      file => file.id === artifact.id && file.sha256 === artifact.sha256,
+    );
+    const request = previewRequest.current;
+    if (request && !retained(request.artifact)) {
+      request.controller.abort();
+      previewRequest.current = null;
+      setPreviewLoadingId(null);
+    }
+    if (preview && previewUrlRef.current === preview.url && !retained(preview.artifact)) {
+      URL.revokeObjectURL(preview.url);
+      previewUrlRef.current = null;
+      setPreview(null);
+    }
+  }, [task.deliverable.artifacts, preview]);
   const openImagePreview = (artifact: TaskArtifact) => {
     const client = clientRef?.current ?? null;
     if (!client) {
@@ -192,10 +210,10 @@ export function ResultAndArtifacts({
       clearPreview();
       return;
     }
-    previewRequest.current?.abort();
+    previewRequest.current?.controller.abort();
     const controller = new AbortController();
-    previewRequest.current = controller;
-    const current = () => previewRequest.current === controller && !controller.signal.aborted && clientRef?.current === client;
+    previewRequest.current = { controller, artifact };
+    const current = () => previewRequest.current?.controller === controller && !controller.signal.aborted && clientRef?.current === client;
     setPreviewError(null);
     setPreviewLoadingId(artifact.id);
     void client
