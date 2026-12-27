@@ -128,12 +128,12 @@ Round settlement, or Progress, and Activity and the raw stdout archive remain se
 
 ## Harness-facing CLI
 
-Harnesses use the execution-local Myrlet CLI, which writes to the Worker's `control.sock` and takes no Hub credential; the Worker performs the Hub request. Harnesses never connect to Hub HTTP or Worker WSS directly. The credential boundary (Worker-held credentials, execution-local commands, and non-injection versus same-OS-identity file access) is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
+When the daemon is available, Harnesses use the execution-local Myrlet CLI, which writes to the Worker's `control.sock` and takes no Hub credential; the Worker performs the Hub request. Harnesses never connect to Hub HTTP or Worker WSS directly. The credential boundary (Worker-held credentials, execution-local commands, and non-injection versus same-OS-identity file access) is owned by [Authorization — Non-Invasive Harness Boundary](authorization.md#non-invasive-harness-boundary-explicitly-no-sandbox).
 
 The execution-local command surface is `attach`, `detach`, `link`, and `unlink`; exact syntax is
 owned by the [CLI reference](../../skills/myrlet/references/cli.md#execution).
 
-These commands use the Worker's existing local control socket and LocalReply convention. They require a Task ID already registered by that Worker and never accept a Hub credential. The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker stages the file and reports `hubConfirmed` only after the Hub acknowledges the operation. The same reply carries `deliverableOutcome`: `confirmed` for an acknowledged operation, `pending` for one that is not yet acknowledged but remains retryable (including while disconnected), and `rejected` when the Hub permanently refused it and the Worker discarded the local intent. `hubConfirmed` is true only for `confirmed`. Exact local transport and recovery behavior are owned by [Worker protocol](worker-protocol.md).
+The following describes the resident socket and LocalReply convention. For direct HTTP see [Pull fallback](platform.md#execution-local-cli-commands). They require a Task ID already registered by that Worker and never accept a Hub credential. The CLI resolves an Artifact path relative to the Harness's current working directory. The Worker stages the file and reports `hubConfirmed` only after the Hub acknowledges the operation. The same reply carries `deliverableOutcome`: `confirmed` for an acknowledged operation, `pending` for one that is not yet acknowledged but remains retryable (including while disconnected), and `rejected` when the Hub permanently refused it and the Worker discarded the local intent. `hubConfirmed` is true only for `confirmed`. Exact local transport and recovery behavior are owned by [Worker protocol](worker-protocol.md).
 
 ## Boundaries
 

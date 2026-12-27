@@ -46,12 +46,12 @@ The Space catalog is Hub data, not Worker inventory. A Worker credential sees on
 
 | Method & Path | Authorization | Purpose |
 | --- | --- | --- |
-| `GET /v1/spaces` | Owner/Admin; Worker | Owner/Admin receive the whole catalog, id-ordered. A Worker receives only Spaces where it holds `read` or higher (`general` for an approved Worker). |
-| `GET /v1/spaces/{id}` | Owner/Admin; Worker with `read` | One catalog entry. A Worker without `read` receives `404 NotFound`. |
+| `GET /v1/spaces` | Global readers; Worker | Global readers receive the whole catalog, id-ordered. A Worker receives only Spaces where it holds `read` or higher (`general` for an approved Worker). |
+| `GET /v1/spaces/{id}` | Global readers; Worker with `read` | One catalog entry. A Worker without `read` receives `404 NotFound`. |
 | `POST /v1/spaces` | Admin only | Create `{ id, name }`; duplicate id is `409 SpaceExists`. |
 | `PATCH /v1/spaces/{id}` | Admin only | Update a present `name`. |
 | `DELETE /v1/spaces/{id}` | Admin only | Delete an unreferenced Space and its grants and Space Prompt. `general` returns `409 SpaceProtected`; a referenced Space returns `409 SpaceInUse`. |
-| `GET /v1/spaces/{id}/grants` | Owner/Admin | Explicit grants for the Space, Worker-ID ordered, as `{ spaceId, grants: [{ spaceId, workerId, level, createdAtMs, updatedAtMs }] }`. `general` has no explicit grants. |
+| `GET /v1/spaces/{id}/grants` | Global readers | Explicit grants for the Space, Worker-ID ordered, as `{ spaceId, grants: [{ spaceId, workerId, level, createdAtMs, updatedAtMs }] }`. `general` has no explicit grants. |
 | `PUT /v1/spaces/{id}/grants/{workerId}` | Admin only | Create or change one explicit grant with `{ level: "read" \| "collaborate" }`. The same level is an idempotent read; an unknown or revoked Worker is `404 NotFound`; a `general` grant is `400 InvalidInput`; changing a level emits `space.changed`. |
 | `DELETE /v1/spaces/{id}/grants/{workerId}` | Admin only | Revoke one explicit grant and return `{ spaceId, workerId, removed: true }`. An absent grant is `404`; `general` is `400 InvalidInput`. |
 

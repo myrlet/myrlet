@@ -30,15 +30,14 @@ prompts/
 ### Named Prompts
 
 Independent named Prompts are a separate management resource for reusable instructions an
-Owner explicitly selects, such as a role checklist. A named Prompt has no scope, binding,
-inheritance, ordering, or automatic delivery relation to any Task, Space, or Worker.
+Owner explicitly selects, such as a role checklist. A named Prompt is not a claim scope. It can be read directly or selected by a Role.
 
 - Its Prompt ID is the key itself: `[a-z0-9][a-z0-9._-]{0,63}`, at most 64 characters, and it
   may not be the reserved words `hub`, `space`, or `worker`. The key is the `name` as well.
   The three scoped IDs above remain distinct; malformed `space:` or `worker:` IDs and any
   other ID containing `:` are rejected rather than interpreted as named keys.
 - Named Prompts reuse the `prompts` table, the `GET`/`PUT`/`DELETE /v1/prompts/{id}` routes,
-  Owner/Admin reads, Admin-only writes, and the same text bounds and validation. No Space or
+  global reads, Admin-only writes, and the same text bounds and validation. No Space or
   Worker target must exist. An absent named Prompt is `404 NotFound`; `update` creates or
   replaces it.
 - Explicit use is Owner-authored: read the Markdown with `myrlet show prompt:<key>` and include
@@ -51,9 +50,10 @@ myrlet show prompt:review
 myrlet submit --title 'Review pull request' --prompt "$(myrlet show prompt:review)"
 ```
 
-- The Hub stores and returns the text only. It never expands keys, looks up a named Prompt at
-  claim time, injects it into Context, refreshes a running Task, or re-renders an earlier
-  Round. Editing or deleting a named Prompt changes only later explicit reads.
+- A [Role](collaboration.md#roles-and-readable-handles) can reference a named key via `promptKey`.
+  At submission the Hub puts that text before the Task prompt, or uses it alone if the prompt is blank.
+  This becomes ordinary Task text, not a fourth scope. Changing the key affects later reads and
+  submissions, never an existing Task. Claim does not look up named keys.
 
 ### Hub default and empty scopes
 
@@ -71,7 +71,7 @@ The Hub SQLite `prompts` table is the only authoritative copy of current Prompt 
 
 ### Management
 
-Reads require an Owner or Admin global reader; every write requires Admin. Each scope and each
+Reads require a global reader; every write requires Admin. Each scope and each
 named key has one optional Prompt slot, so `update` (`PUT /v1/prompts/{id}`) creates or replaces it,
 and there is no separate Prompt create command. The list returns configured scoped and named
 Prompts only, id-ordered, as metadata (`id`, `name`, UTF-8 `byteLength`, `isDefault`, timestamps);
@@ -120,8 +120,8 @@ The default output is Markdown with four top-level sections in this fixed order:
 ```
 
 - Prompt texts appear byte for byte. An absent optional Prompt renders as one line naming the scope (for example `_No Space Prompt is set for space:general._`), so every section is always present.
-- The **Task** section lists the Task ID, title, Space, claiming Worker, parent, source, dependencies, and tags when present, plus `execution.timeoutSeconds` as a `- Timeout: <seconds> s` fact line and the effective `execution.completionPolicy` as a `- Completion policy: auto|manual` fact line, then the original Task `prompt` verbatim, then `input`, `expectedOutput` (pretty-printed JSON), `externalReferences`, non-empty `metadata`, and non-empty `execution.parameters` (pretty-printed JSON, preserved structurally) when present. It ends with `## Execution facts`, containing only the Worker-owned Task directory, the current Round's absolute Progress path (under `rounds/<number>/progress.json`), and the Task-wide absolute Result path. The Task section adds no behavioral policy, reporting sentence, Deliverable command, or other hidden instruction. Reusable behavior belongs exclusively to the three scoped Prompt texts.
-- `myrlet --json context <task-id>` prints one `LocalReply` whose `context` object has `taskId`, `hub`, `space`, and `worker` sections (`id`, `name`, `prompt` or `null`) and a `task` object (`definition`, `taskDirectory`, `progressFile`, `resultFile`, `runtimeFacts`). `progressFile` is the current Round's `rounds/<number>/progress.json`; `resultFile` is the Task-wide `result.md`. JSON carries the complete claimed `TaskDefinition` in `task.definition`; the Markdown is its Harness rendering. The Markdown includes every Harness-relevant field — relationships, classification, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata`, `execution.timeoutSeconds`, `execution.completionPolicy`, and `execution.parameters` — and omits Hub routing/scheduling and submitter bookkeeping fields: `routing`, `execution.preferredModel` (the Worker already passes it as the native model flag), and `clientRef`. Those omitted fields remain available with `--json`.
+- The **Task** section lists the Task ID, title, Space, claiming Worker, parent, source, dependencies, and tags when present, plus `execution.timeoutSeconds` as a `- Timeout: <seconds> s` fact line and the effective `execution.completionPolicy` as a `- Completion policy: auto|manual` fact line, then the original Task `prompt` verbatim, then `input`, `expectedOutput` (pretty-printed JSON), `externalReferences`, non-empty `metadata`, and non-empty `execution.parameters` (pretty-printed JSON, preserved structurally) when present. It ends with `## Execution facts`, listing the Task and Rounds directories, current Round, its Progress path when open, and the Task-wide Result path. With no open Round it says `Current Round: none` and omits the Progress path. The Task section adds no behavioral policy, reporting sentence, Deliverable command, or other hidden instruction. Reusable behavior belongs exclusively to the three scoped Prompt texts.
+- `myrlet --json context <task-id>` prints one `LocalReply` whose `context` object has `taskId`, `hub`, `space`, and `worker` sections (`id`, `name`, `prompt` or `null`) and a `task` object (`definition`, `taskDirectory`, `progressFile`, `resultFile`, `runtimeFacts`). `progressFile` is the current Round's `rounds/<number>/progress.json` or `null` when no Round is open; `resultFile` is the Task-wide `result.md`. JSON carries the complete claimed `TaskDefinition` in `task.definition`; the Markdown is its Harness rendering. The Markdown includes every Harness-relevant field — relationships, classification, `title`, `prompt`, `input`, `expectedOutput`, `externalReferences`, `metadata`, `execution.timeoutSeconds`, `execution.completionPolicy`, and `execution.parameters` — and omits Hub routing/scheduling and submitter bookkeeping fields: `routing`, `execution.preferredModel` (the Worker already passes it as the native model flag), and `clientRef`. Those omitted fields remain available with `--json`.
 - There is no index, pagination, cursor, second mandatory read, or truncation. The complete serialized reply must fit the fixed [local reply bound](storage.md#fixed-constants); a Context that does not fit is rejected explicitly with its size and the limit, never returned in part. A Task ID the Worker never registered is rejected locally.
 
 ### Inline delivery

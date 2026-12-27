@@ -66,7 +66,7 @@ All adapters share one startup-prompt builder and pass its byte-stable output un
 Run myrlet context <task-id>.
 ```
 
-No Prompt text, Task prompt, reporting rule, source-Task continuation, retry note, or other adapter-authored instruction is inlined. [`myrlet context`](context.md#context) returns the complete reusable guidance from the three claim-snapshotted scoped Prompts plus the submitted Task and its runtime facts in one local call. A replayed claim or Worker restart cannot change them. Append remains explicit user/Owner input and is never synthesized by Myrlet.
+No Prompt text, Task prompt, reporting rule, source-Task continuation, retry note, or other adapter-authored instruction is inlined. [`myrlet context`](context.md#context) returns the complete reusable guidance from the three claim-snapshotted scoped Prompts plus the submitted Task and its runtime facts in one local call. The captured instructions stay fixed; runtime paths reflect the locally open Round. Append remains explicit user/Owner input and is never synthesized by Myrlet.
 
 The bootstrap is per Task: every claimed Harness-backed Task starts a fresh native Session and receives its startup prompt once. Appended or steered turns of the same Task do not repeat the bootstrap. One mandatory tool call is the design target, not a guarantee of model compliance; acceptance inspects the actual Harness Activity. A `sourceTaskId` remains Task metadata in the definition; the Worker does not turn it into a second launch prompt.
 
@@ -76,7 +76,7 @@ The startup prompt is passed to the Harness but is **not** an Activity item: the
 
 ### Task section runtime facts
 
-The Context's Task section ends with `## Execution facts`: the absolute Task directory, the current Round's Progress file path, and the Task-wide Result file path for this execution. These facts come from the Worker and never depend on a Prompt. The section contains no behavioral instruction, Progress wording, Deliverable command, or `done` command.
+The Task section ends with [Execution facts](context.md#context). These Worker-owned paths and the current Round (if any) do not depend on Prompt text or add behavioral instructions.
 
 Structured Task fields (`input`, `expectedOutput`, `externalReferences`, `metadata`) appear exactly as stored, as pretty-printed JSON or a list; the Worker never invents execution semantics for them. The submitted Task prompt and acceptance criteria remain verbatim.
 
@@ -254,7 +254,7 @@ Activity processing is not on the lifecycle path. Parsing, sequence assignment, 
 The Worker preserves the **exact bytes** the Harness wrote to its stdout, independently of the Activity parser. Do not mix outbound commands or synthetic records into the archive. Keep output order and local process/turn correlation across the logical run; do not finalize on an intermediate turn before handling settles. Unknown event types, nested payloads, malformed lines, empty output, CRLF endings, invalid UTF-8, and a final line without a newline all survive unchanged.
 
 - **One archive per Task**. After Finish the Worker sends a single bounded [gzip object](hub-api.md#raw-task-archive). A transient failure retries the whole object. Each attempt releases its buffer. Oversized files are retained and excluded from further compression until restart. A Worker never deletes unconfirmed source evidence.
-- **Authorized download**: `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes with the same visibility as a full Task read: Owner/Admin for any Task, the claiming Worker for its own Task. A directly related Task never exposes it. Raw output may contain secrets, so it is never part of a Task summary, Snapshot, related summary, or Worker inventory.
+- **Authorized download**: `GET /v1/tasks/{taskId}/archive` returns the exact uncompressed bytes with the same visibility as a full Task read: [global readers, the claimant or a Worker with Space read access](authorization.md#task-read-visibility). A directly related Task never exposes it. Raw output may contain secrets, so it is never part of a Task summary, Snapshot, related summary, or Worker inventory.
 - **Archival storage and optional expiry**: the Hub stores the confirmed compressed archive under `hub/archives/` and keeps it by default indefinitely. When the operator configures `archiveRetentionDays`, the maintenance sweep deletes only the archive file bytes after that age and stamps `pruned_at_ms` while retaining the metadata row for audit; a pruned archive downloads as `404`. The Task and its other associated data are never deleted. On demand, Hub-local Root can run `myrlet prune --local --older-than <duration> [--dry-run]` to delete only confirmed archive files of `finished`/`failed`/`cancelled` Tasks whose `terminal_at_ms` is older than the threshold, stamp `pruned_at_ms`, retain metadata, leave active Tasks and credentials, Spaces, Roles, Prompts, and Coordinator Documents untouched, and reclaim SQLite space ([Storage — Retention](storage.md#retention)). The Worker's local directory is pruned only under the Task archive lifecycle after the archive is confirmed ([Storage — Worker Task-directory retention](storage.md#worker-task-directory-retention)).
 - **Process Executor**: it has no supported production Harness and produces no archive.
 
