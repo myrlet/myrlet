@@ -168,13 +168,17 @@ fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssErro
     Ok(Some(envelope))
 }
 
-/// Send one envelope over a split sink.
+/// Send one envelope over a split sink. The session cannot poll its lease timer
+/// during a write, so a stalled peer must end the session. Discard the sink on
+/// timeout: a partial write is not proof that the frame was not delivered.
 pub async fn send<T: Serialize>(
     sink: &mut HubSink,
     envelope: &WorkerWireEnvelope<T>,
 ) -> Result<(), WssError> {
-    sink.send(encode(envelope)?)
+    let lease = std::time::Duration::from_millis(protocol::LEASE_TTL_MS);
+    tokio::time::timeout(lease, sink.send(encode(envelope)?))
         .await
+        .map_err(|_| WssError::Transport("worker frame write timed out".into()))?
         .map_err(|error| WssError::Transport(error.to_string()))
 }
 
@@ -277,5 +281,36 @@ mod tests {
         assert!(decode(Message::Close(None))
             .expect("close is not an error")
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn stalled_worker_write_cannot_hold_the_session_past_a_lease() {
+        use std::time::Duration;
+        use tokio::net::TcpSocket;
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        // Keep the peer open without reading. A single valid frame exceeds both buffers.
+        let server = TcpSocket::new_v4().unwrap();
+        server.set_recv_buffer_size(4096).unwrap();
+        server.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = server.listen(1).unwrap();
+        let client = TcpSocket::new_v4().unwrap();
+        client.set_send_buffer_size(4096).unwrap();
+        let stream = client
+            .connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let _peer = listener.accept().await.unwrap();
+        let socket = HubSocket::from_raw_socket(HubStream::Plain(stream), Role::Client, None).await;
+        let (mut sink, _source) = socket.split();
+        let mut frame: WorkerWireEnvelope<Value> = serde_json::from_str(&envelope_text()).unwrap();
+        frame.payload = json!("x".repeat(MAX_WS_FRAME_BYTES / 2));
+
+        tokio::time::pause();
+        let lease = Duration::from_millis(protocol::LEASE_TTL_MS);
+        let result = tokio::time::timeout(lease * 2, send(&mut sink, &frame))
+            .await
+            .expect("a stalled write must yield to reconnect");
+        assert!(matches!(result, Err(WssError::Transport(_))));
     }
 }
