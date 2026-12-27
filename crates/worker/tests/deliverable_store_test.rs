@@ -123,6 +123,32 @@ fn recovery_rejects_a_copy_owned_by_another_task_before_cleanup() {
 }
 
 #[test]
+fn duplicate_staging_paths_are_rejected_before_persistence_or_cleanup() {
+    let temp = tempfile::tempdir().unwrap();
+    let tasks = support::tasks_dir(temp.path());
+    let mut record = task_record(&tasks, "1NX31PPY64ZH05E2");
+    let copy = staged_file(&record, "art_pending", b"pending");
+    record
+        .deliverable_artifacts
+        .push(artifact("art_pending", copy.clone(), false));
+    let store = TaskStore::open(tasks.clone()).unwrap();
+    store.register_if_absent(record.clone()).unwrap();
+    let duplicate = artifact("art_confirmed", copy.clone(), true);
+    assert!(store
+        .update(&record.task_id, |r| r.deliverable_artifacts.push(duplicate.clone()))
+        .is_err());
+    drop(store);
+    let store = TaskStore::open(tasks.clone()).unwrap();
+    assert_eq!(store.get(&record.task_id).unwrap().deliverable_artifacts.len(), 1);
+    drop(store);
+
+    record.deliverable_artifacts.push(duplicate);
+    persist(&record);
+    assert!(TaskStore::open(tasks).is_err());
+    assert_eq!(std::fs::read(copy).unwrap(), b"pending");
+}
+
+#[test]
 fn rejected_staging_update_does_not_replace_the_durable_record() {
     let temp = tempfile::tempdir().unwrap();
     let tasks = support::tasks_dir(temp.path());
