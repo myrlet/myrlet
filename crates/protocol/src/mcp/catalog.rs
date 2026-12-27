@@ -1,70 +1,48 @@
 use std::sync::OnceLock;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::McpMode;
+use super::{McpTool, TOOLS_JSON};
 
-// Keep tool names and authorization metadata exhaustive without fallback values or
-// a second lookup. The wire schemas in tools.json follow this same order.
-macro_rules! tool_defs {
-    ($(($tool:ident, $name:literal, $mode:ident, $worker:literal)),* $(,)?) => {
-        /// One MCP tool name with its single source of mode and caller classification.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum McpTool { $($tool,)* }
-
-        impl McpTool {
-            /// Every tool in catalog order.
-            pub fn all() -> impl Iterator<Item = Self> {
-                [$(Self::$tool,)*].into_iter()
-            }
-
-            pub fn parse(name: &str) -> Option<Self> {
-                match name {
-                    $($name => Some(Self::$tool),)*
-                    _ => None,
-                }
-            }
-
-            pub fn name(self) -> &'static str {
-                match self { $(Self::$tool => $name,)* }
-            }
-
-            pub fn mode(self) -> McpMode {
-                match self { $(Self::$tool => McpMode::$mode,)* }
-            }
-
-            pub fn worker_only(self) -> bool {
-                match self { $(Self::$tool => $worker,)* }
-            }
-        }
-    };
+/// Hub-hosted Remote MCP capability mode (`mcp.mode` in `hub.yaml`).
+///
+/// Modes are ordered: `ReadOnly < LightActions < Full`. A mode exposes every tool whose
+/// minimum required mode it meets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpMode {
+    #[default]
+    ReadOnly,
+    LightActions,
+    Full,
 }
 
-tool_defs![
-    (ListTasks, "myrlet_list_tasks", ReadOnly, false),
-    (ShowTask, "myrlet_show_task", ReadOnly, false),
-    (SubmitTask, "myrlet_submit_task", Full, false),
-    (AppendTask, "myrlet_append_task", LightActions, false),
-    (CloseTask, "myrlet_close_task", Full, false),
-    (CancelTask, "myrlet_cancel_task", Full, false),
-    (RetryTask, "myrlet_retry_task", Full, false),
-    (ChatPost, "myrlet_chat_post", LightActions, false),
-    (ChatList, "myrlet_chat_list", ReadOnly, false),
-    (ListMessages, "myrlet_list_messages", ReadOnly, false),
-    (AnswerMessage, "myrlet_answer_message", LightActions, false),
-    (ShowDoc, "myrlet_show_doc", ReadOnly, false),
-    (UpdateDoc, "myrlet_update_doc", LightActions, false),
-    (WatchAttention, "myrlet_watch_attention", ReadOnly, false),
-    (Stats, "myrlet_stats", ReadOnly, false),
-    (ListWorkers, "myrlet_list_workers", ReadOnly, false),
-    (ListRoles, "myrlet_list_roles", ReadOnly, false),
-    (OwnerBrief, "myrlet_owner_brief", ReadOnly, false),
-    (ClaimTask, "myrlet_claim_task", Full, true),
-    (ReportProgress, "myrlet_report_progress", LightActions, true),
-    (ReportResult, "myrlet_report_result", LightActions, true),
-    (RegisterLink, "myrlet_register_link", LightActions, true),
-    (SettleTask, "myrlet_settle_task", Full, true),
-];
+impl McpMode {
+    /// Canonical `hub.yaml` and error-message token.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::LightActions => "light_actions",
+            Self::Full => "full",
+        }
+    }
+
+    /// Parse the canonical `hub.yaml` token; anything else is refused.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "read_only" => Some(Self::ReadOnly),
+            "light_actions" => Some(Self::LightActions),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    /// Whether this mode exposes `tool`.
+    pub fn allows(self, tool: &str) -> bool {
+        mcp_tool_mode(tool).is_some_and(|required| required <= self)
+    }
+}
 
 /// The complete MCP tool catalog, including standard tool annotations.
 pub fn mcp_tools() -> &'static [Value] {
@@ -102,5 +80,3 @@ pub fn mcp_tools_for_caller(mode: McpMode, worker: bool) -> Vec<&'static Value> 
         })
         .collect()
 }
-
-const TOOLS_JSON: &str = include_str!("tools.json");
