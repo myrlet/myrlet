@@ -579,6 +579,9 @@ async fn targeted_watch_usage_errors_never_reach_the_hub() {
         vec!["watch", "--epoch", "epoch-old"],
         vec!["watch", "--epoch", "epoch-old", "--until", "attention"],
         vec!["watch", "--after-event", "1", "--epoch", ""],
+        vec!["watch", "--after-event", "1", "--epoch", "   "],
+        vec!["watch", "--after-event", "1", "--epoch", "a\nb"],
+        vec!["watch", "--after-event", "1", "--epoch", &"x".repeat(129)],
         vec![
             "watch",
             "VDEF9MW1430B91M0",

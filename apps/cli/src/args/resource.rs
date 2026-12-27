@@ -811,7 +811,6 @@ pub(super) struct WorkerConfigUpdateArgs {
     #[arg(
         long = "set-executor-models",
         value_name = "EXECUTOR=MODELS",
-        allow_hyphen_values = true,
         help_heading = "Worker config"
     )]
     set_executor_models: Vec<String>,

@@ -737,6 +737,10 @@ fn update_worker_config_rejects_invalid_input_and_keeps_the_original_file() {
     );
     let before = std::fs::read(home.worker_config()).expect("original bytes");
 
+    let missing = run_cli(directory.path(), &["update", "worker-config", "--set-executor-models", "--json"], None);
+    assert!(!missing.status.success());
+    assert!(text(&missing).1.contains("a value is required"));
+
     for args in [
         vec!["update", "worker-config"],
         vec!["update", "worker-config", "--slots", "300"],
