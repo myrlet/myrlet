@@ -1,41 +1,39 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { HubClient } from "../api/client";
+import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
-import type { Space } from "../api/types";
+import { makeSpace } from "../test/fixtures";
 import { SpacesPanel } from "./SpacesPanel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-function makeSpace(id: string, name: string): Space {
-  return { id, name, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000 };
-}
-
-function makeClient(initial: Space[]) {
-  let spaces = [...initial];
-  const client = {
-    listSpaces: vi.fn(async () => ({ spaces: [...spaces] })),
-    createSpace: vi.fn(async ({ id, name }: { id: string; name: string }) => {
-      const created = makeSpace(id, name);
-      spaces = [...spaces, created];
-      return created;
-    }),
-    updateSpace: vi.fn(async (id: string, { name }: { name: string }) => {
-      spaces = spaces.map((s) => (s.id === id ? { ...s, name } : s));
-      return spaces.find((s) => s.id === id)!;
-    }),
-    deleteSpace: vi.fn(async (id: string) => {
-      spaces = spaces.filter((s) => s.id !== id);
-      return { id, removed: true };
-    }),
-  } as unknown as HubClient;
+function makeClient() {
+  let spaces = [makeSpace("general", "General"), makeSpace("ops", "Ops")];
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listSpaces").mockImplementation(async () => ({ spaces: [...spaces] }));
+  vi.spyOn(client, "createSpace").mockImplementation(async ({ id, name }) => {
+    const created = makeSpace(id, name);
+    spaces = [...spaces, created];
+    return created;
+  });
+  vi.spyOn(client, "updateSpace").mockImplementation(async (id, { name }) => {
+    spaces = spaces.map((s) => (s.id === id ? { ...s, name } : s));
+    return spaces.find((s) => s.id === id)!;
+  });
+  vi.spyOn(client, "deleteSpace").mockImplementation(async (id) => {
+    spaces = spaces.filter((s) => s.id !== id);
+    return { id, removed: true };
+  });
   return client;
 }
 
 describe("SpacesPanel", () => {
   it("lists Spaces and lets an Admin create, rename, and delete a non-default Space", async () => {
-    const client = makeClient([makeSpace("general", "General"), makeSpace("ops", "Ops")]);
+    const client = makeClient();
     const onMutated = vi.fn();
 
     render(
@@ -90,7 +88,7 @@ describe("SpacesPanel", () => {
   });
 
   it("explains 409 conflicts when deleting a Space still referenced by Tasks", async () => {
-    const client = makeClient([makeSpace("general", "General"), makeSpace("ops", "Ops")]);
+    const client = makeClient();
     vi.mocked(client.deleteSpace).mockRejectedValueOnce(new HubApiError(409, "SpaceInUse", "space in use"));
 
     render(<SpacesPanel open canManage client={client} onClose={vi.fn()} />);
@@ -104,7 +102,7 @@ describe("SpacesPanel", () => {
   });
 
   it("keeps the Space catalog read-only when canManage is false", async () => {
-    const client = makeClient([makeSpace("general", "General"), makeSpace("ops", "Ops")]);
+    const client = makeClient();
 
     render(<SpacesPanel open canManage={false} client={client} onClose={vi.fn()} />);
     await screen.findByText("Ops");
@@ -115,7 +113,7 @@ describe("SpacesPanel", () => {
   });
 
   it("cancels delete confirmation on Escape and restores focus to the Delete trigger", async () => {
-    const client = makeClient([makeSpace("general", "General"), makeSpace("ops", "Ops")]);
+    const client = makeClient();
     render(<SpacesPanel open canManage client={client} onClose={vi.fn()} />);
     await screen.findByText("Ops");
     const row = screen.getByText("Ops").closest("li")!;

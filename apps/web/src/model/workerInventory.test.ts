@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /** Reported Executor model lists: association, order, and the default-model case. */
 
 import { describe, expect, it } from "vitest";

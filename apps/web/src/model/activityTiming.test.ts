@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { expect, it } from "vitest";
 import type { RoundSummary } from "../api/types";
 import { emptyRoundStats, makeTaskRecord } from "../test/fixtures";

@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubApiError } from "../../api/http";
 import type { PromptRecord, PromptSummary, WorkerRecord } from "../../api/types";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
-import { deferred } from "../../test/fixtures";
+import { deferred, makeWorker } from "../../test/fixtures";
 import { PromptsModal } from "./PromptsModal";
 
 afterEach(cleanup);
@@ -20,20 +20,7 @@ const SPACES: readonly TaskSpaceSummary[] = [
 ];
 
 const WORKERS: readonly WorkerRecord[] = [
-  {
-    workerId: "PATNDX9X4DDMN9B4",
-    online: true,
-    revoked: false,
-    approval: "approved",
-    permissionTier: "worker",
-    draining: false,
-    activeTasks: 0,
-    name: "Builder",
-    inventory: null,
-    unknownCapabilities: [],
-    lastSeenAtMs: null,
-    metrics: { latest: null, freshness: "neverReported" },
-  },
+  makeWorker("PATNDX9X4DDMN9B4", { name: "Builder", inventory: null, lastSeenAtMs: null }),
 ];
 
 function summary(

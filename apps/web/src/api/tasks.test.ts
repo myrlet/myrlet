@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HubClient } from "./client";
 import { makeSnapshot } from "../test/fixtures";

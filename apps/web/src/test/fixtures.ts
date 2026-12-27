@@ -1,6 +1,6 @@
 /**
  * Shared Web test fixtures: controllable promises and the smallest wire-shaped
- * Task and Worker records the DOM regression tests need. Tests override only
+ * Task, Space and Worker records the regression tests need. Tests override only
  * the Hub facts the behavior under test reads.
  */
 
@@ -9,9 +9,11 @@ import type {
   RoundStats,
   SnapshotTaskSummaryFields,
   SnapshotTaskSummary,
+  Space,
   TaskDefinition,
   TaskRecord,
   TaskRecordFields,
+  TaskStatus,
   TaskTreeResponse,
   WorkerDetail,
   WorkerRecord,
@@ -72,6 +74,27 @@ function definition(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
   };
 }
 
+export function makeSpace(id: string, name = id): Space {
+  return { id, name, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_001_000 };
+}
+
+export function singleTaskSubtree(status: TaskStatus): SnapshotTaskSummary["subtree"] {
+  return {
+    total: 1,
+    draft: 0,
+    held: 0,
+    queued: 0,
+    starting: 0,
+    running: 0,
+    idle: 0,
+    closing: 0,
+    finished: 0,
+    failed: 0,
+    cancelled: 0,
+    [status]: 1,
+  };
+}
+
 /** Snapshot summary overrides. */
 export type SnapshotOverrides = Partial<SnapshotTaskSummaryFields>;
 
@@ -101,18 +124,7 @@ export function makeSnapshot(id: string, overrides: SnapshotOverrides = {}): Sna
     workerOnline: false,
     controlAvailable: false,
     activityCount: 0,
-    subtree: {
-      total: 1,
-      draft: 0,
-      held: 0,
-      queued: 1,
-      starting: 0,
-      running: 0,
-      idle: 0,
-      closing: 0,
-      finished: 0, failed: 0,
-      cancelled: 0,
-    },
+    subtree: singleTaskSubtree("queued"),
     ...overrides,
   };
 }
@@ -158,18 +170,7 @@ export function makeTaskRecord(
     deliverable: makeDeliverable(),
     activityCount: 0,
     run: null,
-    subtree: {
-      total: 1,
-      draft: 0,
-      held: 0,
-      queued: 1,
-      starting: 0,
-      running: 0,
-      idle: 0,
-      closing: 0,
-      finished: 0, failed: 0,
-      cancelled: 0,
-    },
+    subtree: singleTaskSubtree("queued"),
     ...recordOverrides,
   };
 }

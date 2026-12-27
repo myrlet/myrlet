@@ -1,10 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { deferred } from "../../test/fixtures";
 import { switchCanvasLayout } from "./switchCanvasLayout";
+
+const originalTransition = Object.getOwnPropertyDescriptor(document, "startViewTransition");
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  Reflect.deleteProperty(document, "startViewTransition");
+  if (originalTransition) Object.defineProperty(document, "startViewTransition", originalTransition);
+  else Reflect.deleteProperty(document, "startViewTransition");
   document.body.replaceChildren();
 });
 
@@ -24,21 +28,22 @@ it("names only visible live cards and clears names when the transition finishes"
   vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 600));
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   vi.stubGlobal("CSS", { escape: (text: string) => text });
-  let finish!: () => void;
-  const finished = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
+  let ready!: Promise<void>;
+  const finished = deferred<void>();
   Object.defineProperty(document, "startViewTransition", {
     configurable: true,
-    value: (update: () => void) => ({ ready: Promise.resolve().then(update), finished }),
+    value: (update: () => void) => {
+      ready = Promise.resolve().then(update);
+      return { ready, finished: finished.promise };
+    },
   });
   const update = vi.fn();
   switchCanvasLayout(document.body, update);
-  await Promise.resolve();
+  await ready;
   expect(update).toHaveBeenCalledOnce();
   expect(cards.filter((card) => card.style.viewTransitionName)).toHaveLength(4);
-  finish();
-  await finished;
+  finished.resolve();
+  await finished.promise;
   expect(cards.some((card) => card.style.viewTransitionName)).toBe(false);
 });
 

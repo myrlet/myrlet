@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+// @vitest-environment node
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HubClient } from "./client";
 import type { HubStreamEvent } from "./types";
+
+afterEach(() => vi.unstubAllGlobals());
 
 type FetchHandler = (url: string, init: RequestInit) => Response | Promise<Response>;
 
@@ -83,7 +87,6 @@ describe("HubClient.openEvents", () => {
     expect(events[0]?.eventSeq).toBe(4);
     expect(events[0]?.epochId).toBe("epoch-1");
     expect(events[1]?.eventSeq).toBe(5);
-    vi.unstubAllGlobals();
   });
 
   it("resumes with after_event and epoch query parameters instead of Last-Event-ID", async () => {
@@ -112,7 +115,6 @@ describe("HubClient.openEvents", () => {
     expect(events).toHaveLength(1);
     expect(events[0]?.eventSeq).toBe(8);
     expect(events[0]?.epochId).toBe("epoch two");
-    vi.unstubAllGlobals();
   });
 
   it("ignores frames without a valid stream position", async () => {
@@ -127,7 +129,6 @@ describe("HubClient.openEvents", () => {
 
     expect(outcome).toBe("ended");
     expect(onEvent).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it("reports an unauthorized session on HTTP 401", async () => {
@@ -143,6 +144,5 @@ describe("HubClient.openEvents", () => {
 
     expect(outcome).toBe("unauthorized");
     expect(onOpen).not.toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 });

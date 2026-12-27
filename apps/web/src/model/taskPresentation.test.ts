@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Shared Task presentation: one selector's truthful priority order, Worker
  * assignment vs preference, and the graph index used by every surface.

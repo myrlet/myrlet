@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /** Live presence and eligibility have separate owners. */
 
 import { describe, expect, it } from "vitest";

@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Workspace filter model: perspective, multi-select statuses, and sort.
  *

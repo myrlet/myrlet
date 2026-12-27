@@ -3,13 +3,13 @@
  * density band must not rebuild card or edge layer rendering.
  */
 
-import { act, cleanup, render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import type { MutableRefObject } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SnapshotTaskSummary } from "../api/types";
+import { setupAtlas, settleCamera, stageSize, transformOf, wheel } from "../test/atlas";
 import { makeSnapshot } from "../test/fixtures";
-import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import type { TaskGraphControls } from "./TaskGraphView";
 
 const layerRenders = vi.hoisted(() => ({ cards: 0, edges: 0 }));
@@ -44,36 +44,12 @@ vi.mock("./atlas/AtlasEdges", async () => {
 
 import { TaskGraphView } from "./TaskGraphView";
 
-afterEach(() => {
-  cleanup();
-  useWorkspaceStore.getState().resetWorkspaceUi();
-});
+beforeEach(setupAtlas);
 
 const NOOP = (): void => undefined;
 
-async function settle(milliseconds: number): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, milliseconds));
-  });
-}
-
-function stageSize(stage: HTMLElement): void {
-  Object.defineProperty(stage, "clientWidth", { configurable: true, value: 1200 });
-  Object.defineProperty(stage, "clientHeight", { configurable: true, value: 800 });
-}
-
-function wheel(stage: HTMLElement, init: WheelEventInit): void {
-  act(() => {
-    stage.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, ...init }));
-  });
-}
-
-function transformOf(container: HTMLElement): string {
-  return container.querySelector<HTMLElement>(".atlas-world")?.style.transform ?? "";
-}
-
 describe("TaskGraphView camera rendering", () => {
-  it("keeps card and edge layers stable across pan and zoom at 50 tasks", async () => {
+  it("keeps card and edge layers stable across pan and zoom at 50 tasks", () => {
     const tasks: SnapshotTaskSummary[] = [
       makeSnapshot("task-root", { title: "Root", status: "running", createdAtMs: 1 }),
       makeSnapshot("task-child", {
@@ -105,9 +81,9 @@ describe("TaskGraphView camera rendering", () => {
     );
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
     stageSize(stage);
-    await settle(30);
+    settleCamera();
     act(() => controls.current?.resetZoom());
-    await settle(220);
+    settleCamera();
     expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(50);
     expect(view.container.querySelectorAll(".atlas-edge")).toHaveLength(1);
 
@@ -127,7 +103,7 @@ describe("TaskGraphView camera rendering", () => {
   });
 });
 
-it("skips the large-board card layer until the visible node set actually changes", async () => {
+it("skips the large-board card layer until the visible node set actually changes", () => {
   const tasks = Array.from({ length: 240 }, (_, i) => makeSnapshot(`sample-${i}`));
   const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
   const view = render(<TaskGraphView tasks={tasks} allTasks={tasks} workers={[]} filterActive={false}
@@ -136,9 +112,9 @@ it("skips the large-board card layer until the visible node set actually changes
   const stage = view.container.querySelector<HTMLElement>(".atlas-stage")!;
   stageSize(stage);
   act(() => window.dispatchEvent(new Event("resize")));
-  await settle(32);
+  settleCamera();
   act(() => controls.current?.resetZoom());
-  await settle(220);
+  settleCamera();
   const visible = () => Array.from(stage.querySelectorAll<HTMLElement>(".atlas-node"), n => n.dataset.taskId);
   const initial = visible();
   expect(initial.length).toBeGreaterThan(0);

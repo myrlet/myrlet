@@ -3,11 +3,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { SpaceGrantList } from "../api/types";
-import { makeWorker } from "../test/fixtures";
+import { deferred, makeWorker } from "../test/fixtures";
 import { spaceAccess } from "../model/spaceAccess";
 import { useSpaceGrants } from "./useAccessFacts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const worker = makeWorker("one");
 const testing: SpaceGrantList = { spaceId: "testing", grants: [
@@ -27,8 +30,8 @@ it("keeps implicit access, explicit grants, trust and missing facts distinct", (
 it("does not request General or let a late reply replace a different Space", async () => {
   const client = new HubClient({ baseUrl: "" });
   const session = { clientRef: { current: client }, failSession: vi.fn() };
-  let complete!: (page: SpaceGrantList) => void;
-  const read = vi.spyOn(client, "listSpaceGrants").mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+  const pending = deferred<SpaceGrantList>();
+  const read = vi.spyOn(client, "listSpaceGrants").mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce({ spaceId: "other", grants: [] });
   const { result, rerender } = renderHook((id: string) => useSpaceGrants(session, id, 1), { initialProps: "general" });
   expect(read).not.toHaveBeenCalled();
@@ -36,7 +39,7 @@ it("does not request General or let a late reply replace a different Space", asy
   rerender("other");
   expect(read.mock.calls[0][1]?.aborted).toBe(true);
   await waitFor(() => expect(result.current.value?.spaceId).toBe("other"));
-  await act(async () => complete(testing));
+  await act(async () => pending.resolve(testing));
   expect(result.current.value?.spaceId).toBe("other");
 });
 
@@ -61,14 +64,14 @@ it("drops a revoked grant immediately on invalidation and scopes retry to the cu
 it("does not resurrect a superseded grant when returning through implicit General", async () => {
   const client = new HubClient({ baseUrl: "" });
   const session = { clientRef: { current: client }, failSession: vi.fn() };
-  let finish!: (page: SpaceGrantList) => void;
+  const pending = deferred<SpaceGrantList>();
   vi.spyOn(client, "listSpaceGrants").mockResolvedValueOnce(testing)
-    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    .mockReturnValueOnce(pending.promise);
   const { result, rerender } = renderHook((id: string) => useSpaceGrants(session, id, 1), { initialProps: "testing" });
   await waitFor(() => expect(result.current.value).toBe(testing));
   rerender("general");
   rerender("testing");
   expect(result.current.value).toBeUndefined();
-  await act(async () => finish({ ...testing, grants: [] }));
+  await act(async () => pending.resolve({ ...testing, grants: [] }));
   expect(result.current.value?.grants).toHaveLength(0);
 });

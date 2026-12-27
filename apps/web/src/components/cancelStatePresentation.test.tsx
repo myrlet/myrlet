@@ -14,45 +14,21 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { SnapshotTaskSummary, SnapshotTaskSummaryFields, TaskStatus } from "../api/types";
-import { emptyRoundStats } from "../test/fixtures";
+import type { SnapshotTaskSummary } from "../api/types";
+import { makeSnapshot, singleTaskSubtree, type SnapshotOverrides } from "../test/fixtures";
 import { AtlasTaskNode } from "./atlas/AtlasTaskNode";
 
 const CREATED_MS = 1_700_000_000_000;
 
-function summary(
-  overrides: Partial<SnapshotTaskSummaryFields> &
-    Pick<SnapshotTaskSummaryFields, "id" | "title"> & { status?: TaskStatus },
-): SnapshotTaskSummary {
-  const { id, title, status = "cancelled", ...rest } = overrides;
-  return {
-    ...rest,
-    id,
-    parentTaskId: null,
-    rootTaskId: id,
-    depth: 0,
-    sourceTaskId: null,
-    dependencies: [],
-    blockedBy: [],
-    spaceId: "general",
-    priority: "normal",
+function summary({ id, title, status = "cancelled", ...rest }: SnapshotOverrides & { id: string; title: string }) {
+  return makeSnapshot(id, {
     title,
     status,
     createdAtMs: CREATED_MS,
     updatedAtMs: CREATED_MS,
-    finishedAtMs: null,
-    archivedAtMs: null,
-    claimedWorkerId: null,
-    claimReleasedAtMs: rest.claimReleasedAtMs ?? null,
-    slotId: null,
-    executorKind: null,
-    cancelState: rest.cancelState ?? null,
-    rounds: rest.rounds ?? emptyRoundStats(),
-    workerOnline: rest.workerOnline ?? false,
-    controlAvailable: rest.controlAvailable ?? false,
-    activityCount: 0,
-    subtree: { total: 1, draft: 0, held: 0, queued: 0, starting: 0, running: 0, idle: 0, closing: 0, finished: 0, failed: 0, cancelled: 1 },
-  };
+    subtree: singleTaskSubtree(status),
+    ...rest,
+  });
 }
 
 function renderCard(task: SnapshotTaskSummary): HTMLElement {

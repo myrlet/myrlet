@@ -1,6 +1,6 @@
 import { ActivityWaterfall } from "./activity/ActivityWaterfall";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ActivityItem, RoundSummary } from "../../api/types";
 import type { TaskActivityState } from "../../state/useTaskActivity";
@@ -10,19 +10,11 @@ import { archiveDownloadFilename } from "./activityFacts";
 import { TaskActions } from "./TaskActions";
 import { HubApiError } from "../../api/http";
 import type { HubClient } from "../../api/client";
-import { useLayoutEffect, useRef } from "react";
 import { ActivityTabView as Timeline, type ActivityTabViewProps } from "./ActivityTabView";
 
 // Existing native log, pagination and scroll tests exercise the full All view.
 function ActivityTabView(props: ActivityTabViewProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!props.initialFilter) {
-      const select = ref.current?.querySelector<HTMLSelectElement>('select[aria-label="Filter Activity"]');
-      if (select && select.value !== "all") fireEvent.change(select, { target: { value: "all" } });
-    }
-  }, []);
-  return <div ref={ref}><Timeline {...props} /></div>;
+  return <Timeline initialFilter="all" {...props} />;
 }
 
 function filterSelect(root: HTMLElement = document.body): HTMLSelectElement {
@@ -37,7 +29,27 @@ function optionText(value: string, root: HTMLElement = document.body): string {
   return filterSelect(root).querySelector<HTMLOptionElement>(`option[value="${value}"]`)?.textContent ?? "";
 }
 
-afterEach(cleanup);
+// jsdom omits scrollIntoView. Only the two focus tests need to supply it.
+function mockScrollIntoView() {
+  const scroll = vi.fn();
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scroll });
+  onTestFinished(() => {
+    if (original) Object.defineProperty(Element.prototype, "scrollIntoView", original);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+  return scroll;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+function mockFrames() {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  return () => act(() => { vi.advanceTimersToNextFrame(); });
+}
 
 function makeActivityState(items: readonly ActivityItem[]): TaskActivityState {
   return {
@@ -596,18 +608,16 @@ describe("ActivityTabView focus idempotency", () => {
     return container.querySelector('[data-seq="1"] button[aria-expanded]')?.getAttribute("aria-expanded") ?? null;
   }
 
-  it("keeps a focused row open and does not re-scroll when the timeline is re-read", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
-    const scroll = Element.prototype.scrollIntoView as unknown as ReturnType<typeof vi.fn>;
+  it("keeps a focused row open and does not re-scroll when the timeline is re-read", () => {
+    const frame = mockFrames();
+    const scroll = mockScrollIntoView();
     const task = makeTaskRecord("task-focus", { activityCount: 2 });
 
     const view = render(
       <ActivityTabView task={task} activity={makeActivityState(items)} onCopyText={vi.fn()} focusSeq={1} />,
     );
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
+    frame();
     expect(expandState(view.container)).toBe("true");
     const scrollsAfterFocus = scroll.mock.calls.length;
     expect(scrollsAfterFocus).toBe(1);
@@ -617,16 +627,15 @@ describe("ActivityTabView focus idempotency", () => {
     view.rerender(
       <ActivityTabView task={task} activity={makeActivityState([...items])} onCopyText={vi.fn()} focusSeq={1} />,
     );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 60));
-    });
+    frame();
 
     expect(expandState(view.container)).toBe("true");
     expect(scroll.mock.calls.length).toBe(scrollsAfterFocus);
   });
 });
 
-it("keeps the reading anchor across incremental batches and counts only subsequent rows", async () => {
+it("keeps the reading anchor across incremental batches and counts only subsequent rows", () => {
+  const frame = mockFrames();
   const task = makeTaskRecord("paged-reader", { status: "running", activityCount: 6 });
   const pane = (count: number) => (
     <div className="detail-body">
@@ -645,9 +654,8 @@ it("keeps the reading anchor across incremental batches and counts only subseque
   fireEvent.scroll(body);
   view.rerender(pane(4));
   view.rerender(pane(6));
-  await act(async () => {
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  frame();
+  frame();
   expect(body.scrollTo).not.toHaveBeenCalled();
   expect(body.scrollTop).toBe(120);
   fireEvent.click(screen.getByText(/Jump to live · 4/));
@@ -817,7 +825,7 @@ it("shows optional Round provenance on each Activity item without reordering the
   expect(rows[1].closest(".activity-round-trace")).toBeNull();
 });
 
-it("folds history by time and reply, reveals search hits, and restores the original sections", async () => {
+it("folds history by time and reply, reveals search hits, and restores the original sections", () => {
   const task = makeTaskRecord("long", { rounds: emptyRoundStats({ observed: 9, settled: 8, current: 9 }) });
   const items = [8, 8, 9, 9].map((roundNumber, seq): ActivityItem => ({
     seq, roundNumber, kind: "message", data: { role: "assistant", text: `message ${seq}`, status: "completed" },
@@ -866,9 +874,11 @@ it("keeps bulk changes through a refresh and reopens the tail on Bottom", async 
   const view = render(timeline());
   const states = () => [...view.container.querySelectorAll<HTMLDetailsElement>(".activity-round-trace")].map(group => group.open);
   expect(states()).toEqual([false, false, true]);
+  const first = view.container.querySelector(".activity-round-trace")!;
+  const opened = new Promise<void>(resolve => first.addEventListener("toggle", () => resolve(), { once: true }));
   fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+  await act(() => opened);
   expect(states()).toEqual([true, true, true]);
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
   fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
   view.rerender(timeline());
   expect(states()).toEqual([false, false, false]);
@@ -1383,8 +1393,9 @@ describe("ActivityTabView historical message placeholders", () => {
     expect(screen.queryByRole("combobox", { name: "Filter Activity" })).toBeNull();
   });
 
-  it("selects and expands a real row after hidden legacy placeholders", async () => {
-    Element.prototype.scrollIntoView = vi.fn();
+  it("selects and expands a real row after hidden legacy placeholders", () => {
+    const frame = mockFrames();
+    const scroll = mockScrollIntoView();
     const items = [emptyMessage(0), tool(1)];
     const task = makeTaskRecord("legacy-focus", { activityCount: items.length });
     const view = render(
@@ -1396,9 +1407,8 @@ describe("ActivityTabView historical message placeholders", () => {
       />,
     );
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    });
+    frame();
+    expect(scroll).toHaveBeenCalledOnce();
     expect(
       view.container
         .querySelector('[data-seq="1"] button[aria-expanded]')

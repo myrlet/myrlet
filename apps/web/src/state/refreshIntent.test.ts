@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * SSE invalidation scopes: a hint never widens into the wrong read, and a
  * merged hint keeps every flag its parts required.

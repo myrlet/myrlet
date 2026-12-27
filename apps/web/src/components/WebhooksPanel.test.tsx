@@ -3,7 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubClient } from "../api/client";
 import { WebhooksPanel } from "./WebhooksPanel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("reports an HTTP target failure even when the Hub accepted the test, then reads receipts again", async () => {
   const client = new HubClient({ baseUrl: "" });

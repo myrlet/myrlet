@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PromptSummary, WorkerRecord } from "../../api/types";
 import type { TaskSpaceSummary } from "../../model/taskSpaces";
+import { makeWorker } from "../../test/fixtures";
 import { PromptScopeTree } from "./PromptScopeTree";
 import type { PromptSelection } from "./PromptScopeTree";
 
@@ -13,24 +14,9 @@ const SPACES: readonly TaskSpaceSummary[] = [
   { id: "general", name: "General", taskCount: 0 },
 ];
 
-function worker(workerId: string, name: string): WorkerRecord {
-  return {
-    workerId,
-    online: true,
-    revoked: false,
-    approval: "approved",
-    permissionTier: "worker",
-    draining: false,
-    activeTasks: 0,
-    name,
-    inventory: null,
-    unknownCapabilities: [],
-    lastSeenAtMs: null,
-    metrics: { latest: null, freshness: "neverReported" },
-  };
-}
-
-const WORKERS: readonly WorkerRecord[] = [worker("7A5SX6ZXDS3DRBGQ", "local")];
+const WORKERS: readonly WorkerRecord[] = [
+  makeWorker("7A5SX6ZXDS3DRBGQ", { name: "local", inventory: null, lastSeenAtMs: null }),
+];
 
 const CONFIGURED = new Map<string, PromptSummary>([
   [
