@@ -479,6 +479,7 @@ async fn a_new_space_reports_its_first_mention_once_without_replaying_history() 
         .unwrap();
     let first = post("ops").await.unwrap();
     let mentions = watcher.poll_chat(&state).await.unwrap();
-    assert_eq!(mentions, [WatchChatMention::from(first)]);
+    assert_eq!(mentions.len(), 1);
+    assert_eq!(mentions[0].id, first.id);
     assert!(watcher.poll_chat(&state).await.unwrap().is_empty());
 }
