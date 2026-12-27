@@ -12,8 +12,8 @@ import { isTaskTerminal } from "../model/taskState";
 export const NODE_WIDTH = 320;
 /** Shared height for active and staging cards. */
 export const NODE_HEIGHT = 192;
-/** Compact topology cards retain space for a two-line title and reference. */
-export const RUNNING_HEIGHT = 120;
+/** Reserve the reference row even when a stale claim has both progress and usage. */
+export const RUNNING_HEIGHT = 160;
 export const FINISHED_HEIGHT = 104;
 export const NODE_HEIGHT_COMPACT = 176;
 

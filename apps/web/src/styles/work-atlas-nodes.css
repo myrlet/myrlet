@@ -853,6 +853,16 @@
   & .triage-footer { margin-top: auto; padding-top: var(--space-1); }
 }
 
+/* Keep the reference and actions inside the fixed running-card frame. */
+.atlas-stage:not([data-tiled]) .atlas-node[data-status="running"] {
+  & .triage-footer { margin-top: auto; padding-top: 0; }
+  & .triage:has(.triage-focus):has(.triage-metrics) .triage-title { -webkit-line-clamp: 1; }
+}
+.atlas-stage[data-low-zoom]:not([data-tiled]) .atlas-node[data-status="running"] .triage .triage-title {
+  -webkit-line-clamp: 2;
+  margin-top: var(--space-1);
+}
+
 /* Share the second title line with a current step without moving graph anchors. */
 .atlas-stage .atlas-node .triage[data-compact-run]:has(.triage-current-step) .triage-title { -webkit-line-clamp: 1; }
 .triage-current-step { display: block; font-size: clamp(var(--type-fact), 12px / var(--atlas-zoom, 1), 16px); line-height: 1.35; color: var(--text-secondary); }
