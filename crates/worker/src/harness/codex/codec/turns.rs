@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::{turn_id, Codec, SETTLED_TURNS};
+use super::{start_turn_id, turn_id, Codec, SETTLED_TURNS};
 use crate::activity::u64_field;
 use crate::harness::codec::{text, Decoded};
 use crate::harness::state::Native;
@@ -141,7 +141,7 @@ impl Codec {
                 // turn already settled (a late or replayed notification) must not revive it.
                 // A notification carries no request sequence: it can only adopt the next
                 // sequence, never an older one, so it can never outrank a fenced response.
-                if let Some(turn) = turn_id(params) {
+                if let Some(turn) = start_turn_id(params) {
                     // A notification carries no request sequence; it advances the lifetime
                     // fence past anything already settled so it can only ever describe the
                     // next turn, never one that already settled.

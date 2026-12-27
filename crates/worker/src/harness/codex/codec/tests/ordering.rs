@@ -258,3 +258,35 @@ fn stale_codex_records_cannot_resurrect_a_settled_turn_in_the_machine() {
         .iter()
         .any(|action| matches!(action, Action::CloseStdin)));
 }
+
+#[test]
+fn replay_ignores_blank_turn_ids_before_the_real_start_and_live_completion() {
+    use crate::harness::{codec::RecoveryCodec, HarnessKind};
+
+    let mut replay = RecoveryCodec::new(HarnessKind::Codex, Path::new("."), None, None);
+    replay.decode(&json!({"id":1,"result":{}}));
+    replay.decode(&json!({"id":2,"result":{"thread":{"id":"th1"}}}));
+    assert!(replay
+        .decode(&json!({"id":3,"result":{"turn":{"id":" "}}}))
+        .is_empty());
+    assert!(replay
+        .decode(&json!({"method":"turn/started","params":{"threadId":"th1","turn":{"id":""}}}))
+        .is_empty());
+    replay.begin_round();
+    assert_eq!(
+        replay.decode(&json!({"id":3,"result":{"turn":{"id":"real"}}})),
+        [Native::TurnStarted]
+    );
+    let mut live = replay.into_codec().unwrap();
+    let interrupt = live.encode(2, &Command::Interrupt).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&interrupt.bytes).unwrap()["params"]["turnId"],
+        "real"
+    );
+    let completed = json!({"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"real","status":"interrupted"}}});
+    assert_eq!(
+        live.decode_value(&completed).events,
+        [Native::Settled { interrupted: true }]
+    );
+    assert!(live.decode_value(&completed).events.is_empty());
+}

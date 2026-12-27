@@ -110,7 +110,7 @@ impl Codec {
     pub fn replay_turn_response(&mut self, id: i64, result: Result<Value, String>) -> bool {
         // Failed replies and non-turn responses consume request IDs too.
         self.next_id = self.next_id.max(id);
-        let Some(turn) = result.as_ref().ok().and_then(turn_id) else {
+        let Some(turn) = result.as_ref().ok().and_then(start_turn_id) else {
             return false;
         };
         let seq = self
@@ -191,8 +191,7 @@ impl Codec {
                 let (op, started) = match pending {
                     Pending::Start { op, seq } => {
                         let started = if let Ok(value) = &result {
-                            let Some(turn) = turn_id(value).filter(|id| !id.trim().is_empty())
-                            else {
+                            let Some(turn) = start_turn_id(value) else {
                                 return decoded;
                             };
                             self.adopt(turn, seq)
@@ -234,6 +233,12 @@ impl Codec {
 
 fn input(message: &str) -> Value {
     json!([{"type": "text", "text": message}])
+}
+
+// Live and replayed starts must agree on ownership. A blank id must not
+// occupy the active turn and fence out its real start or completion.
+fn start_turn_id(value: &Value) -> Option<&str> {
+    turn_id(value).filter(|id| !id.trim().is_empty())
 }
 
 fn turn_id(value: &Value) -> Option<&str> {
