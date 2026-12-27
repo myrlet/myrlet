@@ -26,6 +26,8 @@
   let pages = null;
   let loading = null;
   let active = -1;
+  let timer;
+  let segmenter;
 
   function escapeHtml(value) {
     return value.replace(/[&<>"']/g, (char) => ({
@@ -37,37 +39,59 @@
     }[char]));
   }
 
+  // Keep CLI flags, paths and identifiers literal. A change of script is a
+  // word boundary even without spaces, e.g. "Worker管理" or "Task工作流".
   function tokensFor(query) {
-    return query.toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = new Set();
+    for (const part of query.match(/\p{Script=Han}+|[^\s\p{Script=Han}，。；、]+/gu) || []) {
+      if (Intl.Segmenter && /^\p{Script=Han}/u.test(part)) {
+        segmenter ??= new Intl.Segmenter('zh', { granularity: 'word' });
+        for (const { segment } of segmenter.segment(part)) terms.add(segment);
+      } else terms.add(part);
+    }
+    return [...terms];
+  }
+
+  function prepare(page) {
+    if (typeof page.slug !== 'string' || !/^[\p{L}\p{N}_-]+$/u.test(page.slug) ||
+        typeof page.section !== 'string') throw new Error('Invalid search result');
+    const body = page.text.startsWith(page.title) ? page.text.slice(page.title.length).trim() : page.text;
+    return {
+      page, body,
+      title: page.title.toLowerCase(),
+      headings: page.headings.map(heading => heading.text.toLowerCase()),
+      text: body.toLowerCase(),
+    };
   }
 
   function highlighter(tokens) {
     // Match literal terms on raw text; escape every fragment before adding markup.
-    const terms = [...new Set(tokens)].sort((a, b) => b.length - a.length);
+    const terms = [...tokens].sort((a, b) => b.length - a.length);
     const pattern = new RegExp(`(${terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'iu');
     return text => text.split(pattern).map((part, i) =>
       i % 2 ? `<mark>${escapeHtml(part)}</mark>` : escapeHtml(part)
     ).join('');
   }
 
-  function snippet({ text, title }, tokens) {
-    if (text.startsWith(title)) text = text.slice(title.length).trim();
-    const lower = text.toLowerCase();
-    let index = -1;
-    for (const token of tokens) {
-      const found = lower.indexOf(token);
-      if (found !== -1 && (index === -1 || found < index)) index = found;
+  function snippet({ body, text }, phrase, tokens) {
+    let index = text.indexOf(phrase);
+    if (index < 0) {
+      for (const term of tokens) {
+        const found = text.indexOf(term);
+        if (found >= 0 && (index < 0 || found < index)) index = found;
+      }
     }
-    if (index === -1) {
-      return `${text.slice(0, 140).trim()}${text.length > 140 ? '…' : ''}`;
-    }
-    const start = Math.max(0, index - 55);
-    const end = Math.min(text.length, index + 100);
-    return `${start > 0 ? '…' : ''}${text.slice(start, end).trim()}${end < text.length ? '…' : ''}`;
+    // Avoid cut-off words at either end, without forcing spaces into Han text.
+    let start = Math.max(0, index - 45);
+    let end = Math.min(body.length, start + 145);
+    const splitWord = i => /[a-z0-9]/i.test(body.charAt(i - 1)) && /[a-z0-9]/i.test(body.charAt(i));
+    const limit = Math.min(body.length, end + 16);
+    while (start > index - 61 && splitWord(start)) start--;
+    while (end < limit && splitWord(end)) end++;
+    return `${start ? '…' : ''}${body.slice(start, end).trim()}${end < body.length ? '…' : ''}`;
   }
 
   function load() {
-    if (pages) return Promise.resolve(pages);
     if (!loading) {
       loading = fetch(new URL('search-index.json', window.location.href), { cache: 'no-cache' })
         .then((response) => {
@@ -76,7 +100,7 @@
         })
         .then((data) => {
           if (!Array.isArray(data.pages)) throw new Error('Invalid search index');
-          pages = data.pages;
+          pages = data.pages.map(prepare);
           return pages;
         })
         .catch(() => {
@@ -86,36 +110,28 @@
     return loading;
   }
 
-  function run(query) {
-    const tokens = tokensFor(query);
-    if (tokens.length === 0) return [];
-    const phrase = query.trim().toLowerCase();
+  function run(phrase, tokens) {
     const hits = [];
-
-    for (const page of pages) {
-      const title = page.title.toLowerCase();
-      const headings = page.headings.map((heading) => heading.text.toLowerCase()).join(' ');
-      const text = page.text.toLowerCase();
+    for (const entry of pages) {
+      const { title, headings, text } = entry;
       let score = 0;
-      let matched = true;
-
       for (const token of tokens) {
-        let tokenScore = 0;
-        if (title.includes(token)) tokenScore += 100;
-        if (headings.includes(token)) tokenScore += 45;
-        if (text.includes(token)) tokenScore += 12;
-        if (tokenScore === 0) {
-          matched = false;
-          break;
-        }
-        score += tokenScore;
+        if (title.includes(token)) score += 100;
+        else if (headings.some(h => h.includes(token))) score += 45;
+        else if (text.includes(token)) score += 12;
+        else { score = 0; break; }
       }
-
-      if (!matched) continue;
-      if (text.includes(phrase)) score += 25;
-      hits.push({ page, score });
+      if (!score) continue;
+      if (title === phrase) score += 200;
+      else if (title.startsWith(phrase)) score += 80;
+      else if (title.includes(phrase)) score += 60;
+      else if (headings.includes(phrase)) score += 45;
+      else {
+        const position = text.indexOf(phrase);
+        if (position >= 0) score += 25 + Math.max(0, 40 - position / 2);
+      }
+      hits.push({ entry, score });
     }
-
     return hits.sort((a, b) => b.score - a.score).slice(0, 8);
   }
 
@@ -129,8 +145,13 @@
   }
 
   function render(query) {
-    const term = query.trim();
-    const current = pages && term ? run(term) : [];
+    clearTimeout(timer);
+    timer = undefined;
+    results.inert = false;
+    const term = query.slice(0, 256).trim();
+    const phrase = term.toLowerCase().replace(/\s+/g, ' ');
+    const tokens = pages && term ? tokensFor(phrase) : [];
+    const current = tokens.length ? run(phrase, tokens) : [];
     active = current.length ? 0 : -1;
     results.hidden = !current.length;
     input.setAttribute('aria-expanded', String(!results.hidden));
@@ -143,15 +164,15 @@
     }
 
     status.textContent = '';
-    const tokens = tokensFor(term);
     const highlight = highlighter(tokens);
     results.innerHTML = current
-      .map(({ page }, i) => {
+      .map(({ entry }, i) => {
+        const { page } = entry;
         const href = page.slug === 'index' ? './' : `./${page.slug}`;
         return `<a class="search-result" id="search-result-${i}" role="option" tabindex="-1" aria-selected="${i === active}" href="${href}" data-index="${i}">
           <div class="search-result-title">${highlight(page.title)}</div>
           <div class="search-result-meta">${escapeHtml(page.section)}</div>
-          <div class="search-result-snippet">${highlight(snippet(page, tokens))}</div>
+          <div class="search-result-snippet">${highlight(snippet(entry, phrase, tokens))}</div>
         </a>`;
       })
       .join('');
@@ -164,6 +185,7 @@
     dialog.showModal();
     input.value = '';
     input.focus();
+    if (pages) return render('');
     const pending = load();
     render('');
     await pending;
@@ -173,10 +195,21 @@
   openBtn.addEventListener('click', open);
   dialog.querySelector('.search-close').addEventListener('click', () => dialog.close());
 
-  input.addEventListener('input', () => render(input.value));
+  function schedule(event) {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!input.value || !pages) return render(input.value);
+    // Stale links must not be clickable while typing or composing a character.
+    results.inert = true;
+    input.removeAttribute('aria-activedescendant');
+    if (!event.isComposing) timer = setTimeout(() => render(input.value), 75);
+  }
+  input.addEventListener('input', schedule);
+  input.addEventListener('compositionend', schedule);
 
   input.addEventListener('keydown', (event) => {
-    if (event.isComposing) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (timer !== undefined && ['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) render(input.value);
     if (event.key === 'Escape') {
       event.preventDefault();
       dialog.close();
@@ -201,21 +234,18 @@
   });
 
   dialog.addEventListener('close', () => {
+    if (dialog.open) return;
+    clearTimeout(timer);
+    timer = undefined;
     input.setAttribute('aria-expanded', 'false');
     input.removeAttribute('aria-activedescendant');
   });
 
   document.addEventListener('keydown', (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    if (!event.isComposing && !event.repeat && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
       if (dialog.open) dialog.close();
       else open();
     }
   });
-
-  if ('requestIdleCallback' in window) {
-    window.requestIdleCallback(() => load());
-  } else {
-    window.setTimeout(load, 1200);
-  }
 })();

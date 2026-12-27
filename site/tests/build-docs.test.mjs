@@ -63,12 +63,17 @@ printf '<sample>'
 [Titled](next.md#details "Guide title").
 [Query](https://example.com/?a=1&b=2).
 `);
-  await writeFile(path.join(guides, 'next.md'), '# Next\n\n## Details\n');
+  await writeFile(path.join(guides, 'next.md'), `# Next\n\n## Details\n\n${'sample '.repeat(4500)}\n\n\`inbox_cursor\` <task-id>`);
   execFileSync(process.execPath, [path.join(site, 'build-docs.mjs')]);
   pageHtml = await readFile(path.join(site, 'docs/index.html'), 'utf8');
   article = pageHtml.match(/<article\b[^>]*>([\s\S]*?)<\/article>/)[1];
 });
 after(async () => { if (root) await rm(root, { recursive: true, force: true }); });
+
+test('search includes literal identifiers and placeholders beyond the first 30k characters', async () => {
+  const { pages } = JSON.parse(await readFile(path.join(root, 'site/docs/search-index.json'), 'utf8'));
+  assert.match(pages.find(page => page.slug === 'next').text, /inbox_cursor <task-id>$/);
+});
 
 test('ordered siblings and mixed nested lists retain their hierarchy', () => {
   const compact = article.replace(/>\s+</g, '><').replace(/<\/?p>/g, '').trim();
