@@ -234,7 +234,7 @@ impl Machine {
         next_round: u32,
         turn_active: bool,
         capabilities: Option<(bool, bool)>,
-        active_children: usize,
+        next_op: Op,
     ) -> Self {
         let mut machine = Self::new(profile, completion_policy);
         machine.started = true;
@@ -251,7 +251,9 @@ impl Machine {
         machine.turn_ready = turn_active;
         machine.runtime_capabilities =
             capabilities.map(|(steer, interrupt)| RuntimeCapabilities { steer, interrupt });
-        machine.active_children = active_children;
+        // Child gates belong only to the open Round, whose evidence will be replayed.
+        // Native message IDs also derive from op; don't reuse a pre-crash caller's IDs.
+        machine.next_op = next_op;
         machine
     }
 

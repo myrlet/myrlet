@@ -92,7 +92,6 @@ impl Codec {
 pub struct RecoveryCodec {
     codec: Codec,
     handshake: RecoveryHandshake,
-    synthetic_op: Op,
 }
 
 enum RecoveryHandshake {
@@ -128,7 +127,6 @@ impl RecoveryCodec {
                         thread_request,
                         opened: false,
                     },
-                    synthetic_op: 0,
                 }
             }
             HarnessKind::Acp => {
@@ -145,25 +143,21 @@ impl RecoveryCodec {
                         model: model.map(str::to_owned),
                         opened: false,
                     },
-                    synthetic_op: 0,
                 }
             }
             HarnessKind::Claude => Self {
                 codec: Codec::Claude(claude::codec::Codec::default()),
                 handshake: RecoveryHandshake::None,
-                synthetic_op: 0,
             },
             HarnessKind::Pi => Self {
                 codec: Codec::Pi(pi::codec::Codec::default()),
                 handshake: RecoveryHandshake::None,
-                synthetic_op: 0,
             },
         }
     }
 
     /// Decode one historical record and return the protocol-neutral native observations.
     pub fn decode(&mut self, record: &Value) -> Vec<Native> {
-        let synthetic = self.next_op();
         match &mut self.handshake {
             RecoveryHandshake::None => self.codec.decode_value(record).events,
             RecoveryHandshake::Codex {
@@ -260,20 +254,26 @@ impl RecoveryCodec {
                     return Vec::new();
                 }
                 match &mut self.codec {
-                    Codec::Acp(codec) => codec.replay_active_decoded(record, synthetic).events,
+                    Codec::Acp(codec) => codec.replay_active_decoded(record).events,
                     _ => Vec::new(),
                 }
             }
         }
     }
 
-    fn next_op(&mut self) -> Op {
-        self.synthetic_op = self.synthetic_op.saturating_add(1);
-        self.synthetic_op
+    pub fn begin_round(&mut self) {
+        if let Codec::Codex(codec) = &mut self.codec {
+            codec.begin_round();
+        }
     }
 
     /// Never advertise a live control channel without the Session it would address.
-    pub fn into_codec(self) -> Option<Codec> {
+    pub fn into_codec(mut self) -> Option<Codec> {
+        match &mut self.codec {
+            Codec::Acp(codec) => codec.resume_requests(),
+            Codec::Codex(codec) => codec.resume_requests(),
+            _ => {}
+        }
         match self.handshake {
             RecoveryHandshake::None
             | RecoveryHandshake::Codex { opened: true, .. }
@@ -329,10 +329,17 @@ pub(super) fn rpc(record: &Value) -> Rpc<'_> {
     }
 }
 
+/// A previous Worker may have sent requests with no response yet in the capture.
+/// Skip ahead into a fresh range on each restart, keeping integer IDs exact in JS.
+/// Do not let an implausibly large response ID exhaust the native counter.
+pub(super) fn recovered_id_base(observed: i64) -> i64 {
+    let gap = (uuid::Uuid::new_v4().as_u128() & ((1 << 40) - 1)) as i64 + (1 << 20);
+    observed.min(1 << 52) + gap
+}
+
 /// Frame one JSON-RPC 2.0 request, advancing the codec's monotone request id.
 pub(super) fn rpc_request(next_id: &mut i64, method: &str, params: Value) -> (i64, Vec<u8>) {
-    // Recovered IDs originate on the wire. Even i64::MAX must not panic the Worker.
-    *next_id = next_id.wrapping_add(1);
+    *next_id += 1;
     let id = *next_id;
     let record =
         serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -396,11 +403,52 @@ mod tests {
             replay.decode(&json!({"method":"server/request", "id":99}));
             let mut live = replay.into_codec().expect("recovered session");
             let frame = live.encode(1, &Command::Prompt("next".into())).unwrap();
-            assert_eq!(
-                serde_json::from_slice::<Value>(&frame.bytes).unwrap()["id"],
-                13
-            );
+            let next = serde_json::from_slice::<Value>(&frame.bytes).unwrap()["id"]
+                .as_i64()
+                .unwrap();
+            assert!(next > 12 && next < 1 << 53);
         }
+    }
+
+    #[test]
+    fn a_late_pre_restart_ack_cannot_accept_a_different_steer() {
+        let mut replay = RecoveryCodec::new(HarnessKind::Codex, Path::new("."), None);
+        replay.decode(&json!({"id":1,"result":{}}));
+        replay.decode(&json!({"id":2,"result":{"thread":{"id":"t"}}}));
+        replay.decode(&json!({"id":3,"result":{"turn":{"id":"turn"}}}));
+        // The previous Worker wrote id 4 but no answer was present at the scan boundary.
+        let mut live = replay.into_codec().unwrap();
+        let request = live.encode(1, &Command::Steer("new".into())).unwrap();
+        let sent: Value = serde_json::from_slice(&request.bytes).unwrap();
+        let late = live.decode_value(&json!({"id":4,"result":{}}));
+        assert!(late.events.is_empty());
+        let refused = live.decode_value(&json!({"id":sent["id"],"error":{"message":"busy"}}));
+        assert!(matches!(
+            refused.events.as_slice(),
+            [Native::Response {
+                op: 1,
+                result: Err(_)
+            }]
+        ));
+    }
+
+    #[test]
+    fn acp_prompt_settles_when_the_terminal_response_arrives_after_replay() {
+        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), None);
+        replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
+        replay.decode(&json!({"id":2,"result":{"sessionId":"s"}}));
+        replay.decode(&json!({"method":"session/update", "params":{"sessionId":"s",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"answer"}}}}));
+        let mut live = replay.into_codec().unwrap();
+        let terminal = json!({"id":3,"result":{"stopReason":"end_turn"}});
+        let events = live.decode_value(&terminal).events;
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, Native::Note {text:Some(t),..} if t == "answer")));
+        assert_eq!(events.last(), Some(&Native::Settled { interrupted: false }));
+        assert!(live.decode_value(&terminal).events.is_empty());
+        let _ = live.encode(1, &Command::Prompt("another".into())).unwrap();
+        assert!(live.decode_value(&terminal).events.is_empty());
     }
 
     #[test]

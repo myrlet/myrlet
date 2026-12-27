@@ -68,7 +68,7 @@ pub(crate) async fn recover_surface(
     let mut replay = Vec::new();
     let mut follow_offset = 0;
     let mut capabilities = None;
-    let mut active_children = 0;
+    let mut opening_boundary = open_round.and_then(|round| round.start_offset);
 
     if let Some(file) = file.as_mut() {
         let mut chunk = vec![0_u8; 64 * 1024];
@@ -78,6 +78,10 @@ pub(crate) async fn recover_surface(
                 break;
             }
             for record in framer.push(&chunk[..read]) {
+                if opening_boundary == Some(record.start) {
+                    recovery.begin_round();
+                    opening_boundary = None;
+                }
                 let events = record
                     .bytes
                     .as_deref()
@@ -85,16 +89,8 @@ pub(crate) async fn recover_surface(
                     .map(|value| recovery.decode(&value))
                     .unwrap_or_default();
                 for event in &events {
-                    match event {
-                        Native::Capabilities { steer, interrupt } => {
-                            capabilities = Some((*steer, *interrupt));
-                        }
-                        Native::ChildAgentsChanged { active }
-                            if replay_from.is_none_or(|from| record.start < from) =>
-                        {
-                            active_children = *active;
-                        }
-                        _ => {}
+                    if let Native::Capabilities { steer, interrupt } = event {
+                        capabilities = Some((*steer, *interrupt));
                     }
                 }
                 follow_offset = record.end;
@@ -122,7 +118,7 @@ pub(crate) async fn recover_surface(
         next_round,
         turn_active,
         capabilities,
-        active_children,
+        super::codec::recovered_id_base(0) as u64,
     );
     Ok(RecoveredSurface {
         codec: recovery.into_codec(),
@@ -177,6 +173,55 @@ mod tests {
             }
         }
         assert!(surface.machine.children_pending());
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_round_cannot_seed_children_into_idle_or_a_later_round() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let history = [
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"thread":{"id":"t"}}}),
+            json!({"id":3,"result":{"turn":{"id":"one"}}}),
+            json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["old"]}}}),
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"one","status":"interrupted"}}}),
+        ];
+        let mut bytes: Vec<u8> = history.iter().flat_map(super::super::codec::line).collect();
+        let mut first = LocalRound::new(1, 1);
+        first.ended_at_ms = Some(2);
+        first.end_offset = Some(bytes.len() as u64);
+        let mut rounds = vec![first];
+        let mut second = LocalRound::new(2, 3);
+        second.start_offset = Some(bytes.len() as u64);
+        for idle in [true, false] {
+            if !idle {
+                rounds.push(second.clone());
+                bytes.extend(super::super::codec::line(
+                    &json!({"id":4,"result":{"turn":{"id":"two"}}}),
+                ));
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            let surface = recover_surface(
+                HarnessKind::Codex,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &rounds,
+                &LifecycleQueue::default(),
+            )
+            .await
+            .unwrap();
+            assert!(!surface.machine.children_pending());
+            if !idle {
+                let mut codec = surface.codec.unwrap();
+                let events = codec.decode_value(&json!({"method":"item/completed","params":{"threadId":"t","item":{
+                    "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["new"]}}})).events;
+                assert_eq!(events, [Native::ChildAgentsChanged { active: 1 }]);
+            }
+        }
     }
 
     #[tokio::test]

@@ -147,10 +147,14 @@ impl Codec {
         self.session_id.as_deref()
     }
 
+    pub fn resume_requests(&mut self) {
+        self.next_id = crate::harness::codec::recovered_id_base(self.next_id);
+    }
+
     /// Decode one record from a replayed live Session whose previous request correlation was
     /// lost with the Worker process. A prompt response is still recognised by its `stopReason`
     /// (or error); notifications are applied to the active prompt state.
-    pub fn replay_active_decoded(&mut self, record: &Value, synthetic_op: Op) -> Decoded {
+    pub fn replay_active_decoded(&mut self, record: &Value) -> Decoded {
         let mut decoded = Decoded::default();
         match rpc(record) {
             Rpc::Response { id, result } => {
@@ -162,20 +166,30 @@ impl Codec {
                     .is_some()
                     || result.is_err();
                 if is_prompt {
-                    self.prompt_finished(synthetic_op, result, &mut decoded);
-                    self.turn_activity = false;
+                    self.finish_recovered_prompt(result, &mut decoded);
                 }
                 decoded
             }
-            _ => {
-                if let Rpc::Notification { method } = rpc(record) {
-                    if method == "session/update" {
-                        self.prompt_in_flight = true;
-                    }
-                }
-                self.decode(record)
+            Rpc::Notification {
+                method: "session/update",
+            } => {
+                // Metadata or a different Session cannot reopen a settled prompt.
+                self.prompt_in_flight = true;
+                let update = self.decode(record);
+                self.prompt_in_flight = self.turn_activity;
+                update
             }
+            _ => self.decode(record),
         }
+    }
+
+    fn finish_recovered_prompt(&mut self, result: Result<Value, String>, decoded: &mut Decoded) {
+        // The old caller no longer exists. Preserve Round evidence, never its ACK.
+        self.prompt_finished(0, result, decoded);
+        decoded
+            .events
+            .retain(|event| !matches!(event, Native::Response { .. }));
+        self.turn_activity = false;
     }
 
     /// Frame one command. `true` marks a staged `session/load` write whose success is not
@@ -258,6 +272,17 @@ impl Codec {
                 },
                 Some(Pending::Prompt(op)) => {
                     self.prompt_finished(op, result, &mut decoded);
+                }
+                // Replay can end after session/update but before its terminal response.
+                // A locally issued prompt always has a pending entry; never let an
+                // uncorrelated late answer settle that newer prompt.
+                None if self.prompt_in_flight
+                    && self.pending.is_empty()
+                    && result
+                        .as_ref()
+                        .map_or(true, |value| text(value, "stopReason").is_some()) =>
+                {
+                    self.finish_recovered_prompt(result, &mut decoded);
                 }
                 None => decoded.rpc.push((id, result)),
             },
@@ -825,7 +850,7 @@ mod tests {
     #[test]
     fn replayed_prompt_completion_fences_late_live_updates() {
         let mut codec = opened(false);
-        codec.replay_active_decoded(&json!({"id":7,"result":{"stopReason":"end_turn"}}), 1);
+        codec.replay_active_decoded(&json!({"id":7,"result":{"stopReason":"end_turn"}}));
         assert!(!codec.prompt_in_flight);
         assert!(codec.decode(&json!({"method":"session/update","params":{"sessionId":"s1",
             "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}}}})).events.is_empty());
