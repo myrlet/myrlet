@@ -76,29 +76,34 @@ it("classifies standard code-host links, strips markup, and keeps missing usage 
 
 it("classifies self-hosted GitHub Enterprise, GitLab, and Gitea repository paths", () => {
   const link = { id: "l", title: null, url: "" };
-  const pr = classifyLink({ ...link, url: "https://git.example.com/org/repo/pull/42" });
+  const path = "org/repo/pull/63";
+  const pr = classifyLink({ ...link, url: `https://git.example.com/${path}/files#review` })!;
   expect(pr).toMatchObject({
-    kind: "pull_request",
-    shortLabel: "PR #42",
-    fullLabel: "org/repo #42",
-    key: "org/repo/pull/42",
+    kind: "pull_request", shortLabel: "PR #63", fullLabel: "git.example.com/org/repo #63",
+    key: `git.example.com/${path}`,
   });
-  expect(linkTitle(pr!)).toBe("PR #42");
-  expect(linkRepoLabel(pr!)).toBe("org/repo");
+  expect(linkTitle(pr)).toBe("PR #63");
+  expect(linkRepoLabel(pr)).toBe("git.example.com/org/repo");
+  const other = classifyLink({ ...link, url: `https://git.example.com:8443/${path}` })!;
+  expect(other.key).not.toBe(pr.key);
+  expect(linkRepoLabel(other)).not.toBe(linkRepoLabel(pr));
+  expect(linkTitle(classifyLink({ ...link, url: `https://github.com/${path}/files`, title: "Patch" })!)).toBe("Patch");
+  expect(classifyLink({ ...link, url: "https://example.org/commit/abcd1234" })?.kind).toBe("external");
+  expect(linkTitle(classifyLink({ ...link, url: "https://example.org/help/pull/63/files" })!)).toBe("files");
   expect(classifyLink({ ...link, url: "https://codeberg.example/org/repo/pulls/9" })).toMatchObject({
     kind: "pull_request",
     shortLabel: "PR #9",
-    fullLabel: "org/repo #9",
+    fullLabel: "codeberg.example/org/repo #9",
   });
   expect(classifyLink({ ...link, url: "https://git.example.com/org/repo/issues/7" })).toMatchObject({
     kind: "issue",
     shortLabel: "Issue #7",
-    fullLabel: "org/repo #7",
+    fullLabel: "git.example.com/org/repo #7",
   });
   expect(classifyLink({ ...link, url: "https://gitlab.example.com/org/repo/-/merge_requests/5" })).toMatchObject({
     kind: "pull_request",
     shortLabel: "MR !5",
-    fullLabel: "org/repo !5",
+    fullLabel: "gitlab.example.com/org/repo !5",
   });
   expect(classifyLink({ ...link, url: "https://git.example.com/org/repo/commit/abcdef1234567890" })).toMatchObject({
     kind: "commit",

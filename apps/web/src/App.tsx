@@ -1,7 +1,7 @@
 /**
  * Myrlet Web UI root — the shell around the Work Atlas.
  *
- * The shell mounts `useHub`, `useAppearance`, and the notification queue once,
+ * The shell mounts `useHub` and `useAppearance` once,
  * then composes either the Auth gate or the authenticated workspace. The
  * workspace is mounted only for a live Hub session, so its listeners, overlays,
  * and view state disappear on disconnect or auth loss and a new login starts
@@ -9,6 +9,7 @@
  * finish, subtask, and retry belong to the CLI, never here.
  */
 
+import { useState } from "react";
 import { Button } from "./shared/ui/Button";
 import { AuthGate } from "./components/AuthGate";
 import { BrandMark } from "./components/BrandMark";
@@ -21,7 +22,6 @@ import { useToasts } from "./state/useToasts";
 export default function App() {
   const hub = useHub();
   const appearance = useAppearance();
-  const { toasts, dismissToast, pauseToast, resumeToast, notify } = useToasts();
 
   if (!hub.session) {
     if (hub.restoring) {
@@ -69,14 +69,25 @@ export default function App() {
     );
   }
 
+  return <SessionWorkspace hub={hub} appearance={appearance} />;
+}
+
+// Toast timers, actions and announcement history belong to this login only.
+function SessionWorkspace({ hub, appearance }: {
+  hub: ReturnType<typeof useHub>;
+  appearance: ReturnType<typeof useAppearance>;
+}) {
+  const { toasts, dismissToast, pauseToast, resumeToast, notify } = useToasts();
+  const [announced] = useState(() => new Set<string>());
   return (
     <div className="app-frame">
       <AuthenticatedWorkspace
-        baseUrl={hub.session.baseUrl}
+        baseUrl={hub.baseUrl}
         hub={hub}
         theme={appearance.theme}
         onChangeTheme={appearance.setTheme}
         notify={notify}
+        announcedNotifications={announced}
       />
       <ToastStack
         toasts={toasts}

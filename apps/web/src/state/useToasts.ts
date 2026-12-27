@@ -109,9 +109,9 @@ export function useToasts() {
   );
 
   const notify = useCallback(
-    (message: string, tone: "neutral" | "error" = "neutral", action?: ToastAction) => {
-      // One timer per visible message. Repeating it also renews a paused lifetime.
-      const id = `${tone}:${message}`;
+    (message: string, tone: "neutral" | "error" = "neutral", action?: ToastAction, occurrenceId?: string) => {
+      // Same-text stream alerts can point at different messages. Routine feedback still counts repeats.
+      const id = occurrenceId ? `event:${occurrenceId}` : `${tone}:${message}`;
       const lifetime = tone === "error" ? ERROR_TOAST_TIMEOUT_MS : TOAST_TIMEOUT_MS;
       const entry = timersRef.current.get(id);
       if (entry?.timer === null) entry.remainingMs = lifetime;

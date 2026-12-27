@@ -55,10 +55,18 @@ interface AuthenticatedWorkspaceProps {
   readonly baseUrl: string;
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
-  readonly notify: (message: string, tone?: "neutral" | "error", action?: ToastAction) => void;
+  readonly notify: (message: string, tone?: "neutral" | "error", action?: ToastAction, occurrenceId?: string) => void;
+  readonly announcedNotifications?: Set<string>;
 }
 
-export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, notify }: AuthenticatedWorkspaceProps) {
+export function AuthenticatedWorkspace({
+  hub,
+  baseUrl,
+  theme,
+  onChangeTheme,
+  notify,
+  announcedNotifications,
+}: AuthenticatedWorkspaceProps) {
   const { tasks, workers } = hub;
 
   const projection = useWorkspaceStore((s) => s.layoutMode);
@@ -156,10 +164,10 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     },
     [inboxEnabled, openInbox, openTask],
   );
-  const announcedNotifications = useRef(new Set<string>());
+  const localAnnouncements = useRef(new Set<string>());
   const notificationAlerts = hub.notificationAlerts ?? [];
   useEffect(() => {
-    const known = announcedNotifications.current;
+    const known = announcedNotifications ?? localAnnouncements.current;
     const currentIds = new Set(notificationAlerts.map((alert) => alert.id));
     for (const id of known) {
       if (!currentIds.has(id)) known.delete(id);
@@ -167,9 +175,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
     for (const alert of notificationAlerts) {
       if (known.has(alert.id)) continue;
       known.add(alert.id);
-      notify(alert.message, alert.tone, notificationAction(alert));
+      notify(alert.message, alert.tone, notificationAction(alert), alert.id);
     }
-  }, [notify, notificationAction, notificationAlerts]);
+  }, [announcedNotifications, notify, notificationAction, notificationAlerts]);
 
   useEffect(() => {
     if (!inboxEnabled && (inboxOpen || surface === "webhooks")) {

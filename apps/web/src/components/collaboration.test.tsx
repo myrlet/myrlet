@@ -235,9 +235,16 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       inInbox: false,
       visibility: "space",
     };
+    const attention: SpaceMessage = {
+      ...posted,
+      id: "msg-3",
+      mentions: ["owner"],
+      markdown: "@owner please review",
+      deliveries: [{ target: "owner", outcome: "attention" }],
+    };
     const postSpaceMessage = vi.fn().mockResolvedValue(posted);
     const client = {
-      listSpaceMessages: vi.fn().mockResolvedValue({ messages: [msg], nextCursor: null }),
+      listSpaceMessages: vi.fn().mockResolvedValue({ messages: [msg, attention], nextCursor: null }),
       postSpaceMessage,
     } as unknown as HubClient;
 
@@ -256,6 +263,7 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     const view = render(<Chat />);
     await waitFor(() => expect(view.getByText(/Ready for review/)).toBeTruthy());
     expect(view.getByText(/In Inbox/)).toBeTruthy();
+    expect(view.getByText("attention")).toBeTruthy();
     expect(view.getByText("PR #43").getAttribute("href")).toBe("https://github.com/example/repo/pull/43");
     expect(view.getByText("Review Requested")).toBeTruthy();
     fireEvent.click(view.getByText("abcdef0"));

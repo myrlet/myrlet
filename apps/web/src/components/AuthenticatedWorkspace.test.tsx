@@ -55,6 +55,7 @@ function Harness({
   logout = () => undefined,
   notificationAlerts = [],
   notify = () => undefined,
+  announcedNotifications,
 }: {
   readonly calls: (string | null)[];
   readonly client?: HubClient | null;
@@ -70,6 +71,7 @@ function Harness({
   readonly logout?: () => void;
   readonly notificationAlerts?: readonly HubNotificationAlert[];
   readonly notify?: (message: string, tone?: "neutral" | "error", action?: { readonly label: string; readonly onAction: () => void }) => void;
+  readonly announcedNotifications?: Set<string>;
 }) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectTask = useCallback(
@@ -139,6 +141,7 @@ function Harness({
       theme="system"
       onChangeTheme={() => undefined}
       notify={notify}
+      announcedNotifications={announcedNotifications}
     />
   );
 }
@@ -1211,4 +1214,36 @@ it("turns high-signal stream alerts into actionable navigation Toasts without ov
   expect(useWorkspaceStore.getState().surface).toMatchObject({
     kind: "workers", workerId: WORKER.workerId,
   });
+});
+
+it("keeps notification deduplication across workspace remounts", async () => {
+  const announced = new Set<string>();
+  const notify = vi.fn();
+  const alerts: HubNotificationAlert[] = [{
+    id: "stable-alert",
+    kind: "task.finished",
+    message: "Task finished · task-target",
+    tone: "neutral",
+    target: { kind: "task", taskId: TARGET.id },
+  }];
+  const first = render(
+    <Harness
+      calls={[]}
+      notificationAlerts={alerts}
+      notify={notify}
+      announcedNotifications={announced}
+    />,
+  );
+  await waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+  first.unmount();
+  render(
+    <Harness
+      calls={[]}
+      notificationAlerts={alerts}
+      notify={notify}
+      announcedNotifications={announced}
+    />,
+  );
+  expect(notify).toHaveBeenCalledTimes(1);
+  expect(notify.mock.calls[0][3]).toBe("stable-alert");
 });
