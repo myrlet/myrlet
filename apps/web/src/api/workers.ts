@@ -1,4 +1,4 @@
-import type { HubClient } from "./client";
+import type { HubClientOptions } from "./client";
 import { json } from "./transport";
 import type {
   CapabilityListResponse,
@@ -58,4 +58,4 @@ export const workers = {
   async deleteCapability(name: string): Promise<RemoveCapabilityResponse> {
     return json(this.baseUrl, "DELETE", `/v1/capabilities/${encodeURIComponent(name)}`);
   },
-} satisfies ThisType<HubClient>;
+} satisfies ThisType<HubClientOptions>;

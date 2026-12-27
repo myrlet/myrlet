@@ -1,4 +1,4 @@
-import type { HubClient } from "./client";
+import type { HubClientOptions } from "./client";
 import { parseJson, readErrorFields } from "./http";
 import { json, send } from "./transport";
 import type {
@@ -60,4 +60,4 @@ export const admin = {
     }
     return "Unknown";
   },
-} satisfies ThisType<HubClient>;
+} satisfies ThisType<HubClientOptions>;

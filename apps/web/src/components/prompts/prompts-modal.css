@@ -225,7 +225,7 @@
   color: var(--text-primary);
 }
 
-.prompts-empty, .prompts-preview-empty { margin: 0; padding: var(--space-5); color: var(--text-muted); font-size: var(--text-sm); }
+.prompts-empty { margin: 0; padding: var(--space-5); color: var(--text-muted); font-size: var(--text-sm); }
 
 .prompts-scope-unset {
   flex: 1 1 auto;

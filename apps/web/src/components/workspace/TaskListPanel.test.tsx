@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildTaskTreeRows } from "../../model/taskTree";
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord } from "../../test/fixtures";
+import { TaskClockProvider } from "../../state/TaskClockContext";
 import { TaskListPanel } from "./TaskListPanel";
 
 const rows = buildTaskTreeRows([makeSnapshot("a"), makeSnapshot("b")], new Set());
@@ -174,4 +175,23 @@ it("leaves composing input alone and clears search before closing from a row", (
   expect(input.value).toBe("");
   expect(document.activeElement).toBe(input);
   expect(close).not.toHaveBeenCalled();
+});
+
+it("updates search result ages even when the filtered task facts have not changed", () => {
+  vi.useFakeTimers();
+  try {
+    const tasks = buildTaskTreeRows([makeSnapshot("clock", { title: "Check timer", updatedAtMs: Date.now() })], new Set());
+    const view = render(<TaskClockProvider>
+      <TaskListPanel rows={tasks} workers={[]} selectedTaskId={null} allExpanded={false} hasTreeRows={false}
+        filterActive={false} onSelectTask={vi.fn()} onToggleExpand={vi.fn()} onToggleExpandAll={vi.fn()}
+        onClearFilters={vi.fn()} onClose={vi.fn()} />
+    </TaskClockProvider>);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "timer" } });
+    expect(screen.getByText("just now")).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(5000); });
+    expect(screen.getByText("5s ago")).toBeTruthy();
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });

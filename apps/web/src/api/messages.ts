@@ -1,4 +1,4 @@
-import type { HubClient } from "./client";
+import type { HubClientOptions } from "./client";
 import { json } from "./transport";
 import type {
   AnswerInboxRequest,
@@ -72,4 +72,4 @@ export const messages = {
       { body: request, idempotencyKey, signal },
     );
   },
-} satisfies ThisType<HubClient>;
+} satisfies ThisType<HubClientOptions>;

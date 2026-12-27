@@ -1,4 +1,4 @@
-import type { HubClient } from "./client";
+import type { HubClientOptions } from "./client";
 import { json } from "./transport";
 import type {
   CreateSpaceRequest,
@@ -55,4 +55,4 @@ export const spaces = {
       `/v1/spaces/${encodeURIComponent(spaceId)}/grants/${encodeURIComponent(workerId)}`,
     );
   },
-} satisfies ThisType<HubClient>;
+} satisfies ThisType<HubClientOptions>;

@@ -88,3 +88,21 @@ it("keeps the write receipt when older list and detail reads settle after a save
   expect(screen.getByText("Saved")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Hub Configured/ })).toBeTruthy();
 });
+
+it("does not replace the open editor's starting text on failed or successful refresh", async () => {
+  const { hub } = setup();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  const editor = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Markdown" });
+  hub.getPrompt.mockRejectedValueOnce(new Error("Refresh failed"));
+  fireEvent.click(screen.getByLabelText("Refresh Prompts"));
+  await screen.findByRole("alert");
+  expect(editor.value).toBe("Original");
+  expect(screen.getByText("Refresh failed")).toBeTruthy();
+  hub.getPrompt.mockResolvedValueOnce({ ...record, text: "Changed remotely" });
+  await act(async () => { fireEvent.click(screen.getByLabelText("Refresh Prompts")); });
+  expect(editor.value).toBe("Original");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByText("Cancel"));
+  expect(await screen.findByText("Changed remotely")).toBeTruthy();
+  expect(hub.updatePrompt).not.toHaveBeenCalled();
+});

@@ -47,14 +47,15 @@ export function PromptPreview({
   client, revision, selection, summary, record, loading, error, saving, canManage, unsavedDraft,
   onDraftChange, onCopyText, onWrite, actionError, dismissError,
 }: PromptPreviewProps) {
-  const [startedEdit, setStartedEdit] = useState(false);
+  // Freeze the clean editor at entry: a refresh can fail or replace the preview while typing.
+  const [editBase, setEditBase] = useState<string | null>(null);
   const [effectiveOpen, setEffectiveOpen] = useState(false);
   const deletion = useInlineConfirmation<true>(saving);
   const confirmDelete = deletion.value !== null;
   const editTrigger = useRef<HTMLButtonElement>(null);
   const restoreTrigger = useRef(false);
-  const editing = canManage && (startedEdit || unsavedDraft !== undefined);
-  const draft = unsavedDraft ?? record?.text ?? "";
+  const editing = canManage && (editBase !== null || unsavedDraft !== undefined);
+  const draft = unsavedDraft ?? editBase ?? "";
   const supportsEffective = selection.kind === "space" || selection.kind === "worker";
   const Icon = SCOPE_ICONS[selection.kind];
   const pendingTitle = "Wait for the pending write to finish";
@@ -68,19 +69,19 @@ export function PromptPreview({
 
   function beginEdit() {
     dismissError();
-    setStartedEdit(true);
+    setEditBase(record?.text ?? "");
   }
 
   function cancelEdit() {
     restoreTrigger.current = true;
-    setStartedEdit(false);
+    setEditBase(null);
     onDraftChange(null);
     dismissError();
   }
 
   async function submit(text: string | null) {
     if (saving || !canManage || !await onWrite(text)) return;
-    setStartedEdit(false);
+    setEditBase(null);
     deletion.close();
   }
 
@@ -186,6 +187,7 @@ export function PromptPreview({
         </p>
       ) : null}
 
+      {editing && error && <p className="prompts-empty prompts-error" role="alert">{error}</p>}
       {actionError !== null ? (
         <div className="prompts-action-error alert alert-error" role="alert">
           <span>{actionError}</span>
@@ -199,8 +201,9 @@ export function PromptPreview({
           saving={saving}
           scope={scopePhrase(selection)}
           onChange={text => {
-            setStartedEdit(true);
-            onDraftChange(!loading && !error && text === (record?.text ?? "") ? null : text);
+            const clean = !loading && !error && text === (record?.text ?? "");
+            if (clean) setEditBase(text);
+            onDraftChange(clean ? null : text);
           }}
           onSave={() => void submit(draft)}
           onCancel={cancelEdit}

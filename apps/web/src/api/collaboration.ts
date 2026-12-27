@@ -1,4 +1,4 @@
-import type { HubClient } from "./client";
+import type { HubClientOptions } from "./client";
 import { json } from "./transport";
 import type {
   DocumentRecord,
@@ -63,4 +63,4 @@ export const collaboration = {
       { query: { revision }, signal },
     );
   },
-} satisfies ThisType<HubClient>;
+} satisfies ThisType<HubClientOptions>;

@@ -1,5 +1,5 @@
 import { ArrowUpRight, CalendarClock, ChevronRight } from "lucide-react";
-import { formatCount, formatDuration } from "../../format";
+import { formatCount, formatDuration, formatRelativeTime } from "../../format";
 import { liveActiveMs } from "../../model/dispatch";
 import { shortId } from "../../model/shortId";
 import { isTaskArchived } from "../../model/taskFilters";
@@ -35,7 +35,8 @@ export function TaskListRow({
   const done = model.status === "finished" || (model.status === "idle" && completedSteps === knownSteps);
   const { executorKind } = model;
   const linked = model.links.find(link => link.kind === "github_pr");
-  const active = liveActiveMs(row.task, observations.get(row.id), useTaskClock());
+  const nowMs = useTaskClock();
+  const active = liveActiveMs(row.task, observations.get(row.id), nowMs);
   const harness = executorKind && `${model.executorPreferred ? "Preferred harness" : "Harness"} · ${harnessName(executorKind)}`;
   const workerName = model.routingPending
     ? ""
@@ -138,7 +139,7 @@ export function TaskListRow({
               onClick={event => event.stopPropagation()}>{linked.shortLabel.replace(/^PR /, "")}</a> : "—"}</span>}
             {!searching && <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : model.activeTime}</span>}
           </>}
-          <span className="list-panel-slot-time">{model.relativeTime}</span>
+          <span className="list-panel-slot-time">{formatRelativeTime(model.updatedAtMs, nowMs)}</span>
           {showDetail ? (
             <button
               type="button"
