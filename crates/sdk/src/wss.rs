@@ -336,6 +336,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_responsive_peer_receives_bye_before_the_close_frame() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+        let (sink, peer) = stalled_peer().await;
+        let mut reader =
+            HubSocket::from_raw_socket(HubStream::Plain(peer), Role::Server, None).await;
+        let bye = crate::session::envelope(
+            &protocol::WorkerId::new("0000000000000000").unwrap(),
+            WorkerWireKind::WorkerBye,
+            None,
+            protocol::WorkerByePayload { reason: None },
+        );
+        send_and_close(sink, &bye, Duration::from_secs(1))
+            .await
+            .unwrap();
+        let frame = reader.next().await.unwrap().unwrap();
+        assert_eq!(
+            decode(frame).unwrap().unwrap().kind,
+            WorkerWireKind::WorkerBye
+        );
+        assert!(matches!(reader.next().await, Some(Ok(Message::Close(_)))));
+    }
+
+    #[tokio::test]
     async fn a_stalled_close_yields_to_local_shutdown_before_the_lease_expires() {
         let (sink, _peer) = stalled_peer().await;
         let mut frame: WorkerWireEnvelope<Value> = serde_json::from_str(&envelope_text()).unwrap();
