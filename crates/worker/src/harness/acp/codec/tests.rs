@@ -225,3 +225,35 @@ fn content_text(block: &Value) -> Option<&str> {
 }
 
 mod output;
+
+#[test]
+fn malformed_load_responses_never_release_the_staged_prompt() {
+    let mut codec = opened(true);
+    codec.encode(1, &Command::Prompt("first".into())).unwrap();
+    decode(
+        &mut codec,
+        json!({"id":1,"result":{"stopReason":"end_turn"}}),
+    );
+    let (_, staged) = codec.encode(2, &Command::Prompt("second".into())).unwrap();
+    assert!(staged);
+    for invalid in [
+        json!({"id":2}),
+        json!({"id":2,"result":{},"error":{"message":"ambiguous"}}),
+        json!({"id":2,"error":null}),
+        json!({"id":2,"method":false,"result":{}}),
+        json!({"id":2,"jsonrpc":"1.0","result":{}}),
+    ] {
+        assert_eq!(decode(&mut codec, invalid), Decoded::default());
+    }
+    let loaded = decode(&mut codec, json!({"id":2,"result":{}}));
+    assert_eq!(loaded.followups.len(), 1);
+    let (op, bytes) = &loaded.followups[0];
+    assert_eq!(*op, 2);
+    assert_eq!(
+        serde_json::from_slice::<Value>(bytes).unwrap()["method"],
+        "session/prompt"
+    );
+    assert!(decode(&mut codec, json!({"id":2,"result":{}}))
+        .followups
+        .is_empty());
+}

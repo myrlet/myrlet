@@ -6,11 +6,12 @@ use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
 use std::time::Duration;
 
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::time::Instant;
 
+use super::frame::{read_line, REQUEST_LIMIT};
 use super::{ShimRequest, ShimResponse, ShimStatus};
 use crate::adapter::runner::open_append;
 use crate::process_group::{
@@ -203,13 +204,9 @@ async fn handle_client(
     execution_ref: &str,
 ) -> Option<i32> {
     let (read, mut write) = stream.into_split();
-    let mut line = String::new();
-    let read_result = tokio::time::timeout(CLIENT_READ_BOUND, async {
-        BufReader::new(read).read_line(&mut line).await
-    })
-    .await;
+    let read_result = tokio::time::timeout(CLIENT_READ_BOUND, read_line(read, REQUEST_LIMIT)).await;
     let request = match read_result {
-        Ok(Ok(_)) if !line.is_empty() => match serde_json::from_str::<ShimRequest>(&line) {
+        Ok(Ok(line)) => match serde_json::from_slice::<ShimRequest>(&line) {
             Ok(request) => request,
             Err(error) => {
                 let _ = reply(&mut write, ShimResponse::error(error.to_string())).await;

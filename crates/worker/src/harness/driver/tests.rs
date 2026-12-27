@@ -289,3 +289,98 @@ async fn lifecycle_signals_carry_exact_offsets_and_await_persistence() {
         .unwrap()
         .unwrap();
 }
+
+#[tokio::test]
+async fn replay_checkpoint_loss_stays_unavailable_and_terminates_without_live_input() {
+    use crate::harness::state::Native;
+    let (_home, mut launch, mut exited) = sleeping_execution().await;
+    launch.completion_policy = CompletionPolicy::Manual;
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    launch.lifecycle = Some(tx);
+    let (published, availability) = watch::channel(None);
+    let (_tx, lines) = mpsc::channel(1);
+    let mut driver = Driver::new(launch, published, lines);
+    let _ = driver.machine.start("go".into());
+    let begin = driver.machine.native(Native::TurnStarted);
+    let dropped = async { drop(rx.recv().await.unwrap().persisted) };
+    tokio::join!(driver.perform_replay(begin), dropped);
+    // Recovery always runs resume_drain, even if it produces no actions. Later live
+    // input must not republish control either, even when there is no new checkpoint.
+    let drain = driver.machine.resume_drain();
+    driver.perform_replay(drain).await;
+    let after_replay = *availability.borrow();
+    driver.perform(Vec::new()).await;
+    let after_live = *availability.borrow();
+    if !driver.terminating {
+        driver.runner.cancel(&driver.execution_ref).await;
+    }
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(15), exited.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ended.execution_ref, driver.execution_ref);
+    assert_eq!((after_replay, after_live), (None, None));
+    assert!(driver.persistence_lost && driver.terminating && driver.stdin.is_none());
+    assert!(
+        rx.try_recv().is_err(),
+        "loss alone cannot manufacture settlement"
+    );
+}
+
+#[tokio::test]
+async fn busy_stdout_cannot_starve_an_expired_response_timer() {
+    use crate::harness::follow::Record;
+    use crate::harness::state::{Action, Timer};
+    use tokio::time::{Duration, Instant};
+
+    let (_home, mut launch, mut exited) = sleeping_execution().await;
+    launch.harness = HarnessKind::Codex.harness();
+    let (lifecycle, mut checkpoint) = mpsc::unbounded_channel();
+    launch.lifecycle = Some(lifecycle);
+    let (published, _) = watch::channel(None);
+    let (tx, lines) = mpsc::channel(4);
+    let (_commands, mut commands) = mpsc::channel(1);
+    let mut driver = Driver::new(launch, published, lines);
+    let crate::harness::codec::Codec::Codex(codec) = &mut driver.codec else {
+        unreachable!()
+    };
+    codec.opened(&serde_json::json!({"thread":{"id":"th"}}));
+    let start = driver.machine.start("go".into());
+    let [Action::Native { op, .. }] = start.as_slice() else {
+        panic!("expected prompt")
+    };
+    let op = *op;
+    driver.perform(start).await;
+    driver.timers[0].0 = Instant::now() - Duration::from_secs(1);
+    // All reads are ready. Stop at the first durable boundary; a timeout that
+    // only fires once the follower queue empties would still be pending here.
+    let mut start = 0;
+    for bytes in ["{}", "{}", r#"{"id":1,"result":{"turn":{"id":"t"}}}"#] {
+        let end = start + bytes.len() as u64 + 1;
+        tx.try_send(Record {
+            start,
+            end,
+            bytes: Some(bytes.as_bytes().to_vec()),
+        })
+        .unwrap();
+        start = end;
+    }
+    let signal = tokio::select! {
+        biased;
+        _ = driver.serve(&mut commands) => panic!("unexpected exit"),
+        signal = checkpoint.recv() => signal.unwrap(),
+    };
+    driver.runner.cancel(&driver.execution_ref).await;
+    exited.recv().await.unwrap();
+    assert!(matches!(
+        signal.event,
+        LifecycleEvent::Begin {
+            round_number: 1,
+            ..
+        }
+    ));
+    assert!(driver
+        .timers
+        .iter()
+        .any(|(_, timer)| *timer == Timer::Reconcile(op)));
+}

@@ -227,7 +227,12 @@ impl Driver {
                     let actions = self.machine.control(call, &message.request);
                     self.perform(actions).await;
                 }
-                () = sleep_until(next_timer), if next_timer.is_some() => self.fire_timers().await,
+                () = sleep_until(next_timer), if next_timer.is_some() => {}
+            }
+            // Preserve the ready record's priority over a simultaneous timeout, but
+            // don't let a continuously nonempty stream starve the deadline forever.
+            if next_timer.is_some_and(|at| at <= Instant::now()) {
+                self.fire_timers().await;
             }
         }
     }

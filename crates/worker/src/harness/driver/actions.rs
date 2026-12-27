@@ -71,7 +71,11 @@ impl Driver {
                 }
             }
         }
-        publish(&self.machine, &self.published);
+        // A later no-op (notably resume_drain) cannot restore control after a
+        // failed checkpoint. Still process any remaining lifecycle evidence.
+        if !self.persistence_lost {
+            publish(&self.machine, &self.published);
+        }
     }
 
     /// Hand one lifecycle event to the runtime and await its durable confirmation boundedly
@@ -79,7 +83,7 @@ impl Driver {
     ///
     /// A lost confirmation is unsafe: the durable state is unknown, so the driver stops
     /// accepting native work and converges through the ordinary close path.
-    pub(super) async fn emit_lifecycle(&mut self, event: LifecycleEvent, end_offset: u64) {
+    async fn emit_lifecycle(&mut self, event: LifecycleEvent, end_offset: u64) {
         if !checkpoint(
             &self.task_id,
             self.activity_boundaries.as_deref(),
@@ -140,7 +144,10 @@ pub(super) async fn checkpoint(
         tokio::time::timeout(PERSIST_BOUND, confirmed).await,
         Ok(Ok(()))
     ) {
-        tracing::warn!(task = %task_id,"lifecycle persistence was not confirmed; no further native work is accepted");
+        tracing::warn!(
+            task = %task_id,
+            "lifecycle persistence was not confirmed; no further native work is accepted"
+        );
         return false;
     }
     true

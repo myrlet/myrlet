@@ -2408,3 +2408,31 @@ fn acp_staged_load_rejection_and_timeout_are_never_accepted() {
     assert_eq!(answer.outcome, ControlOutcome::Uncertain);
     assert_eq!(answer.reason, Some(ControlReason::NativeDeliveryUnknown));
 }
+
+#[test]
+fn a_late_staged_write_cannot_ack_twice_or_reopen_after_exit() {
+    let mut machine = idle_manual(HarnessKind::Acp);
+    let request = append("late", "next");
+    let start = machine.control(1, &request);
+    let op = commands(&start)[0].0;
+    machine.written(op, Written::Staged);
+    let timeout = machine.timer(Timer::Staged(op));
+    let uncertain = reply(&timeout, 1);
+    assert_eq!(uncertain.outcome, ControlOutcome::Uncertain);
+    assert!(has_reconcile(&timeout, op));
+    let late = machine.written(op, Written::Ok);
+    assert!(!late
+        .iter()
+        .any(|action| matches!(action, Action::Reply { .. })));
+    let duplicate = machine.control(2, &request);
+    assert_eq!(reply(&duplicate, 2), uncertain);
+    assert!(commands(&duplicate).is_empty());
+    assert!(lifecycle_events(&machine.exited()).is_empty());
+    assert!(machine.timer(Timer::Reconcile(op)).is_empty());
+    assert!(machine.native(Native::TurnStarted).is_empty());
+    assert!(machine
+        .native(Native::Settled { interrupted: true })
+        .is_empty());
+    assert!(!machine.control_available());
+    assert_eq!(machine.open_round(), None);
+}

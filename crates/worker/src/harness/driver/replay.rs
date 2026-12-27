@@ -1,13 +1,12 @@
 //! Rebuild a live driver or checkpoint a dead execution, never resending old commands.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use protocol::TaskId;
 use tokio::sync::{mpsc, watch};
-use tokio::time::Instant;
 
-use super::{actions::checkpoint, publish, Action, Driver};
+use super::{actions::checkpoint, Action, Driver};
 use crate::activity::tail::RoundBoundaryStore;
 use crate::harness::control::{ControlMsg, NativeResume};
 use crate::harness::state::{Machine, Span, RESPONSE_BOUND};
@@ -109,33 +108,9 @@ impl Driver {
     /// Perform one replayed transition: old native writes are never repeated, while a
     /// settlement observed during the disconnected window is checkpointed and any resulting
     /// ordinary close action is honored.
-    pub(super) async fn perform_replay(&mut self, actions: Vec<Action>) {
-        let mut queue: VecDeque<Action> = actions.into();
-        while let Some(action) = queue.pop_front() {
-            match action {
-                Action::Native { .. } => {}
-                Action::CloseStdin => {
-                    if let Some(input) = self.stdin.take() {
-                        input.close().await;
-                    }
-                }
-                Action::Terminate => self.terminate(),
-                Action::Reply { .. } => {}
-                Action::Arm { timer, after } => {
-                    self.timers.push((Instant::now() + after, timer));
-                }
-                Action::RoundFacts { text, usage } => {
-                    self.pending_facts = Some(crate::harness::RoundFacts { text, usage });
-                }
-                Action::Lifecycle { event, end_offset } => {
-                    self.emit_lifecycle(event, end_offset).await;
-                    if self.persistence_lost {
-                        self.published.send_replace(None);
-                        return;
-                    }
-                }
-            }
-        }
-        publish(&self.machine, &self.published);
+    pub(super) async fn perform_replay(&mut self, mut actions: Vec<Action>) {
+        actions.retain(|action| !matches!(action, Action::Native { .. } | Action::Reply { .. }));
+        // Checkpoint failure must close admission and terminate just as in live mode.
+        self.perform(actions).await;
     }
 }

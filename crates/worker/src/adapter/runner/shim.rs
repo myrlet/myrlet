@@ -75,16 +75,11 @@ impl ProcessRunner {
         };
         let shim_pid = child.id().ok_or_else(uncertain)?;
         let stdout = child.stdout.take().ok_or_else(uncertain)?;
-        let mut line = String::new();
-        let read = tokio::time::timeout(Duration::from_secs(10), async {
-            use tokio::io::{AsyncBufReadExt, BufReader};
-            BufReader::new(stdout).read_line(&mut line).await
-        })
-        .await;
-        let response = match read {
-            Ok(Ok(_)) if line.ends_with('\n') => serde_json::from_str::<ShimResponse>(&line).ok(),
-            _ => None,
-        };
+        let response =
+            tokio::time::timeout(Duration::from_secs(10), crate::shim::read_response(stdout))
+                .await
+                .ok()
+                .and_then(Result::ok);
         let status = match response {
             Some(ShimResponse {
                 ok: true,

@@ -123,13 +123,20 @@ impl Framer {
                 self.record_start = self.position;
                 self.in_record = true;
             }
-            let complete = piece.last() == Some(&b'\n');
+            // Count the payload independently of chunking. A trailing CR may still
+            // become framing when LF arrives in the next read.
+            let payload = piece.strip_suffix(b"\n").unwrap_or(piece);
+            let complete = payload.len() != piece.len();
             if !self.discarding {
-                self.pending.extend_from_slice(piece);
-                if self.pending.len() > MAX_RECORD_BYTES && !complete {
+                let length = self.pending.len() + payload.len();
+                let last = payload.last().or_else(|| self.pending.last());
+                let limit = MAX_RECORD_BYTES + usize::from(last == Some(&b'\r'));
+                if length > limit {
                     tracing::warn!("skipping an oversized native stdout record");
-                    self.pending.clear();
+                    self.pending = Vec::new();
                     self.discarding = true;
+                } else {
+                    self.pending.extend_from_slice(payload);
                 }
             }
             self.position += piece.len() as u64;
@@ -146,7 +153,6 @@ impl Framer {
                     });
                 } else {
                     let mut record = std::mem::take(&mut self.pending);
-                    record.pop();
                     if record.last() == Some(&b'\r') {
                         record.pop();
                     }
@@ -246,5 +252,46 @@ mod tests {
                 bytes: Some(b"abcd".to_vec())
             }]
         );
+    }
+    #[test]
+    fn oversized_complete_frame_is_skipped_even_when_the_last_chunk_contains_lf() {
+        let mut framer = Framer::new(17);
+        let payload = vec![b' '; super::MAX_RECORD_BYTES];
+        assert!(framer.push(&payload).is_empty());
+        let records = framer.push(b"{}\n{}\n");
+        assert_eq!(records.len(), 2);
+        assert!(records[0].bytes.is_none());
+        let end = 17 + payload.len() as u64 + 3;
+        assert_eq!((records[0].start, records[0].end), (17, end));
+        assert_eq!(
+            records[1],
+            Record {
+                start: end,
+                end: end + 3,
+                bytes: Some(b"{}".to_vec())
+            }
+        );
+    }
+
+    #[test]
+    fn truncated_or_malformed_stream_never_consumes_a_later_rpc_reply() {
+        use crate::harness::{codec::Decoded, HarnessKind};
+        let mut codec = (HarnessKind::Codex.harness().codec)();
+        let mut framer = Framer::new(5);
+        let stream = b"{\"id\":1,\nnull\n[]\n\xff\n{\"id\":1,\"result\":null}\r\n{\"id\":2}";
+        let mut replies = 0;
+        for byte in stream {
+            for record in framer.push(std::slice::from_ref(byte)) {
+                let decoded = codec.decode(record.bytes.as_deref().unwrap());
+                if !decoded.rpc.is_empty() {
+                    assert_eq!(decoded.rpc, [(1, Ok(serde_json::Value::Null))]);
+                    replies += 1;
+                } else {
+                    assert_eq!(decoded, Decoded::default());
+                }
+            }
+        }
+        assert_eq!(replies, 1);
+        assert_eq!(framer.push(b"\n")[0].end, 6 + stream.len() as u64);
     }
 }

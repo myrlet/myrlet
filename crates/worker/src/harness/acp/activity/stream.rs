@@ -94,9 +94,7 @@ impl StreamAccum {
             next_emit: self.next_emit,
         }
     }
-}
 
-impl StreamAccum {
     fn from_snapshot(snapshot: StreamSnapshot) -> Self {
         Self {
             key: snapshot.key,
@@ -217,5 +215,36 @@ impl AcpParser {
             self.emit_thought("agent_thought_chunk", out);
         }
         self.current_thought = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_stream_keeps_the_key_and_flushes_a_bounded_utf8_tail_once() {
+        let mut parser = AcpParser::new();
+        let mut out = Vec::new();
+        let chunk = "界".repeat(STREAM_TEXT_LIMIT / 3);
+        parser.append_message(&chunk, "agent_message_chunk", &mut out);
+        let key = out[0].key.clone();
+        let mut restored = AcpParser::new();
+        restored.restore(&parser.snapshot());
+        restored.append_message("界", "agent_message_chunk", &mut out);
+        restored.append_message("more", "agent_message_chunk", &mut out);
+        let before = out.len();
+        restored.close_message(&mut out);
+        restored.close_message(&mut out);
+        assert_eq!(out.len(), before + 1);
+        let last = out.last().unwrap();
+        assert!(key.is_some());
+        assert_eq!(last.key, key);
+        let p::ActivityData::Message(message) = &last.data else {
+            panic!("not a message")
+        };
+        assert!(message.text.len() <= STREAM_TEXT_LIMIT);
+        assert!(message.text.contains("…[truncated "));
+        assert!(restored.snapshot()["message"].is_null());
     }
 }

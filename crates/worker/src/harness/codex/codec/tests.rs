@@ -170,3 +170,37 @@ fn errors_and_server_requests_are_answered() {
     assert_eq!(reply["error"]["code"], -32601);
     assert_eq!(reply["id"], "q");
 }
+
+#[test]
+fn malformed_start_ack_does_not_open_a_round_or_consume_the_request() {
+    use crate::harness::{state::Machine, HarnessKind};
+    let mut codec = opened();
+    let mut machine = Machine::new(
+        HarnessKind::Codex.harness().profile,
+        protocol::CompletionPolicy::Manual,
+    );
+    let start = machine.start("go".into());
+    let [crate::harness::state::Action::Native { op, command }] = start.as_slice() else {
+        panic!("expected prompt")
+    };
+    codec.encode(*op, command).unwrap();
+    for raw in [
+        r#"{"id":1}"#,
+        r#"{"id":1,"error":false}"#,
+        r#"{"id":1,"result":{},"error":{}}"#,
+    ] {
+        for event in decode(&mut codec, raw).events {
+            assert!(machine.native(event).is_empty());
+        }
+        assert_eq!(machine.open_round(), None);
+    }
+    let reply = decode(&mut codec, r#"{"id":1,"result":{"turn":{"id":"t"}}}"#);
+    assert!(matches!(
+        reply.events.as_slice(),
+        [Native::Response { result: Ok(_), .. }, Native::TurnStarted]
+    ));
+    for event in reply.events {
+        machine.native(event);
+    }
+    assert_eq!(machine.open_round(), Some(1));
+}
