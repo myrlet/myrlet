@@ -39,7 +39,7 @@ async function run() {
     width: { type: 'string' }, zoom: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
   } });
   const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans',
-    'extremes', 'interrupt', 'duty', 'scope', 'filtered'];
+    'extremes', 'interrupt', 'duty', 'scope', 'filtered', 'micro'];
   if (values.help) {
     console.log(`npm run test:geometry [-- --width 1920|1440|768|390 --zoom .9|1.1|1.25 --theme light|dark --group NAME]
 Requires installed Web dependencies, Ego Lite and ego-browser on PATH.
