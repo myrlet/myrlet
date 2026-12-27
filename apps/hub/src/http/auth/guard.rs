@@ -2,7 +2,6 @@
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
-use protocol::WEB_ADMIN_COOKIE;
 
 use crate::error::ApiError;
 use crate::state::HubState;
@@ -34,13 +33,8 @@ pub async fn same_origin_guard(
     {
         return next.run(request).await;
     }
-    let carries_cookie = request
-        .headers()
-        .get_all(axum::http::header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .any(|value| value.contains(&format!("{WEB_ADMIN_COOKIE}=")));
-    if !carries_cookie {
+    // Match exactly the cookie parser used by authentication, including whitespace.
+    if crate::auth::web_cookie_token(request.headers()).is_none() {
         return next.run(request).await;
     }
     match request
@@ -119,6 +113,18 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn every_session_cookie_accepted_by_auth_requires_an_origin() {
+        use tower::ServiceExt;
+        let request = Request::post("/v1/capabilities")
+            .header("cookie", "other=x; myrlet_admin =session")
+            .body(Body::empty())
+            .unwrap();
+        assert!(crate::auth::web_cookie_token(request.headers()).is_some());
+        let response = app().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
