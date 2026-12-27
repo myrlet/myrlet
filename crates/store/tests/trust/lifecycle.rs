@@ -18,6 +18,45 @@ fn result(observed_at_ms: i64, text: &str) -> ResultReportRequest {
 }
 
 #[tokio::test]
+async fn claim_next_filters_the_requested_executor_before_the_candidate_limit() {
+    use crate::common::task::{definition, manual_definition, submit_at};
+    use protocol::{ClaimNextRequest, ExecutorKind};
+
+    let store = HubStore::open_in_memory().unwrap();
+    pair(&store).await;
+    let mut reported = inventory(&[]);
+    reported.executors.push(ExecutorKind::Process.into());
+    connect(&store, reported).await;
+    approve(&store).await;
+
+    // A full page can run on Claude, but none can run on the requested Process.
+    for i in 0..256 {
+        submit(&store, &format!("manual-{i}"), manual_definition("manual")).await;
+    }
+    let eligible = submit_at(&store, "auto", definition("auto"), T0 + 1).await;
+    let request = ClaimNextRequest {
+        slot_id: None,
+        executor_kind: Some(ExecutorKind::Process),
+        capabilities: vec![],
+    };
+    let (claim, _) = store
+        .claim_next(worker(), request.clone(), T0 + 2)
+        .await
+        .unwrap()
+        .expect("the earlier manual Tasks must not starve an eligible Task");
+    assert_eq!(claim.task_id, eligible);
+    assert_eq!(claim.executor_kind, ExecutorKind::Process);
+
+    let (replay, event) = store
+        .claim_next(worker(), request, T0 + 3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(replay.task_id, eligible);
+    assert!(event.is_none());
+}
+
+#[tokio::test]
 async fn an_in_flight_claim_survives_a_later_inventory_change() {
     let store = HubStore::open_in_memory().unwrap();
     list_capability(&store, "shell").await;

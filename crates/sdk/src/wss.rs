@@ -168,13 +168,17 @@ fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssErro
     Ok(Some(envelope))
 }
 
-/// Send one envelope over a split sink.
+/// Send one envelope over a split sink. The session cannot poll its lease timer
+/// during a write, so a stalled peer must end the session. Discard the sink on
+/// timeout: a partial write is not proof that the frame was not delivered.
 pub async fn send<T: Serialize>(
     sink: &mut HubSink,
     envelope: &WorkerWireEnvelope<T>,
 ) -> Result<(), WssError> {
-    sink.send(encode(envelope)?)
+    let lease = std::time::Duration::from_millis(protocol::LEASE_TTL_MS);
+    tokio::time::timeout(lease, sink.send(encode(envelope)?))
         .await
+        .map_err(|_| WssError::Transport("worker frame write timed out".into()))?
         .map_err(|error| WssError::Transport(error.to_string()))
 }
 
@@ -233,6 +237,7 @@ mod tests {
     use super::*;
     use protocol::WorkerWireKind;
     use serde_json::json;
+    use std::time::Duration;
 
     fn envelope_text() -> String {
         serde_json::to_string(&json!({
@@ -277,5 +282,65 @@ mod tests {
         assert!(decode(Message::Close(None))
             .expect("close is not an error")
             .is_none());
+    }
+
+    async fn stalled_peer() -> (HubSink, TcpStream) {
+        use tokio::net::TcpSocket;
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        // Keep the peer open without reading. A single valid frame exceeds both buffers.
+        let server = TcpSocket::new_v4().unwrap();
+        server.set_recv_buffer_size(4096).unwrap();
+        server.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = server.listen(1).unwrap();
+        let client = TcpSocket::new_v4().unwrap();
+        client.set_send_buffer_size(4096).unwrap();
+        let stream = client
+            .connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (peer, _) = listener.accept().await.unwrap();
+        let socket = HubSocket::from_raw_socket(HubStream::Plain(stream), Role::Client, None).await;
+        (socket.split().0, peer)
+    }
+
+    #[tokio::test]
+    async fn stalled_worker_write_cannot_hold_the_session_past_a_lease() {
+        let (mut sink, _peer) = stalled_peer().await;
+        let mut frame: WorkerWireEnvelope<Value> = serde_json::from_str(&envelope_text()).unwrap();
+        frame.payload = json!("x".repeat(MAX_WS_FRAME_BYTES / 2));
+
+        tokio::time::pause();
+        let lease = Duration::from_millis(protocol::LEASE_TTL_MS);
+        let result = tokio::time::timeout(lease * 2, send(&mut sink, &frame))
+            .await
+            .expect("a stalled write must yield to reconnect");
+        assert!(matches!(result, Err(WssError::Transport(_))));
+    }
+
+    #[tokio::test]
+    async fn failed_heartbeat_finishes_in_flight_work_before_reconnecting() {
+        use tokio::time::{interval_at, Instant};
+
+        let (mut sink, _peer) = stalled_peer().await;
+        tokio::time::pause();
+        let lease = Duration::from_millis(protocol::LEASE_TTL_MS);
+        let mut ticker = interval_at(Instant::now() + Duration::from_secs(1), lease);
+        let mut completed = false;
+        let work = async {
+            // Registration started before the tick, but its continuation is due
+            // after the heartbeat times out. Dropping it would skip launch.
+            tokio::time::sleep(lease + Duration::from_secs(2)).await;
+            completed = true;
+        };
+        let worker = protocol::WorkerId::new("0000000000000000").unwrap();
+        let heartbeat = || protocol::WorkerHeartbeatPayload {
+            live_task_ids: vec![protocol::TaskId::new("0000000000000000").unwrap(); 16_384],
+            ..Default::default()
+        };
+        let result =
+            crate::session::heartbeat_while(&mut ticker, &mut sink, &worker, heartbeat, work).await;
+        assert!(matches!(result, Err(WssError::Transport(_))));
+        assert!(completed, "heartbeat failure cancelled the handoff");
     }
 }

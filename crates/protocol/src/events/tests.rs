@@ -416,6 +416,28 @@ fn standard_webhooks_signature_uses_exact_body_and_decoded_key() {
 }
 
 #[test]
+fn subscription_diagnostics_redact_the_delivery_secret_and_callback() {
+    let params: EventSubscribeParams = serde_json::from_value(json!({
+        "name": "task.failed",
+        "arguments": {},
+        "delivery": {
+            "mode": "webhook",
+            "url": "https://example.org/private-callback",
+            "secret": "test-signing-secret",
+        }
+    }))
+    .unwrap();
+    assert_eq!(
+        params.delivery.secret.as_deref(),
+        Some("test-signing-secret")
+    );
+    for debug in [format!("{params:?}"), format!("{:#?}", params.delivery)] {
+        assert!(!debug.contains("test-signing-secret"));
+        assert!(!debug.contains("private-callback"));
+    }
+}
+
+#[test]
 fn signing_secret_requires_prefix_base64_and_bounded_decoded_length() {
     for bytes in [24_usize, 32, 64] {
         let raw = format!("whsec_{}", STANDARD.encode(vec![7_u8; bytes]));

@@ -343,7 +343,7 @@ pub fn claim_next(
         };
         return claim_with_inventory(conn, worker_id, &replay, None, now_ms).map(Some);
     }
-    let inventory = effective_inventory(
+    let mut inventory = effective_inventory(
         worker.inventory()?,
         &slot_id,
         &request.capabilities,
@@ -355,6 +355,14 @@ pub fn claim_next(
     }
     if !worker.may_claim() {
         return Err(StoreError::InvalidTransition);
+    }
+    // The scan limits matches, not rows. A different configured Executor must not
+    // fill that limit with Tasks the requested kind cannot run (e.g. manual on Process).
+    if let Some(kind) = request.executor_kind {
+        inventory.executors.retain(|executor| executor.kind == kind);
+        if inventory.executors.is_empty() {
+            return Ok(None);
+        }
     }
     let candidates = crate::reads::claimable_for_worker(conn, worker_id, Some(&inventory), 256)?;
     for task_id in candidates {

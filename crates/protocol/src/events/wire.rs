@@ -28,13 +28,24 @@ pub struct EventSubscribeParams {
 }
 
 /// `delivery` object of `events/subscribe`.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EventSubscriptionDelivery {
     pub mode: String,
     pub url: String,
     #[serde(default)]
     pub secret: Option<String>,
+}
+
+impl std::fmt::Debug for EventSubscriptionDelivery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EventSubscriptionDelivery")
+            .field("mode", &self.mode)
+            .field("url", &"<redacted>")
+            .field("secret", &self.secret.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// `events/subscribe` response.

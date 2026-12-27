@@ -120,6 +120,7 @@ fn walk_file(
 }
 
 /// Re-verify and decompress one already opened archive file.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn inflate_file(mut file: ArchiveFile) -> Result<ArchiveDownload, StoreError> {
     let mut bytes = Vec::new();
     walk_file(&mut file.file, file.raw_length, &file.raw_sha256, |chunk| {

@@ -1,6 +1,6 @@
 //! The in-memory Task index and its write-through operations.
 
-use super::filesystem::{canonical_task_dir, load_record, TASK_RECORD};
+use super::filesystem::{canonical_task_dir, load_record, verify_staging_paths, TASK_RECORD};
 use super::LocalTaskRecord;
 use protocol::{ensure_private_dir, verify_private_dir, write_private_file_atomic, PathError};
 use protocol::{ExecutionRef, SlotId, TaskId};
@@ -276,6 +276,12 @@ impl TaskStore {
                 Err(source) => return Err(StoreError::Io { path: dir, source }),
             }
 
+            // Check every referenced entry before removing anything in this directory.
+            // A missing copy is still reconciled with the Hub, never treated as confirmed.
+            for artifact in &record.deliverable_artifacts {
+                protocol::verify_private_file(&artifact.staged_path)?;
+            }
+
             // A completed task.json write is the sole publication boundary. Only
             // exclusively created staging names can be reaped after interruption.
             for item in std::fs::read_dir(&dir)
@@ -344,6 +350,7 @@ impl TaskStore {
         // Re-verify the exact directory entry before writing, so a swapped symlink or a
         // widened mode fails closed rather than receiving a write.
         verify_private_dir(&record.task_dir)?;
+        verify_staging_paths(record)?;
         let path = record.task_dir.join(TASK_RECORD);
         let bytes = serde_json::to_vec(record).map_err(|source| StoreError::Record {
             path: path.clone(),
