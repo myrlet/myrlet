@@ -242,6 +242,26 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
     assert_eq!(stored.cancel_reason.as_deref(), Some("stopped"));
 }
 
+#[test]
+fn rejected_frame_logs_only_the_safe_reason_not_the_rejected_value() {
+    use std::io::{Read, Seek};
+    let mut output = tempfile::tempfile().unwrap();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(output.try_clone().unwrap())
+        .finish();
+    let worker = WorkerId::new(WORKER).unwrap();
+    let outcome = tracing::subscriber::with_default(subscriber, || {
+        parse_envelope(r#"{"kind":"private-value-sentinel"}"#, &worker).unwrap_err()
+    });
+    assert!(matches!(outcome, FrameOutcome::ProtocolError(_)));
+    let mut logged = String::new();
+    output.rewind().unwrap();
+    output.read_to_string(&mut logged).unwrap();
+    assert!(logged.contains("worker frame rejected"));
+    assert!(!logged.contains("private-value-sentinel"));
+}
+
 /// A frame that is not JSON, or names another Worker, closes `1008`
 /// instead of being treated as an ordinary ignored frame.
 #[test]

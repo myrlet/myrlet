@@ -173,7 +173,8 @@ fn parse_envelope(text: &str, worker_id: &WorkerId) -> Result<WorkerWireEnvelope
                 "worker frame contains an unknown field",
                 "worker frame is not a valid protocol frame",
             );
-            tracing::warn!(%worker_id, error = %error, reason, "worker frame rejected");
+            // Serde's message can include arbitrary rejected field names and values.
+            tracing::warn!(%worker_id, reason, line = error.line(), column = error.column(), "worker frame rejected");
             return Err(FrameOutcome::ProtocolError(reason));
         }
     };
