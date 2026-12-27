@@ -797,8 +797,7 @@
   background: color-mix(in srgb, var(--task-surface) 68%, var(--bg-canvas));
   box-shadow: none;
 }
-.atlas-node[data-status="running"], .atlas-node[data-outcome="failed"], .atlas-node[data-outcome="blocked"] {
-  --frame: var(--status-running-fg);
+.atlas-node[data-outcome="failed"], .atlas-node[data-outcome="blocked"] {
   border-color: color-mix(in srgb, var(--frame) 72%, var(--card-line));
   box-shadow: var(--shadow-card);
 }

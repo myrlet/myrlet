@@ -30,7 +30,7 @@ export function DropdownMenu({
           <Menu.Popup
             aria-label={label}
             finalFocus={finalFocus}
-            className={`ui-popup flex max-h-[min(var(--menu-max-height,100vh),var(--available-height))] max-w-[calc(100vw-16px)] flex-col overflow-auto rounded-control border border-line bg-raised p-1 text-ink shadow-xl ${matchWidth ? "w-[var(--anchor-width)]" : ""} ${className ?? ""}`}
+            className={`ui-popup flex max-h-[min(var(--menu-max-height,100vh),var(--available-height))] max-w-[calc(100vw-16px)] flex-col overflow-auto rounded-control border border-line bg-raised p-1 text-ink ${matchWidth ? "w-[var(--anchor-width)]" : ""} ${className ?? ""}`}
           >
             {children}
           </Menu.Popup>

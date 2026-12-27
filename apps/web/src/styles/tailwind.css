@@ -37,6 +37,7 @@
     pointer-events: none;
   }
   .ui-popup {
+    box-shadow: var(--shadow-popover);
     position: relative;
     inset: auto;
     animation: none;

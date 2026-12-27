@@ -619,7 +619,6 @@
 .bench.inbox-bench .bench-bar .dock-resume { width: auto; white-space: normal; overflow-wrap: anywhere; font-weight: 550; }
 .inbox-bench .inbox-list { flex: 0 1 auto; scrollbar-gutter: auto; }
 .inbox-bench .inbox-task b { font: 500 var(--text-xs) var(--font-mono); color: var(--text-muted); margin-right: var(--space-1); }
-.inbox-bench .inbox-item:last-child { border-bottom: 0; }
 .inbox-bench[data-read-only] :is(.inbox-custom, .inbox-decision-actions, .inbox-choice-btn .kbd) { display: none; }
 .inbox-bench[data-read-only] .inbox-choice-btn { min-height: var(--control-default); padding-block: var(--space-1); color: var(--text-secondary); }
 
@@ -1160,9 +1159,10 @@
   display: inline-flex; align-items: center; gap: var(--space-1); flex: none;
 }
 .space-picker-option-count { justify-content: end; gap: var(--space-3); }
-.space-signals [data-kind="pending"] { color: var(--status-queued-fg); }
-.space-signals [data-kind="running"] { color: var(--status-running-fg); }
-.space-signals [data-kind="alert"] { color: var(--status-cancelled-fg); }
+.space-picker-option-count .space-signals { gap: var(--space-2); color: var(--text-secondary); }
+.space-signals [data-kind="pending"] svg { color: var(--status-queued-fg); }
+.space-signals [data-kind="running"] svg { color: var(--status-running-fg); }
+.space-signals [data-kind="alert"] svg { color: var(--status-cancelled-fg); }
 .space-picker-option-count { min-width: 22px; color: var(--text-muted); font-size: var(--type-fact); text-align: right; }
 
 @media (max-width: 768px) {

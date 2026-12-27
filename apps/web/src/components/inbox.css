@@ -38,10 +38,6 @@
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 .inbox-item[data-open] { background: var(--bg-canvas); }
-.inbox-item[data-state="Pending"] {
-  background: var(--bg-surface);
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border-subtle));
-}
 .inbox-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -85,7 +81,7 @@
 .inbox-byline > .truncate { flex: 1 1 6ch; min-width: 0; }
 .inbox-byline > svg { flex: none; }
 .inbox-state { font-weight: 550; }
-.inbox-item[data-state="Pending"] .inbox-state { color: var(--accent); }
+.inbox-item[data-state="Pending"] .inbox-state { color: var(--status-pending-fg); }
 .inbox-item[data-state="Merged"] .inbox-state { color: var(--status-idle-fg); }
 .inbox-item[data-state="Blocked"] .inbox-state { color: var(--status-queued-fg); }
 .inbox-item[data-state="Failed"] .inbox-state { color: var(--status-cancelled-fg); }
