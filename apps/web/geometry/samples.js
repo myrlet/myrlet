@@ -84,8 +84,9 @@ function edgeRounds(id) {
 }
 
 export function workspace(count, sample) {
-  const extremes = sample === 'extremes';
-  const history = extremes ? edgeRounds : rounds;
+  const duty = sample === 'duty';
+  const extremes = sample === 'extremes' || duty;
+  const history = id => extremes && id.startsWith('job') ? edgeRounds(id) : rounds(id);
   const workers = Array.from({ length: count }, (_, i) => makeWorker(`node${i}`, {
     name: `compute-${String(i + 1).padStart(2, '0')}`, online: i !== count - 1, activeTasks: 1, lastSeenAtMs: now - 5000,
   }));
@@ -100,11 +101,15 @@ export function workspace(count, sample) {
       task.rounds = { ...stats, current: n, observed: n, settled: n - 1 };
       task.createdAtMs = now - n * 750000;
     }
-    tasks.push(makeSnapshot('other', { spaceId: 'other', title: 'Check staging', status: 'queued' }));
+    tasks.push(makeSnapshot('other', { spaceId: 'other', title: 'Check staging', status: 'queued', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
+  }
+  if (duty) {
+    tasks[0].activityCount = 180;
+    tasks.push(running('stage-run', { title: 'Staging smoke test', spaceId: 'other', rounds: stats, slotId: 'slot-2' }));
   }
   if (sample === 'board') tasks.splice(0, tasks.length, ...large);
   const records = new Map(tasks.map(task => [task.id, makeTaskRecord(task.id, {
-    ...task, task: { title: task.title, handle: task.handle, prompt: 'Inspect changes and report compatibility.' },
+    ...task, task: { spaceId: task.spaceId, title: task.title, handle: task.handle, prompt: 'Inspect changes and report compatibility.' },
     deliverable: makeDeliverable({ result: { markdown: 'Platform checks passed.', recordedAtMs: now, sha256: 'a'.repeat(64) }, artifacts: [artifact.file] }),
   })]));
   let message = {
@@ -115,7 +120,13 @@ export function workspace(count, sample) {
     getTask: async id => ({ task: records.get(id), related: [], relatedTruncated: false }),
     getTaskRounds: async id => ({ rounds: history(id), nextAfter: null }),
     getTaskRound: async (id, n) => ({ ...history(id)[n - 1], progress: null, result: 'Checked' }),
-    getTaskActivity: async id => ({ taskId: id, items: spans.slice(-12).map((item, i) => ({ ...item, seq: i + 1, roundNumber: 3 })), nextSeq: 12, truncated: false }),
+    getTaskActivity: async (id, after, limit = 200) => {
+      const total = duty && id === 'job0' ? 180 : 12;
+      const items = spans.slice(-total).map((item, i) => ({ ...item, seq: i + 1, roundNumber: total === 180 ? 20 : 3 }))
+        .slice(after ?? 0, (after ?? 0) + limit);
+      const nextSeq = items.at(-1)?.seq ?? null;
+      return { taskId: id, items, nextSeq, truncated: nextSeq != null && nextSeq < total };
+    },
     getTaskArtifact: async () => artifact.blob,
     listRoles: async () => ({ roles: [role] }),
     listSpaceGrants: async () => ({ grants: [] }),
@@ -146,6 +157,6 @@ export function workspace(count, sample) {
     selectedTree: null, detailLoading: false, detailError: null, lastSyncedAtMs: now,
     fetchWorkerDetail: async id => workerDetail(workers.find(w => w.workerId === id)),
     capabilities: [], settings: { requireWorkerApproval: false }, settingsError: null, adminAuthorization: 'confirmed',
-    logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {},
+    logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {}, refreshSnapshot: async () => {},
   };
 }

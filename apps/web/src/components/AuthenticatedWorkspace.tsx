@@ -604,7 +604,9 @@ export function AuthenticatedWorkspace({ hub, baseUrl, theme, onChangeTheme, not
             />
           </div>
           <div className="workspace-stage">
+            {/* Local camera, minimap search, staging and cursor belong to one Space. */}
             <WorkspaceViewStack
+              key={currentSpace}
               history={history}
               historyOpen={historyOpen}
               onHistoryOpenChange={setHistoryOpen}
