@@ -158,8 +158,9 @@ pub async fn send_frame<T: Serialize>(
 ///
 /// This is the shared heartbeat policy for serial work that would otherwise run without the
 /// session loop (claim replay and adapter cancellation). The future is pinned and polled
-/// repeatedly, so cancelling a heartbeat tick never drops the work in progress. The caller
-/// supplies the heartbeat body, so this layer never invents runtime facts.
+/// repeatedly. Supply bounded work: a failed heartbeat stops further sends but does not
+/// cancel an in-flight handoff. The caller supplies the heartbeat body, so this layer
+/// never invents runtime facts.
 pub async fn heartbeat_while<T>(
     ticker: &mut Interval,
     sink: &mut HubSink,
@@ -170,16 +171,24 @@ pub async fn heartbeat_while<T>(
     let mut work = std::pin::pin!(work);
     loop {
         tokio::select! {
+            // Poll work before even the first (immediately ready) heartbeat.
+            biased;
             value = work.as_mut() => return Ok(value),
             _ = ticker.tick() => {
-                send_frame(
+                if let Err(error) = send_frame(
                     sink,
                     worker_id,
                     WorkerWireKind::WorkerHeartbeat,
                     None,
                     heartbeat(),
                 )
-                .await?;
+                .await
+                {
+                    // Registration can commit off-thread. Dropping its continuation
+                    // would leave a durable Task that replay cannot launch.
+                    let _ = work.await;
+                    return Err(error);
+                }
             }
         }
     }

@@ -237,6 +237,7 @@ mod tests {
     use super::*;
     use protocol::WorkerWireKind;
     use serde_json::json;
+    use std::time::Duration;
 
     fn envelope_text() -> String {
         serde_json::to_string(&json!({
@@ -283,9 +284,7 @@ mod tests {
             .is_none());
     }
 
-    #[tokio::test]
-    async fn stalled_worker_write_cannot_hold_the_session_past_a_lease() {
-        use std::time::Duration;
+    async fn stalled_peer() -> (HubSink, TcpStream) {
         use tokio::net::TcpSocket;
         use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -300,9 +299,14 @@ mod tests {
             .connect(listener.local_addr().unwrap())
             .await
             .unwrap();
-        let _peer = listener.accept().await.unwrap();
+        let (peer, _) = listener.accept().await.unwrap();
         let socket = HubSocket::from_raw_socket(HubStream::Plain(stream), Role::Client, None).await;
-        let (mut sink, _source) = socket.split();
+        (socket.split().0, peer)
+    }
+
+    #[tokio::test]
+    async fn stalled_worker_write_cannot_hold_the_session_past_a_lease() {
+        let (mut sink, _peer) = stalled_peer().await;
         let mut frame: WorkerWireEnvelope<Value> = serde_json::from_str(&envelope_text()).unwrap();
         frame.payload = json!("x".repeat(MAX_WS_FRAME_BYTES / 2));
 
@@ -312,5 +316,31 @@ mod tests {
             .await
             .expect("a stalled write must yield to reconnect");
         assert!(matches!(result, Err(WssError::Transport(_))));
+    }
+
+    #[tokio::test]
+    async fn failed_heartbeat_finishes_in_flight_work_before_reconnecting() {
+        use tokio::time::{interval_at, Instant};
+
+        let (mut sink, _peer) = stalled_peer().await;
+        tokio::time::pause();
+        let lease = Duration::from_millis(protocol::LEASE_TTL_MS);
+        let mut ticker = interval_at(Instant::now() + Duration::from_secs(1), lease);
+        let mut completed = false;
+        let work = async {
+            // Registration started before the tick, but its continuation is due
+            // after the heartbeat times out. Dropping it would skip launch.
+            tokio::time::sleep(lease + Duration::from_secs(2)).await;
+            completed = true;
+        };
+        let worker = protocol::WorkerId::new("0000000000000000").unwrap();
+        let heartbeat = || protocol::WorkerHeartbeatPayload {
+            live_task_ids: vec![protocol::TaskId::new("0000000000000000").unwrap(); 16_384],
+            ..Default::default()
+        };
+        let result =
+            crate::session::heartbeat_while(&mut ticker, &mut sink, &worker, heartbeat, work).await;
+        assert!(matches!(result, Err(WssError::Transport(_))));
+        assert!(completed, "heartbeat failure cancelled the handoff");
     }
 }
