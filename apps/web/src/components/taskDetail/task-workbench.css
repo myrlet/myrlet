@@ -1293,7 +1293,7 @@ summary.trail-line :is(.trail-name, .trail-time) { padding-block: calc((var(--wo
 .bench .bench-outputs { gap: var(--space-4); scroll-margin-top: var(--space-5); }
 @container reader (min-width: 560px) {
   .bench .bench-outputs .detail-section:not(.bench-result) { display: grid; grid-template-columns: 110px minmax(0, 1fr); align-items: baseline; }
-  .bench-outputs .detail-section > [role="alert"] { grid-column: 1 / -1; }
+  .bench-outputs .detail-section > :is([role="alert"], figure) { grid-column: 1 / -1; }
   .bench-outputs .detail-section :is(.output-links, .output-files) { grid-column: 2; }
 }
 .bench .bench-outputs .detail-section { gap: var(--space-2); }

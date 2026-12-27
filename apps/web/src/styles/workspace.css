@@ -896,6 +896,8 @@
 /* Settings popover --------------------------------------------------- */
 
 .settings-menu-wrap { position: relative; display: inline-flex; flex: none; }
+/* A moving anchor repeatedly resizes the height-constrained menu on phones. */
+.settings-menu-wrap .icon-button:active { transform: none; }
 
 .settings-menu-wrap .icon-button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-primary); }
 
