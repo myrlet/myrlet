@@ -224,6 +224,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       render(<Harness calls={[]} tasks={dispatched} />);
       for (let flip = 0; flip < 3; flip += 1) {
         fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+        await screen.findByRole("region", { name: "Slot timeline" });
         const cards = Array.from(
           document.querySelectorAll<HTMLElement>(".worker-slots-view [data-task-id]"),
         );
@@ -316,7 +317,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
-    const staging = screen.getByRole("button", { name: /Staging/ });
+    const staging = await screen.findByRole("button", { name: /Staging/ });
     fireEvent.click(screen.getByRole("button", { name: /Slot 1 Filtered target/ }));
     const dialog = await screen.findByRole("dialog", { name: "Task workbench" });
     fireEvent.keyDown(dialog, { key: "k" });

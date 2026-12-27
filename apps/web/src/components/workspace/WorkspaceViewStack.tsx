@@ -1,5 +1,7 @@
 /** The Topology Canvas, By Worker Swimlanes, Standalone History Ledger, List, and report layers. */
 
+// Compact topology and the Workers inspector also use lane controls.
+import "../workers/lanes.css";
 import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
@@ -13,10 +15,10 @@ import type { TopologyPartition } from "../../model/topologyPartition";
 import { TaskGraphView } from "../TaskGraphView";
 import type { CameraBookmark } from "../atlas/useAtlasViewport";
 import type { TaskGraphControls } from "../TaskGraphView";
-import { ByWorkerCanvas } from "../workers/ByWorkerCanvas";
 import { StandaloneHistoryLedger } from "./StandaloneHistoryLedger";
 import type { FinderPosition } from "./TaskListPanel";
 
+const ByWorkerCanvas = lazy(() => import("../workers/ByWorkerCanvas").then(module => ({ default: module.ByWorkerCanvas })));
 const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ default: module.TaskListPanel })));
 
 export const WorkspaceViewStack = memo(function WorkspaceViewStack({
@@ -153,13 +155,15 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
                     onOpenHistory={historyOpen ? undefined : () => setHistoryOpen(true)}
                   />
                 ) : (
-                  <ByWorkerCanvas
-                    tasks={scopedTasks}
-                    workers={workers}
-                    relationTasks={relationTasks}
-                    selectedTaskId={previewTask ?? located}
-                    onSelectTask={(id, order) => openTask(id, "By Worker", order)}
-                  />
+                  <Suspense fallback={<div className="surface-loading" role="status">Loading worker lanes…</div>}>
+                    <ByWorkerCanvas
+                      tasks={scopedTasks}
+                      workers={workers}
+                      relationTasks={relationTasks}
+                      selectedTaskId={previewTask ?? located}
+                      onSelectTask={(id, order) => openTask(id, "By Worker", order)}
+                    />
+                  </Suspense>
                 )}
               </div>
               <StandaloneHistoryLedger

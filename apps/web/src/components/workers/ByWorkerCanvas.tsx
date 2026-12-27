@@ -1,4 +1,3 @@
-import "./lanes.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { Button } from "../../shared/ui/Button";

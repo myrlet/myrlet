@@ -1,3 +1,4 @@
+import "../styles/workspace-shell.css";
 import { Button } from "../shared/ui/Button";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
