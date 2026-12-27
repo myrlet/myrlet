@@ -267,7 +267,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
             return DoctorCheck::remote_mcp_oauth(
                 CheckStatus::Fail,
                 format!(
-                    "Remote MCP OAuth issuer discovery failed (not needed with explicit jwksUrl): {}",
+                    "Remote MCP OAuth issuer discovery failed: {}",
                     super::client_error_message(&error)
                 ),
                 data,
@@ -279,7 +279,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
         return DoctorCheck::remote_mcp_oauth(
             CheckStatus::Fail,
             format!(
-                "Remote MCP OAuth issuer discovery returned HTTP {} (not needed with explicit jwksUrl)",
+                "Remote MCP OAuth issuer discovery returned HTTP {}",
                 discovery.status
             ),
             data,
