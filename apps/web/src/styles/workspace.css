@@ -27,6 +27,15 @@
   background: var(--bg-canvas);
 }
 
+.workspace-skip {
+  position: absolute;
+  top: var(--dock-edge);
+  left: var(--dock-left);
+  z-index: var(--z-popover);
+}
+.workspace-skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+.workspace-stage:focus-visible { outline-offset: -2px; }
+
 .workspace-chrome { position: absolute; inset: 0; z-index: var(--z-chrome); background: transparent; pointer-events: none; }
 
 .workspace-logout-error { flex: none; margin: var(--space-2) var(--space-4); }

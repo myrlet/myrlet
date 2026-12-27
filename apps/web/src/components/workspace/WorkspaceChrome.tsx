@@ -271,6 +271,8 @@ export function WorkspaceChrome({
             }}
             type="button"
             role="tab"
+            id="projection-topology"
+            aria-controls="workspace-projection"
             aria-label="Topology"
             aria-selected={!documentsOpen && !historyOpen && projection === "topology"}
             tabIndex={projection === "topology" ? 0 : -1}
@@ -289,6 +291,8 @@ export function WorkspaceChrome({
             }}
             type="button"
             role="tab"
+            id="projection-workers"
+            aria-controls="workspace-projection"
             aria-label="By Worker"
             aria-selected={!documentsOpen && !historyOpen && projection === "workers"}
             tabIndex={projection === "workers" ? 0 : -1}

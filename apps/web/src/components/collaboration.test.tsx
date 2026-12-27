@@ -9,6 +9,7 @@ import { makeSnapshot, makeWorker } from "../test/fixtures";
 import { selectTaskPresentation } from "../model/taskPresentation";
 import ResultMarkdown from "./ResultMarkdown";
 import { TaskCard } from "./TaskCard";
+import { DispatchProvider } from "../state/DispatchContext";
 import { TaskCardFactsProvider } from "../state/TaskCardFacts";
 import { buildTaskRelationIndex } from "../model/taskRelations";
 import { RolesModal } from "./roles/RolesModal";
@@ -548,6 +549,35 @@ it("searches loaded chat by PR or keyword without following incoming messages or
   expect(log.scrollTop).toBe(700);
 });
 
+it("disables only the covered canvas and returns focus to the actual drawer opener", () => {
+  function Surface({ open }: { open: boolean }) {
+    const fallback = createRef<HTMLButtonElement>();
+    return <main>
+      <button ref={fallback}>Inbox</button>
+      <div className="workspace-split"><div className="workspace-task-surface"><button>Decision</button></div></div>
+      {open && <WorkspaceDrawer label="Inbox" header="Inbox" reader={{ task: null }} fallbackRef={fallback} onClose={vi.fn()}>Messages</WorkspaceDrawer>}
+    </main>;
+  }
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(390);
+  try {
+    const view = render(<Surface open={false} />);
+    const trigger = view.getByText("Decision");
+    trigger.focus();
+    view.rerender(<Surface open />);
+    expect(trigger.parentElement?.inert).toBe(true);
+    expect(document.activeElement).toBe(view.getByRole("dialog"));
+    fireEvent.click(view.getByLabelText("Minimize Inbox"));
+    expect(trigger.parentElement?.inert).toBe(false);
+    fireEvent.click(view.getByLabelText("Restore Inbox"));
+    expect(trigger.parentElement?.inert).toBe(true);
+    view.rerender(<Surface open={false} />);
+    expect(trigger.parentElement?.inert).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    width.mockRestore();
+  }
+});
+
 it("returns to Settings if the desktop drawer trigger cannot take focus", () => {
   const trigger = createRef<HTMLButtonElement>();
   function Surface({ open }: { open: boolean }) {
@@ -592,4 +622,44 @@ it("distinguishes a disconnected chat from loading or read-only access", () => {
   expect(view.getByText(/Chat updates are paused/)).toBeTruthy();
   expect(view.queryByText(/Loading Space Chat|Read only/)).toBeNull();
   expect(view.getByRole("button", { name: "Refresh Space Chat" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("keeps mention navigation in the composer without stealing Shift+Tab or submitting IME input", async () => {
+  const postSpaceMessage = vi.fn();
+  const client = { listSpaceMessages: vi.fn().mockResolvedValue({ messages: [], nextCursor: null }), postSpaceMessage } as unknown as HubClient;
+  const tasks = ["build", "review"].map(handle => makeSnapshot(handle, { handle, status: "running", spaceId: "team" }));
+  const close = vi.fn();
+  function Chat() {
+    const feed = useSpaceFeed(client, "team", true, 0, true);
+    return <DispatchProvider tasks={tasks} client={null} connected={false} byWorker={false} feed={feed} inspect={vi.fn()}>
+      <SpaceChatWorkbench clientRef={{ current: client }} spaceId="team" feed={feed} canPost workers={[]}
+        onCopyText={vi.fn()} fallbackRef={createRef()} onOpenTask={vi.fn()} onClose={close} />
+    </DispatchProvider>;
+  }
+  const view = render(<Chat />);
+  const input = await view.findByRole("textbox", { name: "Message team" }) as HTMLTextAreaElement;
+  input.focus();
+  fireEvent.change(input, { target: { value: "Hi @" } });
+  const list = view.getByRole("listbox", { name: "Mention suggestions" });
+  expect(fireEvent.keyDown(input, { key: "Tab", shiftKey: true })).toBe(true);
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true, isComposing: true });
+  expect(input.value).toBe("Hi @");
+  expect(postSpaceMessage).not.toHaveBeenCalled();
+  expect(input.getAttribute("aria-controls")).toBe(list.id);
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  const selected = within(list).getByRole("option", { selected: true });
+  expect(selected.textContent).toContain("@review");
+  expect(input.getAttribute("aria-activedescendant")).toBe(selected.id);
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("Hi @review ");
+  expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+  fireEvent.change(input, { target: { value: "@b" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(view.queryByRole("listbox")).toBeNull();
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
 });

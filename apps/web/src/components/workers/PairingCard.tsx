@@ -1,3 +1,4 @@
+import { useWorkerPanelDismiss } from "./useWorkerPanelDismiss";
 import { Button } from "../../shared/ui/Button";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CreateEnrollmentCodeRequest, CreateEnrollmentCodeResponse } from "../../api/types";
@@ -22,33 +23,14 @@ export interface PairingCardProps {
 export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onCopyText, onClose }: PairingCardProps) {
   const lifetimeRef = useRef<HTMLInputElement>(null);
   const copyRef = useRef<HTMLButtonElement>(null);
-  const openerRef = useRef<HTMLElement | null>(
-    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
+  const panel = useRef<HTMLElement>(null);
+  useWorkerPanelDismiss(panel, onClose);
   const [lifetime, setLifetime] = useState("600");
   const [suggestedId, setSuggestedId] = useState("");
   const [autoApprove, setAutoApprove] = useState(false);
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const seenCode = useRef(false);
-  useEffect(() => {
-    const opener = openerRef.current;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      if (opener?.isConnected) {
-        queueMicrotask(() => {
-          if (opener.isConnected) opener.focus({ preventScroll: true });
-        });
-      }
-    };
-  }, [onClose]);
   useEffect(() => {
     if (!issued) return;
     seenCode.current = true;
@@ -72,7 +54,7 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
     const control = showCode ? copyRef : lifetimeRef;
     control.current?.focus();
   }, [showCode]);
-  return <section role="region" aria-label="Pair a Worker" className="worker-pair-panel">
+  return <section ref={panel} role="region" aria-label="Pair a Worker" className="worker-pair-panel">
     <div className="pairing-card">
       <header className="pair-dialog-heading"><h2 id="pair-dialog-title" className="pairing-title">Pair a Worker</h2></header>
       {issued && command && showCode ? <div className="pairing-result">

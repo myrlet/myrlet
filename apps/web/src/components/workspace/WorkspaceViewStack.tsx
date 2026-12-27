@@ -124,7 +124,8 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
         <div className="view-body" data-view="board" ref={workspaceRef}>
           <div className="workspace-view-layer" inert={!boardMode ? true : undefined}>
             <div className="topology-column" data-history-only={historyOnly || undefined}>
-              <div className="topology-canvas-pane" inert={historyOpen || undefined}>
+              <div className="topology-canvas-pane" inert={historyOpen || undefined}
+                id="workspace-projection" role="tabpanel" aria-labelledby={`projection-${projection}`}>
                 {projection === "topology" ? (
                   <TaskGraphView
                     camera={camera}

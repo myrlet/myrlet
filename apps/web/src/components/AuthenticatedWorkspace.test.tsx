@@ -566,6 +566,16 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
 });
 
 describe("AuthenticatedWorkspace projection tabs", () => {
+  it("skips repeated navigation without changing the shared route", () => {
+    render(<Harness calls={[]} />);
+    const skip = screen.getByRole("link", { name: "Skip to workspace" });
+    const before = window.location.href;
+    skip.focus();
+    fireEvent.click(skip);
+    expect(document.activeElement).toBe(screen.getByRole("main", { name: "Workspace" }));
+    expect(window.location.href).toBe(before);
+  });
+
   it("keeps one roving tab stop and moves selection with arrow keys", () => {
     render(<Harness calls={[]} />);
     const topology = screen.getByRole("tab", { name: "Topology" });
@@ -576,6 +586,7 @@ describe("AuthenticatedWorkspace projection tabs", () => {
     topology.focus();
     fireEvent.keyDown(topology, { key: "ArrowRight" });
     expect(workers.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel", { name: "By Worker" }).id).toBe(workers.getAttribute("aria-controls"));
     expect(workers.tabIndex).toBe(0);
     expect(topology.tabIndex).toBe(-1);
     expect(document.activeElement).toBe(workers);

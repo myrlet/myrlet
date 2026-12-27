@@ -338,3 +338,19 @@ describe("Workers fleet capacity and ordering", () => {
     expect(order).toEqual(["wz", "wp", "wa"]);
   });
 });
+
+it("keeps focus in the worker name across keystrokes and restores Edit on Escape", async () => {
+  render(<Harness workers={[worker()]} />);
+  openWorkbench();
+  await waitFor(() => expect(workbench()).toHaveFocus());
+  const edit = within(workbench()).getByRole("button", { name: "Edit" });
+  edit.focus();
+  fireEvent.click(edit);
+  const input = screen.getByLabelText(/Display name/);
+  input.focus();
+  fireEvent.change(input, { target: { value: "A" } });
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(edit).toHaveFocus());
+  expect(workbench()).toBeInTheDocument();
+});

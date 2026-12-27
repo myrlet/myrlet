@@ -12,7 +12,7 @@ import { WorkerMark } from "../workers/WorkerMark";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { ArchiveToggle } from "./ArchiveToggle";
 import { isTaskArchived } from "../../model/taskFilters";
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Archive, ChevronRight, Clock3, History, ListChecks, Search, SearchX, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
@@ -64,6 +64,7 @@ export function StandaloneHistoryLedger({
   const cancelledOpen = cancelledChoice ?? onlyArchived;
 
   const open = controlledOpen ?? internalOpen;
+  const drawerId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const toggleOpen = (): void => {
     const next = !open;
@@ -257,6 +258,7 @@ export function StandaloneHistoryLedger({
         ref={trigger}
         className="history-ledger-toggle"
         aria-expanded={open}
+        aria-controls={drawerId}
         onClick={toggleOpen}
       >
         <History size={16} aria-hidden />
@@ -277,13 +279,13 @@ export function StandaloneHistoryLedger({
         </span>
       </button>
 
-      <div className="history-ledger-drawer" data-open={open} aria-hidden={!open} inert={!open}>
+      <div id={drawerId} className="history-ledger-drawer" data-open={open} aria-hidden={!open} inert={!open}>
         <div className="history-ledger-drawer-inner">
           {open ? (
             <>
               <header className="history-ledger-header">
                 <div className="dock-history-head">
-                  <h2>History</h2><span>{matchesCount} of {totalCount}</span>
+                  <h2>History</h2><span role="status" aria-atomic="true">{matchesCount} of {totalCount}<span className="visually-hidden"> tasks in History</span></span>
                 </div>
                 <div className="history-ledger-tools">
                   {failedCount > 0 && (

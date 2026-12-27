@@ -148,8 +148,12 @@ describe("Floating workbench", () => {
     expect(context.getByText(/^10m\b/)).toBeTruthy();
     expect(context.queryByRole("region", { name: "Round history" })).toBeNull();
     expect(await screen.findByText("Partial report")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: /Activity/ }));
-    expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
+    const overview = screen.getByRole("tab", { name: "Overview" });
+    expect(overview.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel", { name: "Overview" }).id);
+    fireEvent.keyDown(overview, { key: "ArrowRight" });
+    const activity = screen.getByRole("tab", { name: /Activity/ });
+    expect(document.activeElement).toBe(activity);
+    expect(activity.getAttribute("aria-controls")).toBe(screen.getByRole("tabpanel", { name: "Activity" }).id);
     view.rerender(<Harness tasks={[makeTaskRecord("live", { status: "finished" })]} />);
     expect(screen.getByRole("tabpanel", { name: "Activity" })).toBeTruthy();
   });

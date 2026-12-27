@@ -45,6 +45,9 @@ describe("StandaloneHistoryLedger", () => {
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const drawer = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(drawer?.contains(screen.getByRole("status"))).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("3 of 3");
     expect(screen.getByText("Shipped release notes")).toBeTruthy();
 
     // Missing steps keep their column, including for cancelled rows.

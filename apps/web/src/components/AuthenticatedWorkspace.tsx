@@ -188,6 +188,7 @@ export function AuthenticatedWorkspace({
   }, [inboxEnabled, inboxOpen, fromInbox, closeSurface, hub.selectTask, surface]);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
+  const stage = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   /** Chrome joins the inert background while the workbench is modal. */
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -538,6 +539,10 @@ export function AuthenticatedWorkspace({
         >
           {/* Drafts can only be left through the document's guarded close action. */}
           <div className="contents" inert={editingDocument || undefined}>
+            <a className="workspace-skip button" href="#workspace-content" onClick={event => {
+              event.preventDefault();
+              stage.current?.focus({ preventScroll: true });
+            }}>Skip to workspace</a>
             <WorkspaceChrome
               historyOpen={historyOpen}
               client={hub.clientRef.current}
@@ -614,7 +619,7 @@ export function AuthenticatedWorkspace({
               showAttention={projection === "topology" && surface !== "documents" && !historyOpen}
             />
           </div>
-          <div className="workspace-stage">
+          <main id="workspace-content" ref={stage} tabIndex={-1} className="workspace-stage" aria-label="Workspace">
             {/* Local camera, minimap search, staging and cursor belong to one Space. */}
             <WorkspaceViewStack
               key={currentSpace}
@@ -664,7 +669,7 @@ export function AuthenticatedWorkspace({
                 />
               )}
             </Suspense>
-          </div>
+          </main>
           {!fromWorkers && taskPanel(
             fromInbox ? (inboxTaskContext?.returnFocusRef ?? listTriggerRef) : listTriggerRef,
             fromInbox ? inboxTaskContext?.question : undefined,
