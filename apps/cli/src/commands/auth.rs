@@ -67,7 +67,7 @@ async fn login<W: Write>(
     let origin = configured_origin(hub_url.unwrap_or(env.hub_url))?;
     let ca = env.hub_ca_file.map(std::path::Path::new);
     let home = myrlet_home(env)?;
-    let secret = match stdin_line {
+    let mut secret = match stdin_line {
         Some(line) => {
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -121,6 +121,8 @@ async fn login<W: Write>(
                     None => return Err(runtime(error)),
                 },
             }
+            // Only the qualified bearer was proved to authenticate as an API credential.
+            secret = constructed;
         }
         Err(error) => return Err(runtime(error)),
     }

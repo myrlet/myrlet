@@ -247,7 +247,8 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
             );
         }
     };
-    let issuer_client = match Client::new_with_ca(issuer, "", ca_file) {
+    // The private Hub CA is not an issuer trust anchor in the Hub verifier either.
+    let issuer_client = match Client::new_with_ca(issuer, "", None) {
         Ok(client) => client,
         Err(_) => {
             return DoctorCheck::remote_mcp_oauth(
@@ -266,7 +267,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
             return DoctorCheck::remote_mcp_oauth(
                 CheckStatus::Fail,
                 format!(
-                    "Remote MCP OAuth issuer discovery failed: {}",
+                    "Remote MCP OAuth issuer discovery failed (not needed with explicit jwksUrl): {}",
                     super::client_error_message(&error)
                 ),
                 data,
@@ -278,7 +279,7 @@ async fn remote_mcp_oauth_check(env: &Env<'_>) -> DoctorCheck {
         return DoctorCheck::remote_mcp_oauth(
             CheckStatus::Fail,
             format!(
-                "Remote MCP OAuth issuer discovery returned HTTP {}",
+                "Remote MCP OAuth issuer discovery returned HTTP {} (not needed with explicit jwksUrl)",
                 discovery.status
             ),
             data,
@@ -432,7 +433,13 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
 
     let (status, detail, permission_tier, valid) =
         match probe_credential(&origin, &token, env.hub_ca_file, kind, known_tier).await {
-            CredentialProbe::Valid { tier } => (
+            CredentialProbe::Valid { tier: None } => (
+                CheckStatus::Warn,
+                "API credential is valid but its permission tier could not be verified".to_string(),
+                None,
+                Some(true),
+            ),
+            CredentialProbe::Valid { tier: Some(tier) } => (
                 CheckStatus::Ok,
                 format!("{kind} credential is valid (tier {tier})"),
                 Some(tier),
@@ -462,7 +469,7 @@ async fn auth_check(env: &Env<'_>) -> DoctorCheck {
 }
 
 enum CredentialProbe {
-    Valid { tier: String },
+    Valid { tier: Option<String> },
     Invalid(String),
     Unverified(String),
 }
@@ -483,7 +490,7 @@ async fn probe_credential(
             tier: if kind == "admin" {
                 probe_api_tier(origin, token, ca_file, known_tier).await
             } else {
-                "owner".to_string()
+                Some("owner".to_string())
             },
         },
         Err(ClientError::Unauthorized(_)) => CredentialProbe::Invalid(
@@ -502,7 +509,7 @@ async fn probe_credential(
             let tier = detail.and_then(|detail| detail.current_tier.as_deref().map(str::to_owned));
             match tier.as_deref() {
                 Some("worker") => CredentialProbe::Valid {
-                    tier: "worker".to_string(),
+                    tier: Some("worker".to_string()),
                 },
                 _ => CredentialProbe::Unverified(
                     "the Hub returned 403 Forbidden without a worker-tier credential confirmation"
@@ -522,26 +529,14 @@ async fn probe_api_tier(
     token: &str,
     ca_file: Option<&str>,
     known: Option<ApiCredentialTier>,
-) -> String {
+) -> Option<String> {
     if let Some(tier) = known {
-        return tier.as_str().to_string();
+        return Some(tier.as_str().to_owned());
     }
-    let Ok(admin) = HubAdmin::new(origin, token, ca_file.map(Path::new)) else {
-        return "admin".to_string();
-    };
+    let admin = HubAdmin::new(origin, token, ca_file.map(Path::new)).ok()?;
     match admin.list_credentials().await {
-        Ok(list) => list
-            .current_credential_id
-            .as_deref()
-            .and_then(|current| {
-                list.credentials
-                    .iter()
-                    .find(|credential| credential.credential_id == current)
-            })
-            .map_or_else(
-                || "admin".to_string(),
-                |credential| credential.tier.as_str().to_string(),
-            ),
+        // A successful list is itself proof of admin authority.
+        Ok(_) => Some("admin".to_owned()),
         Err(ClientError::Http {
             status: 403,
             detail: Some(detail),
@@ -549,9 +544,8 @@ async fn probe_api_tier(
         }) => detail
             .current_tier
             .filter(|tier| matches!(tier.as_ref(), "admin" | "owner" | "readonly"))
-            .map(|tier| tier.to_string())
-            .unwrap_or_else(|| "admin".to_string()),
-        Err(_) => "admin".to_string(),
+            .map(|tier| tier.to_string()),
+        Err(_) => None,
     }
 }
 

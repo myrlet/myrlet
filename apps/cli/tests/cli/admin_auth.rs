@@ -601,6 +601,22 @@ async fn login_validates_scoped_owner_and_readonly_api_tokens_without_the_admin_
 }
 
 #[tokio::test]
+async fn login_stores_the_qualified_bearer_when_the_bare_secret_was_rejected() {
+    let url = start(Hub::default()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let (code, out, err) = run_with_stdin(
+        &["--json", "login", "--credential-id", "adm_owner"],
+        &url,
+        home.path(),
+        "owner-api-secret\n",
+    ).await;
+    assert_eq!(code, ExitCode::SUCCESS);
+    let stored = protocol::load_admin_credentials(&home.path().join("credentials.json")).unwrap();
+    assert_eq!(stored.token, "adm_owner.owner-api-secret");
+    assert!(!out.contains("owner-api-secret") && !err.contains("owner-api-secret"));
+}
+
+#[tokio::test]
 async fn login_rejects_an_owner_tier_worker_token_even_with_a_credential_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
