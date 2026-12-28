@@ -282,6 +282,32 @@ fn a_recent_hint_is_not_repeated() {
     );
 }
 
+/// A full queue fails over in the same pass; a total failure backs off without rotating.
+#[test]
+fn hint_order_wraps_and_a_failed_delivery_does_not_rotate() {
+    let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
+    let refs: Vec<&SchedulingWorker> = workers.iter().collect();
+    let mut hints = TaskHints::default();
+    let order = hints.hint_order(&refs, &definition());
+    assert_eq!(ids(&order), ["00000000000A0000", "00000000000B0000"]);
+    hints.record_hint(workers[0].worker_id.clone());
+    assert!(hints.hint_order(&refs, &definition()).is_empty());
+    hints.last_hint_at = Some(Instant::now() - HINT_INTERVAL);
+    assert_eq!(
+        ids(&hints.hint_order(&refs, &definition())),
+        ["00000000000B0000", "00000000000A0000"]
+    );
+    hints.backoff_failed_delivery();
+    assert!(hints.hint_order(&refs, &definition()).is_empty());
+    assert_eq!(hints.last_worker.as_ref(), Some(&workers[0].worker_id));
+    hints.last_hint_at = Some(Instant::now() - HINT_INTERVAL);
+    assert_eq!(
+        hints.next_worker(&refs, &definition()).unwrap().worker_id,
+        workers[1].worker_id,
+        "backoff must not skip the Worker that never accepted a frame"
+    );
+}
+
 /// Mid-sweep pages keep every Task's state; a wrap forgets only Tasks the completed
 /// sweep did not find queued, including off-page Tasks that left the queue.
 #[test]
@@ -904,5 +930,52 @@ async fn paging_claimable_heads_skips_100_refused_pairs_to_find_the_next_head() 
         wakeup_ids(&mut rx),
         vec![tasks[100].clone()],
         "paging past 100 refused pairs must find and hint the first non-refused Task"
+    );
+}
+
+/// A preferred Worker whose outbound queue is full never counts as hinted. The same pass
+/// delivers the hint to the next eligible Worker and throttles further retries.
+#[tokio::test]
+async fn a_full_outbound_queue_fails_over_to_the_next_worker() {
+    let (_home, state) = test_state();
+    let (preferred, mut preferred_rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let (_free, mut free_rx) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &[])).await;
+    for _ in 0..256 {
+        assert!(
+            state.send_to_worker(&preferred, r#"{"kind":"filler"}"#.to_owned()),
+            "the test queue must accept 256 frames"
+        );
+    }
+    assert!(
+        !state.send_to_worker(&preferred, r#"{"kind":"overflow"}"#.to_owned()),
+        "the preferred Worker's outbound queue is full"
+    );
+
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "failover",
+        "prompt": "p",
+        "routing": { "preferredWorkerId": preferred.as_str() },
+    }))
+    .unwrap();
+    let task = submit_definition(&state, "failover", definition, 100).await;
+
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert!(
+        wakeup_ids(&mut preferred_rx).is_empty(),
+        "a rejected frame must not be recorded as a wakeup"
+    );
+    assert_eq!(wakeup_ids(&mut free_rx), vec![task.clone()]);
+    assert_eq!(
+        scheduler.tasks[&task].last_worker.as_ref(),
+        Some(&WorkerId::new("00000000000B0000").unwrap())
+    );
+
+    scheduler.pass(&state).await;
+    assert!(
+        wakeup_ids(&mut free_rx).is_empty(),
+        "the successful failover still throttles the Task"
     );
 }

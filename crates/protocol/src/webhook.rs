@@ -186,12 +186,31 @@ fn redacted_header_map(headers: &BTreeMap<String, String>) -> BTreeMap<&str, &st
         .collect()
 }
 
+/// Hide userinfo in a webhook URL so a `Debug` log cannot echo embedded credentials.
+fn redact_webhook_url(url: &str) -> std::borrow::Cow<'_, str> {
+    let Some(scheme) = url.find("://") else {
+        return std::borrow::Cow::Borrowed(url);
+    };
+    let rest = &url[scheme + 3..];
+    let Some(at) = rest.find('@') else {
+        return std::borrow::Cow::Borrowed(url);
+    };
+    if rest[..at].is_empty() {
+        return std::borrow::Cow::Borrowed(url);
+    }
+    let mut redacted = String::with_capacity(url.len());
+    redacted.push_str(&url[..scheme + 3]);
+    redacted.push_str("<redacted>@");
+    redacted.push_str(&rest[at + 1..]);
+    std::borrow::Cow::Owned(redacted)
+}
+
 impl fmt::Debug for CreateWebhookRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CreateWebhookRequest")
             .field("id", &self.id)
-            .field("url", &self.url)
+            .field("url", &redact_webhook_url(&self.url))
             .field("events", &self.events)
             .field("space_id", &self.space_id)
             .field("task_id", &self.task_id)
@@ -297,7 +316,7 @@ impl fmt::Debug for UpdateWebhookRequest {
             .map(|inner| inner.as_ref().map(redacted_header_map));
         formatter
             .debug_struct("UpdateWebhookRequest")
-            .field("url", &self.url)
+            .field("url", &self.url.as_deref().map(redact_webhook_url))
             .field("events", &self.events)
             .field("space_id", &self.space_id)
             .field("task_id", &self.task_id)
@@ -516,6 +535,34 @@ mod tests {
         assert!(!rendered.contains("secret-value"), "{rendered}");
         assert!(!rendered.contains("bearer-value"), "{rendered}");
         assert!(!rendered.contains("header-value"), "{rendered}");
+        let patch = WebhookHeadersPatch {
+            set: BTreeMap::from([("X-API-Key".into(), "header-value".into())]),
+            clear: vec!["X-Old".into()],
+        };
+        let rendered = format!("{patch:?}");
+        assert!(rendered.contains("<redacted>"), "{rendered}");
+        assert!(!rendered.contains("header-value"), "{rendered}");
+        assert!(rendered.contains("X-Old"), "{rendered}");
+        let with_userinfo = CreateWebhookRequest {
+            url: "https://user:top-secret-token@example.com/h".into(),
+            secret: None,
+            bearer_token: None,
+            headers: None,
+            ..create
+        };
+        let rendered = format!("{with_userinfo:?}");
+        assert!(rendered.contains("<redacted>@"), "{rendered}");
+        assert!(!rendered.contains("top-secret-token"), "{rendered}");
+        assert!(!rendered.contains("user:"), "{rendered}");
+        assert!(
+            serde_json::from_value::<CreateWebhookRequest>(serde_json::json!({
+                "id": "ops",
+                "url": "https://example.com/h",
+                "events": ["task.failed"],
+                "unexpected": true,
+            }))
+            .is_err()
+        );
     }
 
     #[test]

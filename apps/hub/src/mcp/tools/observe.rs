@@ -39,8 +39,8 @@ pub(super) async fn watch_attention(
     let (space, timeout) = args?.into_parts()?;
     // A watch may block for up to a day. Hold a command permit only around each
     // store poll so a readonly caller cannot starve Owner and Admin writes while
-    // it sleeps. No extra queue or rate limiter: the existing pool still bounds
-    // the polls themselves.
+    // it sleeps. Each step reads one Inbox page and one Space Chat page; the same
+    // scan resumes on the next step, so a burst is never truncated into a gap.
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut shutdown = state.shutdown_signal();
     // Subscribe before reading the baseline so a burst right after the baseline is captured.
@@ -50,11 +50,16 @@ pub(super) async fn watch_attention(
         if state.is_shutting_down() {
             return Err("the Hub is shutting down".to_owned());
         }
-        if let Some(decision) = under_command_permit(state, watcher.poll(state)).await? {
-            return text(&decision);
+        if Instant::now() >= deadline {
+            return text(&watcher.deadline_decision());
+        }
+        match under_command_permit(state, watcher.step(state)).await? {
+            AttentionStep::Continue => continue,
+            AttentionStep::Ready(decision) => return text(decision.as_ref()),
+            AttentionStep::Idle => {}
         }
         if Instant::now() >= deadline {
-            return text(&WatchDecision::timeout(Vec::new()));
+            return text(&watcher.deadline_decision());
         }
         let fallback = (Instant::now() + Duration::from_secs(1)).min(deadline);
         let mut wake_at = fallback;
@@ -96,12 +101,39 @@ pub(super) async fn watch_attention(
     }
 }
 
+enum AttentionStep {
+    /// The open scan has another page. The permit is released before it is read.
+    Continue,
+    /// The scan is caught up and no new signal was observed.
+    Idle,
+    Ready(Box<WatchDecision>),
+}
+
+struct InboxScan {
+    resume: Option<String>,
+    newest: Option<(i64, String)>,
+    pending: Vec<InboxMessage>,
+    finished: bool,
+}
+
+struct ChatScan {
+    spaces: Vec<SpaceId>,
+    index: usize,
+    before: Option<SpaceMessageCursor>,
+    newest: HashMap<String, (i64, String)>,
+    pending: Vec<WatchChatMention>,
+}
+
 struct AttentionWatcher {
     space: Option<SpaceId>,
     inbox_baseline: Option<(i64, String)>,
     failed: HashSet<TaskId>,
     workers: WatchWorkerTracker,
     chat_baselines: HashMap<String, Option<(i64, String)>>,
+    inbox_scan: Option<InboxScan>,
+    chat_scan: Option<ChatScan>,
+    pending_terminals: Vec<WatchTerminal>,
+    pending_workers: Vec<protocol::WatchWorkerEvent>,
 }
 
 impl AttentionWatcher {
@@ -125,139 +157,128 @@ impl AttentionWatcher {
             failed,
             workers,
             chat_baselines,
+            inbox_scan: None,
+            chat_scan: None,
+            pending_terminals: Vec::new(),
+            pending_workers: Vec::new(),
         })
     }
 
-    async fn poll(&mut self, state: &HubState) -> Result<Option<WatchDecision>, String> {
-        let mut messages: Vec<WatchInboxMessage> = Vec::new();
-        let (attention, newest_inbox) =
-            new_inbox_attention(state, self.inbox_baseline.as_ref()).await?;
-        let inbox_cursor = (!attention.is_empty()).then(|| {
-            newest_inbox.as_ref().map(|(created_at_ms, id)| {
-                InboxCursor {
-                    created_at_ms: *created_at_ms,
-                    id: id.clone(),
-                }
-                .encode()
-            })
-        });
-        let inbox_cursor = inbox_cursor.flatten();
-        messages.extend(attention.into_iter().map(WatchInboxMessage::from));
-        if let Some(newest) = newest_inbox {
-            if self.inbox_baseline.as_ref().is_none_or(|baseline| {
-                (newest.0, newest.1.as_str()) > (baseline.0, baseline.1.as_str())
-            }) {
-                self.inbox_baseline = Some(newest);
-            }
+    /// Read at most one Inbox page and one Space Chat page, then either continue the
+    /// same scan or publish the signals it confirmed.
+    async fn step(&mut self, state: &HubState) -> Result<AttentionStep, String> {
+        self.observe_side_signals(state).await?;
+        if self.inbox_scan.is_none() && self.chat_scan.is_none() {
+            self.begin_scans(state).await?;
         }
-
-        let current_failed = store(state.store.failed_task_ids().await)?;
-        let terminals: Vec<WatchTerminal> = current_failed
-            .iter()
-            .filter(|id| !self.failed.contains(*id))
-            .map(|id| WatchTerminal::task(id.to_string(), TaskStatus::Failed))
-            .collect();
-        self.failed = current_failed;
-
-        let worker_events = self.workers.observe(&worker_snapshots(state).await?);
-        let chat_mentions = self.poll_chat(state).await?;
-
-        if messages.is_empty()
-            && terminals.is_empty()
-            && worker_events.is_empty()
-            && chat_mentions.is_empty()
+        if self.inbox_scan.as_ref().is_some_and(|scan| !scan.finished) {
+            self.read_inbox_page(state).await?;
+        }
+        if self
+            .chat_scan
+            .as_ref()
+            .is_some_and(|scan| scan.index < scan.spaces.len())
         {
-            return Ok(None);
+            self.read_chat_page(state).await?;
         }
-        Ok(Some(WatchDecision::matched_attention(
-            terminals,
-            messages,
-            inbox_cursor,
-            chat_mentions,
-            worker_events,
-        )))
+        let inbox_done = self.inbox_scan.as_ref().is_some_and(|scan| scan.finished);
+        let chat_done = self
+            .chat_scan
+            .as_ref()
+            .is_some_and(|scan| scan.index >= scan.spaces.len());
+        if inbox_done && chat_done {
+            return Ok(self.finish_cycle());
+        }
+        Ok(AttentionStep::Continue)
     }
 
-    async fn poll_chat(&mut self, state: &HubState) -> Result<Vec<WatchChatMention>, String> {
+    /// Deadline projection. Confirmed rows are returned, but an unfinished scan keeps
+    /// the original Inbox cursor so the unscanned tail is not reported as covered.
+    fn deadline_decision(&mut self) -> WatchDecision {
+        let inbox_open = self.inbox_scan.as_ref().is_some_and(|scan| !scan.finished);
+        let messages: Vec<WatchInboxMessage> = self
+            .inbox_scan
+            .as_mut()
+            .map(|scan| std::mem::take(&mut scan.pending))
+            .unwrap_or_default()
+            .into_iter()
+            .map(WatchInboxMessage::from)
+            .collect();
+        let chat_mentions = self
+            .chat_scan
+            .as_mut()
+            .map(|scan| std::mem::take(&mut scan.pending))
+            .unwrap_or_default();
+        let terminal = std::mem::take(&mut self.pending_terminals);
+        let workers = std::mem::take(&mut self.pending_workers);
+        let cursor = if inbox_open {
+            encode_inbox_position(self.inbox_baseline.as_ref())
+        } else {
+            encode_inbox_position(
+                self.inbox_scan
+                    .as_ref()
+                    .and_then(|scan| scan.newest.as_ref()),
+            )
+        };
+        if messages.is_empty()
+            && chat_mentions.is_empty()
+            && terminal.is_empty()
+            && workers.is_empty()
+        {
+            return WatchDecision::timeout(Vec::new())
+                .with_inbox_cursor(cursor.filter(|_| inbox_open));
+        }
+        let inbox_cursor = if messages.is_empty() {
+            None
+        } else if inbox_open {
+            encode_inbox_position(self.inbox_baseline.as_ref())
+        } else {
+            cursor
+        };
+        WatchDecision::matched_attention(terminal, messages, inbox_cursor, chat_mentions, workers)
+    }
+
+    async fn observe_side_signals(&mut self, state: &HubState) -> Result<(), String> {
+        let current_failed = store(state.store.failed_task_ids().await)?;
+        for id in &current_failed {
+            if !self.failed.contains(id) {
+                self.pending_terminals
+                    .push(WatchTerminal::task(id.to_string(), TaskStatus::Failed));
+            }
+        }
+        self.failed = current_failed;
+        self.pending_workers
+            .extend(self.workers.observe(&worker_snapshots(state).await?));
+        Ok(())
+    }
+
+    async fn begin_scans(&mut self, state: &HubState) -> Result<(), String> {
         let spaces = match &self.space {
             Some(space) => vec![space.clone()],
             None => tracked_spaces(state, None).await?,
         };
-        let mut mentions = Vec::new();
-        for space_id in spaces {
-            let key = space_id.as_str().to_owned();
-            // The baseline covered the entire catalog. A Space added since then had no
-            // previous messages, just like an initially empty Space.
-            let baseline = self.chat_baselines.get(&key).and_then(Option::as_ref);
-            let mut before: Option<SpaceMessageCursor> = None;
-            let mut newest: Option<(i64, String)> = None;
-            loop {
-                let page = store(
-                    state
-                        .store
-                        .space_message_list(
-                            super::coordinator(),
-                            space_id.clone(),
-                            MAX_SPACE_MESSAGE_LIMIT,
-                            before.clone(),
-                        )
-                        .await,
-                )?;
-                if newest.is_none() {
-                    newest = page
-                        .messages
-                        .first()
-                        .map(|message| (message.created_at_ms, message.id.clone()));
-                }
-                let mut reached_baseline = false;
-                for message in &page.messages {
-                    if !is_newer_space_message(message, baseline) {
-                        reached_baseline = true;
-                        break;
-                    }
-                    if mentions_owner_or_admin(message) {
-                        mentions.push(WatchChatMention::from(message.clone()));
-                    }
-                }
-                if reached_baseline {
-                    break;
-                }
-                let Some(next_text) = page.next_cursor else {
-                    break;
-                };
-                let next = SpaceMessageCursor::decode(&next_text)
-                    .ok_or_else(|| "the Hub returned a malformed Space Chat cursor".to_owned())?;
-                if before
-                    .as_ref()
-                    .is_some_and(|current| current.encode() == next_text)
-                {
-                    break;
-                }
-                before = Some(next);
-            }
-            if let Some(newest) = newest {
-                if baseline.is_none_or(|baseline| {
-                    (newest.0, newest.1.as_str()) > (baseline.0, baseline.1.as_str())
-                }) {
-                    self.chat_baselines.insert(key, Some(newest));
-                }
-            }
-        }
-        Ok(mentions)
+        self.inbox_scan = Some(InboxScan {
+            resume: None,
+            newest: None,
+            pending: Vec::new(),
+            finished: false,
+        });
+        self.chat_scan = Some(ChatScan {
+            spaces,
+            index: 0,
+            before: None,
+            newest: HashMap::new(),
+            pending: Vec::new(),
+        });
+        Ok(())
     }
-}
 
-/// Walk authoritative Inbox pages newer than `baseline`, returning every attention signal
-/// without dropping a burst that spans more than one page.
-async fn new_inbox_attention(
-    state: &HubState,
-    baseline: Option<&(i64, String)>,
-) -> Result<(Vec<InboxMessage>, Option<(i64, String)>), String> {
-    let mut attention = Vec::new();
-    let mut newest: Option<(i64, String)> = None;
-    let mut cursor: Option<String> = None;
-    loop {
-        let decoded = cursor
+    async fn read_inbox_page(&mut self, state: &HubState) -> Result<(), String> {
+        let resume = self
+            .inbox_scan
+            .as_ref()
+            .and_then(|scan| scan.resume.clone());
+        let decoded = resume
             .as_deref()
             .map(|raw| {
                 InboxCursor::decode(raw)
@@ -270,36 +291,155 @@ async fn new_inbox_attention(
                 .inbox_list(super::coordinator(), MAX_INBOX_LIMIT, decoded)
                 .await,
         )?;
-        if newest.is_none() {
-            newest = page
+        let baseline = self.inbox_baseline.clone();
+        let scan = self.inbox_scan.as_mut().expect("inbox scan");
+        if scan.newest.is_none() {
+            scan.newest = page
                 .messages
                 .first()
                 .map(|message| (message.created_at_ms, message.id.clone()));
         }
         let mut reached_baseline = false;
         for message in page.messages {
-            if baseline.is_some_and(|(created, id)| {
+            if baseline.as_ref().is_some_and(|(created, id)| {
                 (message.created_at_ms, message.id.as_str()) <= (*created, id.as_str())
             }) {
                 reached_baseline = true;
                 break;
             }
             if is_inbox_attention(&message) {
-                attention.push(message);
+                scan.pending.push(message);
             }
         }
-        if reached_baseline {
-            break;
+        let repeated = page
+            .next_cursor
+            .as_ref()
+            .is_some_and(|next| resume.as_deref() == Some(next.as_str()));
+        if reached_baseline || page.next_cursor.is_none() || repeated {
+            scan.finished = true;
+        } else {
+            scan.resume = page.next_cursor;
         }
-        let Some(next) = page.next_cursor else {
-            break;
-        };
-        if cursor.as_deref() == Some(next.as_str()) {
-            break;
-        }
-        cursor = Some(next);
+        Ok(())
     }
-    Ok((attention, newest))
+
+    async fn read_chat_page(&mut self, state: &HubState) -> Result<(), String> {
+        let (space_id, before) = {
+            let scan = self.chat_scan.as_ref().expect("chat scan");
+            let space_id = scan.spaces[scan.index].clone();
+            (space_id, scan.before.clone())
+        };
+        let page = store(
+            state
+                .store
+                .space_message_list(
+                    super::coordinator(),
+                    space_id.clone(),
+                    MAX_SPACE_MESSAGE_LIMIT,
+                    before.clone(),
+                )
+                .await,
+        )?;
+        let key = space_id.as_str().to_owned();
+        let baseline = self
+            .chat_baselines
+            .get(&key)
+            .and_then(Option::as_ref)
+            .cloned();
+        let scan = self.chat_scan.as_mut().expect("chat scan");
+        if before.is_none() {
+            if let Some(message) = page.messages.first() {
+                scan.newest
+                    .insert(key, (message.created_at_ms, message.id.clone()));
+            }
+        }
+        let mut reached_baseline = false;
+        for message in &page.messages {
+            if !is_newer_space_message(message, baseline.as_ref()) {
+                reached_baseline = true;
+                break;
+            }
+            if mentions_owner_or_admin(message) {
+                scan.pending.push(WatchChatMention::from(message.clone()));
+            }
+        }
+        let repeated = page.next_cursor.as_ref().is_some_and(|next| {
+            before
+                .as_ref()
+                .is_some_and(|current| current.encode() == *next)
+        });
+        if reached_baseline || page.next_cursor.is_none() || repeated {
+            scan.index += 1;
+            scan.before = None;
+            return Ok(());
+        }
+        let next = SpaceMessageCursor::decode(&page.next_cursor.expect("cursor"))
+            .ok_or_else(|| "the Hub returned a malformed Space Chat cursor".to_owned())?;
+        scan.before = Some(next);
+        Ok(())
+    }
+
+    fn finish_cycle(&mut self) -> AttentionStep {
+        let inbox = self.inbox_scan.take().expect("inbox scan");
+        let chat = self.chat_scan.take().expect("chat scan");
+        if let Some(newest) = inbox.newest.clone() {
+            if self.inbox_baseline.as_ref().is_none_or(|baseline| {
+                (newest.0, newest.1.as_str()) > (baseline.0, baseline.1.as_str())
+            }) {
+                self.inbox_baseline = Some(newest);
+            }
+        }
+        commit_chat_baselines(&mut self.chat_baselines, &chat);
+        let messages: Vec<WatchInboxMessage> = inbox
+            .pending
+            .into_iter()
+            .map(WatchInboxMessage::from)
+            .collect();
+        let inbox_cursor = (!messages.is_empty())
+            .then(|| encode_inbox_position(inbox.newest.as_ref()))
+            .flatten();
+        let terminal = std::mem::take(&mut self.pending_terminals);
+        let workers = std::mem::take(&mut self.pending_workers);
+        if messages.is_empty()
+            && terminal.is_empty()
+            && workers.is_empty()
+            && chat.pending.is_empty()
+        {
+            return AttentionStep::Idle;
+        }
+        AttentionStep::Ready(Box::new(WatchDecision::matched_attention(
+            terminal,
+            messages,
+            inbox_cursor,
+            chat.pending,
+            workers,
+        )))
+    }
+}
+
+fn encode_inbox_position(position: Option<&(i64, String)>) -> Option<String> {
+    position.map(|(created_at_ms, id)| {
+        InboxCursor {
+            created_at_ms: *created_at_ms,
+            id: id.clone(),
+        }
+        .encode()
+    })
+}
+
+fn commit_chat_baselines(baselines: &mut HashMap<String, Option<(i64, String)>>, chat: &ChatScan) {
+    for space in &chat.spaces {
+        let key = space.as_str();
+        let Some(newest) = chat.newest.get(key) else {
+            continue;
+        };
+        let previous = baselines.get(key).and_then(Option::as_ref);
+        if previous.is_none_or(|baseline| {
+            (newest.0, newest.1.as_str()) > (baseline.0, baseline.1.as_str())
+        }) {
+            baselines.insert(key.to_owned(), Some(newest.clone()));
+        }
+    }
 }
 
 fn is_newer_space_message(message: &SpaceMessage, baseline: Option<&(i64, String)>) -> bool {
@@ -497,10 +637,31 @@ async fn a_new_space_reports_its_first_mention_once_without_replaying_history() 
         .await
         .unwrap();
     let first = post("ops").await.unwrap();
-    let mentions = watcher.poll_chat(&state).await.unwrap();
+    let mentions = chat_mentions_until_idle(&mut watcher, &state).await;
     assert_eq!(mentions.len(), 1);
     assert_eq!(mentions[0].id, first.id);
-    assert!(watcher.poll_chat(&state).await.unwrap().is_empty());
+    assert!(chat_mentions_until_idle(&mut watcher, &state)
+        .await
+        .is_empty());
+}
+
+#[cfg(test)]
+async fn chat_mentions_until_idle(
+    watcher: &mut AttentionWatcher,
+    state: &HubState,
+) -> Vec<WatchChatMention> {
+    let mut mentions = Vec::new();
+    for _ in 0..16 {
+        match watcher.step(state).await.unwrap() {
+            AttentionStep::Continue => continue,
+            AttentionStep::Idle => break,
+            AttentionStep::Ready(decision) => {
+                mentions = decision.chat_mentions;
+                break;
+            }
+        }
+    }
+    mentions
 }
 
 #[cfg(test)]

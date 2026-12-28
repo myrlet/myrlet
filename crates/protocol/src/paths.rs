@@ -586,3 +586,18 @@ fn only_an_actual_socket_is_replaced() {
     assert!(!socket.exists());
     assert_eq!(fs::read(file).unwrap(), b"keep");
 }
+
+#[cfg(all(test, unix))]
+#[test]
+fn atomic_write_does_not_follow_a_symlink() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let target = dir.path().join("target");
+    let link = dir.path().join("link");
+    fs::write(&target, b"secret").unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let error = write_private_file_atomic(&link, b"nope").unwrap_err();
+    assert!(matches!(error, PathError::Symlink { .. }), "{error:?}");
+    assert_eq!(fs::read(&target).unwrap(), b"secret");
+}

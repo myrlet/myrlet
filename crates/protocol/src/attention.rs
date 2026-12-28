@@ -3,7 +3,7 @@
 //! The CLI attention wait and the Hub Remote MCP tool share these wire types and
 //! signal rules so both transports report the same Owner-facing observations.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
@@ -442,6 +442,30 @@ impl WatchWorkerTracker {
             }
             self.known.insert(worker.worker_id.clone(), current);
         }
+        // A Worker that disappeared from the authoritative list was online and is now
+        // absent. Report that once, then forget it so a later reappearance is a new baseline.
+        let seen: HashSet<WorkerId> = workers
+            .iter()
+            .map(|worker| worker.worker_id.clone())
+            .collect();
+        let missing: Vec<WorkerId> = self
+            .known
+            .iter()
+            .filter(|(worker_id, previous)| {
+                !seen.contains(*worker_id)
+                    && !previous.revoked
+                    && previous.approval == WorkerApprovalStatus::Approved
+                    && previous.online
+            })
+            .map(|(worker_id, _)| worker_id.clone())
+            .collect();
+        for worker_id in missing {
+            events.push(WatchWorkerEvent::new(
+                worker_id.clone(),
+                WatchWorkerEventKind::Offline,
+            ));
+            self.known.remove(&worker_id);
+        }
         events
     }
 }
@@ -535,6 +559,12 @@ mod tests {
         assert!(tracker
             .observe(&[worker(false, false, WorkerApprovalStatus::Pending)])
             .is_empty());
+        let mut tracker = WatchWorkerTracker::new();
+        tracker.arm(&[worker(true, false, WorkerApprovalStatus::Approved)]);
+        let gone = tracker.observe(&[]);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].event, WatchWorkerEventKind::Offline);
+        assert!(tracker.observe(&[]).is_empty());
     }
 
     #[test]

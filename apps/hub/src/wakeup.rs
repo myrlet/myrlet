@@ -313,21 +313,42 @@ impl Scheduler {
                     && !hints.refused.contains(&worker.worker_id)
             })
             .collect();
-        let Some(worker) = hints.next_worker(&candidates, definition) else {
+        // A full outbound queue is not a delivered hint. Try the rotation until one
+        // Worker accepts the frame. Only that Worker advances the round-robin position.
+        // If every candidate rejects the frame, back off one interval and leave the
+        // rotation where it was so the same Worker is retried instead of being skipped.
+        let order: Vec<WorkerId> = hints
+            .hint_order(&candidates, definition)
+            .into_iter()
+            .map(|worker| worker.worker_id.clone())
+            .collect();
+        if order.is_empty() {
             return;
-        };
+        }
         let payload = HubWakeupPayload {
             task_id: task_id.clone(),
         };
-        if let Some(frame) = build_hub_frame(
-            WorkerWireKind::HubWakeup,
-            &worker.worker_id,
-            now_ms(),
-            payload,
-        ) {
-            let _ = state.send_to_worker(&worker.worker_id, frame);
-            hints.record_hint(worker.worker_id.clone());
+        for worker_id in &order {
+            let Some(frame) = build_hub_frame(
+                WorkerWireKind::HubWakeup,
+                worker_id,
+                now_ms(),
+                payload.clone(),
+            ) else {
+                continue;
+            };
+            if state.send_to_worker(worker_id, frame) {
+                self.tasks
+                    .get_mut(task_id)
+                    .expect("hint state exists")
+                    .record_hint(worker_id.clone());
+                return;
+            }
         }
+        self.tasks
+            .get_mut(task_id)
+            .expect("hint state exists")
+            .backoff_failed_delivery();
     }
 
     /// A confirmed Finish release clears only hint throttles pointing at the released
@@ -445,15 +466,24 @@ impl TaskHints {
         self.last_hint_at = Some(Instant::now());
     }
 
-    /// The Worker to hint now, if any: the first choice for a Task never hinted, else the
-    /// next eligible Worker after the last one, at most once per [`HINT_INTERVAL`].
-    fn next_worker<'a>(
+    /// Every candidate rejected the frame. Throttle retries without moving the rotation,
+    /// so a later pass starts at the same Worker instead of treating the failure as a hint.
+    fn backoff_failed_delivery(&mut self) {
+        self.last_hint_at = Some(Instant::now());
+    }
+
+    /// Eligible Workers in hint order, or empty when this Task is inside [`HINT_INTERVAL`].
+    ///
+    /// The first element is the Worker [`next_worker`](Self::next_worker) would choose.
+    /// The rest continue in ID order and wrap, so a full outbound queue can fail over to
+    /// the next eligible Worker in the same pass.
+    fn hint_order<'a>(
         &self,
         workers: &[&'a SchedulingWorker],
         definition: &TaskDefinition,
-    ) -> Option<&'a SchedulingWorker> {
+    ) -> Vec<&'a SchedulingWorker> {
         if self.throttled() {
-            return None;
+            return Vec::new();
         }
         let eligible: Vec<&SchedulingWorker> = workers
             .iter()
@@ -462,11 +492,30 @@ impl TaskHints {
                 worker.supports(definition) && !self.refused.contains(&worker.worker_id)
             })
             .collect();
-        let index = match &self.last_worker {
-            Some(previous) => next_in_rotation(&eligible, previous)?,
+        if eligible.is_empty() {
+            return Vec::new();
+        }
+        let start = match &self.last_worker {
+            Some(previous) => next_in_rotation(&eligible, previous).unwrap_or(0),
             None => first_choice(&eligible, definition),
         };
-        eligible.get(index).copied()
+        let start = start.min(eligible.len() - 1);
+        eligible[start..]
+            .iter()
+            .chain(eligible[..start].iter())
+            .copied()
+            .collect()
+    }
+
+    /// The Worker to hint now, if any: the first choice for a Task never hinted, else the
+    /// next eligible Worker after the last one, at most once per [`HINT_INTERVAL`].
+    #[cfg(test)]
+    fn next_worker<'a>(
+        &self,
+        workers: &[&'a SchedulingWorker],
+        definition: &TaskDefinition,
+    ) -> Option<&'a SchedulingWorker> {
+        self.hint_order(workers, definition).into_iter().next()
     }
 }
 
