@@ -17,27 +17,40 @@ use tokio::time::Instant;
 use super::{api, store, text};
 use crate::state::{now_ms, HubState};
 
+/// Borrow one command permit for a single store poll, never for the watch sleep.
+async fn under_command_permit<T>(
+    state: &HubState,
+    work: impl std::future::Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let permit = state
+        .command_permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| api(crate::error::ApiError::service_unavailable()))?;
+    let outcome = work.await;
+    drop(permit);
+    outcome
+}
+
 pub(super) async fn watch_attention(
     state: &HubState,
     args: Result<WatchAttentionArgs, String>,
 ) -> Result<String, String> {
     let (space, timeout) = args?.into_parts()?;
-    // A watch can keep a subscription and poll the Store for up to a day. Borrow
-    // the existing command slot until the watch returns or the caller disconnects.
-    let _permit = state
-        .command_permits
-        .try_acquire()
-        .map_err(|_| api(crate::error::ApiError::service_unavailable()))?;
+    // A watch may block for up to a day. Hold a command permit only around each
+    // store poll so a readonly caller cannot starve Owner and Admin writes while
+    // it sleeps. No extra queue or rate limiter: the existing pool still bounds
+    // the polls themselves.
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut shutdown = state.shutdown_signal();
     // Subscribe before reading the baseline so a burst right after the baseline is captured.
     let mut events = state.events.subscribe();
-    let mut watcher = AttentionWatcher::baseline(state, space).await?;
+    let mut watcher = under_command_permit(state, AttentionWatcher::baseline(state, space)).await?;
     loop {
         if state.is_shutting_down() {
             return Err("the Hub is shutting down".to_owned());
         }
-        if let Some(decision) = watcher.poll(state).await? {
+        if let Some(decision) = under_command_permit(state, watcher.poll(state)).await? {
             return text(&decision);
         }
         if Instant::now() >= deadline {
@@ -488,4 +501,71 @@ async fn a_new_space_reports_its_first_mention_once_without_replaying_history() 
     assert_eq!(mentions.len(), 1);
     assert_eq!(mentions[0].id, first.id);
     assert!(watcher.poll_chat(&state).await.unwrap().is_empty());
+}
+
+#[cfg(test)]
+fn watch_state() -> (HubState, tempfile::TempDir) {
+    let home = tempfile::tempdir().unwrap();
+    let config = crate::config::HubConfig::load(Some(home.path())).unwrap();
+    let state = HubState::new(
+        config,
+        std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
+    );
+    (state, home)
+}
+
+#[tokio::test]
+async fn watch_attention_does_not_hold_a_command_permit_while_waiting() {
+    let (state, _home) = watch_state();
+    let capacity = state.command_permits.available_permits();
+    let mut watch = Box::pin(watch_attention(
+        &state,
+        Ok(WatchAttentionArgs {
+            space_id: None,
+            timeout_seconds: Some(30),
+        }),
+    ));
+    let waiting = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let pending = futures::poll!(&mut watch).is_pending();
+            if pending && state.command_permits.available_permits() == capacity {
+                return;
+            }
+            assert!(pending, "watch returned before entering its wait");
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(
+        waiting.is_ok(),
+        "watch held a command permit across its wait"
+    );
+    let _pool = state
+        .command_permits
+        .try_acquire_many(capacity as u32)
+        .expect("a waiting watch must not occupy the command pool");
+    drop(watch);
+}
+
+#[tokio::test]
+async fn watch_attention_fails_fast_when_the_command_pool_is_full() {
+    let (state, _home) = watch_state();
+    let _pool = state
+        .command_permits
+        .try_acquire_many(state.command_permits.available_permits() as u32)
+        .unwrap();
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        watch_attention(
+            &state,
+            Ok(WatchAttentionArgs {
+                space_id: None,
+                timeout_seconds: Some(30),
+            }),
+        ),
+    )
+    .await
+    .expect("a full command pool must not make the watch wait")
+    .expect_err("baseline cannot poll without a command permit");
+    assert!(error.contains("not accepting new commands"), "{error}");
 }

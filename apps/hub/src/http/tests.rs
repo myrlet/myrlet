@@ -115,7 +115,7 @@ async fn mcp_rechecks_authority_and_shutdown_after_reading_the_body() {
 const WATCH: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"myrlet_watch_attention","arguments":{"timeout_seconds":60}}}"#;
 
 #[tokio::test]
-async fn mcp_watch_keeps_the_last_permit_until_cancellation() {
+async fn mcp_watch_does_not_hold_the_command_permit_while_waiting() {
     use axum::extract::State;
     let (state, headers, _) = mcp_admin().await;
     let _other = state
@@ -127,12 +127,27 @@ async fn mcp_watch_keeps_the_last_permit_until_cancellation() {
         headers.clone(),
         Body::from(WATCH),
     ));
-    assert!(futures::poll!(&mut watch).is_pending());
+    let waiting = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let pending = futures::poll!(&mut watch).is_pending();
+            if pending && state.command_permits.available_permits() == 1 {
+                return;
+            }
+            assert!(pending, "watch returned before entering its wait");
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(
+        waiting.is_ok(),
+        "watch kept the last command permit while waiting"
+    );
     let ping = Body::from(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#);
     let response = mcp::post_mcp(State(state.clone()), headers, ping).await;
-    assert_eq!(
+    assert_ne!(
         response.status(),
-        axum::http::StatusCode::SERVICE_UNAVAILABLE
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        "a waiting watch must leave a command permit for other commands"
     );
     drop(watch);
     assert_eq!(state.command_permits.available_permits(), 1);

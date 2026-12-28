@@ -188,11 +188,12 @@ where
     }
 }
 
-/// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
-pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
-    body: Body,
-    max_bytes: usize,
-) -> Result<T, ApiError> {
+/// Buffer one bounded body without decoding it or taking a command permit.
+///
+/// Unauthenticated routes that must not occupy the global command pool during a slow
+/// read (pairing) call this directly, then [`decode_json`] and [`run_bounded`] only for
+/// the store write.
+pub(crate) async fn read_bounded(body: Body, max_bytes: usize) -> Result<Vec<u8>, ApiError> {
     let mut stream = body.into_data_stream();
     let mut buffer = Vec::new();
     while let Some(chunk) = stream.next().await {
@@ -203,6 +204,15 @@ pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
         }
         buffer.extend_from_slice(&chunk);
     }
+    Ok(buffer)
+}
+
+/// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
+pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
+    body: Body,
+    max_bytes: usize,
+) -> Result<T, ApiError> {
+    let buffer = read_bounded(body, max_bytes).await?;
     decode_json(&buffer)
 }
 
@@ -211,16 +221,7 @@ pub(crate) async fn read_optional_bounded_json<T: DeserializeOwned + Default>(
     body: Body,
     max_bytes: usize,
 ) -> Result<T, ApiError> {
-    let mut stream = body.into_data_stream();
-    let mut buffer = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|_| ApiError::bad_request("the request body could not be read"))?;
-        if buffer.len() + chunk.len() > max_bytes {
-            return Err(ApiError::payload_too_large());
-        }
-        buffer.extend_from_slice(&chunk);
-    }
+    let buffer = read_bounded(body, max_bytes).await?;
     if buffer.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
@@ -228,7 +229,7 @@ pub(crate) async fn read_optional_bounded_json<T: DeserializeOwned + Default>(
 }
 
 /// Decode one already-bounded JSON request body.
-fn decode_json<T: DeserializeOwned>(buffer: &[u8]) -> Result<T, ApiError> {
+pub(crate) fn decode_json<T: DeserializeOwned>(buffer: &[u8]) -> Result<T, ApiError> {
     match serde_json::from_slice(buffer) {
         Ok(value) => Ok(value),
         Err(error) => {
