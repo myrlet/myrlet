@@ -36,6 +36,65 @@ fn worker_online(admin: &Cli<'_>, worker_id: &str) -> bool {
         .any(|worker| worker["workerId"].as_str() == Some(worker_id) && worker["online"] == true)
 }
 
+/// The daemons bridge dependency logs to tracing. Even TRACE must not print the
+/// serialized upgrade request (Authorization) or wire frames (welcome token).
+#[test]
+fn wire_tracing_keeps_session_credentials_private() {
+    use crate::harness::{
+        free_port, hub_url, prepare_seeded_home, shutdown, write_hub_yaml, ChildGuard,
+    };
+    use std::io::{BufRead, BufReader};
+
+    let (hub, worker, myrlet) = binaries();
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let start = |bin: &Path, marker: &'static str| {
+        let mut child = ChildGuard(
+            Command::new(bin)
+                .env("MYRLET_HOME", home)
+                .env(SHARED_BOUNDARY.0, SHARED_BOUNDARY.1)
+                .env("RUST_LOG", "hub=info,worker=info,tungstenite=trace")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let output = child.0.stdout.take().unwrap();
+        let (ready, started) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            let mut private = true;
+            for line in BufReader::new(output).lines() {
+                let line = line.unwrap();
+                private &= !line.to_lowercase().contains("authorization: bearer")
+                    && !line.contains("connectionId")
+                    && !line.contains("payload: 0x");
+                if line.contains(marker) {
+                    let _ = ready.try_send(());
+                }
+            }
+            private
+        });
+        started.recv_timeout(Duration::from_secs(10)).expect(marker);
+        (child, reader)
+    };
+    let port = free_port();
+    let url = hub_url(port);
+    write_hub_yaml(home, port);
+    prepare_seeded_home(home, &url);
+    let (mut server, hub_logs) = start(&hub, "myrlet hub listening");
+    enroll_and_pair(&cli(&myrlet, home, &url), &worker, home, &url);
+    protocol::write_private_file_atomic(
+        &home.join("worker/worker.yaml"),
+        format!("hub: '{url}'\nslots: 0\nexecutors: []\n").as_bytes(),
+    )
+    .unwrap();
+    let (mut client, worker_logs) = start(&worker, "worker session established");
+    shutdown(&mut client.0, "worker");
+    shutdown(&mut server.0, "hub");
+    assert!(worker_logs.join().unwrap(), "Worker exposed wire data");
+    assert!(hub_logs.join().unwrap(), "Hub exposed wire data");
+}
+
 fn raw_cli(
     bin: &Path,
     home: &Path,

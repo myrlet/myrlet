@@ -579,12 +579,16 @@ async fn all_targets_share_a_bounded_delivery_budget_before_spawn() {
         .try_acquire_many(super::MAX_IN_FLIGHT as u32)
         .unwrap();
     let first = Arc::new(occurrence(EventName::WorkerOffline, json!({}), now));
-    dispatcher.fan_out(first.clone()).await;
+    let mut deliveries = tokio::task::JoinSet::new();
+    dispatcher.fan_out(first.clone(), &mut deliveries).await;
     assert_eq!(dispatcher.pending.available_permits(), 0);
     let excess = Arc::new(occurrence(EventName::WorkerOffline, json!({}), now + 1));
-    tokio::time::timeout(Duration::from_secs(2), dispatcher.fan_out(excess))
-        .await
-        .expect("overload drops work without waiting for capacity");
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        dispatcher.fan_out(excess, &mut deliveries),
+    )
+    .await
+    .expect("overload drops work without waiting for capacity");
     drop(slots);
     let _returned =
         tokio::time::timeout(Duration::from_secs(2), dispatcher.pending.acquire_many(3))
@@ -636,7 +640,20 @@ async fn retry_backoff_holds_delivery_budget_but_releases_http_slot() {
         super::QUEUE_DEPTH - 1
     );
     drop(idle);
+    let pending = dispatcher.pending.clone();
     running.stop().await;
+    assert_eq!(pending.available_permits(), super::QUEUE_DEPTH);
+}
+
+#[tokio::test]
+async fn a_dispatcher_started_during_shutdown_does_not_wait_for_another_signal() {
+    let dispatcher = Arc::new(Webhooks::new(
+        vec![],
+        Arc::new(HubStore::open_in_memory().unwrap()),
+        McpConfig::default(),
+    ));
+    let (_tx, signal) = watch::channel(true);
+    assert!(futures::poll!(Box::pin(dispatcher.run(signal))).is_ready());
 }
 
 #[tokio::test]

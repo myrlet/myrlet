@@ -24,7 +24,7 @@ use crate::error::ApiError;
 use crate::state::HubState;
 
 /// The authenticated Remote MCP caller identity.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) enum McpCaller {
     AdminBearer {
         credential_id: String,
@@ -79,20 +79,6 @@ impl McpCaller {
             McpMode::ReadOnly
         } else {
             mode
-        }
-    }
-
-    /// Credential proof for a Worker bearer, or `None` for Admin/OAuth callers.
-    pub(crate) fn worker_proof(&self) -> Option<store::access::WorkerProof> {
-        match self {
-            Self::Worker {
-                worker_id,
-                credential,
-            } => Some(store::access::WorkerProof::new(
-                worker_id.clone(),
-                credential,
-            )),
-            Self::AdminBearer { .. } | Self::OAuth(_) => None,
         }
     }
 }
@@ -161,9 +147,30 @@ pub(crate) fn worker_live_connection_error() -> ApiError {
     )
 }
 
+/// Never carry stale authority across a slow request body or a previous long poll.
+pub(crate) async fn revalidate_mode(
+    state: &HubState,
+    headers: &HeaderMap,
+    caller: &McpCaller,
+    mode: McpMode,
+) -> Result<McpMode, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    let current = state.runtime_settings().await?;
+    if authenticate(state, headers, &current).await? != *caller {
+        return Err(ApiError::unauthorized());
+    }
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    Ok(current.mcp_mode.value.min(mode))
+}
+
 /// Serialize incrementally under the shared budget. None means notifications only.
 pub(crate) async fn handle_message(
     state: &HubState,
+    headers: &HeaderMap,
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
@@ -176,12 +183,29 @@ pub(crate) async fn handle_message(
         other => (false, vec![other]),
     };
     let mut responses = protocol::McpResponses::new(batch);
-    for entry in entries {
+    for (index, entry) in entries.into_iter().enumerate() {
         if !responses.can_dispatch() {
             if let Some(id) = protocol::mcp_reply_id(&entry) {
                 responses.skip(id);
             }
-        } else if let Some(response) = handle_single(state, caller, mode, entry).await {
+            continue;
+        }
+        // The HTTP handler checked the first item. A previous call can wait for
+        // hours; recheck before dispatch without discarding earlier receipts.
+        let effective = if index == 0 {
+            mode
+        } else {
+            match revalidate_mode(state, headers, caller, mode).await {
+                Ok(mode) => mode,
+                Err(error) => {
+                    if let Some(id) = protocol::mcp_reply_id(&entry) {
+                        responses.push(error_response(id, -32603, error.client_message()));
+                    }
+                    continue;
+                }
+            }
+        };
+        if let Some(response) = handle_single(state, caller, effective, entry).await {
             responses.push(response);
         }
     }

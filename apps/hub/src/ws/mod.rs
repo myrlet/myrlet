@@ -15,6 +15,7 @@ use protocol::{
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
+use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
 use crate::auth::require_worker;
@@ -30,9 +31,21 @@ mod replay;
 
 const HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
 
-/// Read the next inbound frame, if the peer is still connected.
+/// Keep tungstenite's raw TRACE payloads (including connection tokens and Task
+/// inputs) out of the daemon's tracing bridge. Scope this to socket I/O polls.
 pub(super) async fn next_message(socket: &mut WebSocket) -> Option<Result<Message, axum::Error>> {
-    futures::StreamExt::next(socket).await
+    futures::StreamExt::next(socket)
+        .with_subscriber(tracing::Dispatch::none())
+        .await
+}
+
+async fn write_message<S: futures::Sink<Message> + Unpin>(
+    socket: &mut S,
+    message: Message,
+) -> Result<(), S::Error> {
+    futures::SinkExt::send(socket, message)
+        .with_subscriber(tracing::Dispatch::none())
+        .await
 }
 
 /// A stalled send must not keep a session online past its lease.
@@ -42,7 +55,7 @@ async fn send_message(
     deadline: tokio::time::Instant,
 ) -> bool {
     matches!(
-        tokio::time::timeout_at(deadline, futures::SinkExt::send(socket, message)).await,
+        tokio::time::timeout_at(deadline, write_message(socket, message)).await,
         Ok(Ok(()))
     )
 }
@@ -117,7 +130,13 @@ pub fn encode_hub_frame<T: Serialize>(
 }
 
 async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: WebSocket) {
-    let hello = match read_hello(&mut socket, &worker_id).await {
+    let mut shutdown = state.shutdown_signal();
+    let hello = tokio::select! {
+        biased;
+        _ = shutdown.wait_for(|stopping| *stopping) => return,
+        hello = read_hello(&mut socket, &worker_id) => hello,
+    };
+    let hello = match hello {
         Ok(hello) => hello,
         Err(reason) => {
             tracing::warn!(%worker_id, reason, "worker.hello rejected");
@@ -139,6 +158,9 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
     // the previous sender closes that socket's queue, so its lease loop ends and closes.
     {
         let fence = state.fence(&worker_id).await;
+        if state.is_shutting_down() {
+            return;
+        }
         let admitted = matches!(
             state.store.authenticate_worker(token).await,
             Ok(authenticated) if authenticated.worker_id == worker_id
@@ -161,13 +183,15 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
                 return;
             }
         };
-        state.install_connection(
+        if !state.install_connection(
             worker_id.clone(),
             LiveWorker {
                 connection_id: connection_id.clone(),
                 tx,
             },
-        );
+        ) {
+            return;
+        }
         // Publish the inventory hint only after this session is installed, so a subscriber
         // refreshing on it already reads the Worker as online.
         state.publish_event(inventory_event);

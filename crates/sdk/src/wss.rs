@@ -21,6 +21,7 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{client_async_with_config, WebSocketStream};
+use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
 
 use crate::tls;
@@ -124,8 +125,9 @@ pub async fn connect(
         .as_str()
         .into_client_request()
         .map_err(|error| WssError::Handshake(error.to_string()))?;
-    let bearer =
+    let mut bearer =
         HeaderValue::from_str(&format!("Bearer {credential}")).map_err(|_| WssError::Credential)?;
+    bearer.set_sensitive(true);
     request.headers_mut().insert("Authorization", bearer);
     // Bound the receive transport to the same cap the protocol checks, so the library never
     // buffers a default 64 MiB message before the Worker can reject it.
@@ -134,7 +136,11 @@ pub async fn connect(
         max_frame_size: Some(MAX_WS_FRAME_BYTES),
         ..WebSocketConfig::default()
     };
+    // tungstenite traces the serialized request (including Authorization) and raw
+    // frames (including the welcome token). Header sensitivity alone cannot redact
+    // wire bytes. Silence only the I/O polls, not the caller or other runtime tasks.
     let (socket, _response) = client_async_with_config(request, stream, Some(config))
+        .with_subscriber(tracing::Dispatch::none())
         .await
         .map_err(|error| WssError::Handshake(error.to_string()))?;
     Ok(socket)
@@ -176,7 +182,10 @@ pub async fn send<T: Serialize>(
     envelope: &WorkerWireEnvelope<T>,
 ) -> Result<(), WssError> {
     let lease = std::time::Duration::from_millis(protocol::LEASE_TTL_MS);
-    tokio::time::timeout(lease, sink.send(encode(envelope)?))
+    let send = sink
+        .send(encode(envelope)?)
+        .with_subscriber(tracing::Dispatch::none());
+    tokio::time::timeout(lease, send)
         .await
         .map_err(|_| WssError::Transport("worker frame write timed out".into()))?
         .map_err(|error| WssError::Transport(error.to_string()))
@@ -190,19 +199,24 @@ pub async fn send_and_close<T: Serialize>(
     budget: std::time::Duration,
 ) -> Result<(), WssError> {
     let frame = encode(envelope)?;
-    tokio::time::timeout(budget, async {
+    let close = async {
         sink.feed(frame).await?;
         sink.close().await
-    })
-    .await
-    .map_err(|_| WssError::Transport("worker session close timed out".into()))?
-    .map_err(|error| WssError::Transport(error.to_string()))
+    };
+    tokio::time::timeout(budget, close.with_subscriber(tracing::Dispatch::none()))
+        .await
+        .map_err(|_| WssError::Transport("worker session close timed out".into()))?
+        .map_err(|error| WssError::Transport(error.to_string()))
 }
 
 /// Read the next envelope, skipping control frames. `None` means the stream closed.
 pub async fn next(source: &mut HubSource) -> Result<Option<WorkerWireEnvelope<Value>>, WssError> {
     loop {
-        match source.next().await {
+        match source
+            .next()
+            .with_subscriber(tracing::Dispatch::none())
+            .await
+        {
             Some(Ok(message)) => {
                 let closed = matches!(&message, Message::Close(_));
                 if let Some(envelope) = decode(message)? {

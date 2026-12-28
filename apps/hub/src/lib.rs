@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use store::HubStore;
 use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
 
 pub use config::HubConfig;
 pub use error::ConfigError;
@@ -50,6 +51,26 @@ pub enum HubError {
     Background { task: &'static str, reason: String },
 }
 
+/// Dropping `serve` must not detach listeners or timers past the data-root lock.
+struct Background<'a> {
+    state: &'a HubState,
+    admin: JoinHandle<()>,
+    wakeup: JoinHandle<()>,
+    maintenance: JoinHandle<()>,
+    webhooks: JoinHandle<()>,
+}
+
+impl Drop for Background<'_> {
+    fn drop(&mut self) {
+        self.state.begin_shutdown();
+        self.admin.abort();
+        self.wakeup.abort();
+        self.maintenance.abort();
+        self.webhooks.abort();
+        local_admin::remove_socket(&self.state.config.home);
+    }
+}
+
 /// Take the single-instance lock, then open the Hub store and serve until
 /// `SIGTERM` / `SIGINT` completes a bounded drain.
 pub async fn serve(config: HubConfig) -> Result<(), HubError> {
@@ -60,17 +81,19 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
         .reconcile_artifacts(config.home.hub_artifacts_dir(), state::now_ms())
         .await?;
     let state = HubState::new(config.clone(), Arc::new(store));
-    // Local Root is available only after the instance lock is held, and lives beside the
-    // Hub rather than on any TCP listener.
-    let _admin_socket = local_admin::spawn_admin_socket(state.clone())?;
+    // Finish fallible TCP setup before spawning the local Root listener.
     let listener = TcpListener::bind(config.bind_addr).await?;
     // Report the address the kernel actually assigned, so tests and operators using a
     // wildcard or port-0 `bindAddr` can discover the listening endpoint from the log.
     let bound = listener.local_addr()?;
+    let mut tasks = Background {
+        state: &state,
+        admin: local_admin::spawn_admin_socket(state.clone())?,
+        wakeup: wakeup::spawn_wakeup_loop(&state),
+        maintenance: maintenance::spawn_maintenance(&state),
+        webhooks: spawn_webhook_loop(&state),
+    };
     tracing::info!(bind = %bound, "myrlet hub listening");
-    let mut wakeup = wakeup::spawn_wakeup_loop(&state);
-    let mut maintenance = maintenance::spawn_maintenance(&state);
-    let mut webhooks = spawn_webhook_loop(&state);
     let mut shutdown = state.shutdown_signal();
     let server = std::future::IntoFuture::into_future(
         axum::serve(listener, build_router(state.clone())).with_graceful_shutdown(async move {
@@ -78,18 +101,23 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
         }),
     );
     tokio::pin!(server);
-    let result = tokio::select! {
+    tokio::select! {
         result = &mut server => result.map_err(HubError::from),
-        result = &mut wakeup => Err(background_failure("wakeup", result)),
-        result = &mut maintenance => Err(background_failure("maintenance", result)),
-        result = &mut webhooks => Err(background_failure("webhooks", result)),
+        result = &mut tasks.admin => Err(background_failure("local admin", result)),
+        result = &mut tasks.wakeup => Err(background_failure("wakeup", result)),
+        result = &mut tasks.maintenance => Err(background_failure("maintenance", result)),
+        result = &mut tasks.webhooks => Err(background_failure("webhooks", result)),
         () = wait_for_signal() => {
             let timeout = Duration::from_millis(state.config.shutdown_timeout_ms);
             state.begin_shutdown();
-            for worker_id in state.online_map() {
-                state.disconnect_worker(&worker_id);
-            }
-            match tokio::time::timeout(timeout, server).await {
+            let drain = async {
+                let (result, _, _, _, _) = tokio::join!(
+                    server, &mut tasks.admin, &mut tasks.wakeup,
+                    &mut tasks.maintenance, &mut tasks.webhooks
+                );
+                result
+            };
+            match tokio::time::timeout(timeout, drain).await {
                 Ok(result) => result.map_err(HubError::from),
                 Err(_) => {
                     tracing::warn!("Hub drain deadline reached, outstanding requests may be incomplete");
@@ -97,14 +125,7 @@ pub async fn serve(config: HubConfig) -> Result<(), HubError> {
                 }
             }
         }
-    };
-    // Server or background failures also end the timers before releasing the data lock.
-    state.begin_shutdown();
-    maintenance.abort();
-    wakeup.abort();
-    webhooks.abort();
-    local_admin::remove_socket(&state.config.home);
-    result
+    }
 }
 
 /// Turn an unexpected background-task exit into a serving error.
@@ -161,6 +182,37 @@ async fn wait_for_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cancelling_serve_removes_the_local_admin_socket_before_unlock() {
+        let home = tempfile::tempdir().unwrap();
+        let mut config = HubConfig::load(Some(home.path())).unwrap();
+        config.bind_addr = "127.0.0.1:0".parse().unwrap();
+        let socket = config.home.hub_admin_socket();
+        let lock = config.home.hub_lock();
+        let mut serving = Box::pin(serve(config));
+        tokio::select! {
+            result = &mut serving => panic!("early exit: {result:?}"),
+            _ = async { while !socket.exists() { tokio::task::yield_now().await; } } => {}
+            _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("listener not ready"),
+        }
+        drop(serving);
+        assert!(!socket.exists());
+        let _lock = protocol::InstanceLock::acquire(&lock).unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_tcp_bind_does_not_leave_a_local_admin_listener() {
+        let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let mut config = HubConfig::load(Some(home.path())).unwrap();
+        config.bind_addr = occupied.local_addr().unwrap();
+        let socket = config.home.hub_admin_socket();
+        assert!(
+            matches!(serve(config).await, Err(HubError::Io(e)) if e.kind() == std::io::ErrorKind::AddrInUse)
+        );
+        assert!(!socket.exists());
+    }
 
     /// A background task that returns without a shutdown is still an unexpected exit, so
     /// supervision turns it into a serving error rather than silently dropping it.

@@ -29,6 +29,7 @@ use serde_json::Value;
 use sha2::Sha256;
 use store::{HubStore, StoredWebhook, StoredWebhookWithSecrets};
 use tokio::sync::{mpsc, watch, Mutex, OwnedSemaphorePermit, Semaphore};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 use crate::mcp::config::McpConfig;
@@ -174,16 +175,26 @@ impl Webhooks {
         let Some(mut rx) = self.rx.lock().await.take() else {
             return;
         };
-        loop {
-            tokio::select! {
-                biased;
-                _ = shutdown.changed() => break,
-                received = rx.recv() => {
-                    let Some(occurrence) = received else { break };
-                    self.fan_out(occurrence).await;
+        // Own every delivery, including permit waiters and retry timers. Dropping the
+        // dispatcher also aborts the set if the supervisor cancels us mid-lookup.
+        let mut deliveries = JoinSet::new();
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|stopping| *stopping) => {}
+            _ = async {
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = deliveries.join_next(), if !deliveries.is_empty() => {}
+                        received = rx.recv() => {
+                            let Some(occurrence) = received else { break };
+                            self.fan_out(occurrence, &mut deliveries).await;
+                        }
+                    }
                 }
-            }
+            } => {}
         }
+        deliveries.shutdown().await;
     }
 
     /// Bound fan-out across all targets, including jobs waiting for HTTP or in backoff.
@@ -199,7 +210,11 @@ impl Webhooks {
         permit
     }
 
-    async fn fan_out(self: &Arc<Self>, occurrence: Arc<EventOccurrence>) {
+    async fn fan_out(
+        self: &Arc<Self>,
+        occurrence: Arc<EventOccurrence>,
+        deliveries: &mut JoinSet<()>,
+    ) {
         let Ok(body) = occurrence.encode_webhook_body() else {
             tracing::warn!(
                 event = occurrence.data.event_name().as_str(),
@@ -228,7 +243,7 @@ impl Webhooks {
             let webhook = webhook.clone();
             let occurrence = occurrence.clone();
             let body = body.clone();
-            tokio::spawn(async move {
+            deliveries.spawn(async move {
                 let _pending = pending;
                 this.deliver_static(&webhook, &occurrence, &body).await;
             });
@@ -259,7 +274,7 @@ impl Webhooks {
             let this = self.clone();
             let occurrence = occurrence.clone();
             let body = body.clone();
-            tokio::spawn(async move {
+            deliveries.spawn(async move {
                 let _pending = pending;
                 this.deliver_static(&webhook, &occurrence, &body).await;
             });
@@ -286,7 +301,7 @@ impl Webhooks {
             let occurrence = occurrence.clone();
             let body = body.clone();
             let subscription_id = subscription.id;
-            tokio::spawn(async move {
+            deliveries.spawn(async move {
                 let _pending = pending;
                 this.deliver_dynamic(&subscription_id, &occurrence, &body)
                     .await;

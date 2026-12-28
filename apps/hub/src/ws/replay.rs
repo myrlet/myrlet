@@ -90,7 +90,7 @@ async fn close_after_replay_failure_within<S>(
         code: 1011,
         reason: "cancel replay failed".into(),
     }));
-    let _ = tokio::time::timeout(limit, futures::SinkExt::send(&mut *socket, close)).await;
+    let _ = tokio::time::timeout(limit, super::write_message(socket, close)).await;
 }
 
 /// Replay one `task.cancel` for each retained Task whose cancellation is still unacknowledged.
@@ -159,7 +159,7 @@ where
             else {
                 continue;
             };
-            futures::SinkExt::send(&mut *socket, Message::Text(frame)).await?;
+            super::write_message(socket, Message::Text(frame)).await?;
         }
         Ok::<ReplayOutcome, ReplayError>(ReplayOutcome::Complete)
     };

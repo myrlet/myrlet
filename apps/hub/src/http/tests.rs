@@ -32,6 +32,174 @@ fn live(connection_id: &str) -> LiveWorker {
     }
 }
 
+async fn mcp_admin() -> (HubState, HeaderMap, String) {
+    let mut state = state();
+    state.config.mcp.enabled = true;
+    state.config.mcp.allow_admin_token = true;
+    let (admin, _) = state
+        .store
+        .issue_admin_credential(protocol::now_ms())
+        .await
+        .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        format!("Bearer {}", admin.credential).parse().unwrap(),
+    );
+    (state, headers, admin.credential_id)
+}
+
+#[tokio::test]
+async fn mcp_body_obeys_command_capacity_after_authentication() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    let (state, headers, _) = mcp_admin().await;
+    let _all = state
+        .command_permits
+        .try_acquire_many(state.command_permits.available_permits() as u32)
+        .unwrap();
+    for (headers, expected) in [
+        (HeaderMap::new(), StatusCode::UNAUTHORIZED),
+        (headers, StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let response = mcp::post_mcp(State(state.clone()), headers, Body::empty()).await;
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
+async fn mcp_cancellation_returns_the_body_permit() {
+    let (state, headers, _) = mcp_admin().await;
+    let capacity = state.command_permits.available_permits();
+    let body = Body::from_stream(futures::stream::pending::<Result<String, std::io::Error>>());
+    let mut request = Box::pin(mcp::post_mcp(
+        axum::extract::State(state.clone()),
+        headers,
+        body,
+    ));
+    assert!(futures::poll!(&mut request).is_pending());
+    assert_eq!(state.command_permits.available_permits(), capacity - 1);
+    drop(request);
+    assert_eq!(state.command_permits.available_permits(), capacity);
+}
+
+#[tokio::test]
+async fn mcp_rechecks_authority_and_shutdown_after_reading_the_body() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    for revoke in [true, false] {
+        let (state, headers, credential) = mcp_admin().await;
+        let during_read = state.clone();
+        let body = Body::from_stream(futures::stream::once(async move {
+            if revoke {
+                during_read
+                    .store
+                    .revoke_admin_credential(credential, None, protocol::now_ms())
+                    .await
+                    .unwrap();
+            } else {
+                during_read.begin_shutdown();
+            }
+            Ok::<_, std::io::Error>(r#"{"jsonrpc":"2.0","method":"ping","id":1}"#)
+        }));
+        let response = mcp::post_mcp(State(state), headers, body).await;
+        if revoke {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(response.headers().contains_key("www-authenticate"));
+        } else {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+}
+
+const WATCH: &str = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"myrlet_watch_attention","arguments":{"timeout_seconds":60}}}"#;
+
+#[tokio::test]
+async fn mcp_watch_keeps_the_last_permit_until_cancellation() {
+    use axum::extract::State;
+    let (state, headers, _) = mcp_admin().await;
+    let _other = state
+        .command_permits
+        .try_acquire_many((state.command_permits.available_permits() - 1) as u32)
+        .unwrap();
+    let mut watch = Box::pin(mcp::post_mcp(
+        State(state.clone()),
+        headers.clone(),
+        Body::from(WATCH),
+    ));
+    assert!(futures::poll!(&mut watch).is_pending());
+    let ping = Body::from(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#);
+    let response = mcp::post_mcp(State(state.clone()), headers, ping).await;
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(watch);
+    assert_eq!(state.command_permits.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn mcp_batch_keeps_prior_receipts_but_stops_writes_after_shutdown_or_revocation() {
+    use axum::extract::State;
+    use serde_json::{json, Value};
+    for revoke in [false, true] {
+        let (mut state, headers, credential) = mcp_admin().await;
+        state.config.mcp.mode = protocol::McpMode::Full;
+        let capacity = state.command_permits.available_permits();
+        let gate = state.space_message_idempotency_gate("admin", "first").await;
+        let first = if revoke {
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name":"myrlet_chat_post","arguments":{"space_id":"general","message":"hi","idempotency_key":"first"}
+            }})
+        } else {
+            serde_json::from_str(WATCH).unwrap()
+        };
+        let batch = json!([first, {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"myrlet_submit_task","arguments":{"title":"must not run","prompt":"no"}
+        }}]);
+        let mut request = Box::pin(mcp::post_mcp(
+            State(state.clone()),
+            headers,
+            Body::from(batch.to_string()),
+        ));
+        assert!(futures::poll!(&mut request).is_pending());
+        if revoke {
+            state
+                .store
+                .revoke_admin_credential(credential, None, protocol::now_ms())
+                .await
+                .unwrap();
+        } else {
+            state.begin_shutdown();
+        }
+        drop(gate);
+        let response = tokio::time::timeout(Duration::from_secs(3), request)
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let replies: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(replies[0]["id"], 1);
+        assert!(replies[0]["result"].is_object());
+        if revoke {
+            assert!(replies[0]["result"].get("isError").is_none());
+        }
+        assert_eq!(
+            state
+                .store
+                .list_tasks(Default::default())
+                .await
+                .unwrap()
+                .total_tasks,
+            0
+        );
+        assert_eq!(replies[1]["id"], 2);
+        assert!(replies[1]["error"].is_object());
+        assert_eq!(state.command_permits.available_permits(), capacity);
+    }
+}
+
 /// Whether an `ApiError` is the `409 StaleWrite` a superseded connection receives.
 fn is_stale_write<T>(result: Result<T, ApiError>) -> bool {
     matches!(

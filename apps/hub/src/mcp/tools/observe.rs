@@ -22,6 +22,12 @@ pub(super) async fn watch_attention(
     args: Result<WatchAttentionArgs, String>,
 ) -> Result<String, String> {
     let (space, timeout) = args?.into_parts()?;
+    // A watch can keep a subscription and poll the Store for up to a day. Borrow
+    // the existing command slot until the watch returns or the caller disconnects.
+    let _permit = state
+        .command_permits
+        .try_acquire()
+        .map_err(|_| api(crate::error::ApiError::service_unavailable()))?;
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut shutdown = state.shutdown_signal();
     // Subscribe before reading the baseline so a burst right after the baseline is captured.
