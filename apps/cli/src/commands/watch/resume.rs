@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::{runtime, Backoff, TARGET_POLL_INTERVAL};
+use super::{runtime, Backoff};
 use crate::output::{
     WatchCondition, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
     WatchWorkerEventKind,
@@ -524,7 +524,7 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
         let mut stream = match opened {
             Ok(stream) => stream,
             Err(error) if error.is_retryable() => {
-                tokio::time::sleep(backoff.take()).await;
+                tokio::time::sleep(backoff.next_delay()).await;
                 continue;
             }
             Err(error) => {
@@ -567,7 +567,7 @@ async fn pump(client: Client, tx: mpsc::Sender<ResumeMessage>, state: Arc<Mutex<
         if delivered {
             backoff.reset();
         }
-        tokio::time::sleep(backoff.take()).await;
+        tokio::time::sleep(backoff.next_delay()).await;
     }
 }
 
@@ -597,12 +597,6 @@ fn stop_permanently(state: &Arc<Mutex<ResumeState>>, error: &ClientError) {
 pub(super) enum Check<T> {
     Resolved(T),
     Unresolved,
-}
-
-/// A bounded time budget for one resumed-event authoritative check.
-pub(super) fn check_end(deadline: Option<Instant>) -> Instant {
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    deadline.map_or(interval_end, |deadline| deadline.min(interval_end))
 }
 
 /// Whether a lifecycle hint is the report that actually entered the terminal `failed` state.
@@ -833,8 +827,7 @@ impl ResumeInboxScan {
         client: &Client,
         deadline: Option<Instant>,
     ) -> Result<InboxScanStep, CliError> {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+        let end = super::poll_end(deadline);
         if Instant::now() >= end {
             return Ok(
                 if deadline.is_some_and(|deadline| Instant::now() >= deadline) {

@@ -26,6 +26,18 @@ pub(crate) fn claim_conflict(task_id: &str, body: &[u8]) -> Result<(), ReportErr
     }
 }
 
+/// One Hub error response rendered with its stable code and offending field when present.
+fn response_message(status: u16, code: Option<&str>, field: Option<&str>, message: &str) -> String {
+    let mut text = match code {
+        Some(code) => format!("Hub responded with status {status} ({code}): {message}"),
+        None => format!("Hub responded with status {status}: {message}"),
+    };
+    if let Some(field) = field {
+        text.push_str(&format!("\nfield: {field}"));
+    }
+    text
+}
+
 /// Stable Hub code for a claim whose complete Context exceeds the budget.
 const CONTEXT_TOO_LARGE: &str = "ContextSnapshotTooLarge";
 
@@ -46,7 +58,7 @@ pub enum ReportError {
     /// Retrying the same request cannot fix a malformed body, and the connection is fine.
     #[error("Hub reply could not be decoded: {0}")]
     Decode(String),
-    #[error("Hub responded with status {status}: {message}")]
+    #[error("{}", response_message(*status, code.as_deref(), field.as_deref(), message))]
     Response {
         status: u16,
         /// Stable `error` code from the Hub error body, when parseable.
@@ -125,6 +137,30 @@ mod tests {
             claim_conflict("BXEGG8W34WTZTRM8", br#"{"error":"StaleWrite","message":"m"}"#),
             Err(ReportError::StaleWrite(task)) if task == "BXEGG8W34WTZTRM8"
         ));
+    }
+
+    #[test]
+    fn hub_response_errors_keep_the_code_and_field_in_their_message() {
+        let with_detail = ReportError::Response {
+            status: 400,
+            code: Some("InvalidInput".to_owned()),
+            field: Some("sourceRoundNumber".to_owned()),
+            message: "must be positive".to_owned(),
+        };
+        assert_eq!(
+            with_detail.to_string(),
+            "Hub responded with status 400 (InvalidInput): must be positive\nfield: sourceRoundNumber"
+        );
+        let plain = ReportError::Response {
+            status: 503,
+            code: None,
+            field: None,
+            message: "Hub returned HTTP 503".to_owned(),
+        };
+        assert_eq!(
+            plain.to_string(),
+            "Hub responded with status 503: Hub returned HTTP 503"
+        );
     }
 
     #[test]

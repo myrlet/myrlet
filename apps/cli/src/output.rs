@@ -61,9 +61,12 @@ pub use webhooks::{
     webhook_record, webhook_removed, webhook_test,
 };
 
+/// Write one JSON line. Serialize before writing so an unencodable value never leaves a
+/// partial line on the stream, and emit the value and terminator in one write.
 pub(crate) fn to_json<W: Write, T: Serialize>(out: &mut W, value: &T) -> io::Result<()> {
-    serde_json::to_writer(&mut *out, value).map_err(io::Error::other)?;
-    writeln!(out)
+    let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
+    line.push(b'\n');
+    out.write_all(&line)
 }
 
 pub(super) fn label<T: Serialize>(value: &T) -> String {
@@ -184,4 +187,56 @@ pub fn event_line<W: Write>(out: &mut W, event: &HubStreamEvent, as_json: bool) 
         "event {} #{} at {}",
         event.kind, event.event_seq, event.created_at_ms
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::ser::Error as _;
+
+    #[derive(Default)]
+    struct Recording {
+        writes: Vec<Vec<u8>>,
+    }
+
+    impl Write for Recording {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.writes.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Recording {
+        fn bytes(&self) -> Vec<u8> {
+            self.writes.iter().flatten().copied().collect()
+        }
+    }
+
+    struct Unencodable;
+
+    impl Serialize for Unencodable {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(S::Error::custom("cannot encode"))
+        }
+    }
+
+    #[test]
+    fn json_lines_are_written_in_one_newline_terminated_write() {
+        let mut out = Recording::default();
+        to_json(&mut out, &serde_json::json!({"value": 1})).expect("encode JSON");
+        assert_eq!(out.writes.len(), 1);
+        assert_eq!(out.bytes(), b"{\"value\":1}\n");
+    }
+
+    #[test]
+    fn an_unencodable_value_leaves_no_partial_line() {
+        let mut out = Recording::default();
+        assert!(to_json(&mut out, &Unencodable).is_err());
+        assert!(out.writes.is_empty());
+        assert!(out.bytes().is_empty());
+    }
 }

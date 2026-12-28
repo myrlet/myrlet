@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::time::Duration;
 
 use tokio::time::Instant;
 
@@ -69,7 +68,7 @@ async fn resume_any_step(
                 resume.resolve();
                 continue;
             };
-            let end = resume::check_end(deadline);
+            let end = super::poll_end(deadline);
             match resume::settled_task(client, &id, event.created_at_ms, end).await? {
                 Check::Unresolved => break,
                 Check::Resolved(None) => {
@@ -203,7 +202,7 @@ pub(super) async fn watch_any<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let deadline = super::deadline(timeout_seconds);
     let mut resume = ResumeDriver::spawn(
         client,
         cursor.after_event,
@@ -288,7 +287,7 @@ async fn wait_any<W: Write>(
                     watermark_ready = true;
                 }
                 Ok(WatermarkStep::Retry) => {
-                    next_watermark_at = Instant::now() + watermark_backoff.take();
+                    next_watermark_at = Instant::now() + watermark_backoff.next_delay();
                 }
                 Ok(WatermarkStep::TimedOut) | Err(CliError::Timeout) => {
                     watermark_timed_out = true;
@@ -470,7 +469,7 @@ async fn wait_any<W: Write>(
             }
             continue;
         }
-        if resume::pause_or_event(resume, deadline, backoff.take())
+        if resume::pause_or_event(resume, deadline, backoff.next_delay())
             .await
             .is_err()
         {

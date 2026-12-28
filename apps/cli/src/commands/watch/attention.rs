@@ -8,7 +8,6 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::time::Duration;
 
 use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
@@ -65,7 +64,7 @@ pub(crate) async fn decision(
     space: Option<SpaceId>,
     timeout_seconds: Option<u64>,
 ) -> Result<WatchDecision, CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let deadline = super::deadline(timeout_seconds);
     let mut sink = std::io::sink();
     run_attention(client, space, EventCursor::default(), deadline, &mut sink).await
 }
@@ -97,7 +96,7 @@ pub(super) async fn watch_attention<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let deadline = super::deadline(timeout_seconds);
     let result = run_attention(client, space, cursor, deadline, stderr).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
@@ -326,7 +325,7 @@ async fn wait_attention(
                     watermark_backoff.reset();
                 }
                 Ok(WatermarkStep::Retry) => {
-                    next_watermark_at = Instant::now() + watermark_backoff.take();
+                    next_watermark_at = Instant::now() + watermark_backoff.next_delay();
                 }
                 Ok(WatermarkStep::TimedOut) | Err(CliError::Timeout) => timed_out = true,
                 Err(error) => return Err(error),
@@ -514,7 +513,7 @@ async fn wait_attention(
             }
             continue;
         }
-        if resume::pause_or_event(resume, deadline, backoff.take())
+        if resume::pause_or_event(resume, deadline, backoff.next_delay())
             .await
             .is_err()
         {
@@ -599,7 +598,7 @@ async fn resume_attention_step(
                     resume.resolve();
                     continue;
                 };
-                let end = resume::check_end(deadline);
+                let end = super::poll_end(deadline);
                 match resume::failed_task(client, &task_id, end).await? {
                     Check::Unresolved => {
                         return Ok(finalize_pending_attention(state, resume, chats));
@@ -710,7 +709,7 @@ async fn resume_attention_step(
                     resume.resolve();
                     continue;
                 };
-                let end = resume::check_end(deadline);
+                let end = super::poll_end(deadline);
                 match resume::worker_events(client, &[worker_id], &[], end).await? {
                     Check::Unresolved => {
                         return Ok(finalize_pending_attention(state, resume, chats));
@@ -735,7 +734,7 @@ async fn resume_attention_step(
                     resume.resolve();
                     continue;
                 };
-                let end = resume::check_end(deadline);
+                let end = super::poll_end(deadline);
                 match resume::worker_events(client, &[], &[worker_id], end).await? {
                     Check::Unresolved => {
                         return Ok(finalize_pending_attention(state, resume, chats));

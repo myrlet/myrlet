@@ -5,7 +5,7 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::{SnapshotTaskSummary, TaskArchiveFilter, TaskListQuery};
 
-use super::{pause, runtime, Backoff, TARGET_POLL_INTERVAL};
+use super::{pause, runtime, Backoff};
 use crate::CliError;
 
 /// One bounded page read while walking the visible fleet.
@@ -35,8 +35,7 @@ impl TaskScan {
         client: &Client,
         deadline: Option<Instant>,
     ) -> Result<TaskStep, CliError> {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+        let end = super::poll_end(deadline);
         let query = TaskListQuery {
             archived: TaskArchiveFilter::Exclude,
             cursor: self.next_cursor.clone(),
@@ -79,8 +78,7 @@ pub(super) async fn next_watermark_step(
     client: &Client,
     deadline: Option<Instant>,
 ) -> Result<WatermarkStep, CliError> {
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    let end = super::poll_end(deadline);
     match tokio::time::timeout_at(end, client.stats()).await {
         Ok(Ok(stats)) => Ok(WatermarkStep::Ready(stats.generated_at_ms)),
         Ok(Err(error)) if error.is_retryable() => Ok(WatermarkStep::Retry),
@@ -104,7 +102,7 @@ pub(super) async fn hub_watermark(
         match next_watermark_step(client, deadline).await? {
             WatermarkStep::Ready(value) => return Ok(value),
             WatermarkStep::Retry => {
-                if pause(deadline, backoff.take()).await.is_err() {
+                if pause(deadline, backoff.next_delay()).await.is_err() {
                     return Err(CliError::Timeout);
                 }
             }

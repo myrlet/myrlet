@@ -6,20 +6,18 @@
 //! exponential backoff.
 
 use std::path::Path;
-use std::time::Duration;
 
 use client::Client;
 use protocol::mcp_notification_frame;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use worker_sdk::reconnect::Backoff;
 
 use super::super::credential::{self, CredentialSource, SelectedCredential};
 use super::super::Env;
 
 const EVENT_CHANNEL_CAPACITY: usize = 256;
-const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
-const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
 
 /// Owned credential-selection snapshot so the background task can outlive one `select!` turn.
 struct EventSource {
@@ -116,28 +114,6 @@ impl Drop for EventFeed {
     }
 }
 
-struct Backoff {
-    next: Duration,
-}
-
-impl Backoff {
-    fn new() -> Self {
-        Self {
-            next: INITIAL_RECONNECT_BACKOFF,
-        }
-    }
-
-    fn take(&mut self) -> Duration {
-        let delay = self.next;
-        self.next = (self.next * 2).min(MAX_RECONNECT_BACKOFF);
-        delay
-    }
-
-    fn reset(&mut self) {
-        self.next = INITIAL_RECONNECT_BACKOFF;
-    }
-}
-
 async fn pump(client: Client, tx: mpsc::Sender<Value>) {
     let mut backoff = Backoff::new();
     let mut after_event: Option<u64> = None;
@@ -149,7 +125,7 @@ async fn pump(client: Client, tx: mpsc::Sender<Value>) {
         let mut stream = match client.open_events(after_event, epoch.as_deref()).await {
             Ok(stream) => stream,
             Err(error) if error.is_retryable() => {
-                tokio::time::sleep(backoff.take()).await;
+                tokio::time::sleep(backoff.next_delay()).await;
                 continue;
             }
             // 401/403 and every other non-retryable failure silently degrade to tool-only mode.
@@ -177,7 +153,7 @@ async fn pump(client: Client, tx: mpsc::Sender<Value>) {
         if observed {
             backoff.reset();
         }
-        tokio::time::sleep(backoff.take()).await;
+        tokio::time::sleep(backoff.next_delay()).await;
     }
 }
 

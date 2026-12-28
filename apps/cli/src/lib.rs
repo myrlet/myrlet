@@ -18,12 +18,17 @@ pub enum CliError {
     Timeout,
 }
 
+/// Stable process exit codes owned by [`CliError`].
+const EXIT_RUNTIME: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+const EXIT_TIMEOUT: u8 = 8;
+
 impl CliError {
     pub fn exit_code(&self) -> u8 {
         match self {
-            CliError::Usage(_) => 2,
-            CliError::Runtime(_) => 1,
-            CliError::Timeout => 8,
+            CliError::Usage(_) => EXIT_USAGE,
+            CliError::Runtime(_) => EXIT_RUNTIME,
+            CliError::Timeout => EXIT_TIMEOUT,
         }
     }
 }
@@ -73,17 +78,13 @@ async fn run_with_io_inner<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
 /// without a second error line.
 fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
     let exit_code = error.exit_code();
-    let message = match error {
-        CliError::Usage(message) | CliError::Runtime(message) => message,
+    let (message, code) = match error {
+        CliError::Usage(message) => (message, "UsageError"),
+        CliError::Runtime(message) => (message, "RuntimeError"),
         CliError::Timeout => return ExitCode::from(exit_code),
     };
-    let message = output::sanitize_terminal(&message);
     if json {
-        let code = if exit_code == 2 {
-            "UsageError"
-        } else {
-            "RuntimeError"
-        };
+        // JSON escaping already neutralizes control characters; keep the value exact.
         let payload = serde_json::json!({
             "error": {
                 "code": code,
@@ -91,10 +92,9 @@ fn report<E: Write>(error: CliError, json: bool, stderr: &mut E) -> ExitCode {
                 "exitCode": exit_code,
             }
         });
-        let _ = serde_json::to_writer(&mut *stderr, &payload);
-        let _ = writeln!(stderr);
+        let _ = output::to_json(stderr, &payload);
     } else {
-        let _ = writeln!(stderr, "error: {message}");
+        let _ = writeln!(stderr, "error: {}", output::sanitize_terminal(&message));
     }
     ExitCode::from(exit_code)
 }
@@ -186,4 +186,59 @@ async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
         stderr,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_keep_stable_exit_codes() {
+        assert_eq!(CliError::Runtime("failed".into()).exit_code(), 1);
+        assert_eq!(CliError::Usage("bad flag".into()).exit_code(), 2);
+        assert_eq!(CliError::Timeout.exit_code(), 8);
+    }
+
+    #[test]
+    fn json_errors_are_one_structured_line_with_the_matching_code() {
+        let mut stderr = Vec::new();
+        let code = report(CliError::Usage("bad\u{1b} flag".into()), true, &mut stderr);
+        assert_eq!(code, ExitCode::from(2));
+        assert!(stderr.ends_with(b"\n"));
+        let payload: serde_json::Value = serde_json::from_slice(&stderr).expect("JSON error");
+        assert_eq!(payload["error"]["code"], "UsageError");
+        assert_eq!(payload["error"]["exitCode"], 2);
+        assert_eq!(
+            payload["error"]["message"], "bad\u{1b} flag",
+            "--json keeps the exact message and lets JSON escaping carry control characters"
+        );
+
+        let mut human = Vec::new();
+        assert_eq!(
+            report(CliError::Usage("bad\u{1b} flag".into()), false, &mut human),
+            ExitCode::from(2)
+        );
+        assert_eq!(
+            String::from_utf8(human).unwrap(),
+            "error: bad\u{FFFD} flag\n"
+        );
+
+        let mut stderr = Vec::new();
+        let code = report(CliError::Runtime("no Hub".into()), true, &mut stderr);
+        assert_eq!(code, ExitCode::from(1));
+        let payload: serde_json::Value = serde_json::from_slice(&stderr).expect("JSON error");
+        assert_eq!(payload["error"]["code"], "RuntimeError");
+        assert_eq!(payload["error"]["exitCode"], 1);
+    }
+
+    #[test]
+    fn a_watch_timeout_exits_8_without_another_error_line() {
+        let mut stderr = Vec::new();
+        for json in [false, true] {
+            stderr.clear();
+            let code = report(CliError::Timeout, json, &mut stderr);
+            assert_eq!(code, ExitCode::from(8));
+            assert!(stderr.is_empty(), "timeout wrote {stderr:?}");
+        }
+    }
 }

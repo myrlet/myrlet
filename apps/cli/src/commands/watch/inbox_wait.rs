@@ -1,7 +1,6 @@
 //! Inbox waits: the authoritative Inbox cursor poll behind `watch --until inbox`.
 
 use std::io::Write;
-use std::time::Duration;
 
 use client::Client;
 use protocol::{InboxCursor, InboxMessage, MAX_INBOX_LIMIT};
@@ -98,8 +97,7 @@ impl InboxWatch {
         client: &Client,
         deadline: Option<Instant>,
     ) -> Result<InboxStep, CliError> {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+        let end = super::poll_end(deadline);
         let read = tokio::time::timeout_at(
             end,
             client.list_messages(Some(MAX_INBOX_LIMIT as u8), self.scan_cursor.as_deref()),
@@ -172,7 +170,7 @@ pub(super) async fn watch_inbox<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let deadline = super::deadline(timeout_seconds);
     let result = wait_inbox(client, after, deadline).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
@@ -194,7 +192,7 @@ async fn wait_inbox(
         match step {
             InboxStep::TimedOut => return Ok(inbox.deadline_decision()),
             InboxStep::Retry => {
-                if pause(deadline, backoff.take()).await.is_err() {
+                if pause(deadline, backoff.next_delay()).await.is_err() {
                     return Ok(inbox.deadline_decision());
                 }
             }
