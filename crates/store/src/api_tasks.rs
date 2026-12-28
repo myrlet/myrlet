@@ -9,14 +9,14 @@
 use std::collections::{HashMap, HashSet};
 
 use protocol::{
-    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArtifactUploadReceipt,
-    CancelTaskRequest, CapabilityListResponse, ClaimNextRequest, ClaimTaskRequest,
-    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt, LifecycleReport,
-    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
-    RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskDefinition,
-    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord,
-    TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse,
-    WorkerId, WorkerMetricSampleRecord,
+    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, CancelTaskRequest,
+    CapabilityListResponse, ClaimNextRequest, ClaimTaskRequest, ClaimTaskResponse, GlobalSnapshot,
+    HubEventEnvelope, LifecycleReceipt, LifecycleReport, LinkRegistrationReceipt,
+    LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage, RoundResultReceipt,
+    RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskDefinition, TaskEligibility,
+    TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection,
+    TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse, WorkerId,
+    WorkerMetricSampleRecord,
 };
 
 use crate::access::Coordinator;
@@ -232,9 +232,6 @@ store_facade! {
     }
     require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
         crate::access::require_claimant(conn,&worker_id,&task_id)
-    }
-    publish_artifact(root:std::path::PathBuf,worker_id:WorkerId,task_id:TaskId,artifact_id:String,upload:deliverable::VerifiedArtifact,now_ms:i64) -> (ArtifactUploadReceipt,Option<HubEventEnvelope>) {
-        deliverable::publish(conn,&root,&worker_id,&task_id,&artifact_id,upload,now_ms)
     }
     delete_artifact(
         root: std::path::PathBuf,

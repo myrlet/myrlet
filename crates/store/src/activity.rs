@@ -40,9 +40,10 @@ fn serialize_item(item: &ActivityItem) -> Result<String, StoreError> {
 /// The canonical stored form of one item. `receivedAtMs` is a Hub-owned column, never part
 /// of the stored payload.
 fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
-    let original_payload_bytes = serialize_item(item)?.len() as u64;
     // Persistence guardrail: an older or buggy Worker may upload an unbounded tool output.
-    // Bound the preview before serializing so one row cannot exceed its stored size budget.
+    // Bound the preview before the first serialize so the writer does not encode the whole
+    // item twice. The original encoded size is measured only if non-preview fields still
+    // overflow and the omitted placeholder needs it.
     let mut bounded = item.clone();
     match &mut bounded.data {
         ActivityData::ToolCall(data) => data.bound_output_preview(),
@@ -56,13 +57,17 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
                 ActivityData::ToolCall(data) => data.original_output_bytes(),
                 _ => None,
             };
-            fit_tool_call_payload(bounded, original_payload_bytes, original_output_bytes)
+            fit_tool_call_payload(bounded, item, original_output_bytes)
         }
         ActivityData::Reasoning(_) if payload.len() > MAX_REASONING_PAYLOAD_BYTES => {
-            fit_reasoning_payload(bounded, original_payload_bytes)
+            fit_reasoning_payload(bounded, item)
         }
         _ => Ok(payload),
     }
+}
+
+fn original_encoded_len(item: &ActivityItem) -> Result<u64, StoreError> {
+    Ok(serialize_item(item)?.len() as u64)
 }
 
 /// Enforce [`MAX_TOOL_CALL_PAYLOAD_BYTES`] on the complete serialized `toolCall` item.
@@ -74,7 +79,7 @@ fn payload_json(item: &ActivityItem) -> Result<String, StoreError> {
 /// the original encoded byte count.
 fn fit_tool_call_payload(
     item: ActivityItem,
-    original_payload_bytes: u64,
+    original: &ActivityItem,
     original_output_bytes: Option<u64>,
 ) -> Result<String, StoreError> {
     let (min_raw, max_raw) = match &item.data {
@@ -124,7 +129,7 @@ fn fit_tool_call_payload(
         return Ok(payload);
     }
 
-    let mut omitted = omitted_placeholder(&item, original_payload_bytes);
+    let mut omitted = omitted_placeholder(original, original_encoded_len(original)?);
     let mut payload = serialize_item(&omitted)?;
     if payload.len() > MAX_TOOL_CALL_PAYLOAD_BYTES {
         omitted.source_type = None;
@@ -145,7 +150,7 @@ fn fit_tool_call_payload(
 /// encoded byte count.
 fn fit_reasoning_payload(
     item: ActivityItem,
-    original_payload_bytes: u64,
+    original: &ActivityItem,
 ) -> Result<String, StoreError> {
     let (min_raw, max_raw) = match &item.data {
         ActivityData::Reasoning(data) => (
@@ -192,7 +197,7 @@ fn fit_reasoning_payload(
 
     // Non-text fields alone exceed the budget: use the canonical omitted placeholder while
     // preserving the immutable provenance needed for attribution checks.
-    let mut omitted = omitted_placeholder(&item, original_payload_bytes);
+    let mut omitted = omitted_placeholder(original, original_encoded_len(original)?);
     let mut payload = serialize_item(&omitted)?;
     if payload.len() > MAX_REASONING_PAYLOAD_BYTES {
         omitted.source_type = None;
@@ -475,4 +480,70 @@ fn reasoning_preserves_summary_when_only_the_text_exceeds_the_budget() {
     };
     data.text = Some("text".repeat(100));
     assert_eq!(payload_json(&item).unwrap(), expected);
+}
+
+#[test]
+fn oversized_tool_output_is_previewed_before_it_is_serialized() {
+    let output = format!("HEAD{}TAIL", "x".repeat(80_000));
+    let original_len = output.len() as u64;
+    let item = ActivityItem::new(
+        4,
+        ActivityData::ToolCall(protocol::ToolCallData {
+            status: protocol::ActivityStatus::Completed,
+            duration_ms: None,
+            is_error: None,
+            progress: None,
+            name: "Bash".into(),
+            category: None,
+            input: None,
+            output: Some(output),
+            truncated: None,
+            original_bytes: None,
+        }),
+    );
+    let payload = payload_json(&item).unwrap();
+    assert!(payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES);
+    assert!(!payload.contains(&"x".repeat(80_000)));
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    let ActivityData::ToolCall(data) = stored.data else {
+        panic!("tool call");
+    };
+    let preview = data.output.expect("preview");
+    assert!(preview.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES);
+    assert!(preview.starts_with("HEAD") && preview.ends_with("TAIL"));
+    assert_eq!(preview.matches("[truncated ").count(), 1);
+    assert_eq!(data.truncated, Some(true));
+    assert_eq!(data.original_bytes, Some(original_len));
+}
+
+#[test]
+fn omitted_tool_call_keeps_the_original_encoded_size() {
+    let output = format!("HEAD{}TAIL", "\u{1b}".repeat(80_000));
+    let mut item = ActivityItem::new(
+        5,
+        ActivityData::ToolCall(protocol::ToolCallData {
+            status: protocol::ActivityStatus::Completed,
+            duration_ms: None,
+            is_error: None,
+            progress: None,
+            name: "Bash".into(),
+            category: None,
+            input: Some(serde_json::json!({"command": "y".repeat(20 * 1024)})),
+            output: Some(output),
+            truncated: None,
+            original_bytes: None,
+        }),
+    );
+    item.round_number = Some(2);
+    let original_payload_bytes = serde_json::to_string(&item).unwrap().len() as u64;
+    let payload = payload_json(&item).unwrap();
+    assert!(payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES);
+    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    assert_eq!(
+        stored.data,
+        ActivityData::Omitted(protocol::OmittedData {
+            omitted_bytes: original_payload_bytes,
+        })
+    );
+    assert_eq!(stored.round_number, Some(2));
 }

@@ -50,3 +50,13 @@ pub fn seed_admin_credential_on_disk(
     )?;
     Ok(())
 }
+
+/// Install a one-shot hook that runs inside the Artifact file-I/O phase.
+pub fn set_artifact_io_hook(hook: crate::deliverable::test_hooks::Hook) {
+    crate::deliverable::test_hooks::set_artifact_io_hook(hook);
+}
+
+/// Install a one-shot hook that runs inside the Archive file-I/O phase.
+pub fn set_archive_io_hook(hook: crate::archive::test_hooks::Hook) {
+    crate::archive::test_hooks::set_archive_io_hook(hook);
+}

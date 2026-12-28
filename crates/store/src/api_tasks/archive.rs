@@ -6,8 +6,8 @@ use crate::archive::ArchiveFile;
 use crate::{archive, HubStore, StoreError};
 
 impl HubStore {
-    /// Publish one verified whole archive, atomically installing its private file first and
-    /// then committing the metadata row.
+    /// Publish one verified whole archive: conflict checks and metadata commit run under the
+    /// writer permit, while the private file install and directory sync run outside it.
     pub async fn publish_archive(
         &self,
         worker_id: WorkerId,
@@ -16,9 +16,23 @@ impl HubStore {
         now_ms: i64,
     ) -> Result<(ArchiveReceipt, Option<HubEventEnvelope>), StoreError> {
         let root = self.archives_root.clone();
-        self.db
-            .call(move |conn| archive::publish(conn, &root, &worker_id, &task_id, upload, now_ms))
-            .await
+        let receipt = ArchiveReceipt {
+            task_id: task_id.clone(),
+            confirmed: true,
+        };
+        let prepared = self
+            .db
+            .call(move |conn| archive::prepare(conn, &root, &worker_id, &task_id, upload, now_ms))
+            .await?;
+        let (prepared, needs_insert) =
+            tokio::task::spawn_blocking(move || archive::install(prepared))
+                .await
+                .map_err(|_| StoreError::internal("archive install task failed"))??;
+        let event = self
+            .db
+            .call(move |conn| archive::confirm(conn, prepared, needs_insert))
+            .await?;
+        Ok((receipt, event))
     }
 
     /// Open one confirmed archive file for a streaming download, verifying its compressed
