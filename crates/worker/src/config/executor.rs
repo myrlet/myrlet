@@ -3,94 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use protocol::ExecutorKind;
-use serde::{Deserialize, Serialize};
-
 use super::ConfigError;
-
-/// One configured Harness adapter: `kind`, an optional local `path`, `args` for the plain
-/// `process` Executor and the generic `acp` Executor, an optional operator-maintained
-/// `models` list. There is no Executor `id` and no Executor timeout.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExecutorConfig {
-    pub kind: ExecutorKind,
-    /// Optional lowercase alias for a named `acp` instance. Other kinds and an unnamed
-    /// single `acp` omit it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Local binary; default is the kind's name resolved from `PATH` (`/bin/sh` for
-    /// `process`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<PathBuf>,
-    /// Only `process` and `acp` accept `args`; any other kind naming `args` is rejected.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub args: Option<Vec<String>>,
-    /// Advisory native CLI model strings for this Executor. Missing or empty means the
-    /// Harness default; Myrlet never probes, installs, or validates a Task value against it.
-    #[serde(default)]
-    pub models: Vec<String>,
-}
-
-impl ExecutorConfig {
-    /// Stable per-Worker identity for this configured Executor instance: its kind plus the
-    /// optional ACP alias. A single unnamed `acp` keeps `name: None` for backward-compatible
-    /// configuration and wire reporting.
-    pub fn key(&self) -> ExecutorKey {
-        ExecutorKey {
-            kind: self.kind,
-            name: self.name.clone(),
-        }
-    }
-
-    /// Human-readable Executor identity for diagnostics.
-    pub fn label(&self) -> String {
-        match &self.name {
-            Some(name) => format!("{} ({name})", self.kind.as_str()),
-            None => self.kind.as_str().to_owned(),
-        }
-    }
-
-    /// Whether two definitions launch the same adapter. Advisory models do not affect
-    /// the adapter process, so an existing adapter can be reused when only models change.
-    pub fn same_launch_as(&self, other: &Self) -> bool {
-        self.kind == other.kind
-            && self.name == other.name
-            && self.path == other.path
-            && self.args == other.args
-    }
-
-    /// Default executable when `path` is omitted, matching the adapters' launch defaults.
-    pub fn default_program(&self) -> PathBuf {
-        match self.kind {
-            ExecutorKind::Process => PathBuf::from("/bin/sh"),
-            _ => PathBuf::from(self.kind.as_str()),
-        }
-    }
-
-    /// Preflight that this Executor's configured/default executable exists, is a regular
-    /// executable file, and is not a directory. Bare names resolve on `PATH` exactly as a
-    /// native launch would; configured paths containing a separator are checked directly.
-    pub fn check_executable(&self) -> Result<(), ConfigError> {
-        let label = self.label();
-        let configured = self.path.clone();
-        let program = configured.clone().unwrap_or_else(|| self.default_program());
-        validate_executor_program(&label, &program)?;
-        let direct = program.is_absolute() || has_path_separator(&program);
-        let candidates: Vec<PathBuf> = if direct {
-            vec![program.clone()]
-        } else {
-            resolve_on_path(&program)
-        };
-        if candidates.is_empty() {
-            return Err(ConfigError::ExecutableNotOnPath {
-                executor: label,
-                program,
-            });
-        }
-        check_executable_candidates(&label, &program, direct, candidates)
-    }
-}
+use protocol::ExecutorKind;
 
 /// Identity of one configured Executor instance within a Worker.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -112,14 +26,14 @@ pub(super) fn validate_executor_program(executor: &str, program: &Path) -> Resul
 /// Whether `path` names a path rather than a bare executable name. A trailing separator or
 /// `.` component (`foo/`, `foo/.`) still makes a relative path path-like even when component
 /// normalization reduces it to one component.
-fn has_path_separator(path: &Path) -> bool {
+pub(super) fn has_path_separator(path: &Path) -> bool {
     path.as_os_str()
         .to_string_lossy()
         .chars()
         .any(std::path::is_separator)
 }
 
-fn resolve_on_path(program: &Path) -> Vec<PathBuf> {
+pub(super) fn resolve_on_path(program: &Path) -> Vec<PathBuf> {
     let Some(path) = std::env::var_os("PATH") else {
         return Vec::new();
     };
@@ -137,7 +51,7 @@ fn resolve_on_path(program: &Path) -> Vec<PathBuf> {
 /// Resolve the executable across `candidates`. A direct configured path must itself be a
 /// regular executable file; a bare name skips non-file entries (for example a directory of
 /// the same name earlier on `PATH`) just as a native `PATH` search would.
-fn check_executable_candidates(
+pub(super) fn check_executable_candidates(
     label: &str,
     program: &Path,
     direct: bool,
@@ -197,13 +111,13 @@ fn check_executable_candidates(
 }
 
 #[cfg(unix)]
-fn is_executable(metadata: &std::fs::Metadata) -> bool {
+pub(super) fn is_executable(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     metadata.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+pub(super) fn is_executable(_metadata: &std::fs::Metadata) -> bool {
     true
 }
 
