@@ -1,0 +1,138 @@
+// Reader flows: activity micro-interactions and long-content containment.
+
+await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied copyFeedback returnCurrent copyResult copyStream', async check => {
+  await load('duty');
+  await click(card('job0'));
+  await selectActivityFilter('tools');
+  await btn('Search Activity');
+  await ready(activitySearchInput);
+  const search = async () => {
+    await page.snapshot();
+    await page.fill(activitySearchInput, 'read 1121');
+    await wait(() => document.querySelectorAll('.log-line').length === 1);
+  };
+  await search();
+  await key('Tab');
+  await wait(() => document.activeElement.ariaLabel === 'Reset Activity search and filter');
+  await key('Escape');
+  await check('escapeReset', { panel: '.activity-search-full', hit: activitySearchInput, focus: activitySearchInput }, () =>
+    !document.activeElement.value && document.querySelector('select[aria-label="Filter Activity"]').value === 'tools',
+    'Escape on Reset closed the reader or cleared the filter');
+  await search();
+  await btn('Reset Activity search and filter');
+  await check('searchReset', { panel: '.activity-search-full', hit: activitySearchInput, focus: activitySearchInput },
+    () => document.querySelector('select[aria-label="Filter Activity"]').value === 'all' &&
+      !document.activeElement.value && document.querySelectorAll('.log-line').length === 180, 'combined reset failed');
+  await search();
+  await key('Escape');
+  await check('clearQuery', { panel: '.activity-search-full', hit: activitySearchInput, focus: activitySearchInput },
+    () => !document.activeElement.value && document.querySelectorAll('.log-line').length === 180, 'first Escape should clear only');
+  await key('Escape');
+  await check('escLayers', { panel: '.task-workbench', hit: close, focus: button('Search Activity') },
+    () => !document.querySelector('.activity-search-full'), 'second Escape should close search');
+  await click(waterfallToggle);
+  const copy = button('Copy input');
+  await ready(copy);
+  await page.evaluate(selector => {
+    // Never touch the operator's clipboard, including on successful writes.
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async value => {
+        if (!window.allowCopy) throw new Error('denied');
+        window.lastCopy = value;
+      },
+    } });
+    window.copyWidth = document.querySelector(selector).getBoundingClientRect().width;
+  }, copy);
+  await click(copy);
+  await check('copyDenied', { panel: '.toast-stack', hit: '.toast-dismiss' },
+    () => document.querySelector('.toast[data-tone=error] .toast-message')?.textContent === 'Could not copy Activity input' &&
+      !document.querySelector('.activity-wf-block').innerText.includes('Copied') &&
+      document.querySelector('[aria-label="Copy input"]').getBoundingClientRect().width === window.copyWidth, 'false success or shifted button');
+  await page.evaluate(() => { window.allowCopy = true; });
+  await click(copy);
+  await check('copyFeedback', { panel: '.toast-stack', hit: '.toast-dismiss' },
+    () => window.lastCopy === 'sample 1020' && document.querySelector('.toast[data-tone=neutral] .toast-message')?.textContent === 'Copied Activity input',
+    'wrong payload or missing success notice');
+  await key('Escape');
+  await gone('.task-workbench');
+  await check('returnCurrent', { panel: stage, hit: card('job0'), focus: compact ? card('job0') : `${card('job0')} .triage-open` });
+  await click(card('job0'));
+  await click(overviewTab);
+  await ready('.bench-result .bench-copy');
+  await btn('Copy Task ID');
+  await wait(() => window.lastCopy === 'job0');
+  await click('.bench-result .bench-copy');
+  await check('copyResult', { panel: '.bench-result', hit: close },
+    () => window.lastCopy === 'Platform checks passed.' && document.querySelector('.toast-stack').innerText.includes('Copied Task Result'),
+    'wrong result or missing feedback');
+  await click(activityTab);
+  await selectActivityFilter('all');
+  await btn('Search Activity');
+  await ready(activitySearchInput);
+  await search();
+  await click('.log-line');
+  await ready('.activity-io-copy');
+  await click('.activity-io-copy[aria-label="Copy input"]');
+  await check('copyStream', { panel: '.toast-stack', hit: '.toast-dismiss' }, () =>
+    window.lastCopy === 'sample 1120' && document.querySelector('.toast-stack').innerText.includes('Copied Tool input') &&
+    !document.querySelector('.activity-io-copy').innerText.includes('Copied'), 'stream payload or notice changed');
+});
+
+await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async check => {
+  await load('long');
+  await check('groupTitle', { panel: stage, cards: 6, hit: card('job0') }, () => {
+    const name = document.querySelector('[data-task-id=job0] :is(.triage-title,.atlas-compact-title)');
+    if (!(name?.title.length > 900)) return false;
+    if (document.querySelector('.atlas-compact-list')) return true;
+    const title = document.querySelector('.atlas-group-title');
+    const box = title.getBoundingClientRect();
+    const head = title.parentElement.getBoundingClientRect();
+    return title.title === name.title && box.top >= head.top - 1 && box.bottom <= head.bottom + 1;
+  }, 'long group label covers neighboring cards or missing full title');
+  await click(card('job0'));
+  await selectActivityFilter('all');
+  await click(waterfallToggle);
+  await ready('.activity-wf-block');
+  await check('toolName', { panel: ['.activity-waterfall', '.activity-wf-inspector-head', '.activity-wf-block'], hit: close }, () => {
+    const name = document.querySelector('.activity-wf-inspector-head strong');
+    return name.title.length > 200 && name.title === name.textContent && name.getBoundingClientRect().height <= 3 * parseFloat(getComputedStyle(name).lineHeight) + 1 &&
+      document.querySelector('.activity-wf-block pre').innerText.includes('parameter_');
+  }, 'inspector name unbounded or long parameter missing');
+  await click(overviewTab);
+  await ready('.bench-result table');
+  await check('resultTable', { panel: ['.bench-result', '.bench-result .result-table-scroll'], hit: close }, () => {
+    const title = document.querySelector('.bench-context h2');
+    return title.title.length > 900 && document.querySelector('.bench-result td').textContent.length === 640 &&
+      document.querySelector('.bench-facts').getBoundingClientRect().bottom <= document.querySelector('.bench-split').getBoundingClientRect().bottom;
+  }, 'task facts pushed out of reader or long SHA missing');
+  await key('Escape');
+  await gone('.task-workbench');
+  await openSpaceChat();
+  await ready('.chat-toggle');
+  await click('.chat-toggle');
+  await check('longChat', { panel: [drawer, '.chat-prose'], hit: close },
+    () => !!document.querySelector('.chat-toggle[aria-expanded=true]') && document.querySelector('.chat-feed').innerText.includes('example.invalid'),
+    'long message not expandable');
+  await key('Escape');
+  await gone(drawer);
+  // The drawer covers the stage on narrow screens. Sample during its entrance,
+  // not just after settling, to catch a transient strip of horizontal overflow.
+  if (width <= 768) await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const panel = document.querySelector('.workspace-drawer.docs-pane');
+      if (!panel) return;
+      observer.disconnect();
+      const root = document.querySelector('.workspace-root');
+      window.drawerEntryWidth = root.scrollWidth;
+      window.drawerEntryLeft = panel.getBoundingClientRect().left;
+    });
+    observer.observe(document.querySelector('.workspace-stage'), { childList: true, subtree: true });
+  });
+  await openBoardMemory();
+  await ready('.docs-reader table');
+  await check('boardScroll', { panel: [drawer, '.docs-reader'], hit: [button('Revisions'), close] }, () => {
+    const scroll = document.querySelector('.docs-reader .result-table-scroll');
+    if (innerWidth <= 768 && !(window.drawerEntryWidth <= innerWidth + 1 && Math.abs(window.drawerEntryLeft) <= 1)) return false;
+    return scroll.querySelectorAll('td').length === 2 && (scroll.scrollWidth <= scroll.clientWidth + 1 || getComputedStyle(scroll).overflowX === 'auto');
+  }, 'drawer overflow during entry or missing local table scroll');
+});

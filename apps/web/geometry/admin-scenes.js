@@ -1,9 +1,4 @@
 // Settings, document history and inline Worker tools, using only the in-memory client.
-async function openSettings(item) {
-  await btn('Settings and theme');
-  await ready('.settings-popover');
-  await text(item);
-}
 
 await flow('admin', 'picker blueprint schedule spaces access webhooks capabilities refused restricted', async check => {
   await load('admin');
@@ -63,16 +58,15 @@ await flow('admin', 'effective discard resume revisions', async check => {
   const scope = '[aria-label="Space prompts"] button:has([data-configured])';
   await ready(scope);
   await click(scope);
-  const edit = 'button[title="Edit Prompt"]';
-  await ready(edit);
+  await ready(editPrompt);
   await text('Effective preview');
   await ready('.prompts-preview-content section:nth-child(2) pre');
   await check('effective', { panel: ['.prompts-preview', '.prompts-preview-content', '.prompts-preview-name'],
-    hit: [scope, edit], text: '.prompts-preview-content section header' }, () =>
+    hit: [scope, editPrompt], text: '.prompts-preview-content section header' }, () =>
     [...document.querySelectorAll('.prompts-preview-content pre')].some(p => p.scrollWidth > p.clientWidth),
   'long code lost local scrolling');
-  await click(edit);
-  await ready('.prompts-editor-textarea');
+  await click(editPrompt);
+  await ready(promptEditor);
   await page.keyboard.insertText('Draft');
   await key('Escape');
   const warning = '.prompts-editor [role=alertdialog]';
@@ -82,10 +76,10 @@ await flow('admin', 'effective discard resume revisions', async check => {
     return box.bottom <= document.querySelector('.prompts-preview').getBoundingClientRect().bottom;
   }, 'discard actions clipped');
   await key('Escape');
-  await check('resume', { panel: '.prompts-editor', hit: '.prompts-editor-textarea', focus: '.prompts-editor-textarea' }, () =>
+  await check('resume', { panel: '.prompts-editor', hit: promptEditor, focus: promptEditor }, () =>
     document.querySelector('.prompts-editor-textarea').value.includes('Draft'), 'lost unsaved text');
   await load('admin');
-  await openDrawer('Board and Memory', 'Board & Memory');
+  await openBoardMemory();
   await ready('.docs-reader pre');
   await btn('Revisions');
   await ready('.docs-diff');

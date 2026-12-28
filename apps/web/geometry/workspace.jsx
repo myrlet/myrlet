@@ -9,7 +9,8 @@ import { ActivityWaterfall } from '../src/components/taskDetail/activity/Activit
 import { useWorkspaceStore } from '../src/state/useWorkspaceStore';
 import '../src/components/taskDetail/task-workbench.css';
 import '../src/components/taskDetail/raw-logs.css';
-import { cards, graph, large, spans, workspace } from './samples';
+import { cards, graph, large, spans } from './sample-data';
+import { workspace } from './sample-workspace';
 
 const noop = () => {};
 function Desk({ count, sample }) {
