@@ -437,3 +437,37 @@ it("ages only loaded pending decisions and keeps the submitted receipt when anot
   expect(receipt.getByText("reply-a")).toBeTruthy();
   expect(screen.getByText("Oldest loaded · 1m")).toBeTruthy();
 });
+
+it("keeps a collapsed quick action focused while busy and exposes a local retry on failure", () => {
+  const toggleRead = vi.fn();
+  const attempt = { id: first.id, read: true, key: "one" };
+  const view = (marker: (typeof attempt & { error?: string }) | null) => (
+    <InboxWorkbench workers={[worker]} tasks={[]} connected fallbackRef={{ current: null }}
+      onOpenTask={vi.fn()} onClose={vi.fn()} inbox={{ messages: [first], hasUnread: true, olderMatch: false,
+        loading: false, marker, error: null, load: vi.fn(), hasMore: false, toggleRead }} />
+  );
+  const { rerender } = render(view(null));
+  const quick = screen.getByRole("button", { name: "Quick mark as read" });
+  quick.focus();
+  rerender(view(attempt));
+  expect(document.activeElement).toBe(quick);
+  expect(quick.getAttribute("aria-busy")).toBe("true");
+  fireEvent.click(quick);
+  expect(toggleRead).not.toHaveBeenCalled();
+  rerender(view({ ...attempt, error: "Could not update" }));
+  expect(screen.getByRole("alert").textContent).toContain("Could not update");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(toggleRead).toHaveBeenCalledWith(first);
+});
+
+it("returns focus to Unread when a quick read removes the last match", () => {
+  const { update } = open();
+  const filter = screen.getByRole("button", { name: "Unread" });
+  fireEvent.click(filter);
+  const quick = screen.getByRole("button", { name: "Quick mark as read" });
+  quick.focus();
+  fireEvent.click(quick);
+  update([{ ...first, readAtMs: 4 }, second]);
+  expect(document.activeElement).toBe(filter);
+  expect(filter.textContent).toContain("0");
+});
