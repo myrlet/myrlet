@@ -11,16 +11,14 @@
 import { Button } from "../shared/ui/Button";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { ArrowUpRight, FolderKanban } from "lucide-react";
 
 import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
 import { HubApiError } from "../api/http";
 import type { Space } from "../api/types";
-import { formatTimestamp } from "../format";
 import { SettingsDialog } from "../shared/ui/SettingsDialog";
-import { SettingsListSkeleton } from "../shared/ui/Skeleton";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
+import { SpaceCatalog, type SpaceDraft } from "./SpaceCatalog";
 
 export interface SpacesPanelProps {
   readonly open: boolean;
@@ -35,7 +33,9 @@ export interface SpacesPanelProps {
   readonly returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
-function describeSpaceError(error: unknown, action: "create" | "rename" | "delete"): string {
+type SpaceAction = "create" | "rename" | "delete";
+
+function describeSpaceError(error: unknown, action: SpaceAction): string {
   if (error instanceof HubApiError && error.status === 409) {
     if (action === "create") {
       return "A Space with this ID already exists.";
@@ -74,16 +74,8 @@ export function SpacesPanel({
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState("");
-  const {
-    value: confirmDeleteId,
-    cancelRef: cancelDeleteRef,
-    open: openDeleteConfirm,
-    cancel: cancelDeleteConfirm,
-    close: closeDeleteConfirm,
-    onKeyDown: deleteConfirmKeyDown,
-  } = useInlineConfirmation<string>(busy !== null);
+  const [editing, setEditing] = useState<SpaceDraft | null>(null);
+  const deletion = useInlineConfirmation<string>(busy !== null);
 
   const inFlight = useRef<{ client: HubClient; again: boolean } | null>(null);
   const load = useCallback(async () => {
@@ -118,14 +110,13 @@ export function SpacesPanel({
     setNewId("");
     setNewName("");
     setFormError(null);
-    setEditingId(null);
-    setEditingName("");
-    closeDeleteConfirm();
+    setEditing(null);
+    deletion.close();
     void load();
     return () => {
       inFlight.current = null;
     };
-  }, [closeDeleteConfirm, open, load]);
+  }, [deletion.close, open, load]);
 
   const lastRevision = useRef(revision);
   useEffect(() => {
@@ -137,62 +128,35 @@ export function SpacesPanel({
     return null;
   }
 
-  const create = async (): Promise<void> => {
+  const mutate = async (action: SpaceAction, id: string): Promise<void> => {
     if (!client) return;
-    const trimmedId = newId.trim();
-    const trimmedName = newName.trim();
-    if (!trimmedId || !trimmedName) {
+    const name = action === "create" ? newName.trim() : editing?.name.trim() ?? "";
+    if (action === "create" && (!id || !name)) {
       setFormError("A Space needs both an ID and a display name.");
       return;
     }
-    setBusy("create");
-    setFormError(null);
-    try {
-      await client.createSpace({ id: trimmedId, name: trimmedName });
-      setNewId("");
-      setNewName("");
-      await load();
-      onMutated?.();
-    } catch (cause) {
-      setFormError(describeSpaceError(cause, "create"));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const rename = async (spaceId: string): Promise<void> => {
-    if (!client) return;
-    const trimmed = editingName.trim();
-    if (!trimmed) {
+    if (action === "rename" && !name) {
       setFormError("Space display name must not be empty.");
       return;
     }
-    setBusy(`rename:${spaceId}`);
+    setBusy(action === "create" ? action : `${action}:${id}`);
     setFormError(null);
     try {
-      await client.updateSpace(spaceId, { name: trimmed });
-      setEditingId(null);
-      setEditingName("");
+      if (action === "create") {
+        await client.createSpace({ id, name });
+        setNewId("");
+        setNewName("");
+      } else if (action === "rename") {
+        await client.updateSpace(id, { name });
+        setEditing(null);
+      } else {
+        deletion.close();
+        await client.deleteSpace(id);
+      }
       await load();
       onMutated?.();
     } catch (cause) {
-      setFormError(describeSpaceError(cause, "rename"));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const remove = async (spaceId: string): Promise<void> => {
-    if (!client) return;
-    setBusy(`delete:${spaceId}`);
-    closeDeleteConfirm();
-    setFormError(null);
-    try {
-      await client.deleteSpace(spaceId);
-      await load();
-      onMutated?.();
-    } catch (cause) {
-      setFormError(describeSpaceError(cause, "delete"));
+      setFormError(describeSpaceError(cause, action));
     } finally {
       setBusy(null);
     }
@@ -215,7 +179,7 @@ export function SpacesPanel({
             aria-label="Add Space"
             onSubmit={(event) => {
               event.preventDefault();
-              void create();
+              void mutate("create", newId.trim());
             }}
           >
             <div className="field-group flex flex-col gap-2">
@@ -275,160 +239,19 @@ export function SpacesPanel({
           </p>
         ) : null}
 
-        <div className="settings-list-head">
-          <FolderKanban size={14} aria-hidden="true" />
-          <span className="field-label">Catalog ({spaces.length})</span>
-        </div>
-
-        {spaces.length === 0 && loading ? (
-          <SettingsListSkeleton label="Loading spaces…" />
-        ) : spaces.length === 0 ? (
-          <p className="settings-hint">No Spaces reported by the Hub.</p>
-        ) : (
-          <ul className="settings-rows">
-            {spaces.map((space) => {
-              const isGeneral = space.id === "general";
-              const isEditing = editingId === space.id;
-              const isConfirmingDelete = confirmDeleteId === space.id;
-              const rowBusy = busy === `rename:${space.id}` || busy === `delete:${space.id}`;
-              return (
-                <li key={space.id} className="settings-row">
-                  <div className="settings-row-body">
-                    {isEditing ? (
-                      <form
-                        className="space-rename-form"
-                        onSubmit={(event) => {
-                          event.preventDefault();
-                          void rename(space.id);
-                        }}
-                      >
-                        <input
-                          type="text"
-                          className="input"
-                          aria-label={`New name for ${space.id}`}
-                          value={editingName}
-                          onChange={(event) => setEditingName(event.target.value)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Escape") {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setEditingId(null);
-                              setEditingName("");
-                            }
-                          }}
-                          disabled={rowBusy}
-                          autoFocus
-                        />
-                        <Button type="submit" variant="primary" size="sm" disabled={rowBusy}>
-                          Save
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setEditingId(null);
-                            setEditingName("");
-                          }}
-                          disabled={rowBusy}
-                        >
-                          Cancel
-                        </Button>
-                      </form>
-                    ) : (
-                      <>
-                        <span className="settings-row-name">
-                          {space.name}{" "}
-                          <span className="mono text-muted">{space.id}</span>
-                          {isGeneral && <span className="lane-count">Default</span>}
-                          {taskCountsBySpace && (
-                            <span className="lane-count tabular">
-                              {taskCountsBySpace.get(space.id) ?? 0}{" "}
-                              {(taskCountsBySpace.get(space.id) ?? 0) === 1 ? "task" : "tasks"}
-                            </span>
-                          )}
-                        </span>
-                        {space.updatedAtMs > 0 && (
-                          <span className="settings-row-created">
-                            updated {formatTimestamp(space.updatedAtMs)}
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {!isEditing && (
-                    <>
-                      <div
-                        className="settings-row-confirm"
-                        style={isConfirmingDelete ? { display: "none" } : undefined}
-                      >
-                        {onInspectWorkers && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => onInspectWorkers(space.id)}
-                          >
-                            Workers <ArrowUpRight size={12} aria-hidden />
-                          </Button>
-                        )}
-                        {canManage && (
-                          <>
-                            <Button
-                              variant="ghost"
-                              onClick={() => {
-                                closeDeleteConfirm();
-                                setEditingId(space.id);
-                                setEditingName(space.name);
-                              }}
-                              disabled={rowBusy}
-                            >
-                              Rename
-                            </Button>
-                            {!isGeneral && (
-                              <Button
-                                variant="ghost"
-                                onClick={(event) => {
-                                  setEditingId(null);
-                                  openDeleteConfirm(space.id, event.currentTarget);
-                                }}
-                                disabled={rowBusy}
-                              >
-                                Delete
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                      {canManage && isConfirmingDelete && (
-                        <div
-                          className="settings-row-confirm"
-                          role="group"
-                          aria-label={`Confirm delete ${space.id}`}
-                          onKeyDown={deleteConfirmKeyDown}
-                        >
-                          <Button
-                            ref={cancelDeleteRef}
-                            size="sm"
-                            onClick={cancelDeleteConfirm}
-                            disabled={rowBusy}
-                          >
-                            Cancel
-                          </Button>
-                          <Button
-                            size="sm" variant="danger"
-                            onClick={() => void remove(space.id)}
-                            disabled={rowBusy}
-                          >
-                            Confirm delete
-                          </Button>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        <SpaceCatalog
+          spaces={spaces}
+          loading={loading}
+          canManage={canManage}
+          taskCountsBySpace={taskCountsBySpace}
+          onInspectWorkers={onInspectWorkers}
+          busy={busy}
+          editing={editing}
+          onEdit={setEditing}
+          onRename={(id) => void mutate("rename", id)}
+          deletion={deletion}
+          onRemove={(id) => void mutate("delete", id)}
+        />
       </div>
     </SettingsDialog>
   );

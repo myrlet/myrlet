@@ -1,11 +1,9 @@
 import { Button } from "../../shared/ui/Button";
-import { Tooltip } from "../../shared/ui/Tooltip";
 import { SpaceAccess, type SpaceAccessProps } from "./SpaceAccess";
-import { ModelGlyph } from "./ModelGlyph";
+import { WorkerClaims } from "./WorkerClaims";
 import { WorkerMark } from "./WorkerMark";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
 import { MenuItem } from "../../shared/ui/DropdownMenu";
-import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal, ListChecks, Activity } from "lucide-react";
+import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useCopyFeedback } from "../../shared/hooks/useCopyFeedback";
 
@@ -18,47 +16,19 @@ import type {
   WorkerUpdateRequest,
   WorkerUpdateResponse,
 } from "../../api/types";
-import { formatCount, formatRelativeTime, formatTimestamp, slotLabel, taskStateMeta, type TaskStatusMeta } from "../../format";
-import { shortId } from "../../model/shortId";
-import { selectTaskPresentation } from "../../model/taskPresentation";
+import { formatRelativeTime, formatTimestamp } from "../../format";
 import { workerOsFamily, workerSlots } from "../../model/workerInventory";
 import { workerLabel, isWorkerOnline } from "../../model/workerPresence";
 import { SlotBar } from "./SlotBar";
 import { JsonViewer } from "../../shared/ui/JsonViewer";
 import { DetailActionMenu } from "../../shared/ui/DetailActionMenu";
 import { WorkerDialog } from "./WorkerDialog";
-import { TaskStatusBadge, WorkerStatusBadge } from "../StatusBadge";
-import { HarnessGlyph, harnessName } from "./WorkerInventory";
+import { WorkerStatusBadge } from "../StatusBadge";
 import { WorkerEditForm } from "./WorkerEditForm";
 import { Enrollment, WorkerFacts } from "./WorkerFacts";
 import { WorkerMetricsSection } from "./WorkerMetricsSection";
 import { useWorkerActions } from "./useWorkerActions";
 import { useWorkerDetail } from "./useWorkerDetail";
-
-/** Only break down occupancy when every reported claim is present. */
-function ClaimCounts({ assignments, busy, online }: {
-  assignments: readonly SnapshotTaskSummary[];
-  busy: number;
-  online: boolean;
-}) {
-  if (!online || !busy || assignments.length !== busy) return <span className="lane-count">{busy}</span>;
-  const groups = new Map<TaskStatusMeta, number>();
-  for (const task of assignments) {
-    const meta = taskStateMeta(task.status);
-    groups.set(meta, (groups.get(meta) ?? 0) + 1);
-  }
-  return (
-    <span className="claim-counts tabular">
-      {Array.from(groups, ([meta, count]) => (
-        <span key={meta.label}><i style={{ background: `var(--status-${meta.tone}-fg)` }} />{count} {meta.label}</span>
-      ))}
-    </span>
-  );
-}
-
-function tierLabel(tier: PermissionTier): string {
-  return tier === "owner" ? "Owner" : "Worker";
-}
 
 export interface WorkerDetailCanvasProps {
   readonly access?: SpaceAccessProps;
@@ -101,7 +71,6 @@ export function WorkerDetailCanvas({
   onOpenPairing,
   onCopyText,
 }: WorkerDetailCanvasProps) {
-  const { observeCard, factsById } = useTaskCardFacts();
   const { pending, busy, error, rotatedCredential, request, cancel, rotate, revoke, approve, update } =
     useWorkerActions({
       workerId: worker.workerId,
@@ -125,8 +94,8 @@ export function WorkerDetailCanvas({
   const online = isWorkerOnline(worker);
   const busyCount = worker.activeTasks;
   const freeCount = Math.max(0, capacity - busyCount);
-  const canApprove = canManage && !worker.revoked && worker.approval === "pending";
   const canEdit = canManage && !worker.revoked;
+  const canApprove = canEdit && worker.approval === "pending";
   const taskCount = tasks.filter((task) => task.claimedWorkerId === worker.workerId).length;
   const editDirty = draftName.trim() !== (worker.name ?? "").trim() || draftTier !== worker.permissionTier;
 
@@ -172,8 +141,7 @@ export function WorkerDetailCanvas({
             <WorkerStatusBadge online={worker.online} revoked={worker.revoked} approval={worker.approval} />
             {worker.draining && <span className="worker-draining-tag">Draining</span>}
             <span className="lane-scope">
-              {worker.permissionTier === "owner" ? <Shield size={12} /> : <Terminal size={12} />}{" "}
-              {tierLabel(worker.permissionTier)}
+              {worker.permissionTier === "owner" ? <><Shield size={12} /> Owner</> : <><Terminal size={12} /> Worker</>}
             </span>
           </div>
           <div className="fleet-contact">
@@ -356,124 +324,15 @@ export function WorkerDetailCanvas({
       <WorkerMetricsSection worker={worker} online={online} />
 
       <div className="fleet-lower">
-        <section className="fleet-executions" aria-label="Occupied slots">
-          <header className="worker-section-head">
-            <span className="worker-section-title">Occupied slots</span>
-            <ClaimCounts assignments={assignments} busy={busyCount} online={online} />
-          </header>
-          {assignments.length === 0 && busyCount === 0 ? (
-            <p className="lane-empty">
-              No claims
-            </p>
-          ) : (
-            <ul className="worker-slot-list worker-active-task-list">
-              {assignments.map((task) => {
-                const facts = factsById.get(task.id);
-                const model = facts && facts.updatedAtMs >= task.updatedAtMs ? facts.runModel : null;
-                const progressState = selectTaskPresentation(task, { factsById }).progress;
-                const progress = progressState.knownSteps > 0
-                  ? `${formatCount(progressState.completedSteps)}/${formatCount(progressState.knownSteps)}`
-                  : null;
-                return (
-                  <li key={task.id} ref={observeCard} data-task-id={task.id} className="worker-slot-row worker-claim" data-slot={task.slotId ?? undefined}>
-                    <span className="worker-slot-identity">
-                      <span className="worker-slot-label tabular" title={slotLabel(task.slotId) ?? undefined}>
-                        {task.slotId ? <><span className="visually-hidden">Slot </span>{task.slotId.replace(/^slot-/, "")}</> : "—"}
-                      </span>
-                    </span>
-                    <span className="worker-slot-body">
-                      <button type="button" className="execution-link" onClick={() => onSelectTask(task.id)}>
-                        {task.title}
-                      </button>
-                      <span className="execution-meta tabular">
-                        <TaskStatusBadge state={task.status} />
-                        {(task.executorKind || model) && (
-                          <span className="claim-fact claim-model">
-                            {task.executorKind && (
-                              <Tooltip label={`Harness · ${harnessName(task.executorKind)}`}>
-                                <button
-                                  type="button"
-                                  className="slot-harness-glyph"
-                                  aria-label={`Harness · ${harnessName(task.executorKind)}`}
-                                  onClick={(event) => event.stopPropagation()}
-                                >
-                                  <HarnessGlyph kind={task.executorKind} />
-                                </button>
-                              </Tooltip>
-                            )}
-                            {model && (
-                              <Tooltip label={`Model · ${model}`}>
-                                <button
-                                  type="button"
-                                  className="slot-model-glyph"
-                                  aria-label={`Model · ${model}`}
-                                  onClick={(event) => event.stopPropagation()}
-                                >
-                                  <ModelGlyph model={model} showTitle={false} />
-                                </button>
-                              </Tooltip>
-                            )}
-                          </span>
-                        )}
-                        {progress && <span className="claim-fact" title={`${progress} steps across rounds`}>
-                          <ListChecks size={13} aria-hidden />{progress}<span className="visually-hidden"> steps across rounds</span>
-                        </span>}
-                        {task.activityCount > 0 && <span className="claim-fact" title={`${task.activityCount} events`}>
-                          <Activity size={12} aria-hidden />{task.activityCount}<span className="visually-hidden"> events</span>
-                        </span>}
-                        <span title={`Last updated ${formatTimestamp(task.updatedAtMs)}`}>
-                          {formatRelativeTime(task.updatedAtMs)}
-                        </span>
-                      </span>
-                    </span>
-                    <ArrowUpRight size={13} className="worker-task-row-arrow" aria-hidden="true" />
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          {online && capacity > 0 && worker.activeTasks > assignments.length ? (
-            <p className="worker-section-note">
-              {`${worker.activeTasks - assignments.length} more claims outside the current Snapshot.`}
-            </p>
-          ) : null}
-
-          {detail.status === "ready" && detail.detail !== null && detail.detail.claimableTaskIds.length > 0 ? (
-            <div className="worker-claimable" aria-label="Claimable queue">
-              <header className="worker-section-head">
-                <span className="worker-section-title">Claimable Queue</span>
-                <span className="worker-section-note tabular">{detail.detail.claimableTaskIds.length} ready</span>
-              </header>
-              <ul className="worker-slot-list worker-active-task-list">
-                {detail.detail.claimableTaskIds.slice(0, 6).map((taskId) => {
-                  const matched = tasks.find((candidate) => candidate.id === taskId);
-                  return (
-                    <li key={taskId} className="worker-slot-row">
-                      <span className="worker-slot-body">
-                        <button type="button" className="execution-link" onClick={() => onSelectTask(taskId)}>
-                          {matched?.title ?? shortId(taskId)}
-                        </button>
-                        <span className="execution-meta tabular">
-                          <span className="mono">{shortId(taskId)}</span>
-                          {matched ? (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>Updated {formatRelativeTime(matched.updatedAtMs)}</span>
-                            </>
-                          ) : null}
-                        </span>
-                      </span>
-                      <ArrowUpRight size={13} className="worker-task-row-arrow" aria-hidden="true" />
-                    </li>
-                  );
-                })}
-              </ul>
-              {detail.detail.claimableTaskIds.length > 6 ? (
-                <p className="worker-section-note">+{detail.detail.claimableTaskIds.length - 6} more claimable Tasks</p>
-              ) : null}
-            </div>
-          ) : null}
-        </section>
+        <WorkerClaims
+          assignments={assignments}
+          tasks={tasks}
+          busy={busyCount}
+          online={online}
+          capacity={capacity}
+          claimableTaskIds={detail.status === "ready" ? detail.detail?.claimableTaskIds ?? [] : []}
+          onSelectTask={onSelectTask}
+        />
 
         <section className="fleet-runtime">
           <h3>Runtime &amp; access</h3>

@@ -87,6 +87,27 @@ describe("SpacesPanel", () => {
     });
   });
 
+  it("keeps an unsaved rename through a catalog revision and cancels it without a write", async () => {
+    const client = makeClient();
+    const panel = (revision: number) => (
+      <SpacesPanel open canManage client={client} revision={revision} onClose={vi.fn()}
+        taskCountsBySpace={new Map([["ops", 1]])} />
+    );
+    const view = render(panel(1));
+    const row = (await screen.findByText("Ops")).closest("li")!;
+    expect(within(row).getByText("1 task")).toBeTruthy();
+    expect(screen.getByText("0 tasks")).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Rename" }));
+    const input = screen.getByLabelText("New name for ops");
+    fireEvent.change(input, { target: { value: "Work in progress" } });
+    view.rerender(panel(2));
+    await waitFor(() => expect(client.listSpaces).toHaveBeenCalledTimes(2));
+    expect(screen.getByDisplayValue("Work in progress")).toBe(input);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.getByText("Ops")).toBeTruthy();
+    expect(client.updateSpace).not.toHaveBeenCalled();
+  });
+
   it("explains 409 conflicts when deleting a Space still referenced by Tasks", async () => {
     const client = makeClient();
     vi.mocked(client.deleteSpace).mockRejectedValueOnce(new HubApiError(409, "SpaceInUse", "space in use"));
