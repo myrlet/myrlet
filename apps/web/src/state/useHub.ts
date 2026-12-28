@@ -21,27 +21,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type {
-  GlobalSnapshot,
-  HubStreamEvent,
   SnapshotTaskSummary,
   UpdateSecurityTrustRequest,
   WorkerRecord,
 } from "../api/types";
-import { eventTaskId } from "./activityEvents";
 import { useCapabilities } from "./useCapabilities";
 import { useSpaces } from "./useSpaces";
-import { useActivityHints } from "./useActivityHints";
-import { runEventLoop } from "./eventStream";
 import { defaultBaseUrl, describeConnectionError, restoreLoginRoute } from "./sessionHelpers";
 import { useSecurityTrust } from "./useSecurityTrust";
-import { useSnapshotRefresh } from "./useSnapshotRefresh";
-import type { RefreshOptions } from "./useSnapshotRefresh";
-import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
 import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 import { useHubLogout } from "./useHubLogout";
-import { useHubInvalidations } from "./useHubInvalidations";
-import { invalidateActivity, invalidateTaskCache } from "./taskEntityCache";
+import { useHubStream } from "./useHubStream";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
@@ -49,8 +40,6 @@ export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "re
 export interface HubSession {
   readonly baseUrl: string;
 }
-
-const REFRESH_DEBOUNCE_MS = 150;
 
 // Bound each restore read, even if the transport stalls while reading the response body.
 async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, controller: AbortController) {
@@ -86,66 +75,12 @@ export function useHub() {
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [snapshot, setSnapshot] = useState<GlobalSnapshot | null>(null);
-  const [lastSyncedAtMs, setLastSyncedAtMs] = useState<number | null>(null);
-  const {
-    state: {
-      refreshRevision,
-      accessRevision,
-      archiveRevision,
-      workerRevision,
-      viewGeneration,
-      capabilityRevision,
-      spaceRevision,
-      inboxRevision,
-      notificationAlerts,
-    },
-    resetInvalidations,
-    bumpRefreshAll,
-    dispatchEvent,
-  } = useHubInvalidations();
-
   const clientRef = useRef<HubClient | null>(null);
   const restoreRef = useRef<AbortController | null>(null);
-  const streamRef = useRef<AbortController | null>(null);
-  const refreshTimerRef = useRef<number | null>(null);
-  const invalidateCardsRef = useRef<((taskId: string | null) => void) | null>(null);
-  /** Set by `useSnapshotRefresh`; session cleanup cancels its retry timer. */
-  const cancelRefreshRetryRef = useRef<() => void>(() => undefined);
-  /** Set by `useSecurityTrust`; session cleanup drops the stored policy. */
-  const clearSettingsRef = useRef<() => void>(() => undefined);
-  /** Set by `useActivityHints`; session cleanup drops the pending hint. */
-  const resetActivityHintsRef = useRef<() => void>(() => undefined);
-  /** Accumulated invalidation scope for the debounced Snapshot refresh. */
-  const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
-  // Publish Round corrections with the coalesced Snapshot, not during a
-  // notification-only render that React may discard. null means all Tasks.
-  const pendingRounds = useRef<Set<string> | null>(new Set());
-  /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
-  const streamOpenRef = useRef(false);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
   const unmountedRef = useRef(false);
-
-  const getClient = useCallback((): HubClient => {
-    const client = clientRef.current;
-    if (!client) {
-      throw new Error("Not connected to a Myrlet Hub.");
-    }
-    return client;
-  }, []);
-
-  /** Drop every non-detail fact tied to the previous Hub session. */
-  const clearViewData = useCallback(() => {
-    pendingRounds.current = new Set();
-    cancelRefreshRetryRef.current();
-    streamOpenRef.current = false;
-    refreshIntentRef.current = NO_REFRESH;
-    setSnapshot(null);
-    setLastSyncedAtMs(null);
-    clearSettingsRef.current();
-    resetInvalidations();
-    resetActivityHintsRef.current();
-  }, [resetInvalidations]);
+  // Task detail needs the auth handler before the stream can bind its cleanup.
+  const clearRejectedSession = useRef<() => void>(() => undefined);
 
   /**
    * Clear the session only if `client` is still the live one, so a late 401
@@ -157,20 +92,14 @@ export function useHub() {
         return false;
       }
       clientRef.current = null;
-      streamRef.current?.abort();
-      streamRef.current = null;
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-      clearViewData();
+      clearRejectedSession.current();
       setSession(null);
       setRestoring(false);
       setConnection("disconnected");
       setError("The Hub rejected the Web Admin session. Sign in again.");
       return true;
     },
-    [clearViewData],
+    [],
   );
 
   const {
@@ -194,28 +123,6 @@ export function useHub() {
     [handleAuthFailure, resetDetail],
   );
 
-  const resetViewState = useCallback(() => {
-    clearViewData();
-    resetDetail();
-  }, [clearViewData, resetDetail]);
-
-  const applySnapshot = useCallback((next: GlobalSnapshot) => {
-    if (pendingRounds.current === null) invalidateTaskCache(clientRef.current);
-    else for (const id of pendingRounds.current) invalidateTaskCache(clientRef.current, id);
-    pendingRounds.current = new Set();
-    setSnapshot(next);
-    setLastSyncedAtMs(Date.now());
-  }, []);
-
-  const {
-    activityHint,
-    noteActivityHint,
-    flushActivityHint,
-    noteActivityReconnect,
-    resetActivityHints,
-  } = useActivityHints({ selectedIdRef, unmountedRef });
-  resetActivityHintsRef.current = resetActivityHints;
-
   const {
     settings,
     settingsError,
@@ -224,155 +131,37 @@ export function useHub() {
     loadSettings,
     clearSettings,
   } = useSecurityTrust({ clientRef, failSession });
-  clearSettingsRef.current = clearSettings;
-
-  const { refreshAll, clearRetry } = useSnapshotRefresh({
-    clientRef,
-    streamOpenRef,
-    failSession,
-    refreshSelected,
-    applySnapshot,
-    loadSettings,
-    setConnection,
-  });
-  cancelRefreshRetryRef.current = clearRetry;
-
-  /** Retain hints during restore and debounce later bursts behind the first hint. */
-  const scheduleRefresh = useCallback(() => {
-    if (restoreRef.current || refreshTimerRef.current !== null) {
-      // Later hints merge into the pending intent; they never extend its deadline.
-      return;
-    }
-    const intent = refreshIntentRef.current;
-    if (intent.selected === "none" && !intent.settings && !intent.snapshot) {
-      return;
-    }
-    refreshTimerRef.current = window.setTimeout(() => {
-      refreshTimerRef.current = null;
-      const pending = refreshIntentRef.current;
-      refreshIntentRef.current = NO_REFRESH;
-      flushActivityHint();
-      void refreshAll(pending);
-    }, REFRESH_DEBOUNCE_MS);
-  }, [flushActivityHint, refreshAll]);
-
-  const handleEvent = useCallback(
-    (envelope: HubStreamEvent) => {
-      dispatchEvent(envelope, selectedIdRef.current);
-      if (
-        envelope.kind === "inbox.changed" ||
-        envelope.kind === "inbox.attention_required" ||
-        envelope.kind === "chat.owner_mentioned"
-      ) {
-        return;
-      }
-      const taskId = eventTaskId(envelope);
-      // Registered links, tool completions and Round results can change without advancing updatedAtMs.
-      if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(taskId);
-      if (envelope.kind === "task.activity" && taskId && clientRef.current) {
-        invalidateActivity(clientRef.current, taskId);
-      }
-      if (envelope.kind === "task.lifecycle" && pendingRounds.current) {
-        if (taskId) pendingRounds.current.add(taskId);
-        else pendingRounds.current = null;
-      }
-      noteActivityHint(envelope);
-
-      refreshIntentRef.current = mergeIntent(
-        refreshIntentRef.current,
-        refreshIntentFor(envelope.kind, {
-          taskId,
-          selectedTaskId: selectedIdRef.current,
-        }),
-      );
-      scheduleRefresh();
+  const {
+    snapshot, lastSyncedAtMs, applySnapshot, activityHint, invalidateCardsRef,
+    revisions: {
+      refreshRevision, accessRevision, archiveRevision, workerRevision, viewGeneration,
+      capabilityRevision, spaceRevision, inboxRevision, notificationAlerts,
     },
-    [dispatchEvent, noteActivityHint, scheduleRefresh],
-  );
+    bumpRefreshAll, refresh, refreshAll, refreshSnapshot, clearRetry,
+    subscribe, streamOpenRef, scheduleRefresh, stopStream, clearViewData,
+  } = useHubStream({
+    clientRef, restoreRef, unmountedRef, selectedIdRef, refreshSelected,
+    loadSettings, clearSettings, failSession, setConnection,
+  });
+  clearRejectedSession.current = () => {
+    stopStream();
+    clearViewData();
+  };
 
-  const refreshSnapshot = useCallback(() => refreshAll(SNAPSHOT_ONLY), [refreshAll]);
-
-  const refresh = useCallback(() => {
-    if (!clientRef.current || restoreRef.current) return Promise.resolve();
-    pendingRounds.current = null;
-    bumpRefreshAll();
-    invalidateCardsRef.current?.(null);
-    noteActivityReconnect();
-    return refreshAll({ selected: "full", settings: true });
-  }, [bumpRefreshAll, noteActivityReconnect, refreshAll]);
-
-  useEffect(() => {
-    const visible = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
-  }, [refresh]);
-
-  /** Keep the subscription open while loading the initial view. A resumed
-   * reconnect reconciles the visible Snapshot/detail/Activity reads; a stream
-   * gap (`resyncRequired`) upgrades to the full refresh, settings, and catalog reads. */
-  const subscribe = useCallback((client: HubClient, controller: AbortController) => {
-    streamRef.current?.abort();
-    streamRef.current = controller;
-    const { signal } = controller;
-    const isLive = () => clientRef.current === client && !signal.aborted;
-    return new Promise<void>((resolve, reject) => {
-      let opened = false;
-      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-      void runEventLoop({
-        client, signal, isLive,
-        onOpen: (resumed) => {
-          streamOpenRef.current = true;
-          if (!opened) {
-            opened = true;
-            resolve();
-          } else if (restoreRef.current) {
-            refreshIntentRef.current = { selected: "full", settings: true, snapshot: true };
-          } else if (resumed) {
-            // A cursor-bearing reconnect replays missed frames; reconcile visible
-            // reads without the full settings/catalog refresh unless resyncRequired arrives.
-            noteActivityReconnect();
-            void refreshAll({ selected: "detail", snapshot: true });
-          } else {
-            // No cursor was established before disconnect, so the Hub could not replay
-            // a gap and will not emit resyncRequired; reconcile with the full refresh.
-            void refresh();
-          }
-        },
-        onEvent: (event) => {
-          if (event.kind === "resyncRequired") {
-            if (isLive()) void refresh();
-            return;
-          }
-          handleEvent(event);
-        },
-        onClosed: () => {
-          if (streamRef.current === controller) streamOpenRef.current = false;
-        },
-        onUnauthorized: () => {
-          if (opened) failSession(client);
-          else reject(new HubApiError(401, "Unauthorized", "Sign in to the Hub."));
-        },
-        setConnection,
-      }).catch(reject);
-    });
-  }, [failSession, handleEvent, noteActivityReconnect, refresh, refreshAll]);
+  const resetViewState = useCallback(() => {
+    clearViewData();
+    resetDetail();
+  }, [clearViewData, resetDetail]);
 
   const disconnect = useCallback(() => {
     clientRef.current = null;
     restoreRef.current?.abort();
-    streamRef.current?.abort();
-    streamRef.current = null;
-    if (refreshTimerRef.current !== null) {
-      window.clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-    }
+    stopStream();
     resetViewState();
     setSession(null);
     setConnection("disconnected");
     setError(null);
-  }, [resetViewState]);
+  }, [resetViewState, stopStream]);
 
   /** Subscribe before reading so changes during the initial request cause a trailing read. */
   const restore = useCallback(async (): Promise<boolean> => {
@@ -425,7 +214,7 @@ export function useHub() {
         if (clientRef.current === client) scheduleRefresh();
       }
     }
-  }, [applySnapshot, bumpRefreshAll, clearRetry, loadSettings, resetViewState, scheduleRefresh, subscribe]);
+  }, [applySnapshot, bumpRefreshAll, clearRetry, loadSettings, resetViewState, scheduleRefresh, streamOpenRef, subscribe]);
 
   const showSignIn = useCallback(() => {
     setRestoring(false);
@@ -445,7 +234,8 @@ export function useHub() {
    */
   const mutate = useCallback(
     async <T>(operation: (client: HubClient) => Promise<T>): Promise<T> => {
-      const client = getClient();
+      const client = clientRef.current;
+      if (!client) throw new Error("Not connected to a Myrlet Hub.");
       try {
         const result = await operation(client);
         // A command can change a Task, a Worker, or the policy; refresh both
@@ -459,19 +249,10 @@ export function useHub() {
         throw mutationError;
       }
     },
-    [failSession, getClient, refreshAll],
+    [failSession, refreshAll],
   );
 
-  const {
-    createEnrollmentCode,
-    rotateWorker,
-    revokeWorker,
-    approveWorker,
-    updateWorker,
-    fetchWorkerDetail,
-    enrollmentCode,
-    issuingCode,
-  } = useWorkerCommands({
+  const workerCommands = useWorkerCommands({
     clientRef,
     viewGeneration,
     mutate,
@@ -518,14 +299,9 @@ export function useHub() {
       unmountedRef.current = true;
       restoreRef.current?.abort();
       clientRef.current = null;
-      streamRef.current?.abort();
-      streamRef.current = null;
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
+      stopStream();
     };
-  }, []);
+  }, [stopStream]);
 
   return {
     connection,
@@ -566,14 +342,14 @@ export function useHub() {
 
     ...selection,
 
-    enrollmentCode,
-    issuingCode,
-    createEnrollmentCode,
-    rotateWorker,
-    revokeWorker,
-    approveWorker,
-    updateWorker,
-    fetchWorkerDetail,
+    enrollmentCode: workerCommands.enrollmentCode,
+    issuingCode: workerCommands.issuingCode,
+    createEnrollmentCode: workerCommands.createEnrollmentCode,
+    rotateWorker: workerCommands.rotateWorker,
+    revokeWorker: workerCommands.revokeWorker,
+    approveWorker: workerCommands.approveWorker,
+    updateWorker: workerCommands.updateWorker,
+    fetchWorkerDetail: workerCommands.fetchWorkerDetail,
     capabilities,
     spaces: spaceState.spaces,
     spacesError: spaceState.error,
