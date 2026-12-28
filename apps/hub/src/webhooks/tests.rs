@@ -137,6 +137,33 @@ fn standard_webhook_signature_matches_protocol_signing_key() {
 }
 
 #[test]
+fn signature_covers_key_event_id_timestamp_and_exact_body() {
+    let body = br#"{"eventId":"evt_1"}"#;
+    let base = signature_header(b"secret", "evt_1", 1_797_843_350, body);
+    let encoded = base.strip_prefix("v1,").expect("v1 prefix");
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .expect("base64 signature");
+    assert_eq!(decoded.len(), 32);
+    assert_ne!(
+        base,
+        signature_header(b"other-secret", "evt_1", 1_797_843_350, body)
+    );
+    assert_ne!(
+        base,
+        signature_header(b"secret", "evt_2", 1_797_843_350, body)
+    );
+    assert_ne!(
+        base,
+        signature_header(b"secret", "evt_1", 1_797_843_351, body)
+    );
+    assert_ne!(
+        base,
+        signature_header(b"secret", "evt_1", 1_797_843_350, b"{}")
+    );
+}
+
+#[test]
 fn accepts_https_and_loopback_http_targets() {
     for url in [
         "https://hooks.example.com/myrlet",
@@ -789,6 +816,133 @@ async fn terminal_statuses_and_redirects_are_not_retried() {
 }
 
 #[tokio::test]
+async fn retries_stop_after_the_configured_backoff_schedule() {
+    let (mut seen, url) = start_mock(&[500; 8], Duration::ZERO).await;
+    let running = running(
+        vec![webhook(
+            "ops",
+            &url,
+            &[WebhookEvent::TaskFailed],
+            None,
+            true,
+        )],
+        Timing {
+            timeout_ms: 1_000,
+            retry_delays_ms: &[1, 1, 1],
+        },
+    )
+    .await;
+    running
+        .webhooks
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+    for _ in 0..4 {
+        let delivered = recv(&mut seen).await;
+        assert_eq!(delivered.path, "/hook");
+    }
+    assert_quiet(&mut seen).await;
+    let receipts = wait_receipts(&running, 1).await;
+    assert_eq!(receipts[0].attempts, 4);
+    assert_eq!(receipts[0].status_code, Some(500));
+    assert_eq!(receipts[0].error.as_deref(), Some("non-2xx response"));
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn attempt_timeout_is_bounded_and_recorded() {
+    let (mut seen, url) = start_mock(&[200], Duration::from_millis(500)).await;
+    let running = running(
+        vec![webhook(
+            "slow",
+            &url,
+            &[WebhookEvent::TaskFailed],
+            None,
+            true,
+        )],
+        Timing {
+            timeout_ms: 50,
+            retry_delays_ms: &[],
+        },
+    )
+    .await;
+    running
+        .webhooks
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+    let _ = recv(&mut seen).await;
+    let receipts = wait_receipts(&running, 1).await;
+    assert_eq!(receipts[0].attempts, 1);
+    assert_eq!(receipts[0].status_code, None);
+    assert_eq!(receipts[0].error.as_deref(), Some("timed out"));
+    assert!(receipts[0].latency_ms < 400);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn blocked_destinations_fail_terminally_without_retry_or_leaking_target() {
+    for url in [
+        "https://10.1.2.3/hook",
+        "https://169.254.169.254/latest/meta-data",
+        "https://192.168.1.5/hook",
+        "https://[fd00::1]/hook",
+    ] {
+        let test_running = running(
+            vec![webhook(
+                "blocked",
+                url,
+                &[WebhookEvent::TaskFailed],
+                Some("top-secret"),
+                true,
+            )],
+            Timing {
+                timeout_ms: 1_000,
+                retry_delays_ms: &[1, 1, 1],
+            },
+        )
+        .await;
+        let response = test_running
+            .webhooks
+            .test("blocked")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status_code, None, "{url}");
+        assert_eq!(response.error.as_deref(), Some("request failed"), "{url}");
+        test_running.stop().await;
+
+        let running = running(
+            vec![webhook(
+                "blocked",
+                url,
+                &[WebhookEvent::TaskFailed],
+                Some("top-secret"),
+                true,
+            )],
+            Timing {
+                timeout_ms: 1_000,
+                retry_delays_ms: &[1, 1, 1],
+            },
+        )
+        .await;
+        running
+            .webhooks
+            .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+        let receipts = wait_receipts(&running, 1).await;
+        assert_eq!(receipts[0].attempts, 1, "{url}");
+        assert_eq!(receipts[0].status_code, None, "{url}");
+        assert_eq!(
+            receipts[0].error.as_deref(),
+            Some("request failed"),
+            "{url}"
+        );
+        let serialized = serde_json::to_string(&receipts).unwrap();
+        assert!(!serialized.contains("top-secret"));
+        assert!(!serialized.contains(url));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(running.webhooks.recent_deliveries().deliveries.len(), 1);
+        running.stop().await;
+    }
+}
+
+#[tokio::test]
 async fn backoff_releases_permits_so_a_healthy_receiver_is_not_starved() {
     let (mut slow_seen, slow_base) = start_mock(&[500; 8], Duration::ZERO).await;
     let (mut healthy_seen, healthy_base) = start_mock(&[], Duration::ZERO).await;
@@ -917,6 +1071,22 @@ async fn automatic_delivery_receipts_record_retries_and_never_leak_secret_or_bod
     let first = recv(&mut seen).await;
     let second = recv(&mut seen).await;
     assert_eq!(first.header("webhook-id"), second.header("webhook-id"));
+    for delivered in [&first, &second] {
+        let event_id = delivered.header("webhook-id").unwrap();
+        let timestamp: i64 = delivered
+            .header("webhook-timestamp")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            delivered.header("authorization"),
+            Some("Bearer top-bearer-token")
+        );
+        assert_eq!(
+            delivered.header("webhook-signature"),
+            Some(signature_header(b"top-secret", event_id, timestamp, &delivered.body).as_str())
+        );
+    }
     let receipts = wait_receipts(&running, 1).await;
     let receipt = &receipts[0];
     assert_eq!(receipt.event_type, "task.failed");
