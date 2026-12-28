@@ -23,8 +23,10 @@ pub struct McpOAuthConfig {
     pub issuer: String,
     /// Protected resource URL used as RFC 9728 `resource` and the metadata URL base.
     pub public_resource_url: String,
-    /// Optional expected JWT `aud`; strongly recommended for any shared IdP so tokens
-    /// issued for another resource cannot be substituted.
+    /// Optional expected JWT `aud`. Omitting it is the architecture contract in
+    /// `docs/architecture/storage.md`: tokens are then accepted without `aud`. Configure it
+    /// whenever the issuer is shared so tokens minted for another resource are rejected.
+    /// A present but blank value is invalid.
     pub audience: Option<String>,
     /// Direct JWKS URL; when absent, OIDC discovery at the issuer supplies `jwks_uri`.
     pub jwks_url: Option<String>,
@@ -136,10 +138,11 @@ pub(crate) fn parse(raw: Option<RawMcpConfig>) -> Result<McpConfig, ConfigError>
 }
 
 fn parse_oauth(raw: RawMcpOAuth) -> Result<McpOAuthConfig, ConfigError> {
-    validate_url("mcp.oauth.issuer", &raw.issuer)?;
+    // Issuer and jwksUrl are fetched. publicResourceUrl is only advertised.
+    validate_fetch_url("mcp.oauth.issuer", &raw.issuer)?;
     validate_url("mcp.oauth.publicResourceUrl", &raw.public_resource_url)?;
     if let Some(jwks_url) = &raw.jwks_url {
-        validate_url("mcp.oauth.jwksUrl", jwks_url)?;
+        validate_fetch_url("mcp.oauth.jwksUrl", jwks_url)?;
     }
     if raw
         .audience
@@ -173,6 +176,51 @@ fn validate_url(field: &str, raw: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Absolute http(s) URL whose IP literal, when present, is safe to fetch.
+fn validate_fetch_url(field: &str, raw: &str) -> Result<(), ConfigError> {
+    validate_url(field, raw)?;
+    let parsed = Url::parse(raw).expect("validate_url accepted this URL");
+    let ip = match parsed.host() {
+        Some(url::Host::Ipv4(ip)) => std::net::IpAddr::V4(ip),
+        Some(url::Host::Ipv6(ip)) => std::net::IpAddr::V6(ip),
+        _ => return Ok(()),
+    };
+    let host = parsed
+        .host()
+        .expect("validate_url requires an absolute URL with a host");
+    if allows_jwks_fetch_ip(parsed.scheme(), &host, ip) {
+        return Ok(());
+    }
+    Err(ConfigError::InvalidMcp(format!(
+        "{field} must use a public address; http loopback is the only local exception"
+    )))
+}
+
+/// Whether a JWKS or OIDC discovery connection to `host` may use `ip`.
+///
+/// Public addresses reuse MCP callback pinning (`is_public_ip`). A loopback answer is
+/// allowed only for `http` when `host` itself is an explicit loopback literal
+/// (`127.0.0.0/8` or `::1`) or `localhost`, so local IdP fixtures keep working.
+/// An arbitrary hostname that resolves to loopback, private, or link-local is refused.
+/// Hostnames are checked after DNS at fetch time.
+pub(crate) fn allows_jwks_fetch_ip(
+    scheme: &str,
+    host: &url::Host<&str>,
+    ip: std::net::IpAddr,
+) -> bool {
+    super::events::callback::is_public_ip(ip)
+        || (scheme == "http" && ip.is_loopback() && host_permits_loopback(host))
+}
+
+/// `localhost` and loopback IP literals are the only hosts that may receive loopback answers.
+fn host_permits_loopback(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+    }
+}
+
 fn validate_allowlist(field: &str, values: &[String]) -> Result<(), ConfigError> {
     if values.iter().any(|value| value.trim().is_empty()) {
         return Err(ConfigError::InvalidMcp(format!(
@@ -180,4 +228,123 @@ fn validate_allowlist(field: &str, values: &[String]) -> Result<(), ConfigError>
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+
+    use super::*;
+
+    fn oauth(issuer: &str, jwks_url: Option<&str>) -> RawMcpOAuth {
+        RawMcpOAuth {
+            issuer: issuer.to_owned(),
+            public_resource_url: "https://hub.example.test".to_owned(),
+            audience: None,
+            jwks_url: jwks_url.map(str::to_owned),
+            allowed_subjects: Vec::new(),
+            allowed_emails: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn omitted_audience_stays_optional_and_blank_audience_is_rejected() {
+        let parsed = parse_oauth(oauth("https://id.example.test", None)).unwrap();
+        assert!(parsed.audience.is_none());
+        let mut blank = oauth("https://id.example.test", None);
+        blank.audience = Some("  ".to_owned());
+        assert!(parse_oauth(blank).is_err());
+    }
+
+    #[test]
+    fn fetch_urls_allow_public_and_http_loopback_only() {
+        assert!(parse_oauth(oauth("https://1.1.1.1", Some("https://1.1.1.1/jwks.json"))).is_ok());
+        assert!(parse_oauth(oauth(
+            "http://127.0.0.1:9",
+            Some("http://127.0.0.1:9/jwks.json")
+        ))
+        .is_ok());
+        assert!(parse_oauth(oauth("http://[::1]", None)).is_ok());
+        for (issuer, jwks) in [
+            ("https://127.0.0.1", Some("https://127.0.0.1/jwks.json")),
+            ("https://[::1]", None),
+            ("http://10.0.0.1", None),
+            (
+                "https://id.example.test",
+                Some("http://169.254.169.254/latest"),
+            ),
+            (
+                "https://[2606:4700:4700::1111]",
+                Some("http://192.168.1.1/jwks.json"),
+            ),
+        ] {
+            assert!(
+                parse_oauth(oauth(issuer, jwks)).is_err(),
+                "{issuer} {jwks:?} must be rejected"
+            );
+        }
+        let public = url::Host::Domain("example.test");
+        let loopback_v4 = url::Host::Ipv4("127.0.0.1".parse().unwrap());
+        let loopback_v6 = url::Host::Ipv6("::1".parse().unwrap());
+        let localhost = url::Host::Domain("localhost");
+        let attacker = url::Host::Domain("evil.example");
+        assert!(allows_jwks_fetch_ip(
+            "https",
+            &public,
+            "1.1.1.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &loopback_v4,
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &loopback_v6,
+            "::1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &url::Host::Ipv4("127.8.9.1".parse().unwrap()),
+            "127.8.9.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &localhost,
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &url::Host::Domain("LocalHost"),
+            "::1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(!allows_jwks_fetch_ip(
+            "https",
+            &loopback_v4,
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(!allows_jwks_fetch_ip(
+            "https",
+            &localhost,
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(!allows_jwks_fetch_ip(
+            "http",
+            &url::Host::Ipv4("10.1.2.3".parse().unwrap()),
+            "10.1.2.3".parse::<IpAddr>().unwrap()
+        ));
+        // Arbitrary hostnames must not inherit the http loopback exception.
+        for ip in [
+            "127.0.0.1",
+            "127.0.0.8",
+            "::1",
+            "10.1.2.3",
+            "169.254.169.254",
+        ] {
+            assert!(
+                !allows_jwks_fetch_ip("http", &attacker, ip.parse::<IpAddr>().unwrap()),
+                "{ip} must be rejected for an arbitrary hostname"
+            );
+        }
+    }
 }
