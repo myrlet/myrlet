@@ -376,7 +376,7 @@ pre {
   .caption { margin-bottom: 1.8svh; }
   .principle .text-link { margin-top: 2svh; }
   .actions { margin-top: 2.6svh; font-size: 14px; }
-  .replay:not([hidden]) { margin-right: 4px; }
+  .replay:not([hidden]) { width: 38px; height: 38px; margin-right: 4px; }
   .theme-segment-btn { width: 36px; height: 36px; }
   .theme-segment { gap: 0; }
   .prompt { margin-top: 2svh; }
