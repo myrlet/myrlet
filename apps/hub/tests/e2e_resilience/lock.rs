@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, free_port, hub_url, run_cli_once, spawn_daemon,
     start_hub_on_port, ADMIN_TOKEN, SHARED_BOUNDARY,
@@ -118,11 +119,7 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
     let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
     let admin = cli(&cli_bin, &home, &url);
     enroll_and_pair(&admin, &worker_bin, &home, &url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        worker_yaml(&url).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &worker_yaml(&url));
 
     let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env), SHARED_BOUNDARY]);
     let holder = first.0.id();

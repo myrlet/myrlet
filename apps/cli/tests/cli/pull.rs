@@ -8,27 +8,10 @@ const ID: &str = "R1DX502S605EFK24";
 async fn mcp(home: &Path, url: &str, tool: &str, arguments: Value) -> Value {
     let input = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call",
         "params":{"name":tool, "arguments":arguments}});
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let code = myrlet::run_with_io_with_stdin(
-        &["mcp".to_owned()],
-        |key| match key {
-            "MYRLET_HOME" => Some(home.display().to_string()),
-            "MYRLET_HUB_URL" => Some(url.to_owned()),
-            _ => None,
-        },
-        &format!("{input}\n"),
-        &mut stdout,
-        &mut stderr,
-    )
-    .await;
-    assert_eq!(
-        code,
-        ExitCode::SUCCESS,
-        "{}",
-        String::from_utf8_lossy(&stderr)
-    );
-    serde_json::from_slice::<Value>(&stdout).unwrap()["result"].clone()
+    let (code, stdout, stderr) =
+        run_with_home_stdin(&["mcp"], url, home, &format!("{input}\n")).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{stderr}");
+    serde_json::from_str::<Value>(&stdout).unwrap()["result"].clone()
 }
 
 #[tokio::test]

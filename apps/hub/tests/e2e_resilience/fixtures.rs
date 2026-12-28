@@ -209,6 +209,21 @@ pub(crate) fn bare_yaml(hub_url: &str) -> String {
     format!("hub: '{hub_url}'\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n")
 }
 
+/// One single-Slot Worker whose `process` Executor runs `script` for a Task requiring
+/// `capability`.
+pub(crate) fn process_script_yaml(hub_url: &str, capability: &str, script: &Path) -> String {
+    format!(
+        "hub: '{hub_url}'\nslots: 1\ncapabilities: [{capability}]\nexecutors:\n  - kind: process\n    path: '{}'\n",
+        script.display()
+    )
+}
+
+/// Write `worker.yaml` owner-only, the mode the Worker's path vetting requires.
+pub(crate) fn write_worker_yaml(home: &Path, yaml: &str) {
+    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
+        .expect("write worker.yaml");
+}
+
 /// A Worker reporting `gpu` (registered first) whose one Executor writes one Progress step.
 ///
 /// The startup prompt carries no paths any more: the Executor reads the Task ID from the

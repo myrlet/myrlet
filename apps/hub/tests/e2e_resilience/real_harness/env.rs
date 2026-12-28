@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::fixtures::line_count;
+use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, start_hub_on_port, start_hub_retrying, ChildGuard, Cli,
     ADMIN_TOKEN, SHARED_BOUNDARY,
@@ -91,8 +92,7 @@ impl RealEnv {
             "hub: '{}'\nslots: {}\nexecutors:\n  - kind: {}\n",
             self.hub_url, self.slots, self.kind
         );
-        protocol::write_private_file_atomic(&self.home.join("worker/worker.yaml"), yaml.as_bytes())
-            .expect("write worker.yaml");
+        write_worker_yaml(&self.home, &yaml);
     }
 
     pub(crate) fn paths(&self) -> (&Path, &Path) {

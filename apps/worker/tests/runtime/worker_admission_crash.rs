@@ -11,8 +11,6 @@ use std::time::Duration;
 
 use execution::WorkerConfig;
 use protocol::ExecutorKind;
-use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 const TASK: &str = "C9R4Q2P6S8T1V3W5";
 
@@ -129,11 +127,7 @@ async fn kill_during_a_slow_native_open_is_recovered_without_an_unowned_executio
     // Restarting reconnects the surviving shim; the Harness stays live and no Finish is
     // fabricated. An explicit Cancel then terminates the original process group through
     // shim.sock and converges Finish, releasing the Slot.
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_restart_handshake().await;
     let heartbeat = tokio::time::timeout(Duration::from_secs(10), async {
         loop {

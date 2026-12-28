@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crate::fixtures::{clear_trust_gates, create_task, show, show_status};
+use crate::fixtures::{process_script_yaml, write_worker_yaml};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_cli_once,
     shutdown, spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
@@ -42,16 +43,6 @@ chmod 0644 "$result.next"
 mv "$result.next" "$result"
 "#;
 
-fn boundary_yaml(hub_url: &str, script: &std::path::Path) -> String {
-    format!(
-        "hub: '{hub_url}'\n\
-slots: 1\n\
-capabilities: [shell]\n\
-executors:\n  - kind: process\n    path: {script}\n",
-        script = script.display()
-    )
-}
-
 #[tokio::test]
 async fn an_unreadable_result_file_never_clears_the_hub_copy() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
@@ -68,9 +59,8 @@ async fn an_unreadable_result_file_never_clears_the_hub_copy() {
     );
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
-    let yaml = boundary_yaml(&hub_url, &script);
-    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
-        .expect("write worker.yaml");
+    let yaml = process_script_yaml(&hub_url, "shell", &script);
+    write_worker_yaml(&home, &yaml);
     run_cli_once(&cli_bin, &home, &["check", "config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(

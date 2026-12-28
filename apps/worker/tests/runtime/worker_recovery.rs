@@ -8,13 +8,10 @@ use crate::support;
 use std::time::Duration;
 
 use execution::RunFacts;
-use execution::WorkerConfig;
 use execution::{ActivityCheckpoint, LocalTaskRecord, PendingCorrelation, TaskStore};
 use protocol::ensure_private_dir;
 use protocol::{SlotId, TaskId};
 use support::{temp_home, write_config, write_script, Report};
-use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 /// Rotate the live token, then wait for the Worker to reconnect and welcome it with the
 /// new token. The old token is now `409 StaleWrite`.
@@ -54,11 +51,7 @@ async fn a_lost_claim_acknowledgement_is_recovered_without_a_second_submission()
         &home,
         &support::process_yaml(&hub.url, 1, &[script.as_str()]),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("VJ00NS92RD6W9TSS"));
@@ -113,11 +106,7 @@ async fn a_stale_write_triggers_a_reconnect_and_retry_with_the_new_token() {
         &home,
         &support::process_yaml(&hub.url, 1, &[script.as_str()]),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
@@ -182,10 +171,7 @@ async fn an_ambiguous_timed_out_result_write_replays_without_dropping_the_sessio
         .join("2RBH2BPNT2FDEEFP")
         .join("result.md");
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).unwrap();
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).unwrap();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("2RBH2BPNT2FDEEFP"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
@@ -373,11 +359,7 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         .register_if_absent(record)
         .expect("seed record");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -509,11 +491,7 @@ async fn recovery_closes_the_activity_collector_and_reports_round_tool_metrics()
         .register_if_absent(record)
         .expect("seed record");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -574,11 +552,7 @@ async fn restart_recovery_keeps_a_record_without_an_execution_reference_occupied
         .register_if_absent(record)
         .expect("seed record");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     let hello = hub.next_frame().await;
@@ -656,11 +630,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
         .register_if_absent(record)
         .expect("seed record");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -701,11 +671,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
         .register_if_absent(record)
         .expect("seed record");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 

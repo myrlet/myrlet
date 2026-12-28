@@ -2,32 +2,22 @@
 //! the Task committed to SQLite before the Hub restarted, while a different request under
 //! that key is refused rather than silently replaying the old Task (`task-model.md`).
 
-use std::process::{Command, Stdio};
-
-use crate::harness::{binaries, ADMIN_TOKEN};
 use crate::harness::{
-    cli, hub_url, shutdown, start_hub_on_port, start_hub_retrying, write_hub_yaml, Cli,
+    binaries, cli, hub_url, shutdown, start_hub_on_port, start_hub_retrying, write_hub_yaml, Cli,
 };
 
 /// Submit with one key; the parsed Task, or the Hub's status code and error code.
 fn submit(cli: &Cli<'_>, key: &str, title: &str) -> Result<serde_json::Value, (u16, String)> {
-    let output = Command::new(cli.bin)
-        .args([
-            "--json",
-            "submit",
-            "--idempotency-key",
-            key,
-            "--title",
-            title,
-            "--prompt",
-            "wait",
-        ])
-        .env("MYRLET_HOME", cli.home)
-        .env("MYRLET_HUB_URL", cli.hub_url)
-        .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run myrlet cli");
+    let output = cli.try_run(&[
+        "--json",
+        "submit",
+        "--idempotency-key",
+        key,
+        "--title",
+        title,
+        "--prompt",
+        "wait",
+    ]);
     if output.status.success() {
         return Ok(serde_json::from_slice(&output.stdout).expect("submit json"));
     }

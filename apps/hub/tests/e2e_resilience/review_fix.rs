@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::fixtures::clear_trust_gates;
+use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
     spawn_daemon, start_hub, write_script, Cli, SHARED_BOUNDARY,
@@ -96,6 +97,7 @@ impl Owner<'_> {
             .arg("--json")
             .args(args)
             .env_remove("MYRLET_ADMIN_TOKEN")
+            .env_remove("MYRLET_CREDENTIAL_MODE")
             .env("MYRLET_HOME", self.cli.home)
             .env("MYRLET_HUB_URL", self.cli.hub_url)
             .stdin(Stdio::null())
@@ -194,11 +196,7 @@ async fn owner_drives_three_round_review_fix_on_two_manual_live_tasks() {
     register_capability(&admin, "review");
 
     enroll_and_pair(&admin, &worker_bin, &home, &hub_url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        worker_yaml(&hub_url, &harness).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &worker_yaml(&hub_url, &harness));
     run_cli_once(&cli_bin, &home, &["check", "config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker = spawn_daemon(

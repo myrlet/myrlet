@@ -258,6 +258,8 @@ impl Entrypoint {
             .args(args)
             .env("MYRLET_HOME", &operator_home)
             .env("MYRLET_HUB_URL", &self.hub_url)
+            .env_remove("MYRLET_CREDENTIAL_MODE")
+            .env_remove("MYRLET_ADMIN_TOKEN")
             .stdin(Stdio::null())
             .output()
             .expect("run myrlet cli");
@@ -399,6 +401,8 @@ pub(crate) fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, other_home: &P
             .args(["--json", "enroll"])
             .env("MYRLET_HOME", operator_home)
             .env("MYRLET_HUB_URL", &entry.hub_url)
+            .env_remove("MYRLET_CREDENTIAL_MODE")
+            .env_remove("MYRLET_ADMIN_TOKEN")
             .stdin(Stdio::null())
             .output()
             .expect("run myrlet enroll");
@@ -413,6 +417,8 @@ pub(crate) fn enroll_extra_worker(entry: &Entrypoint, cli: &Path, other_home: &P
     let mut child = Command::new(cli)
         .args(["pair", "--hub-url", &entry.hub_url])
         .env("MYRLET_HOME", other_home)
+        .env_remove("MYRLET_CREDENTIAL_MODE")
+        .env_remove("MYRLET_ADMIN_TOKEN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -6,7 +6,6 @@ use crate::support;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use execution::WorkerConfig;
 use execution::{LocalRound, LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
 use protocol::{
     ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind, LocalCommand,
@@ -14,7 +13,6 @@ use protocol::{
 };
 use support::DeliverableMode;
 use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 fn task_dir(home: &MyrletHome, task_id: &str) -> PathBuf {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
@@ -91,10 +89,7 @@ async fn start_worker(
     watch::Sender<bool>,
 ) {
     support::write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
     if complete_handshake {
         hub.complete_handshake().await;
     }

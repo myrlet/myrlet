@@ -101,17 +101,22 @@ pub(crate) fn cli<'a>(bin: &'a Path, home: &'a Path, hub_url: &'a str) -> Cli<'a
 }
 
 impl Cli<'_> {
-    /// Run a subcommand, asserting a clean exit, and parse its stdout JSON.
-    pub(crate) fn run(&self, args: &[&str]) -> serde_json::Value {
-        let output = Command::new(self.bin)
+    /// A CLI command bound to this home and Hub, immune to ambient CLI credential overrides.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(self.bin);
+        command
             .args(args)
             .env("MYRLET_HOME", self.home)
             .env("MYRLET_HUB_URL", self.hub_url)
             .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
             .env_remove("MYRLET_CREDENTIAL_MODE")
-            .stdin(Stdio::null())
-            .output()
-            .expect("run myrlet cli");
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Run a subcommand, asserting a clean exit, and parse its stdout JSON.
+    pub(crate) fn run(&self, args: &[&str]) -> serde_json::Value {
+        let output = self.command(args).output().expect("run myrlet cli");
         assert!(
             output.status.success(),
             "myrlet {args:?} exited with {}\nstdout: {}\nstderr: {}",
@@ -124,14 +129,7 @@ impl Cli<'_> {
 
     /// Run a subcommand without asserting success, returning its complete output.
     pub(crate) fn try_run(&self, args: &[&str]) -> std::process::Output {
-        Command::new(self.bin)
-            .args(args)
-            .env("MYRLET_HOME", self.home)
-            .env("MYRLET_HUB_URL", self.hub_url)
-            .env("MYRLET_ADMIN_TOKEN", ADMIN_TOKEN)
-            .stdin(Stdio::null())
-            .output()
-            .expect("run myrlet cli")
+        self.command(args).output().expect("run myrlet cli")
     }
 }
 
@@ -140,6 +138,8 @@ pub(crate) fn run_cli_once(cli: &Path, home: &Path, args: &[&str]) {
     let output = Command::new(cli)
         .args(args)
         .env("MYRLET_HOME", home)
+        .env_remove("MYRLET_CREDENTIAL_MODE")
+        .env_remove("MYRLET_ADMIN_TOKEN")
         .stdout(Stdio::null())
         .output()
         .expect("run myrlet");
@@ -153,11 +153,14 @@ pub(crate) fn run_cli_once(cli: &Path, home: &Path, args: &[&str]) {
 /// Retry `probe` until it yields a value or `limit` elapses.
 pub(crate) fn poll<T>(what: &str, limit: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + limit;
+    let mut pause = Duration::from_millis(25);
     while Instant::now() < deadline {
         if let Some(value) = probe() {
             return value;
         }
-        std::thread::sleep(Duration::from_millis(200));
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        std::thread::sleep(pause.min(remaining));
+        pause = (pause * 2).min(Duration::from_millis(200));
     }
     panic!("timed out waiting for {what}");
 }
@@ -345,6 +348,8 @@ pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Pat
         .args(["--json", "create", "credential", "--local"])
         .env("MYRLET_HOME", hub_home)
         .env("MYRLET_HUB_URL", hub_url)
+        .env_remove("MYRLET_CREDENTIAL_MODE")
+        .env_remove("MYRLET_ADMIN_TOKEN")
         .stdin(Stdio::null())
         .output()
         .expect("create local credential");
@@ -365,6 +370,8 @@ pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Pat
         .args(["login", "--credential-id", credential_id])
         .env("MYRLET_HOME", operator_home)
         .env("MYRLET_HUB_URL", hub_url)
+        .env_remove("MYRLET_CREDENTIAL_MODE")
+        .env_remove("MYRLET_ADMIN_TOKEN")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -480,6 +487,8 @@ pub(crate) fn enroll_and_pair(cli: &Cli<'_>, _worker: &Path, home: &Path, hub_ur
     let mut child = Command::new(cli.bin)
         .args(["pair", "--hub-url", hub_url])
         .env("MYRLET_HOME", home)
+        .env_remove("MYRLET_CREDENTIAL_MODE")
+        .env_remove("MYRLET_ADMIN_TOKEN")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -494,7 +503,7 @@ pub(crate) fn enroll_and_pair(cli: &Cli<'_>, _worker: &Path, home: &Path, hub_ur
     );
 }
 
-/// Write `worker.yaml` owner-only, the mode the Worker's path vetting requires.
+/// The single Worker summary reported by `myrlet list workers`.
 pub(crate) fn worker_json(cli: &Cli<'_>) -> serde_json::Value {
     cli.run(&["--json", "list", "workers"])["workers"][0].clone()
 }

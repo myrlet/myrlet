@@ -8,7 +8,6 @@ use crate::support::{self, control_reply, turns_received, write_fake_claude, Rep
 use execution::{Probe, ProcessIdentity, WorkerConfig};
 use protocol::ExecutorKind;
 use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 use worker_sdk::credentials::save_credentials;
 
 const TASK: &str = "5Y2FDVP30BKSZ7H8";
@@ -32,10 +31,7 @@ async fn start_worker(
         &config.hub,
     )
     .expect("credentials");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    (tokio::spawn(async move { runtime.run(rx).await }), shutdown)
+    support::spawn_configured(home)
 }
 
 async fn claim_and_wait_idle(hub: &mut support::StubHub, home: &protocol::MyrletHome) {

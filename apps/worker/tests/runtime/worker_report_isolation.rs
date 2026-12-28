@@ -8,8 +8,6 @@ use std::time::Duration;
 
 use execution::{LocalTaskRecord, PendingArtifact, TaskStore, WorkerConfig};
 use protocol::{ensure_private_dir, write_private_file_atomic, ExecutorKind, SlotId, TaskId};
-use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 const SLOW: &str = "A7P2N9Q4R6S8T1V3";
 const FAST: &str = "B8Q3P1M5S7T9V2W4";
@@ -76,10 +74,7 @@ async fn a_slow_artifact_upload_does_not_delay_another_tasks_progress_or_finish(
         &config.hub,
     )
     .expect("credentials");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.complete_handshake().await;
 
     // The slow Artifact upload is now in flight and held at the stub Hub.

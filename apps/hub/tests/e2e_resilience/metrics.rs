@@ -17,16 +17,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::fixtures::clear_trust_gates;
+use crate::fixtures::{bare_yaml, write_worker_yaml};
 use crate::harness::{
     binaries, cli, enroll_and_pair, free_port, hub_url, poll, run_cli_once, shutdown, spawn_daemon,
     start_hub_on_port, worker_json, ChildGuard, Cli, ADMIN_TOKEN, SHARED_BOUNDARY,
 };
-
-fn worker_yaml(hub_url: &str) -> String {
-    format!(
-        "hub: '{hub_url}'\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n"
-    )
-}
 
 /// One busy shell loop on its own process, killed when the guard drops.
 fn spawn_cpu_load() -> ChildGuard {
@@ -58,11 +53,7 @@ async fn a_real_worker_samples_under_load_and_resumes_across_restarts() {
     let admin = cli(&cli_bin, &home, &url);
 
     enroll_and_pair(&admin, &worker_bin, &home, &url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        worker_yaml(&url).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &bare_yaml(&url));
     run_cli_once(&cli_bin, &home, &["check", "config"]);
     let mut worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", home_env), SHARED_BOUNDARY]);
     poll("the worker to come online", Duration::from_secs(15), || {

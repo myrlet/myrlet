@@ -7,6 +7,7 @@ use std::time::Duration;
 use protocol::ensure_private_dir;
 
 use super::entrypoint::{enroll_extra_worker, submit_shell_task, wait_worker_approved, Fixture};
+use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, free_port, shutdown, start_hub_on_port, ChildGuard,
 };
@@ -195,11 +196,7 @@ async fn a_separately_enrolled_worker_connects_but_stays_pending() {
         "hub: '{}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - {{kind: process, path: /bin/sh, args: ['-c', 'true']}}\n",
         entry.hub_url
     );
-    protocol::write_private_file_atomic(
-        &other_home.join("worker/worker.yaml"),
-        worker_yaml.as_bytes(),
-    )
-    .expect("write other yaml");
+    write_worker_yaml(&other_home, &worker_yaml);
     let _other_daemon = ChildGuard(
         Command::new(&worker_bin)
             .env("MYRLET_HOME", &other_home)

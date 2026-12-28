@@ -223,10 +223,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
         &config.hub,
     )
     .expect("credentials");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -272,11 +269,7 @@ async fn shutdown_records_no_cancel_answer_and_a_later_real_cancel_signals() {
     );
 
     // Restart against the same home while the group still runs.
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
@@ -338,10 +331,7 @@ async fn shutdown_signals_owned_executions_without_writing_an_answer() {
         &config.hub,
     )
     .expect("credentials");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("PJVRVB46M5WSAPR6"));

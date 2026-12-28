@@ -5,6 +5,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::fixtures::write_worker_yaml;
 use crate::fixtures::{clear_trust_gates, round_detail, rounds_page, show, show_status};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, shutdown, spawn_daemon, start_hub_retrying,
@@ -71,8 +72,7 @@ async fn worker_sigterm_preserves_shim_and_new_worker_reconnects_live_control() 
         "hub: '{url}'\nshutdownTimeoutMs: 5000\nslots: 1\nexecutors:\n  - kind: claude\n    path: '{}'\n",
         fixture.display()
     );
-    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), config.as_bytes())
-        .unwrap();
+    write_worker_yaml(&home, &config);
     let envs = [("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY];
     let mut worker_guard = spawn_daemon(&worker, &envs);
     poll("worker online", Duration::from_secs(10), || online(&admin));

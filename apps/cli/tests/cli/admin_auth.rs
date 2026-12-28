@@ -2,43 +2,13 @@
 
 use crate::support::*;
 
-/// Run one CLI command with stdin supplied to the in-process CLI.
-async fn run_with_stdin(
-    args: &[&str],
-    url: &str,
-    home: &std::path::Path,
-    stdin: &str,
-) -> (ExitCode, String, String) {
-    let mut env = std::collections::HashMap::new();
-    env.insert("MYRLET_HUB_URL".to_string(), url.to_string());
-    env.insert(
-        "MYRLET_HOME".to_string(),
-        home.to_string_lossy().into_owned(),
-    );
-    let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code = myrlet::run_with_io_with_stdin(
-        &args,
-        |k| env.get(k).cloned(),
-        stdin,
-        &mut stdout,
-        &mut stderr,
-    )
-    .await;
-    (
-        code,
-        String::from_utf8(stdout).unwrap(),
-        String::from_utf8(stderr).unwrap(),
-    )
-}
-
 #[tokio::test]
 async fn login_reads_the_secret_from_stdin_and_derives_the_credential_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer", &url);
 
-    let (code, out, err) = run_with_stdin(
+    let (code, out, err) = run_with_home_stdin(
         &["--json", "login"],
         &url,
         home.path(),
@@ -78,7 +48,7 @@ async fn login_rejects_a_secret_passed_as_a_command_argument() {
 async fn login_without_a_stdin_secret_changes_nothing() {
     let url = start(Hub::default()).await;
     let home = short_worker_home("worker-bearer", &url);
-    let (code, _out, err) = run_with_stdin(&["--json", "login"], &url, home.path(), "").await;
+    let (code, _out, err) = run_with_home_stdin(&["--json", "login"], &url, home.path(), "").await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     assert!(!home.path().join("credentials.json").exists());
 }
@@ -529,7 +499,7 @@ async fn login_infers_the_credential_id_from_a_self_identifying_token() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer", &url);
-    let (code, _out, err) = run_with_stdin(
+    let (code, _out, err) = run_with_home_stdin(
         &["--json", "login"],
         &url,
         home.path(),
@@ -577,7 +547,7 @@ async fn login_validates_scoped_owner_and_readonly_api_tokens_without_the_admin_
         ("adm_ro.readonly-api-secret", "adm_ro", "readonly"),
     ] {
         let home = short_worker_home("worker-bearer", &url);
-        let (code, out, err) = run_with_stdin(
+        let (code, out, err) = run_with_home_stdin(
             &["--json", "login"],
             &url,
             home.path(),
@@ -604,7 +574,7 @@ async fn login_validates_scoped_owner_and_readonly_api_tokens_without_the_admin_
 async fn login_stores_the_qualified_bearer_when_the_bare_secret_was_rejected() {
     let url = start(Hub::default()).await;
     let home = short_worker_home("worker-bearer", &url);
-    let (code, out, err) = run_with_stdin(
+    let (code, out, err) = run_with_home_stdin(
         &["--json", "login", "--credential-id", "adm_owner"],
         &url,
         home.path(),
@@ -622,7 +592,7 @@ async fn login_rejects_an_owner_tier_worker_token_even_with_a_credential_id() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer", &url);
-    let (code, _out, err) = run_with_stdin(
+    let (code, _out, err) = run_with_home_stdin(
         &["--json", "login", "--credential-id", "adm_worker"],
         &url,
         home.path(),

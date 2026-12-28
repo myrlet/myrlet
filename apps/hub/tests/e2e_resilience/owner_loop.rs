@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::fixtures::write_worker_yaml;
 use crate::fixtures::{clear_trust_gates, show, show_status};
 use crate::harness::{
     binaries, cli, enroll_and_pair, hub_url, online, poll, shutdown, spawn_daemon,
@@ -37,8 +38,7 @@ async fn owner_continues_an_idle_manual_task_after_hub_restart() {
         "hub: '{url}'\nslots: 1\nexecutors:\n  - kind: claude\n    path: '{}'\n",
         fixture.display()
     );
-    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), config.as_bytes())
-        .unwrap();
+    write_worker_yaml(&home, &config);
     let mut daemon = spawn_daemon(
         &worker,
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],

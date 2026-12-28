@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::fixtures::write_worker_yaml;
 use crate::fixtures::{shell_quote, show, show_status, submit_task};
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, spawn_daemon, start_hub,
@@ -215,14 +216,12 @@ async fn shared_home_harness_uses_worker_identity_and_never_falls_back_to_admin(
     admin.run(&["--json", "approve", &format!("worker:{worker1_id}")]);
     admin.run(&["--json", "approve", &format!("worker:{worker2_id}")]);
 
-    protocol::write_private_file_atomic(
-        &other_home.join("worker/worker.yaml"),
-        format!(
+    write_worker_yaml(
+        &other_home,
+        &format!(
             "hub: '{hub_url}'\nslots: 1\ncapabilities: [cred-second]\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'sleep 60']\n"
-        )
-        .as_bytes(),
-    )
-    .expect("other worker yaml");
+        ),
+    );
     let mut other_worker = spawn_daemon(
         &worker_bin,
         &[("MYRLET_HOME", other_home.to_str().unwrap())],
@@ -299,15 +298,13 @@ async fn shared_home_harness_uses_worker_identity_and_never_falls_back_to_admin(
             hub_url: &hub_url,
         }),
     );
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        format!(
+    write_worker_yaml(
+        &home,
+        &format!(
             "hub: '{hub_url}'\nslots: 1\ncapabilities: [cred-first]\nexecutors:\n  - kind: claude\n    path: '{}'\n",
             script.display()
-        )
-        .as_bytes(),
-    )
-    .expect("worker yaml");
+        ),
+    );
     let mut worker = spawn_daemon(
         &worker_bin,
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],

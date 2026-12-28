@@ -27,10 +27,7 @@ fn spawn_with_saved_credentials(
         &config.hub,
     )
     .expect("credentials");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
-    (worker, shutdown)
+    support::spawn_configured(&home)
 }
 
 /// Poll `probe` until it is true or `limit` elapses; returns the final value.
@@ -148,7 +145,17 @@ async fn a_long_cancel_keeps_heartbeating_until_the_group_is_gone() {
     ));
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Cancel only after the execution actually opened its Round, so the signal targets the
+    // live TERM-immune group rather than racing the launch.
+    loop {
+        if let Report::Lifecycle {
+            event: protocol::LifecycleEvent::Begin { .. },
+            ..
+        } = hub.next_report().await
+        {
+            break;
+        }
+    }
 
     hub.send_frame(hub.cancel_frame("CDD5NYYMD1MVK3KK"));
     let mut heartbeats = 0;
@@ -447,10 +454,7 @@ async fn local_control_channel_answers_done_and_result_commands_by_task_id() {
     .expect("credentials");
     let socket_path = home.worker_control_socket();
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -541,10 +545,7 @@ async fn local_control_done_reports_unconfirmed_result_without_claiming_finish()
     .expect("credentials");
     let socket_path = home.worker_control_socket();
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, shutdown_rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(shutdown_rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -603,11 +604,7 @@ async fn a_committed_claim_replays_until_local_registration_succeeds() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -642,14 +639,7 @@ async fn a_hub_that_never_welcomes_the_worker_gets_a_new_handshake() {
     let mut hub = support::start().await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["true"]));
-    let runtime = WorkerRuntime::new(
-        home.clone(),
-        WorkerConfig::load(&home.worker_config()).unwrap(),
-        support::credentials(),
-    )
-    .unwrap();
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     assert_eq!(
         hub.next_frame_within(Duration::from_secs(20)).await["kind"],
@@ -699,10 +689,7 @@ async fn a_reconnect_flush_keeps_heartbeating_during_a_slow_upload() {
         .register_if_absent(record)
         .expect("seed pending Result");
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
@@ -749,10 +736,7 @@ async fn a_mismatched_claim_reply_is_retried_instead_of_stranding_the_claim() {
         &config.hub,
     )
     .expect("credentials");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("QZDJ6FJV8C5DX3HV"));
@@ -837,10 +821,7 @@ async fn an_oversized_control_request_is_bounded_and_rejected() {
     .expect("credentials");
     let socket = home.worker_control_socket();
 
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home, config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");

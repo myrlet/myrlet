@@ -117,8 +117,12 @@ pub fn credentials() -> WorkerCredentials {
 }
 
 /// Flat `worker.yaml` with `slots` Slots and the given `process` Executors.
+///
+/// Stub executions do not need the 30 s production drain window: a short bound lets shutdown
+/// cancel them promptly instead of waiting for a natural exit. Tests that exercise the drain
+/// bound itself write their own `worker.yaml` with an explicit `shutdownTimeoutMs`.
 pub fn process_yaml(hub_url: &str, slots: u16, executors: &[&str]) -> String {
-    let mut yaml = format!("hub: {hub_url}\nslots: {slots}\nexecutors:\n");
+    let mut yaml = format!("hub: {hub_url}\nshutdownTimeoutMs: 2000\nslots: {slots}\nexecutors:\n");
     for script in executors {
         let script = format!("'{}'", script.replace('\'', "''"));
         yaml.push_str(&format!(

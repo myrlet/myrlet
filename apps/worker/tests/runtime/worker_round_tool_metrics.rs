@@ -8,11 +8,8 @@ use crate::support;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use execution::WorkerConfig;
 use protocol::{ExecutorKind, LifecycleEvent};
 use support::{temp_home, write_config, Report};
-use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 const TASK: &str = "GTAWJR6J12RSW289";
 
@@ -45,11 +42,7 @@ async fn settled_round_reports_clamped_tool_metrics() {
         &home,
         &support::claude_yaml(&hub.url, 1, &fake.display().to_string()),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK));
