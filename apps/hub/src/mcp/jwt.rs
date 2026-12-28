@@ -255,7 +255,12 @@ pub fn validate_claims(
             return Err("token is not yet valid".to_owned());
         }
     }
+    // `audience` is optional in docs/architecture/storage.md. When it is unset, missing
+    // `aud` is accepted. A blank configured value is rejected, matching startup parsing.
     if let Some(expected) = &config.audience {
+        if expected.trim().is_empty() {
+            return Err("configured audience is blank".to_owned());
+        }
         let matches = match claims.get("aud") {
             Some(Value::String(value)) => value == expected,
             Some(Value::Array(values)) => values
@@ -439,6 +444,35 @@ mod tests {
             &empty,
             &empty.allowed_subjects,
             &empty.allowed_emails,
+            1_000
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn omitted_audience_does_not_require_an_aud_claim() {
+        let mut config = oauth();
+        config.audience = None;
+        let no_aud = json!({
+            "iss": "https://id.example.test",
+            "exp": 2_000,
+            "sub": "alice"
+        });
+        assert!(validate_claims(
+            &no_aud,
+            &config,
+            &config.allowed_subjects,
+            &config.allowed_emails,
+            1_000
+        )
+        .is_ok());
+        let mut blank = config.clone();
+        blank.audience = Some(" ".to_owned());
+        assert!(validate_claims(
+            &no_aud,
+            &blank,
+            &config.allowed_subjects,
+            &config.allowed_emails,
             1_000
         )
         .is_err());

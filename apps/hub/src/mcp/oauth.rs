@@ -1,12 +1,14 @@
 //! Cached OIDC discovery/JWKS retrieval and OAuth Bearer verification for Remote MCP.
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use serde_json::Value;
 use tokio::sync::Mutex;
+use url::Host;
 
-use super::config::McpOAuthConfig;
+use super::config::{allows_jwks_fetch_ip, McpOAuthConfig};
 use super::jwt::{self, AuthenticatedSubject, Jwk, VerifyOutcome};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -36,6 +38,13 @@ impl OAuthVerifier {
         // are never followed, so a discovery/JWKS answer cannot bounce the Hub elsewhere.
         let client = http_transport::build_http_client(None, Some(FETCH_TIMEOUT))
             .expect("the shared HTTP transport client policy builds");
+        // Omitting audience is the documented contract. Log it once; do not reject tokens
+        // that lack `aud` unless an audience is configured.
+        if config.audience.is_none() {
+            tracing::debug!(
+                "Remote MCP OAuth audience is unset; token aud is not required until audience is configured"
+            );
+        }
         Self {
             config,
             client,
@@ -163,13 +172,15 @@ impl OAuthVerifier {
         if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
             return Err("OIDC discovery jwks_uri must be an absolute http(s) URL".to_owned());
         }
+        require_same_origin(&self.config.issuer, &parsed)?;
         Ok(jwks_uri.to_owned())
     }
 
     async fn fetch_json(&self, label: &str, url: &str, max_bytes: usize) -> Result<Value, String> {
-        let response = self
-            .client
-            .get(url)
+        let parsed = url::Url::parse(url).map_err(|_| format!("{label} URL is not valid"))?;
+        let client = self.client_for(label, &parsed).await?;
+        let response = client
+            .get(parsed.as_str())
             .timeout(FETCH_TIMEOUT)
             .send()
             .await
@@ -191,6 +202,69 @@ impl OAuthVerifier {
         }
         serde_json::from_slice(&bytes).map_err(|_| format!("{label} response is not valid JSON"))
     }
+
+    /// Pin the connection to resolved addresses that pass `allows_jwks_fetch_ip`.
+    /// An IP literal is checked directly and keeps the shared client, because the URL host
+    /// is already the destination. A hostname is refused when any answer is non-public
+    /// (other than http loopback) so a mixed DNS record cannot bypass the pin.
+    async fn client_for(&self, label: &str, url: &url::Url) -> Result<reqwest::Client, String> {
+        let port = url
+            .port_or_known_default()
+            .ok_or_else(|| format!("{label} URL has no port"))?;
+        match url.host() {
+            Some(Host::Domain(domain)) => {
+                let mut addresses = Vec::new();
+                let resolved = tokio::net::lookup_host((domain, port))
+                    .await
+                    .map_err(|_| format!("{label} host could not be resolved"))?;
+                for address in resolved {
+                    if !allows_jwks_fetch_ip(url.scheme(), address.ip()) {
+                        return Err(format!("{label} host resolves to a non-public address"));
+                    }
+                    if !addresses.contains(&address) {
+                        addresses.push(address);
+                    }
+                }
+                if addresses.is_empty() {
+                    return Err(format!("{label} host did not resolve"));
+                }
+                pinned_client(domain, &addresses)
+            }
+            Some(Host::Ipv4(ip)) => self.literal_client(label, url.scheme(), IpAddr::V4(ip)),
+            Some(Host::Ipv6(ip)) => self.literal_client(label, url.scheme(), IpAddr::V6(ip)),
+            None => Err(format!("{label} URL has no host")),
+        }
+    }
+
+    fn literal_client(
+        &self,
+        label: &str,
+        scheme: &str,
+        ip: IpAddr,
+    ) -> Result<reqwest::Client, String> {
+        if !allows_jwks_fetch_ip(scheme, ip) {
+            return Err(format!("{label} address is not public"));
+        }
+        Ok(self.client.clone())
+    }
+}
+
+fn pinned_client(host: &str, addresses: &[SocketAddr]) -> Result<reqwest::Client, String> {
+    http_transport::build_http_client_pinned_addrs(Some(host), addresses, Some(FETCH_TIMEOUT))
+        .map_err(|_| "OIDC HTTP client could not be built".to_owned())
+}
+
+/// Discovery `jwks_uri` must share scheme, host, and port with the configured issuer.
+fn require_same_origin(issuer: &str, jwks_uri: &url::Url) -> Result<(), String> {
+    let issuer =
+        url::Url::parse(issuer).map_err(|_| "configured issuer is not a valid URL".to_owned())?;
+    if issuer.scheme() == jwks_uri.scheme()
+        && issuer.host() == jwks_uri.host()
+        && issuer.port_or_known_default() == jwks_uri.port_or_known_default()
+    {
+        return Ok(());
+    }
+    Err("OIDC discovery jwks_uri must be the same origin as the issuer".to_owned())
 }
 
 #[cfg(test)]

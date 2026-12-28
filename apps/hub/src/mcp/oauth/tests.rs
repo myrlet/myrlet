@@ -170,3 +170,104 @@ async fn stale_invalid_token_reuses_newer_cached_jwks_during_cooldown() {
         .expect("the refreshed cache remains usable");
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 }
+
+fn compact(header: &str, claims: &str) -> String {
+    format!(
+        "{}.{}.{}",
+        b64(header.as_bytes()),
+        b64(claims.as_bytes()),
+        b64(&[0; 64])
+    )
+}
+
+#[test]
+fn discovery_jwks_uri_must_share_the_issuer_origin() {
+    let same = url::Url::parse("https://id.example.test/jwks.json?version=1").unwrap();
+    super::require_same_origin("https://id.example.test", &same).unwrap();
+    let explicit_port = url::Url::parse("https://id.example.test:443/jwks.json").unwrap();
+    super::require_same_origin("https://id.example.test", &explicit_port).unwrap();
+    let other_host = url::Url::parse("https://keys.example.test/jwks.json").unwrap();
+    assert!(super::require_same_origin("https://id.example.test", &other_host).is_err());
+    let other_port = url::Url::parse("http://127.0.0.1:9/jwks.json").unwrap();
+    assert!(super::require_same_origin("http://127.0.0.1:8", &other_port).is_err());
+}
+
+#[tokio::test]
+async fn private_jwks_literals_are_refused_before_connect() {
+    let config = McpOAuthConfig {
+        issuer: "https://id.example.test".to_owned(),
+        public_resource_url: "https://hub.example.test".to_owned(),
+        audience: Some("myrlet-mcp".to_owned()),
+        jwks_url: Some("http://169.254.169.254/latest".to_owned()),
+        allowed_subjects: vec!["alice".to_owned()],
+        allowed_emails: Vec::new(),
+    };
+    let verifier = OAuthVerifier::new(config);
+    let token = compact(
+        r#"{"alg":"ES256","kid":"test-key","typ":"JWT"}"#,
+        r#"{"iss":"https://id.example.test","exp":4000000000,"sub":"alice"}"#,
+    );
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        verifier.verify(&token, &["alice".to_owned()], &[]),
+    )
+    .await
+    .expect("private address check does not wait on the network")
+    .expect_err("link-local JWKS URL is refused");
+    assert!(error.contains("not public"), "{error}");
+}
+
+#[tokio::test]
+async fn discovery_jwks_uri_on_another_origin_is_not_fetched() {
+    let jwks_hits = Arc::new(AtomicUsize::new(0));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route(
+            "/.well-known/openid-configuration",
+            get({
+                let base = base.clone();
+                move || {
+                    let base = base.clone();
+                    async move {
+                        Json(json!({
+                            "issuer": base,
+                            "jwks_uri": "http://127.0.0.1:1/jwks.json"
+                        }))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/jwks.json",
+            get({
+                let jwks_hits = Arc::clone(&jwks_hits);
+                move || {
+                    jwks_hits.fetch_add(1, Ordering::SeqCst);
+                    async { Json(json!({"keys": []})) }
+                }
+            }),
+        );
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let config = McpOAuthConfig {
+        issuer: base,
+        public_resource_url: "https://hub.example.test".to_owned(),
+        audience: None,
+        jwks_url: None,
+        allowed_subjects: vec!["alice".to_owned()],
+        allowed_emails: Vec::new(),
+    };
+    let verifier = OAuthVerifier::new(config);
+    let token = compact(
+        r#"{"alg":"ES256","kid":"test-key","typ":"JWT"}"#,
+        r#"{"iss":"https://id.example.test","exp":4000000000,"sub":"alice"}"#,
+    );
+    let error = verifier
+        .verify(&token, &["alice".to_owned()], &[])
+        .await
+        .expect_err("cross-origin jwks_uri is refused");
+    assert!(error.contains("same origin"), "{error}");
+    assert_eq!(jwks_hits.load(Ordering::SeqCst), 0);
+}

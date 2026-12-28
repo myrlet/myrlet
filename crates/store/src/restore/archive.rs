@@ -16,6 +16,10 @@ use super::RestoreError;
 use crate::backup::Manifest;
 
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+/// Pre-manifest bound on decompressed member bytes. Stops a hostile tar.gz from filling
+/// the disk before SHA-256 and manifest checks run. This is not a documented product quota;
+/// legitimate backups at or below this size restore unchanged.
+const MAX_RESTORE_EXTRACTED_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
 pub(super) struct ExtractedFile {
     pub(super) size: u64,
@@ -26,11 +30,20 @@ pub(super) fn extract_and_verify(
     input: &Path,
     staging: &DirHandle,
 ) -> Result<BTreeMap<String, ExtractedFile>, RestoreError> {
+    extract_and_verify_limited(input, staging, MAX_RESTORE_EXTRACTED_BYTES)
+}
+
+fn extract_and_verify_limited(
+    input: &Path,
+    staging: &DirHandle,
+    extracted_byte_limit: u64,
+) -> Result<BTreeMap<String, ExtractedFile>, RestoreError> {
     let file = File::open(input)?;
     let decoder = GzDecoder::new(file);
     let mut archive = Archive::new(decoder);
     let mut manifest: Option<Manifest> = None;
     let mut extracted = BTreeMap::new();
+    let mut extracted_bytes = 0u64;
 
     for entry in archive.entries()? {
         let mut entry = entry?;
@@ -45,6 +58,7 @@ pub(super) fn extract_and_verify(
             .to_str()
             .ok_or_else(|| RestoreError::UnsafePath("<non-UTF-8 path>".into()))?
             .to_string();
+        account_extracted_bytes(&mut extracted_bytes, entry.size(), extracted_byte_limit)?;
         if path == "manifest.json" {
             if manifest.is_some() {
                 return Err(RestoreError::ManifestInvalid(
@@ -177,6 +191,18 @@ fn write_staged_entry<R: Read>(
     Ok((size, hex_lower(hasher.finalize())))
 }
 
+fn account_extracted_bytes(total: &mut u64, adding: u64, limit: u64) -> Result<(), RestoreError> {
+    match total.checked_add(adding) {
+        Some(next) if next <= limit => {
+            *total = next;
+            Ok(())
+        }
+        _ => Err(RestoreError::InvalidArchive(format!(
+            "extracted archive bytes exceed the {limit} byte restore limit"
+        ))),
+    }
+}
+
 fn staged_parent(staging: &DirHandle, path: &str) -> Result<(DirHandle, OsString), RestoreError> {
     let segments: Vec<&str> = path.split('/').collect();
     let (file_name, parents) = segments
@@ -187,4 +213,113 @@ fn staged_parent(staging: &DirHandle, path: &str) -> Result<(DirHandle, OsString
         current = current.ensure_subdir(OsStr::new(segment))?;
     }
     Ok((current, OsString::from(file_name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use sha2::{Digest, Sha256};
+    use tar::{Builder, Header};
+
+    use super::super::fsops::DirHandle;
+    use super::*;
+
+    fn digest(bytes: &[u8]) -> String {
+        hex_lower(Sha256::digest(bytes))
+    }
+
+    fn manifest_for(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let listed: Vec<_> = files
+            .iter()
+            .map(|(path, bytes)| {
+                serde_json::json!({
+                    "path": path,
+                    "sizeBytes": bytes.len(),
+                    "sha256": digest(bytes),
+                })
+            })
+            .collect();
+        serde_json::to_vec(&serde_json::json!({
+            "formatVersion": 1,
+            "createdAtMs": 1,
+            "hubVersion": "test",
+            "files": listed,
+            "excluded": [],
+        }))
+        .unwrap()
+    }
+
+    fn write_archive(entries: &[(&str, &[u8])]) -> tempfile::NamedTempFile {
+        let mut bytes = Vec::new();
+        {
+            let encoder = GzEncoder::new(&mut bytes, Compression::default());
+            let mut builder = Builder::new(encoder);
+            for (path, body) in entries {
+                let mut header = Header::new_gnu();
+                header.set_path(path).unwrap();
+                header.set_size(body.len() as u64);
+                header.set_mode(0o600);
+                header.set_cksum();
+                builder.append(&header, *body).unwrap();
+            }
+            let encoder = builder.into_inner().unwrap();
+            encoder.finish().unwrap();
+        }
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&bytes).unwrap();
+        file
+    }
+
+    #[test]
+    fn extracted_byte_accounting_rejects_the_next_byte_past_the_limit() {
+        let mut total = 8u64;
+        account_extracted_bytes(&mut total, 8, 16).unwrap();
+        assert_eq!(total, 16);
+        let error = account_extracted_bytes(&mut total, 1, 16).unwrap_err();
+        assert!(matches!(error, RestoreError::InvalidArchive(message) if message.contains("16")));
+        assert!(account_extracted_bytes(&mut 0, u64::MAX, u64::MAX).is_ok());
+        assert!(account_extracted_bytes(&mut 1, u64::MAX, u64::MAX).is_err());
+    }
+
+    #[test]
+    fn unpack_stops_before_staging_when_declared_bytes_exceed_the_cap() {
+        let sqlite = vec![b'x'; 32];
+        let manifest = manifest_for(&[("hub.sqlite", &sqlite)]);
+        let archive = write_archive(&[("manifest.json", &manifest), ("hub.sqlite", &sqlite)]);
+        let root = tempfile::tempdir().unwrap();
+        let staging = DirHandle::open(root.path()).unwrap();
+        let limit = manifest.len() as u64;
+        let error = match extract_and_verify_limited(archive.path(), &staging, limit) {
+            Err(error) => error,
+            Ok(_) => panic!("over-cap archive was accepted"),
+        };
+        assert!(
+            matches!(error, RestoreError::InvalidArchive(ref message) if message.contains("restore limit")),
+            "{error}"
+        );
+        let names = staging.read_names().unwrap();
+        assert!(
+            names.iter().all(|name| name != "hub.sqlite"),
+            "over-cap member was staged: {names:?}"
+        );
+    }
+
+    #[test]
+    fn unpack_within_the_cap_still_verifies_the_manifest() {
+        let sqlite = b"sqlite-bytes";
+        let manifest = manifest_for(&[("hub.sqlite", sqlite)]);
+        let archive = write_archive(&[("manifest.json", &manifest), ("hub.sqlite", sqlite)]);
+        let root = tempfile::tempdir().unwrap();
+        let staging = DirHandle::open(root.path()).unwrap();
+        let limit = (manifest.len() + sqlite.len()) as u64;
+        let extracted = extract_and_verify_limited(archive.path(), &staging, limit).unwrap();
+        assert_eq!(
+            extracted.get("hub.sqlite").unwrap().size,
+            sqlite.len() as u64
+        );
+        assert_eq!(extracted.get("hub.sqlite").unwrap().sha256, digest(sqlite));
+    }
 }
