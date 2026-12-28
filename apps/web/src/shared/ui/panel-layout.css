@@ -11,7 +11,7 @@
   .master-detail[data-layout="inventory"] { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 }
 @media (max-width: 768px) {
-  .master-detail[data-layout="split"] { grid-template: min(24dvh, 180px) minmax(0, 1fr) / minmax(0, 1fr); }
+  .master-detail[data-layout="split"] { grid-template: fit-content(min(24dvh, 180px)) minmax(0, 1fr) / minmax(0, 1fr); }
 }
 @media (max-height: 500px) {
   .master-detail[data-layout="split"] { overflow: auto; grid-template-rows: auto; }

@@ -19,6 +19,11 @@ export interface SettingsWorkbenchNavValue {
 
 export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavValue | null>(null);
 
+// Each section mounts a new navigation strip. Reveal its selection without moving focus.
+function revealSection(node: HTMLButtonElement | null) {
+  node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 export function SettingsDialog({ label, description, icon, meta, wide, onRefresh, busy, onClose,
   initialFocus, returnFocus, closeRef, error, children, compact, beforeLeave = leave => leave() }: {
   label: string;
@@ -52,18 +57,16 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   const mainContent = (
     <div className="settings-workbench-pane">
       <header className="dialog-header">
-        {icon}
-        <div className="dialog-heading">
-          <div className="flex flex-wrap items-center gap-x-2">
-            <h2 className="dialog-title">{label}</h2>
-            {meta}
-          </div>
-          {description && <p className="dialog-description">{description}</p>}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+          {icon}
+          <h2 className="dialog-title">{label}</h2>
+          {meta}
         </div>
         <IconButton label={`Refresh ${label}`} title="Refresh" onClick={onRefresh} disabled={busy}>
           <RefreshCw size={15} className={busy ? "spin" : undefined} aria-hidden />
         </IconButton>
         <IconButton ref={close} label={`Close ${label}`} title="Close (Esc)" onClick={requestClose}><X size={16} aria-hidden /></IconButton>
+        {description && <p className="dialog-description">{description}</p>}
       </header>
       {error && <div className="px-4 pt-2">
         <div className="alert alert-error flex items-center justify-between gap-2" role="alert">
@@ -91,6 +94,7 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
                 {items.map((item) => (
                   <button
                     key={item.id}
+                    ref={nav.activeId === item.id ? revealSection : undefined}
                     type="button"
                     className="settings-workbench-nav-item"
                     aria-current={nav.activeId === item.id ? "page" : undefined}

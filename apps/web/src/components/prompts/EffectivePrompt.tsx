@@ -30,9 +30,9 @@ export function EffectivePrompt({ client, revision, selection, record, loading, 
   return <div className="flex flex-col gap-5">
     {parts.map((part, idx) => (
       <section key={part.id} className="flex flex-col gap-2">
-        <header className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-1.5 text-[length:var(--type-meta)] text-[var(--text-muted)]">
+        <header className="flex flex-wrap items-baseline justify-between gap-x-2 border-b border-[var(--border-subtle)] pb-1.5 text-[length:var(--type-meta)] text-[var(--text-muted)]">
           <span className="font-medium text-[var(--text-secondary)]">{idx + 1}. {part.id === hubPrompt.id ? "Hub" : label}</span>
-          <span className="mono">{part.name}</span>
+          {(part.id === hubPrompt.id || selection.kind === "worker") && <span className="mono">{part.name}</span>}
         </header>
         <PromptMarkdown text={part.text} />
       </section>

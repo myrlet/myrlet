@@ -347,7 +347,7 @@ it("keeps focus in the worker name across keystrokes and restores Edit on Escape
   edit.focus();
   fireEvent.click(edit);
   const input = screen.getByLabelText(/Display name/);
-  input.focus();
+  expect(input).toHaveFocus();
   fireEvent.change(input, { target: { value: "A" } });
   expect(input).toHaveFocus();
   fireEvent.keyDown(input, { key: "Escape" });
@@ -356,7 +356,7 @@ it("keeps focus in the worker name across keystrokes and restores Edit on Escape
 });
 
 it("gives pairing the first Escape even with an edit tool mounted behind it", async () => {
-  render(<Harness workers={[worker()]} />);
+  render(<Harness workers={[worker(), worker({ workerId: "bravo", name: "Bravo" })]} />);
   openWorkbench();
   const panel = workbench();
   await waitFor(() => expect(panel).toHaveFocus());
@@ -365,7 +365,9 @@ it("gives pairing the first Escape even with an edit tool mounted behind it", as
   const trigger = within(panel).getByRole("button", { name: /^Pair worker$/i });
   trigger.focus();
   fireEvent.click(trigger);
-  fireEvent.keyDown(screen.getByLabelText(/Code lifetime/), { key: "Escape" });
+  const preset = screen.getByRole("button", { name: "30m" });
+  fireEvent.keyDown(preset, { key: "ArrowDown" });
+  fireEvent.keyDown(preset, { key: "Escape" });
   expect(screen.queryByRole("region", { name: "Pair a Worker" })).toBeNull();
   expect(screen.getByLabelText(/Display name/)).toBe(edit);
   await waitFor(() => expect(trigger).toHaveFocus());

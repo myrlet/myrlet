@@ -145,6 +145,8 @@ export function WorkersView(props: WorkersViewProps) {
 
   useEffect(() => {
     function move(event: KeyboardEvent) {
+      // Pairing keeps this inventory mounted behind the form.
+      if (listRef.current?.closest("[hidden]")) return;
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
       if (
         event.target instanceof Element &&

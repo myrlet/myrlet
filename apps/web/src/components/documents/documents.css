@@ -71,12 +71,12 @@
 .docs-revisions button {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(8ch, max-content) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   padding-inline: var(--space-5) var(--space-2);
   width: 100%;
-  min-height: var(--workbench-row-min);
+  min-height: var(--workbench-control-min);
   text-align: left;
   font-size: var(--type-fact);
   font-variant-numeric: tabular-nums;
@@ -94,11 +94,18 @@
   border-radius: 50%;
 }
 .docs-revisions button:hover { background: var(--bg-hover); }
-.docs-revisions button[aria-pressed="true"] { color: var(--accent); background: var(--bg-selected); }
-.docs-revisions button[aria-pressed="true"]::before { background: currentColor; }
+.docs-revisions button[aria-pressed="true"] { color: var(--text-primary); background: var(--bg-selected); font-weight: 600; }
+.docs-revisions button[aria-pressed="true"]::before { color: var(--accent); background: currentColor; }
 .docs-pane > .docs-diff { min-height: 5em; overflow: auto; overflow-wrap: anywhere; }
 .docs-diff { margin: 0; padding-inline: 0; font-size: var(--type-fact); white-space: pre-wrap; line-height: 1.65; }
-.docs-diff span { display: block; padding-inline: var(--surface-inline-inset); }
+/* Keep the sign beside the first line and wrapped continuations in the text column. */
+.docs-diff [data-change] {
+  display: block;
+  border-inline-start: 2px solid transparent;
+  padding-inline: calc(2ch + var(--space-2)) var(--space-2);
+}
+.docs-diff [data-change] > span { float: left; margin-left: -2ch; font-weight: 600; }
+.docs-diff :is([data-change="added"], [data-change="removed"]) { border-inline-start-color: currentColor; }
 .docs-diff [data-change="removed"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }
 .docs-diff [data-change="added"] { color: var(--status-idle-fg); background: var(--status-idle-bg); }
 .docs-pane .drawer-tools[role="group"] { padding-block: 0; column-gap: var(--space-4); row-gap: 0; }

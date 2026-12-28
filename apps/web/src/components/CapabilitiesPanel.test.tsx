@@ -51,6 +51,16 @@ describe("CapabilitiesPanel authorization", () => {
     expect(caps.remove).toHaveBeenCalledWith("xcode");
   });
 
+  it("reports a failed removal on its row, not the unrelated add form", async () => {
+    const caps = state();
+    vi.mocked(caps.remove).mockRejectedValue(new Error("Still required"));
+    render(<CapabilitiesPanel open onClose={vi.fn()} capabilities={caps} canManage />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove capability xcode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm remove capability xcode" }));
+    expect(await within(screen.getByRole("listitem")).findByRole("alert")).toHaveTextContent("Still required");
+    expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
+  });
+
   it("cancels remove confirmation on Escape and restores focus to the Remove trigger", () => {
     const caps = state();
     render(<CapabilitiesPanel open onClose={vi.fn()} capabilities={caps} canManage />);

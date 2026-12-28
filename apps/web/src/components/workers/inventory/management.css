@@ -56,6 +56,8 @@
 
 .worker-pair-panel {
   width: min(460px, 100%);
+  min-height: 0;
+  overflow-y: auto;
   margin: var(--space-5) auto;
   padding: 0 var(--space-4);
 }
@@ -68,7 +70,9 @@
   background: transparent;
   box-shadow: none;
 }
-.worker-pair-panel .pairing-controls { grid-template-columns: 1fr; gap: var(--space-3); }
+.worker-pair-panel .pairing-controls { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.pairing-controls input[type="number"] { flex: 1 1 12ch; }
+.pairing-controls [aria-pressed="true"] { background: var(--bg-selected); color: var(--text-primary); border-color: var(--border-default); }
 .worker-pair-panel .pairing-action { justify-content: flex-end; gap: var(--space-2); flex-wrap: wrap; }
 .worker-pair-panel .pairing-card .terminal-command { white-space: normal; overflow-wrap: anywhere; }
 .worker-pair-panel .pairing-card .terminal-bar { display: grid; align-items: start; }
@@ -78,6 +82,8 @@
 .worker-pair-panel .pairing-result { padding: 0; border: none; }
 
 @media (max-height: 420px) {
+  .worker-pair-panel { margin-block: 0; }
+  .worker-pair-panel .pair-dialog-heading { display: none; }
   .worker-pair-panel .pairing-card { padding: var(--space-3); gap: var(--space-2); }
   .worker-pair-panel .pairing-controls { gap: var(--space-2); }
 }

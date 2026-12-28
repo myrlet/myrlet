@@ -1,3 +1,4 @@
+import { adminSample } from './admin';
 import { HubApiError } from '../src/api/http';
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from '../src/test/fixtures';
 
@@ -170,7 +171,7 @@ export function workspace(count, sample) {
       return message;
     },
   };
-  return {
+  const source = {
     tasks, workers, records, clientRef: { current: client }, connection: offline ? 'reconnecting' : 'connected', session: { baseUrl: '' },
     refreshRevision: 0, workerRevision: 0, archiveRevision: 0, accessRevision: 0, inboxRevision: 0,
     spaces: extremes ? ['general', 'other'].map((id, i) => ({ id, createdAtMs: 1, updatedAtMs: now,
@@ -182,4 +183,5 @@ export function workspace(count, sample) {
     adminAuthorization: sample === 'restricted' ? 'denied' : 'confirmed',
     logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {}, refreshSnapshot: async () => {}, failSession: () => {},
   };
+  return sample === 'admin' || sample === 'restricted' ? adminSample(source) : source;
 }
