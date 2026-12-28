@@ -43,7 +43,7 @@ function HubEnvironment({ client }: { client: HubClient }) {
   return <div className="settings-environment" role="status">Remote MCP · {status}</div>;
 }
 
-export interface RightIslandProps {
+interface RightIslandProps {
   readonly client?: HubClient | null;
   readonly onOpenWebhooks?: () => void;
   readonly canManageSecurity?: boolean;

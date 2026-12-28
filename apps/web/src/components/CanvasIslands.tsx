@@ -19,7 +19,7 @@ import { Popover } from "../shared/ui/Popover";
 import { BrandMark } from "./BrandMark";
 import { StatusMenu } from "./StatusMenu";
 
-export { RightIsland, type RightIslandProps } from "./workspace/SettingsMenu";
+export { RightIsland } from "./workspace/SettingsMenu";
 
 export function LeftIsland({ onReset }: { readonly onReset?: () => void } = {}) {
   const brand = <><BrandMark size={20} /><span className="brand-name">Myrlet</span></>;
