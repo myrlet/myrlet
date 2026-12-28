@@ -72,18 +72,10 @@ impl BackgroundActivity {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
+        if self.excluded_foreground(obj, "task_started", parent, timestamp, out) {
+            return;
+        }
         let id = task_id(obj);
-        let background =
-            bool_field(obj, "is_backgrounded").or_else(|| bool_field(obj, "isBackgrounded"));
-        if background == Some(false) {
-            if let Some(id) = id {
-                self.foreground.insert(id.to_owned());
-            }
-            return;
-        }
-        if id.is_some_and(|id| self.foreground.contains(id)) {
-            return;
-        }
         let fields = TaskFields::from_event(obj);
         let Some(id) = id else {
             out.push(keyless_event(
@@ -127,10 +119,10 @@ impl BackgroundActivity {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let id = task_id(obj);
-        if id.is_some_and(|id| self.foreground.contains(id)) {
+        if self.excluded_foreground(obj, "task_progress", parent, timestamp, out) {
             return;
         }
+        let id = task_id(obj);
         let fields = TaskFields::from_event(obj);
         let Some(id) = id else {
             let status = event_status(&fields, false, true);
@@ -165,10 +157,10 @@ impl BackgroundActivity {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let id = task_id(obj);
-        if id.is_some_and(|id| self.foreground.contains(id)) {
+        if self.excluded_foreground(obj, "task_updated", parent, timestamp, out) {
             return;
         }
+        let id = task_id(obj);
         let fields = TaskFields::from_event(obj);
         let status = event_status(&fields, false, true);
         let Some(id) = id else {
@@ -207,10 +199,10 @@ impl BackgroundActivity {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let id = task_id(obj);
-        if id.is_some_and(|id| self.foreground.contains(id)) {
+        if self.excluded_foreground(obj, "task_notification", parent, timestamp, out) {
             return;
         }
+        let id = task_id(obj);
         let fields = TaskFields::from_event(obj);
         let Some(id) = id else {
             out.push(keyless_event(
@@ -285,6 +277,62 @@ impl BackgroundActivity {
             }
         }
         self.snapshot_seen = true;
+    }
+
+    /// Apply an explicit foreground/background flag.
+    ///
+    /// Returns whether this record must not create or update a background row. An explicit
+    /// move to background clears the foreground exclusion so the next authoritative snapshot
+    /// (or a pre-snapshot edge) can record the task. A later explicit foreground record
+    /// closes a row that was opened before that fact was known.
+    fn excluded_foreground(
+        &mut self,
+        obj: &Map<String, Value>,
+        source_subtype: &str,
+        parent: Option<&str>,
+        timestamp: Option<i64>,
+        out: &mut Vec<ActivityEvent>,
+    ) -> bool {
+        let id = task_id(obj);
+        match explicit_background(obj) {
+            Some(true) => {
+                if let Some(id) = id {
+                    self.foreground.remove(id);
+                }
+                false
+            }
+            Some(false) => {
+                if let Some(id) = id {
+                    self.foreground.insert(id.to_owned());
+                    self.demote_foreground_row(id, source_subtype, parent, timestamp, out);
+                }
+                true
+            }
+            None => id.is_some_and(|id| self.foreground.contains(id)),
+        }
+    }
+
+    fn demote_foreground_row(
+        &mut self,
+        id: &str,
+        source_subtype: &str,
+        parent: Option<&str>,
+        timestamp: Option<i64>,
+        out: &mut Vec<ActivityEvent>,
+    ) {
+        let Some(state) = self.tasks.get_mut(id) else {
+            return;
+        };
+        if state.status != ActivityStatus::Running {
+            return;
+        }
+        state.status = ActivityStatus::Incomplete;
+        state.timestamp_ms = match (state.timestamp_ms, timestamp) {
+            (Some(existing), Some(observed)) => Some(existing.max(observed)),
+            (existing, observed) => existing.or(observed),
+        };
+        let state = state.clone();
+        out.push(make_event(id, &state, source_subtype, parent));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -369,7 +417,20 @@ impl BackgroundActivity {
 }
 
 fn task_id(obj: &Map<String, Value>) -> Option<&str> {
-    string_field(obj, "task_id").or_else(|| string_field(obj, "taskId"))
+    string_field(obj, "task_id")
+        .or_else(|| string_field(obj, "taskId"))
+        .filter(|id| !id.trim().is_empty())
+}
+
+fn explicit_background(obj: &Map<String, Value>) -> Option<bool> {
+    let patch = obj.get("patch").and_then(Value::as_object);
+    patch
+        .and_then(background_bool)
+        .or_else(|| background_bool(obj))
+}
+
+fn background_bool(obj: &Map<String, Value>) -> Option<bool> {
+    bool_field(obj, "is_backgrounded").or_else(|| bool_field(obj, "isBackgrounded"))
 }
 
 fn patch_string(
@@ -531,4 +592,143 @@ fn keyless_event(
     tag(&mut event, "system", Some(source_subtype), None);
     attach_parent(&mut event, parent);
     event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn obj(value: Value) -> Map<String, Value> {
+        value.as_object().expect("object").clone()
+    }
+
+    fn keys(events: &[ActivityEvent]) -> Vec<Option<&str>> {
+        events.iter().map(|event| event.key.as_deref()).collect()
+    }
+
+    #[test]
+    fn moving_a_foreground_task_to_the_background_records_it() {
+        let mut activity = BackgroundActivity::default();
+        let mut out = Vec::new();
+        activity.task_started(
+            &obj(json!({"task_id":"agent","is_backgrounded":false})),
+            None,
+            Some(1),
+            &mut out,
+        );
+        activity.task_progress(
+            &obj(json!({"task_id":"agent","summary":"still foreground"})),
+            None,
+            Some(2),
+            &mut out,
+        );
+        assert!(out.is_empty(), "foreground lifecycle stays out of Activity");
+        activity.task_updated(
+            &obj(json!({"task_id":"agent","patch":{"is_backgrounded":true,"description":"moved"}})),
+            None,
+            Some(3),
+            &mut out,
+        );
+        assert_eq!(keys(&out), vec![Some("bg:agent")]);
+        assert_eq!(out[0].status, Some(ActivityStatus::Running));
+
+        out.clear();
+        activity.snapshot(
+            &obj(json!({"tasks":[{"task_id":"agent","description":"moved"}]})),
+            None,
+            Some(4),
+            &mut out,
+        );
+        assert!(out.is_empty(), "the same live task is not duplicated");
+    }
+
+    #[test]
+    fn a_foreground_id_stays_out_of_the_snapshot_until_it_moves() {
+        let mut activity = BackgroundActivity::default();
+        let mut out = Vec::new();
+        activity.task_started(
+            &obj(json!({"task_id":"agent","is_backgrounded":false})),
+            None,
+            None,
+            &mut out,
+        );
+        activity.snapshot(
+            &obj(json!({"tasks":[{"task_id":"agent"}]})),
+            None,
+            None,
+            &mut out,
+        );
+        assert!(out.is_empty());
+        activity.task_updated(
+            &obj(json!({"task_id":"agent","patch":{"is_backgrounded":true}})),
+            None,
+            None,
+            &mut out,
+        );
+        assert!(
+            out.is_empty(),
+            "after a snapshot, the next live set owns a newly backgrounded id"
+        );
+        activity.snapshot(
+            &obj(json!({"tasks":[{"task_id":"agent","description":"now background"}]})),
+            None,
+            None,
+            &mut out,
+        );
+        assert_eq!(keys(&out), vec![Some("bg:agent")]);
+    }
+
+    #[test]
+    fn an_early_progress_row_is_closed_when_the_task_is_foreground() {
+        let mut activity = BackgroundActivity::default();
+        let mut out = Vec::new();
+        activity.task_progress(
+            &obj(json!({"task_id":"tool","summary":"started"})),
+            None,
+            Some(10),
+            &mut out,
+        );
+        activity.task_started(
+            &obj(json!({"task_id":"tool","is_backgrounded":false})),
+            None,
+            Some(11),
+            &mut out,
+        );
+        assert_eq!(keys(&out), vec![Some("bg:tool"), Some("bg:tool")]);
+        assert_eq!(out[0].status, Some(ActivityStatus::Running));
+        assert_eq!(out[1].status, Some(ActivityStatus::Incomplete));
+        assert_eq!(out[1].timestamp_ms, Some(11));
+        out.clear();
+        activity.task_notification(
+            &obj(json!({"task_id":"tool","status":"completed"})),
+            None,
+            Some(12),
+            &mut out,
+        );
+        assert!(
+            out.is_empty(),
+            "foreground exclusion survives the correction"
+        );
+    }
+
+    #[test]
+    fn blank_task_ids_do_not_share_one_background_row() {
+        let mut activity = BackgroundActivity::default();
+        let mut out = Vec::new();
+        activity.task_started(
+            &obj(json!({"task_id":"   ","description":"one"})),
+            None,
+            None,
+            &mut out,
+        );
+        activity.task_started(
+            &obj(json!({"taskId":"","description":"two"})),
+            None,
+            None,
+            &mut out,
+        );
+        assert_eq!(keys(&out), vec![None, None]);
+        assert_eq!(out.len(), 2);
+    }
 }
