@@ -1,11 +1,13 @@
 //! Translate the parsed grammar into an operation after cross-field validation.
 
-use super::Target;
+use super::locator::Target;
+use super::verb::{
+    ChatVerb, CheckTarget, ImportWorker, LocalTarget, McpVerb, OwnerVerb, TaskKey, WebhookVerb,
+};
 use super::{
     resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
-    ChatPostCommand, ChatVerb, CheckTarget, CliError, Command, DownloadCommand, DownloadTarget,
-    ExportCommand, ExportFormat, ImportWorker, ListCommand, LocalTarget, McpVerb, OwnerVerb,
-    TaskKey, TasksCommand, Verb, WebhookVerb,
+    ChatPostCommand, CliError, Command, DownloadCommand, DownloadTarget, ExportCommand,
+    ExportFormat, ListCommand, TasksCommand, Verb,
 };
 use protocol::{LocalCommand, TaskId};
 
@@ -24,7 +26,7 @@ impl Verb {
             },
             Self::Version => Ok(Command::Version),
             Self::Doctor => Ok(Command::Doctor),
-            Self::Completions { shell } => Ok(Command::Completions(shell)),
+            Self::Completions(args) => Ok(Command::Completions(args.shell)),
             Self::List(list) => {
                 if let ListCommand::Messages {
                     summary: false,
@@ -38,23 +40,19 @@ impl Verb {
                 }
                 Ok(Command::List(list))
             }
-            Self::Show {
-                target,
-                round,
-                grants,
-                revisions,
-                revision,
-            } => resource::show(target, round, grants, revisions, revision).map(Command::Show),
+            Self::Show(args) => resource::show(
+                args.target,
+                args.round,
+                args.grants,
+                args.revisions,
+                args.revision,
+            )
+            .map(Command::Show),
             Self::Owner {
                 command: OwnerVerb::Brief { inbox_cursor },
             } => Ok(Command::OwnerBrief { inbox_cursor }),
-            Self::Download {
-                task_id,
-                artifact_id,
-                archive,
-                output,
-            } => {
-                let target = match (archive, artifact_id) {
+            Self::Download(args) => {
+                let target = match (args.archive, args.artifact_id) {
                     (true, None) => DownloadTarget::Archive,
                     (false, Some(artifact_id)) => DownloadTarget::Artifact(artifact_id),
                     (true, Some(_)) => {
@@ -65,66 +63,54 @@ impl Verb {
                     }
                 };
                 Ok(Command::Download(DownloadCommand {
-                    task_id,
+                    task_id: args.task_id,
                     target,
-                    output,
+                    output: args.output,
                 }))
             }
-            Self::Backup { output, local } => {
-                if !local {
+            Self::Backup(args) => {
+                if !args.local {
                     return Err(resource::require_local("backup"));
                 }
-                Ok(Command::Backup { output })
+                Ok(Command::Backup {
+                    output: args.output,
+                })
             }
-            Self::Prune {
-                older_than,
-                dry_run,
-                local,
-            } => {
-                if !local {
+            Self::Prune(args) => {
+                if !args.local {
                     return Err(resource::require_local("prune"));
                 }
-                let older_than_ms = protocol::parse_positive_duration_ms(&older_than)
+                let older_than_ms = protocol::parse_positive_duration_ms(&args.older_than)
                     .map_err(|message| usage(format!("--older-than: {message}")))?;
                 let older_than_ms =
                     i64::try_from(older_than_ms).map_err(|_| usage("--older-than is too large"))?;
                 Ok(Command::Prune {
                     older_than_ms,
-                    dry_run,
+                    dry_run: args.dry_run,
                 })
             }
-            Self::Restore {
-                input,
-                target,
-                force,
-                local,
-            } => {
-                if !local {
+            Self::Restore(args) => {
+                if !args.local {
                     return Err(resource::require_local("restore"));
                 }
                 Ok(Command::Restore {
-                    input,
-                    target,
-                    force,
+                    input: args.input,
+                    target: args.target,
+                    force: args.force,
                 })
             }
-            Self::Export {
-                space,
-                since,
-                output,
-                format,
-            } => {
-                if let Some(since) = since {
+            Self::Export(args) => {
+                if let Some(since) = args.since {
                     if since < 0 {
                         return Err(usage("--since must be a non-negative Unix-ms timestamp"));
                     }
                 }
-                let format = match format.as_deref() {
+                let format = match args.format.as_deref() {
                     Some("jsonl") => ExportFormat::Jsonl,
                     Some("markdown") => ExportFormat::Markdown,
                     Some(_) => unreachable!("clap validates --format"),
                     None => {
-                        let lower = output.to_ascii_lowercase();
+                        let lower = args.output.to_ascii_lowercase();
                         if lower.ends_with(".md") || lower.ends_with(".markdown") {
                             ExportFormat::Markdown
                         } else {
@@ -133,24 +119,19 @@ impl Verb {
                     }
                 };
                 Ok(Command::Export(ExportCommand {
-                    space_id: space,
-                    since_ms: since,
-                    output,
+                    space_id: args.space,
+                    since_ms: args.since,
+                    output: args.output,
                     format,
                 }))
             }
             Self::Create(args) => args.resolve().map(Command::Create),
             Self::Update(args) => args.resolve().map(Command::Update),
-            Self::Answer {
-                target,
-                choice_id,
-                text,
-                idempotency_key,
-            } => {
-                let Target::Message(id) = target else {
+            Self::Answer(args) => {
+                let Target::Message(id) = args.target else {
                     return Err(usage("answer requires message:<id>"));
                 };
-                let request = match (choice_id, text) {
+                let request = match (args.choice_id, args.text) {
                     (Some(choice_id), None) => protocol::AnswerMessageRequest {
                         choice_id: Some(choice_id),
                         text: None,
@@ -168,7 +149,7 @@ impl Verb {
                 Ok(Command::Answer(AnswerCommand {
                     id,
                     request,
-                    idempotency_key,
+                    idempotency_key: args.idempotency_key,
                 }))
             }
             Self::Chat { command } => match command {
@@ -240,10 +221,9 @@ impl Verb {
             Self::Webhook { command } => match command {
                 WebhookVerb::Test { id } => Ok(Command::WebhookTest { id }),
             },
-            Self::Delete {
-                target,
-                idempotency_key,
-            } => resource::delete(target, idempotency_key).map(Command::Delete),
+            Self::Delete(args) => {
+                resource::delete(args.target, args.idempotency_key).map(Command::Delete)
+            }
             Self::Submit(args) => args.resolve().map(tasks),
             Self::Import {
                 worker: Some(ImportWorker::Worker { file, stdin }),
@@ -267,7 +247,10 @@ impl Verb {
                 }))
             }
             Self::Check(CheckTarget::Config) => Ok(Command::CheckConfig),
-            Self::Pair { hub_url, worker_id } => Ok(Command::Pair { hub_url, worker_id }),
+            Self::Pair(args) => Ok(Command::Pair {
+                hub_url: args.hub_url,
+                worker_id: args.worker_id,
+            }),
             Self::Trigger(TaskKey {
                 task_id: id,
                 idempotency_key,
@@ -275,10 +258,10 @@ impl Verb {
                 id,
                 idempotency_key,
             })),
-            Self::Cancel { key, reason } => Ok(tasks(TasksCommand::Cancel {
-                id: key.task_id,
-                idempotency_key: key.idempotency_key,
-                reason,
+            Self::Cancel(args) => Ok(tasks(TasksCommand::Cancel {
+                id: args.key.task_id,
+                idempotency_key: args.key.idempotency_key,
+                reason: args.reason,
             })),
             Self::Retry(TaskKey {
                 task_id: id,
@@ -294,85 +277,66 @@ impl Verb {
                 id,
                 idempotency_key,
             })),
-            Self::Tree {
-                task_id: id,
-                direction,
-                max_depth,
-                limit,
-            } => Ok(tasks(TasksCommand::Tree {
-                id,
-                direction,
-                max_depth,
-                limit,
+            Self::Tree(args) => Ok(tasks(TasksCommand::Tree {
+                id: args.task_id,
+                direction: args.direction,
+                max_depth: args.max_depth,
+                limit: args.limit,
             })),
-            Self::Activity {
-                task_id: id,
-                after,
-                limit,
-            } => Ok(tasks(TasksCommand::Activity { id, after, limit })),
-            Self::Rounds {
-                task_id: id,
-                after,
-                limit,
-            } => Ok(tasks(TasksCommand::Rounds { id, after, limit })),
-            Self::Eligibility { task_id: id } => Ok(tasks(TasksCommand::Eligibility { id })),
-            Self::Append {
-                target,
-                message,
-                request_id,
-                after_round,
-                wait,
-                timeout,
-            } => match target {
+            Self::Activity(args) => Ok(tasks(TasksCommand::Activity {
+                id: args.task_id,
+                after: args.after,
+                limit: args.limit,
+            })),
+            Self::Rounds(args) => Ok(tasks(TasksCommand::Rounds {
+                id: args.task_id,
+                after: args.after,
+                limit: args.limit,
+            })),
+            Self::Eligibility(args) => Ok(tasks(TasksCommand::Eligibility { id: args.task_id })),
+            Self::Append(args) => match args.target {
                 Target::Task(id) => task::control(
                     id,
-                    request_id,
+                    args.request_id,
                     protocol::ControlOperation::Append,
-                    Some(message),
-                    after_round,
-                    wait,
-                    timeout,
+                    Some(args.message),
+                    args.after_round,
+                    args.wait,
+                    args.timeout,
                 ),
                 Target::Message(_) => Err(usage(
                     "Inbox content is immutable; append applies only to live Tasks",
                 )),
                 _ => Err(usage("append requires a bare Task ID")),
             },
-            Self::Close {
-                task_id,
-                request_id,
-            } => task::control(
-                task_id,
-                request_id,
+            Self::Close(args) => task::control(
+                args.task_id,
+                args.request_id,
                 protocol::ControlOperation::Close,
                 None,
                 None,
                 false,
                 None,
             ),
-            Self::Pause {
-                task_id,
-                request_id,
-            } => task::control(
-                task_id,
-                request_id,
+            Self::Pause(args) => task::control(
+                args.task_id,
+                args.request_id,
                 protocol::ControlOperation::Interrupt,
                 None,
                 None,
                 false,
                 None,
             ),
-            Self::Watch {
-                task_ids,
-                limit,
-                until,
-                space,
-                round,
-                after,
-                after_event,
-                epoch,
-                timeout,
-            } => {
+            Self::Watch(args) => {
+                let task_ids = args.task_ids;
+                let limit = args.limit;
+                let until = args.until;
+                let space = args.space;
+                let round = args.round;
+                let after = args.after;
+                let after_event = args.after_event;
+                let epoch = args.epoch;
+                let timeout = args.timeout;
                 task::distinct(&task_ids)?;
                 let inbox_wait = matches!(until.as_deref(), Some("inbox" | "any"));
                 let attention_wait = until.as_deref() == Some("attention");
@@ -443,21 +407,17 @@ impl Verb {
                     timeout_seconds: timeout,
                 })
             }
-            Self::Stats {
-                usage: include_usage,
-                space,
-                since,
-            } => {
-                if include_usage {
-                    if let Some(raw) = &since {
+            Self::Stats(args) => {
+                if args.usage {
+                    if let Some(raw) = &args.since {
                         protocol::parse_since(raw, protocol::now_ms())
                             .map_err(|message| usage(format!("--since: {message}")))?;
                     }
                 }
                 Ok(Command::Stats {
-                    usage: include_usage,
-                    space_id: space,
-                    since,
+                    usage: args.usage,
+                    space_id: args.space,
+                    since: args.since,
                 })
             }
             Self::Context(task) => local(LocalCommand::Context {
@@ -468,65 +428,51 @@ impl Verb {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
             }),
-            Self::Result {
-                task_id,
-                check,
-                status,
-            } => {
-                let task_id = TaskId::new(task_id)
+            Self::Result(args) => {
+                let task_id = TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?;
-                local(match (check, status) {
+                local(match (args.check, args.status) {
                     (true, _) => LocalCommand::ResultCheck { task_id },
                     (_, true) => LocalCommand::ResultStatus { task_id },
                     _ => LocalCommand::ResultSync { task_id },
                 })
             }
-            Self::Attach { task_id, path } => local(LocalCommand::Attach {
-                task_id: TaskId::new(task_id)
+            Self::Attach(args) => local(LocalCommand::Attach {
+                task_id: TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
-                path,
+                path: args.path,
             }),
-            Self::Detach {
-                task_id,
-                artifact_id,
-            } => local(LocalCommand::Detach {
-                task_id: TaskId::new(task_id)
+            Self::Detach(args) => local(LocalCommand::Detach {
+                task_id: TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
-                artifact_id,
+                artifact_id: args.artifact_id,
             }),
-            Self::Link {
-                task_id,
-                url,
-                title,
-            } => local(LocalCommand::Link {
-                task_id: TaskId::new(task_id)
+            Self::Link(args) => local(LocalCommand::Link {
+                task_id: TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
-                url,
-                title,
+                url: args.url,
+                title: args.title,
             }),
-            Self::Unlink { task_id, link_id } => local(LocalCommand::Unlink {
-                task_id: TaskId::new(task_id)
+            Self::Unlink(args) => local(LocalCommand::Unlink {
+                task_id: TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
-                link_id,
+                link_id: args.link_id,
             }),
             Self::Done(task) => local(LocalCommand::Done {
                 task_id: TaskId::new(task.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
                 close: task.close,
             }),
-            Self::Claim {
-                task_id,
-                slot,
-                capability,
-                executor,
-            } => {
-                let task_id = task_id
+            Self::Claim(args) => {
+                let task_id = args
+                    .task_id
                     .map(|raw| {
                         TaskId::new(raw)
                             .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))
                     })
                     .transpose()?;
-                let slot_id = slot
+                let slot_id = args
+                    .slot
                     .map(|raw| {
                         let id = protocol::SlotId::new(raw);
                         if id.index().is_some() {
@@ -539,49 +485,39 @@ impl Verb {
                 Ok(Command::Claim {
                     task_id,
                     slot_id,
-                    capabilities: capability,
-                    executor_kind: executor,
+                    capabilities: args.capability,
+                    executor_kind: args.executor,
                 })
             }
-            Self::Finish { task_id } => Ok(Command::Finish {
-                task_id: TaskId::new(task_id)
+            Self::Finish(args) => Ok(Command::Finish {
+                task_id: TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
             }),
-            Self::Fail {
-                task_id,
-                diagnostic,
-            } => Ok(Command::Fail {
-                task_id: TaskId::new(task_id)
+            Self::Fail(args) => Ok(Command::Fail {
+                task_id: TaskId::new(args.task_id)
                     .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
-                diagnostic,
+                diagnostic: args.diagnostic,
             }),
-            Self::Settle { task_id, idle } => {
-                if !idle {
+            Self::Settle(args) => {
+                if !args.idle {
                     return Err(usage("settle requires --idle"));
                 }
                 Ok(Command::Settle {
-                    task_id: TaskId::new(task_id)
+                    task_id: TaskId::new(args.task_id)
                         .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
-                    idle,
+                    idle: args.idle,
                 })
             }
-            Self::Login {
-                hub_url,
-                credential_id,
-            } => auth(AuthCommand::Login {
-                hub_url,
-                credential_id,
+            Self::Login(args) => auth(AuthCommand::Login {
+                hub_url: args.hub_url,
+                credential_id: args.credential_id,
             }),
             Self::Logout => auth(AuthCommand::Logout),
             Self::Whoami => auth(AuthCommand::Whoami),
-            Self::Enroll {
-                ttl_seconds,
-                suggested_worker_id,
-                auto_approve,
-            } => auth(AuthCommand::Enroll {
-                ttl_seconds,
-                suggested_worker_id,
-                auto_approve,
+            Self::Enroll(args) => auth(AuthCommand::Enroll {
+                ttl_seconds: args.ttl_seconds,
+                suggested_worker_id: args.suggested_worker_id,
+                auto_approve: args.auto_approve,
             }),
             Self::Approve(LocalTarget { target, local }) => {
                 resource::approve(target, local).map(Command::Auth)
@@ -589,9 +525,7 @@ impl Verb {
             Self::Rotate(LocalTarget { target, local }) => {
                 resource::rotate(target, local).map(Command::Auth)
             }
-            Self::Revoke { target, local, .. } => {
-                resource::revoke(target, local).map(Command::Auth)
-            }
+            Self::Revoke(args) => resource::revoke(args.target, args.local).map(Command::Auth),
         }
     }
 }
