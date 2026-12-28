@@ -336,8 +336,14 @@ impl InboxCursor {
         if !is_message_id(id) {
             return None;
         }
+        // Only the canonical decimal form produced by `encode` is accepted, so a
+        // padded or signed-zero cursor cannot alias a different page boundary.
+        let created_at_ms = created.parse::<i64>().ok()?;
+        if created_at_ms.to_string() != created {
+            return None;
+        }
         Some(Self {
-            created_at_ms: created.parse::<i64>().ok()?,
+            created_at_ms,
             id: id.to_owned(),
         })
     }
@@ -502,6 +508,17 @@ mod tests {
             blank_label.validate(),
             Err(InboxValidationError::EmptyChoiceLabel)
         );
+        let multibyte = InboxDecision {
+            choices: vec![InboxChoice {
+                id: "a".into(),
+                label: "\u{00e9}".repeat(MAX_INBOX_CHOICE_LABEL_BYTES / 2 + 1),
+            }],
+        };
+        assert_eq!(
+            multibyte.validate(),
+            Err(InboxValidationError::ChoiceLabelTooLong),
+            "choice labels are bounded in UTF-8 bytes, not scalars"
+        );
     }
 
     #[test]
@@ -545,9 +562,23 @@ mod tests {
             created_at_ms: 1_764_070_000_000,
             id: generate_message_id(),
         };
-        assert_eq!(InboxCursor::decode(&cursor.encode()), Some(cursor));
+        assert_eq!(InboxCursor::decode(&cursor.encode()), Some(cursor.clone()));
         assert_eq!(InboxCursor::decode("nope"), None);
         assert_eq!(InboxCursor::decode("1:task_1"), None);
+        assert_eq!(
+            InboxCursor::decode(&format!("01:{}", cursor.id)),
+            None,
+            "padded millis are not an issued cursor"
+        );
+        assert_eq!(
+            InboxCursor::decode(&format!("+{}:{}", cursor.created_at_ms, cursor.id)),
+            None
+        );
+        let negative = InboxCursor {
+            created_at_ms: -1,
+            id: cursor.id.clone(),
+        };
+        assert_eq!(InboxCursor::decode(&negative.encode()), Some(negative));
         let summary = InboxSummaryCursor {
             task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
         };
