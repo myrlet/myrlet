@@ -62,7 +62,7 @@ pub(super) async fn pause(deadline: Option<Instant>, delay: Duration) -> Result<
         tokio::time::sleep(delay).await;
         return Ok(());
     };
-    tokio::time::sleep_until((Instant::now() + delay).min(deadline)).await;
+    tokio::time::sleep_until(deadline_after(delay).min(deadline)).await;
     if Instant::now() >= deadline {
         Err(CliError::Timeout)
     } else {
@@ -95,32 +95,27 @@ pub(super) async fn finish_wait<W: Write>(
     }
 }
 
-/// Delay before reopening the stream after it ends; doubles up to the cap.
-pub(super) const INITIAL_RECONNECT_BACKOFF: Duration = Duration::from_millis(500);
-pub(super) const MAX_RECONNECT_BACKOFF: Duration = Duration::from_secs(10);
+/// The bounded exponential delay the watch, resume, and MCP event loops use while the
+/// stream is idle or failing. This is the same policy the Worker uses to reconnect.
+pub(super) use worker_sdk::reconnect::Backoff;
 
-/// The bounded exponential delay both watch loops use while the stream is idle or failing.
-pub(super) struct Backoff {
-    next: Duration,
+/// The whole-command deadline for an optional `--timeout` in seconds.
+pub(super) fn deadline(timeout_seconds: Option<u64>) -> Option<Instant> {
+    timeout_seconds.map(|seconds| deadline_after(Duration::from_secs(seconds)))
 }
 
-impl Backoff {
-    pub(super) fn new() -> Self {
-        Self {
-            next: INITIAL_RECONNECT_BACKOFF,
-        }
-    }
+/// A deadline `delay` from now.
+pub(super) fn deadline_after(delay: Duration) -> Instant {
+    Instant::now() + delay
+}
 
-    /// Return the current delay and double it up to the cap for the next call.
-    pub(super) fn take(&mut self) -> Duration {
-        let delay = self.next;
-        self.next = (self.next * 2).min(MAX_RECONNECT_BACKOFF);
-        delay
-    }
-
-    /// Return to the initial delay after the stream made progress.
-    pub(super) fn reset(&mut self) {
-        self.next = INITIAL_RECONNECT_BACKOFF;
+/// Bound one polling read by the polling interval and the whole-command deadline,
+/// whichever comes first.
+pub(super) fn poll_end(deadline: Option<Instant>) -> Instant {
+    let interval_end = deadline_after(TARGET_POLL_INTERVAL);
+    match deadline {
+        Some(deadline) => interval_end.min(deadline),
+        None => interval_end,
     }
 }
 
@@ -300,7 +295,7 @@ async fn stream<W: Write>(
         let (mut stream, snapshot) = match connect.await {
             Ok(connection) => connection,
             Err(error) if error.is_retryable() => {
-                tokio::time::sleep(backoff.take()).await;
+                tokio::time::sleep(backoff.next_delay()).await;
                 continue;
             }
             Err(error) => return Err(runtime(error)),
@@ -350,6 +345,6 @@ async fn stream<W: Write>(
         if delivered {
             backoff.reset();
         }
-        tokio::time::sleep(backoff.take()).await;
+        tokio::time::sleep(backoff.next_delay()).await;
     }
 }

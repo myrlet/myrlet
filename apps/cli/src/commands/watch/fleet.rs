@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::time::Duration;
 
 use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
@@ -33,8 +32,7 @@ async fn check_round_after_watermark(
     watermark: i64,
     deadline: Option<Instant>,
 ) -> Result<RoundCheck, CliError> {
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    let end = super::poll_end(deadline);
     match tokio::time::timeout_at(end, client.round(task_id, number)).await {
         Ok(Ok(detail)) => Ok(
             if detail
@@ -152,7 +150,7 @@ pub(super) async fn watch_fleet<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let deadline = super::deadline(timeout_seconds);
     let mut resume = ResumeDriver::spawn(
         client,
         cursor.after_event,
@@ -191,20 +189,20 @@ async fn wait_fleet<W: Write>(
         let poll_started = Instant::now();
         match resume_settled_step(client, resume, deadline).await? {
             SettledResume::Matched(decision) => return Ok(*decision),
-            SettledResume::Pending => pause(deadline, backoff.take()).await?,
+            SettledResume::Pending => pause(deadline, backoff.next_delay()).await?,
             SettledResume::Idle => {}
         }
         let matched = loop {
             match resume_settled_step(client, resume, deadline).await? {
                 SettledResume::Matched(decision) => return Ok(*decision),
                 SettledResume::Pending => {
-                    pause(deadline, backoff.take()).await?;
+                    pause(deadline, backoff.next_delay()).await?;
                 }
                 SettledResume::Idle => {}
             }
             match scan.next_step(client, deadline).await? {
                 TaskStep::Retry => {
-                    if resume::pause_or_event(resume, deadline, backoff.take())
+                    if resume::pause_or_event(resume, deadline, backoff.next_delay())
                         .await
                         .is_err()
                     {
@@ -313,7 +311,7 @@ async fn resume_settled_step(
             resume.resolve();
             continue;
         };
-        let end = resume::check_end(deadline);
+        let end = super::poll_end(deadline);
         match resume::settled_task(client, &id, event.created_at_ms, end).await? {
             Check::Unresolved => {
                 if matched.is_empty() {
@@ -401,8 +399,7 @@ async fn verify_idle(
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
         return Ok(None);
     }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    let end = super::poll_end(deadline);
     let task_id = crate::commands::parse_task_id(id)?;
     match tokio::time::timeout_at(end, client.get_task(&task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))
@@ -456,8 +453,7 @@ async fn verify_round(
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
         return Ok(None);
     }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    let end = super::poll_end(deadline);
     let task_id = crate::commands::parse_task_id(id)?;
     let read = tokio::time::timeout_at(end, client.round(&task_id, number)).await;
     match read {
@@ -507,8 +503,7 @@ async fn verify_settled(
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
         return Ok(None);
     }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    let end = super::poll_end(deadline);
     let task_id = crate::commands::parse_task_id(id)?;
     match tokio::time::timeout_at(end, client.get_task(&task_id)).await {
         Ok(Ok(TaskReadResponse::Full { task, .. }))

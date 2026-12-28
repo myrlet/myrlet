@@ -6,7 +6,6 @@
 //! sample, or a previous Idle.
 use std::collections::HashMap;
 use std::io::Write;
-use std::time::Duration;
 
 use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
@@ -29,7 +28,7 @@ pub(super) async fn watch<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let deadline = timeout_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let deadline = super::deadline(timeout_seconds);
     // The deadline can elapse during a read or a pause.
     let result = wait(client, &targets, target, deadline).await;
     finish_wait(result, targets.clone(), json, stdout).await
@@ -103,7 +102,7 @@ async fn wait(
             backoff.reset();
             TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed())
         } else {
-            backoff.take()
+            backoff.next_delay()
         };
         pause(deadline, delay).await?;
     }
@@ -121,8 +120,7 @@ async fn poll_target(
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
         return Ok(None);
     }
-    let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-    let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+    let end = super::poll_end(deadline);
     match tokio::time::timeout_at(end, observe(client, id, target, baseline)).await {
         Ok(observation) => observation.map(Some),
         Err(_) => Ok(None),

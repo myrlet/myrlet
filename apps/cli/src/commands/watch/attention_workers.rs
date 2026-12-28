@@ -5,7 +5,7 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::WatchWorkerTracker;
 
-use super::{runtime, TARGET_POLL_INTERVAL};
+use super::runtime;
 use crate::output::WatchWorkerEvent;
 use crate::CliError;
 
@@ -33,8 +33,7 @@ impl WorkerWatch {
         client: &Client,
         deadline: Option<Instant>,
     ) -> Result<WorkerStep, CliError> {
-        let interval_end = Instant::now() + TARGET_POLL_INTERVAL;
-        let end = deadline.map_or(interval_end, |deadline| deadline.min(interval_end));
+        let end = super::poll_end(deadline);
         let workers = match tokio::time::timeout_at(end, client.list_workers()).await {
             Ok(Ok(response)) => response.workers,
             Ok(Err(error)) if error.is_retryable() => return Ok(WorkerStep::Retry),

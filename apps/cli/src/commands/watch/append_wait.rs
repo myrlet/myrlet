@@ -8,7 +8,10 @@ use tokio::time::Instant;
 use client::Client;
 use protocol::{TaskId, TaskReadResponse};
 
-use super::{is_not_found, pause, runtime, Backoff, Impossible, Observation};
+use super::{
+    deadline_after, is_not_found, pause, runtime, Backoff, Impossible, Observation,
+    TARGET_POLL_INTERVAL,
+};
 use crate::output::{AppendOutcome, WatchTerminal};
 use crate::CliError;
 
@@ -47,7 +50,7 @@ pub(crate) async fn wait_for_append(
         });
     };
     let bound = timeout_seconds.map_or(APPEND_WAIT_BOUND, Duration::from_secs);
-    let deadline = Instant::now() + bound;
+    let deadline = deadline_after(bound);
     let mut backoff = Backoff::new();
     loop {
         let observation = before(
@@ -65,10 +68,10 @@ pub(crate) async fn wait_for_append(
             }
             Ok(wait @ (Observation::Pending | Observation::Retry)) => {
                 let delay = if matches!(wait, Observation::Retry) {
-                    backoff.take()
+                    backoff.next_delay()
                 } else {
                     backoff.reset();
-                    Duration::from_secs(1)
+                    TARGET_POLL_INTERVAL
                 };
                 if pause(Some(deadline), delay).await.is_err() {
                     return Ok(AppendWaitResult {
