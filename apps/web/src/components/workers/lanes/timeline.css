@@ -132,11 +132,12 @@
 
 .timeline-track:focus-visible { outline-offset: calc(-1 * var(--focus-ring-offset)); }
 .timeline-strip > span[data-state="Failed"] { min-width: 4px; transform: translateX(-100%); background: var(--status-cancelled-fg); z-index: var(--z-local); }
+.timeline-key { display: inline-flex; gap: var(--space-2); }
 @media (max-width: 640px) {
   .timeline-tools { gap: var(--space-1); font-size: var(--type-meta); }
   .timeline-tools button { padding-inline: var(--space-1); }
+  .timeline-key { gap: var(--space-1); }
 }
-.timeline-key { display: inline-flex; gap: var(--space-2); }
 .timeline-key i { font-style: normal; display: inline-flex; align-items: center; gap: var(--space-1); }
 .timeline-key i::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--status-running-fg); }
 .timeline-key i[data-key="Idle"]::before { background: var(--status-idle-fg); }
