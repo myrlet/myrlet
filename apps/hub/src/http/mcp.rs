@@ -65,22 +65,17 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
     // Do not carry stale credentials or a more permissive mode across a slow body read.
     let admission = run_bounded(state.clone(), async {
         let message = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let current = state.runtime_settings().await?;
-        if crate::mcp::authenticate(&state, &headers, &current).await? != caller {
-            return Err(ApiError::unauthorized());
-        }
-        Ok((message, current.mcp_mode.value.min(runtime.mcp_mode.value)))
+        let mode =
+            crate::mcp::revalidate_mode(&state, &headers, &caller, runtime.mcp_mode.value).await?;
+        Ok((message, mode))
     })
     .await;
     let (message, mode) = match admission {
         Ok(admitted) => admitted,
         Err(error) => return unauthorized(&state, error),
     };
-    if state.is_shutting_down() {
-        return ApiError::service_unavailable().into_response();
-    }
     tracing::debug!(caller = %caller.label(), "remote MCP request");
-    match crate::mcp::handle_message(&state, &caller, mode, message).await {
+    match crate::mcp::handle_message(&state, &headers, &caller, mode, message).await {
         None => StatusCode::ACCEPTED.into_response(),
         Some(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
     }
