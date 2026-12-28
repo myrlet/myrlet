@@ -1,0 +1,82 @@
+/* Board shell: a real dock row above the canvas, so controls never cover the
+   first row of cards. */
+.atlas-board { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; min-width: 0; min-height: 0; background: var(--bg-canvas); }
+
+.atlas-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  /* Fill whatever the dock leaves; never the whole board's height. */
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  /* Focus moves the camera. Native scrolling would add a second offset. */
+  overflow: clip;
+  /* Query the stage, not the viewport: a docked Workers rail narrows the stage
+     by up to 536px while the window stays wide. */
+  container-type: inline-size;
+  container-name: atlas-stage;
+  background-color: var(--bg-canvas);
+  background-image: var(--workspace-dots);
+  background-size: var(--space-6) var(--space-6);
+  background-position: -1px -1px;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.atlas-stage[data-panning="true"] { cursor: grabbing; }
+
+/* One hidden em-sized probe keeps text-only enlargement observable without
+   touching the world transform or adding per-card observers. */
+.atlas-text-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1em;
+  height: 1em;
+  font-size: var(--type-body);
+  line-height: 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The empty board is the stage's only in-flow child, so it takes the whole
+   visible canvas: its icon and copy centre on the stage instead of sitting at
+   the left edge of a content-width flex item. */
+.atlas-empty { flex: 1 1 auto; min-width: 0; }
+
+.atlas-world { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+
+.atlas-world[data-animating="true"] { transition: transform var(--duration-base) var(--ease-settle); }
+
+.atlas-edges { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+
+.atlas-edge {
+  fill: none;
+  stroke-linecap: round;
+  opacity: 0.9;
+  transition: stroke var(--duration-fast) var(--ease-out), stroke-width var(--duration-fast) var(--ease-out),
+    opacity var(--duration-base) var(--ease-settle);
+}
+
+.atlas-edge-label text {
+  fill: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: 0.04em;
+  paint-order: stroke;
+  stroke: var(--bg-canvas);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.atlas-edge-label[data-highlighted="true"] text { fill: var(--atlas-running-blue); }
+
+/* Edge label pill and relationship port dots (drawn in the edge SVG). */
+.atlas-edge-pill { fill: var(--bg-surface); stroke: var(--border-default); stroke-width: 1; }
+
+.atlas-port-dot { stroke: var(--bg-canvas); stroke-width: 1; }
+.atlas-port-dot, .atlas-edges [marker-end] { transition: fill var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out); }

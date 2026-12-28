@@ -1,0 +1,52 @@
+/* Search task rows share the rich row at fixed right-hand columns. */
+.list-panel-rows[data-searching] {
+  .list-panel-row {
+    grid-template-columns: minmax(0, 1fr) var(--finder-facts) var(--finder-time) var(--workbench-control-min);
+    gap: var(--space-3);
+    padding-block: var(--space-2);
+  }
+  .list-panel-task-cell { grid-column: 1; align-items: flex-start; }
+  .list-panel-identity { gap: var(--space-1); align-content: start; text-align: start; }
+  .list-panel-row-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-weight: 550;
+    text-align: start;
+  }
+  .list-panel-task-origin {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: var(--type-meta);
+  }
+  .list-panel-row-meta .status-badge { grid-column: 2; }
+  .list-panel-slot-worker { grid-column: 3; max-width: 100%; }
+  .list-panel-slot-steps { grid-column: 4; min-width: 0; }
+  .list-panel-pr { grid-column: -4; }
+  .list-panel-schedule { grid-column: 3 / -3; max-width: 100%; }
+  .list-panel-slot-time { grid-column: -3; }
+  .list-panel-detail-btn { grid-column: -2; }
+}
+@media (min-width: 640px) {
+  .list-panel-rows[data-searching]:has(.list-panel-pr a) .list-panel-row {
+    grid-template-columns: minmax(0, 1fr) var(--finder-facts) var(--finder-pr) var(--finder-time) var(--workbench-control-min);
+  }
+}
+@media (max-width: 640px) {
+  .list-panel-rows[data-searching] {
+    .list-panel-row { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: var(--space-1) var(--space-2); padding-block: var(--space-2); }
+    .list-panel-task-cell { grid-column: 1 / -1; grid-row: 1; }
+    .list-panel-row:has(.list-panel-pr a) .list-panel-task-cell { grid-column-end: 4; }
+    .list-panel-pr { grid-area: 1 / 4; text-align: end; }
+    .list-panel-schedule { grid-column: 2 / 4; grid-row: 2; max-width: 100%; }
+    .list-panel-row-meta .status-badge { grid-area: 2 / 1; }
+    .list-panel-row-meta .list-panel-slot-worker { grid-area: 2 / 2; max-width: none; }
+    .list-panel-row-meta .list-panel-slot-steps { grid-area: 2 / 3; min-width: 0; }
+    .list-panel-row-meta .list-panel-slot-time { grid-area: 2 / 4; }
+  }
+}
