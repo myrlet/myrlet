@@ -122,10 +122,11 @@ impl Webhooks {
         callback: CallbackSender,
     ) -> Self {
         let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
-        // Shared transport policy for the documented loopback local-receiver exception:
-        // verified TLS, no environment proxies, and redirects are never followed. Every
-        // other webhook destination gets a per-attempt client pinned to freshly resolved
-        // public addresses (`transport`).
+        // Shared transport policy for operator webhooks (`static_operator` and
+        // `admin_webhook`): verified TLS, no environment proxies, and redirects are never
+        // followed. Validated absolute `https://` URLs, including private and internal
+        // receivers, use this client with no public-IP DNS pinning. Pinning stays on
+        // dynamic `remote_mcp` callbacks only (`transport`).
         let local_client = http_transport::build_http_client(None, None)
             .expect("the shared HTTP transport client policy builds");
         Self {

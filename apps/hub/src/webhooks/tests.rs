@@ -876,70 +876,52 @@ async fn attempt_timeout_is_bounded_and_recorded() {
     running.stop().await;
 }
 
-#[tokio::test]
-async fn blocked_destinations_fail_terminally_without_retry_or_leaking_target() {
+#[test]
+fn private_network_https_operator_urls_are_not_rejected_by_public_ip_pinning() {
+    let local = http_transport::build_http_client(None, None).unwrap();
     for url in [
         "https://10.1.2.3/hook",
-        "https://169.254.169.254/latest/meta-data",
+        "https://172.16.4.4/hook",
         "https://192.168.1.5/hook",
+        "https://169.254.169.254/hook",
         "https://[fd00::1]/hook",
+        "https://hooks.internal.example/hook",
     ] {
-        let test_running = running(
-            vec![webhook(
-                "blocked",
-                url,
-                &[WebhookEvent::TaskFailed],
-                Some("top-secret"),
-                true,
-            )],
-            Timing {
-                timeout_ms: 1_000,
-                retry_delays_ms: &[1, 1, 1],
-            },
-        )
-        .await;
-        let response = test_running
-            .webhooks
-            .test("blocked")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(response.status_code, None, "{url}");
-        assert_eq!(response.error.as_deref(), Some("request failed"), "{url}");
-        test_running.stop().await;
-
-        let running = running(
-            vec![webhook(
-                "blocked",
-                url,
-                &[WebhookEvent::TaskFailed],
-                Some("top-secret"),
-                true,
-            )],
-            Timing {
-                timeout_ms: 1_000,
-                retry_delays_ms: &[1, 1, 1],
-            },
-        )
-        .await;
-        running
-            .webhooks
-            .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
-        let receipts = wait_receipts(&running, 1).await;
-        assert_eq!(receipts[0].attempts, 1, "{url}");
-        assert_eq!(receipts[0].status_code, None, "{url}");
-        assert_eq!(
-            receipts[0].error.as_deref(),
-            Some("request failed"),
-            "{url}"
-        );
-        let serialized = serde_json::to_string(&receipts).unwrap();
-        assert!(!serialized.contains("top-secret"));
-        assert!(!serialized.contains(url));
-        tokio::time::sleep(Duration::from_millis(30)).await;
-        assert_eq!(running.webhooks.recent_deliveries().deliveries.len(), 1);
-        running.stop().await;
+        let (parsed, _) = super::transport::client_for(url, &local)
+            .unwrap_or_else(|_| panic!("{url} must not be rejected by public-IP pinning"));
+        assert_eq!(parsed.as_str(), url);
     }
+    assert!(super::transport::client_for("http://10.1.2.3/hook", &local).is_err());
+}
+
+#[tokio::test]
+async fn transport_failure_receipts_do_not_leak_secret_or_target() {
+    let url = "http://127.0.0.1:1/hook";
+    let running = running(
+        vec![webhook(
+            "closed",
+            url,
+            &[WebhookEvent::TaskFailed],
+            Some("top-secret"),
+            true,
+        )],
+        Timing {
+            timeout_ms: 1_000,
+            retry_delays_ms: &[1, 1, 1],
+        },
+    )
+    .await;
+    running
+        .webhooks
+        .notify(occurrence(WebhookEvent::TaskFailed, json!({}), 100));
+    let receipts = wait_receipts(&running, 1).await;
+    assert!(receipts[0].attempts >= 1);
+    assert_eq!(receipts[0].status_code, None);
+    assert_eq!(receipts[0].error.as_deref(), Some("request failed"));
+    let serialized = serde_json::to_string(&receipts).unwrap();
+    assert!(!serialized.contains("top-secret"));
+    assert!(!serialized.contains(url));
+    running.stop().await;
 }
 
 #[tokio::test]

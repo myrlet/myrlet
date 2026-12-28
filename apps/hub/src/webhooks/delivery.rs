@@ -94,11 +94,10 @@ impl Webhooks {
         timestamp_secs: i64,
         timeout: Duration,
     ) -> AttemptOutcome {
-        let (url, client) =
-            match transport::client_for(&webhook.url, &self.local_client, timeout).await {
-                Ok(found) => found,
-                Err(error) => return destination_error_outcome(error),
-            };
+        let (url, client) = match transport::client_for(&webhook.url, &self.local_client) {
+            Ok(found) => found,
+            Err(error) => return destination_error_outcome(error),
+        };
         let mut request = client
             .post(url)
             .timeout(timeout)
@@ -312,10 +311,7 @@ impl Webhooks {
 
 fn destination_error_outcome(error: DestinationError) -> AttemptOutcome {
     match error {
-        DestinationError::Blocked | DestinationError::Invalid => {
-            AttemptOutcome::terminal_transport()
-        }
-        DestinationError::Dns | DestinationError::Transport => AttemptOutcome::transport(),
+        DestinationError::Invalid => AttemptOutcome::terminal_transport(),
     }
 }
 
