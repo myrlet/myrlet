@@ -1,4 +1,4 @@
-// Cold starts use App and a fixture-local fetch; no real session is restored.
+// Cold starts, empty states, access boundaries and deep-linked readers.
 await flow('restore', 'connecting timeout signIn', async check => {
   await load('cold');
   const shell = '.session-restoring';
@@ -25,9 +25,8 @@ await flow('empty', 'tasks fleet inbox chat', async check => {
   await ready('.inbox-empty');
   await check('inbox', { panel: [drawer, '.inbox-empty'], hit: close, text: '.inbox-empty' },
     () => document.querySelector('.inbox-empty').innerText.startsWith('No '), 'inbox stuck loading');
-  await key('Escape');
-  await gone(drawer);
-  await openDrawer('Space Chat', 'Space Chat');
+  await dismiss(drawer);
+  await openSpaceChat();
   await ready('.chat-composer');
   await check('chat', { panel: [drawer, '.chat-feed', '.chat-feed .hub-empty-hint'], hit: close, text: '.chat-feed .hub-empty-hint' },
     () => document.querySelector('.chat-feed').innerText.includes('No messages in this Space yet.'), 'empty chat stuck loading');
@@ -35,7 +34,7 @@ await flow('empty', 'tasks fleet inbox chat', async check => {
 
 await flow('access', 'offline readOnly restricted retry loaded', async check => {
   await load('offline');
-  await openDrawer('Space Chat', 'Space Chat');
+  await openSpaceChat();
   await check('offline', { panel: drawer, hit: close, text: '.drawer-tools[role=status]' }, () => {
     const body = document.querySelector('.workspace-drawer').innerText;
     return body.includes('Waiting for the Hub') && !/Loading Space Chat|Read only/.test(body) &&
@@ -49,7 +48,7 @@ await flow('access', 'offline readOnly restricted retry loaded', async check => 
   await check('readOnly', { panel: '.inbox-content', hit: close },
     () => !document.querySelector('.inbox-decision-form, button[aria-label="Mark as read"]:enabled'), 'write action available in read-only mode');
   await load('restricted');
-  await openDrawer('Space Chat', 'Space Chat');
+  await openSpaceChat();
   await ready('.chat-message');
   await check('restricted', { panel: drawer, hit: close }, () =>
     !document.querySelector('button[aria-label=Inbox], .chat-composer') && document.querySelector('.workspace-drawer').innerText.includes('Read only'),
@@ -62,10 +61,7 @@ await flow('access', 'offline readOnly restricted retry loaded', async check => 
     () => document.querySelector('.task-activity-tab-pane [role=alert]').innerText.includes('timed out'), 'missing actionable timeout');
   await click(`${alert} button`);
   await gone(alert);
-  const filter = 'select[aria-label="Filter Activity"]';
-  await ready(filter);
-  await page.snapshot();
-  await page.selectOption(filter, 'all');
+  await selectActivityFilter('all');
   await ready('.log-line');
   await check('loaded', { panel: '.task-workbench', hit: close },
     () => document.querySelectorAll('.log-line').length === 12, 'retry lost Activity rows');
