@@ -237,6 +237,39 @@ test('the landing page and guides resolve the same theme before styles load', as
   }
 });
 
+test('the shared theme control follows the OS only in system mode and syncs other tabs', async () => {
+  const script = await readFile(new URL('../assets/theme.js', import.meta.url), 'utf8');
+  const dataset = { themePreference: 'system' };
+  const events = { addEventListener(key, handler) { this[key] = handler; } };
+  const buttons = ['system', 'light', 'dark'].map(themeChoice => ({
+    ...events, dataset: { themeChoice }, setAttribute(key, value) { this[key] = value; },
+  }));
+  const document = {
+    documentElement: { dataset }, body: { classList: { contains: () => false } },
+    querySelectorAll: () => buttons,
+  };
+  const media = { ...events, matches: false };
+  const storage = new Map();
+  const window = { ...events, matchMedia: () => media, localStorage: {
+    setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key),
+  } };
+  runInNewContext(script, { document, window });
+  const pressed = () => buttons.filter(b => b['aria-pressed'] === 'true').map(b => b.dataset.themeChoice);
+  assert.deepEqual(pressed(), ['system']);
+  media.matches = true;
+  media.change();
+  assert.equal(dataset.theme, 'dark');
+  buttons[1].click();
+  assert.equal(storage.get('myrlet.theme'), 'light');
+  media.change();
+  assert.equal(dataset.theme, 'light');
+  assert.deepEqual(pressed(), ['light']);
+  storage.clear();
+  window.storage({ key: null });
+  assert.deepEqual(pressed(), ['system']);
+  assert.equal(dataset.theme, 'dark');
+});
+
 test('all pages ship the adaptive mark and matching fallback icons', async () => {
   const read = (file) => readFile(new URL(file, import.meta.url));
   const web = await read('../../apps/web/index.html');

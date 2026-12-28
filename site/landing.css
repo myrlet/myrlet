@@ -5,10 +5,9 @@
   font-size: max(100%, var(--frame) * .009);
 }
 
-/* A single sheet changes colour as the colony moves between chapters. */
+/* Switch paper and ink together: fading just the background briefly hides text. */
 .landing {
   --paper: #ff6038;
-  --paper-transition: background-color .26s var(--ease-out);
   --ink: #1c1a15;
   --art: var(--ink);
   --art-highlight: #ff875c;
@@ -20,7 +19,6 @@
   background: var(--paper);
   color: var(--ink);
   font: 500 15px/1.4 var(--font-sans);
-  transition: var(--paper-transition);
 }
 /* The cover carries the orange. On reading surfaces it moves to the colony. */
 .landing:is([data-scene="native"], [data-scene="agent-handoff"]) {
@@ -73,7 +71,6 @@ header::before, footer::before {
   z-index: -1;
   background: var(--paper);
   mask-image: linear-gradient(#000 72%, transparent);
-  transition: var(--paper-transition);
 }
 footer::before { transform: rotate(180deg); }
 main :is(button, a, select) { scroll-margin-block: var(--top) calc(var(--bottom) + .875rem); }
@@ -234,7 +231,6 @@ option { background: var(--paper); color: var(--ink); }
   color: var(--paper);
   border-radius: 5px;
   padding: .65em 1em;
-  transition: background-color .16s;
 }
 #copy-prompt-btn:hover { background: color-mix(in srgb, var(--art) 85%, var(--ink)); }
 pre {
@@ -280,7 +276,7 @@ pre {
   }
   .interactive :is(.routes, .cursor) { display: grid; place-items: center; color: var(--art); }
   .routes { height: min(25svh, 29vw); margin-bottom: 2.5svh; aspect-ratio: 1; }
-  .routes svg, .cursor svg { width: 100%; overflow: visible; }
+  .routes svg { width: 100%; }
   #handoff {
     margin: 0;
     text-align: center;
@@ -355,7 +351,7 @@ pre {
     height: var(--stage-height);
     background: var(--paper);
     z-index: 1;
-    transition: var(--paper-transition), height .42s var(--ease-out);
+    transition: height .42s var(--ease-out);
     pointer-events: none;
   }
   section { width: auto; margin-inline: var(--edge); padding: calc(var(--stage-height) + 16px) 0 82px; justify-content: flex-start; }

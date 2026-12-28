@@ -24,10 +24,6 @@
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
   });
-  reducedMotion.addEventListener('change', () => {
-    transition?.cancel();
-    deck.style.removeProperty('translate');
-  });
 
   function showChapter(current, pace = 0) {
     if (!current || current === active) return;
@@ -213,13 +209,18 @@
     const swarm = await import('./assets/swarm.js').catch(() => null);
     if (swarm && !reducedMotion.matches) stopSwarm ??= swarm.startSwarm();
   }
-  reducedMotion.addEventListener('change', syncMotion);
+  reducedMotion.addEventListener('change', () => {
+    transition?.cancel();
+    deck.style.removeProperty('translate');
+    syncMotion();
+  });
   syncMotion();
+
   document.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
     if (link && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
-      if (link.hash === '#content') active.focus({ preventScroll: true });
+      if (link.hash === '#content') goTo(active, 0);
       else goTo(chapterFor(link.hash), event.detail ? 2.6 : 0, true);
     }
     if (!menu.contains(event.target) || link) menu.open = false;

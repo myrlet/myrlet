@@ -358,7 +358,7 @@ export function startSwarm() {
     const centerX = canvas.width / 2;
     const pixels = scale * ratio;
     // Preserve distinct silhouettes even when a single ant is only a pixel wide.
-    const density = spread ? 1 : (spacing / 4) * (1 + .48 * clamp((520 - scale) / 320));
+    const density = (spacing / 4) * (spread ? 1 : 1 + .48 * clamp((520 - scale) / 320));
     const centerY = canvas.height / 2 + shift * pixels;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const steps = Math.ceil(dt / 0.02);
@@ -410,8 +410,9 @@ export function startSwarm() {
       ratio = dpr;
       scale = spread ? Math.min(width * .615, height * .97) : width / 1.4;
       // On small marks use fewer, proportionally larger ants for the same ink coverage.
-      const nextSpacing = !spread && scale < 420 ? 6 : 4;
+      const nextSpacing = scale < 420 ? 6 : scale < 900 ? 5 : 4;
       if (nextSpacing !== spacing) {
+        buckets.fill(null);
         swarm.length = 0;
         spacing = nextSpacing;
       }
@@ -469,7 +470,8 @@ export function startSwarm() {
     if (document.hidden || !visible) return;
     // Smaller marks and zoomed-out pages don't need full-rate paint. Never
     // throttle a layout, preference or chapter change behind a walking frame.
-    const interval = ratio < 1 || scale < 420 ? 32 : 16;
+    // Allow for vsync jitter so a slightly early 60 Hz frame isn't lost.
+    const interval = 1000 / (ratio < 1 || scale < 420 ? 30 : 60) - 3;
     if (!dirty && now - previous < interval) return queue();
     let previousShift = shift;
     if (dirty) {
@@ -528,6 +530,7 @@ export function startSwarm() {
     visible = false;
     pause();
     view.disconnect();
+    view.takeRecords();
     sizes.disconnect();
     changes.disconnect();
   }

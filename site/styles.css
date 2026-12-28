@@ -246,7 +246,6 @@ pre code {
   border-radius: 50%;
   background: transparent;
   color: var(--ink, var(--text-secondary));
-  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
 }
 
 .theme-segment-btn:hover {
