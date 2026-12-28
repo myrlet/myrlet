@@ -39,8 +39,10 @@ pub(super) async fn watch_attention(
     let (space, timeout) = args?.into_parts()?;
     // A watch may block for up to a day. Hold a command permit only around each
     // store poll so a readonly caller cannot starve Owner and Admin writes while
-    // it sleeps. Each step reads one Inbox page and one Space Chat page; the same
-    // scan resumes on the next step, so a burst is never truncated into a gap.
+    // it sleeps. Each step reads one Inbox page and one Space Chat page. An
+    // in-flight multi-page scan finishes before the deadline is honored:
+    // `WatchAttentionArgs` cannot resume a partial walk, and the next call
+    // re-baselines at the current head, so stopping early would drop the tail.
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut shutdown = state.shutdown_signal();
     // Subscribe before reading the baseline so a burst right after the baseline is captured.
@@ -50,7 +52,7 @@ pub(super) async fn watch_attention(
         if state.is_shutting_down() {
             return Err("the Hub is shutting down".to_owned());
         }
-        if Instant::now() >= deadline {
+        if deadline_stops_scan(watcher.scan_in_flight(), Instant::now() >= deadline) {
             return text(&watcher.deadline_decision());
         }
         match under_command_permit(state, watcher.step(state)).await? {
@@ -58,7 +60,7 @@ pub(super) async fn watch_attention(
             AttentionStep::Ready(decision) => return text(decision.as_ref()),
             AttentionStep::Idle => {}
         }
-        if Instant::now() >= deadline {
+        if deadline_stops_scan(watcher.scan_in_flight(), Instant::now() >= deadline) {
             return text(&watcher.deadline_decision());
         }
         let fallback = (Instant::now() + Duration::from_secs(1)).min(deadline);
@@ -107,6 +109,13 @@ enum AttentionStep {
     /// The scan is caught up and no new signal was observed.
     Idle,
     Ready(Box<WatchDecision>),
+}
+
+/// A deadline may end the watch only between scans. An open multi-page walk must
+/// finish: the tool arguments have no resume cursor, so the next call would
+/// re-baseline at the head and drop every unpaged mention.
+fn deadline_stops_scan(scan_in_flight: bool, expired: bool) -> bool {
+    expired && !scan_in_flight
 }
 
 struct InboxScan {
@@ -192,8 +201,20 @@ impl AttentionWatcher {
         Ok(AttentionStep::Continue)
     }
 
-    /// Deadline projection. Confirmed rows are returned, but an unfinished scan keeps
-    /// the original Inbox cursor so the unscanned tail is not reported as covered.
+    /// Whether an Inbox or Space Chat page walk is still open.
+    fn scan_in_flight(&self) -> bool {
+        self.inbox_scan.as_ref().is_some_and(|scan| !scan.finished)
+            || self
+                .chat_scan
+                .as_ref()
+                .is_some_and(|scan| scan.index < scan.spaces.len())
+    }
+
+    /// Deadline projection used when no scan is in flight.
+    ///
+    /// Confirmed rows are returned. A still-open scan keeps the original Inbox
+    /// cursor so the unscanned tail is not reported as covered; the watch loop
+    /// does not use that path and finishes the walk instead.
     fn deadline_decision(&mut self) -> WatchDecision {
         let inbox_open = self.inbox_scan.as_ref().is_some_and(|scan| !scan.finished);
         let messages: Vec<WatchInboxMessage> = self
@@ -729,4 +750,184 @@ async fn watch_attention_fails_fast_when_the_command_pool_is_full() {
     .expect("a full command pool must not make the watch wait")
     .expect_err("baseline cannot poll without a command permit");
     assert!(error.contains("not accepting new commands"), "{error}");
+}
+
+/// Walk one attention scan the way `watch_attention` does, expiring the deadline
+/// after `steps_before_deadline` store polls. The scan must still return every
+/// page opened before the deadline.
+#[cfg(test)]
+async fn drive_attention_past_deadline(
+    watcher: &mut AttentionWatcher,
+    state: &HubState,
+    mut steps_before_deadline: usize,
+) -> WatchDecision {
+    let mut continued_after_deadline = false;
+    for _ in 0..64 {
+        let expired = steps_before_deadline == 0;
+        if deadline_stops_scan(watcher.scan_in_flight(), expired) {
+            assert!(
+                continued_after_deadline,
+                "deadline stopped an in-flight attention scan"
+            );
+            return watcher.deadline_decision();
+        }
+        if expired {
+            continued_after_deadline = true;
+        } else {
+            steps_before_deadline -= 1;
+        }
+        match watcher.step(state).await.unwrap() {
+            AttentionStep::Continue => continue,
+            AttentionStep::Ready(decision) => {
+                assert!(
+                    continued_after_deadline,
+                    "scan finished before a later page could outlive the deadline"
+                );
+                return *decision;
+            }
+            AttentionStep::Idle => {
+                if expired {
+                    return watcher.deadline_decision();
+                }
+            }
+        }
+    }
+    panic!("attention scan did not finish");
+}
+
+#[cfg(test)]
+async fn seed_attention_inbox(state: &HubState, count: usize) -> Vec<String> {
+    use protocol::{ClaimTaskRequest, CreateMessageRequest, WorkerInventory};
+    use store::access::Coordinator;
+
+    let store = &state.store;
+    let issued = store
+        .create_enrollment_code(Some(600), None, false, 1)
+        .await
+        .unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": issued.enrollment_code,
+        "workerId": "000000000000000A",
+    }))
+    .unwrap();
+    let (paired, _) = store.redeem_pairing_code(request, 1).await.unwrap();
+    let inventory: WorkerInventory = serde_json::from_value(serde_json::json!({
+        "slots": 1,
+        "capabilities": [],
+        "executors": [{"kind": "claude", "models": []}],
+    }))
+    .unwrap();
+    store
+        .record_inventory(paired.worker_id.clone(), inventory, 1)
+        .await
+        .unwrap();
+    store
+        .approve_worker(paired.worker_id.clone(), 1)
+        .await
+        .unwrap();
+    let definition = serde_json::from_value(serde_json::json!({
+        "title": "attention",
+        "prompt": "do the thing"
+    }))
+    .unwrap();
+    let task_id = store
+        .create_task("attention-inbox".into(), definition, Coordinator::Admin, 2)
+        .await
+        .unwrap()
+        .0
+        .id;
+    store
+        .claim_task(
+            paired.worker_id.clone(),
+            ClaimTaskRequest {
+                task_id: task_id.clone(),
+                slot_id: "slot-1".into(),
+                executor_kind: None,
+                capabilities: Vec::new(),
+            },
+            3,
+        )
+        .await
+        .unwrap();
+    let caller = Coordinator::worker(paired.worker_id, &paired.credential);
+    let mut ids = Vec::with_capacity(count);
+    for index in 0..count {
+        let (message, _, _) = store
+            .inbox_create(
+                format!("attention-inbox-{index}"),
+                caller.clone(),
+                CreateMessageRequest {
+                    markdown: format!("note {index}"),
+                    task_id: task_id.clone(),
+                    decision: None,
+                },
+                10_000 + index as i64,
+            )
+            .await
+            .unwrap();
+        ids.push(message.id);
+    }
+    ids
+}
+
+#[tokio::test]
+async fn in_flight_multi_page_inbox_scan_keeps_the_tail_when_the_deadline_expires() {
+    let (state, _home) = watch_state();
+    let mut watcher = AttentionWatcher::baseline(&state, None).await.unwrap();
+    let ids = seed_attention_inbox(&state, MAX_INBOX_LIMIT + 1).await;
+    let decision = drive_attention_past_deadline(&mut watcher, &state, 1).await;
+    let got: HashSet<_> = decision
+        .messages
+        .iter()
+        .map(|message| message.id.as_str())
+        .collect();
+    assert_eq!(got.len(), ids.len());
+    for id in &ids {
+        assert!(got.contains(id.as_str()), "dropped inbox tail {id}");
+    }
+}
+
+#[tokio::test]
+async fn in_flight_multi_page_chat_scan_keeps_the_tail_when_the_deadline_expires() {
+    let (state, _home) = watch_state();
+    state
+        .store
+        .create_space(
+            protocol::CreateSpaceRequest {
+                id: SpaceId::new("ops"),
+                name: "Operations".into(),
+            },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let mut watcher = AttentionWatcher::baseline(&state, None).await.unwrap();
+    let mut ids = Vec::with_capacity(MAX_SPACE_MESSAGE_LIMIT + 1);
+    for index in 0..(MAX_SPACE_MESSAGE_LIMIT + 1) {
+        let message = crate::http::chat::create_space_message(
+            &state,
+            super::coordinator(),
+            format!("mention-{index}"),
+            SpaceId::new("ops"),
+            protocol::CreateSpaceMessageRequest {
+                markdown: format!("please check @owner {index}"),
+                from_task_id: None,
+                decision: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        ids.push(message.id);
+    }
+    let decision = drive_attention_past_deadline(&mut watcher, &state, 1).await;
+    let got: HashSet<_> = decision
+        .chat_mentions
+        .iter()
+        .map(|message| message.id.as_str())
+        .collect();
+    assert_eq!(got.len(), ids.len());
+    for id in &ids {
+        assert!(got.contains(id.as_str()), "dropped chat tail {id}");
+    }
 }
