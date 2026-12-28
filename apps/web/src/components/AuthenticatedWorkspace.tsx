@@ -1,6 +1,6 @@
 import "../styles/workspace-shell.css";
 import { Button } from "../shared/ui/Button";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
 import { useSpaceFeed } from "../state/useSpaceFeed";
@@ -12,42 +12,24 @@ import type { Theme } from "../state/useAppearance";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import { useWorkspaceModel } from "../state/useWorkspaceModel";
 import { useWorkspaceShortcuts } from "../state/useWorkspaceShortcuts";
-import { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
-import { partitionTopologyTasks } from "../model/topologyPartition";
-import { useInbox } from "../state/useInbox";
 
 import type { TaskGraphControls } from "./TaskGraphView";
-import type { HubNotificationAlert } from "../model/hubNotifications";
 import type { ToastAction } from "../state/useToasts";
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
-import type { WorkspaceProjection } from "../model/workspaceMode";
 import { useWorkerCommandNotices } from "./useWorkerCommandNotices";
 import { WorkspaceAdminModals } from "./workspace/WorkspaceAdminModals";
 import { WorkspaceChrome } from "./workspace/WorkspaceChrome";
 import { WorkspaceViewStack } from "./workspace/WorkspaceViewStack";
+import { useWorkspaceHistory } from "./workspace/useWorkspaceHistory";
+import { useWorkspaceNotices } from "./workspace/useWorkspaceNotices";
+import { useWorkspaceReaders } from "./workspace/useWorkspaceReaders";
+import { isSettingsSection, LAST_SPACE_KEY, useWorkspaceUrl } from "./workspace/useWorkspaceUrl";
 
 const TaskWorkbench = lazy(() => import("./TaskWorkbench").then(module => ({ default: module.TaskWorkbench })));
 const WorkersWorkbench = lazy(() => import("./WorkersWorkbench").then(module => ({ default: module.WorkersWorkbench })));
 const InboxWorkbench = lazy(() => import("./InboxWorkbench").then(module => ({ default: module.InboxWorkbench })));
 const SpaceChatWorkbench = lazy(() => import("./chat/SpaceChatWorkbench").then(module => ({ default: module.SpaceChatWorkbench })));
 const DocumentsModal = lazy(() => import("./documents/DocumentsModal").then(module => ({ default: module.DocumentsModal })));
-
-const SETTINGS_SECTIONS = new Set([
-  "spaces",
-  "prompts",
-  "roles",
-  "schedules",
-  "capabilities",
-  "adminAccess",
-  "webhooks",
-] as const);
-type SettingsSection = "spaces" | "prompts" | "roles" | "schedules" | "capabilities" | "adminAccess" | "webhooks";
-const LAST_SPACE_KEY = "myrlet.lastSpace";
-const LAST_VIEW_KEY = "myrlet.lastView";
-
-function isSettingsSection(value: string | null): value is SettingsSection {
-  return value !== null && (SETTINGS_SECTIONS as ReadonlySet<string>).has(value);
-}
 
 const loading = <div role="status" className="surface-loading">Loading…</div>;
 
@@ -68,117 +50,29 @@ export function AuthenticatedWorkspace({
   notify,
   announcedNotifications,
 }: AuthenticatedWorkspaceProps) {
-  const { tasks, workers } = hub;
+  const { tasks, workers, connection } = hub;
 
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const setProjection = useWorkspaceStore((s) => s.setLayoutMode);
   const surface = useWorkspaceStore((s) => s.surface?.kind);
-  const navigation = useWorkspaceNavigation(hub.selectTask);
-  const { reading, clearSelection } = navigation;
-  const fromWorkers = reading?.origin === "Workers";
-  const [inspection, setInspection] = useState<typeof reading>(null);
-  const inspectingTask = !!inspection && (reading === inspection || fromWorkers || surface === "workers");
-  const fromInbox = reading?.origin === "Inbox" || (inspectingTask && inspection?.origin === "Inbox");
-  const readOnly = useMemo(
-    () => typeof document !== "undefined" && !!document.querySelector('meta[name="myrlet-read-only"][content="true"]'),
-    [],
-  );
-  const canWrite = !readOnly && hub.adminAuthorization === "confirmed" && hub.connection === "connected";
-  // Keep a directly linked message available behind a nested task dialog.
-  const inboxTarget = useWorkspaceStore(s => s.surface?.kind === "inbox" ? s.surface : null)
-    ?? (fromInbox ? reading?.inbox ?? inspection?.inbox : undefined);
-  const inboxMessageId = inboxTarget?.messageId;
-  const inboxEnabled = hub.adminAuthorization === "confirmed";
-  const inboxOpen = surface === "inbox" || fromInbox;
-  const chatOpen = surface === "chat";
-  const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession, inboxMessageId);
+  const {
+    navigation, readOnly, canWrite, chatOpen, closeSurface,
+    fromWorkers, fromInbox, inspectingTask, setInspection, workersOpen, inspectSpace, closeWorkers,
+    inbox, inboxEnabled, inboxOpen, inboxTarget, inboxMessageId, pendingCount,
+  } = useWorkspaceReaders(hub, projection, surface);
+  const openInbox = useWorkspaceStore((s) => s.openInbox);
+  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
+  const { reading, clearSelection, open: openTask } = navigation;
   const [previewTask, setPreviewTask] = useState<string | null>(null);
   const [inboxTaskContext, setInboxTaskContext] = useState<{ returnFocusRef: RefObject<HTMLButtonElement | null>; question?: string } | null>(null);
-  const pendingCount = Array.from(inbox.summaryByTask.values()).reduce((n, t) => n + t.pendingDecisionCount, 0) ||
-    inbox.messages.filter(m => m.decision && !m.answer && !m.withdrawnAtMs).length;
   const inboxTriggerRef = useRef<HTMLButtonElement>(null);
   const chatTriggerRef = useRef<HTMLButtonElement>(null);
   const docsTriggerRef = useRef<HTMLButtonElement>(null);
   const [editingDocument, setEditingDocument] = useState(false);
   const [documentsFullscreen, setDocumentsFullscreen] = useState(false);
-  useEffect(() => {
-    if (!inspectingTask) setInspection(null);
-  }, [inspectingTask]);
-  function closeWorkers() {
-    if (!inspection) return closeSurface();
-    setInspection(null);
-    if (reading !== inspection) {
-      // A slot opened another Task. Restore the original order and relation trail
-      // and reread its authorized detail rather than caching its contents.
-      useWorkspaceStore.getState().openTaskWorkbench(inspection);
-      void hub.selectTask(inspection.id);
-    }
-  }
-  const workersOpen = surface === "workers" || fromWorkers || inspectingTask;
-  // Heartbeats have no SSE hint. Any newer Snapshot satisfies this read and
-  // defers the next one by one sampling interval. The Hub handles tab resume.
-  const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || ((!surface || chatOpen || surface === "documents" || surface === "inbox") && projection === "workers");
-  const { connection, lastSyncedAtMs, refreshSnapshot } = hub;
-  useEffect(() => {
-    if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !workers.some(w => w.online)) return;
-    const timer = window.setTimeout(() => {
-      if (!document.hidden) void refreshSnapshot();
-    }, Math.max(0, 10_000 - (Date.now() - lastSyncedAtMs)));
-    return () => window.clearTimeout(timer);
-  }, [metricsVisible, connection, lastSyncedAtMs, workers, refreshSnapshot]);
-  const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
-  const openInbox = useWorkspaceStore((s) => s.openInbox);
-  const openOverlay = useWorkspaceStore((s) => s.openOverlay);
-  const closeSurface = useWorkspaceStore((s) => s.closeSurface);
-
-  // Stream notifications are lightweight hints only: show an actionable Toast and
-  // navigate to the owning panel, where the authoritative read remains the source of truth.
-  const openTask = navigation.open;
-  const notificationAction = useCallback(
-    (alert: HubNotificationAlert): ToastAction | undefined => {
-      const target = alert.target;
-      switch (target.kind) {
-        case "task":
-          return {
-            label: "Open Task",
-            onAction: () => openTask(target.taskId, "Topology"),
-          };
-        case "inbox":
-          if (!inboxEnabled) return undefined;
-          return {
-            label: "Open Inbox",
-            onAction: () => openInbox(target.taskId, target.messageId),
-          };
-        case "chat":
-          return {
-            label: "Open Space Chat",
-            onAction: () => useWorkspaceStore.getState().openSource(
-              "chat", target.messageId, target.spaceId, "",
-            ),
-          };
-        case "workers":
-          return {
-            label: "Open Workers",
-            onAction: () => useWorkspaceStore.getState().openWorkersWorkbench(target.workerId),
-          };
-      }
-    },
-    [inboxEnabled, openInbox, openTask],
-  );
-  const localAnnouncements = useRef(new Set<string>());
-  const notificationAlerts = hub.notificationAlerts ?? [];
-  useEffect(() => {
-    const known = announcedNotifications ?? localAnnouncements.current;
-    const currentIds = new Set(notificationAlerts.map((alert) => alert.id));
-    for (const id of known) {
-      if (!currentIds.has(id)) known.delete(id);
-    }
-    for (const alert of notificationAlerts) {
-      if (known.has(alert.id)) continue;
-      known.add(alert.id);
-      notify(alert.message, alert.tone, notificationAction(alert), alert.id);
-    }
-  }, [announcedNotifications, notify, notificationAction, notificationAlerts]);
+  const copyText = useWorkspaceNotices({
+    notificationAlerts: hub.notificationAlerts ?? [], announcedNotifications, notify, inboxEnabled, openInbox, openTask,
+  });
 
   useEffect(() => {
     if (!inboxEnabled && (inboxOpen || surface === "webhooks")) {
@@ -189,7 +83,6 @@ export function AuthenticatedWorkspace({
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
   const stage = useRef<HTMLElement>(null);
-  const workspaceRef = useRef<HTMLDivElement>(null);
   /** Chrome joins the inert background while the workbench is modal. */
   const atlasRef = useRef<TaskGraphControls | null>(null);
   const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -218,49 +111,8 @@ export function AuthenticatedWorkspace({
     focusWorkerName,
   } = model;
 
-  const [historyChoice, setHistoryChoice] = useState<{ space: string | null; open: boolean }>();
-  const history = useMemo(
-    () => (projection === "workers" ? partitionTopologyTasks(model.scopedTasks, "workers") : model.topology),
-    [projection, model.scopedTasks, model.topology],
-  );
-  const standaloneHistoryCount = history.standaloneFinished.length + history.standaloneCancelled.length;
-  const historyOnly = history.canvasTasks.length === 0 && standaloneHistoryCount > 0;
-  const historyOpen = standaloneHistoryCount > 0 &&
-    (historyChoice?.space === currentSpace ? historyChoice.open : historyOnly);
-  const historyChosenOpen = historyChoice?.space === currentSpace && historyChoice.open;
-  const returnFromInbox = useCallback(() => {
-    if (!historyOpen) return;
-    const ledger = workspaceRef.current?.querySelector(".history-ledger-drawer");
-    const target = ledger?.querySelector<HTMLElement>(".history-ledger-row[data-returned]") ??
-      ledger?.querySelector<HTMLElement>('input[type="search"], .history-ledger-row');
-    target?.focus({ preventScroll: true });
-  }, [historyOpen]);
-  const setHistoryOpen = useCallback(
-    (open: boolean) => setHistoryChoice({ space: currentSpace, open }),
-    [currentSpace],
-  );
-  const selectProjection = useCallback(
-    (next: WorkspaceProjection) => {
-      try {
-        window.localStorage.setItem(LAST_VIEW_KEY, next);
-      } catch {
-        // Storage is best-effort.
-      }
-      const { layoutMode: current, surface } = useWorkspaceStore.getState();
-      if (historyChosenOpen) {
-        setHistoryChoice({space:currentSpace, open:false});
-        if (current !== next) setProjection(next);
-        return;
-      }
-      if (surface?.kind === "documents") {
-        closeSurface();
-        if (current !== next) setProjection(next);
-        return;
-      }
-      if (current !== next) setProjection(next);
-    },
-    [closeSurface, setProjection, currentSpace, historyChosenOpen],
-  );
+  const { workspaceRef, history, historyOpen, setHistoryOpen, returnFromInbox, selectProjection } =
+    useWorkspaceHistory(model, projection, setProjection, closeSurface);
   const activeSpace = tasks.find(t => t.status === "running")?.spaceId
     ?? tasks.find(t => !["finished", "cancelled", "draft"].includes(t.status))?.spaceId;
   const [scope, setScope] = useState<string>();
@@ -282,8 +134,6 @@ export function AuthenticatedWorkspace({
     if (window.matchMedia?.("(max-width: 760px)").matches) closeSurface();
   };
 
-  /* ------------------------------ Selection ---------------------------- */
-
   const focusWorkerTasks = (id: string) => {
     if (inspectingTask) {
       setInspection(null);
@@ -296,158 +146,15 @@ export function AuthenticatedWorkspace({
     setFocusWorkerId(id);
   };
 
-  /* ------------------------------ Notices ------------------------------ */
-
-  const copyText = useCallback(
-    (label: string, text: string) => {
-      const clipboard: Clipboard | undefined = typeof navigator === "undefined" ? undefined : navigator.clipboard;
-      if (!clipboard || typeof clipboard.writeText !== "function") {
-        notify(`Could not copy ${label}`, "error");
-        return;
-      }
-      void clipboard.writeText(text).then(
-        () => notify(`Copied ${label}`),
-        () => notify(`Could not copy ${label}`, "error"),
-      );
-    },
-    [notify],
-  );
-
-  /* ----------------------------- Worker ops --------------------------- */
-
   const { rotateWorker, revokeWorker, approveWorker, updateWorker, changeSecurityTrust, settingsBusy, settingsError } =
     useWorkerCommandNotices(hub, notify);
 
-  /* ------------------------------ URL Sync ----------------------------- */
-
-  const urlActionsRef = useRef({ changeSpace, openOverlay, setProjection, openInbox, closeSurface, clearSelection, openTask });
-  urlActionsRef.current = { changeSpace, openOverlay, setProjection, openInbox, closeSurface, clearSelection, openTask };
-  const [urlHydrated, setUrlHydrated] = useState(false);
-  const pendingUrlTaskRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const applyUrl = (initial: boolean) => {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const urlView = params.get("view");
-        if (urlView === "topology" || urlView === "workers") {
-          urlActionsRef.current.setProjection(urlView);
-        } else if (initial && window.location.search === "") {
-          const savedView = window.localStorage.getItem(LAST_VIEW_KEY);
-          if (savedView === "topology" || savedView === "workers") {
-            urlActionsRef.current.setProjection(savedView);
-          }
-        } else if (!initial) {
-          urlActionsRef.current.setProjection("topology");
-        }
-        const urlSpace = params.get("space");
-        if (urlSpace) {
-          urlActionsRef.current.changeSpace(urlSpace);
-        } else if (initial && window.location.search === "") {
-          const savedSpace = window.localStorage.getItem(LAST_SPACE_KEY);
-          if (savedSpace) {
-            urlActionsRef.current.changeSpace(savedSpace);
-          }
-        } else if (!initial) {
-          urlActionsRef.current.changeSpace(ALL_TASKS);
-        }
-        const urlPanel = params.get("panel");
-        const urlMsg = params.get("msg");
-        if (urlPanel === "settings") {
-          const section = params.get("section");
-          urlActionsRef.current.openOverlay(isSettingsSection(section) ? section : "spaces");
-        } else if (urlPanel === "chat") {
-          if (urlMsg) {
-            useWorkspaceStore.getState().openSource("chat", urlMsg, urlSpace ?? "", "");
-          } else {
-            urlActionsRef.current.openOverlay("chat");
-          }
-        } else if (urlPanel === "inbox") {
-          if (urlMsg) {
-            urlActionsRef.current.openInbox(undefined, urlMsg);
-          } else {
-            urlActionsRef.current.openOverlay("inbox");
-          }
-        } else if (urlPanel === "documents") {
-          urlActionsRef.current.openOverlay("documents");
-        } else if (urlPanel === "workers") {
-          useWorkspaceStore.getState().openWorkersWorkbench();
-        } else if (!initial) {
-          urlActionsRef.current.closeSurface();
-        }
-        const urlTask = params.get("task");
-        if (urlTask) {
-          pendingUrlTaskRef.current = urlTask;
-        } else if (!initial) {
-          urlActionsRef.current.clearSelection();
-        }
-      } catch {
-        // Ignore malformed URLs in restricted environments.
-      }
-    };
-    applyUrl(true);
-    setUrlHydrated(true);
-    const onPopState = () => applyUrl(false);
-    window.addEventListener("popstate", onPopState);
-    return () => {
-      window.removeEventListener("popstate", onPopState);
-      setUrlHydrated(false);
-    };
-  }, []);
-
-  useEffect(() => {
-    const taskId = pendingUrlTaskRef.current;
-    if (!taskId || tasks.length === 0) return;
-    pendingUrlTaskRef.current = null;
-    if (tasks.some((t) => t.id === taskId)) {
-      navigation.open(taskId, projection === "workers" ? "By Worker" : "Topology");
-    }
-  }, [tasks, navigation, projection]);
-
-  const activeMsgId = surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined;
-  useEffect(() => {
-    if (typeof window === "undefined" || !urlHydrated) return;
-    try {
-      const url = new URL(window.location.href);
-      if (currentSpace && currentSpace !== ALL_TASKS) url.searchParams.set("space", currentSpace);
-      else url.searchParams.delete("space");
-      if (projection === "workers") url.searchParams.set("view", "workers");
-      else url.searchParams.delete("view");
-      // Do not rebind the outgoing reader's tab and round to a different task.
-      // A deep link already naming the incoming task keeps its explicit scope.
-      if (!reading || url.searchParams.get("task") !== reading.id) {
-        url.searchParams.delete("tab");
-        url.searchParams.delete("round");
-      }
-      if (reading) url.searchParams.set("task", reading.id);
-      else url.searchParams.delete("task");
-      if (surface && isSettingsSection(surface)) {
-        url.searchParams.set("panel", "settings");
-        url.searchParams.set("section", surface);
-      } else if (surface && ["chat", "documents", "inbox", "workers"].includes(surface)) {
-        url.searchParams.set("panel", surface);
-        url.searchParams.delete("section");
-      } else {
-        url.searchParams.delete("panel");
-        url.searchParams.delete("section");
-      }
-      if (activeMsgId) url.searchParams.set("msg", activeMsgId);
-      else url.searchParams.delete("msg");
-      const next = `${url.pathname}${url.search}${url.hash}`;
-      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      if (next !== current) {
-        window.history.replaceState(null, "", next);
-      }
-    } catch {
-      // Ignore history errors in restricted environments.
-    }
-  }, [urlHydrated, currentSpace, projection, reading?.id, surface, activeMsgId]);
-
-  /* ------------------------------ Keyboard ----------------------------- */
-
+  useWorkspaceUrl({
+    tasks, navigation, projection, currentSpace, surface,
+    activeMsgId: surface === "chat" ? source?.id : surface === "inbox" ? inboxMessageId : undefined,
+    actions: { changeSpace, openOverlay, setLayoutMode: setProjection, openInbox, closeSurface, clearSelection },
+  });
   useWorkspaceShortcuts({ atlasRef, historyOpen, filterApplied: statuses.size > 0, clearFilter, clearWorkspace: clearSelection });
-
-  /* ------------------------------ Render ------------------------------- */
 
   // Keep the originating reader mounted underneath the inspector so its tab,
   // relation trail, scroll position and focus target survive a round trip.
@@ -496,18 +203,10 @@ export function AuthenticatedWorkspace({
 
   const focusWorkerToken = focusWorkerName === null ? null : `${focusWorkerName} · ${model.visibleTasks.length}`;
   const openInboxForTask = useCallback((taskId: string) => openInbox(taskId), [openInbox]);
+
   const hasModalOpen = Boolean(
-    reading ||
-    workersOpen ||
-    surface === "list" ||
-    surface === "prompts" ||
-    surface === "roles" ||
-    surface === "schedules" ||
-    surface === "capabilities" ||
-    surface === "spaces" ||
-    surface === "webhooks" ||
-    surface === "adminAccess" ||
-    surface === "shortcuts",
+    reading || workersOpen || surface === "list" || surface === "shortcuts" ||
+    (surface && isSettingsSection(surface)),
   );
   const hasDrawerOpen = Boolean((inboxEnabled && inboxOpen) || chatOpen);
   const hasOverlayOpen = hasModalOpen || hasDrawerOpen || surface === "documents";
