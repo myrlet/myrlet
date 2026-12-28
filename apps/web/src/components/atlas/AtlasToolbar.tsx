@@ -149,16 +149,16 @@ export function AtlasToolbar({
           event.preventDefault();
           buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
         }}>
-        <Tool label="Zoom out" glyph={Minus} hint="Zoom out (-)" shortcut="-" onClick={zoomOut} unavailable={zoomPercent <= minimum * 100} />
+        <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={zoomPercent <= minimum * 100} />
         <Tooltip label="Reset to 100% (0)">
           <button type="button" title="Reset zoom to 100% (0)" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
             aria-label={`Zoom ${zoomPercent}%, reset to 100%`} onClick={resetZoom}>{zoomPercent}%</button>
         </Tooltip>
-        <Tool label="Zoom in" glyph={Plus} hint="Zoom in (+)" shortcut="+" onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
+        <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
         <span className="atlas-floating-divider" aria-hidden />
-        <Tool label="Fit view" glyph={Scan} hint="Fit view (F)" shortcut="f" onClick={onFit} />
+        <Tool label="Fit view" glyph={Scan} shortcut="f" onClick={onFit} />
         <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
-          hint={mapOpen ? "Toggle minimap (M) · Hide minimap" : "Toggle minimap (M) · Show minimap"} shortcut="m"
+          hint={mapOpen ? "Hide minimap" : "Show minimap"}
           onClick={() => { if (!mapOpen) setMore(false); setMapOpen(open => !open); }} />
         <Tool label="Tile tasks" glyph={Grid2X2} pressed={!!tiles}
           hint={tiles ? "Return to dependency graph" : "Tile tasks"} onClick={onToggleTiles} />
@@ -171,7 +171,7 @@ export function AtlasToolbar({
         <Tool label="Arrange tasks" glyph={ListRestart}
           hint={hasManualPositions ? "Arrange tasks and reset manual positions" : "Arrange tasks"} onClick={onArrange} />
         <span className="atlas-floating-divider" aria-hidden />
-        <Tool label={fullscreenLabel} hint={`${fullscreenLabel} (⌘⇧F)`} glyph={fullscreen ? Minimize2 : Maximize2} shortcut="ControlOrMeta+Shift+f" onClick={toggleFullscreen}
+        <Tool label={fullscreenLabel} glyph={fullscreen ? Minimize2 : Maximize2} onClick={toggleFullscreen}
           unavailable={!document.fullscreenEnabled} />
         </div>}
       </div>

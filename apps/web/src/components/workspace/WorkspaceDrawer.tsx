@@ -21,6 +21,7 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
   page?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const opener = useRef(document.activeElement);
   const [left, setLeft] = useState(false);
   const [folded, setFolded] = useState(false);
   useLayoutEffect(() => { if (reader?.task) setFolded(false); }, [reader?.task]);
@@ -28,6 +29,27 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
   fallback.current = fallbackRef;
   const returnFocus = useRef(onReturn);
   returnFocus.current = onReturn;
+  // A full-width drawer covers the canvas, but the navigation bar stays usable.
+  // Measure the actual drawer: Inbox and Chat have different width caps.
+  useLayoutEffect(() => {
+    const root = panel.current;
+    const canvas = root?.parentElement?.querySelector<HTMLElement>(":scope > .workspace-split .workspace-task-surface");
+    if (!root || !canvas || page || folded) return;
+    const update = () => {
+      const covered = root.offsetWidth > 0 && root.offsetWidth >= canvas.offsetWidth;
+      if (covered && canvas.contains(document.activeElement)) root.focus({ preventScroll: true });
+      canvas.inert = covered;
+    };
+    update();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(root);
+    observer?.observe(canvas);
+    return () => {
+      observer?.disconnect();
+      canvas.inert = false;
+    };
+  }, [folded, page]);
+  useLayoutEffect(() => { if (folded) returnFocus.current?.(); }, [folded]);
   const close = useRef(onClose);
   const dismissRef = useRef(onClose);
   const pending = useRef<ViewTransition | null>(null);
@@ -68,9 +90,13 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
     return () => {
       document.removeEventListener("keydown", escape);
       if (document.activeElement === document.body) {
-        if (returnFocus.current) { returnFocus.current(); return; }
-        const target = fallback.current?.current;
-        if (target?.isConnected && !target.closest("[inert]")) target.focus({ preventScroll: true });
+        returnFocus.current?.();
+        for (const target of [opener.current, fallback.current?.current]) {
+          if (document.activeElement !== document.body) break;
+          if (target instanceof HTMLElement && target.isConnected && !target.closest('[inert], [role="menu"]')) {
+            target.focus({ preventScroll: true });
+          }
+        }
         // Mobile moves Chat and Documents into Settings, hiding their desktop triggers.
         if (document.activeElement === document.body) {
           document.querySelector<HTMLElement>(".workspace-settings-trigger")?.focus({ preventScroll: true });
@@ -95,7 +121,7 @@ export function WorkspaceDrawer({ label, header, reader, actions, children, onCl
     }}>
     <PanelHeader actions={<>{actions}{reader && !folded && <button className="bench-close dock-side" type="button"
       aria-label={left ? `Move ${label} right` : `Move ${label} left`} title={left ? `Move ${label} right` : `Move ${label} left`}
-      onClick={() => setLeft(!left)}>{left ? <PanelRight size={15} /> : <PanelLeft size={15} />}</button>}{reader && <button type="button" className="bench-close" onClick={() => { setFolded(!folded); if (!folded) onReturn?.(); }}
+      onClick={() => setLeft(!left)}>{left ? <PanelRight size={15} /> : <PanelLeft size={15} />}</button>}{reader && <button type="button" className="bench-close" onClick={() => setFolded(!folded)}
       aria-label={folded ? `Restore ${label}` : `Minimize ${label}`} title={folded ? `Restore ${label}` : `Minimize ${label}`} aria-expanded={!folded}>
       {folded ? <ChevronDown size={16} /> : <Minus size={16} />}</button>}</>} onClose={dismiss}>
       {reader ? <div className="dock-reader-title">

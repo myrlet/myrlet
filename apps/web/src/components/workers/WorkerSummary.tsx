@@ -239,7 +239,7 @@ export function WorkerDetailCanvas({
               title="Edit worker"
               data-active={editing ? "true" : undefined}
               aria-expanded={editing}
-              aria-controls="worker-edit-form"
+              aria-controls={editing ? "worker-edit-form" : undefined}
               disabled={busy}
               onClick={openEdit}
             >
@@ -247,7 +247,7 @@ export function WorkerDetailCanvas({
               <span>Edit</span>
             </Button>
           ) : null}
-          <Button size="sm" onClick={openJson}>
+          <Button size="sm" aria-expanded={json} onClick={openJson}>
             <Braces size={13} />
             JSON
           </Button>

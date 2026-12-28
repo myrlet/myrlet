@@ -224,6 +224,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       render(<Harness calls={[]} tasks={dispatched} />);
       for (let flip = 0; flip < 3; flip += 1) {
         fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+        await screen.findByRole("region", { name: "Slot timeline" });
         const cards = Array.from(
           document.querySelectorAll<HTMLElement>(".worker-slots-view [data-task-id]"),
         );
@@ -316,7 +317,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
     fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
-    const staging = screen.getByRole("button", { name: /Staging/ });
+    const staging = await screen.findByRole("button", { name: /Staging/ });
     fireEvent.click(screen.getByRole("button", { name: /Slot 1 Filtered target/ }));
     const dialog = await screen.findByRole("dialog", { name: "Task workbench" });
     fireEvent.keyDown(dialog, { key: "k" });
@@ -565,6 +566,16 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
 });
 
 describe("AuthenticatedWorkspace projection tabs", () => {
+  it("skips repeated navigation without changing the shared route", () => {
+    render(<Harness calls={[]} />);
+    const skip = screen.getByRole("link", { name: "Skip to workspace" });
+    const before = window.location.href;
+    skip.focus();
+    fireEvent.click(skip);
+    expect(document.activeElement).toBe(screen.getByRole("main", { name: "Workspace" }));
+    expect(window.location.href).toBe(before);
+  });
+
   it("keeps one roving tab stop and moves selection with arrow keys", () => {
     render(<Harness calls={[]} />);
     const topology = screen.getByRole("tab", { name: "Topology" });
@@ -575,6 +586,7 @@ describe("AuthenticatedWorkspace projection tabs", () => {
     topology.focus();
     fireEvent.keyDown(topology, { key: "ArrowRight" });
     expect(workers.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tabpanel", { name: "By Worker" }).id).toBe(workers.getAttribute("aria-controls"));
     expect(workers.tabIndex).toBe(0);
     expect(topology.tabIndex).toBe(-1);
     expect(document.activeElement).toBe(workers);
@@ -1246,4 +1258,23 @@ it("keeps notification deduplication across workspace remounts", async () => {
   );
   expect(notify).toHaveBeenCalledTimes(1);
   expect(notify.mock.calls[0][3]).toBe("stable-alert");
+});
+
+it("keeps the covered canvas inert when switching Space under Inbox", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(390);
+  try {
+    const { container } = render(<Harness calls={[]} tasks={[TARGET, { ...ENDED, spaceId: "release" }]} client={client} />);
+    fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
+    await screen.findByRole("dialog", { name: "Inbox" });
+    const board = container.querySelector(".view-body");
+    fireEvent.click(screen.getByRole("button", { name: /Choose Space/ }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /release, 1 task/ }));
+    expect(container.querySelector(".view-body")).not.toBe(board);
+    expect(container.querySelector<HTMLElement>(".workspace-task-surface")?.inert).toBe(true);
+  } finally {
+    width.mockRestore();
+  }
 });

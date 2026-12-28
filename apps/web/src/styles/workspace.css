@@ -1,9 +1,3 @@
-.app-frame { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: hidden; background: var(--bg-canvas); color: var(--text-primary); }
-
-@supports (height: 100dvh) {
-  .app-frame { height: 100dvh; }
-}
-
 .app-bar-brand { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; min-width: 0; }
 
 .workspace-root {
@@ -26,6 +20,15 @@
   overflow: hidden;
   background: var(--bg-canvas);
 }
+
+.workspace-skip {
+  position: absolute;
+  top: var(--dock-edge);
+  left: var(--dock-left);
+  z-index: var(--z-popover);
+}
+.workspace-skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+.workspace-stage:focus-visible { outline-offset: -2px; }
 
 .workspace-chrome { position: absolute; inset: 0; z-index: var(--z-chrome); background: transparent; pointer-events: none; }
 

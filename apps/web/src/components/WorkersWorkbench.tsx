@@ -91,7 +91,7 @@ export function WorkersWorkbench(props: WorkersWorkbenchProps) {
         </div>
       }
     >
-      <div style={pairingOpen ? { display: "none" } : { display: "contents" }}>
+      <div hidden={pairingOpen} style={pairingOpen ? undefined : { display: "contents" }}>
         <WorkersView {...props} access={access} onOpenPairing={() => setPairingOpen(true)} />
       </div>
       {canManage && pairingOpen && (

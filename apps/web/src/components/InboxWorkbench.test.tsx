@@ -33,6 +33,9 @@ it("reads safe Markdown without changing the marker and only follows an explicit
   expect(screen.queryByRole("article")).toBeNull();
   fireEvent.click(messageButtons()[0]);
   const article = screen.getByRole("article");
+  expect(messageButtons()[0].getAttribute("aria-controls")).toBe(article.id);
+  expect(messageButtons()[1].hasAttribute("aria-controls")).toBe(false);
+  expect(screen.getByRole("button", { name: "Unread" }).getAttribute("aria-description")).toContain("1 loaded");
   const link = await within(article).findByRole("link", { name: /notes/ });
   expect(link.getAttribute("rel")).toContain("noreferrer");
   expect(article.querySelector("img")).toBeNull();

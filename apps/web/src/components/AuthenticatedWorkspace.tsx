@@ -1,3 +1,4 @@
+import "../styles/workspace-shell.css";
 import { Button } from "../shared/ui/Button";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
@@ -187,6 +188,7 @@ export function AuthenticatedWorkspace({
   }, [inboxEnabled, inboxOpen, fromInbox, closeSurface, hub.selectTask, surface]);
   const reset = useWorkspaceStore((s) => s.resetWorkspaceUi);
   useEffect(() => reset, [reset]);
+  const stage = useRef<HTMLElement>(null);
   const workspaceRef = useRef<HTMLDivElement>(null);
   /** Chrome joins the inert background while the workbench is modal. */
   const atlasRef = useRef<TaskGraphControls | null>(null);
@@ -537,6 +539,10 @@ export function AuthenticatedWorkspace({
         >
           {/* Drafts can only be left through the document's guarded close action. */}
           <div className="contents" inert={editingDocument || undefined}>
+            <a className="workspace-skip button" href="#workspace-content" onClick={event => {
+              event.preventDefault();
+              stage.current?.focus({ preventScroll: true });
+            }}>Skip to workspace</a>
             <WorkspaceChrome
               historyOpen={historyOpen}
               client={hub.clientRef.current}
@@ -613,24 +619,29 @@ export function AuthenticatedWorkspace({
               showAttention={projection === "topology" && surface !== "documents" && !historyOpen}
             />
           </div>
-          <div className="workspace-stage">
-            {/* Local camera, minimap search, staging and cursor belong to one Space. */}
-            <WorkspaceViewStack
-              key={currentSpace}
-              history={history}
-              historyOpen={historyOpen}
-              onHistoryOpenChange={setHistoryOpen}
-              previewTask={surface === "inbox" ? previewTask : null}
-              canvasInert={surface === "documents" && documentsFullscreen}
-              model={model}
-              reading={reading}
-              openTask={openTask}
-              clearSelection={clearSelection}
-              workspaceRef={workspaceRef}
-              atlasRef={atlasRef}
-              listTriggerRef={listTriggerRef}
-              relationTasks={tasks}
-            />
+          <main id="workspace-content" ref={stage} tabIndex={-1} className="workspace-stage" aria-label="Workspace">
+            {/* Keep the drawer's inert target stable when switching Spaces. */}
+            <div className="workspace-split" data-view="board" data-projection={projection}
+              inert={(surface === "documents" && documentsFullscreen) || undefined}>
+              <div className="workspace-task-surface">
+                {/* Local camera, minimap search, staging and cursor belong to one Space. */}
+                <WorkspaceViewStack
+                  key={currentSpace}
+                  history={history}
+                  historyOpen={historyOpen}
+                  onHistoryOpenChange={setHistoryOpen}
+                  previewTask={surface === "inbox" ? previewTask : null}
+                  model={model}
+                  reading={reading}
+                  openTask={openTask}
+                  clearSelection={clearSelection}
+                  workspaceRef={workspaceRef}
+                  atlasRef={atlasRef}
+                  listTriggerRef={listTriggerRef}
+                  relationTasks={tasks}
+                />
+              </div>
+            </div>
             <Suspense fallback={loading}>
               {chatOpen && (
                 <SpaceChatWorkbench key={drawerSpace} clientRef={hub.clientRef} spaceId={drawerSpace}
@@ -663,7 +674,7 @@ export function AuthenticatedWorkspace({
                 />
               )}
             </Suspense>
-          </div>
+          </main>
           {!fromWorkers && taskPanel(
             fromInbox ? (inboxTaskContext?.returnFocusRef ?? listTriggerRef) : listTriggerRef,
             fromInbox ? inboxTaskContext?.question : undefined,

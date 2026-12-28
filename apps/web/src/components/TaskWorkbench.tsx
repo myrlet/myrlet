@@ -1,7 +1,7 @@
 import "./taskDetail/raw-logs.css";
 import "./taskDetail/task-workbench.css";
 import { isPlainKey } from "../shared/ui/isPlainKey";
-import { Activity, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Activity, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Undo2 } from "lucide-react";
 import { sourceTitle } from "../model/taskRelations";
 import { taskStateMeta } from "../format";
@@ -88,6 +88,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     roundPosition?: { number: number; position: ReturnType<typeof reportPosition> };
     expanded?: boolean;
   } | null>(null);
+  const panelId = useId();
   const tabs = useRef<HTMLDivElement>(null);
   const split = useRef<HTMLDivElement>(null);
   // Mirror the relation stack, never storing a detached DOM subtree or
@@ -296,6 +297,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 type="button"
                 role="tab"
                 disabled={!task}
+                aria-controls={task && mode === item ? `${panelId}-${item}` : undefined}
                 aria-selected={mode === item}
                 tabIndex={mode === item ? 0 : -1}
                 onClick={() => changeMode(item)}
@@ -345,7 +347,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
           <ContextDivider />
           {(mode === "Overview" || saved) && (
             <Activity mode={mode === "Overview" ? "visible" : "hidden"}>
-              <section className="bench-reader detail-body" role="tabpanel" aria-label="Overview">
+              <section className="bench-reader detail-body" role="tabpanel" id={`${panelId}-Overview`} aria-label="Overview">
                 <TaskOverview task={task} hub={hub} active={mode === "Overview"} hasOutput={!!hasOutput}
                   rounds={history.rounds}
                   onCopyText={onCopyText} onSelect={visitRelation} onInspectWorkers={onInspectWorkers}
@@ -354,7 +356,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             </Activity>
           )}
           {mode === "Activity" && (
-            <section className="bench-reader detail-body" role="tabpanel" aria-label="Activity">
+            <section className="bench-reader detail-body" role="tabpanel" id={`${panelId}-Activity`} aria-label="Activity">
               <div className="bench-column mx-auto flex min-h-full w-full flex-col px-4 pt-2 pb-6 md:px-8">
                 <InlineExecutionDetails
                   round={selectedRound}

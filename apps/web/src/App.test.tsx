@@ -76,7 +76,8 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   window.history.replaceState(null, "", "/");
   render(<App />);
   const click = async (name: string | RegExp) => fireEvent.click(await screen.findByRole("button", { name }));
-  await screen.findByText("Original board");
+  // Cold restore crosses both the workspace and the linked reader boundaries.
+  await screen.findByText("Original board", {}, { timeout: 5000 });
   expect(window.location.search).toBe("?space=general&panel=documents");
   await click("Edit");
   const editor = screen.getByRole("textbox", { name: "Edit space:general:board" });

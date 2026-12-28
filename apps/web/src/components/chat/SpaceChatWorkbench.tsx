@@ -1,7 +1,7 @@
 import { Button, IconButton } from "../../shared/ui/Button";
 import "./chat.css";
 import { EmptyState } from "../../shared/ui/EmptyState";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ChevronDown, ChevronUp, MessageSquare, RefreshCw, Search, Send, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
 import type { SpaceMessage, WorkerRecord } from "../../api/types";
@@ -14,6 +14,7 @@ import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import type { useSpaceFeed } from "../../state/useSpaceFeed";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
+import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { Kbd } from "../Kbd";
 import { ChatBody } from "./ChatBody";
 import { chatHeader } from "../../model/chatHeader";
@@ -108,6 +109,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   useEffect(() => {
     setDraftState(spaceId ? draftBySpace.get(spaceId) ?? "" : "");
   }, [spaceId]);
+  const suggestionsId = useId();
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -179,6 +182,12 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       .filter(t => t.handle.toLowerCase().startsWith(q))
       .slice(0, 6);
   }, [targets, mentionQuery, mentionDismissed]);
+  const activeIndex = mentionIndex < mentionCandidates.length ? mentionIndex : 0;
+  const suggestion = mentionCandidates[activeIndex];
+  const activeOption = suggestion ? `${suggestionsId}-${activeIndex}` : undefined;
+  useLayoutEffect(() => {
+    if (activeOption) document.getElementById(activeOption)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activeOption]);
   function applyMention(handle: string) {
     setDraft(current => current.replace(/(^|\s)@[a-zA-Z0-9._:-]*$/, `$1@${handle} `));
     setMentionDismissed(false);
@@ -382,19 +391,21 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     </div>
     {canPost && feed.ready && !feed.unavailable ? <form className="chat-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
       {mentionCandidates.length > 0 && (
-        <div className="chat-targets" role="listbox" aria-label="Mention suggestions">
+        <div className="chat-targets" id={suggestionsId} role="listbox" aria-label="Mention suggestions">
           {mentionCandidates.map((t, index) => (
             <button
               type="button"
               role="option"
-              aria-selected={index === 0}
+              id={`${suggestionsId}-${index}`}
+              tabIndex={-1}
+              aria-selected={index === activeIndex}
               key={t.id}
               className="chat-link"
               title={`Insert @${t.handle} (${t.title})`}
               onClick={() => applyMention(t.handle)}
             >
               @{t.handle}
-              {index === 0 && <Kbd decorative>Tab</Kbd>}
+              {index === activeIndex && <Kbd decorative>Tab</Kbd>}
             </button>
           ))}
         </div>
@@ -404,20 +415,29 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           title={`Mention ${t.title}`} onClick={() => { setDraft(d => `${d.trimEnd()}${d.trim() ? " " : ""}@${t.handle} `); composer.current?.focus(); }}>@{t.handle}</button>)}</div>
       )}
       <textarea ref={composer} aria-label={`Message ${spaceId}`} rows={2} placeholder="Message this Space…" disabled={sending} value={draft}
-        onChange={e => { setMentionDismissed(false); setDraft(e.target.value); }}
+        aria-autocomplete="list" aria-controls={suggestion ? suggestionsId : undefined} aria-activedescendant={activeOption}
+        aria-keyshortcuts="Meta+Enter Control+Enter"
+        onChange={e => { setMentionIndex(0); setMentionDismissed(false); setDraft(e.target.value); }}
         onKeyDown={e => {
-          if (mentionCandidates.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey))) {
-            e.preventDefault();
-            applyMention(mentionCandidates[0].handle);
-            return;
-          }
-          if (mentionCandidates.length > 0 && e.key === "Escape") {
+          if (e.defaultPrevented || e.nativeEvent.isComposing || e.altKey || e.shiftKey) return;
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); return; }
+          if (!suggestion || !isPlainKey(e)) return;
+          if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
             setMentionDismissed(true);
             return;
           }
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void send(); }
+          // The suggestions describe only the trailing token, not text being edited earlier.
+          if (e.currentTarget.selectionStart !== draft.length) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const count = mentionCandidates.length;
+            setMentionIndex((activeIndex + (e.key === "ArrowDown" ? 1 : -1) + count) % count);
+          } else if (e.key === "Tab" || e.key === "Enter") {
+            e.preventDefault();
+            applyMention(suggestion.handle);
+          }
         }} />
       {(guard || error) && <p role="alert">{guard || error}</p>}
       <div className="drawer-tools"><span>{names.size ? `${names.size}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter"}</span>

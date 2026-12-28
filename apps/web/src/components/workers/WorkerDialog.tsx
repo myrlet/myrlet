@@ -1,3 +1,4 @@
+import { useWorkerPanelDismiss } from "./useWorkerPanelDismiss";
 import { IconButton } from "../../shared/ui/Button";
 import { useEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
@@ -8,31 +9,13 @@ import { X } from "lucide-react";
  */
 export function WorkerDialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
   const panelRef = useRef<HTMLDivElement>(null);
-  const openerRef = useRef<HTMLElement | null>(
-    typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
+  useWorkerPanelDismiss(panelRef, close);
 
   useEffect(() => {
-    const opener = openerRef.current;
-    const target = panelRef.current?.querySelector<HTMLElement>("input, textarea, select, button") ?? panelRef.current;
+    const panel = panelRef.current;
+    const target = panel?.querySelector<HTMLElement>("input, textarea, select, button") ?? panel;
     target?.focus({ preventScroll: true });
-
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      if (opener?.isConnected) {
-        queueMicrotask(() => {
-          if (opener.isConnected) opener.focus({ preventScroll: true });
-        });
-      }
-    };
-  }, [close]);
+  }, []);
 
   return (
     <div

@@ -1,5 +1,5 @@
 import "./inbox.css";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowUpRight, ChevronRight, ChevronUp, Info, Mail, MailOpen, MessageSquare } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
@@ -64,6 +64,7 @@ function messageRow(message: InboxMessage) {
 
 export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onOpenChat, onReturnToHistory, onClose, taskOpen, onTaskContextChange }: Props) {
   const { messages: loaded, marker, loading, error, hasMore, load, toggleRead, decisionAction, answerMessage } = inbox;
+  const contentId = useId();
   const initialFilter = useRef<Filter>(pendingFirst ? "Pending" : "All");
   const [filter, setFilter] = useState<Filter>(initialFilter.current);
   const [taskOnly, setTaskOnly] = useState(false);
@@ -248,7 +249,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     </div>}
     {loaded.length > 0 && <div ref={filtersRef} className="inbox-triage" role="group" aria-label="Inbox triage filters" title="Counts reflect loaded messages">
       {filters.map(name => (name === "All" || name === "Unread" || counts[name] || name === filter) ? (
-        <button key={name} type="button" aria-label={name} aria-pressed={filter === name} onClick={() => changeFilter(name)}>
+        <button key={name} type="button" aria-label={name}
+          aria-description={`${counts[name]} loaded ${counts[name] === 1 ? "message" : "messages"}`} aria-pressed={filter === name} onClick={() => changeFilter(name)}>
           {name} <span aria-hidden>{counts[name]}</span>
         </button>
       ) : null)}
@@ -265,7 +267,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
         const decision = decisionAction?.id === id ? decisionAction : null;
         return <div key={id} className="inbox-item" data-open={expanded || undefined} data-state={state}>
           <button type="button" className="inbox-row" data-message="" data-unread={unread || undefined}
-            aria-current={current?.message.id === id || undefined} aria-expanded={expanded} tabIndex={current?.message.id === id ? 0 : -1}
+            aria-current={current?.message.id === id || undefined} aria-expanded={expanded} aria-controls={expanded ? contentId : undefined} tabIndex={current?.message.id === id ? 0 : -1}
             aria-label={`${unread ? "Unread · " : ""}${state ?? "Notice"} · ${name} · ${preview} · ${title}`}
             onClick={() => select(id, !expanded, expanded)}>
             <span className="inbox-byline">
@@ -289,7 +291,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
               {unread ? <MailOpen size={14} aria-hidden /> : <Mail size={14} aria-hidden />}
             </button>
           )}
-          {expanded && <article className="inbox-content" aria-label="Message content">
+          {expanded && <article id={contentId} className="inbox-content" aria-label="Message content">
             <MarkdownText compactGitHubLinks markdown={markdown} />
             <div className="inbox-source">
               <button ref={taskLink} type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={() => onOpenTask(taskId)}>

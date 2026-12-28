@@ -8,6 +8,12 @@ html, body { overflow-x: hidden; }
 
 #root { min-width: 0; overflow: hidden; }
 
+.app-frame { display: flex; flex-direction: column; height: 100vh; min-height: 0; overflow: hidden; background: var(--bg-canvas); color: var(--text-primary); }
+
+@supports (height: 100dvh) {
+  .app-frame { height: 100dvh; }
+}
+
 body {
   margin: 0;
   background: var(--bg-canvas);

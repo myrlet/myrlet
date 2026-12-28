@@ -338,3 +338,35 @@ describe("Workers fleet capacity and ordering", () => {
     expect(order).toEqual(["wz", "wp", "wa"]);
   });
 });
+
+it("keeps focus in the worker name across keystrokes and restores Edit on Escape", async () => {
+  render(<Harness workers={[worker()]} />);
+  openWorkbench();
+  await waitFor(() => expect(workbench()).toHaveFocus());
+  const edit = within(workbench()).getByRole("button", { name: "Edit" });
+  edit.focus();
+  fireEvent.click(edit);
+  const input = screen.getByLabelText(/Display name/);
+  input.focus();
+  fireEvent.change(input, { target: { value: "A" } });
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(edit).toHaveFocus());
+  expect(workbench()).toBeInTheDocument();
+});
+
+it("gives pairing the first Escape even with an edit tool mounted behind it", async () => {
+  render(<Harness workers={[worker()]} />);
+  openWorkbench();
+  const panel = workbench();
+  await waitFor(() => expect(panel).toHaveFocus());
+  fireEvent.click(within(panel).getByRole("button", { name: "Edit" }));
+  const edit = screen.getByLabelText(/Display name/);
+  const trigger = within(panel).getByRole("button", { name: /^Pair worker$/i });
+  trigger.focus();
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByLabelText(/Code lifetime/), { key: "Escape" });
+  expect(screen.queryByRole("region", { name: "Pair a Worker" })).toBeNull();
+  expect(screen.getByLabelText(/Display name/)).toBe(edit);
+  await waitFor(() => expect(trigger).toHaveFocus());
+});

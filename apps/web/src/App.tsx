@@ -9,14 +9,18 @@
  * finish, subtask, and retry belong to the CLI, never here.
  */
 
+import { lazy, Suspense } from "react";
 import { Button } from "./shared/ui/Button";
 import { AuthGate } from "./components/AuthGate";
 import { BrandMark } from "./components/BrandMark";
 import { ToastStack } from "./components/ToastStack";
-import { AuthenticatedWorkspace } from "./components/AuthenticatedWorkspace";
 import { useAppearance } from "./state/useAppearance";
 import { useHub } from "./state/useHub";
 import { useToasts } from "./state/useToasts";
+
+const AuthenticatedWorkspace = lazy(() => import("./components/AuthenticatedWorkspace").then(
+  module => ({ default: module.AuthenticatedWorkspace }),
+));
 
 export default function App() {
   const hub = useHub();
@@ -70,21 +74,27 @@ export default function App() {
   }
 
   return (
-    <div className="app-frame">
-      <AuthenticatedWorkspace
-        baseUrl={hub.session.baseUrl}
-        hub={hub}
-        theme={appearance.theme}
-        onChangeTheme={appearance.setTheme}
-        notify={notify}
-        announcedNotifications={announced}
-      />
-      <ToastStack
-        toasts={toasts}
-        onDismiss={dismissToast}
-        onPause={pauseToast}
-        onResume={resumeToast}
-      />
-    </div>
+    <Suspense fallback={
+      <main className="session-restoring" role="status">
+        <p className="session-restoring-title">Loading workspace…</p>
+      </main>
+    }>
+      <div className="app-frame">
+        <AuthenticatedWorkspace
+          baseUrl={hub.session.baseUrl}
+          hub={hub}
+          theme={appearance.theme}
+          onChangeTheme={appearance.setTheme}
+          notify={notify}
+          announcedNotifications={announced}
+        />
+        <ToastStack
+          toasts={toasts}
+          onDismiss={dismissToast}
+          onPause={pauseToast}
+          onResume={resumeToast}
+        />
+      </div>
+    </Suspense>
   );
 }

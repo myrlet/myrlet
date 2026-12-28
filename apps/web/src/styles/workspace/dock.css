@@ -122,6 +122,7 @@
 
 .workspace-root[data-modal-open="true"] :is(.atlas-cluster-left, .topology-column .history-ledger:not([data-open="true"]), .signal-strip.attention),
 .workspace-root[data-drawer-open="true"] .topology-column .history-ledger:not([data-open="true"]) {
+  visibility: hidden;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
