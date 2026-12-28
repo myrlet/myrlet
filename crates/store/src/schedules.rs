@@ -407,8 +407,13 @@ pub fn due_schedule_ids(
 }
 
 /// The next trigger after an occurrence: a one-shot clears it, while a repeat interval
-/// advances from the scheduled occurrence instant to the first whole interval strictly
+/// advances from the scheduled occurrence instant to the first whole UTC interval strictly
 /// after `now_ms`, coalescing downtime into one release.
+///
+/// The grid is Unix milliseconds, not civil time, so a daylight-saving transition does not
+/// move an interval. Arithmetic is checked: a corrupt occurrence near the `i64` bounds must
+/// fail the firing transaction instead of panicking the maintenance task (which would stop
+/// the Hub) or wrapping to a trigger in the past.
 fn next_trigger_after(
     schedule: &Schedule,
     occurrence: i64,
@@ -421,8 +426,20 @@ fn next_trigger_after(
     if period <= 0 {
         return Ok(None);
     }
+    // `max` is panic-free; the subtraction is not when `occurrence` is negative and `now_ms`
+    // is near `i64::MAX`.
     let floor = now_ms.max(occurrence);
-    let delta = period - (floor - occurrence) % period;
+    let Some(elapsed) = floor.checked_sub(occurrence) else {
+        return Err(StoreError::invalid("repeat instant overflow"));
+    };
+    let remainder = elapsed % period;
+    // A zero remainder means `floor` itself is on the grid. The next occurrence is one whole
+    // period later, strictly after the firing time, including an on-time fire (`elapsed == 0`).
+    let delta = if remainder == 0 {
+        period
+    } else {
+        period - remainder
+    };
     floor
         .checked_add(delta)
         .map(Some)
@@ -529,4 +546,146 @@ pub fn occurrence_task(
         .optional()?
         .map(|raw| stored_id("schedule_occurrences.task_id", raw))
         .transpose()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::StoreError;
+    use protocol::{Schedule, ScheduleId};
+    use rusqlite::{params, Connection};
+
+    fn schedule_with(repeat_every_seconds: Option<i64>) -> Schedule {
+        Schedule {
+            id: ScheduleId::new("0123456789ABCDEF").unwrap(),
+            name: "boundary".into(),
+            definition: serde_json::from_value(serde_json::json!({
+                "title": "t",
+                "prompt": "p"
+            }))
+            .unwrap(),
+            next_trigger_at_ms: Some(0),
+            repeat_every_seconds,
+            enabled: true,
+            created_by_worker_id: None,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn repeat_advance_is_the_next_whole_utc_interval_strictly_after_now() {
+        let schedule = schedule_with(Some(60));
+        let occurrence = 1_000_000_i64;
+        let period = 60_000;
+        assert_eq!(
+            next_trigger_after(&schedule, occurrence, occurrence).unwrap(),
+            Some(occurrence + period),
+            "an on-time fire schedules the following interval"
+        );
+        assert_eq!(
+            next_trigger_after(&schedule, occurrence, occurrence + period).unwrap(),
+            Some(occurrence + 2 * period),
+            "landing exactly on a later grid point coalesces it and steps one period past now"
+        );
+        assert_eq!(
+            next_trigger_after(&schedule, occurrence, occurrence + period + 1).unwrap(),
+            Some(occurrence + 2 * period)
+        );
+        assert_eq!(
+            next_trigger_after(&schedule, occurrence, occurrence + 500).unwrap(),
+            Some(occurrence + period)
+        );
+        // Three missed hours plus 500 ms, matching the store-level late-fire regression.
+        let hourly = schedule_with(Some(3_600));
+        let late = occurrence + 3_600_000 * 3 + 500;
+        assert_eq!(
+            next_trigger_after(&hourly, occurrence, late).unwrap(),
+            Some(occurrence + 3_600_000 * 4)
+        );
+    }
+
+    #[test]
+    fn one_shot_and_non_positive_intervals_clear_the_next_trigger() {
+        let occurrence = 50_000;
+        assert_eq!(
+            next_trigger_after(&schedule_with(None), occurrence, occurrence).unwrap(),
+            None
+        );
+        assert_eq!(
+            next_trigger_after(&schedule_with(Some(0)), occurrence, occurrence).unwrap(),
+            None
+        );
+        assert_eq!(
+            next_trigger_after(&schedule_with(Some(-5)), occurrence, occurrence).unwrap(),
+            None
+        );
+    }
+
+    /// `now - occurrence` overflows when the stored occurrence is negative and `now` is near
+    /// the top of `i64`. That used to panic in debug (taking down maintenance) and wrap in
+    /// release. The firing transaction must fail instead.
+    #[test]
+    fn extreme_occurrence_instants_fail_instead_of_panicking() {
+        let schedule = schedule_with(Some(60));
+        assert!(matches!(
+            next_trigger_after(&schedule, i64::MIN, i64::MAX),
+            Err(StoreError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            next_trigger_after(&schedule, 0, i64::MAX),
+            Err(StoreError::InvalidInput(_))
+        ));
+        // A negative occurrence whose subtraction still fits keeps the UTC grid.
+        assert_eq!(
+            next_trigger_after(&schedule, -60_000, 500).unwrap(),
+            Some(60_000)
+        );
+    }
+
+    #[test]
+    fn due_pages_cover_every_due_schedule_once_and_skip_the_rest() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let definition = r#"{"title":"t","prompt":"p"}"#;
+        let mut due = Vec::new();
+        for _ in 0..=protocol::MAX_DUE_SCHEDULES {
+            let id = ScheduleId::generate();
+            conn.execute(
+                "INSERT INTO schedules (id, name, definition_json, next_trigger_at_ms, \
+                 repeat_every_seconds, enabled, created_by_worker_id, created_at_ms, updated_at_ms) \
+                 VALUES (?1, 'due', ?2, 5000, 60, 1, NULL, 1, 1)",
+                params![id.as_str(), definition],
+            )
+            .unwrap();
+            due.push(id);
+        }
+        due.sort();
+        let excluded = [
+            (ScheduleId::generate(), Some(5_000_i64), 0_i64),
+            (ScheduleId::generate(), Some(9_000), 1),
+            (ScheduleId::generate(), None, 1),
+        ];
+        for (id, next, enabled) in excluded {
+            conn.execute(
+                "INSERT INTO schedules (id, name, definition_json, next_trigger_at_ms, \
+                 repeat_every_seconds, enabled, created_by_worker_id, created_at_ms, updated_at_ms) \
+                 VALUES (?1, 'skip', ?2, ?3, NULL, ?4, NULL, 1, 1)",
+                params![id.as_str(), definition, next, enabled],
+            )
+            .unwrap();
+        }
+
+        let first = due_schedule_ids(&conn, 5_000, None).unwrap();
+        assert_eq!(first.ids, due[..protocol::MAX_DUE_SCHEDULES]);
+        let cursor = first.resume_after.expect("a full page resumes");
+        assert_eq!(cursor.schedule_id, due[protocol::MAX_DUE_SCHEDULES - 1]);
+        let second = due_schedule_ids(&conn, 5_000, Some(&cursor)).unwrap();
+        assert_eq!(second.ids, vec![due[protocol::MAX_DUE_SCHEDULES].clone()]);
+        assert!(second.resume_after.is_none(), "a short page ends the pass");
+        assert!(
+            !second.ids.contains(&cursor.schedule_id),
+            "the cursor schedule is not fired twice in one pass"
+        );
+    }
 }
