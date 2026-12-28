@@ -38,7 +38,7 @@ There is **no separate dispatch step**: `submit` authorizes a Task for execution
 
 ### Edits to an unclaimed Task
 
-While a Task is `draft`, `held`, or `queued`, a global writer may PATCH the fields in [`PendingTaskUpdate`](../../crates/protocol/src/api.rs): dependencies, Space, priority, tags, title, prompt, structured inputs and outputs, external references, routing, execution, metadata and `handle`. The submit-time `role`, `parentTaskId`, `sourceTaskId` and `clientRef` are not patchable. A `worker`-tier credential is refused regardless of Task owner assignment.
+While a Task is `draft`, `held`, or `queued`, a global writer may PATCH the fields in [`PendingTaskUpdate`](../../crates/protocol/src/api/update.rs): dependencies, Space, priority, tags, title, prompt, structured inputs and outputs, external references, routing, execution, metadata and `handle`. The submit-time `role`, `parentTaskId`, `sourceTaskId` and `clientRef` are not patchable. A `worker`-tier credential is refused regardless of Task owner assignment.
 
 ## Task Priority
 
