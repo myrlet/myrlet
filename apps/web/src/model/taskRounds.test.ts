@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Round history facts: active vs elapsed time, state wording, and outcome labels.
  * Every rule reads the Hub's derived Round statistics; nothing infers a Round.

@@ -6,7 +6,10 @@ import type { InboxMessage, InboxPage } from "../api/types";
 import { deferred } from "../test/fixtures";
 import { useInbox } from "./useInbox";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function message(id: string): InboxMessage {
   return { id, taskId: "task-id", senderWorkerId: "w", markdown: id, createdAtMs: 1, readAtMs: null };
@@ -125,12 +128,12 @@ it("keeps the last visible message across live insertions and short pages", asyn
 
 it("drops late reads after losing Admin access and fences the next session", async () => {
   const client = new HubClient({ baseUrl: "" });
-  let finish!: (page: InboxPage) => void;
-  const read = vi.spyOn(client, "listInbox").mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const pending = deferred<InboxPage>();
+  const read = vi.spyOn(client, "listInbox").mockReturnValueOnce(pending.promise);
   const { result, rerender } = mount(client);
   rerender({ session: null, revision: 1 });
   expect(read.mock.calls[0][1]?.aborted).toBe(true);
-  await act(async () => finish(page("a")));
+  await act(async () => pending.resolve(page("a")));
   expect(result.current.messages).toHaveLength(0);
   expect(read).toHaveBeenCalledTimes(1);
 });
@@ -167,9 +170,9 @@ it("clears forbidden content and reports an expired session", async () => {
 
 it("finishes an in-flight continuation before applying a burst of live updates", async () => {
   const client = new HubClient({ baseUrl: "" });
-  let finish!: (p: InboxPage) => void;
+  const pending = deferred<InboxPage>();
   const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("ab", "cursor"))
-    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce(page("xyzab", "after-b")).mockResolvedValueOnce(page("cd", "after-d"));
   const { result, rerender } = mount(client);
   await waitFor(() => expect(result.current.messages).toHaveLength(2));
@@ -177,7 +180,7 @@ it("finishes an in-flight continuation before applying a burst of live updates",
   rerender({ session: client, revision: 1 });
   rerender({ session: client, revision: 2 });
   expect(read).toHaveBeenCalledTimes(2);
-  await act(async () => finish(page("cd", "old")));
+  await act(async () => pending.resolve(page("cd", "old")));
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(read.mock.calls.map(call => call[0])).toEqual([null, "cursor", null, "after-b"]);
   expect(result.current.messages.map(m => m.id).join("")).toEqual("xyzabcd");
@@ -203,9 +206,9 @@ it("stops once a formerly byte-limited page includes the old tail before its las
 it("blocks duplicate writes until the committed marker has been reread", async () => {
   const client = new HubClient({ baseUrl: "" });
   const m = message("a");
-  let resolve!: (p: InboxPage) => void;
+  const pending = deferred<InboxPage>();
   vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a"))
-    .mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    .mockReturnValueOnce(pending.promise);
   const write = vi.spyOn(client, "setInboxRead").mockResolvedValue({ ...m, readAtMs: 2 });
   const { result } = mount(client);
   await waitFor(() => expect(result.current.messages).toHaveLength(1));
@@ -213,7 +216,7 @@ it("blocks duplicate writes until the committed marker has been reread", async (
   expect(result.current.loading).toBe(true);
   await act(() => result.current.toggleRead(m));
   expect(write).toHaveBeenCalledTimes(1);
-  await act(async () => resolve({ messages: [{ ...m, readAtMs: 2 }], nextCursor: null }));
+  await act(async () => pending.resolve({ messages: [{ ...m, readAtMs: 2 }], nextCursor: null }));
   expect(result.current.messages[0].readAtMs).toBe(2);
 });
 
@@ -236,16 +239,16 @@ it("retires a failed marker attempt after another operator changes it", async ()
 
 it("discards a stale list response after the read-marker request is forbidden", async () => {
   const client = new HubClient({ baseUrl: "" });
-  let finish!: (p: InboxPage) => void;
+  const pending = deferred<InboxPage>();
   const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a"))
-    .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    .mockReturnValueOnce(pending.promise);
   vi.spyOn(client, "setInboxRead").mockRejectedValueOnce(new HubApiError(403, "Forbidden", "Denied"));
   const { result, rerender } = mount(client);
   await waitFor(() => expect(result.current.messages).toHaveLength(1));
   rerender({ session: client, revision: 1 });
   await act(() => result.current.toggleRead(message("a")));
   expect(result.current.messages).toHaveLength(0);
-  await act(async () => finish(page("a")));
+  await act(async () => pending.resolve(page("a")));
   expect(result.current.messages).toHaveLength(0);
   expect(read.mock.calls[1][1]?.aborted).toBe(true);
   expect(result.current.loading).toBe(false);
@@ -271,8 +274,9 @@ it("checks beyond the loaded page for unread mail and stops at the first match",
 it("keeps an older unread marker through a closed refresh and cancels probes on access loss", async () => {
   const client = new HubClient({ baseUrl: "" });
   const first = { messages: [{ ...message("a"), readAtMs: 4 }], nextCursor: "later" };
+  const probe = deferred<InboxPage>();
   const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(first).mockResolvedValueOnce(page("b"))
-    .mockResolvedValueOnce(page("b")).mockResolvedValueOnce(first).mockReturnValueOnce(new Promise(() => {}));
+    .mockResolvedValueOnce(page("b")).mockResolvedValueOnce(first).mockReturnValueOnce(probe.promise);
   const fail = vi.fn();
   const { result, rerender } = renderHook(({ session, revision, open }) => useInbox(session, revision, open, fail),
     { initialProps: { session: client as HubClient | null, revision: 0, open: true } });
@@ -283,6 +287,8 @@ it("keeps an older unread marker through a closed refresh and cancels probes on 
   expect(result.current.hasUnread).toBe(true);
   rerender({ session: null, revision: 1, open: false });
   expect(read.mock.calls[4][1]?.aborted).toBe(true);
+  expect(result.current.hasUnread).toBe(false);
+  await act(async () => probe.resolve(page("late")));
   expect(result.current.hasUnread).toBe(false);
 });
 

@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Rust <-> Web wire contract fixtures.
  *

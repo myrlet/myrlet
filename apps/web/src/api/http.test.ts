@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * The shared Hub error parser and the `HubApiError` shape every call and stream uses.
  */

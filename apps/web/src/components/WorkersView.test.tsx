@@ -14,8 +14,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { WorkerRecord } from "../api/types";
-import { makeSnapshot, makeWorker, workerDetail } from "../test/fixtures";
+import type { WorkerDetail, WorkerRecord } from "../api/types";
+import { deferred, makeSnapshot, makeWorker, workerDetail } from "../test/fixtures";
 import { WorkersView } from "./WorkersView";
 
 afterEach(() => {
@@ -26,6 +26,13 @@ afterEach(() => {
 const ALPHA = makeWorker("Z3WSN42Z2Y8RWWK1", { name: "Alpha" });
 const BRAVO = makeWorker("RYVH4HP0V2TM06NP", { name: "Bravo" });
 const ROTATED = "cred-rotated-once";
+
+function waitForDetail() {
+  return waitFor(() => {
+    expect(screen.getByLabelText("Pairing and access")).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+  });
+}
 
 function Harness({ initial }: { readonly initial: readonly WorkerRecord[] }) {
   const [workers, setWorkers] = useState<readonly WorkerRecord[]>(initial);
@@ -72,14 +79,10 @@ it("shows draining independently of online status and updates the detail when sw
 describe("WorkersView one-time credential", () => {
   it("keeps the rotated credential visible under an Online filter and erases it on reselect", async () => {
     const { container } = render(<Harness initial={[ALPHA, BRAVO]} />);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
 
     fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
     fireEvent.click(
       within(screen.getByRole("group", { name: "Filter Workers by status" })).getByRole("button", { name: /Online/ }),
     );
@@ -103,17 +106,13 @@ describe("WorkersView one-time credential", () => {
     fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
     fireEvent.click(screen.getByRole("option", { name: /Bravo/ }));
 
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
     expect(screen.queryByText("New credential (shown once)")).toBeNull();
   });
 
   it("keeps the selection when the only Worker leaves the visible filter", async () => {
     render(<Harness initial={[ALPHA]} />);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
 
     fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
     fireEvent.click(
@@ -134,9 +133,7 @@ describe("WorkersView one-time credential", () => {
       online: true,
     });
     render(<Harness initial={[ALPHA, pendingWorker]} />);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
 
     expect(screen.getByRole("button", { name: "Pending 1" })).toBeTruthy();
     // ALPHA is online; the connected-but-unapproved Worker is not offline too.
@@ -154,9 +151,7 @@ describe("WorkersView one-time credential", () => {
       online: true,
     });
     render(<Harness initial={[ALPHA, pendingWorker]} />);
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
 
     fireEvent.click(screen.getByRole("option", { name: /Alpha/ }));
     expect(document.querySelector(".worker-detail")?.getAttribute("aria-label")).toBe("Alpha details");
@@ -166,9 +161,7 @@ describe("WorkersView one-time credential", () => {
     );
 
     expect(document.querySelector(".worker-detail")?.getAttribute("aria-label")).toBe("Pending Box details");
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
     expect(screen.getByRole("option", { name: /Pending Box/ })).toBeTruthy();
   });
 
@@ -248,9 +241,7 @@ describe("WorkersView one-time credential", () => {
 
     // Click Pending chip to filter.
     fireEvent.click(screen.getByRole("button", { name: "Pending 1" }));
-    await act(async () => {
-      await Promise.resolve();
-    });
+    await waitForDetail();
     expect(screen.getByRole("option", { name: /Pending Box/ })).toBeTruthy();
     expect(screen.queryByRole("option", { name: /Build Host/ })).toBeNull();
   });
@@ -259,17 +250,12 @@ describe("WorkersView one-time credential", () => {
 describe("WorkersView live detail refresh", () => {
   it("rereads the open Worker detail on refresh and Worker revisions without hiding the last read", async () => {
     const queued = makeSnapshot("task_claimable_live", { title: "Claim me", status: "queued" });
-    let finish!: () => void;
-    const fetchDetail = vi
-      .fn()
-      .mockResolvedValueOnce({ ...workerDetail(ALPHA), claimableTaskIds: [] })
-      .mockImplementationOnce(
-        () =>
-          new Promise((done) => {
-            finish = () => done({ ...workerDetail(ALPHA), claimableTaskIds: [queued.id] });
-          }),
-      )
-      .mockResolvedValue({ ...workerDetail(ALPHA), claimableTaskIds: [queued.id] });
+    const pending = deferred<WorkerDetail>();
+    const refreshed = { ...workerDetail(ALPHA), claimableTaskIds: [queued.id] };
+    const fetchDetail = vi.fn<() => Promise<WorkerDetail>>()
+      .mockResolvedValueOnce(workerDetail(ALPHA))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValue(refreshed);
     const view = (refreshRevision: number, workerRevision: number) => (
       <WorkersView
         workers={[ALPHA]}
@@ -293,7 +279,7 @@ describe("WorkersView live detail refresh", () => {
       />
     );
     const { rerender } = render(view(0, 0));
-    await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    await waitForDetail();
     expect(fetchDetail).toHaveBeenCalledTimes(1);
     expect(screen.queryByLabelText("Claimable queue")).toBeNull();
 
@@ -305,10 +291,7 @@ describe("WorkersView live detail refresh", () => {
     rerender(view(1, 1));
     rerender(view(2, 2));
     expect(fetchDetail).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      finish();
-      await Promise.resolve();
-    });
+    await act(async () => pending.resolve(refreshed));
     await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(3));
     expect(await screen.findByLabelText("Claimable queue")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Claim me" })).toBeTruthy();

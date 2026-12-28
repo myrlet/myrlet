@@ -46,6 +46,8 @@ describe("ErrorBoundary", () => {
       expect(localStorage.getItem("myrlet.theme")).toBeNull();
       expect(localStorage.getItem("unrelated")).toBe("keep");
     } finally {
+      localStorage.removeItem("myrlet.atlas.positions");
+      localStorage.removeItem("myrlet.theme");
       localStorage.removeItem("unrelated");
     }
   });

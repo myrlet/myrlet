@@ -1,14 +1,15 @@
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import type { MutableRefObject } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RoundStats, SnapshotTaskSummary } from "../api/types";
+import { setupAtlas, settleCamera, stageSize, transformOf, wheel } from "../test/atlas";
 import { emptyRoundStats, makeSnapshot } from "../test/fixtures";
 import { TaskGraphView } from "./TaskGraphView";
 import type { TaskGraphControls } from "./TaskGraphView";
 
-afterEach(() => { cleanup(); useWorkspaceStore.getState().resetWorkspaceUi(); });
+beforeEach(setupAtlas);
 
 const NOOP = (): void => undefined;
 
@@ -21,17 +22,6 @@ const TASKS = [
   makeSnapshot("task-a", { title: "Task A", status: "running" }),
   makeSnapshot("task-b", { title: "Task B", status: "running" }),
 ];
-
-function stageSize(stage: HTMLElement): void {
-  Object.defineProperty(stage, "clientWidth", { configurable: true, value: 1200 });
-  Object.defineProperty(stage, "clientHeight", { configurable: true, value: 800 });
-}
-
-async function settle(milliseconds: number): Promise<void> {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, milliseconds));
-  });
-}
 
 function renderGraph(
   tasks: readonly SnapshotTaskSummary[],
@@ -61,19 +51,6 @@ function renderGraphElement(
       controlsRef={controlsRef}
     />
   );
-}
-
-function transformOf(container: HTMLElement): string {
-  const world = container.querySelector<HTMLElement>(".atlas-world");
-  return world?.style.transform ?? "";
-}
-
-function wheel(stage: HTMLElement): void {
-  act(() => {
-    stage.dispatchEvent(
-      new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }),
-    );
-  });
 }
 
 describe("TaskGraphView relation framing", () => {
@@ -143,12 +120,12 @@ describe("TaskGraphView relation framing", () => {
     }
   });
 
-  it("keeps the same viewport when a task is selected or dismissed", async () => {
+  it("keeps the same viewport when a task is selected or dismissed", () => {
     const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
     const board = renderGraph(TASKS, controls, { selectedTaskId: null });
     const stage = board.container.querySelector<HTMLElement>(".atlas-stage")!;
     stageSize(stage);
-    await settle(30);
+    settleCamera();
     wheel(stage);
     const camera = controls.current!.getCamera();
     for (const selectedTaskId of ["task-b", "task-a", null]) {
@@ -157,13 +134,13 @@ describe("TaskGraphView relation framing", () => {
     }
   });
 
-  it("keeps the card, its position and the operator pan when the selected task finishes", async () => {
+  it("keeps the card, its position and the operator pan when the selected task finishes", () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const view = renderGraph(TASKS, controlsRef);
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage).not.toBeNull();
     stageSize(stage as HTMLElement);
-    await settle(20);
+    settleCamera();
 
     wheel(stage as HTMLElement);
     const panned = transformOf(view.container);
@@ -187,7 +164,7 @@ describe("TaskGraphView relation framing", () => {
         controlsRef={controlsRef}
       />,
     );
-    await settle(40);
+    settleCamera();
 
     expect(transformOf(view.container)).toBe(panned);
     expect(card?.isConnected).toBe(true);
@@ -216,7 +193,7 @@ describe("TaskGraphView relation framing", () => {
     expect(controls.current!.getCamera().scale).toBeLessThan(overview);
   });
 
-  it("does not replay relation framing after a user gesture and resize", async () => {
+  it("does not replay relation framing after a user gesture and resize", () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const view = renderGraph(TASKS, controlsRef);
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
@@ -226,7 +203,7 @@ describe("TaskGraphView relation framing", () => {
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
-    await settle(30);
+    settleCamera();
 
     act(() => controlsRef.current?.focusRelations("task-b"));
     wheel(stage as HTMLElement);
@@ -235,7 +212,7 @@ describe("TaskGraphView relation framing", () => {
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
-    await settle(140);
+    settleCamera();
 
     expect(transformOf(view.container)).toBe(panned);
   });
@@ -279,14 +256,14 @@ describe("TaskGraphView fly-to", () => {
     expect(onSelectTask).not.toHaveBeenCalled();
   });
 
-  it("expands a collapsed group before centering its child", async () => {
+  it("expands a collapsed group before centering its child", () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const view = renderGraph([PARENT, CHILD], controlsRef, {
       selectedTaskId: null,
     });
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
     stageSize(stage);
-    await settle(30);
+    settleCamera();
 
     act(() => {
       (view.container.querySelector('button[aria-label^="Collapse"]') as HTMLButtonElement).click();
@@ -295,7 +272,7 @@ describe("TaskGraphView fly-to", () => {
 
     const cameraBefore = transformOf(view.container);
     act(() => controlsRef.current?.flyToTask("task-child"));
-    await settle(60);
+    settleCamera();
 
     expect(
       view.container.querySelector('button[aria-label^="Collapse"]'),
@@ -304,7 +281,7 @@ describe("TaskGraphView fly-to", () => {
     expect(transformOf(view.container)).not.toBe(cameraBefore);
   });
 
-  it("defers a flight until the canvas has usable dimensions and only then consumes it", async () => {
+  it("defers a flight until the canvas has usable dimensions and only then consumes it", () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const onFlightHandled = vi.fn();
     const view = render(
@@ -323,7 +300,7 @@ describe("TaskGraphView fly-to", () => {
         controlsRef={controlsRef}
       />,
     );
-    await settle(30);
+    settleCamera();
     // Hidden Board: no geometry, so the one-shot request stays pending.
     expect(onFlightHandled).not.toHaveBeenCalled();
 
@@ -332,7 +309,7 @@ describe("TaskGraphView fly-to", () => {
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
-    await settle(60);
+    settleCamera();
 
     expect(onFlightHandled).toHaveBeenCalledTimes(1);
   });
@@ -349,7 +326,7 @@ describe("TaskGraphView relation groups", () => {
     }),
   ];
 
-  it("keeps a fully ended canvas navigable and opens it for a finder flight", async () => {
+  it("keeps a fully ended canvas navigable and opens it for a finder flight", () => {
     const controls = { current: null } as MutableRefObject<TaskGraphControls | null>;
     const ended = [dependentPair[0], makeSnapshot("task-dependent", { ...dependentPair[1], status: "cancelled" })];
     const view = renderGraph(ended, controls, { selectedTaskId: null });
@@ -364,7 +341,7 @@ describe("TaskGraphView relation groups", () => {
     fireEvent.click(toggle);
     expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(0);
     act(() => controls.current!.flyToTask("task-dependent"));
-    await settle(30);
+    settleCamera();
     expect(view.container.querySelectorAll(".atlas-node")).toHaveLength(2);
     expect(view.container.querySelectorAll(".atlas-edge")).toHaveLength(1);
   });
@@ -440,19 +417,19 @@ describe("TaskGraphView narrow stage", () => {
   function renderNarrow(tasks: readonly SnapshotTaskSummary[], width: number, height: number) {
     const widthSpy = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(width);
     const heightSpy = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(height);
-    const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
-    const view = renderGraph(tasks, controlsRef, { selectedTaskId: null });
-    act(() => {
-      window.dispatchEvent(new Event("resize"));
-    });
-    widthSpy.mockRestore();
-    heightSpy.mockRestore();
-    return view;
+    try {
+      const view = renderGraph(tasks, { current: null }, { selectedTaskId: null });
+      fireEvent.resize(window);
+      return view;
+    } finally {
+      widthSpy.mockRestore();
+      heightSpy.mockRestore();
+    }
   }
 
-  it("lists every Task as a compact scrollable surface on a 390px stage", async () => {
+  it("lists every Task as a compact scrollable surface on a 390px stage", () => {
     const view = renderNarrow(linked, 390, 720);
-    await settle(30);
+    settleCamera();
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
     expect(stage?.getAttribute("aria-label")).toBe("Task relationships");
@@ -475,10 +452,10 @@ describe("TaskGraphView narrow stage", () => {
     expect(order).toEqual(["running", "waiting", "done"]);
   });
 
-  it("keeps finished references and the update time without duplicating telemetry on phones", async () => {
+  it("keeps finished references and the update time without duplicating telemetry on phones", () => {
     const task = makeSnapshot("done", { title: "Completed", status: "finished", handle: "dev-12" });
     const view = renderNarrow([task, ...linked], 390, 844);
-    await settle(30);
+    settleCamera();
     const row = view.container.querySelector('.atlas-compact-row[data-task-id="done"]');
     expect(row?.querySelector(".compact-references .triage-handle")?.textContent).toBe("@dev-12");
     expect(row?.querySelector(".compact-references .atlas-compact-updated")?.textContent).toBeTruthy();
@@ -508,9 +485,9 @@ describe("TaskGraphView narrow stage", () => {
     expect(blockers).toContain("Held");
   });
 
-  it("keeps keyboard selection on a row and opens its relations in place", async () => {
+  it("keeps keyboard selection on a row and opens its relations in place", () => {
     const view = renderNarrow(linked, 390, 720);
-    await settle(30);
+    settleCamera();
     const rows = view.container.querySelectorAll<HTMLElement>(".atlas-compact-row");
     const sourceRow = rows[0];
     const button = sourceRow.querySelector<HTMLElement>(".atlas-compact-select");
@@ -533,18 +510,18 @@ describe("TaskGraphView narrow stage", () => {
     ).toBe("true");
   });
 
-  it("keeps the full canvas above the narrow breakpoint", async () => {
+  it("keeps the full canvas above the narrow breakpoint", () => {
     const view = renderNarrow(linked, 1280, 900);
-    await settle(30);
+    settleCamera();
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(false);
     expect(view.container.querySelector(".atlas-world")).not.toBeNull();
     expect(view.container.querySelectorAll(".atlas-compact-row")).toHaveLength(0);
   });
 
-  it("switches to the compact list when the stage reaches the narrow breakpoint", async () => {
+  it("switches to the compact list when the stage reaches the narrow breakpoint", () => {
     const view = renderNarrow(linked, 800, 900);
-    await settle(30);
+    settleCamera();
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage");
     expect(stage?.classList.contains("atlas-stage-compact")).toBe(true);
     expect(view.container.querySelector(".atlas-world")).toBeNull();
@@ -552,7 +529,7 @@ describe("TaskGraphView narrow stage", () => {
   });
 });
 
-it("uses readable rows for enlarged text and restores the original canvas when text shrinks", async () => {
+it("uses readable rows for enlarged text and restores the original canvas when text shrinks", () => {
   const controls: MutableRefObject<TaskGraphControls | null> = { current: null };
   const held = makeSnapshot("held", { status: "held", dependencies: [{ taskId: "task-a", condition: "finished" }],
     blockedBy: [{ taskId: "task-a", condition: "finished", status: "running" }] });
@@ -566,7 +543,7 @@ it("uses readable rows for enlarged text and restores the original canvas when t
     fireEvent.resize(window);
   };
   resize(13);
-  await settle(30);
+  settleCamera();
   const original = transformOf(view.container);
   resize(26);
   expect(stage.querySelector(".atlas-world")).toBeNull();
@@ -576,7 +553,7 @@ it("uses readable rows for enlarged text and restores the original canvas when t
 });
 
 describe("TaskGraphView standalone columns", () => {
-  it("recomputes the grid for a changed Task count and keeps it across a resize", async () => {
+  it("recomputes the grid for a changed Task count and keeps it across a resize", () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const many = TASKS.concat(
       Array.from({ length: 10 }, (_value, index) =>
@@ -591,23 +568,23 @@ describe("TaskGraphView standalone columns", () => {
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
-    await settle(30);
+    settleCamera();
     expect(new Set(nodeXs(view.container)).size).toBe(1);
 
     view.rerender(renderGraphElement(many, controlsRef, { selectedTaskId: null }));
-    await settle(30);
+    settleCamera();
     expect(new Set(nodeXs(view.container)).size).toBeGreaterThan(1);
 
     const beforeResize = nodeXs(view.container).join(",");
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
-    await settle(30);
+    settleCamera();
     // A pure resize within the same scope must not reshuffle the board.
     expect(nodeXs(view.container).join(",")).toBe(beforeResize);
   });
 
-  it("adapts 1:1 screen-space card dimensions across zoom tiers without emitting dead data-lod state", async () => {
+  it("adapts 1:1 screen-space card dimensions across zoom tiers without emitting dead data-lod state", () => {
     const controlsRef: MutableRefObject<TaskGraphControls | null> = { current: null };
     const tasksWithCancelledSteps: SnapshotTaskSummary[] = [
       ...TASKS,
@@ -622,7 +599,7 @@ describe("TaskGraphView standalone columns", () => {
     });
     const stage = view.container.querySelector<HTMLElement>(".atlas-stage") as HTMLElement;
     stageSize(stage);
-    await settle(30);
+    settleCamera();
 
     const world = view.container.querySelector<HTMLElement>(".atlas-world") as HTMLElement;
     const node = view.container.querySelector<HTMLElement>(".atlas-node")!;
@@ -637,7 +614,7 @@ describe("TaskGraphView standalone columns", () => {
       controlsRef.current?.zoomIn();
       controlsRef.current?.zoomIn();
     });
-    await settle(30);
+    settleCamera();
     expect(stage.hasAttribute("data-lod")).toBe(false);
     expect(node.style.width).toBe(stdWidth);
     expect(node.style.height).toBe(stdHeight);
@@ -650,7 +627,7 @@ describe("TaskGraphView standalone columns", () => {
 
     // Reset to 1.0 -> standard
     act(() => controlsRef.current?.resetZoom());
-    await settle(30);
+    settleCamera();
     expect(stage.hasAttribute("data-lod")).toBe(false);
 
     // Zoom out keeps fixed card geometry; low-zoom styling remains data-driven.
@@ -659,20 +636,20 @@ describe("TaskGraphView standalone columns", () => {
         controlsRef.current?.zoomOut();
       }
     });
-    await settle(30);
+    settleCamera();
     expect(stage.hasAttribute("data-lod")).toBe(false);
     expect(node.style.width).toBe(stdWidth);
     expect(node.style.height).toBe(stdHeight);
   });
 });
 
-it("keeps all large-board tasks on the minimap and locates an offscreen title by keyboard", async () => {
+it("keeps all large-board tasks on the minimap and locates an offscreen title by keyboard", () => {
   const tasks = Array.from({ length: 200 }, (_, i) => makeSnapshot(`sample-${i}`, { title: `Batch ${i}` }));
   const controls = { current: null } as MutableRefObject<TaskGraphControls | null>;
   const view = renderGraph(tasks, controls, { selectedTaskId: null });
   stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
   fireEvent(window, new Event("resize"));
-  await settle(32);
+  settleCamera();
   fireEvent.click(view.getByRole("button", { name: "Minimap" }));
   expect(view.container.querySelectorAll(".atlas-minimap-node")).toHaveLength(tasks.length);
   const input = view.getByLabelText("Locate mapped task");
@@ -682,14 +659,14 @@ it("keeps all large-board tasks on the minimap and locates an offscreen title by
   expect(view.container.querySelector('.atlas-node[data-selected="true"]')?.getAttribute("data-task-id")).toBe("sample-199");
 });
 
-it("keeps non-matches on the map as context but excludes them from keyboard location", async () => {
+it("keeps non-matches on the map as context but excludes them from keyboard location", () => {
   const tasks = Array.from({ length: 120 }, (_, i) => makeSnapshot(`sample-${i}`, { title: `Batch ${i}` }));
   const view = render(<TaskGraphView tasks={tasks.slice(0, 1)} allTasks={tasks} filterActive workers={[]}
     activeStatusLabel="Running" scopeKey="all" onClearFilter={NOOP} onSelectTask={NOOP}
     onClearSelection={NOOP} controlsRef={{ current: null }} />);
   stageSize(view.container.querySelector<HTMLElement>(".atlas-stage")!);
   fireEvent(window, new Event("resize"));
-  await settle(32);
+  settleCamera();
   fireEvent.click(view.getByRole("button", { name: "Minimap" }));
   expect(view.container.querySelectorAll(".atlas-minimap-node[data-filtered]")).toHaveLength(119);
   const input = view.getByLabelText("Locate mapped task");

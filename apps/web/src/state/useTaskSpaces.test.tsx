@@ -7,13 +7,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import type { Space } from "../api/types";
-import { makeSnapshot } from "../test/fixtures";
+import { makeSnapshot, makeSpace } from "../test/fixtures";
 import { useTaskSpaces } from "./useTaskSpaces";
-
-function space(id: string): Space {
-  return { id, name: id, createdAtMs: 1, updatedAtMs: 1 };
-}
 
 describe("useTaskSpaces", () => {
   it("scopes a mismatched parent and child by each Task's own Space", () => {
@@ -26,7 +21,7 @@ describe("useTaskSpaces", () => {
         spaceId: "docs",
       }),
     ];
-    const catalog = [space("general"), space("docs"), space("empty")];
+    const catalog = [makeSpace("general"), makeSpace("docs"), makeSpace("empty")];
     const { result } = renderHook(() => useTaskSpaces(tasks, catalog));
 
     expect(result.current.spaces.map((entry) => entry.id)).toEqual([

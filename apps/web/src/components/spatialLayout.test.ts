@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Canvas layout and camera helpers: the width-aware standalone grid, the
  * edge clearance, and the readable first frame.

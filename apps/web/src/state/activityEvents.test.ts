@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Activity invalidation routing: only `task.activity` names a Task, and its
  * payload is read for `taskId` only. Every other event kind and every malformed

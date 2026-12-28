@@ -10,7 +10,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { HubClient } from "../api/client";
+import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { GlobalSnapshot } from "../api/types";
 import { deferred, type Deferred } from "../test/fixtures";
@@ -18,6 +18,7 @@ import { useSnapshotRefresh } from "./useSnapshotRefresh";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -31,11 +32,6 @@ function snapshot(generatedAtMs: number): GlobalSnapshot {
   };
 }
 
-interface PendingSelected {
-  readonly includeTree: boolean | undefined;
-  readonly resolve: () => void;
-}
-
 interface SetupOptions {
   /** Hold each `refreshSelected` call until the test resolves it. */
   readonly holdSelected?: boolean;
@@ -43,23 +39,23 @@ interface SetupOptions {
 
 function setup({ holdSelected = false }: SetupOptions = {}) {
   const reads: Deferred<GlobalSnapshot>[] = [];
-  const getSnapshot = vi.fn(() => {
+  const client = new HubClient({ baseUrl: "" });
+  const getSnapshot = vi.spyOn(client, "getSnapshot").mockImplementation(() => {
     const read = deferred<GlobalSnapshot>();
     reads.push(read);
     return read.promise;
   });
-  const client = { getSnapshot } as unknown as HubClient;
   const clientRef = { current: client as HubClient | null };
   const streamOpenRef = { current: true };
   const failSession = vi.fn();
-  const pendingSelected: PendingSelected[] = [];
-  const refreshSelected = vi.fn((includeTree?: boolean): Promise<void> => {
+  const pendingSelected: Deferred<void>[] = [];
+  const refreshSelected = vi.fn((_includeTree?: boolean): Promise<void> => {
     if (!holdSelected) {
       return Promise.resolve();
     }
-    return new Promise<void>((resolve) => {
-      pendingSelected.push({ includeTree, resolve });
-    });
+    const read = deferred<void>();
+    pendingSelected.push(read);
+    return read.promise;
   });
   const applySnapshot = vi.fn();
   const loadSettings = vi.fn(async () => undefined);
@@ -90,13 +86,6 @@ function setup({ holdSelected = false }: SetupOptions = {}) {
 
 async function nextRead(reads: Deferred<GlobalSnapshot>[], count: number): Promise<void> {
   await vi.waitFor(() => expect(reads).toHaveLength(count));
-}
-
-/** Flush the microtasks a held `refreshSelected` call yields to. */
-async function flush(): Promise<void> {
-  await act(async () => {
-    await Promise.resolve();
-  });
 }
 
 describe("useSnapshotRefresh direct reads", () => {
@@ -174,8 +163,7 @@ describe("useSnapshotRefresh intent merging", () => {
     act(() => {
       first = result.current.refreshAll({ selected: "detail" });
     });
-    await flush();
-    expect(pendingSelected).toHaveLength(1);
+    await vi.waitFor(() => expect(pendingSelected).toHaveLength(1));
     expect(getSnapshot).not.toHaveBeenCalled();
 
     act(() => {
@@ -205,8 +193,7 @@ describe("useSnapshotRefresh intent merging", () => {
     act(() => {
       first = result.current.refreshAll({ selected: "detail" });
     });
-    await flush();
-    expect(pendingSelected).toHaveLength(1);
+    await vi.waitFor(() => expect(pendingSelected).toHaveLength(1));
 
     act(() => {
       void result.current.refreshAll({ selected: "full" });
@@ -218,8 +205,7 @@ describe("useSnapshotRefresh intent merging", () => {
     await act(async () => {
       reads[0].resolve(snapshot(1));
     });
-    await flush();
-    expect(pendingSelected).toHaveLength(2);
+    await vi.waitFor(() => expect(pendingSelected).toHaveLength(2));
 
     await act(async () => {
       pendingSelected[1].resolve();
@@ -297,9 +283,6 @@ describe("useSnapshotRefresh intent merging", () => {
     expect(reads).toHaveLength(2);
     await act(async () => {
       reads[1].resolve(snapshot(1));
-    });
-    await act(async () => {
-      await Promise.resolve();
     });
 
     expect(refreshSelected).toHaveBeenCalledTimes(1);

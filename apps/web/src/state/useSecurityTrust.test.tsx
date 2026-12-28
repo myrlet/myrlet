@@ -9,22 +9,22 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { HubClient } from "../api/client";
+import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
+import type { SecurityTrustSettings } from "../api/types";
+import { deferred } from "../test/fixtures";
 import { useSecurityTrust } from "./useSecurityTrust";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-function client(resolve: () => Promise<{ requireWorkerApproval: boolean }>): HubClient {
-  return {
-    getSecurityTrust: vi.fn(resolve),
-  } as unknown as HubClient;
-}
-
-function setup(read: () => Promise<{ requireWorkerApproval: boolean }> = async () => ({
+function setup(read: () => Promise<SecurityTrustSettings> = async () => ({
   requireWorkerApproval: false,
 })) {
-  const hub = client(read);
+  const hub = new HubClient({ baseUrl: "" });
+  vi.spyOn(hub, "getSecurityTrust").mockImplementation(read);
   const clientRef = { current: hub as HubClient | null };
   const failSession = vi.fn();
   const hook = renderHook(() => useSecurityTrust({ clientRef, failSession }));
@@ -120,18 +120,13 @@ describe("useSecurityTrust Admin authorization", () => {
   });
 
   it("ignores a response from a replaced session", async () => {
-    let resolve!: (value: { requireWorkerApproval: boolean }) => void;
-    const { result, hub, clientRef } = setup(
-      () =>
-        new Promise<{ requireWorkerApproval: boolean }>((settle) => {
-          resolve = settle;
-        }),
-    );
+    const pending = deferred<SecurityTrustSettings>();
+    const { result, hub, clientRef } = setup(() => pending.promise);
     const read = result.current.loadSettings(hub);
-    clientRef.current = { getSecurityTrust: vi.fn() } as unknown as HubClient;
+    clientRef.current = new HubClient({ baseUrl: "" });
 
     await act(async () => {
-      resolve({ requireWorkerApproval: true });
+      pending.resolve({ requireWorkerApproval: true });
       await read;
     });
     expect(result.current.adminAuthorization).toBe("unknown");

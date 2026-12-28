@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Pure Task Tree projection: sibling order, ancestor continuation stems, and
  * filter matches that keep their ancestor chain.

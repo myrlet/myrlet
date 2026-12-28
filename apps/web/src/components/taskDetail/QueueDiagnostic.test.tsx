@@ -3,10 +3,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { HubClient } from "../../api/client";
 import type { TaskEligibility } from "../../api/types";
 import type { WorkspaceHub } from "../../state/workspaceHub";
-import { makeTaskRecord } from "../../test/fixtures";
+import { deferred, makeTaskRecord } from "../../test/fixtures";
 import { QueueDiagnostic } from "./QueueDiagnostic";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 const task = makeTaskRecord("waiting", { status: "queued", task: { spaceId: "review" } });
 const response: TaskEligibility = { taskId: task.id, claimable: true, blockedBy: [], diagnostics: {
   onlineEligibleWorkerCount: 0, missingCapabilities: [], workerWithPreferredExecutorKindOnline: null,
@@ -44,9 +47,9 @@ it("keeps failed eligibility reads retryable and shows missing capabilities", as
 
 it("retains the inspection target through a burst and only commits the trailing read", async () => {
   const client = new HubClient({ baseUrl: "" });
-  let complete!: (data: TaskEligibility) => void;
+  const pending = deferred<TaskEligibility>();
   const read = vi.spyOn(client, "getTaskEligibility").mockResolvedValueOnce(response)
-    .mockReturnValueOnce(new Promise(resolve => { complete = resolve; }))
+    .mockReturnValueOnce(pending.promise)
     .mockResolvedValueOnce({ ...response, diagnostics: { ...response.diagnostics, onlineEligibleWorkerCount: 1 } });
   const hub = { clientRef: { current: client }, failSession: vi.fn(), spaceRevision: 0 } as unknown as WorkspaceHub;
   const panel = (workerRevision: number) => <QueueDiagnostic hub={{ ...hub, workerRevision }} task={task} onInspect={vi.fn()} />;
@@ -59,7 +62,7 @@ it("retains the inspection target through a burst and only commits the trailing 
   expect(read).toHaveBeenCalledTimes(2);
   expect(document.activeElement).toBe(button);
   expect(screen.getByRole("region").getAttribute("aria-busy")).toBe("true");
-  complete(response);
+  pending.resolve(response);
   await screen.findByText("1 eligible worker online");
   expect(read).toHaveBeenCalledTimes(3);
   expect(document.activeElement).toBe(button);

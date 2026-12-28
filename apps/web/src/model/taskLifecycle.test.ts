@@ -1,3 +1,5 @@
+// @vitest-environment node
+
 /**
  * Lifecycle presentation for the #302 states: Starting/Running/Idle/Closing,
  * stale vs current connectivity, protected claims, and unknown usage. Nothing
