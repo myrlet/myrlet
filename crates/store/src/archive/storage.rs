@@ -68,12 +68,15 @@ fn temp_file(root: &Path) -> Result<tempfile::NamedTempFile, StoreError> {
         .map_err(|source| io_error(root, source))
 }
 
-/// Stream bytes to a private sibling `.part` file, sync it, then atomically replace the target.
+/// Stream bytes to a private sibling `.part` file, sync it, then atomically install the
+/// target, replacing it only when `replace` is true. Returns whether this call installed
+/// the file (`false` means a no-clobber install found an existing target).
 fn stream_atomic(
     root: &Path,
     task_id: &TaskId,
     source: &mut impl std::io::Read,
-) -> Result<(), StoreError> {
+    replace: bool,
+) -> Result<bool, StoreError> {
     ensure_root(root)?;
     let target = final_path(root, task_id);
     verify_private_file(&target)?;
@@ -81,30 +84,83 @@ fn stream_atomic(
     std::io::copy(source, temp.as_file_mut())
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|source| io_error(temp.path(), source))?;
-    temp.persist(&target)
-        .map_err(|error| io_error(&target, error.error))?;
-    sync_dir(root)
+    let result = if replace {
+        temp.persist(&target)
+    } else {
+        temp.persist_noclobber(&target)
+    };
+    match result {
+        Ok(_) => {
+            sync_dir(root)?;
+            Ok(true)
+        }
+        Err(error) if !replace && error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(false)
+        }
+        Err(error) => Err(io_error(&target, error.error)),
+    }
 }
 
 /// Atomically install one already verified private staging file as the canonical archive.
+///
+/// A first-time publish never replaces an existing canonical file; `Ok(false)` reports that
+/// the target already exists. Only an explicit repair of a confirmed matching row passes
+/// `replace = true`.
 pub(super) fn install_archive(
     root: &Path,
     task_id: &TaskId,
     path: TempPath,
-) -> Result<(), StoreError> {
+    replace: bool,
+) -> Result<bool, StoreError> {
     ensure_root(root)?;
     let target = final_path(root, task_id);
     verify_private_file(&target)?;
-    match path.persist(&target) {
-        Ok(()) => sync_dir(root),
+    let result = if replace {
+        path.persist(&target)
+    } else {
+        path.persist_noclobber(&target)
+    };
+    match result {
+        Ok(()) => {
+            sync_dir(root)?;
+            Ok(true)
+        }
+        Err(error) if !replace && error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            Ok(false)
+        }
         Err(error) => {
             // A staging file can live on a different filesystem. Stream it into a private
             // sibling `.part` file so the final rename stays atomic without reading it all.
             let mut file = fs::File::open(&error.path)
                 .map_err(|source| io_error(error.path.as_ref(), source))?;
-            stream_atomic(root, task_id, &mut file)
+            stream_atomic(root, task_id, &mut file, replace)
         }
     }
+}
+
+/// Verify the existing canonical archive file against expected uncompressed content and
+/// return its compressed length. Missing, unsafe, or mismatching files return `None`.
+pub(super) fn existing_archive_len(
+    root: &Path,
+    task_id: &TaskId,
+    raw_length: u64,
+    raw_sha256: &str,
+) -> Option<u64> {
+    if verify_private_dir(root).is_err() {
+        return None;
+    }
+    let target = final_path(root, task_id);
+    let mut file = protocol::open_private_read(&target).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let compressed_length = metadata.len();
+    if compressed_length > protocol::MAX_ARCHIVE_COMPRESSED_BYTES {
+        return None;
+    }
+    super::walk_file(&mut file, raw_length, raw_sha256, |_| {}).ok()?;
+    Some(compressed_length)
 }
 
 pub(super) fn private_file_has_len(path: &Path, len: u64) -> bool {
@@ -310,7 +366,7 @@ mod tests {
         staged.write_all(&bytes).unwrap();
         staged.as_file().sync_all().unwrap();
         let task_id = TaskId::new("0000000000000002").unwrap();
-        install_archive(&root, &task_id, staged.into_temp_path()).unwrap();
+        assert!(install_archive(&root, &task_id, staged.into_temp_path(), false).unwrap());
 
         let installed = final_path(&root, &task_id);
         assert_eq!(fs::read(&installed).unwrap(), bytes);

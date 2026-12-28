@@ -16,6 +16,7 @@ use crate::error::StoreError;
 
 pub use links::{delete_link, register_link};
 pub use recovery::{prune_artifacts, reconcile_artifacts};
+#[cfg(any(test, feature = "test-support"))]
 pub use upload::test_hooks;
 pub(crate) use upload::{
     confirm as confirm_artifact, install as install_artifact, prepare as prepare_artifact,

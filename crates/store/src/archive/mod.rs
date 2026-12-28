@@ -198,6 +198,9 @@ pub(crate) struct PreparedArchive {
     pub(super) raw_length: u64,
     pub(super) raw_sha256: String,
     pub(super) now: i64,
+    /// Whether the canonical file describes this prepared archive. Only consulted when
+    /// inserting a first-time metadata row after a no-clobber install found a file.
+    pub(super) file_matches: bool,
 }
 
 /// Phase 1: check claimant and conflicts, then release the writer permit. No file I/O.
@@ -242,6 +245,7 @@ pub(crate) fn prepare(
         raw_length: archive.raw_length,
         raw_sha256: archive.raw_sha256,
         now,
+        file_matches: true,
     })
 }
 
@@ -264,12 +268,26 @@ pub(crate) fn install(prepared: PreparedArchive) -> Result<(PreparedArchive, boo
                     stored_length,
                 )
             {
-                storage::install_archive(&prepared.root, &prepared.id, path)?;
+                // Only a confirmed matching row reaches this repair path, so replacing the
+                // missing or damaged canonical file cannot overwrite another publication.
+                storage::install_archive(&prepared.root, &prepared.id, path, true)?;
             }
             false
         }
         None => {
-            storage::install_archive(&prepared.root, &prepared.id, path)?;
+            if !storage::install_archive(&prepared.root, &prepared.id, path, false)? {
+                match storage::existing_archive_len(
+                    &prepared.root,
+                    &prepared.id,
+                    prepared.raw_length,
+                    &prepared.raw_sha256,
+                ) {
+                    Some(compressed_length) => {
+                        prepared.compressed_length = compressed_length;
+                    }
+                    None => prepared.file_matches = false,
+                }
+            }
             true
         }
     };
@@ -300,6 +318,12 @@ pub(crate) fn confirm(
             tx.commit()?;
             return Ok(None);
         }
+        return Err(StoreError::ArchiveConflict);
+    }
+    if !prepared.file_matches {
+        // A canonical file with different bytes already exists (a stale orphan from a
+        // crashed publisher or an in-flight concurrent publisher). Never replace it or
+        // confirm metadata that does not describe it.
         return Err(StoreError::ArchiveConflict);
     }
     tx.execute(
