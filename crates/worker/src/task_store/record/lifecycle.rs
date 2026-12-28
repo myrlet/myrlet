@@ -1,0 +1,83 @@
+//! Ordered durable lifecycle report queue.
+
+use protocol::{LifecycleEvent, LifecycleReport};
+use serde::{Deserialize, Serialize};
+
+/// Reports are numbered inside the same local write that records the observed facts.
+/// A lost ACK leaves the exact report at the head for replay on the next connection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LifecycleQueue {
+    next_seq: u64,
+    pub(super) pending: std::collections::VecDeque<LifecycleReport>,
+    /// Historical lifecycle fact, not a control request. ACK removes the report but cannot
+    /// undo the announced transition or allow a later Idle settlement.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) closing_announced: bool,
+    /// A rejected startup is positive evidence of no turn, not a missing Begin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) startup_rejected: bool,
+}
+
+impl Default for LifecycleQueue {
+    fn default() -> Self {
+        Self {
+            next_seq: 1,
+            pending: Default::default(),
+            closing_announced: false,
+            startup_rejected: false,
+        }
+    }
+}
+
+impl LifecycleQueue {
+    pub fn enqueue(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
+        match event {
+            LifecycleEvent::Closing => self.closing_announced = true,
+            LifecycleEvent::Rejected { request_id: None } => self.startup_rejected = true,
+            LifecycleEvent::Begin { .. } => self.startup_rejected = false,
+            _ => {}
+        }
+        let seq = self.next_seq;
+        self.next_seq = seq.checked_add(1).expect("lifecycle sequence exhausted");
+        self.pending.push_back(LifecycleReport {
+            seq,
+            observed_at_ms,
+            event,
+        });
+    }
+
+    /// Put `event` immediately before an unsent trailing Finish, keeping `seq` contiguous.
+    ///
+    /// Returns whether Finish was the tail. Callers use this when handling ended before the
+    /// open Round was settled.
+    pub fn enqueue_before_trailing_finish(
+        &mut self,
+        event: LifecycleEvent,
+        observed_at_ms: i64,
+    ) -> bool {
+        let Some(finish) = self.pending.back() else {
+            return false;
+        };
+        if !matches!(finish.event, LifecycleEvent::Finish) {
+            return false;
+        }
+        let finish = self.pending.pop_back().expect("finish was just observed");
+        self.next_seq = finish.seq;
+        self.enqueue(event, observed_at_ms);
+        self.enqueue(LifecycleEvent::Finish, finish.observed_at_ms);
+        true
+    }
+
+    pub fn head(&self) -> Option<&LifecycleReport> {
+        self.pending.front()
+    }
+
+    /// An out-of-order receipt cannot consume a different report.
+    pub fn acknowledge(&mut self, seq: u64) -> Option<LifecycleEvent> {
+        if self.head()?.seq != seq {
+            return None;
+        }
+        self.pending.pop_front().map(|report| report.event)
+    }
+}

@@ -4,6 +4,7 @@ use super::reader::{read_new_lines, POLL_READ_LIMIT};
 use super::*;
 use protocol::{ActivityData, ActivityStatus, ActivityUploadRequest};
 use serde_json::json;
+use std::path::Path;
 use std::sync::Arc;
 
 fn append(path: &Path, value: &serde_json::Value) {

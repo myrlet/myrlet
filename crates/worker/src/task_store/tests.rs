@@ -271,6 +271,34 @@ fn cleanup_needs_the_hub_archive_stamp_and_the_exact_72_hour_boundary() {
     assert!(task.cleanup_due(boundary + 1));
 }
 
+/// An unknown local terminal stamp never starts the archive clock; only a terminal stamp at
+/// least the fixed 24-hour archive delay old makes the Hub archive-stamp probe due.
+#[test]
+fn archive_probe_waits_for_a_known_terminal_stamp_and_the_fixed_delay() {
+    let mut task = record("AR4TAAW70CPZEHWG");
+    task.mark_finish_acked();
+    assert!(
+        !task.archive_probe_due(i64::MAX),
+        "an unknown terminal stamp defers the probe instead of probing immediately"
+    );
+
+    task.terminal_at_ms = Some(1_000);
+    let boundary = 1_000 + protocol::TASK_ARCHIVE_AFTER_TERMINAL_MS;
+    assert!(
+        !task.archive_probe_due(boundary - 1),
+        "one millisecond early"
+    );
+    assert!(
+        task.archive_probe_due(boundary),
+        "the exact boundary is due"
+    );
+    task.archived_at_ms = Some(boundary);
+    assert!(
+        !task.archive_probe_due(boundary + 1),
+        "a learned archive stamp ends probing"
+    );
+}
+
 /// Staged Artifact bytes inside the Task directory keep the whole directory; only an empty
 /// staging area permits the recursive removal.
 #[test]

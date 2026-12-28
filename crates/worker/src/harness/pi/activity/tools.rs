@@ -136,7 +136,8 @@ impl PiParser {
         }
     }
 
-    /// Ensure a tool state exists and emit its current item.
+    /// Ensure a tool state exists and emit its current item. A tool that already reached a
+    /// terminal state is never reopened or downgraded by a late snapshot or duplicate event.
     pub(super) fn upsert_tool(
         &mut self,
         id: &str,
@@ -146,6 +147,9 @@ impl PiParser {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
+        if self.completed_tools.contains(id) {
+            return;
+        }
         if !self.tools.contains_key(id) {
             self.tools
                 .insert(id.to_owned(), tool_state(name, args, timestamp));
