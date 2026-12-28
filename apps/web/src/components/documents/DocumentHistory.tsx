@@ -14,7 +14,9 @@ function DocumentDiff({ before, after, label, conflict = false }: {
   if (conflict && !changes.length) return null;
   return <pre className="docs-diff mono" tabIndex={0} aria-label={label}>
     {changes.map(({ kind, text }, i) => (
-      <span key={i} data-change={kind}>{kind === "added" ? "+ " : kind === "removed" ? "− " : "  "}{text}{"\n"}</span>
+      <span key={i} data-change={kind}>
+        <span>{kind === "added" ? "+ " : kind === "removed" ? "− " : "  "}</span>{text}{"\n"}
+      </span>
     ))}
   </pre>;
 }

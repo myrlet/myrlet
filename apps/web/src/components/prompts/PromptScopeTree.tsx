@@ -74,7 +74,7 @@ function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowPro
       className="prompts-scope-row"
       data-active={active ? "true" : undefined}
       aria-current={active ? "true" : undefined}
-      title={configured ? `${target.promptName} · ${summary.byteLength} B` : "Not set"}
+      title={`${target.label} · ${summary ? `${summary.byteLength} B` : "Not set"}`}
       onClick={() => onSelect(target)}
     >
       <Icon size={12} strokeWidth={1.75} className="prompts-scope-icon" aria-hidden="true" />

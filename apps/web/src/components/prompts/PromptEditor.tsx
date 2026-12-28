@@ -70,11 +70,13 @@ export function PromptEditor({ draft, dirty, saving, scope, onChange, onSave, on
         {formatBytes(bytes)} / {formatBytes(PROMPT_MAX_BYTES)}
       </span>
       {error && <span className="prompts-editor-error" role="alert">{error}</span>}
-      <span className="header-spacer" />
-      <Button size="sm" onClick={requestCancel} disabled={saving}>Cancel</Button>
-      <Button size="sm" variant="primary" onClick={onSave} aria-busy={saving || undefined} disabled={saving || !!error}>
-        {saving ? "Saving…" : "Save"}
-      </Button>
+      {!discard.value && <>
+        <span className="header-spacer" />
+        <Button size="sm" onClick={requestCancel} disabled={saving}>Cancel</Button>
+        <Button size="sm" variant="primary" onClick={onSave} aria-busy={saving || undefined} disabled={saving || !!error}>
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </>}
     </div>
   </div>;
 }
