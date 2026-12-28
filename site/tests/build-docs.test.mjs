@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { themeInitScript } from '../docs-builder/chrome.mjs';
 import { copyBuilder } from './builder-fixture.mjs';
 
 let root;
@@ -134,19 +136,25 @@ test('brand mark is inlined once per page and matches the approved asset', async
 
 test('the public site uses one teal accent in both themes', async () => {
   const css = await readFile(new URL('../styles.css', import.meta.url), 'utf8');
-  assert.match(css, /--accent: #0f766e;/);
-  assert.equal((css.match(/--accent: #2dd4bf;/g) || []).length, 2);
+  assert.match(css, /--accent: light-dark\(#0f766e, #2dd4bf\);/);
+  for (const theme of ['light', 'dark']) {
+    assert.ok(css.includes(`:root[data-theme="${theme}"] { color-scheme: ${theme}; }`));
+  }
   assert.doesNotMatch(css, /#5b4fcf/);
 });
 
 test('landing page links and controls follow the full chapter sequence', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /<a class="skip" href="#content">Skip to content<\/a>/);
+  assert.match(html, /<main id="content" tabindex="-1">/);
   const chapters = [...html.matchAll(/<section [^>]*id="([^"]+)"[^>]*>/g)];
   const pager = html.match(/<nav class="pager"[^>]*>([\s\S]*?)<\/nav>/);
   assert.ok(pager);
   const buttons = [...pager[1].matchAll(/<a [^>]*href="#([^"]+)"[^>]*>/g)];
   const ids = ['gather', 'native', 'machines', 'away', 'agent-handoff'];
   assert.deepEqual(chapters.map(section => section[1]), ids);
+  for (const id of ids.slice(1)) assert.ok(html.includes(`<symbol id="art-${id}"`));
+  assert.doesNotMatch(html, /src="assets\/swarm\.js"/, 'reduced motion must not load the animation eagerly');
   const next = [...html.matchAll(/<a class="text-link" href="#([^"]+)"/g)];
   assert.deepEqual(next.map(link => link[1]), ids.slice(1));
   assert.deepEqual(buttons.map(link => link[1]), chapters.map(section => section[1]));
@@ -201,29 +209,65 @@ test('a URL query string is escaped exactly once', () => {
   assert.doesNotMatch(article, /&amp;amp;/);
 });
 
-test('generated guides carry the shared adaptive theme contract', () => {
-  assert.match(pageHtml, /<meta name="color-scheme" content="light dark">/);
-  assert.equal((pageHtml.match(/data-theme-choice=/g) || []).length, 3);
-  assert.match(pageHtml, /const key = 'myrlet\.theme';/);
-  assert.match(pageHtml, /const storageKey = 'myrlet\.theme';/);
-  assert.match(pageHtml, /localStorage\.setItem\(storageKey/);
-  assert.ok(
-    pageHtml.indexOf("localStorage.getItem(key)") < pageHtml.indexOf('href="../styles.css"'),
-    'the inline theme resolver must run before the stylesheet'
-  );
+test('the landing page and guides resolve the same theme before styles load', async () => {
+  const landing = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  for (const html of [pageHtml, landing]) {
+    assert.match(html, /<meta name="color-scheme" content="light dark">/);
+    assert.equal((html.match(/data-theme-choice=/g) || []).length, 3);
+    assert.ok(html.includes(themeInitScript));
+    assert.ok(html.indexOf(themeInitScript) < html.indexOf('rel="stylesheet"'));
+    assert.match(html, /<script src="(?:\.\.\/)?assets\/theme\.js" defer><\/script>/);
+  }
+  const script = themeInitScript.split('<script>')[1].split('</script>')[0];
+  for (const dark of [false, true]) {
+    for (const stored of ['light', 'dark', 'system', 'invalid', null]) {
+      const dataset = {};
+      const colors = [{ content: 'light' }, { content: 'dark' }];
+      const document = { documentElement: { dataset }, querySelectorAll: () => colors };
+      const localStorage = { getItem(key) {
+        if (stored === null) throw new Error('storage disabled');
+        return key === 'myrlet.theme' ? stored : null;
+      } };
+      runInNewContext(script, { document, window: { localStorage, matchMedia: () => ({ matches: dark }) } });
+      const preference = ['light', 'dark'].includes(stored) ? stored : 'system';
+      const theme = preference === 'system' ? (dark ? 'dark' : 'light') : preference;
+      assert.deepEqual(dataset, { theme, themePreference: preference });
+      assert.deepEqual(colors.map(c => c.content), [theme, theme]);
+    }
+  }
 });
 
-test('the landing page shares the generated guides theme contract', async () => {
-  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /<meta name="color-scheme" content="light dark">/);
-  assert.equal((html.match(/data-theme-choice=/g) || []).length, 3);
-  assert.match(html, /const storageKey = 'myrlet\.theme';/);
-  assert.match(html, /prefers-color-scheme: dark/);
-  assert.match(html, /localStorage\.setItem\(storageKey/);
-  assert.ok(
-    html.indexOf('localStorage.getItem(key)') < html.indexOf('href="styles.css"'),
-    'the inline theme resolver must run before the stylesheet'
-  );
+test('the shared theme control follows the OS only in system mode and syncs other tabs', async () => {
+  const script = await readFile(new URL('../assets/theme.js', import.meta.url), 'utf8');
+  const dataset = { themePreference: 'system' };
+  const events = { addEventListener(key, handler) { this[key] = handler; } };
+  const buttons = ['system', 'light', 'dark'].map(themeChoice => ({
+    ...events, dataset: { themeChoice }, setAttribute(key, value) { this[key] = value; },
+  }));
+  const document = {
+    documentElement: { dataset }, body: { classList: { contains: () => false } },
+    querySelectorAll: () => buttons,
+  };
+  const media = { ...events, matches: false };
+  const storage = new Map();
+  const window = { ...events, matchMedia: () => media, localStorage: {
+    setItem: (key, value) => storage.set(key, value), getItem: key => storage.get(key),
+  } };
+  runInNewContext(script, { document, window });
+  const pressed = () => buttons.filter(b => b['aria-pressed'] === 'true').map(b => b.dataset.themeChoice);
+  assert.deepEqual(pressed(), ['system']);
+  media.matches = true;
+  media.change();
+  assert.equal(dataset.theme, 'dark');
+  buttons[1].click();
+  assert.equal(storage.get('myrlet.theme'), 'light');
+  media.change();
+  assert.equal(dataset.theme, 'light');
+  assert.deepEqual(pressed(), ['light']);
+  storage.clear();
+  window.storage({ key: null });
+  assert.deepEqual(pressed(), ['system']);
+  assert.equal(dataset.theme, 'dark');
 });
 
 test('all pages ship the adaptive mark and matching fallback icons', async () => {
@@ -245,20 +289,15 @@ test('all pages ship the adaptive mark and matching fallback icons', async () =>
   }
 });
 
-test('site publishes canonical SEO metadata, JSON-LD, sitemap.xml, and robots.txt', async () => {
+test('landing metadata describes the English home, not a translated guide', async () => {
   const home = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  const guideIndex = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
-  const sitemap = await readFile(new URL('../sitemap.xml', import.meta.url), 'utf8');
-  const robots = await readFile(new URL('../robots.txt', import.meta.url), 'utf8');
-
-  assert.match(home, /<link rel="canonical" href="https:\/\/myrlet\.fabian4\.site\/">/);
-  assert.match(home, /<script type="application\/ld\+json">/);
-  assert.match(home, /"SoftwareApplication"/);
-  assert.match(guideIndex, /<link rel="canonical" href="https:\/\/myrlet\.fabian4\.site\/docs\//);
-  assert.match(guideIndex, /<link rel="alternate" hreflang="zh-CN"/);
-  assert.match(guideIndex, /<link rel="alternate" hreflang="x-default"/);
-  assert.match(sitemap, /<loc>https:\/\/myrlet\.fabian4\.site\/<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/myrlet\.fabian4\.site\/docs\/<\/loc>/);
-  assert.match(sitemap, /<loc>https:\/\/myrlet\.fabian4\.site\/docs\/zh\/<\/loc>/);
-  assert.match(robots, /Sitemap: https:\/\/myrlet\.fabian4\.site\/sitemap\.xml/);
+  const { siteOrigin } = JSON.parse(await readFile(new URL('../docs-config.json', import.meta.url), 'utf8'));
+  assert.ok(home.includes(`<link rel="canonical" href="${siteOrigin}/">`));
+  assert.deepEqual([...home.matchAll(/rel="alternate" hreflang="([^"]+)" href="([^"]+)"/g)].map(m => m.slice(1)),
+    [['en', `${siteOrigin}/`], ['x-default', `${siteOrigin}/`]]);
+  const app = JSON.parse(home.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+  assert.equal(app['@type'], 'SoftwareApplication');
+  assert.equal(app.url, `${siteOrigin}/`);
+  assert.equal(app.inLanguage, 'en');
+  assert.match(await readFile(new URL('../404.html', import.meta.url), 'utf8'), /name="robots" content="noindex"/);
 });

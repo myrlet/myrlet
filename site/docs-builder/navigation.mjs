@@ -19,7 +19,7 @@ function buildSidebar(currentItem, { sections, localeItems }, githubRepo) {
             (entry) => entry.slug === link.slug
           );
           if (!target) return '';
-          return `<a class="side-link side-link-other-locale" href="${escapeHtml(relativeUrl(currentItem, target))}" hreflang="${escapeHtml(target.locale.htmlLang)}" lang="${escapeHtml(target.locale.htmlLang)}">${escapeHtml(link.title)}&#8288;<span class="side-external-mark" aria-hidden="true">&nbsp;↗</span></a>`;
+          return `<a class="side-link side-link-other-locale" href="${escapeHtml(relativeUrl(currentItem, target))}" hreflang="${escapeHtml(target.locale.htmlLang)}">${escapeHtml(link.title)}&#8288;<span class="side-external-mark" aria-hidden="true">&nbsp;↗</span></a>`;
         })
         .filter(Boolean)
         .join('\n');

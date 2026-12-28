@@ -493,3 +493,48 @@ test('internal documentation never enters the localized site or llms.txt', { ski
     }
   }
 });
+
+test('canonical URLs, alternate languages, social cards and public indexes agree', { skip }, async () => {
+  const origin = config.siteOrigin;
+  const url = (locale, slug) => `${origin}/docs/${locale.output ? `${locale.output}/` : ''}${slug === 'index' ? '' : slug}`;
+  const guides = [];
+  const card = await readFile(path.join(siteRoot, 'assets/myrlet-social.png'));
+  for (const locale of locales.values()) {
+    const zh = locale.name === 'zh';
+    for (const item of locale.items) {
+      const file = pageFile(locale, item.slug);
+      const html = await readPage(file);
+      const head = html.split('</head>')[0];
+      const canonical = url(locale, item.slug);
+      guides.push(canonical);
+      assert.deepEqual([...head.matchAll(/rel="canonical" href="([^"]+)"/g)].map(m => m[1]), [canonical], file);
+      const alternates = [...head.matchAll(/rel="alternate" hreflang="([^"]+)" href="([^"]+)"/g)].map(m => m.slice(1));
+      const en = url(locales.get('en'), item.slug);
+      assert.deepEqual(alternates, item.unpaired ? [] : [
+        ['en', en], ['zh-CN', url(locales.get('zh'), item.slug)], ['x-default', en],
+      ], file);
+      const meta = Object.fromEntries([...head.matchAll(/<meta (?:name|property)="([^"]+)" content="([^"]*)"/g)].map(m => m.slice(1)));
+      assert.equal(meta['og:url'], canonical);
+      assert.equal(meta['og:locale'], zh ? 'zh_CN' : 'en_US');
+      assert.equal(meta['og:locale:alternate'], item.unpaired ? undefined : zh ? 'en_US' : 'zh_CN');
+      assert.equal(meta['og:image:width'], String(card.readUInt32BE(16)));
+      assert.equal(meta['og:image:height'], String(card.readUInt32BE(20)));
+      assert.ok(meta.description, file);
+      for (const prefix of ['og', 'twitter']) {
+        assert.equal(meta[`${prefix}:title`], head.match(/<title>(.+)<\/title>/)[1]);
+        assert.equal(meta[`${prefix}:description`], meta.description);
+        assert.equal(meta[`${prefix}:image`], `${origin}/assets/myrlet-social.png`);
+        assert.ok(meta[`${prefix}:image:alt`], file);
+      }
+      const outline = zh ? '本页内容' : 'On this page';
+      assert.ok(html.includes(`<nav class="toc-nav" aria-label="${outline}">`), file);
+      assert.ok(html.includes(zh ? '>跳至正文</a>' : '>Skip to content</a>'), file);
+    }
+  }
+  const index = name => readFile(path.join(siteRoot, name), 'utf8');
+  const sitemap = await index('sitemap.xml');
+  const llms = await index('llms.txt');
+  assert.deepEqual([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]).sort(), [`${origin}/`, ...guides].sort());
+  assert.deepEqual([...llms.matchAll(/^- \[.+?\]\(([^)]+)\)/gm)].map(m => m[1]).sort(), guides.sort());
+  assert.equal(await index('robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${origin}/sitemap.xml\n`);
+});

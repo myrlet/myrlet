@@ -2,6 +2,7 @@
   const chapters = [...document.querySelectorAll('main section')];
   const links = document.querySelectorAll('nav a[href^="#"]');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const illustration = document.querySelector('.stage svg use');
   const themeColors = document.querySelectorAll('meta[name="theme-color"]');
   function matchPageColor() {
     // Match mobile browser chrome and the overscroll area to the selected theme.
@@ -23,10 +24,6 @@
   menu.addEventListener('focusout', event => {
     if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
   });
-  reducedMotion.addEventListener('change', () => {
-    transition?.cancel();
-    deck.style.removeProperty('translate');
-  });
 
   function showChapter(current, pace = 0) {
     if (!current || current === active) return;
@@ -34,12 +31,13 @@
     transition?.cancel();
     deck.style.removeProperty('translate');
     const direction = chapters.indexOf(current) > chapters.indexOf(previous) ? 1 : -1;
-    const moveFocus = previous?.contains(document.activeElement) || menu.contains(document.activeElement);
+    const moveFocus = previous && (!pace || previous.contains(document.activeElement) || menu.contains(document.activeElement));
     active = current;
     for (const section of chapters) section.hidden = section !== current;
     menu.open = false;
     deck.scrollTop = 0;
     document.body.dataset.scene = current.id;
+    illustration.setAttribute('href', current === chapters[0] ? '#myrlet-mark' : `#art-${current.id}`);
     matchPageColor();
     for (const link of links) {
       if (link.hash === `#${current.id}`) link.setAttribute('aria-current', 'location');
@@ -62,7 +60,7 @@
   function goTo(current, pace = 2.6, push = false) {
     if (!current) return;
     if (current === active) {
-      if (menu.contains(document.activeElement)) current.focus({ preventScroll: true });
+      if (!pace || menu.contains(document.activeElement)) current.focus({ preventScroll: true });
       deck.scrollTop = 0;
       return;
     }
@@ -199,11 +197,31 @@
   });
 
   document.body.classList.add('interactive');
+
+  // Static SVG needs no animation module, canvas backing store or frame callbacks.
+  let stopSwarm;
+  async function syncMotion() {
+    if (reducedMotion.matches) {
+      stopSwarm?.();
+      stopSwarm = undefined;
+      return;
+    }
+    const swarm = await import('./assets/swarm.js').catch(() => null);
+    if (swarm && !reducedMotion.matches) stopSwarm ??= swarm.startSwarm();
+  }
+  reducedMotion.addEventListener('change', () => {
+    transition?.cancel();
+    deck.style.removeProperty('translate');
+    syncMotion();
+  });
+  syncMotion();
+
   document.addEventListener('click', event => {
     const link = event.target.closest('a[href^="#"]');
     if (link && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
       event.preventDefault();
-      goTo(chapterFor(link.hash), event.detail ? 2.6 : 0, true);
+      if (link.hash === '#content') goTo(active, 0);
+      else goTo(chapterFor(link.hash), event.detail ? 2.6 : 0, true);
     }
     if (!menu.contains(event.target) || link) menu.open = false;
   });

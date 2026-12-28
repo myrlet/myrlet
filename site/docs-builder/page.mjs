@@ -1,10 +1,14 @@
-import { brandMark, themeControllerScript, themeInitScript, themeSegmentHtml } from './chrome.mjs';
+import { brandMark, themeInitScript, themeSegmentHtml } from './chrome.mjs';
 import { escapeHtml, scriptJson } from './html.mjs';
 import { publicDocHref } from './links.mjs';
 import { renderNavigation } from './navigation.mjs';
 
 function metadata(item, counterparts, origin) {
   const canonicalHref = origin ? publicDocHref(item, origin) : '';
+  const title = escapeHtml(`${item.title} — ${item.locale.titleSuffix}`);
+  const description = escapeHtml(item.summary);
+  const { ogLocale, socialAlt } = item.locale.chrome;
+  const image = escapeHtml(`${origin}/assets/myrlet-social.png`);
   const alternateTags = [];
   if (origin) {
     let enHref = '';
@@ -27,11 +31,23 @@ function metadata(item, counterparts, origin) {
     ...alternateTags,
     `  <meta property="og:type" content="article">`,
     `  <meta property="og:site_name" content="Myrlet">`,
-    `  <meta property="og:title" content="${escapeHtml(item.title)} — ${escapeHtml(item.locale.titleSuffix)}">`,
-    `  <meta property="og:description" content="${escapeHtml(item.summary)}">`,
+    `  <meta property="og:locale" content="${ogLocale}">`,
+    ...counterparts.filter(target => target !== item).map(target =>
+      `  <meta property="og:locale:alternate" content="${target.locale.chrome.ogLocale}">`),
+    `  <meta property="og:title" content="${title}">`,
+    `  <meta property="og:description" content="${description}">`,
     canonicalHref ? `  <meta property="og:url" content="${escapeHtml(canonicalHref)}">` : '',
-    origin ? `  <meta property="og:image" content="${escapeHtml(`${origin}/assets/myrlet-social.png`)}">` : '',
     `  <meta name="twitter:card" content="summary_large_image">`,
+    `  <meta name="twitter:title" content="${title}">`,
+    `  <meta name="twitter:description" content="${description}">`,
+    ...(origin ? [
+      `  <meta property="og:image" content="${image}">`,
+      `  <meta property="og:image:width" content="1280">`,
+      `  <meta property="og:image:height" content="640">`,
+      `  <meta property="og:image:alt" content="${escapeHtml(socialAlt)}">`,
+      `  <meta name="twitter:image" content="${image}">`,
+      `  <meta name="twitter:image:alt" content="${escapeHtml(socialAlt)}">`,
+    ] : []),
   ].filter(Boolean);
 }
 
@@ -137,7 +153,7 @@ ${themeSegmentHtml(chrome)}
     <div class="doc-tools">
       ${toc.length ? `<details class="compact-toc">
         <summary>${escapeHtml(chrome.onThisPage)}</summary>
-        <nav>${tocHtml}</nav>
+        <nav aria-label="${escapeHtml(chrome.onThisPage)}">${tocHtml}</nav>
       </details>` : ''}
       <div class="doc-meta-actions">
         <button type="button" class="btn btn-secondary btn-sm" id="copy-md-btn" aria-live="polite">${escapeHtml(chrome.copyMarkdown)}</button>
@@ -145,7 +161,7 @@ ${themeSegmentHtml(chrome)}
       </div>
       <aside class="docs-toc" aria-label="${escapeHtml(chrome.onThisPage)}">
         <div class="toc-heading">${escapeHtml(chrome.onThisPage)}</div>
-        <nav class="toc-nav">
+        <nav class="toc-nav" aria-label="${escapeHtml(chrome.onThisPage)}">
           ${tocHtml}
         </nav>
       </aside>
@@ -160,7 +176,7 @@ ${themeSegmentHtml(chrome)}
     </main>
   </div>
 
-${themeControllerScript}
+  <script src="${assetPrefix}assets/theme.js" defer></script>
   <script>
     (() => {
       const rawMarkdown = ${rawJson};
