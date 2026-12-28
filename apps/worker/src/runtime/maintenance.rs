@@ -19,7 +19,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use execution::LocalTaskRecord;
 use protocol::TaskId;
 
 use super::blocking;
@@ -50,24 +49,24 @@ impl RuntimeCore {
     /// gate never decides cleanup; `prune_settled` uses only the persisted Hub stamp.
     async fn sync_archived_state(&self) {
         let now_ms = crate::now_ms();
-        for record in self.store.load_all() {
-            if !record.settled() || !record.archive_settled() || !record.archive_probe_due(now_ms) {
+        for view in self.store.maintenance_views(now_ms) {
+            if !view.settled || !view.archive_settled || !view.archive_probe_due {
                 continue;
             }
-            match self.reporter.get_task(&record.task_id).await {
+            match self.reporter.get_task(&view.task_id).await {
                 Ok(Some(task)) => {
                     let Some(archived_at_ms) = task.archived_at_ms else {
                         continue;
                     };
                     if let Err(error) = blocking::update_record(
                         Arc::clone(&self.store),
-                        record.task_id.clone(),
+                        view.task_id.clone(),
                         move |record| record.archived_at_ms = Some(archived_at_ms),
                     )
                     .await
                     {
                         tracing::warn!(
-                            task = %record.task_id,
+                            task = %view.task_id,
                             %error,
                             "Hub archive stamp was not saved"
                         );
@@ -76,7 +75,7 @@ impl RuntimeCore {
                 Ok(None) => {}
                 Err(error) => {
                     tracing::debug!(
-                        task = %record.task_id,
+                        task = %view.task_id,
                         %error,
                         "Hub archive stamp is not available yet; cleanup stays deferred"
                     );
@@ -88,16 +87,16 @@ impl RuntimeCore {
     /// Drop every Task the Hub archived long enough ago whose handling is fully settled.
     async fn prune_settled(&self) {
         let now_ms = crate::now_ms();
-        for record in self.store.load_all() {
-            if !record.cleanup_due(now_ms) {
+        for view in self.store.maintenance_views(now_ms) {
+            if !view.cleanup_due || !view.settled || !view.archive_settled {
                 continue;
             }
-            if !self.fully_settled(&record).await {
+            if !self.activity_drained(&view.task_id) {
                 continue;
             }
-            let pruned = self.prune_task(&record.task_id, now_ms).await;
+            let pruned = self.prune_task(&view.task_id, now_ms).await;
             if pruned {
-                tracing::info!(task = %record.task_id, "pruned an archived Task directory");
+                tracing::info!(task = %view.task_id, "pruned an archived Task directory");
             }
         }
     }
@@ -143,16 +142,109 @@ impl RuntimeCore {
         }
     }
 
-    /// Whether a Task has nothing left to report or reconcile, so its directory is idle.
-    async fn fully_settled(&self, record: &LocalTaskRecord) -> bool {
-        if !record.settled() || !record.archive_settled() {
-            return false;
-        }
-        match self.registry.get(&record.task_id) {
+    /// Whether the Task has no Activity upload left in this process, so its directory is idle.
+    /// A Task this process holds no entry for has no Activity upload of its own; its durable
+    /// record alone decides.
+    fn activity_drained(&self, task_id: &TaskId) -> bool {
+        match self.registry.get(task_id) {
             Some(entry) => entry.activity_drained(),
-            // A Task this process holds no entry for has no Activity upload
-            // of its own; its durable record alone decides.
             None => true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use execution::{LocalTaskRecord, TaskStore};
+    use protocol::{
+        ensure_private_dir, write_private_file_atomic, ExecutorKind, MyrletHome, SlotId, WorkerId,
+    };
+    use worker_sdk::credentials::WorkerCredentials;
+
+    fn home() -> (tempfile::TempDir, MyrletHome) {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+        ensure_private_dir(&home.worker_dir()).expect("worker dir");
+        (directory, home)
+    }
+
+    fn seed(
+        home: &MyrletHome,
+        task_id: &str,
+        configure: impl FnOnce(&mut LocalTaskRecord),
+    ) -> std::path::PathBuf {
+        let tasks = home.worker_tasks_dir();
+        ensure_private_dir(&tasks).expect("tasks dir");
+        let dir = tasks.join(task_id);
+        ensure_private_dir(&dir).expect("task dir");
+        let mut record = LocalTaskRecord::new(
+            protocol::TaskId::new(task_id).unwrap(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Process,
+            dir.clone(),
+        );
+        configure(&mut record);
+        let store = TaskStore::open(tasks).expect("store");
+        store.register_if_absent(record).expect("register");
+        dir
+    }
+
+    fn settled_record(record: &mut LocalTaskRecord) {
+        record.mark_finish_acked();
+        record.group_observed_gone = true;
+        record.terminal_at_ms = Some(1);
+        record.archived_at_ms = Some(1);
+        record.claim_context_snapshot = Some(protocol::ClaimContextSnapshot {
+            space_id: protocol::SpaceId::new("general"),
+            worker_id: WorkerId::new("0000000000000001").unwrap(),
+            hub_prompt: Some("p".repeat(64 * 1024)),
+            space_prompt: Some("p".repeat(64 * 1024)),
+            worker_prompt: Some("p".repeat(64 * 1024)),
+        });
+    }
+
+    /// The periodic sweep prunes an archived, fully settled Task using only the lightweight
+    /// maintenance projection, while a Task that is not due keeps its directory and record.
+    #[tokio::test]
+    async fn maintenance_sweep_prunes_due_task_and_keeps_unsettled_tasks() {
+        let (_directory, home) = home();
+        let config_yaml = "hub: http://127.0.0.1:1\nshutdownTimeoutMs: 2000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", 'sleep 5']\n";
+        write_private_file_atomic(&home.worker_config(), config_yaml.as_bytes()).expect("config");
+        let config = execution::WorkerConfig::load(&home.worker_config()).expect("load config");
+
+        let due_dir = seed(&home, "JJM07HFFQXT9FXG4", settled_record);
+        let pending_dir = seed(&home, "YMVVVGBHJ71Q88J3", |record| {
+            settled_record(record);
+            record.round_progress_mut(1).pending = Some(execution::PendingProgress {
+                round_number: 1,
+                observed_at_ms: 1,
+                sha256: "00".repeat(32),
+                report: Default::default(),
+            });
+        });
+        let retained_dir = seed(&home, "0GJHBDB3FAJA8BQP", |record| {
+            settled_record(record);
+            record.archived_at_ms = Some(crate::now_ms());
+        });
+
+        let credentials = WorkerCredentials {
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
+            credential: "test-worker-credential".to_owned(),
+        };
+        let runtime =
+            crate::WorkerRuntime::new(home.clone(), config, credentials).expect("runtime");
+        runtime.core.prune_settled().await;
+
+        assert!(!due_dir.exists(), "a due, fully settled Task is pruned");
+        assert!(pending_dir.exists(), "a Task still owing a report is kept");
+        assert!(
+            retained_dir.exists(),
+            "a Task inside the retention window is kept"
+        );
+        let store = runtime
+            .core
+            .store
+            .get(&protocol::TaskId::new("JJM07HFFQXT9FXG4").unwrap());
+        assert!(store.is_none(), "the pruned Task is removed from the index");
     }
 }
