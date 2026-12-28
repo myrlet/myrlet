@@ -10,7 +10,7 @@ bytes = "1"
 futures.workspace = true
 protocol.workspace = true
 http-transport.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["json"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
 serde.workspace = true
