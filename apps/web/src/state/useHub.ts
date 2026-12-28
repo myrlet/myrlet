@@ -41,10 +41,15 @@ export interface HubSession {
   readonly baseUrl: string;
 }
 
-// Bound each restore read, even if the transport stalls while reading the response body.
+/**
+ * Bound each restore read, even if the transport stalls while reading the response body.
+ * Unmount or a newer restore aborts the shared controller; racing the abort ends this wait
+ * and clears its timeout, so no timer or pending race outlives the abandoned restore.
+ */
 async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, controller: AbortController) {
   const { signal } = controller;
   let timer: number | undefined;
+  let onAbort: (() => void) | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = window.setTimeout(() => {
       const error = new Error("Hub request timed out.");
@@ -52,10 +57,16 @@ async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, cont
       reject(error);
     }, 10_000);
   });
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason ?? new Error("Hub request aborted."));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
   try {
-    return await Promise.race([request(signal), timeout]);
+    return await Promise.race([request(signal), timeout, aborted]);
   } finally {
     window.clearTimeout(timer);
+    if (onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -74,7 +85,6 @@ export function useHub() {
   const [restoring, setRestoring] = useState(true);
   const [restoreFailed, setRestoreFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
   const clientRef = useRef<HubClient | null>(null);
   const restoreRef = useRef<AbortController | null>(null);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */

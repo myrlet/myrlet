@@ -7,6 +7,7 @@ import { deferred, emptyRoundStats, makeSnapshot } from "../test/fixtures";
 import { useReviewHistory } from "./useVisit";
 import { useSpaceFeed } from "./useSpaceFeed";
 import { useObservations } from "./useObservations";
+import { invalidateActivity } from "./taskEntityCache";
 
 afterEach(() => {
   cleanup();
@@ -246,4 +247,68 @@ it("does not republish identical Chat polls but observes same-id receipt changes
   expect(result.current.messages).not.toBe(first);
   expect(result.current.messages[0].deliveries).toEqual(message.deliveries);
   expect(result.current.arrivals).toEqual([]);
+});
+
+it("publishes no new observation Map when an Activity burst re-reads identical tool data", async () => {
+  vi.useFakeTimers();
+  let complete = false;
+  const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>(async taskId => ({
+    taskId,
+    items: [{ seq: 5, receivedAtMs: 10, kind: "toolCall",
+      data: { name: "Read", status: complete ? "completed" : "running" } }],
+    nextSeq: null, truncated: false,
+  }));
+  const client = { getTaskActivity } as unknown as HubClient;
+  const tasks = [makeSnapshot("run", { status: "running", activityCount: 1 })];
+  let renders = 0;
+  const hook = renderHook(({ list }: { list: typeof tasks }) => {
+    renders += 1;
+    return useObservations(client, list, 0, true);
+  }, { initialProps: { list: tasks } });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  const published = hook.result.current;
+  expect(published.get("run")?.tools?.[0].status).toBe("running");
+  const settledRenders = renders;
+
+  // A new Snapshot array with the same Activity generation re-reads an identical tail.
+  hook.rerender({ list: [...tasks] });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current).toBe(published);
+  expect(renders - settledRenders).toBeLessThanOrEqual(1);
+
+  // A real correction still republishes.
+  complete = true;
+  invalidateActivity(client, "run");
+  hook.rerender({ list: [...tasks] });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current).not.toBe(published);
+  expect(hook.result.current.get("run")?.tools?.[0].status).toBe("completed");
+});
+
+it("keeps background Space Chat polls silent and does not rebuild the poll interval on Inbox revisions", async () => {
+  vi.useFakeTimers();
+  const listSpaceMessages = vi.fn(async () => ({ messages: [], nextCursor: null }));
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const busySeen: boolean[] = [];
+  const view = renderHook(({ revision }: { revision: number }) => {
+    const feed = useSpaceFeed(client, "a", true, revision, false);
+    busySeen.push(feed.busy);
+    return feed;
+  }, { initialProps: { revision: 0 } });
+  await act(async () => { await Promise.resolve(); });
+  const initialCalls = listSpaceMessages.mock.calls.length;
+  busySeen.length = 0;
+  // Burst of Inbox revisions: each asks for a head read, none toggles busy.
+  for (let revision = 1; revision <= 20; revision += 1) {
+    view.rerender({ revision });
+    await act(async () => { await Promise.resolve(); });
+  }
+  expect(listSpaceMessages.mock.calls.length).toBe(initialCalls + 20);
+  expect(busySeen.every((busy) => !busy)).toBe(true);
+  // The steady 30s timer still fires once per interval.
+  listSpaceMessages.mockClear();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(listSpaceMessages).toHaveBeenCalledTimes(1);
+  view.unmount();
+  expect(vi.getTimerCount()).toBe(0);
 });

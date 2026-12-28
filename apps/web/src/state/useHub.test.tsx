@@ -1235,3 +1235,19 @@ it("publishes the latest selected Activity hint once per debounce window and dro
   await act(() => vi.advanceTimersByTimeAsync(150));
   expect(result.current.activityHint).toBe(latest);
 });
+
+describe("useHub restore cleanup", () => {
+  it("clears the restore timeout and abort listener when unmounted during a stalled restore", async () => {
+    control.snapshot.mockImplementation(() => new Promise(() => {}));
+    const view = renderHook(() => useHub());
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(control.openEvents).toHaveBeenCalledTimes(1);
+    const signal = control.openEvents.mock.calls[0][1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    expect(vi.getTimerCount()).toBe(1);
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => { await Promise.resolve(); });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type RefObject } from "react";
+import { memo, useState, type ReactNode, type RefObject } from "react";
 import { ArrowDownToLine, Activity, Search } from "lucide-react";
 import { Button } from "../../shared/ui/Button";
 import type { HubClient } from "../../api/client";
@@ -34,8 +34,29 @@ export interface ActivityTabViewProps {
   readonly groupNative?: boolean;
 }
 
-export function ActivityTabView(props: ActivityTabViewProps) {
+/**
+ * The timeline is the largest DOM subtree in the workbench. Memoizing the entry lets
+ * unrelated workbench re-renders bail out while a stable Task, activity state and
+ * callbacks are passed.
+ */
+export const ActivityTabView = memo(function ActivityTabView(props: ActivityTabViewProps) {
   return <ActivityTimeline key={`${props.task.id}/${props.round ?? "task"}`} {...props} />;
+}, activityTabViewPropsEqual);
+
+/** Round history hands back a fresh empty array until the first page; treat all empty lists alike. */
+function activityTabViewPropsEqual(previous: ActivityTabViewProps, next: ActivityTabViewProps): boolean {
+  if (previous === next) return true;
+  const keys = Object.keys(next) as (keyof ActivityTabViewProps)[];
+  const previousKeys = Object.keys(previous) as (keyof ActivityTabViewProps)[];
+  if (keys.length !== previousKeys.length) return false;
+  return keys.every((key) => {
+    if (key === "rounds") {
+      const a = previous.rounds ?? [];
+      const b = next.rounds ?? [];
+      return a === b || (a.length === 0 && b.length === 0);
+    }
+    return Object.is(previous[key], next[key]);
+  });
 }
 
 function ActivityTimeline(props: ActivityTabViewProps) {

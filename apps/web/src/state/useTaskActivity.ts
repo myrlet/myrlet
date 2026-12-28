@@ -16,7 +16,7 @@
  * the list's scroll position.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 
 import type { HubClient } from "../api/client";
@@ -71,6 +71,8 @@ interface UseTaskActivityOptions {
 
 type LoadMode = "first" | "more" | "refresh";
 
+const NO_ITEMS: readonly ActivityItem[] = [];
+
 export function useTaskActivity({
   taskId,
   clientRef,
@@ -91,6 +93,11 @@ export function useTaskActivity({
   const failedModeRef = useRef<LoadMode | null>(null);
   /** Aborts the previous Activity read when a newer one supersedes it. */
   const abortRef = useRef<AbortController | null>(null);
+  /** Mode of the read currently owning `abortRef`. */
+  const activeModeRef = useRef<LoadMode | null>(null);
+  /** A refresh that arrived while another refresh was in flight runs once afterwards. */
+  const pendingRefreshRef = useRef(false);
+  const loadRef = useRef<(mode: LoadMode) => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -106,9 +113,18 @@ export function useTaskActivity({
   }, []);
 
   const commit = useCallback((next: LoadedActivity | null) => {
-    loadedRef.current = next;
-    if (next !== null && ranges) cacheActivity(ranges, next);
-    setLoaded(next);
+    const previous = loadedRef.current;
+    // Re-reading an unchanged range yields fresh arrays but the same row objects;
+    // keeping the previous range avoids a re-render and a fresh cached snapshot.
+    const unchanged = previous !== null && next !== null &&
+      previous.taskId === next.taskId && previous.client === next.client &&
+      previous.nextAfter === next.nextAfter && previous.hasMore === next.hasMore &&
+      previous.items.length === next.items.length &&
+      previous.items.every((item, index) => item === next.items[index]);
+    const committed = unchanged ? previous : next;
+    loadedRef.current = committed;
+    if (committed !== null && ranges) cacheActivity(ranges, committed);
+    setLoaded(committed);
   }, [ranges]);
 
   /** A cached range, but only when the live session client produced it. */
@@ -135,12 +151,19 @@ export function useTaskActivity({
       if (mode === "more" && (usablePrevious === null || usablePrevious.nextAfter === null)) {
         return;
       }
+      // Bursts of hints during a refresh coalesce into one trailing refresh rather than
+      // aborting and restarting the network read on every frame.
+      if (mode === "refresh" && activeModeRef.current === "refresh") {
+        pendingRefreshRef.current = true;
+        return;
+      }
 
       const token = ++tokenRef.current;
       // A newer read supersedes the previous one; abort its network work.
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      activeModeRef.current = mode;
       const isCurrent = () =>
         mountedRef.current &&
         tokenRef.current === token &&
@@ -151,7 +174,8 @@ export function useTaskActivity({
       // `loading` state carries it from here.
       if (mode === "more") {
         setLoadingMore(true);
-      } else {
+      } else if (usablePrevious === null || usablePrevious.items.length === 0) {
+        // A burst-driven refresh of an already visible range stays silent.
         setLoading(true);
       }
       setError(null);
@@ -194,15 +218,30 @@ export function useTaskActivity({
             : "The Activity timeline could not be loaded.",
         );
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          activeModeRef.current = null;
+        }
         if (isCurrent()) {
           setLoading(false);
           setLoadingMore(false);
+        }
+        // Only a read with no newer owner consumes the trailing refresh; a read that
+        // superseded an in-flight one leaves the request for its own completion.
+        if (
+          abortRef.current === null &&
+          pendingRefreshRef.current &&
+          clientRef.current === client &&
+          currentTaskRef.current === requestTaskId
+        ) {
+          pendingRefreshRef.current = false;
+          void loadRef.current("refresh");
         }
       }
     },
     [clientRef, commit, taskId],
   );
+  loadRef.current = load;
 
   /**
    * A new selection starts empty; the tab body decides when to read it.
@@ -222,6 +261,8 @@ export function useTaskActivity({
     resetForRef.current = { client: currentClient, taskId };
     abortRef.current?.abort();
     abortRef.current = null;
+    activeModeRef.current = null;
+    pendingRefreshRef.current = false;
     tokenRef.current += 1;
     failedModeRef.current = null;
     commit(taskId === null ? null : cachedFor(taskId));
@@ -258,14 +299,12 @@ export function useTaskActivity({
     !loadingMore &&
     error === null;
 
-  return {
-    items: current?.items ?? [],
-    loading,
-    loadingMore,
-    error,
-    hasMore: current?.hasMore ?? false,
-    loadMore,
-    retry,
-    awaitingFirstPage,
-  };
+  const items = current?.items ?? NO_ITEMS;
+  const hasMore = current?.hasMore ?? false;
+  // A fresh object every render would re-render the memoized Activity timeline even
+  // when every field is unchanged; keep the state identity stable between commits.
+  return useMemo(
+    () => ({ items, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage }),
+    [items, loading, loadingMore, error, hasMore, loadMore, retry, awaitingFirstPage],
+  );
 }
