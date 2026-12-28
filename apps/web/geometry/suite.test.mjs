@@ -10,8 +10,8 @@ import {
 test('suite manifest preserves every geometry scenario group', () => {
   assert.equal(GROUPS.length, 24);
   assert.equal(new Set(GROUP_NAMES).size, GROUPS.length);
-  assert.equal(expectedResult({}).total, 111);
-  assert.equal(expectedResult({ group: 'long' }).total, 5);
+  assert.equal(expectedResult({}).total, 113);
+  assert.equal(expectedResult({ group: 'long' }).total, 7);
   assert.equal(expectedResult({ group: 'admin' }).total, 17);
   for (const group of GROUPS) {
     assert.equal(new Set(group.scenes).size, group.scenes.length, group.name);
@@ -48,23 +48,24 @@ test('invalid arguments keep the existing diagnostics', () => {
 
 test('result validation accepts the manifest and reports exact differences', () => {
   const long = expectedResult({ group: LONG_GROUP });
-  const valid = { total: 5, groups: { [LONG_GROUP]: { scenes: [...long.groups[LONG_GROUP]] } } };
+  const valid = { total: long.total, groups: { [LONG_GROUP]: { scenes: [...long.groups[LONG_GROUP]] } } };
   assert.equal(validateRunResult({ group: LONG_GROUP }, valid, '1440/light'), valid);
 
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, { total: 4, groups: {} }, '1440/light'),
-    /1440\/light incomplete scenario manifest: 4\/5 \(total 4 != 5; long: missing group\)/);
-  const missingScene = { total: 5, groups: { [LONG_GROUP]: { scenes: long.groups[LONG_GROUP].slice(1) } } };
+    /1440\/light incomplete scenario manifest: 4\/7 \(total 4 != 7; long: missing group\)/);
+  const missingScene = { total: long.total, groups: { [LONG_GROUP]: { scenes: long.groups[LONG_GROUP].slice(1) } } };
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, missingScene, '1440/light'),
     /long: missing groupTitle/);
-  const reordered = { total: 5, groups: { [LONG_GROUP]: { scenes: [...long.groups[LONG_GROUP]].reverse() } } };
+  const reordered = { total: long.total, groups: { [LONG_GROUP]: { scenes: [...long.groups[LONG_GROUP]].reverse() } } };
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, reordered, '1440/light'), /long: order expected/);
-  const extraGroup = { total: 5, groups: { [LONG_GROUP]: { scenes: [...long.groups[LONG_GROUP]] }, extra: { scenes: ['x'] } } };
+  const extraGroup = { total: long.total, groups: { ...valid.groups, extra: { scenes: ['x'] } } };
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, extraGroup, '1440/light'), /extra: unexpected group/);
 
-  // Older aggregate-only result objects still follow the original total rules.
-  assert.equal(validateRunResult({}, { total: 111 }, '1440/light').total, 111);
-  assert.throws(() => validateRunResult({}, { total: 110 }, '1440/light'), /incomplete scenario manifest: 110/);
-  assert.equal(validateRunResult({ group: LONG_GROUP }, { total: 5 }, '1440/light').total, 5);
+  // Aggregate-only results must also include the added scenarios.
+  assert.equal(validateRunResult({}, { total: 113 }, '1440/light').total, 113);
+  assert.throws(() => validateRunResult({}, { total: 111 }, '1440/light'), /incomplete scenario manifest: 111/);
+  assert.equal(validateRunResult({ group: LONG_GROUP }, { total: 7 }, '1440/light').total, 7);
+  assert.throws(() => validateRunResult({ group: LONG_GROUP }, { total: 5 }, '1440/light'), /incomplete scenario manifest: 5/);
 });
 
 test('script fragments exist in load order', async () => {

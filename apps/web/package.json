@@ -7,7 +7,7 @@
     "knip": "knip",
     "build": "npm run knip && node check-imports.mjs && node check-css.mjs && tsc -b && vite build && node check-bundle.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "node --test geometry/suite.test.mjs && vitest run",
     "test:geometry": "node geometry/run.mjs"
   },
   "dependencies": {

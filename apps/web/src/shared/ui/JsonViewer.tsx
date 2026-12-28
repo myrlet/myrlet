@@ -110,7 +110,8 @@ interface JsonRowProps {
 }
 
 function JsonRow({ node, folded, onToggle }: JsonRowProps) {
-  const indent = { paddingLeft: `calc(${node.depth} * var(--json-indent) + var(--space-2))` };
+  // Reserve room for the key and value even when nesting exceeds the pane width.
+  const indent = { paddingLeft: `min(33%, ${node.depth} * var(--json-indent) + var(--space-2))` };
 
   if (node.container === null) {
     const serialized = JSON.stringify(node.value) ?? "null";

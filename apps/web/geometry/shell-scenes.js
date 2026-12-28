@@ -45,7 +45,9 @@ await flow('lanes', 'worker staging timeline cursor hover fleet', async check =>
   await text('Timeline');
   await ready('.timeline-scrub input');
   const wave = { panel: '.timeline-wave', hit: '.timeline-scrub input', text: '.timeline-readout strong' };
-  await check('timeline', { ...wave, typography: '.timeline-anchor, .timeline-readout, .timeline-axis time:first-child' });
+  await check('timeline', { ...wave, typography: '.timeline-anchor, .timeline-readout, .timeline-axis time:first-child' }, () =>
+    getComputedStyle(document.querySelector('.timeline-key')).columnGap === (innerWidth <= 640 ? '4px' : '8px'),
+    'unexpected timeline legend spacing');
   await act('focus', wave.hit);
   await key('Home');
   await key('PageUp');
