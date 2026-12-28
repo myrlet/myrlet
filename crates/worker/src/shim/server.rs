@@ -16,7 +16,7 @@ use super::{ShimRequest, ShimResponse, ShimStatus};
 use crate::adapter::runner::open_append;
 use crate::process_group::{
     group_alive, group_has_other_members, leader_exited, terminate_pinned_group,
-    terminate_process_group, ProcessIdentity, CANCEL_GRACE,
+    terminate_process_group, ProcessIdentity, CANCEL_GRACE, GROUP_SETTLE,
 };
 
 const POLL: Duration = Duration::from_millis(25);
@@ -132,6 +132,14 @@ async fn run(config: Config) -> Result<i32, String> {
     };
     let Some(pgid) = child.id() else {
         let _ = std::fs::remove_file(&config.socket);
+        let _ = child.kill().await;
+        return Ok(1);
+    };
+    // `leader_exited` and `kill(-pgid)` require a positive pid. A wrapped or zero id
+    // would probe the wrong process, so this launch is not a usable Harness.
+    let Some(pid) = i32::try_from(pgid).ok().filter(|pid| *pid > 0) else {
+        let _ = std::fs::remove_file(&config.socket);
+        let _ = child.kill().await;
         return Ok(1);
     };
     let execution_ref = ProcessIdentity::capture(pgid).map_or_else(
@@ -155,15 +163,26 @@ async fn run(config: Config) -> Result<i32, String> {
         tokio::select! {
             biased;
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
+                // A permanently failing listener must not busy-spin ahead of the exit poll.
+                let Ok((stream, _)) = accepted else {
+                    tokio::time::sleep(POLL).await;
+                    if leader_exited(pid) {
+                        break finish_natural(&mut child, pgid).await;
+                    }
+                    continue;
+                };
                 if let Some(code) =
-                    handle_client(stream, &mut stdin, &mut child, pgid, &execution_ref).await
+                    handle_client(stream, &mut stdin, &mut child, pgid, pid, &execution_ref).await
                 {
                     break code;
                 }
+                // `biased` prefers accept, so a reconnecting client must not hide an exit.
+                if leader_exited(pid) {
+                    break finish_natural(&mut child, pgid).await;
+                }
             }
             _ = tokio::time::sleep(POLL) => {
-                if leader_exited(pgid as i32) {
+                if leader_exited(pid) {
                     break finish_natural(&mut child, pgid).await;
                 }
             }
@@ -201,6 +220,7 @@ async fn handle_client(
     stdin: &mut Option<ChildStdin>,
     child: &mut Child,
     pgid: u32,
+    pid: i32,
     execution_ref: &str,
 ) -> Option<i32> {
     let (read, mut write) = stream.into_split();
@@ -232,7 +252,7 @@ async fn handle_client(
                     // Harness is already gone and its captured output still belongs to the
                     // Worker's observation, so report the write as accepted rather than a
                     // start failure. A live Harness that closed stdin still reports an error.
-                    Ok(Err(_)) if leader_exited(pgid as i32) => ShimResponse::ok(),
+                    Ok(Err(_)) if leader_exited(pid) => ShimResponse::ok(),
                     Ok(Err(error)) => {
                         *stdin = None;
                         ShimResponse::error(error.to_string())
@@ -253,9 +273,10 @@ async fn handle_client(
         ShimRequest::Cancel => {
             let termination = terminate_process_group(child, Some(pgid), CANCEL_GRACE).await;
             if termination.leader_exited {
-                while group_alive(Some(pgid)) {
-                    tokio::time::sleep(POLL).await;
-                }
+                // `group_alive` stays true on `EPERM` and can also observe a recycled
+                // PGID. Termination already bounded its own settle; an unbounded wait
+                // here would pin the shim (and `shim.sock`) forever.
+                await_group_settled(pgid).await;
                 exit_code = Some(1);
                 ShimResponse::ok()
             } else {
@@ -263,7 +284,7 @@ async fn handle_client(
             }
         }
         ShimRequest::Status => {
-            if leader_exited(pgid as i32) {
+            if leader_exited(pid) {
                 let code = finish_natural(child, pgid).await;
                 exit_code = Some(code);
                 ShimResponse::status(ShimStatus {
@@ -306,9 +327,7 @@ async fn finish_natural(child: &mut Child, pgid: u32) -> i32 {
         }
         if group_has_other_members(Some(pgid)) == Some(true) {
             let _ = terminate_pinned_group(child, Some(pgid), CANCEL_GRACE, None).await;
-            while group_alive(Some(pgid)) {
-                tokio::time::sleep(POLL).await;
-            }
+            await_group_settled(pgid).await;
             return 1;
         }
     }
@@ -316,10 +335,23 @@ async fn finish_natural(child: &mut Child, pgid: u32) -> i32 {
         Ok(status) => exit_status_code(status),
         Err(_) => 1,
     };
-    while group_alive(Some(pgid)) {
+    // The leader is already reaped, so a probe that never goes false must not pin
+    // the shim. Descendants that outlive this bound are no longer our child group.
+    await_group_settled(pgid).await;
+    code
+}
+
+/// Wait until `live` is false or `budget` elapses. Callers use this anywhere a process-group
+/// probe can stay true without the original group still existing.
+async fn wait_until(mut live: impl FnMut() -> bool, budget: Duration) {
+    let deadline = Instant::now() + budget;
+    while live() && Instant::now() < deadline {
         tokio::time::sleep(POLL).await;
     }
-    code
+}
+
+async fn await_group_settled(pgid: u32) {
+    wait_until(|| group_alive(Some(pgid)), GROUP_SETTLE).await;
 }
 
 #[cfg(unix)]
@@ -328,4 +360,26 @@ fn exit_status_code(status: std::process::ExitStatus) -> i32 {
     status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wait_until;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn stuck_group_probe_cannot_wait_forever() {
+        let started = Instant::now();
+        wait_until(|| true, Duration::from_millis(40)).await;
+        let elapsed = started.elapsed();
+        assert!(elapsed >= Duration::from_millis(40), "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn clear_group_probe_returns_without_burning_the_budget() {
+        let started = Instant::now();
+        wait_until(|| false, Duration::from_secs(30)).await;
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 }

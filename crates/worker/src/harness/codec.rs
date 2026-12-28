@@ -216,7 +216,9 @@ impl RecoveryCodec {
                             let Codec::Acp(codec) = &mut self.codec else {
                                 continue;
                             };
-                            if codec.negotiated(&value).is_ok() {
+                            // A duplicated initialize result must not allocate a second
+                            // session/new id; the real session response would then never match.
+                            if session_request.is_none() && codec.negotiated(&value).is_ok() {
                                 let (session_id, _) = codec.request(
                                     "session/new",
                                     acp::codec::Codec::new_session_params(cwd),
@@ -228,7 +230,7 @@ impl RecoveryCodec {
                             let Codec::Acp(codec) = &mut self.codec else {
                                 continue;
                             };
-                            if codec.opened(&value, cwd).is_some() {
+                            if !*opened && codec.opened(&value, cwd).is_some() {
                                 *opened = true;
                                 if let Some(model) = model.as_deref() {
                                     let Some(session) = codec.session_id().map(str::to_owned)
@@ -253,13 +255,21 @@ impl RecoveryCodec {
                     return events;
                 }
                 if let Some(pending) = *model_request {
-                    if matches!(rpc(record), Rpc::Response { id, result: Ok(_) } if id == pending) {
-                        *model_request = None;
-                        if let (Some(op), Codec::Acp(codec)) = (*startup, &mut self.codec) {
-                            codec.resume_startup(op);
+                    if let Rpc::Response { id, result } = rpc(record) {
+                        if id == pending {
+                            // Only this response is the model gate. An error keeps the
+                            // codec closed; a success resumes the startup prompt.
+                            if result.is_ok() {
+                                *model_request = None;
+                                if let (Some(op), Codec::Acp(codec)) = (*startup, &mut self.codec) {
+                                    codec.resume_startup(op);
+                                }
+                            }
+                            return Vec::new();
                         }
                     }
-                    return Vec::new();
+                    // A session update persisted before set_model's ack is not the ack.
+                    // Dropping it used to discard the only copy of that observation.
                 }
                 if startup.is_some() {
                     return self.codec.decode_value(record).events;
@@ -365,13 +375,19 @@ pub(super) fn rpc(record: &Value) -> Rpc<'_> {
 /// Skip ahead into a fresh range on each restart, keeping integer IDs exact in JS.
 /// Do not let an implausibly large response ID exhaust the native counter.
 pub(super) fn recovered_id_base(observed: i64) -> i64 {
-    let gap = (uuid::Uuid::new_v4().as_u128() & ((1 << 40) - 1)) as i64 + (1 << 20);
-    observed.min(1 << 52) + gap
+    // A negative or huge replayed id must not overflow the addition (debug panic) or
+    // leave the exact-integer range JSON-RPC peers implemented in JS can address.
+    let observed = observed.clamp(0, 1 << 52);
+    let entropy = (uuid::Uuid::new_v4().as_u128() & ((1 << 40) - 1)) as i64;
+    let gap = entropy.saturating_add(1 << 20);
+    observed.saturating_add(gap)
 }
 
 /// Frame one JSON-RPC 2.0 request, advancing the codec's monotone request id.
 pub(super) fn rpc_request(next_id: &mut i64, method: &str, params: Value) -> (i64, Vec<u8>) {
-    *next_id += 1;
+    // Wrapping to a negative id would collide with nothing we allocated, but it panics
+    // in debug and is not a JSON number every peer accepts. Stay on the last id instead.
+    *next_id = next_id.saturating_add(1);
     let id = *next_id;
     let record =
         serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -532,6 +548,69 @@ mod tests {
         ] {
             assert!(matches!(rpc(&ignored), Rpc::Ignored), "{ignored}");
         }
+    }
+
+    #[test]
+    fn recovered_ids_stay_in_range_for_extreme_observed_bases() {
+        for observed in [i64::MIN, -1, 0, 12, 1 << 52, i64::MAX] {
+            let next = recovered_id_base(observed);
+            assert!(next > 0, "{observed} -> {next}");
+            assert!(next < 1 << 53, "{observed} -> {next}");
+            assert!(next > observed.clamp(0, 1 << 52));
+        }
+    }
+
+    #[test]
+    fn rpc_request_does_not_panic_when_the_id_space_is_exhausted() {
+        let mut next = i64::MAX;
+        let (id, bytes) = rpc_request(&mut next, "session/prompt", json!({}));
+        assert_eq!(id, i64::MAX);
+        assert_eq!(next, i64::MAX);
+        let line = std::str::from_utf8(&bytes).expect("utf-8 frame");
+        assert!(line.ends_with('\n'));
+        let value: Value = serde_json::from_str(line.trim_end()).expect("json");
+        assert_eq!(value["id"], json!(id));
+    }
+
+    #[test]
+    fn duplicate_acp_handshake_results_do_not_desynchronize_the_session() {
+        let mut replay = RecoveryCodec::new(HarnessKind::Acp, Path::new("."), None, None);
+        let init = json!({"id":1,"result":{"protocolVersion":1}});
+        let session = json!({"id":2,"result":{"sessionId":"s"}});
+        replay.decode(&init);
+        replay.decode(&init);
+        replay.decode(&session);
+        replay.decode(&session);
+        replay.decode(&init);
+        let mut live = replay.into_codec().expect("one session");
+        assert!(live.encode(1, &Command::Prompt("next".into())).is_some());
+    }
+
+    #[test]
+    fn records_before_the_model_ack_do_not_consume_the_model_gate() {
+        let mut replay =
+            RecoveryCodec::new(HarnessKind::Acp, Path::new("."), Some("model"), Some(7));
+        replay.decode(&json!({"id":1,"result":{"protocolVersion":1}}));
+        replay.decode(&json!({"id":2,"result":{"sessionId":"s"}}));
+        let early = replay.decode(&json!({"method":"session/update","params":{
+            "sessionId":"s",
+            "update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"early"}}
+        }}));
+        assert!(early.is_empty(), "the prompt is not open before set_model");
+        assert!(replay
+            .decode(&json!({"id":99,"result":{"stopReason":"end_turn"}}))
+            .is_empty());
+        replay.decode(&json!({"id":3,"result":{}}));
+        let mut live = replay.into_codec().expect("model confirmed");
+        let finished = live.decode_value(&json!({"id":4,"result":{"stopReason":"end_turn"}}));
+        assert!(finished
+            .events
+            .iter()
+            .any(|event| matches!(event, Native::Response { op: 7, .. })));
+        assert_eq!(
+            finished.events.last(),
+            Some(&Native::Settled { interrupted: false })
+        );
     }
 
     #[test]
