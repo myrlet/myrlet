@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { HubApiError } from "../api/http";
 import { SettingsWorkbenchNavContext } from "../shared/ui/SettingsDialog";
 import { deferred } from "../test/fixtures";
 import { AdminAccessPanel } from "./AdminAccessPanel";
@@ -177,7 +178,7 @@ describe("AdminAccessPanel", () => {
     expect(await screen.findByText("adm_ro1")).toBeTruthy();
     expect(screen.getByText("CI observer")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Credential tier"), { target: { value: "readonly" } });
+    fireEvent.click(screen.getByRole("radio", { name: "readonly" }));
     fireEvent.change(screen.getByPlaceholderText("e.g. MacBook Air"), { target: { value: "x".repeat(65) } });
     expect(screen.getByRole("alert").textContent).toContain("64 UTF-8 bytes");
     expect((screen.getByRole("button", { name: /issue credential/i }) as HTMLButtonElement).disabled).toBe(true);
@@ -192,5 +193,71 @@ describe("AdminAccessPanel", () => {
     expect(loginCmd.textContent).not.toContain("super-secret-token");
     fireEvent.click(screen.getByRole("button", { name: /copy login command/i }));
     expect(onCopyText).toHaveBeenCalledWith("CLI login command", "myrlet login --hub-url https://hub.example.test");
+  });
+
+  it("distinguishes read-only inspection from permission loss without a false empty state", async () => {
+    const hub = client();
+    const panel = (revision: number) => <AdminAccessPanel open onClose={vi.fn()} client={hub as never}
+      canManage={revision > 0} revision={revision} />;
+    const { rerender } = render(panel(0));
+    await screen.findByText("adm_1");
+    expect(screen.getByRole("status").textContent).toContain("Read only");
+    expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
+    hub.listAdminCredentials.mockRejectedValueOnce(new HubApiError(403, "Forbidden", "Denied"));
+    rerender(panel(1));
+    await screen.findByRole("alert");
+    expect(screen.queryByText("adm_1")).toBeNull();
+    expect(screen.queryByRole("form")).toBeNull();
+    expect(screen.queryByText("No CLI credential is issued.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Admin access" }));
+    expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
+  });
+
+  it("ignores a late issuance across close and reopen with the same client", async () => {
+    const late = deferred<{ credentialId: string; credential: string }>();
+    const current = deferred<{ credentialId: string; credential: string }>();
+    const hub = client({ issueAdminCredential: vi.fn().mockReturnValueOnce(late.promise).mockReturnValueOnce(current.promise) });
+    const panel = (open: boolean) => <AdminAccessPanel open={open} onClose={vi.fn()} client={hub as never} />;
+    const { rerender } = render(panel(true));
+    await screen.findByText("adm_1");
+    fireEvent.click(screen.getByRole("button", { name: "Issue credential" }));
+    rerender(panel(false));
+    rerender(panel(true));
+    await screen.findByText("adm_1");
+    fireEvent.click(screen.getByRole("button", { name: "Issue credential" }));
+    await act(async () => late.resolve({ credentialId: "old", credential: "old sample" }));
+    expect(screen.queryByTestId("issued-admin-credential")).toBeNull();
+    await act(async () => current.resolve({ credentialId: "new", credential: "new sample" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Copy credential" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stored it" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Issue credential" })));
+  });
+
+  it("does not report successful copying when only dispatch to the workspace is known", async () => {
+    const onCopyText = vi.fn();
+    render(<AdminAccessPanel open onClose={vi.fn()} client={client() as never} onCopyText={onCopyText} />);
+    await screen.findByText("adm_1");
+    fireEvent.click(screen.getByRole("button", { name: "Issue credential" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy credential" }));
+    expect(onCopyText).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Copied")).toBeNull();
+  });
+
+  it("clears sensitive rows and rejects a late list after a write loses authorization", async () => {
+    const stale = deferred<{ credentials: { credentialId: string; createdAtMs: number }[] }>();
+    const hub = client({ revokeAdminCredential: vi.fn().mockRejectedValue(new HubApiError(401, "Unauthorized", "Expired")) });
+    render(<AdminAccessPanel open onClose={vi.fn()} client={hub as never} />);
+    await screen.findByText("adm_1");
+    fireEvent.click(screen.getByRole("button", { name: "Issue credential" }));
+    await screen.findByTestId("issued-admin-credential");
+    hub.listAdminCredentials.mockReturnValueOnce(stale.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Admin access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    await screen.findByRole("alert");
+    await act(async () => stale.resolve({ credentials: [{ credentialId: "adm_1", createdAtMs: 1 }] }));
+    expect(screen.queryByTestId("issued-admin-credential")).toBeNull();
+    expect(screen.queryByText("adm_1")).toBeNull();
+    expect(screen.queryByRole("form")).toBeNull();
   });
 });

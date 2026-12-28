@@ -100,9 +100,11 @@
   align-items: center;
   padding-inline-end: var(--space-2);
 }
+.inbox-marker-error { grid-column: 1 / -1; margin: 0 var(--space-3) var(--space-2); flex-wrap: wrap; }
+.inbox-quick-read[aria-disabled] { cursor: default; color: var(--text-muted); }
 .inbox-quick-read { width: var(--control-default); height: var(--control-default); }
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-  .inbox-item:not(:hover, :focus-within) .inbox-quick-read { opacity: 0; pointer-events: none; }
+  .inbox-item:not(:hover, :focus-within) .inbox-quick-read:not([aria-busy]) { opacity: 0; pointer-events: none; }
 }
 .inbox-content { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
 @media (prefers-reduced-motion: no-preference) {
@@ -144,15 +146,13 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
   padding-inline: var(--surface-inline-inset);
   border-bottom: 1px solid var(--border-subtle);
-  overflow-x: auto;
-  scrollbar-width: none;
 }
-.inbox-triage::-webkit-scrollbar { display: none; }
 .inbox-triage button {
-  min-width: calc(2 * var(--space-6));
+  min-width: var(--workbench-control-min);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -185,6 +185,7 @@
   border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
+.inbox-decision-meta { overflow-wrap: anywhere; }
 .inbox-decision-receipt { gap: var(--space-1); background: var(--bg-well); }
 .inbox-choice-list { display: flex; flex-direction: column; gap: var(--space-2); }
 .inbox-choice-btn {
@@ -224,8 +225,12 @@
 @media (hover: hover) and (pointer: fine) and (min-width: 640px) and (not (any-pointer: coarse)) {
   .inbox-row { padding-block: var(--space-2); gap: var(--space-1); }
 }
+@container reader (max-width: 420px) {
+  .inbox-triage:has(:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .inbox-triage button { flex-wrap: wrap; }
+}
 @container reader (max-width: 380px) {
-  .inbox-triage { gap: var(--space-3); }
+  .inbox-triage { column-gap: var(--space-2); }
   .inbox-byline { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 }
 }

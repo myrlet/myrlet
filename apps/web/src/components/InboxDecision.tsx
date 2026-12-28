@@ -48,7 +48,7 @@ export function InboxDecision({ message, form, drafts, disabled, submitting, err
   const writing = draft.custom || !decision.choices.length;
   const text = draft.text.trim();
   const payload: AnswerInboxRequest | null = writing ? text ? { text } : null : draft.choice ? { choiceId: draft.choice } : null;
-  return <form ref={form} className="inbox-decision-form" aria-label="Decision request" onSubmit={event => {
+  return <form ref={form} className="inbox-decision-form" aria-label="Decision request" aria-busy={submitting || undefined} onSubmit={event => {
     event.preventDefault();
     if (!disabled && payload) onAnswer(payload);
   }}>

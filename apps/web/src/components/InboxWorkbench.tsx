@@ -141,9 +141,15 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   // Keep the expanded row anchored across insertions and pending-to-answered reordering.
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const focusNext = useRef(false);
+  const quickRead = useRef<HTMLButtonElement | null>(null);
   useLayoutEffect(() => {
     const port = list.current;
     const button = port?.querySelector<HTMLButtonElement>('[data-message][aria-current="true"]');
+    // In Unread, a successful quick action can remove its own focused row.
+    if (quickRead.current && !quickRead.current.isConnected) {
+      if (document.activeElement === document.body) focusNext.current = true;
+      quickRead.current = null;
+    }
     if (focusNext.current) {
       focusNext.current = false;
       (button ?? filtersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]'))?.focus({ preventScroll: true });
@@ -170,6 +176,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     const older = new Set(loaded.slice(last + 1).map(m => m.id));
     const next = visible.find(row => older.has(row.message.id));
     if (next) select(next.message.id, false, true);
+    else if (!pending.button.isConnected) filtersRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus();
   }, [loading, loaded]);
 
   const activeQuestion = current?.state === "Pending" && current.message.id === open ? current.preview : undefined;
@@ -265,6 +272,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
         const name = worker ? workerLabel(worker) : `Worker ${senderWorkerId.slice(-5)}`;
         const unread = message.readAtMs === null;
         const decision = decisionAction?.id === id ? decisionAction : null;
+        const markerError = marker?.id === id && marker.read === unread && marker.error;
         return <div key={id} className="inbox-item" data-open={expanded || undefined} data-state={state}>
           <button type="button" className="inbox-row" data-message="" data-unread={unread || undefined}
             aria-current={current?.message.id === id || undefined} aria-expanded={expanded} aria-controls={expanded ? contentId : undefined} tabIndex={current?.message.id === id ? 0 : -1}
@@ -279,18 +287,26 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
             </span>
             {!expanded && <span className="inbox-preview"><span className="inbox-task-short">#{taskId.slice(-6)}</span> {preview}</span>}
           </button>
-          {!expanded && canWrite && (
+          {!expanded && !readOnly && connected && (
             <button
               type="button"
               className="icon-button inbox-quick-read"
-              aria-busy={busy && marker?.id === id || undefined}
+              aria-disabled={busy || undefined}
+              aria-busy={marker?.id === id && !marker.error || undefined}
               aria-label={unread ? "Quick mark as read" : "Quick mark as unread"}
               title={`${unread ? "Mark as read" : "Mark as unread"} for all operators`}
-              onClick={() => void toggleRead(message)}
+              onClick={event => {
+                if (!canWrite) return;
+                if (filter === "Unread") quickRead.current = event.currentTarget;
+                void toggleRead(message);
+              }}
             >
               {unread ? <MailOpen size={14} aria-hidden /> : <Mail size={14} aria-hidden />}
             </button>
           )}
+          {markerError && <p className="inbox-marker-error alert alert-error" role="alert">{markerError}
+            <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
+          </p>}
           {expanded && <article id={contentId} className="inbox-content" aria-label="Message content">
             <MarkdownText compactGitHubLinks markdown={markdown} />
             <div className="inbox-source">
@@ -320,13 +336,10 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                   <div><dt>Shared status</dt><dd>{message.readAtMs === null ? "Unread" : `Read ${formatTimestamp(message.readAtMs)}`}</dd></div>
                 </dl>
               </Popover>
-              <button type="button" className="icon-button" disabled={!canWrite} aria-busy={busy && marker?.id === id || undefined}
+              <button type="button" className="icon-button" disabled={!canWrite} aria-busy={marker?.id === id && !marker.error || undefined}
                 aria-label={unread ? "Mark as read" : "Mark as unread"} title={`${unread ? "Mark as read" : "Mark as unread"} for all operators`}
                 onClick={() => void toggleRead(message)}>{unread ? <MailOpen size={15} /> : <Mail size={15} />}</button>
             </div>
-            {marker?.id === id && marker.read === unread && marker.error && <p className="alert alert-error" role="alert">{marker.error}
-              <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
-            </p>}
             {message.decision && (
               readOnly && !message.answer && message.withdrawnAtMs == null ? (
                 <div className="inbox-decision-receipt" role="status">
@@ -357,7 +370,8 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
         <p className="inbox-empty" role="status">
           {findOlder ? filter === "Unread" ? "Finding unread messages…" : "Finding messages…"
             : filter === "Unread" ? hasMore ? "No unread messages here" : "No unread messages"
-            : filter === "Pending" ? "No pending decisions here" : "No messages yet"}
+            : filter === "Pending" ? "No pending decisions here"
+            : filter !== "All" || taskFilter ? "No matching messages here" : "No messages yet"}
         </p>
       ))}
       {error === "more" && <p role="alert" className="text-muted">Could not load older messages.</p>}

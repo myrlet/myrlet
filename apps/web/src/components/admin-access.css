@@ -1,0 +1,33 @@
+@layer components {
+.admin-access { overflow-wrap: anywhere; }
+.admin-access .settings-hint { margin-inline: 0; font-size: var(--type-fact); }
+.credential-tier { min-width: 0; flex-basis: 100%; }
+.credential-tier > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-block: var(--space-1);
+}
+.credential-tier label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+  min-height: var(--workbench-control-min);
+  font-size: var(--type-fact);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.credential-tier input { accent-color: var(--accent); }
+.credential-tier label:has(:enabled):hover { background: var(--bg-hover); }
+.credential-tier label:has(:checked) { background: var(--bg-selected); color: var(--accent); border-color: var(--accent); }
+.credential-tier label:has(:disabled) { cursor: default; color: var(--text-muted); }
+.admin-access .settings-row { flex-wrap: wrap; gap: var(--space-2); }
+.admin-access .settings-row .settings-row-body { flex: 1 1 24ch; }
+.admin-access .settings-row-name { font-size: var(--type-fact); }
+.admin-access .settings-row-confirm { justify-content: end; margin-inline-start: auto; }
+.admin-access .settings-row > button { margin-inline-start: auto; }
+}

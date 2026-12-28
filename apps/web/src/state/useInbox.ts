@@ -43,6 +43,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   const [pinned, pin] = useState<InboxMessage>();
   const [mutationRevision, setMutationRevision] = useState(0);
   const write = useRef<AbortController | null>(null);
+  const summaryRequest = useRef<AbortController | null>(null);
   const request = useRef<{ controller: AbortController; again: boolean } | null>(null);
 
   function commitDecision(updated: InboxMessage, controller: AbortController) {
@@ -82,7 +83,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       return true;
     }
     if (cause.status === 403) {
-      // A late response from before the denial must not restore message text.
+      // A late response from before the denial must not restore message text or counts.
+      summaryRequest.current?.abort();
       request.current?.controller.abort();
       write.current?.abort();
       request.current = null;
@@ -101,7 +103,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }, [client, failSession]);
 
   const load = useCallback(async (more = false, untilUnread = false) => {
-    if (!client) return;
+    if (!client || (more && latest.current?.nextCursor == null)) return;
     if (request.current) {
       if (!more) request.current.again = true;
       return;
@@ -120,17 +122,21 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       try {
         // A new message can push the last visible row onto another page.
         // Use opaque cursors, including when a byte-limited page is short.
+        const cursors = new Set<string>();
         let limit: number | undefined = more && untilUnread ? 50 : undefined;
         do {
           const next = await client.listInbox(cursor, read.controller.signal, limit);
           if (read.controller.signal.aborted) return;
-          messages.push(...next.messages);
-          const previousCursor = cursor;
+          if (cursor !== null) cursors.add(cursor);
           cursor = next.nextCursor;
+          if (cursor !== null && (!next.messages.length || cursors.has(cursor))) {
+            throw new Error("Inbox cursor did not advance");
+          }
+          messages.push(...next.messages);
           // An explicit Unread filter can follow a confirmed match across many
           // pages. Keep the normal list contiguous and avoid restarting the scan.
-          if (more && untilUnread && expanded.current && cursor && cursor !== previousCursor &&
-              next.messages.length && next.messages.every(message => message.readAtMs !== null)) continue;
+          if (more && untilUnread && expanded.current && cursor &&
+              next.messages.every(message => message.readAtMs !== null)) continue;
           // A change in page boundaries can move the old tail into the middle of a page.
           // Retain the full page so its continuation never skips a message.
           if (!prior || !tail || !next.messages.length || !expanded.current ||
@@ -150,14 +156,16 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
         latest.current = { client, messages, nextCursor: cursor, version: Symbol() };
         setPage(latest.current);
         if (!write.current && !read.again) {
-          // Retire failed writes once another operator changes the shared marker.
-          setMarker(attempt => attempt?.error && messages.some(message =>
-            message.id === attempt.id && (message.readAtMs === null) === attempt.read) ? attempt : null);
+          // Absence from the page proves nothing about a pinned message.
+          setMarker(attempt => attempt?.error && !messages.some(message =>
+            message.id === attempt.id && (message.readAtMs !== null) === attempt.read) ? attempt : null);
         }
         setError(null);
       } catch (cause) {
         if (read.controller.signal.aborted) return;
         if (rejected(cause)) return;
+        // Do not leave the entire Inbox busy if the post-write read failed.
+        if (!write.current && !read.again) setMarker(attempt => attempt?.error ? attempt : null);
         setError(more && latest.current ? "more" : "refresh");
       }
       more = false;
@@ -171,8 +179,9 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     if (!write.current) void load();
   }, [load, revision]);
 
+  const pendingWrite = (marker && !marker.error) || (decisionAction && !decisionAction.error);
   async function toggleRead(message: InboxMessage) {
-    if (!client || write.current || (marker && !marker.error)) return;
+    if (!client || write.current || pendingWrite) return;
     const read = message.readAtMs === null;
     // getRandomValues is also available when a local Hub is served over HTTP.
     const key = marker?.id === message.id && marker.read === read
@@ -199,7 +208,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }
 
   async function answerMessage(message: InboxMessage, payload: AnswerInboxRequest): Promise<boolean> {
-    if (!client || write.current || (decisionAction && !decisionAction.error)) return false;
+    if (!client || write.current || pendingWrite) return false;
     const payloadKey = payload.choiceId != null ? `choice:${payload.choiceId}` : `text:${payload.text ?? ""}`;
     const key =
       decisionAction?.id === message.id &&
@@ -233,7 +242,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }
 
   async function withdrawMessage(message: InboxMessage): Promise<boolean> {
-    if (!client || write.current || (decisionAction && !decisionAction.error)) return false;
+    if (!client || write.current || pendingWrite) return false;
     const key =
       decisionAction?.id === message.id && decisionAction.kind === "withdraw"
         ? decisionAction.key
@@ -277,6 +286,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     const controller = new AbortController();
     client.getInboxMessage(missing, controller.signal).then(message => {
       if (controller.signal.aborted || message.id !== missing) return;
+      setMarker(attempt => attempt?.error && attempt.id === missing &&
+        (message.readAtMs !== null) === attempt.read ? null : attempt);
       // Decisions resolve once. A stale point read cannot undo a confirmed receipt.
       pin(current => current?.id === missing && (current.answer || current.withdrawnAtMs != null)
         && !message.answer && message.withdrawnAtMs == null ? current : message);
@@ -285,7 +296,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     });
     return () => controller.abort();
   }, [client, missing, hasVisible, rejected, revision, mutationRevision]);
-  const unreadHere = visible?.messages.some(message => message.readAtMs === null) ?? false;
+  const messages = visible && missing && pinned?.id === missing ? [pinned, ...visible.messages] : visible?.messages ?? [];
+  const unreadHere = messages.some(message => message.readAtMs === null);
   const [olderUnread, setOlderUnread] = useState<{ client: HubClient; version?: symbol } | null>(null);
   const [summaryStatus, setSummaryStatus] = useState<"unknown" | "available" | "unavailable">("unknown");
 
@@ -297,18 +309,22 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     }
     const controller = new AbortController();
     const { signal } = controller;
+    summaryRequest.current = controller;
     async function loadSummary(activeClient: HubClient) {
       const map = new Map<string, InboxTaskSummary>();
       let cursor: string | null = null;
       try {
+        const cursors = new Set<string>();
         while (!signal.aborted) {
           const next = await activeClient.getInboxSummary(cursor, signal, 100);
           if (signal.aborted) return;
           for (const entry of next.tasks) {
             map.set(entry.taskId, entry);
           }
-          if (!next.nextCursor || next.nextCursor === cursor || !next.tasks.length) break;
+          if (!next.nextCursor) break;
+          if (!next.tasks.length || cursors.has(next.nextCursor)) throw new Error("Summary cursor did not advance");
           cursor = next.nextCursor;
+          cursors.add(cursor);
         }
         if (!signal.aborted) {
           setSummaryByTask(map);
@@ -335,7 +351,9 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     const { signal } = controller;
     async function check(source: LoadedInbox, cursor: string) {
       try {
+        const cursors = new Set<string>();
         while (!signal.aborted) {
+          cursors.add(cursor);
           const next = await source.client.listInbox(cursor, signal, 50);
           if (signal.aborted) return;
           if (next.messages.some(message => message.readAtMs === null)) {
@@ -346,7 +364,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
             setOlderUnread(null);
             return;
           }
-          if (!next.messages.length || next.nextCursor === cursor) return;
+          if (!next.messages.length || cursors.has(next.nextCursor)) return;
           cursor = next.nextCursor;
         }
       } catch (cause) {
@@ -360,24 +378,24 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
 
   const summaryAvailable = summaryStatus === "available";
   const summaryHasPending = Array.from(summaryByTask.values()).some((entry) => entry.pendingDecisionCount > 0);
-  const summaryHasUnread = Array.from(summaryByTask.values()).some(
-    (entry) => entry.unreadNoticeCount > 0 || entry.pendingDecisionCount > 0,
-  );
+  // Pending is independent of the shared marker. Only notices have summary
+  // read counts; use actual readAtMs for all loaded decisions, including pins.
+  const summaryHasUnread = Array.from(summaryByTask.values()).some(entry => entry.unreadNoticeCount > 0);
   const hasPendingDecisions =
     summaryHasPending ||
-    (visible?.messages.some((m) => Boolean(m.decision) && !m.answer && m.withdrawnAtMs == null) ?? false);
+    messages.some(m => m.decision && !m.answer && m.withdrawnAtMs == null);
   const hasUnread = summaryAvailable
-    ? unreadHere || summaryHasUnread
+    ? unreadHere || (visible?.nextCursor !== null && summaryHasUnread)
     : unreadHere || (!!visible?.nextCursor && olderUnread?.client === client);
   const olderMatch = summaryAvailable
-    ? !unreadHere && summaryHasUnread
+    ? !unreadHere && !!visible?.nextCursor && summaryHasUnread
     : !!visible && olderUnread?.version === visible.version;
   return {
     hasUnread,
     hasPendingDecisions,
     summaryByTask,
     olderMatch,
-    messages: visible && missing && pinned?.id === missing ? [pinned, ...visible.messages] : visible?.messages ?? [],
+    messages,
     hasMore: visible?.nextCursor != null,
     loading,
     error,

@@ -128,6 +128,36 @@ describe("image preview ownership", () => {
     return { ...view, element, artifacts, preview, getTaskArtifact, createObjectURL, revokeObjectURL };
   }
 
+  it("keeps preview and keyboard return next to the initiating file", async () => {
+    const view = gallery();
+    view.getTaskArtifact.mockResolvedValue(new Blob(["a"]));
+    const trigger = screen.getByRole("button", { name: "Preview a.png" });
+    trigger.focus();
+    view.preview("a");
+    const image = await screen.findByRole("img", { name: "a.png" });
+    expect(image.closest("li")).toBe(trigger.closest("li"));
+    const close = screen.getByRole("button", { name: "Close image preview" });
+    close.focus();
+    fireEvent.click(close);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("does not save a late download after replacement or leave another file busy", async () => {
+    const view = gallery();
+    const late = deferred<Blob>();
+    view.getTaskArtifact.mockReturnValueOnce(late.promise);
+    const download = screen.getByRole("button", { name: "Download a.png" });
+    fireEvent.click(download);
+    fireEvent.click(download);
+    expect(view.getTaskArtifact).toHaveBeenCalledTimes(1);
+    expect(download.getAttribute("aria-busy")).toBe("true");
+    view.rerender(view.element("first", [{ ...view.artifacts[0], sha256: "a".repeat(64) }, view.artifacts[1]]));
+    expect(view.getTaskArtifact.mock.calls[0][2]?.aborted).toBe(true);
+    expect(screen.getByRole("button", { name: "Download b.png" }).hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => late.resolve(new Blob(["a"])));
+    expect(view.createObjectURL).not.toHaveBeenCalled();
+  });
+
   it("ignores superseded errors and late bytes without clearing the current preview", async () => {
     const view = gallery();
     const first = deferred<Blob>();

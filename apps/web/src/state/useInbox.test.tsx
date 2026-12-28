@@ -306,3 +306,96 @@ it("follows an older unread match without skipping intervening rows or restartin
   expect(result.current.hasMore).toBe(true);
   expect(read.mock.calls.map(call => call[0])).toEqual([null, "b", "c", "b", "c"]);
 });
+
+it("keeps read decisions out of unread counts and follows notice-only summary pages", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const read = vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [{ ...older, readAtMs: 1 }], nextCursor: "older" });
+  const pending = { taskId: older.taskId, pendingDecisionCount: 1, unreadNoticeCount: 0 };
+  const summary = vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [pending], nextCursor: null });
+  const { result, rerender } = mount(client);
+  await waitFor(() => expect(result.current.summaryByTask.size).toBe(1));
+  expect(result.current.hasPendingDecisions).toBe(true);
+  expect(result.current.hasUnread).toBe(false);
+  expect(result.current.olderMatch).toBe(false);
+  summary.mockResolvedValueOnce({ tasks: [pending], nextCursor: "next" })
+    .mockResolvedValueOnce({ tasks: [{ taskId: "z", pendingDecisionCount: 0, unreadNoticeCount: 1 }], nextCursor: null });
+  rerender({ session: client, revision: 1 });
+  await waitFor(() => expect(result.current.olderMatch).toBe(true));
+  expect(result.current.hasUnread).toBe(true);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("includes an unread pinned receipt even when all ordinary rows are read", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "getInboxMessage").mockResolvedValue(answered);
+  const { result } = mountPinned(client);
+  vi.mocked(client.listInbox).mockResolvedValue({ messages: [{ ...message("a"), readAtMs: 1 }], nextCursor: "older" });
+  await waitFor(() => expect(result.current.messages[0]).toEqual(answered));
+  await act(() => result.current.load());
+  expect(result.current.hasUnread).toBe(true);
+});
+
+it("keeps the last good page on a stalled cursor and never restarts at the end", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  const read = vi.spyOn(client, "listInbox").mockResolvedValueOnce(page("a", "more"))
+    .mockResolvedValueOnce(page("b", "more")).mockResolvedValue(page("b"));
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.hasMore).toBe(true));
+  await act(() => result.current.load(true));
+  expect(result.current.error).toBe("more");
+  expect(result.current.messages.map(m => m.id)).toEqual(["a"]);
+  await act(() => result.current.load(true));
+  await act(() => result.current.load(true));
+  expect(read.mock.calls.map(call => call[0])).toEqual([null, "more", "more"]);
+  expect(result.current.messages.map(m => m.id)).toEqual(["a", "b"]);
+});
+
+it("serializes quick read and answer through reconciliation and releases busy after a failed refresh", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const refresh = deferred<InboxPage>();
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  vi.spyOn(client, "listInbox").mockResolvedValueOnce({ messages: [older], nextCursor: null })
+    .mockReturnValueOnce(refresh.promise).mockResolvedValue({ messages: [answered], nextCursor: null });
+  vi.spyOn(client, "setInboxRead").mockResolvedValue({ ...older, readAtMs: 1 });
+  const send = vi.spyOn(client, "answerInboxMessage").mockResolvedValue(answered);
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.messages).toHaveLength(1));
+  await act(() => result.current.toggleRead(older));
+  await act(async () => { expect(await result.current.answerMessage(older, { text: "yes" })).toBe(false); });
+  expect(send).not.toHaveBeenCalled();
+  await act(async () => refresh.reject(new Error("refresh failed")));
+  expect(result.current.marker).toBeNull();
+  expect(result.current.error).toBe("refresh");
+  await act(async () => { expect(await result.current.answerMessage(older, { text: "yes" })).toBe(true); });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("does not repopulate summary counts from a read that predates a denial", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const counts = deferred<Awaited<ReturnType<HubClient["getInboxSummary"]>>>();
+  vi.spyOn(client, "getInboxSummary").mockReturnValue(counts.promise);
+  vi.spyOn(client, "listInbox").mockRejectedValue(new HubApiError(403, "Forbidden", "Denied"));
+  const { result } = mount(client);
+  await waitFor(() => expect(result.current.error).toBe("refresh"));
+  await act(async () => counts.resolve({ tasks: [{ taskId: "a", pendingDecisionCount: 1, unreadNoticeCount: 1 }], nextCursor: null }));
+  expect(result.current.summaryByTask.size).toBe(0);
+  expect(result.current.hasUnread).toBe(false);
+  expect(result.current.hasPendingDecisions).toBe(false);
+});
+
+it("keeps a failed pinned marker retry key until a point read confirms the change", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const point = vi.spyOn(client, "getInboxMessage").mockResolvedValue(older);
+  const write = vi.spyOn(client, "setInboxRead").mockRejectedValue(new Error("lost response"));
+  const { result, rerender } = mountPinned(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+  await act(() => result.current.toggleRead(older));
+  expect(result.current.marker?.error).toBeTruthy();
+  await act(() => result.current.toggleRead(older));
+  expect(write.mock.calls[1][2]).toBe(write.mock.calls[0][2]);
+  point.mockResolvedValue({ ...older, readAtMs: 4 });
+  rerender(1);
+  await waitFor(() => expect(result.current.messages[0].readAtMs).toBe(4));
+  expect(result.current.marker).toBeNull();
+});
