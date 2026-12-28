@@ -78,11 +78,11 @@ await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied cop
     !document.querySelector('.activity-io-copy').innerText.includes('Copied'), 'stream payload or notice changed');
 });
 
-await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async check => {
+await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll diffLine', async check => {
   await load('long');
   await check('groupTitle', { panel: stage, cards: 6, hit: card('job0') }, () => {
     const name = document.querySelector('[data-task-id=job0] :is(.triage-title,.atlas-compact-title)');
-    if (!(name?.title.length > 900)) return false;
+    if (!(name?.title.length > 900 && name.title.includes('核对🧑‍💻'))) return false;
     if (document.querySelector('.atlas-compact-list')) return true;
     const title = document.querySelector('.atlas-group-title');
     const box = title.getBoundingClientRect();
@@ -100,11 +100,34 @@ await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async
   }, 'inspector name unbounded or long parameter missing');
   await click(overviewTab);
   await ready('.bench-result table');
-  await check('resultTable', { panel: ['.bench-result', '.bench-result .result-table-scroll'], hit: close }, () => {
+  await check('resultTable', {
+    panel: ['.bench-result', '.bench-result .result-table-scroll:first-of-type', '.bench-result pre', '.output-files'],
+    hit: close, typography: '.bench-file small',
+  }, () => {
     const title = document.querySelector('.bench-context h2');
+    const wide = document.querySelector('.bench-result .result-wide-table').parentElement;
+    const file = document.querySelector('.bench-file span');
     return title.title.length > 900 && document.querySelector('.bench-result td').textContent.length === 640 &&
+      wide.querySelectorAll('td').length === 16 &&
+      (wide.scrollWidth <= wide.clientWidth + 1 || (wide.tabIndex === 0 && getComputedStyle(wide).overflowX === 'auto')) &&
+      document.querySelector('.bench-result pre code').textContent.trim().length === 4096 &&
+      new TextEncoder().encode(file.textContent).length === 255 && file.clientWidth > 0 && file.closest('button').title.includes(file.textContent) &&
       document.querySelector('.bench-facts').getBoundingClientRect().bottom <= document.querySelector('.bench-split').getBoundingClientRect().bottom;
-  }, 'task facts pushed out of reader or long SHA missing');
+  }, 'missing task facts, table cells, code or full artifact name');
+  await btn('Task actions');
+  await text('Inspect raw JSON');
+  await ready('.json-tree');
+  await page.evaluate(() => {
+    const key = [...document.querySelectorAll('.json-key')].find(el => el.textContent.length > 640);
+    key?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  });
+  await check('rawJson', { panel: ['.task-sheet', '.json-tree'], hit: [button('Close Raw JSON'), '.json-controls button'] }, () => {
+    const leaf = [...document.querySelectorAll('.json-string')].find(el => el.textContent.includes('deep-leaf'));
+    const key = [...document.querySelectorAll('.json-key')].find(el => el.textContent.length > 640);
+    return leaf?.clientWidth >= document.querySelector('.json-tree').clientWidth / 4 &&
+      leaf.scrollWidth <= leaf.clientWidth + 1 && key && key.scrollWidth <= key.clientWidth + 1;
+  }, 'deep JSON value squeezed or long key missing');
+  await dismiss('.task-sheet');
   await key('Escape');
   await gone('.task-workbench');
   await openSpaceChat();
@@ -133,6 +156,14 @@ await flow('long', 'groupTitle toolName resultTable longChat boardScroll', async
   await check('boardScroll', { panel: [drawer, '.docs-reader'], hit: [button('Revisions'), close] }, () => {
     const scroll = document.querySelector('.docs-reader .result-table-scroll');
     if (innerWidth <= 768 && !(window.drawerEntryWidth <= innerWidth + 1 && Math.abs(window.drawerEntryLeft) <= 1)) return false;
-    return scroll.querySelectorAll('td').length === 2 && (scroll.scrollWidth <= scroll.clientWidth + 1 || getComputedStyle(scroll).overflowX === 'auto');
+    const wide = document.querySelector('.docs-reader .result-wide-table').parentElement;
+    const code = document.querySelector('.docs-reader pre');
+    return scroll.querySelectorAll('td').length === 2 && (scroll.scrollWidth <= scroll.clientWidth + 1 || getComputedStyle(scroll).overflowX === 'auto') &&
+      wide.tabIndex === 0 && [wide, code].every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto');
   }, 'drawer overflow during entry or missing local table scroll');
+  await btn('Revisions');
+  await ready('.docs-diff');
+  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: close }, () =>
+    [...document.querySelectorAll('.docs-diff [data-change=added]')].some(line => /\S{4096}/.test(line.textContent)),
+    'unbroken code line missing from revision diff');
 });

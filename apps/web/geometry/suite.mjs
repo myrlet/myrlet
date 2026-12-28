@@ -25,7 +25,7 @@ export const GROUPS = [
   { name: 'scope', scenes: ['location', 'edgeCursor', 'workerReset', 'chatReset'] },
   { name: 'filtered', scenes: ['mapFilter', 'mapDrag'] },
   { name: 'micro', scenes: ['escapeReset', 'searchReset', 'clearQuery', 'escLayers', 'copyDenied', 'copyFeedback', 'returnCurrent', 'copyResult', 'copyStream'] },
-  { name: 'long', scenes: ['groupTitle', 'toolName', 'resultTable', 'longChat', 'boardScroll'] },
+  { name: 'long', scenes: ['groupTitle', 'toolName', 'resultTable', 'rawJson', 'longChat', 'boardScroll', 'diffLine'] },
   { name: 'restore', scenes: ['connecting', 'timeout', 'signIn'] },
   { name: 'empty', scenes: ['tasks', 'fleet', 'inbox', 'chat'] },
   { name: 'access', scenes: ['offline', 'readOnly', 'restricted', 'retry', 'loaded'] },
@@ -108,9 +108,8 @@ function describeScenesDiff(name, expected, actual) {
 export function validateRunResult(run, result, label) {
   if (!result || typeof result !== 'object') throw new Error(`${label} incomplete scenario manifest: missing result`);
   const expected = expectedResult(run);
-  const legacyInvalid = !result.total || (!run.group && result.total !== 111) || (run.group === LONG_GROUP && result.total !== 5);
   if (!result.groups) {
-    if (legacyInvalid) throw new Error(`${label} incomplete scenario manifest: ${result.total}`);
+    if (result.total !== expected.total) throw new Error(`${label} incomplete scenario manifest: ${result.total}`);
     return result;
   }
   const problems = [];

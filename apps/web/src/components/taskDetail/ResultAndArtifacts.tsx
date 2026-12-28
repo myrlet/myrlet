@@ -339,7 +339,7 @@ export function ResultAndArtifacts({
                     onClick={() => download(artifact)}
                   >
                     <Icon size={14} />
-                    <span className="truncate">{file.name}</span>
+                    <span className="flex-1 truncate">{file.name}</span>
                     <small>{formatBytes(file.sizeBytes)}</small>
                     {unavailable ? <small>Unavailable</small> : <Download size={12} />}
                   </button>

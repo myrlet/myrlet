@@ -33,12 +33,26 @@ function edgeRounds(id) {
   });
 }
 
+function longContent(hash, link) {
+  let input = { evidence: `deep-leaf 🧑‍💻 核对 ${hash}`, [`parameter_${hash}`]: 'verified' };
+  for (let i = 0; i < 64; i++) input = { child: input };
+  const columns = Array.from({ length: 16 }, (_, i) => `平台 ${i + 1}`);
+  const report = [
+    '## Release',
+    `| SHA | Build |\n| --- | --- |\n| ${hash} | ${link} |`,
+    '```\n' + 'a09cfe16'.repeat(512) + '\n```',
+    [columns, columns.map(() => '---'), columns.map(() => '检查通过 🧪')].map(row => row.join(' | ')).join('\n'),
+  ].join('\n\n');
+  const file = { ...artifact.file, name: `核对🧪${'a'.repeat(241)}.png` }; // 255 UTF-8 bytes
+  return { input, report, file };
+}
+
 export function workspace(count, sample) {
   const empty = sample === 'empty';
   const long = sample === 'long';
   const hash = 'a09cfe16'.repeat(80);
   const link = `https://example.invalid/builds/${hash}`;
-  const report = `## Release\n\n| SHA | Build |\n| --- | --- |\n| ${hash} | ${link} |`;
+  const content = long ? longContent(hash, link) : null;
   const activity = long ? [{ ...spans[1000], data: { ...spans[1000].data, input: { ['parameter_' + hash]: link } } },
     ...spans.slice(-11)] : spans;
   let failActivity = sample === 'fault';
@@ -50,7 +64,7 @@ export function workspace(count, sample) {
     name: `compute-${String(i + 1).padStart(2, '0')}`, online: i !== count - 1, activeTasks: 1, lastSeenAtMs: now - 5000,
   }));
   const tasks = empty ? [] : workers.map((w, i) => running(`job${i}`, {
-    title: long && i === 0 ? '服务端状态核对'.repeat(36) + link : ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
+    title: long && i === 0 ? '服务端状态核对🧑‍💻'.repeat(36) + link : ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
     claimedWorkerId: w.workerId, workerOnline: w.online, handle: `work-${i}`, rounds: stats, activityCount: 12,
   }));
   if (!empty) tasks.push(finished, blocked('held', 'job0', 'Publish release notes'), makeSnapshot('queued', { title: 'Verify output', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
@@ -68,8 +82,14 @@ export function workspace(count, sample) {
   }
   if (sample === 'board') tasks.splice(0, tasks.length, ...large);
   const records = new Map(tasks.map(task => [task.id, makeTaskRecord(task.id, {
-    ...task, task: { spaceId: task.spaceId, title: task.title, handle: task.handle, prompt: 'Inspect changes and report compatibility.' },
-    deliverable: makeDeliverable({ result: { markdown: long ? report : 'Platform checks passed.', recordedAtMs: now, sha256: 'a'.repeat(64) }, artifacts: [artifact.file] }),
+    ...task, task: {
+      spaceId: task.spaceId, title: task.title, handle: task.handle, prompt: 'Inspect changes and report compatibility.',
+      ...(content && { input: content.input }),
+    },
+    deliverable: makeDeliverable({
+      result: { markdown: content?.report ?? 'Platform checks passed.', recordedAtMs: now, sha256: 'a'.repeat(64) },
+      artifacts: [content?.file ?? artifact.file],
+    }),
   })]));
   let message = {
     id: 'decision', senderWorkerId: 'node0', taskId: 'job0', createdAtMs: now - 1870000, readAtMs: null,
@@ -105,7 +125,7 @@ export function workspace(count, sample) {
       id: `msg${i}`, spaceId, senderKind: 'task', taskId: 'job0', senderWorkerId: 'node0', markdown: long && i === 0 ? link : markdown, createdAtMs: now - (i + 1) * 60000,
       mentions: [], deliveries: [], inInbox: false, visibility: 'space',
     })) }),
-    getDocument: async id => ({ id, spaceId: 'general', revision: 3, markdown: long ? report : '## Release\n\nReview build 3', updatedAtMs: now, updatedBy: actor }),
+    getDocument: async id => ({ id, spaceId: 'general', revision: 3, markdown: content?.report ?? '## Release\n\nReview build 3', updatedAtMs: now, updatedBy: actor }),
     listDocumentRevisions: async () => ({ revisions: [2, 1].map(revision => ({
       revision, markdown: `## Release\n\nReview build ${revision}`, savedAtMs: now - (3 - revision) * 60000, updatedBy: actor,
     })) }),
