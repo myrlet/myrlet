@@ -49,36 +49,25 @@ pub fn record_progress(
     .map_err(|_| StoreError::invalid("progress report is not valid UTF-8"))?;
     let summary = request.report.summary();
     let round_number = request.round_number;
-    crate::rounds::require_open_round(&tx, task_id, round_number)?;
-    let existing = crate::rounds::progress_stamps(&tx, task_id, round_number)?;
-    let duplicate = match existing {
-        None => false,
-        Some(stamps) => {
-            let identical = stamps.observed_at_ms == request.observed_at_ms
-                && crate::rounds::progress_json(&tx, task_id, round_number)?.as_deref()
-                    == Some(document_json.as_str());
-            check_stamp(request.observed_at_ms, stamps.observed_at_ms, identical)?;
-            if identical {
-                return Ok((
-                    ProgressReceipt {
-                        task_id: task_id.clone(),
-                        round_number,
-                        accepted_at_ms: crate::rounds::received_at_ms(&tx, task_id, round_number)?
-                            .unwrap_or(now_ms),
-                        first_accepted_at_ms: crate::rounds::first_accepted_at_ms(
-                            &tx,
-                            task_id,
-                            round_number,
-                        )?
-                        .unwrap_or(now_ms),
-                        duplicate: true,
-                    },
-                    None,
-                ));
-            }
-            false
+    let existing = crate::rounds::open_progress(&tx, task_id, round_number)?;
+    let first_accepted_at_ms = existing.first_accepted_at_ms.unwrap_or(now_ms);
+    if let Some(observed) = existing.observed_at_ms {
+        let identical = observed == request.observed_at_ms
+            && existing.json.as_deref() == Some(document_json.as_str());
+        check_stamp(request.observed_at_ms, observed, identical)?;
+        if identical {
+            return Ok((
+                ProgressReceipt {
+                    task_id: task_id.clone(),
+                    round_number,
+                    accepted_at_ms: existing.received_at_ms.unwrap_or(now_ms),
+                    first_accepted_at_ms,
+                    duplicate: true,
+                },
+                None,
+            ));
         }
-    };
+    }
     crate::rounds::write_progress(
         &tx,
         task_id,
@@ -92,8 +81,6 @@ pub fn record_progress(
         "UPDATE tasks SET updated_at_ms = ?1 WHERE id = ?2",
         rusqlite::params![now_ms, task_id.as_str()],
     )?;
-    let first_accepted_at_ms =
-        crate::rounds::first_accepted_at_ms(&tx, task_id, round_number)?.unwrap_or(now_ms);
     let event = invalidation(
         EVENT_PROGRESS,
         serde_json::json!({
@@ -111,7 +98,7 @@ pub fn record_progress(
             round_number,
             accepted_at_ms: now_ms,
             first_accepted_at_ms,
-            duplicate,
+            duplicate: false,
         },
         Some(event),
     ))

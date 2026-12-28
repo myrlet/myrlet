@@ -168,17 +168,15 @@ fn load_space(conn: &Connection, id: &SpaceId) -> Result<Option<Space>, StoreErr
         .optional()?)
 }
 
-/// Whether any Task, terminal included, still references `id`.
+// Stop at the first Task or Role. Keep evaluating every stored Schedule definition
+// so malformed JSON still surfaces as a storage error, even after an earlier match.
+const SPACE_IN_USE: &str = "SELECT EXISTS(SELECT 1 FROM tasks WHERE space_id = ?1) \
+    + (SELECT COUNT(*) FROM schedules WHERE json_extract(definition_json, '$.spaceId') = ?1) \
+    + EXISTS(SELECT 1 FROM roles WHERE space_id = ?1)";
+
+/// A single reference (including a terminal Task) protects the Space.
 fn space_in_use(conn: &Connection, id: &SpaceId) -> Result<bool, StoreError> {
-    let count: i64 = conn.query_row(
-        "SELECT (SELECT COUNT(*) FROM tasks WHERE space_id = ?1) \
-              + (SELECT COUNT(*) FROM schedules \
-                 WHERE json_extract(definition_json, '$.spaceId') = ?1) \
-              + (SELECT COUNT(*) FROM roles WHERE space_id = ?1)",
-        params![id.as_str()],
-        |row| row.get(0),
-    )?;
-    Ok(count > 0)
+    Ok(conn.query_row(SPACE_IN_USE, [id.as_str()], |row| row.get::<_, i64>(0))? > 0)
 }
 
 fn changed_event(id: &SpaceId, removed: bool, now_ms: i64) -> Result<HubEventEnvelope, StoreError> {
@@ -190,4 +188,22 @@ fn changed_event(id: &SpaceId, removed: bool, now_ms: i64) -> Result<HubEventEnv
         })?,
         now_ms,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_space_deletion_guard_uses_the_page_index_prefix() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {SPACE_IN_USE}"))
+            .unwrap()
+            .join("\n");
+        assert!(
+            plan.contains("SEARCH tasks USING COVERING INDEX idx_tasks_space_created"),
+            "{plan}"
+        );
+    }
 }

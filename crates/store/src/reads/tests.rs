@@ -824,3 +824,70 @@ fn large_task_pages_resume_at_the_last_delivered_summary_and_clip_the_tree() {
     expected.reverse();
     assert_eq!(seen, expected);
 }
+
+#[test]
+fn claim_scan_statement_count_does_not_grow_with_distinct_spaces() {
+    let conn = initialized_connection();
+    let worker = WorkerId::new("0000000000000001").unwrap();
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, approval, created_at_ms)
+         VALUES (?1, 'x', 'approved', 0)",
+        [worker.as_str()],
+    )
+    .unwrap();
+    seed(&conn, 0, 128, 1);
+    let scan = || {
+        count_statements(&conn, |db| {
+            claimable_for_worker(db, &worker, Some(&inventory(&[])), 200)
+        })
+        .unwrap()
+    };
+    let (general, baseline) = scan();
+    assert_eq!(general.len(), 128);
+    assert_eq!(baseline, 2, "one trust lookup and one queue statement");
+    conn.execute_batch(
+        "INSERT INTO spaces SELECT id, title, 1, 1 FROM tasks;
+         UPDATE tasks SET space_id=id;
+         INSERT INTO space_worker_grants
+         SELECT id, '0000000000000001', CASE WHEN rowid%2=0 THEN 'collaborate' ELSE 'read' END, 1, 1
+         FROM tasks WHERE rowid<=100;",
+    )
+    .unwrap();
+    let (granted, statements) = scan();
+    let expected: Vec<_> = general
+        .iter()
+        .take(100)
+        .skip(1)
+        .step_by(2)
+        .cloned()
+        .collect();
+    assert_eq!(granted, expected);
+    assert_eq!(
+        statements, baseline,
+        "one batch, independent of Space count"
+    );
+    conn.execute("UPDATE workers SET revoked=1", []).unwrap();
+    assert!(scan().0.is_empty());
+}
+
+#[test]
+fn claim_scan_uses_priority_order_and_looks_up_each_grant_by_key() {
+    let conn = initialized_connection();
+    let plan = crate::query_plan::explain(
+        &conn,
+        &format!("EXPLAIN QUERY PLAN {}", queued_keyset_sql(true)),
+    )
+    .unwrap()
+    .join("\n");
+    assert!(
+        plan.contains("SEARCH tasks USING INDEX idx_tasks_queued_order"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("SEARCH g USING INDEX")
+            && plan.contains("worker_id=?")
+            && plan.contains("space_id=?"),
+        "{plan}"
+    );
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}

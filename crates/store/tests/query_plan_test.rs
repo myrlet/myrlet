@@ -107,3 +107,81 @@ fn the_abandoned_artifact_prune_uses_the_partial_receiving_index() {
     let plan = plan_text(store::deliverable::explain_prune_artifacts(&conn).unwrap());
     assert!(plan.contains("idx_task_artifacts_receiving"), "{plan}");
 }
+
+#[test]
+fn filtered_pages_seek_past_tied_timestamps_without_sorting_or_skipping_tasks() {
+    use protocol::{SpaceId, TaskListQuery, TaskStatus};
+    use store::reads::{explain_task_list, list_tasks};
+
+    let conn = in_memory_connection().unwrap();
+    // 1,200 Tasks in general, plus an interleaved Space. Each timestamp spans several IDs.
+    conn.execute_batch(
+        "INSERT INTO spaces VALUES ('other','Other',0,0);
+         WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1800)
+         INSERT INTO tasks(id,root_task_id,depth,space_id,title,definition_json,status,created_at_ms,updated_at_ms)
+         SELECT printf('%016d',i),printf('%016d',i),1,CASE WHEN i%3=0 THEN 'other' ELSE 'general' END,
+                't','{}',CASE WHEN i%5=0 THEN 'cancelled' ELSE 'finished' END,i/8,i/8 FROM n;
+         WITH RECURSIVE r(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM r WHERE n<12)
+         INSERT INTO task_rounds(task_id,number,started_at_ms,ended_at_ms,reason)
+         SELECT id,n,n*10,n*10+1,'closed' FROM tasks CROSS JOIN r WHERE status='finished';
+         INSERT INTO task_activity(task_id,seq,payload_json) SELECT task_id,number,'{}' FROM task_rounds;",
+    ).unwrap();
+    let mut query = TaskListQuery {
+        space_id: Some(SpaceId::new("general")),
+        limit: Some(37),
+        ..Default::default()
+    };
+    let mut seen = Vec::new();
+    loop {
+        let plan = plan_text(explain_task_list(&conn, &query).unwrap());
+        assert!(
+            plan.contains("SEARCH t USING INDEX idx_tasks_space_created"),
+            "{plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        if query.cursor.is_some() {
+            assert!(plan.contains("(created_at_ms,id)<"), "{plan}");
+        }
+        let page = list_tasks(&conn, &query).unwrap();
+        assert_eq!(page.total_tasks, 1200);
+        for task in page.tasks {
+            let expected = if task.status == TaskStatus::Finished {
+                12
+            } else {
+                0
+            };
+            assert_eq!(task.activity_count, expected);
+            assert_eq!(u64::from(task.rounds.observed), expected);
+            seen.push(task.id.as_str().to_owned());
+        }
+        assert!(seen.len() <= 1200);
+        assert_eq!(page.next_cursor.is_some(), page.truncated);
+        if !page.truncated {
+            break;
+        }
+        query.cursor = page.next_cursor;
+    }
+    let expected: Vec<_> = (1..=1800)
+        .rev()
+        .filter(|i| i % 3 != 0)
+        .map(|i| format!("{i:016}"))
+        .collect();
+    assert_eq!(seen, expected);
+
+    query.space_id = None;
+    for (status, index) in [
+        (None, "idx_tasks_created"),
+        (Some(TaskStatus::Finished), "idx_tasks_status_created_id"),
+    ] {
+        query.status = status;
+        let plan = plan_text(explain_task_list(&conn, &query).unwrap());
+        assert!(
+            plan.contains(&format!("SEARCH t USING INDEX {index} ")),
+            "{plan}"
+        );
+        assert!(
+            plan.contains("(created_at_ms,id)<") && !plan.contains("TEMP B-TREE"),
+            "{plan}"
+        );
+    }
+}
