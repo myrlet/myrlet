@@ -168,7 +168,7 @@ async function openDrawer(name, item) {
   await ready(drawer);
   await settle();
 }
-await flow('settings', 'roles tags', async check => {
+await flow('settings', 'roles tags prompt draft', async check => {
   await load();
   await btn('Settings and theme');
   await ready('.settings-popover');
@@ -178,6 +178,21 @@ await flow('settings', 'roles tags', async check => {
     () => document.querySelectorAll('.settings-workbench-nav-item').length === 7, 'expected seven settings entries');
   await check('tags', { panel: '.property-list', hit: button('Refresh Roles'), text: '.property-list .hub-pill' },
     () => document.querySelectorAll('.property-list .hub-pill').length >= 16, 'missing role tags');
+  await click('loc=role:button[name="Prompts"]');
+  await ready('.prompts-preview-content h2');
+  const edit = 'button[title="Edit Prompt"]';
+  await check('prompt', { panel: ['.prompts-tree', '.prompts-preview'], hit: [button('Refresh Prompts'), edit] });
+  await click(edit);
+  const editor = '.prompts-editor-textarea';
+  await ready(editor);
+  await page.snapshot();
+  await page.fill(editor, 'In-memory draft');
+  await key('Escape');
+  await ready('.prompts-editor [role=alertdialog]');
+  await key('Escape');
+  await check('draft', { panel: '.prompts-editor', hit: editor, focus: editor },
+    () => document.querySelector('.prompts-editor-textarea').value === 'In-memory draft' && !document.querySelector('[role=alertdialog]'),
+    'Escape lost the draft or left a confirmation open');
 });
 
 await flow('chat', 'chat phone return reducedMotion reducedTask', async check => {

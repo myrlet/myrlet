@@ -17,25 +17,28 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onI
   onCopyText: (label: string, text: string) => void;
   onInspectPrompts?: () => void;
 }) {
-  const [roles, setRoles] = useState<RoleRecord[]>([]);
   const [selection, selectRole] = useState<string>();
   const [version, refresh] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [{ roles, loading, error }, setCatalog] = useState({ roles: [] as RoleRecord[], loading: true, error: "" });
+  const client = clientRef.current;
   useEffect(() => {
+    if (!client) {
+      setCatalog({ roles: [], loading: false, error: "Roles are unavailable without a Hub connection." });
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
-    setLoading(true);
-    setError("");
-    clientRef.current?.listRoles(signal).then(page => {
-      if (!signal.aborted) setRoles(page.roles);
+    setCatalog(previous => ({ ...previous, loading: true, error: "" }));
+    void client.listRoles(signal).then(({ roles }) => {
+      if (!signal.aborted) setCatalog({ roles, loading: false, error: "" });
     }).catch(err => {
       if (signal.aborted) return;
-      setRoles([]);
-      setError(err instanceof HubApiError && err.status === 404 ? "Roles are unavailable on this Hub." : describeHubError(err, "Could not load Roles."));
-    }).finally(() => { if (!signal.aborted) setLoading(false); });
+      const error = err instanceof HubApiError && err.status === 404
+        ? "Roles are unavailable on this Hub." : describeHubError(err, "Could not load Roles.");
+      setCatalog({ roles: [], loading: false, error });
+    });
     return () => controller.abort();
-  }, [clientRef, version]);
+  }, [client, version]);
   const selectedRole = roles.find(role => role.name === selection) ?? roles[0];
   const cliSnippet = selectedRole ? `myrlet submit --role ${selectedRole.name} --title "..." --prompt "..."` : "";
 
@@ -82,18 +85,9 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onI
             </header>
             <PropertyList items={[
               ["Default Space", selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>],
-              ["Linked Named Prompt", selectedRole.promptKey ? (
+              ["Linked Named Prompt", (
                 <span className="inline-flex flex-wrap items-center gap-2">
-                  <span className="mono">{selectedRole.promptKey}</span>
-                  {onInspectPrompts && (
-                    <button type="button" className="task-section-link" onClick={onInspectPrompts}>
-                      Inspect Prompts <ArrowUpRight size={12} aria-hidden />
-                    </button>
-                  )}
-                </span>
-              ) : (
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <span className="text-muted">None</span>
+                  {selectedRole.promptKey ? <span className="mono">{selectedRole.promptKey}</span> : <span className="text-muted">None</span>}
                   {onInspectPrompts && (
                     <button type="button" className="task-section-link" onClick={onInspectPrompts}>
                       Inspect Prompts <ArrowUpRight size={12} aria-hidden />

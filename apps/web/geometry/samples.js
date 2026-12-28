@@ -1,3 +1,4 @@
+import { HubApiError } from '../src/api/http';
 import { emptyRoundStats, makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from '../src/test/fixtures';
 
 const now = Date.now();
@@ -125,7 +126,14 @@ export function workspace(count, sample) {
     id: 'decision', senderWorkerId: 'node0', taskId: 'job0', createdAtMs: now - 1870000, readAtMs: null,
     markdown: 'Choose a branch', decision: { choices: [{ id: 'a', label: 'Main' }, { id: 'b', label: 'Release' }] },
   };
+  const prompt = { id: 'hub', name: 'myrlet', createdAtMs: now, updatedAtMs: now, isDefault: true };
+  const guidance = '## Release checks\n\nReview platform compatibility and report the verification results.';
   const client = {
+    listPrompts: async () => ({ prompts: [{ ...prompt, byteLength: guidance.length }] }),
+    getPrompt: async id => {
+      if (id !== prompt.id) throw new HubApiError(404, 'NotFound', 'Not configured');
+      return { ...prompt, text: guidance };
+    },
     getTask: async id => ({ task: records.get(id), related: [], relatedTruncated: false }),
     getTaskRounds: async id => ({ rounds: history(id), nextAfter: null }),
     getTaskRound: async (id, n) => ({ ...history(id)[n - 1], progress: null, result: 'Checked' }),
