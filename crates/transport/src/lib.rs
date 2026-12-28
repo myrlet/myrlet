@@ -82,16 +82,49 @@ pub async fn next_chunk(
     }
 }
 
+/// How many consecutive empty chunks are tolerated before the read is treated as a stall.
+const EMPTY_CHUNK_LIMIT: usize = 64;
+
 /// Buffer a response body up to `limit` bytes; crossing the limit is a decode failure.
-pub async fn read_limited(mut response: Response, limit: usize) -> Result<Bytes, Error> {
+///
+/// Each chunk has an idle bound of [`REQUEST_TIMEOUT`], and a run of empty chunks is
+/// rejected. A peer that dribbles empty frames or stops mid-body cannot hold the caller
+/// open after the response headers have already arrived.
+pub async fn read_limited(response: Response, limit: usize) -> Result<Bytes, Error> {
+    read_limited_with_idle(response, limit, REQUEST_TIMEOUT).await
+}
+
+async fn read_limited_with_idle(
+    mut response: Response,
+    limit: usize,
+    idle: Duration,
+) -> Result<Bytes, Error> {
     let mut body = BytesMut::new();
-    while let Some(chunk) = response.chunk().await.map_err(Error::transport)? {
+    let mut empty_chunks = 0usize;
+    loop {
+        let chunk = match tokio::time::timeout(idle, response.chunk()).await {
+            Ok(Ok(chunk)) => chunk,
+            Ok(Err(error)) => return Err(Error::transport(error)),
+            Err(_) => return Err(Error::Transport(TIMEOUT_MESSAGE.to_owned())),
+        };
+        let Some(chunk) = chunk else {
+            return Ok(body.freeze());
+        };
+        if chunk.is_empty() {
+            empty_chunks = empty_chunks.saturating_add(1);
+            if empty_chunks > EMPTY_CHUNK_LIMIT {
+                return Err(Error::Transport(
+                    "Hub reply stalled on empty body chunks".to_owned(),
+                ));
+            }
+            continue;
+        }
+        empty_chunks = 0;
         if chunk.len() > limit.saturating_sub(body.len()) {
             return Err(Error::ResponseTooLarge);
         }
         body.extend_from_slice(&chunk);
     }
-    Ok(body.freeze())
 }
 
 /// The shared transient HTTP status set. Callers may add their own additional retry statuses.
@@ -221,6 +254,117 @@ mod tests {
             assert!(!message.contains("secret"), "{message}");
             assert!(!message.contains(&address.to_string()), "{message}");
         });
+    }
+
+    #[tokio::test]
+    async fn chunked_bodies_stop_at_the_limit_across_chunks() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0_u8; 512];
+                let _ = stream.read(&mut request).await;
+                let _ = stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n\
+3\r\nhel\r\n3\r\nlo!\r\n0\r\n\r\n",
+                    )
+                    .await;
+            }
+        });
+        let http = build_http_client(None, None).unwrap();
+        let response = send_with_header_timeout(
+            http.get(format!("http://{address}/full")),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(&read_limited(response, 6).await.unwrap()[..], b"hello!");
+        let response = send_with_header_timeout(
+            http.get(format!("http://{address}/short")),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            read_limited(response, 4).await.unwrap_err(),
+            Error::ResponseTooLarge
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_stalled_body_cannot_hold_read_limited_open() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 512];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello")
+                .await
+                .unwrap();
+            stream.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        });
+        let http = build_http_client(None, None).unwrap();
+        let response = send_with_header_timeout(
+            http.get(format!("http://{address}/stall")),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        let started = Instant::now();
+        let error = read_limited_with_idle(response, 64, Duration::from_millis(50))
+            .await
+            .expect_err("the body never finishes");
+        assert!(matches!(error, Error::Transport(_)), "{error:?}");
+        assert!(started.elapsed() < Duration::from_millis(500));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn redirects_are_refused_instead_of_followed() {
+        let secret = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let secret_addr = secret.local_addr().unwrap();
+        let redirect = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let redirect_addr = redirect.local_addr().unwrap();
+        let secret_task = tokio::spawn(async move {
+            let (mut stream, _) = secret.accept().await.unwrap();
+            let mut request = [0_u8; 512];
+            let _ = stream.read(&mut request).await;
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nfollowed",
+                )
+                .await;
+        });
+        let redirect_task = tokio::spawn(async move {
+            let (mut stream, _) = redirect.accept().await.unwrap();
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request).await;
+            let body = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{secret_addr}/followed-secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(body.as_bytes()).await;
+        });
+        let http = build_http_client(None, None).unwrap();
+        let response = send_with_header_timeout(
+            http.get(format!("http://{redirect_addr}/start")),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        let body = read_limited(response, 64).await.unwrap();
+        assert!(
+            body.is_empty(),
+            "redirect body must not be the followed target"
+        );
+        secret_task.abort();
+        redirect_task.abort();
     }
 
     #[test]

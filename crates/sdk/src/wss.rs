@@ -83,20 +83,7 @@ pub async fn connect(
     credential: &str,
     tls: &Arc<rustls::ClientConfig>,
 ) -> Result<HubSocket, WssError> {
-    let ws_url = tls::hub_ws_url(hub_url)?;
-    let url = Url::parse(&ws_url).map_err(|error| WssError::Url {
-        url: ws_url.clone(),
-        message: error.to_string(),
-    })?;
-    let port = url.port_or_known_default().ok_or_else(|| WssError::Url {
-        url: ws_url.clone(),
-        message: "missing port".to_owned(),
-    })?;
-    let host = url.host().ok_or_else(|| WssError::Url {
-        url: ws_url.clone(),
-        message: "missing host".to_owned(),
-    })?;
-    let target = format!("{host}:{port}");
+    let (url, target) = prepare_endpoint(hub_url)?;
     let tcp = TcpStream::connect(target.as_str())
         .await
         .map_err(|source| WssError::Connect {
@@ -105,6 +92,10 @@ pub async fn connect(
         })?;
 
     let stream = if url.scheme() == "wss" {
+        let host = url.host().ok_or_else(|| WssError::Url {
+            url: redacted_endpoint(url.as_str()),
+            message: "missing host".to_owned(),
+        })?;
         let server_name = match host {
             Host::Domain(domain) => ServerName::try_from(domain.to_owned())
                 .map_err(|_| WssError::ServerName(domain.to_owned()))?,
@@ -121,10 +112,10 @@ pub async fn connect(
         HubStream::Plain(tcp)
     };
 
-    let mut request = ws_url
+    let mut request = url
         .as_str()
         .into_client_request()
-        .map_err(|error| WssError::Handshake(error.to_string()))?;
+        .map_err(|error| WssError::Handshake(redact_credential(credential, &error.to_string())))?;
     let mut bearer =
         HeaderValue::from_str(&format!("Bearer {credential}")).map_err(|_| WssError::Credential)?;
     bearer.set_sensitive(true);
@@ -142,8 +133,68 @@ pub async fn connect(
     let (socket, _response) = client_async_with_config(request, stream, Some(config))
         .with_subscriber(tracing::Dispatch::none())
         .await
-        .map_err(|error| WssError::Handshake(error.to_string()))?;
+        .map_err(|error| WssError::Handshake(redact_credential(credential, &error.to_string())))?;
     Ok(socket)
+}
+
+/// Normalize the Hub base URL into a dial target.
+///
+/// `wss://` is the only TLS scheme and `ws://` is the only plaintext scheme. Userinfo,
+/// a query, or a fragment is rejected without copying those parts into the error.
+fn prepare_endpoint(hub_url: &str) -> Result<(Url, String), WssError> {
+    let ws_url = tls::hub_ws_url(hub_url)?;
+    let url = Url::parse(&ws_url).map_err(|error| WssError::Url {
+        url: redacted_endpoint(&ws_url),
+        message: error.to_string(),
+    })?;
+    if !matches!(url.scheme(), "ws" | "wss")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(WssError::Url {
+            url: redacted_endpoint(url.as_str()),
+            message: "expected a ws or wss Hub URL without credentials, query, or fragment"
+                .to_owned(),
+        });
+    }
+    let target = dial_target(&url)?;
+    Ok((url, target))
+}
+
+/// `host:port` for `TcpStream::connect`. IPv6 literals stay bracketed.
+fn dial_target(url: &Url) -> Result<String, WssError> {
+    let port = url.port_or_known_default().ok_or_else(|| WssError::Url {
+        url: redacted_endpoint(url.as_str()),
+        message: "missing port".to_owned(),
+    })?;
+    let host = url.host().ok_or_else(|| WssError::Url {
+        url: redacted_endpoint(url.as_str()),
+        message: "missing host".to_owned(),
+    })?;
+    Ok(format!("{host}:{port}"))
+}
+
+/// Scheme, host, and port only. Never the userinfo, query, fragment, or path.
+fn redacted_endpoint(raw: &str) -> String {
+    let Ok(url) = Url::parse(raw) else {
+        return String::new();
+    };
+    match (url.scheme(), url.host_str(), url.port_or_known_default()) {
+        (scheme, Some(host), Some(port)) if scheme == "ws" || scheme == "wss" => {
+            format!("{scheme}://{host}:{port}")
+        }
+        _ => String::new(),
+    }
+}
+
+fn redact_credential(credential: &str, message: &str) -> String {
+    if credential.len() >= 8 && message.contains(credential) {
+        message.replace(credential, "[redacted]")
+    } else {
+        message.to_owned()
+    }
 }
 
 /// Serialize one envelope, enforcing the frame cap.
@@ -284,6 +335,68 @@ mod tests {
             },
         }))
         .expect("test envelope json")
+    }
+
+    #[test]
+    fn credential_urls_fail_closed_without_echoing_userinfo() {
+        let error = prepare_endpoint(
+            "https://creduser-zz:supersecret-token@hub.example/base?token=querysecret",
+        )
+        .expect_err("userinfo must not reach the dialer");
+        let text = error.to_string();
+        assert!(!text.contains("supersecret-token"), "{text}");
+        assert!(!text.contains("creduser-zz"), "{text}");
+        assert!(!text.contains("querysecret"), "{text}");
+        assert!(text.contains("without credentials"), "{text}");
+    }
+
+    #[test]
+    fn ipv6_dial_targets_stay_bracketed() {
+        let url = Url::parse("wss://[::1]/v1/worker/connect").expect("ipv6 url");
+        assert_eq!(dial_target(&url).expect("target"), "[::1]:443");
+        let mapped = Url::parse("ws://[::ffff:127.0.0.1]:4140/v1/worker/connect").expect("url");
+        let target = dial_target(&mapped).expect("target");
+        assert!(
+            target.starts_with('[') && target.ends_with("]:4140"),
+            "{target}"
+        );
+    }
+
+    #[test]
+    fn text_frames_over_the_cap_are_rejected_before_json_parse() {
+        let oversized = "{".repeat(MAX_WS_FRAME_BYTES + 1);
+        assert!(matches!(
+            decode(Message::Text(oversized)),
+            Err(WssError::FrameTooLarge(size)) if size == MAX_WS_FRAME_BYTES + 1
+        ));
+        let at_cap = " ".repeat(MAX_WS_FRAME_BYTES);
+        assert!(matches!(
+            decode(Message::Text(at_cap)),
+            Err(WssError::Decode(_))
+        ));
+    }
+
+    #[test]
+    fn close_and_pong_payloads_are_not_envelopes() {
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+        let close = Message::Close(Some(CloseFrame {
+            code: CloseCode::Normal,
+            reason: envelope_text().into(),
+        }));
+        assert!(decode(close).expect("close is not an error").is_none());
+        assert!(decode(Message::Pong(envelope_text().into_bytes()))
+            .expect("pong is not an error")
+            .is_none());
+    }
+
+    #[test]
+    fn handshake_errors_do_not_keep_the_bearer_credential() {
+        let credential = "supersecret-token";
+        let message = format!("HTTP error while sending Bearer {credential} to the hub");
+        let redacted = redact_credential(credential, &message);
+        assert!(!redacted.contains(credential), "{redacted}");
+        assert!(redacted.contains("[redacted]"));
     }
 
     #[test]
