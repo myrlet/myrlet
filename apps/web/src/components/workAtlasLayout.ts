@@ -157,7 +157,10 @@ export function computeAtlasEdges(
   options?: ComputeAtlasEdgesOptions,
 ): AtlasEdge[] {
   const cardWidth = options?.cardWidth ?? NODE_WIDTH;
-  const heightFor = options?.heightFor ?? nodeHeightFor;
+  // Heights depend only on status within one layout. Routing scans the same
+  // obstacles across many edges; resolve each encountered height just once.
+  const heights: Partial<Record<TaskStatus, number>> = {};
+  const heightFor = (status: TaskStatus) => heights[status] ??= (options?.heightFor ?? nodeHeightFor)(status);
   const edges: AtlasEdge[] = [];
   const seen = new Set<string>();
   const statusById = new Map<string, TaskStatus>();
@@ -302,8 +305,8 @@ export function computeAtlasEdges(
     if (task.sourceTaskId !== null) {
       add("source", task.sourceTaskId, task.id);
     }
-    for (const dependencyId of new Set(task.dependencies.map((dependency) => dependency.taskId))) {
-      add("dependency", dependencyId, task.id);
+    for (const dependency of task.dependencies) {
+      add("dependency", dependency.taskId, task.id);
     }
   }
 
@@ -328,10 +331,10 @@ export function computeConnectedSubgraph(
   const nodeIds = new Set<string>([focusId]);
   const edgeKeys = new Set<string>();
 
-  const parentEdges = edges.filter((edge) => edge.kind === "parent");
   const parentOf = new Map<string, AtlasEdge>();
   const childrenOf = new Map<string, AtlasEdge[]>();
-  for (const edge of parentEdges) {
+  for (const edge of edges) {
+    if (edge.kind !== "parent") continue;
     if (!parentOf.has(edge.targetId)) parentOf.set(edge.targetId, edge);
     const children = childrenOf.get(edge.sourceId);
     if (children) children.push(edge);
@@ -351,16 +354,13 @@ export function computeConnectedSubgraph(
   }
 
   // Downward: every descendant subtree, breadth-first over Parent edges.
-  const queue: string[] = [focusId];
   const visitedDescendants = new Set<string>([focusId]);
-  while (queue.length > 0) {
-    const current = queue.shift() as string;
+  for (const current of visitedDescendants) {
     for (const edge of childrenOf.get(current) ?? []) {
       if (visitedDescendants.has(edge.targetId)) continue;
       visitedDescendants.add(edge.targetId);
       nodeIds.add(edge.targetId);
       edgeKeys.add(edge.key);
-      queue.push(edge.targetId);
     }
   }
 

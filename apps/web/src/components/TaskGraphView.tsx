@@ -106,7 +106,8 @@ export function TaskGraphView(props: TaskGraphViewProps) {
   } = props;
   const selection = useWorkspaceStore(canvasSelection);
   const selected = props.previewTask ?? selection;
-  const selectedTaskId = selected && allTasks.some(t => t.id === selected) ? selected : null;
+  const selectedTaskId = useMemo(() => selected && allTasks.some(t => t.id === selected) ? selected : null,
+    [allTasks, selected]);
   const setIsolated = useWorkspaceStore(s => s.setIsolated);
   const storageKey = props.storageKey ?? DEFAULT_ATLAS_STORAGE_KEY;
 
@@ -153,12 +154,12 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     bounds,
     focusPosition,
     layoutReady: layoutSize !== null,
-    anchors: spatial.groups.map((group) => ({ rootId: group.rootId, x: group.x, y: group.y })),
+    anchors: spatial.groups,
     positions,
     selectedTaskId,
     scopeKey,
   });
-  const { view, setView, zoomPercent, animating, fit, focusSelected, resetZoom, flyTo } = camera;
+  const { view, setView, animating, fit, focusSelected, resetZoom, flyTo } = camera;
 
   /* Read by the selection effect without re-subscribing on every camera tick. */
   const viewRef = useRef(view);
@@ -172,22 +173,23 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       // Reset the key so the next non-empty layout measures instead of keeping
       // a column count that belonged to a vanished board.
       standaloneMeasureKeyRef.current = null;
+      setLayoutSize(null);
       return;
     }
     const element = stageRef.current;
     if (!element) return;
-    const width = element.clientWidth;
-    if (width <= 0) return;
     const key = `${scopeKey}::${layoutTasks.length}`;
     if (standaloneMeasureKeyRef.current === key) return;
+    const width = element.clientWidth;
+    if (width <= 0) return;
     standaloneMeasureKeyRef.current = key;
-    setLayoutSize({ width, height: element.clientHeight });
+    const height = element.clientHeight;
+    setLayoutSize(last => last?.width === width && last.height === height ? last : { width, height });
   }, [layoutTasks.length, scopeKey, viewport.width]);
 
   const pointer = useAtlasPointer({
     stageRef,
     view,
-    axisScales: { scaleX: view.scale, scaleY: view.scale },
     setView,
     basePositions: spatial.positions,
     offsetsRef,
@@ -282,6 +284,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     nodeDragId: pointer.nodeDragId, relationTaskIds: isolateSubgraph?.nodeIds ?? relatedIds, selectTask,
   });
   const empty = layoutTasks.length === 0;
+  const hasManualPositions = useMemo(() => layoutTasks.some(task => !!offsets[task.id]), [layoutTasks, offsets]);
   const focus = useMemo(() => ({
     overlayOpen,
     selectedTaskId,
@@ -363,7 +366,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
             useWorkspaceStore.getState().locateTask(id);
             controlsRef.current?.flyToTask(id, 1);
           }}
-          zoomPercent={zoomPercent}
+          scale={view.scale}
           zoomIn={zoomIn}
           zoomOut={zoomOut}
           resetZoom={resetZoom}
@@ -371,7 +374,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           isolated={isolated}
           selectedTaskId={selectedTaskId}
           onIsolateSelected={isolateSelected}
-          hasManualPositions={layoutTasks.some(task => !!offsets[task.id])}
+          hasManualPositions={hasManualPositions}
           onArrange={arrange}
         />
       )}

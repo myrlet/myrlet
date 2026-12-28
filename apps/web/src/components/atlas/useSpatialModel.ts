@@ -14,7 +14,7 @@ import type { AtlasEdge, AtlasPosition } from "../workAtlasLayout";
 import { computeAtlasEdges } from "../workAtlasLayout";
 import { tileTasks } from "./tiledLayout";
 import { projectedCardHeight, type AtlasCardMetrics } from "./atlasProjection";
-import { fitWholeAtlas, standaloneColumnsFor } from "./atlasViewport";
+import { atlasFitArea, atlasFitScale, standaloneColumnsFor } from "./atlasViewport";
 import type { AtlasOffsets } from "./atlasOffsets";
 
 export interface SpatialModel {
@@ -50,8 +50,9 @@ export function useSpatialModel(
     const choices = { expandedEnded, priorities };
     if (!layoutSize) return buildSpatialLayout(tasks, collapsedGroups, 1, undefined, choices);
     const columns = standaloneColumnsFor(tasks.length, layoutSize.width);
+    const area = atlasFitArea(layoutSize.width, layoutSize.height);
     return buildSpatialLayout(tasks, collapsedGroups, columns, (width, height) =>
-      fitWholeAtlas(layoutSize.width, layoutSize.height, { minX: 0, minY: 0, width, height }).scale, choices);
+      atlasFitScale(area, width, height), choices);
   }, [tasks, collapsedGroups, layoutSize, expandedEnded, priorities, tiled]);
 
   const workerById = useMemo(() => {
@@ -63,12 +64,14 @@ export function useSpatialModel(
   /* A dragged card moves its own position; a collapsed group moves only the
      summary card that stands for its root, so children stay hidden. */
   const positions = useMemo(() => {
-    const map = new Map<string, AtlasPosition>();
-    for (const node of spatial.nodes) {
-      const offset = offsets[node.task.id];
-      map.set(node.task.id, { x: node.x + (offset?.x ?? 0), y: node.y + (offset?.y ?? 0) });
+    let moved: Map<string, AtlasPosition> | undefined;
+    for (const [id, offset] of Object.entries(offsets)) {
+      const base = spatial.positions.get(id);
+      if (!base) continue;
+      moved ??= new Map(spatial.positions);
+      moved.set(id, { x: base.x + offset.x, y: base.y + offset.y });
     }
-    return map;
+    return moved ?? spatial.positions;
   }, [spatial, offsets]);
 
   const edges = useMemo(() => {

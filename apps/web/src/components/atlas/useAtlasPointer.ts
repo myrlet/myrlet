@@ -11,8 +11,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { AtlasPosition, AtlasView } from "../workAtlasLayout";
 import type { AtlasOffsets } from "./atlasOffsets";
-import type { AtlasAxisScales } from "./atlasProjection";
-import { DRAG_THRESHOLD, settleOffset } from "./atlasViewport";
+import { DRAG_THRESHOLD, panBy, settleOffset } from "./atlasViewport";
 
 type DragState =
   | {
@@ -31,8 +30,7 @@ type DragState =
       startX: number;
       startY: number;
       initial: AtlasOffsets;
-      scaleX: number;
-      scaleY: number;
+      scale: number;
       active: boolean;
       latestClientX: number;
       latestClientY: number;
@@ -42,7 +40,6 @@ type DragState =
 interface UseAtlasPointerArgs {
   readonly stageRef: RefObject<HTMLElement | null>;
   readonly view: AtlasView;
-  readonly axisScales?: AtlasAxisScales;
   readonly setView: (update: (previous: AtlasView) => AtlasView) => void;
   /** Deterministic layout positions: drag settling is measured from these. */
   readonly basePositions: ReadonlyMap<string, AtlasPosition>;
@@ -63,7 +60,6 @@ interface AtlasPointerState {
 export function useAtlasPointer({
   stageRef,
   view,
-  axisScales,
   setView,
   basePositions,
   offsetsRef,
@@ -95,8 +91,7 @@ export function useAtlasPointer({
         startX: event.clientX,
         startY: event.clientY,
         initial: offsetsRef.current,
-        scaleX: axisScales?.scaleX ?? view.scale,
-        scaleY: axisScales?.scaleY ?? view.scale,
+        scale: view.scale,
         active: false,
         latestClientX: event.clientX,
         latestClientY: event.clientY,
@@ -124,8 +119,8 @@ export function useAtlasPointer({
     setOffsets({
       ...offsetsRef.current,
       [drag.taskId]: {
-        x: start.x + rawX / drag.scaleX,
-        y: start.y + rawY / drag.scaleY,
+        x: start.x + rawX / drag.scale,
+        y: start.y + rawY / drag.scale,
       },
     });
   };
@@ -145,8 +140,12 @@ export function useAtlasPointer({
     const rawY = event.clientY - drag.startY;
     if (drag.mode === "canvas") {
       if (!drag.moved && Math.hypot(rawX, rawY) <= DRAG_THRESHOLD) return;
+      // Consume only the distance since the last sample. A wheel gesture
+      // between moves (or just before release) may have changed the camera.
       drag.moved = true;
-      setView((previous) => ({ ...previous, panX: drag.startPanX + rawX, panY: drag.startPanY + rawY }));
+      drag.startX = event.clientX;
+      drag.startY = event.clientY;
+      if (rawX || rawY) setView(previous => panBy(previous, rawX, rawY));
       return;
     }
     if (!drag.active) {
@@ -202,6 +201,8 @@ export function useAtlasPointer({
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     if (!commit) return cancelDrag();
+    // A coalesced stream can deliver the final coordinates only on release.
+    if (drag.mode === "canvas") handlePointerMove(event);
     if (drag.mode === "node" && drag.frame !== null) {
       window.cancelAnimationFrame(drag.frame);
       drag.frame = null;

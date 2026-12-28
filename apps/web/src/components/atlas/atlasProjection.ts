@@ -29,11 +29,6 @@ export function cardWidthFor(metrics: AtlasCardMetrics, id: string) {
   return metrics.widths?.get(id) ?? metrics.width;
 }
 
-export interface AtlasAxisScales {
-  readonly scaleX: number;
-  readonly scaleY: number;
-}
-
 export function projectedCardHeight(
   status: TaskStatus,
   metrics: AtlasCardMetrics,

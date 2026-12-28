@@ -18,7 +18,7 @@ import { MAX_STANDALONE_COLUMNS } from "../spatialLayout";
 export const MIN_SCALE = 0.25;
 export const MAX_SCALE = 1.65;
 export const ZOOM_FACTOR = 1.15;
-export const WHEEL_ZOOM_FACTOR = 1.12;
+const WHEEL_ZOOM_FACTOR = 1.12;
 export const DRAG_THRESHOLD = 5;
 const SNAP_STEP = 12;
 
@@ -46,8 +46,8 @@ const FIT_MAX_SCALE = 1;
 export const SUMMARY_THRESHOLD = 0.75;
 const READING_SCALE = 0.85;
 /**
- * Fit may go below the manual-zoom floor so every laid-out bound stays visible
- * on a very large fleet. Manual zoom still clamps at `MIN_SCALE`.
+ * Manual zoom-out after a small Fit normally stops at 5%. Explicit Fit can
+ * go lower to show the whole board, but zoom-out must never increase scale.
  */
 export const MIN_FIT_SCALE = 0.05;
 /** Equal horizontal/vertical gutters between standalone grid cards. */
@@ -79,15 +79,23 @@ export interface AtlasViewportSize {
 /** Viewport density returned by `densityFor`; TaskCard-only `detail` lives on its prop type. */
 export type AtlasDensity = "compact" | "regular" | "expanded";
 
-const clampScale = (scale: number, currentScale: number): number => {
-  /* A Fit that had to go below the manual floor must stay zoomable: otherwise
-     the next `−` would clamp upward and appear to zoom in. */
-  const floor = currentScale < MIN_SCALE ? MIN_FIT_SCALE : MIN_SCALE;
-  return Math.min(MAX_SCALE, Math.max(floor, scale));
-};
+export const minimumZoom = (scale: number) =>
+  scale < MIN_SCALE ? Math.min(scale, MIN_FIT_SCALE) : MIN_SCALE;
+
+// One 100px wheel notch retains the old step. Fractional trackpad samples
+// compose to the same zoom regardless of how the browser splits a gesture.
+export const wheelZoomFactor = (pixels: number) => WHEEL_ZOOM_FACTOR ** (-pixels / 100);
 
 const snapToStep = (value: number): number =>
   Math.round(value / SNAP_STEP) * SNAP_STEP;
+
+function topLeft<T extends AtlasPosition>(points: Iterable<T>): T | undefined {
+  let first: T | undefined;
+  for (const point of points) {
+    if (!first || point.y < first.y || (point.y === first.y && point.x < first.x)) first = point;
+  }
+  return first;
+}
 
 /**
  * Narrow default frame: the first tree's Root Task card sits alone, fully in
@@ -111,44 +119,6 @@ function mobileRootFrame(
   };
 }
 
-function solveFitScale(
-  availW: number,
-  availH: number,
-  bounds: AtlasFramingBounds,
-  minScale: number,
-  maxScale: number,
-): number {
-  const safeW = Math.max(NODE_WIDTH, bounds.width);
-  const safeH = Math.max(NODE_HEIGHT, bounds.height);
-  const raw = Math.min(availW / safeW, availH / safeH);
-  return Math.min(maxScale, Math.max(minScale, raw));
-}
-
-function frameBoundsAtScale(
-  width: number,
-  height: number,
-  bounds: AtlasFramingBounds,
-  scale: number,
-  padLeft: number,
-  padRight: number,
-  padTop: number,
-  padBottom: number,
-): AtlasView {
-  const availW = Math.max(1, width - padLeft - padRight);
-  const availH = Math.max(1, height - padTop - padBottom);
-  const scaledW = (bounds.width) * scale;
-  const scaledH = bounds.height * scale;
-  const panX =
-    scaledW <= availW
-      ? padLeft + (availW - scaledW) / 2 - bounds.minX * scale
-      : padLeft - bounds.minX * scale;
-  const panY =
-    scaledH <= availH
-      ? padTop + (availH - scaledH) / 2 - bounds.minY * scale
-      : padTop - bounds.minY * scale;
-  return { scale, panX, panY };
-}
-
 export function atlasFitArea(width: number, height: number) {
   const compactStage = width <= 720;
   const padLeft = compactStage ? 12 : FIT_PAD_LEFT;
@@ -160,13 +130,23 @@ export function atlasFitArea(width: number, height: number) {
   return { width: availW, height: availH, padLeft, padRight, padTop, padBottom };
 }
 
-/** Whole-atlas frame used by `Fit` and `F`: dynamically fits all visible content. */
+/** Layout scoring needs only the scale, not a camera for every candidate. */
+export function atlasFitScale(area: AtlasViewportSize, width: number, height: number): number {
+  return Math.min(FIT_MAX_SCALE, area.width / Math.max(1, width), area.height / Math.max(1, height));
+}
+
+function fitInArea(area: ReturnType<typeof atlasFitArea>, bounds: AtlasFramingBounds): AtlasView {
+  const scale = atlasFitScale(area, bounds.width, bounds.height);
+  return {
+    scale,
+    panX: area.padLeft + area.width / 2 - (bounds.minX + bounds.width / 2) * scale,
+    panY: area.padTop + area.height / 2 - (bounds.minY + bounds.height / 2) * scale,
+  };
+}
+
+/** Explicit Fit contains the entire frame, including headers and gutters. */
 export function fitWholeAtlas(width: number, height: number, bounds: AtlasFramingBounds): AtlasView {
-  const { width: availW, height: availH, padLeft, padRight, padTop, padBottom } = atlasFitArea(width, height);
-  /* Fit is the explicit "show everything" action. It may dip below the manual
-     zoom floor when the only way to contain every bound is a very small scale. */
-  const scale = solveFitScale(availW, availH, bounds, MIN_FIT_SCALE, FIT_MAX_SCALE);
-  return frameBoundsAtScale(width, height, bounds, scale, padLeft, padRight, padTop, padBottom);
+  return fitInArea(atlasFitArea(width, height), bounds);
 }
 
 /**
@@ -203,17 +183,14 @@ export function initialAtlasView(
   focus?: AtlasPosition,
 ): AtlasView {
   if (width <= NARROW_STAGE_WIDTH) {
-    const first = [...anchors].sort((a, b) => a.y - b.y || a.x - b.x)[0];
     /* A flat board has no group anchor, so fall back to its top-left card. */
-    const root =
-      positions.get(first?.rootId ?? "") ??
-      [...positions.values()].sort((a, b) => a.y - b.y || a.x - b.x)[0];
+    const root = positions.get(topLeft(anchors)?.rootId ?? "") ?? topLeft(positions.values());
     if (root) {
       return mobileRootFrame(root, width, height);
     }
   }
-  const fit = fitWholeAtlas(width, height, bounds);
   const area = atlasFitArea(width, height);
+  const fit = fitInArea(area, bounds);
   // A short graph can use a little more of a wide stage without switching
   // density. Keep explicit Fit centered and leave the tile layout at 1:1.
   if (fit.scale >= SUMMARY_THRESHOLD && bounds.height * fit.scale < area.height * 0.62) {
@@ -225,18 +202,20 @@ export function initialAtlasView(
       panY: area.padTop + inset - bounds.minY * scale,
     };
   }
-  if (!focus || fit.scale >= SUMMARY_THRESHOLD) return fit;
+  // Keep near-fit graphs clear of both docks. Only larger boards need a
+  // reading frame centered on the priority card instead of a tiny overview.
+  if (!focus || fit.scale >= 0.5) return fit;
   const scale = Math.min(READING_SCALE, area.width / NODE_WIDTH, area.height / NODE_HEIGHT);
   if (scale <= fit.scale) return fit;
-  const view = frameBoundsAtScale(width, height, bounds, scale,
-    area.padLeft, area.padRight, area.padTop, area.padBottom);
-  // Center the anchor on overflowing axes, stopping at the outer board edges.
-  const pan = (origin: number, size: number, extent: number, center: number) =>
-    origin + Math.min(0, Math.max(size - extent * scale, size / 2 - center * scale));
+  // Center the board where it fits; otherwise stop at the outer board edges.
+  const pan = (size: number, extent: number, center: number) => {
+    const slack = size - extent * scale;
+    return slack >= 0 ? slack / 2 : Math.min(0, Math.max(slack, size / 2 - center * scale));
+  };
   return {
     scale,
-    panX: pan(view.panX, area.width, bounds.width, focus.x - bounds.minX + NODE_WIDTH / 2),
-    panY: pan(view.panY, area.height, bounds.height, focus.y - bounds.minY + NODE_HEIGHT / 2),
+    panX: area.padLeft - bounds.minX * scale + pan(area.width, bounds.width, focus.x - bounds.minX + NODE_WIDTH / 2),
+    panY: area.padTop - bounds.minY * scale + pan(area.height, bounds.height, focus.y - bounds.minY + NODE_HEIGHT / 2),
   };
 }
 
@@ -247,7 +226,7 @@ export function scaleAroundPoint(
   pointY: number,
   requestedScale: number,
 ): AtlasView {
-  const scale = clampScale(requestedScale, view.scale);
+  const scale = Math.min(MAX_SCALE, Math.max(minimumZoom(view.scale), requestedScale));
   if (scale === view.scale) return view;
   const worldX = (pointX - view.panX) / view.scale;
   const worldY = (pointY - view.panY) / view.scale;

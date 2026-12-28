@@ -6,7 +6,7 @@
  * toolbar; clicking anywhere in the body pans the stage to that world point.
  */
 
-import { memo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { memo, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { ChevronDown } from "lucide-react";
 
 import {
@@ -48,16 +48,21 @@ export function AtlasMinimap({
   onClose,
 }: AtlasMinimapProps) {
   const [query, setQuery] = useState("");
-  const drag = useRef<{ id: number; x: number; y: number; moved: boolean; center?: AtlasPosition } | null>(null);
+  const drag = useRef<{
+    id: number; x: number; y: number; moved: boolean;
+    origin: AtlasPosition; scale: number; inside: boolean;
+  } | null>(null);
+  // Typing or a changed task set affects search; camera ticks do not.
+  const term = query.trim().toLowerCase();
+  const eligible = useMemo(() => filteredOutIds ? nodes.filter(node => !filteredOutIds.has(node.task.id)) : nodes,
+    [filteredOutIds, nodes]);
+  const matches = useMemo(() => term ? eligible.filter(({ task }) =>
+    `${task.title} ${task.id} @${task.handle ?? ""}`.toLowerCase().includes(term)) : [], [eligible, term]);
   if (bounds === null) return null;
   const widthFor = (id: string) => tiles ? cardWidthFor(tiles, id) : NODE_WIDTH;
   const minimapScale = minimapScaleFor(bounds);
   const viewport = minimapRectFor(bounds, minimapScale, viewWorld);
 
-  const term = query.trim().toLowerCase();
-  const eligible = filteredOutIds ? nodes.filter(node => !filteredOutIds.has(node.task.id)) : nodes;
-  const matches = term ? eligible.filter(({ task }) =>
-    `${task.title} ${task.id} @${task.handle ?? ""}`.toLowerCase().includes(term)) : [];
   function locateNext() {
     if (!matches.length) return;
     const index = matches.findIndex(node => node.task.id === selected);
@@ -69,12 +74,9 @@ export function AtlasMinimap({
       y: Math.max(bounds.minY, Math.min(bounds.minY + bounds.height, point.y)),
     });
   };
-  const localPoint = (event: MouseEvent<HTMLButtonElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return worldPointFromMinimap(bounds, minimapScale, event.clientX - rect.left, event.clientY - rect.top);
-  };
   const selectPoint = (event: MouseEvent<HTMLButtonElement>) => {
-    const point = localPoint(event);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const point = worldPointFromMinimap(bounds, minimapScale, event.clientX - rect.left, event.clientY - rect.top);
     // A one-pixel pointer rounding error on the map spans many world units.
     // Center an explicitly clicked card, while drags follow the pointer.
     for (const node of eligible) {
@@ -98,11 +100,11 @@ export function AtlasMinimap({
     const dy = event.clientY - start.y;
     if (!start.moved && Math.hypot(dx, dy) < 3) return;
     start.moved = true;
-    // Keep the grabbed point under the pointer, including off-center grabs.
-    pan(start.center ? {
-      x: start.center.x + dx / minimapScale,
-      y: start.center.y + dy / minimapScale,
-    } : localPoint(event));
+    // A clipped viewport can have its center outside the board. Only the
+    // stage's visibility clamp applies to that grab, just like a canvas pan.
+    const target = { x: start.origin.x + dx / start.scale, y: start.origin.y + dy / start.scale };
+    if (start.inside) onPanTo(target);
+    else pan(target);
   };
   const center = () => pan({ x: bounds.minX + bounds.width / 2, y: bounds.minY + bounds.height / 2 });
 
@@ -146,29 +148,33 @@ export function AtlasMinimap({
           if (event.button !== 0 || !event.isPrimary) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           const rect = event.currentTarget.getBoundingClientRect();
-          const x = event.clientX - rect.left - viewport.left;
-          const y = event.clientY - rect.top - viewport.top;
-          const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+          const x = event.clientX - rect.left, y = event.clientY - rect.top;
+          const inside = x >= viewport.left && y >= viewport.top &&
+            x <= viewport.left + viewport.width && y <= viewport.top + viewport.height;
+          const origin = inside
+            ? { x: viewWorld.x + viewWorld.width / 2, y: viewWorld.y + viewWorld.height / 2 }
+            : worldPointFromMinimap(bounds, minimapScale, x, y);
           drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false,
-            center: inside ? { x: viewWorld.x + viewWorld.width / 2, y: viewWorld.y + viewWorld.height / 2 } : undefined };
+            origin, scale: minimapScale, inside };
         }}
         onPointerMove={event => { if (event.buttons & 1) move(event); }}
         onPointerUp={move}
-        onPointerCancel={() => { drag.current = null; }}
+        onPointerCancel={event => { if (event.pointerId === drag.current?.id) drag.current = null; }}
         onKeyDown={event => {
           if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
           const step = event.shiftKey ? .5 : .15;
           const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
           if (!delta) return;
           event.preventDefault();
-          pan({
+          onPanTo({
             x: viewWorld.x + viewWorld.width * (.5 + delta[0] * step),
             y: viewWorld.y + viewWorld.height * (.5 + delta[1] * step),
           });
         }}
         style={{ position: "relative", width: MINIMAP_WIDTH, height: MINIMAP_HEIGHT, padding: 0 }}
       >
-        <MapMarkers filteredOutIds={filteredOutIds} nodes={nodes} positions={positions} bounds={bounds} tiles={tiles} selected={selected} />
+        <MapMarkers filteredOutIds={filteredOutIds} nodes={nodes} positions={positions} bounds={bounds}
+          minimapScale={minimapScale} tiles={tiles} selected={selected} />
         <span
           className="atlas-minimap-viewport"
           aria-hidden="true"
@@ -186,13 +192,13 @@ export function AtlasMinimap({
 }
 
 // Panning only moves the viewport rectangle, not hundreds of node markers.
-const MapMarkers = memo(function MapMarkers({ nodes, positions, bounds, tiles, selected, filteredOutIds }:
-  Pick<AtlasMinimapProps, "nodes" | "positions" | "tiles" | "selected" | "filteredOutIds"> & { bounds: AtlasFramingBounds }) {
-  const minimapScale = minimapScaleFor(bounds);
+const MapMarkers = memo(function MapMarkers({ nodes, positions, bounds, minimapScale, tiles, selected, filteredOutIds }:
+  Pick<AtlasMinimapProps, "nodes" | "positions" | "tiles" | "selected" | "filteredOutIds"> &
+    { bounds: AtlasFramingBounds; minimapScale: number }) {
+  const origin = minimapPointFor(bounds, minimapScale, { x: 0, y: 0 });
   return nodes.map((node) => {
     const position = positions.get(node.task.id);
     if (!position) return null;
-    const point = minimapPointFor(bounds, minimapScale, position);
     return (
       <span
         key={node.task.id}
@@ -203,8 +209,8 @@ const MapMarkers = memo(function MapMarkers({ nodes, positions, bounds, tiles, s
         aria-hidden="true"
         style={{
           position: "absolute",
-          left: point.x,
-          top: point.y,
+          left: origin.x + position.x * minimapScale,
+          top: origin.y + position.y * minimapScale,
           width: Math.max(2, (tiles ? cardWidthFor(tiles, node.task.id) : NODE_WIDTH) * minimapScale),
           height: Math.max(2, (tiles ? projectedCardHeight(node.task.status, tiles) : nodeHeightFor(node.task.status)) * minimapScale),
         }}
