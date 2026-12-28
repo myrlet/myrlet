@@ -134,14 +134,16 @@ export function useAtlasViewport({
   selectedTaskId,
   scopeKey,
 }: UseAtlasViewportArgs): AtlasViewport {
-  const [view, setViewState] = useState<AtlasView>(INITIAL_ATLAS_VIEW);
+  // A clamped/no-op gesture must not silently turn Fit into a manual camera.
+  const [{ view, framing }, setCamera] = useState<{
+    view: AtlasView;
+    framing: "initial" | "fit" | "manual";
+  }>({ view: INITIAL_ATLAS_VIEW, framing: "initial" });
   const [animating, setAnimating] = useState(false);
   const animTimerRef = useRef<number | null>(null);
   /** Stage size the last automatic frame was computed for. */
   const framedSizeRef = useRef<AtlasViewportSize | null>(null);
   const framedTileCount = useRef(0);
-  // A stage resize preserves the operator’s choice of framing.
-  const framing = useRef<"initial" | "fit" | "manual">("initial");
   const scopeKeyRef = useRef(scopeKey);
 
   const cancelCameraAnimation = useCallback(() => {
@@ -181,20 +183,20 @@ export function useAtlasViewport({
    * a minimap jump. Direct gestures cancel any in-flight programmatic camera
    * transition so pointer/wheel stays 1:1 immediate.
    */
-  const setView = useCallback<Dispatch<SetStateAction<AtlasView>>>(
-    (update) => {
+  const setView = useCallback(
+    (update: SetStateAction<AtlasView>, animate = false) => {
       if (!bounds) return;
-      cancelCameraAnimation();
-      framing.current = "manual";
-      setViewState(previous => {
-        const next = typeof update === "function" ? update(previous) : update;
+      if (animate) animateCamera();
+      else cancelCameraAnimation();
+      setCamera(previous => {
+        const from = previous.view;
+        const next = typeof update === "function" ? update(from) : update;
         const result = viewport.width && viewport.height ? clampViewToBounds(next, bounds, viewport) : next;
-        // Repeated samples at a pan limit or pointer release need no render.
-        return result.panX === previous.panX && result.panY === previous.panY && result.scale === previous.scale
-          ? previous : result;
+        if (result.panX === from.panX && result.panY === from.panY && result.scale === from.scale) return previous;
+        return { view: result, framing: "manual" };
       });
     },
-    [bounds, cancelCameraAnimation, viewport],
+    [animateCamera, bounds, cancelCameraAnimation, viewport],
   );
 
   const fit = useCallback((animate = true) => {
@@ -205,11 +207,10 @@ export function useAtlasViewport({
     if (width <= 0 || height <= 0) return;
     /* Fit re-establishes the automatic frame, so later stage resizes keep
        following instead of freezing the board at this width. */
-    framing.current = "fit";
     framedSizeRef.current = { width, height };
     if (animate) animateCamera();
     else cancelCameraAnimation();
-    setViewState(fitWholeAtlas(width, height, bounds));
+    setCamera({ view: fitWholeAtlas(width, height, bounds), framing: "fit" });
   }, [animateCamera, bounds, cancelCameraAnimation, stageRef]);
 
   const focusSelected = useCallback(() => {
@@ -222,33 +223,26 @@ export function useAtlasViewport({
     // A hidden board has no geometry; centering against zero would write a
     // meaningless camera that is still in effect when the Board is shown.
     if (width <= 0 || height <= 0) return;
-    animateCamera();
-    framing.current = "manual";
-    setViewState((previous) =>
-      centerOnWorldPoint(
-        previous,
-        position.x + cardWidthFor(metrics, selectedTaskId) / 2,
-        position.y + metrics.standardHeight / 2,
-        width,
-        height,
-      ),
-    );
-  }, [animateCamera, metrics, positions, selectedTaskId, stageRef]);
+    setView(previous => centerOnWorldPoint(
+      previous,
+      position.x + cardWidthFor(metrics, selectedTaskId) / 2,
+      position.y + metrics.standardHeight / 2,
+      width,
+      height,
+    ), true);
+  }, [metrics, positions, selectedTaskId, setView, stageRef]);
 
   /** Zoom around the usable viewport safe-area center; `resolve` receives current scale. */
   const zoomTo = useCallback(
     (resolve: (scale: number) => number) => {
       const element = stageRef.current;
-      if (!element || !bounds || !element.clientWidth || !element.clientHeight) return;
+      if (!element) return;
       const size = { width: element.clientWidth, height: element.clientHeight };
+      if (!size.width || !size.height) return;
       const anchor = safeAreaCenter(size);
-      animateCamera();
-      framing.current = "manual";
-      setViewState(previous => clampViewToBounds(
-        scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)), bounds, size,
-      ));
+      setView(previous => scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)), true);
     },
-    [animateCamera, bounds, stageRef],
+    [setView, stageRef],
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
@@ -265,18 +259,11 @@ export function useAtlasViewport({
       const width = element.clientWidth;
       const height = element.clientHeight;
       if (width <= 0 || height <= 0) return;
-      animateCamera();
-      framing.current = "manual";
-      setViewState((previous) => {
-        const scale = Math.min(MAX_SCALE, targetScale ?? previous.scale);
-        return {
-          scale,
-          panX: width / 2 - worldX * scale,
-          panY: height / 2 - worldY * scale,
-        };
-      });
+      setView(previous => centerOnWorldPoint(
+        { ...previous, scale: Math.min(MAX_SCALE, targetScale ?? previous.scale) }, worldX, worldY, width, height,
+      ), true);
     },
-    [animateCamera, stageRef],
+    [setView, stageRef],
   );
 
   useEffect(() => {
@@ -313,7 +300,6 @@ export function useAtlasViewport({
     // even when the next board has exactly the same stage dimensions.
     if (scopeKeyRef.current !== scopeKey || !bounds) {
       scopeKeyRef.current = scopeKey;
-      framing.current = "initial";
       framedSizeRef.current = null;
       if (camera) camera.current = null;
       cancelCameraAnimation();
@@ -326,20 +312,22 @@ export function useAtlasViewport({
     // A manual camera stays owned by the operator until the next Fit.
     const countChanged = !!metrics.widths && framedTileCount.current !== positions.size;
     framedTileCount.current = positions.size;
-    if (previous?.width === width && previous.height === height && (!countChanged || framing.current === "manual")) return;
+    if (previous?.width === width && previous.height === height && (!countChanged || framing === "manual")) return;
     framedSizeRef.current = { width, height };
     const last = camera?.current;
     if (!previous && last?.scope === scopeKey && last.width === width && last.height === height) {
-      framing.current = "manual";
-      setViewState(clampViewToBounds(last.view, bounds, { width, height }));
-    } else if (previous && framing.current === "manual") {
-      setViewState(view => clampViewToBounds(view, bounds, viewport));
-    } else if (framing.current === "fit") {
-      setViewState(fitWholeAtlas(width, height, bounds));
+      setCamera({ view: clampViewToBounds(last.view, bounds, viewport), framing: "manual" });
+    } else if (previous && framing === "manual") {
+      setCamera(current => {
+        const adjusted = clampViewToBounds(current.view, bounds, viewport);
+        return adjusted === current.view ? current : { ...current, view: adjusted };
+      });
+    } else if (previous && framing === "fit") {
+      setCamera({ view: fitWholeAtlas(width, height, bounds), framing: "fit" });
     } else {
-      setViewState(initialAtlasView(width, height, bounds, anchors, positions, focusPosition));
+      setCamera({ view: initialAtlasView(width, height, bounds, anchors, positions, focusPosition), framing: "initial" });
     }
-  }, [anchors, bounds, camera, cancelCameraAnimation, focusPosition, layoutReady, metrics, positions, scopeKey, viewport]);
+  }, [anchors, bounds, camera, cancelCameraAnimation, focusPosition, framing, layoutReady, metrics, positions, scopeKey, viewport]);
 
   // Keep just the previous Topology camera, never the tasks or a browser preference.
   useLayoutEffect(() => {

@@ -11,7 +11,7 @@ import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 
 import type { AtlasPosition, AtlasView } from "../workAtlasLayout";
 import type { AtlasOffsets } from "./atlasOffsets";
-import { DRAG_THRESHOLD, settleOffset } from "./atlasViewport";
+import { DRAG_THRESHOLD, panBy, settleOffset } from "./atlasViewport";
 
 type DragState =
   | {
@@ -140,8 +140,12 @@ export function useAtlasPointer({
     const rawY = event.clientY - drag.startY;
     if (drag.mode === "canvas") {
       if (!drag.moved && Math.hypot(rawX, rawY) <= DRAG_THRESHOLD) return;
+      // Consume only the distance since the last sample. A wheel gesture
+      // between moves (or just before release) may have changed the camera.
       drag.moved = true;
-      setView((previous) => ({ ...previous, panX: drag.startPanX + rawX, panY: drag.startPanY + rawY }));
+      drag.startX = event.clientX;
+      drag.startY = event.clientY;
+      if (rawX || rawY) setView(previous => panBy(previous, rawX, rawY));
       return;
     }
     if (!drag.active) {

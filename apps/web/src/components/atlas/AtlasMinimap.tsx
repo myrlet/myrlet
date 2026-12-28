@@ -166,7 +166,7 @@ export function AtlasMinimap({
           const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
           if (!delta) return;
           event.preventDefault();
-          pan({
+          onPanTo({
             x: viewWorld.x + viewWorld.width * (.5 + delta[0] * step),
             y: viewWorld.y + viewWorld.height * (.5 + delta[1] * step),
           });

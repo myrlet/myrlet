@@ -103,6 +103,9 @@ it("fits all 240 standalone cards above the docks, even below 5%, without revers
   expect(stage.querySelectorAll(".atlas-node")).toHaveLength(240);
   wheel(stage, { ctrlKey: true, deltaY: 100 });
   expect(camera()).toEqual(view);
+  Object.defineProperty(stage, "clientHeight", { configurable: true, value: 330 });
+  fireEvent(window, new Event("resize"));
+  expect(camera().scale).toBeCloseTo((330 - 76 - 74) / parseFloat(zone.style.height), 10);
 });
 
 // jsdom does not implement pointer capture. Dispatch the same pointer samples
@@ -111,6 +114,18 @@ function pointer(target: HTMLElement, type: string, clientX: number, clientY: nu
   const event = new MouseEvent(type, { clientX, clientY, bubbles: true, buttons: type === "pointerup" ? 0 : 1 });
   fireEvent(target, Object.assign(event, { pointerId: 1, isPrimary: true }));
 }
+
+it("only applies the remaining drag distance after zooming while the pointer is held", () => {
+  const { stage, camera } = board();
+  stage.setPointerCapture = vi.fn();
+  stage.hasPointerCapture = () => false;
+  pointer(stage, "pointerdown", 200, 120);
+  pointer(stage, "pointermove", 230, 125);
+  wheel(stage, { ctrlKey: true, clientX: 230, clientY: 125, deltaY: -100 });
+  const zoomed = camera();
+  pointer(stage, "pointerup", 232, 125);
+  expect(camera()).toEqual({ ...zoomed, panX: zoomed.panX + 2 });
+});
 
 it("tracks off-center map grabs and canvas release without a second jump on click", () => {
   const { stage, camera, getByRole, container } = board(Array.from({ length: 24 }, (_, i) => makeSnapshot(`node-${i}`)));
@@ -161,4 +176,8 @@ it("does not snap a clipped viewport back to the board on the first map drag sam
   pointer(map, "pointercancel", x + 4, 56);
   pointer(map, "pointermove", x + 8, 56);
   expect(camera().panX).toBeCloseTo(start.panX - 4 / scale);
+  const moved = camera();
+  fireEvent.keyDown(map, { key: "ArrowDown" });
+  expect(camera().panX).toBeCloseTo(moved.panX);
+  expect(camera().panY).toBeLessThan(moved.panY);
 });
