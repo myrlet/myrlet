@@ -30,6 +30,7 @@ export const GROUPS = [
   { name: 'empty', scenes: ['tasks', 'fleet', 'inbox', 'chat'] },
   { name: 'access', scenes: ['offline', 'readOnly', 'restricted', 'retry', 'loaded'] },
   { name: 'reader', scenes: ['direct', 'summary', 'populated', 'step'] },
+  { name: 'status', scenes: ['files', 'inline', 'missing', 'noOutput', 'confirm', 'cancel', 'readonly', 'denied', 'choices', 'quickRetry', 'lastPage'] },
   { name: 'admin', scenes: [
     'picker', 'blueprint', 'schedule', 'spaces', 'access', 'webhooks', 'capabilities', 'refused', 'restricted',
     'effective', 'discard', 'resume', 'revisions', 'edit', 'return', 'pairing', 'short',
@@ -46,6 +47,7 @@ export const SCRIPT_FILES = [
   'inspection.js',
   'reader-scenes.js',
   'resilience.js',
+  'status-scenes.js',
   'admin-scenes.js',
 ];
 

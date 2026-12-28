@@ -1,4 +1,5 @@
 // In-memory Hub source and client used by the workspace geometry fixture.
+import { statusSample } from './status-sample';
 import { adminSample } from './admin';
 import { HubApiError } from '../src/api/http';
 import { makeDeliverable, makeSnapshot, makeTaskRecord, makeWorker, workerDetail } from '../src/test/fixtures';
@@ -151,5 +152,6 @@ export function workspace(count, sample) {
     adminAuthorization: sample === 'restricted' ? 'denied' : 'confirmed',
     logoutError: null, logoutPending: false, notificationAlerts: [], activityHint: null, refresh: async () => {}, refreshSnapshot: async () => {}, failSession: () => {},
   };
+  if (['status', 'readonly', 'denied'].includes(sample)) return statusSample(source, sample);
   return sample === 'admin' || sample === 'restricted' ? adminSample(source) : source;
 }
