@@ -320,7 +320,7 @@ async fn claim_next_recovers_a_retained_terminal_claim_until_finish_releases_the
             "cancel-retained".into(),
             task_id.clone(),
             CancelTaskRequest { reason: None },
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await

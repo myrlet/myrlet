@@ -200,7 +200,7 @@ pub(crate) fn create_message(
     if !crate::access::approved_claimant(&tx, &worker, &request.task_id)? {
         return Err(StoreError::NotFound);
     }
-    let scope = IdempotencyScope::new("inbox.create", Some(sender), key);
+    let scope = IdempotencyScope::new("inbox.create", caller.idempotency_caller(), key);
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
         return Ok(InboxCreateOutcome {
             message: serde_json::from_str(&hit.response_json)?,
@@ -272,14 +272,15 @@ pub(crate) fn update_message(
     let digest = digest_request(&(id, request))?;
     // The shared read marker is Admin-only. Authorize before loading the row so a non-Admin
     // cannot distinguish an existing message ID from a missing one by its status code.
-    if matches!(request, UpdateMessageRequest::Read(_)) && !matches!(caller, Coordinator::Admin) {
+    if matches!(request, UpdateMessageRequest::Read(_)) && !matches!(caller, Coordinator::Admin(_))
+    {
         return Err(StoreError::Forbidden);
     }
     let tx = conn.transaction()?;
     let mut message = load_message(&tx, id)?;
     match request {
         UpdateMessageRequest::Read(_) => {
-            let scope = IdempotencyScope::new("inbox.update", caller.owner(), key);
+            let scope = IdempotencyScope::new("inbox.update", caller.idempotency_caller(), key);
             if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
                 return Ok((serde_json::from_str(&hit.response_json)?, None, true));
             }
@@ -314,7 +315,7 @@ pub(crate) fn update_message(
                     StoreError::NotFound
                 });
             }
-            let scope = IdempotencyScope::new("inbox.update", caller.owner(), key);
+            let scope = IdempotencyScope::new("inbox.update", caller.idempotency_caller(), key);
             if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
                 return Ok((serde_json::from_str(&hit.response_json)?, None, true));
             }
@@ -345,6 +346,15 @@ pub(crate) fn update_message(
             Ok((message, changed.then(|| changed_event(now_ms)), false))
         }
     }
+}
+
+/// Idempotency scope fixed at preflight, plus the durable responder attribution.
+///
+/// The scope is not derived from [`InboxResponder`]: `Admin` would otherwise collapse
+/// every credential into one caller.
+pub struct AnswerCommit {
+    pub caller_scope: String,
+    pub responder: InboxResponder,
 }
 
 /// Authorized answer target returned before the external Append is relayed.
@@ -392,7 +402,7 @@ pub(crate) fn answer_preflight(
     let tx = conn.transaction()?;
     let responder = shared_responder(&tx, caller)?;
     let message = load_message(&tx, id)?;
-    let scope = IdempotencyScope::new("inbox.answer", caller.owner(), key);
+    let scope = IdempotencyScope::new("inbox.answer", caller.idempotency_caller(), key);
     if let Some(hit) = check_idempotency(&tx, scope, &digest)? {
         return Ok(AnswerPreparation::Replay(serde_json::from_str(
             &hit.response_json,
@@ -411,7 +421,7 @@ pub(crate) fn answer_preflight(
 pub(crate) fn answer_record(
     conn: &mut Connection,
     key: &str,
-    responder: InboxResponder,
+    commit: AnswerCommit,
     id: &str,
     request: &AnswerMessageRequest,
     append_reply: TaskControlReply,
@@ -419,14 +429,8 @@ pub(crate) fn answer_record(
 ) -> Result<InboxMutation, StoreError> {
     let digest = digest_request(&(id, request))?;
     let tx = conn.transaction()?;
-    let scope = IdempotencyScope::new(
-        "inbox.answer",
-        match &responder {
-            InboxResponder::Admin => None,
-            InboxResponder::Worker { worker_id } => Some(worker_id),
-        },
-        key,
-    );
+    let scope = IdempotencyScope::new("inbox.answer", &commit.caller_scope, key);
+    let responder = commit.responder;
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
         return Ok((serde_json::from_str(&hit.response_json)?, None, true));
     }

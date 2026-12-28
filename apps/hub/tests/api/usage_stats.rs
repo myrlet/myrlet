@@ -30,7 +30,7 @@ async fn submit_at(hub: &Hub, key: &str, space: &str, created_at_ms: i64) -> Tas
         .create_task(
             key.to_string(),
             definition,
-            Coordinator::Admin,
+            Coordinator::admin(),
             created_at_ms,
         )
         .await
@@ -270,7 +270,7 @@ async fn seed_fixture(hub: &Hub) -> (TaskId, TaskId, TaskId, TaskId, TaskId) {
             "cancel-t3".into(),
             t3.clone(),
             CancelTaskRequest { reason: None },
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 7_500,
         )
         .await

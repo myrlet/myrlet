@@ -164,7 +164,7 @@ async fn submit_resolves_role_defaults_into_an_immutable_task_snapshot() {
     }))
     .unwrap();
     let record = store
-        .create_task("role-submit".into(), definition, Coordinator::Admin, T0)
+        .create_task("role-submit".into(), definition, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0
@@ -236,7 +236,7 @@ async fn submit_resolves_role_defaults_into_an_immutable_task_snapshot() {
         .create_task(
             "role-missing".into(),
             missing_role,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 2,
         )
         .await
@@ -274,7 +274,7 @@ async fn explicit_submit_fields_override_role_defaults() {
         .create_task(
             "explicit-role-submit".into(),
             definition,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0,
         )
         .await
@@ -314,7 +314,7 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
     }))
     .unwrap();
     let first = store
-        .create_task("handle-one".into(), first, Coordinator::Admin, T0)
+        .create_task("handle-one".into(), first, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0;
@@ -325,7 +325,7 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
     }))
     .unwrap();
     let error = store
-        .create_task("handle-dup".into(), duplicate, Coordinator::Admin, T0)
+        .create_task("handle-dup".into(), duplicate, Coordinator::admin(), T0)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)));
@@ -340,7 +340,7 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
     .unwrap();
     other_space.tags.push("ops".into());
     let other = store
-        .create_task("handle-ops".into(), other_space, Coordinator::Admin, T0)
+        .create_task("handle-ops".into(), other_space, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0;
@@ -352,7 +352,7 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
             "cancel-first".into(),
             first.id.clone(),
             CancelTaskRequest { reason: None },
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -364,7 +364,7 @@ async fn readable_handles_are_unique_per_space_until_terminal() {
     }))
     .unwrap();
     let reused = store
-        .create_task("handle-reused".into(), reused, Coordinator::Admin, T0 + 2)
+        .create_task("handle-reused".into(), reused, Coordinator::admin(), T0 + 2)
         .await
         .unwrap()
         .0;
@@ -388,7 +388,7 @@ async fn role_name_and_tag_bounds_stay_submittable() {
     }))
     .unwrap();
     let receipt = store
-        .create_task("max-role".into(), definition, Coordinator::Admin, T0)
+        .create_task("max-role".into(), definition, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0;
@@ -429,7 +429,7 @@ async fn role_name_and_tag_bounds_stay_submittable() {
     }))
     .unwrap();
     let receipt = store
-        .create_task("full-tags".into(), definition, Coordinator::Admin, T0)
+        .create_task("full-tags".into(), definition, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0;
@@ -468,7 +468,7 @@ async fn role_priority_default_applies_unless_the_submit_sets_one() {
     }))
     .unwrap();
     let inherited = store
-        .create_task("role-priority".into(), inherited, Coordinator::Admin, T0)
+        .create_task("role-priority".into(), inherited, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0;
@@ -496,7 +496,7 @@ async fn role_priority_default_applies_unless_the_submit_sets_one() {
         .create_task(
             "role-priority-explicit".into(),
             explicit,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -597,7 +597,7 @@ async fn bundle_import_resolves_roles_with_entry_overrides_and_idempotent_retry(
         .import_bundle(
             "bundle-roles".into(),
             make_request(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0,
         )
         .await
@@ -666,7 +666,7 @@ async fn bundle_import_resolves_roles_with_entry_overrides_and_idempotent_retry(
         .import_bundle(
             "bundle-roles".into(),
             make_request(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -708,7 +708,7 @@ async fn bundle_import_rejects_cross_space_dependencies_after_role_resolution() 
     // The pre-resolution wire check defers because the Role's Space is Hub-owned.
     assert_eq!(request.validate(), Ok(()));
     let error = store
-        .import_bundle("cross-space-role".into(), request, Coordinator::Admin, T0)
+        .import_bundle("cross-space-role".into(), request, Coordinator::admin(), T0)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");

@@ -77,7 +77,7 @@ async fn space_catalog_crud_protects_general_and_referenced_entries() {
             "cancel".into(),
             task_id,
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 3,
         )
         .await
@@ -109,7 +109,7 @@ async fn task_writes_reject_an_unknown_space_reference() {
     task.space_id = SpaceId::new("missing");
 
     let create = store
-        .create_task("bad".into(), task, store::access::Coordinator::Admin, T0)
+        .create_task("bad".into(), task, store::access::Coordinator::admin(), T0)
         .await
         .unwrap_err();
     assert!(matches!(create, StoreError::InvalidInput(_)));
@@ -122,7 +122,7 @@ async fn task_writes_reject_an_unknown_space_reference() {
             "edit".into(),
             task_id,
             update,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -137,7 +137,7 @@ async fn task_writes_reject_an_unknown_space_reference() {
         .import_bundle(
             "bundle".into(),
             bundle,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 2,
         )
         .await

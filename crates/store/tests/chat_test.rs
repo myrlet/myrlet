@@ -130,12 +130,12 @@ async fn a_passive_space_message_has_no_wake_route_and_stays_out_of_the_inbox() 
     assert!(message.deliveries.is_empty());
 
     let chat = store
-        .space_message_list(Coordinator::Admin, space("general"), 20, None)
+        .space_message_list(Coordinator::admin(), space("general"), 20, None)
         .await
         .unwrap();
     assert_eq!(chat.messages, vec![message.clone()]);
     let inbox = store
-        .inbox_list(Coordinator::Admin, 20, None)
+        .inbox_list(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert!(
@@ -182,7 +182,7 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
     let task_message = record(&store, "k-owner", caller.clone(), plan, deliveries, T0 + 1).await;
     assert!(task_message.in_inbox);
     let inbox = store
-        .inbox_list(Coordinator::Admin, 20, None)
+        .inbox_list(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert_eq!(inbox.messages.len(), 1);
@@ -222,7 +222,7 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
 
     // A standalone Admin or Owner post mentioning @owner stays out of the inbox.
     for (key, actor, suffix) in [
-        ("admin-owner", Coordinator::Admin, "admin"),
+        ("admin-owner", Coordinator::admin(), "admin"),
         (
             "owner-owner",
             Coordinator::worker(owner_id.clone(), &owner_credential),
@@ -303,7 +303,7 @@ async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_dupl
             "cancel-done".into(),
             done_id.clone(),
             CancelTaskRequest::default(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -594,7 +594,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
     let admin_post = ready(
         &store,
         "admin-post",
-        Coordinator::Admin,
+        Coordinator::admin(),
         &space("ops"),
         &owner_request("from admin"),
     )
@@ -602,7 +602,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
     record(
         &store,
         "admin-post",
-        Coordinator::Admin,
+        Coordinator::admin(),
         admin_post,
         Vec::new(),
         T0 + 2,
@@ -610,7 +610,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
     .await;
     assert_eq!(
         store
-            .space_message_list(Coordinator::Admin, space("ops"), 20, None)
+            .space_message_list(Coordinator::admin(), space("ops"), 20, None)
             .await
             .unwrap()
             .messages
@@ -619,7 +619,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
     );
     assert!(matches!(
         store
-            .space_message_list(Coordinator::Admin, space("missing"), 20, None)
+            .space_message_list(Coordinator::admin(), space("missing"), 20, None)
             .await,
         Err(StoreError::NotFound)
     ));
@@ -682,7 +682,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
         .await
         .unwrap();
     let chat = store
-        .space_message_list(Coordinator::Admin, space("ops"), 20, None)
+        .space_message_list(Coordinator::admin(), space("ops"), 20, None)
         .await
         .unwrap();
     assert_eq!(
@@ -691,7 +691,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
         "inbox_only rows never appear in Space Chat"
     );
     let inbox = store
-        .inbox_list(Coordinator::Admin, 20, None)
+        .inbox_list(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert_eq!(inbox.messages.len(), 1);
@@ -701,7 +701,7 @@ async fn chat_auth_requires_active_claim_collaborate_grant_and_read_access_for_l
 async fn idempotency_replays_the_exact_message_and_conflicts_on_body_or_space_change() {
     let store = HubStore::open_in_memory().unwrap();
     create_named(&store, "ops", "Ops").await;
-    let caller = Coordinator::Admin;
+    let caller = Coordinator::admin();
     let request = owner_request("idempotent note");
 
     let plan = ready(
@@ -806,10 +806,11 @@ async fn a_chat_decision_message_can_be_answered_through_the_inbox_and_shows_in_
         choice_id: Some("go".into()),
         text: None,
     };
+    let admin = Coordinator::admin();
     let preflight = store
         .inbox_answer_preflight(
             "answer-key".into(),
-            Coordinator::Admin,
+            admin.clone(),
             message.id.clone(),
             request_answer.clone(),
         )
@@ -822,7 +823,10 @@ async fn a_chat_decision_message_can_be_answered_through_the_inbox_and_shows_in_
     store
         .inbox_answer_record(
             "answer-key".into(),
-            responder,
+            store::inbox::AnswerCommit {
+                caller_scope: admin.idempotency_caller().to_owned(),
+                responder,
+            },
             message.id.clone(),
             request_answer,
             protocol::TaskControlReply {
@@ -839,7 +843,7 @@ async fn a_chat_decision_message_can_be_answered_through_the_inbox_and_shows_in_
         .await
         .unwrap();
     let page = store
-        .space_message_list(Coordinator::Admin, space("general"), 20, None)
+        .space_message_list(Coordinator::admin(), space("general"), 20, None)
         .await
         .unwrap();
     assert_eq!(page.messages.len(), 1);

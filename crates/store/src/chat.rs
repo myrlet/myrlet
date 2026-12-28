@@ -267,7 +267,7 @@ pub(crate) fn preflight(
     let parsed = request
         .mentions()
         .map_err(|error| StoreError::invalid(error.to_string()))?;
-    let scope = IdempotencyScope::new("space_message.create", caller.owner(), key);
+    let scope = IdempotencyScope::new("space_message.create", caller.idempotency_caller(), key);
     if let Some(hit) = check_idempotency(&tx, scope, &digest)? {
         let message: SpaceMessage = serde_json::from_str(&hit.response_json)?;
         return Ok(SpaceMessagePreparation::Replay(message));
@@ -321,7 +321,7 @@ pub(crate) fn record(
 ) -> Result<(SpaceMessage, Option<protocol::HubEventEnvelope>, bool), StoreError> {
     let digest = plan.request_digest.clone();
     let tx = conn.transaction()?;
-    let scope = IdempotencyScope::new("space_message.create", caller.owner(), key);
+    let scope = IdempotencyScope::new("space_message.create", caller.idempotency_caller(), key);
     if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {
         return Ok((serde_json::from_str(&hit.response_json)?, None, true));
     }

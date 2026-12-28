@@ -237,7 +237,7 @@ fn revision_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DocumentRevisi
 
 fn document_author(caller: &Coordinator) -> DocumentAuthor {
     match caller {
-        Coordinator::Admin => DocumentAuthor::Admin,
+        Coordinator::Admin(_) => DocumentAuthor::Admin,
         Coordinator::Worker(_) => DocumentAuthor::Worker {
             worker_id: caller
                 .owner()

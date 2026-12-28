@@ -130,7 +130,7 @@ pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
 }
 
 pub(crate) async fn submit(store: &HubStore, key: &str, definition: TaskDefinition) -> TaskRecord {
-    submit_as(store, key, definition, Coordinator::Admin).await
+    submit_as(store, key, definition, Coordinator::admin()).await
 }
 
 pub(crate) async fn submit_as(

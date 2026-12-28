@@ -24,12 +24,41 @@ pub(super) enum CallError {
     Failed(String),
 }
 
-pub(crate) fn coordinator() -> Coordinator {
-    Coordinator::Admin
+tokio::task_local! {
+    static ADMIN_IDEMPOTENCY_SCOPE: String;
 }
 
-/// Execute one named tool with its JSON arguments.
+pub(crate) fn coordinator() -> Coordinator {
+    let scope = ADMIN_IDEMPOTENCY_SCOPE
+        .try_with(|scope| scope.clone())
+        .unwrap_or_else(|_| {
+            // Unit tests call Admin helpers outside `call`. Production tool execution always
+            // enters through `call`, which sets the credential or OAuth scope. Falling back
+            // here in a release build would reopen one shared admin namespace.
+            if cfg!(test) {
+                store::access::IN_PROCESS_ADMIN_SCOPE.to_owned()
+            } else {
+                panic!("MCP admin tool call is missing its idempotency scope");
+            }
+        });
+    Coordinator::admin_scope(scope)
+}
+
+/// Execute one named tool with its JSON arguments under `scope`.
+///
+/// `scope` is the non-secret Admin bearer credential id or OAuth subject principal.
 pub(super) async fn call(
+    state: &HubState,
+    scope: &str,
+    name: &str,
+    arguments: Option<Value>,
+) -> Result<String, CallError> {
+    ADMIN_IDEMPOTENCY_SCOPE
+        .scope(scope.to_owned(), call_in_scope(state, name, arguments))
+        .await
+}
+
+async fn call_in_scope(
     state: &HubState,
     name: &str,
     arguments: Option<Value>,

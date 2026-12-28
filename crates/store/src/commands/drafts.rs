@@ -44,10 +44,9 @@ pub fn create_draft(
     let digest = digest_request(def)?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
-    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
+        IdempotencyScope::new(OP_CREATE, credential.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
@@ -58,7 +57,7 @@ pub fn create_draft(
     let record = row.receipt();
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
+        IdempotencyScope::new(OP_CREATE, credential.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&record)?,
         now_ms,
@@ -85,10 +84,9 @@ pub fn trigger_task(
     }))?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
-    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_TRIGGER, caller, idempotency_key),
+        IdempotencyScope::new(OP_TRIGGER, credential.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let response: TriggerTaskResponse = serde_json::from_str(&hit.response_json)?;
@@ -109,7 +107,7 @@ pub fn trigger_task(
     let (response, events) = release_draft(&tx, &row, now_ms)?;
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_TRIGGER, caller, idempotency_key),
+        IdempotencyScope::new(OP_TRIGGER, credential.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&response)?,
         now_ms,

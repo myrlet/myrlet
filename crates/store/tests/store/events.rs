@@ -12,7 +12,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
         .create_task(
             "multi".into(),
             definition("root"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -68,7 +68,7 @@ async fn a_mutation_returns_every_event_its_transaction_committed_after_commit()
         .create_task(
             "multi".into(),
             definition("root"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -87,7 +87,7 @@ async fn a_duplicate_cancellation_report_is_recorded_without_a_second_event() {
             "cancel-op".into(),
             record.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -267,7 +267,7 @@ async fn cancelling_an_unclaimed_task_keeps_the_operator_reason() {
             CancelTaskRequest {
                 reason: Some(reason.into()),
             },
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -301,7 +301,7 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
             "cancel-oversized".into(),
             record.id.clone(),
             oversized,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -323,7 +323,7 @@ async fn an_oversized_cancel_reason_is_rejected_before_any_write() {
             CancelTaskRequest {
                 reason: Some(at_bound.clone()),
             },
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await

@@ -222,7 +222,7 @@ mod tests {
             .create_task(
                 "archive-task".to_owned(),
                 definition,
-                store::access::Coordinator::Admin,
+                store::access::Coordinator::admin(),
                 seeded_at,
             )
             .await

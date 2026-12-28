@@ -156,7 +156,12 @@ async fn seed_attention_inbox(state: &HubState, count: usize) -> Vec<String> {
     }))
     .unwrap();
     let task_id = store
-        .create_task("attention-inbox".into(), definition, Coordinator::Admin, 2)
+        .create_task(
+            "attention-inbox".into(),
+            definition,
+            Coordinator::admin(),
+            2,
+        )
         .await
         .unwrap()
         .0

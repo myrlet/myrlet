@@ -102,7 +102,9 @@ fn caller_proof(
     headers: &HeaderMap,
 ) -> Result<store::access::Coordinator, ApiError> {
     match caller {
-        crate::auth::Caller::Api(_) => Ok(store::access::Coordinator::Admin),
+        crate::auth::Caller::Api(api) => Ok(store::access::Coordinator::admin_scope(
+            api.credential.idempotency_scope()?,
+        )),
         crate::auth::Caller::Worker { worker_id, .. } => {
             let bearer = crate::auth::extract_bearer(headers).ok_or_else(ApiError::unauthorized)?;
             Ok(store::access::Coordinator::worker(worker_id, bearer))

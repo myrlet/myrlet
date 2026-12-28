@@ -43,7 +43,7 @@ pub fn import_bundle(
     let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
+        IdempotencyScope::new(OP_BUNDLE, credential.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let response: TaskBundleImportResponse = serde_json::from_str(&hit.response_json)?;
@@ -298,7 +298,7 @@ pub fn import_bundle(
     };
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_BUNDLE, owner_worker_id, idempotency_key),
+        IdempotencyScope::new(OP_BUNDLE, credential.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&response)?,
         now_ms,

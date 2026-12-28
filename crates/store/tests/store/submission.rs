@@ -66,12 +66,12 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
     assert_ne!(other_task.id, first.id);
     assert_eq!(other_task.owner_worker_id, Some(other()));
 
-    // The Admin principal is a distinct caller from every Worker too.
+    // The in-process Admin principal is a distinct caller from every Worker too.
     let (admin_task, _, replay) = store
         .create_task(
             "shared".into(),
             definition("one"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -79,6 +79,50 @@ async fn idempotency_is_scoped_to_the_effective_caller() {
     assert!(!replay);
     assert_ne!(admin_task.id, first.id);
     assert_eq!(admin_task.owner_worker_id, None);
+
+    // Two CLI credential scopes do not share receipts, and a miss does not fall back to the
+    // historical `admin` caller written above.
+    let scope_a = store::access::Coordinator::admin_scope("adm_a");
+    let (a_task, _, replay) = store
+        .create_task("shared".into(), definition("one"), scope_a.clone(), T0)
+        .await
+        .unwrap();
+    assert!(
+        !replay,
+        "credential scope must not replay the shared admin row"
+    );
+    assert_ne!(a_task.id, admin_task.id);
+    assert!(a_task.owner_worker_id.is_none());
+    let (a_again, _, replay) = store
+        .create_task("shared".into(), definition("one"), scope_a, T0)
+        .await
+        .unwrap();
+    assert!(replay);
+    assert_eq!(a_again.id, a_task.id);
+
+    let (b_task, _, replay) = store
+        .create_task(
+            "shared".into(),
+            definition("other"),
+            store::access::Coordinator::admin_scope("adm_b"),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !replay,
+        "a second credential with a different body performs its own write"
+    );
+    assert_ne!(b_task.id, a_task.id);
+    let conflict = store
+        .create_task(
+            "shared".into(),
+            definition("other"),
+            store::access::Coordinator::admin_scope("adm_a"),
+            T0,
+        )
+        .await;
+    assert!(matches!(conflict, Err(StoreError::IdempotencyConflict)));
 }
 
 #[tokio::test]
@@ -98,7 +142,7 @@ async fn an_unclaimed_task_accepts_edits_to_any_mutable_field() {
             "edit".into(),
             root.id.clone(),
             request,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -193,7 +237,7 @@ async fn task_definition_round_trips_without_column_dual_write() {
             "edit".into(),
             child_id.clone(),
             request,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -229,7 +273,7 @@ async fn an_unlisted_required_capability_is_rejected_on_submission() {
         .create_task(
             "gpu".into(),
             demanding,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -269,7 +313,7 @@ async fn a_retrying_task_must_reference_an_existing_source() {
         .create_task(
             "dangling".into(),
             dangling,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -290,7 +334,7 @@ async fn a_retrying_task_must_reference_an_existing_source() {
         .import_bundle(
             "dangling-bundle".into(),
             bad_bundle,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -318,7 +362,7 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         .import_bundle(
             "bundle".into(),
             bundle_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -342,7 +386,7 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         .import_bundle(
             "bundle".into(),
             bundle_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -357,7 +401,7 @@ async fn bundle_import_is_atomic_and_authorizes_within_one_transaction() {
         .import_bundle(
             "bundle-bad".into(),
             bad,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -389,7 +433,7 @@ async fn bundle_import_allows_dependent_before_dependency_and_preserves_receipt_
         .import_bundle(
             "dependent-first".into(),
             request,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -421,7 +465,7 @@ async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
         .create_task(
             "same-key".into(),
             definition("one"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -431,7 +475,7 @@ async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
         .create_task(
             "same-key".into(),
             definition("one"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -442,7 +486,7 @@ async fn submission_is_idempotent_and_conflicting_reuse_is_refused() {
         .create_task(
             "same-key".into(),
             definition("two"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -522,7 +566,7 @@ async fn bundle_rejects_a_client_ref_that_shadows_a_stored_task_id() {
         .import_bundle(
             "shadow".into(),
             request,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -546,7 +590,7 @@ async fn bundle_import_preserves_the_completion_policy() {
         .import_bundle(
             "bundle".into(),
             request,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -615,7 +659,7 @@ async fn bundle_import_resolves_handle_and_client_ref_dependencies() {
         .import_bundle(
             "handle-dependencies".into(),
             request,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0,
         )
         .await
@@ -675,7 +719,7 @@ async fn bundle_import_rejects_resolved_dependency_cycles_and_duplicates() {
     .unwrap();
     assert_eq!(cyclic.validate(), Ok(()));
     let error = store
-        .import_bundle("handle-cycle".into(), cyclic, Coordinator::Admin, T0)
+        .import_bundle("handle-cycle".into(), cyclic, Coordinator::admin(), T0)
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
@@ -699,7 +743,7 @@ async fn bundle_import_rejects_resolved_dependency_cycles_and_duplicates() {
         .import_bundle(
             "duplicate-resolved-dependency".into(),
             duplicate,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0,
         )
         .await
@@ -765,7 +809,7 @@ async fn priority_is_a_dedicated_column_editable_while_unclaimed() {
             "reprioritize".into(),
             id.clone(),
             update,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await

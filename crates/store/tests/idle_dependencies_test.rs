@@ -182,7 +182,7 @@ async fn idle_satisfaction_is_monotonic_across_rounds_and_cancellation() {
             "cancel-idle".into(),
             prereq.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 4,
         )
         .await
@@ -287,7 +287,7 @@ async fn cancelled_or_idle_prerequisites_do_not_satisfy_finished_condition() {
             "cancel".into(),
             cancelled.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -378,7 +378,7 @@ async fn a_late_idle_settlement_after_cancellation_does_not_satisfy_dependents()
             "cancel-open".into(),
             prereq.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 2,
         )
         .await
@@ -457,7 +457,7 @@ async fn a_late_idle_settlement_drains_a_cancelled_non_manual_task() {
             "cancel-auto".into(),
             prereq.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 2,
         )
         .await

@@ -53,7 +53,7 @@ async fn cancelled_task(store: &HubStore, worker: &protocol::WorkerId, key: &str
             format!("{key}-cancel"),
             task_id.clone(),
             CancelTaskRequest { reason: None },
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 200,
         )
         .await

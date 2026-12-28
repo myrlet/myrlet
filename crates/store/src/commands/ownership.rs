@@ -33,7 +33,11 @@ pub fn take_ownership(
     let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),
+        IdempotencyScope::new(
+            OP_TAKEOVER,
+            credential.idempotency_caller(),
+            idempotency_key,
+        ),
         &digest,
     )? {
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
@@ -63,7 +67,11 @@ pub fn take_ownership(
     };
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_TAKEOVER, caller, idempotency_key),
+        IdempotencyScope::new(
+            OP_TAKEOVER,
+            credential.idempotency_caller(),
+            idempotency_key,
+        ),
         &digest,
         &serde_json::to_string(&record)?,
         now_ms,

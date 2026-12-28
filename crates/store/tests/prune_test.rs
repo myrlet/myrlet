@@ -125,7 +125,7 @@ async fn cancel(store: &HubStore, task_id: &TaskId, at_ms: i64) {
             format!("cancel-{}", task_id.as_str()),
             task_id.clone(),
             CancelTaskRequest { reason: None },
-            Coordinator::Admin,
+            Coordinator::admin(),
             at_ms,
         )
         .await
@@ -615,7 +615,7 @@ async fn prune_expires_idempotency_keys_without_breaking_recent_replays() {
         .create_task(
             "old-idempotency-key".into(),
             old_definition.clone(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -628,7 +628,7 @@ async fn prune_expires_idempotency_keys_without_breaking_recent_replays() {
         .create_task(
             "recent-idempotency-key".into(),
             recent_definition.clone(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             PRUNE_NOW - 1_000,
         )
         .await
@@ -646,7 +646,7 @@ async fn prune_expires_idempotency_keys_without_breaking_recent_replays() {
         .create_task(
             "recent-idempotency-key".into(),
             recent_definition,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             PRUNE_NOW + 1,
         )
         .await
@@ -658,7 +658,7 @@ async fn prune_expires_idempotency_keys_without_breaking_recent_replays() {
         .create_task(
             "old-idempotency-key".into(),
             old_definition,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             PRUNE_NOW + 1,
         )
         .await
@@ -758,7 +758,7 @@ async fn prune_preserves_credentials_spaces_roles_prompts_and_documents() {
                 markdown: "# Keep me".into(),
                 expected_revision: 0,
             },
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0,
         )
         .await

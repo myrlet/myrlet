@@ -37,7 +37,7 @@ async fn legacy_stored_task_definition_kind_is_ignored_on_read_edit_and_claim() 
             "legacy-edit".into(),
             id.clone(),
             update,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -74,7 +74,7 @@ async fn legacy_stored_schedule_definition_kind_is_ignored_on_read_and_fire() {
     }))
     .unwrap();
     let (schedule, _) = store
-        .create_schedule("legacy-schedule".into(), request, Coordinator::Admin, T0)
+        .create_schedule("legacy-schedule".into(), request, Coordinator::admin(), T0)
         .await
         .unwrap();
     store
@@ -86,10 +86,10 @@ async fn legacy_stored_schedule_definition_kind_is_ignored_on_read_and_fire() {
         .await
         .unwrap();
 
-    let listed = store.list_schedules(Coordinator::Admin).await.unwrap();
+    let listed = store.list_schedules(Coordinator::admin()).await.unwrap();
     assert_eq!(listed.schedules[0].definition.title, "scheduled");
     let loaded = store
-        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
         .await
         .unwrap();
     assert_eq!(loaded.definition.prompt, "run");
