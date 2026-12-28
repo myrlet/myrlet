@@ -9,6 +9,7 @@ use protocol::{
 };
 use store::StoredSubscription;
 
+use super::transport::{self, DestinationError};
 use super::{elapsed_ms, signature_header, AttemptOutcome, Webhook, Webhooks};
 use crate::mcp::config::allows_principal;
 use crate::mcp::events::callback::{CallbackError, SignedCallbackHeaders};
@@ -76,10 +77,30 @@ impl Webhooks {
         body: &[u8],
         timestamp_secs: i64,
     ) -> AttemptOutcome {
-        let mut request = self
-            .client
-            .post(&webhook.url)
-            .timeout(Duration::from_millis(self.timing.timeout_ms))
+        let timeout = Duration::from_millis(self.timing.timeout_ms);
+        tokio::time::timeout(
+            timeout,
+            self.attempt_static_bounded(webhook, event_id, body, timestamp_secs, timeout),
+        )
+        .await
+        .unwrap_or_else(|_| AttemptOutcome::timeout())
+    }
+
+    async fn attempt_static_bounded(
+        &self,
+        webhook: &Webhook,
+        event_id: &str,
+        body: &[u8],
+        timestamp_secs: i64,
+        timeout: Duration,
+    ) -> AttemptOutcome {
+        let (url, client) = match transport::client_for(&webhook.url, &self.local_client) {
+            Ok(found) => found,
+            Err(error) => return destination_error_outcome(error),
+        };
+        let mut request = client
+            .post(url)
+            .timeout(timeout)
             .header("Content-Type", "application/json")
             .header(WEBHOOK_ID_HEADER, event_id)
             .header(WEBHOOK_TIMESTAMP_HEADER, timestamp_secs.to_string())
@@ -133,6 +154,7 @@ impl Webhooks {
                 Ok(loaded) => loaded,
                 Err(error) => {
                     tracing::warn!(%error, "MCP Events subscription load failed");
+                    self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
                     return;
                 }
             };
@@ -284,6 +306,12 @@ impl Webhooks {
             timestamp_ms: protocol::now_ms(),
             error: outcome.error.map(str::to_owned),
         });
+    }
+}
+
+fn destination_error_outcome(error: DestinationError) -> AttemptOutcome {
+    match error {
+        DestinationError::Invalid => AttemptOutcome::terminal_transport(),
     }
 }
 

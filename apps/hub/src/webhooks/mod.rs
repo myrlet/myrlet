@@ -9,6 +9,7 @@
 pub mod config;
 mod delivery;
 mod receipts;
+mod transport;
 
 #[cfg(test)]
 mod tests;
@@ -85,7 +86,7 @@ pub struct Webhooks {
     rx: Mutex<Option<mpsc::Receiver<Arc<EventOccurrence>>>>,
     pending: Arc<Semaphore>,
     in_flight: Arc<Semaphore>,
-    client: reqwest::Client,
+    local_client: reqwest::Client,
     pub(crate) callback: CallbackSender,
     pub(crate) timing: Timing,
     pub(crate) receipts: ReceiptLog,
@@ -121,10 +122,12 @@ impl Webhooks {
         callback: CallbackSender,
     ) -> Self {
         let (tx, rx) = mpsc::channel(QUEUE_DEPTH);
-        // Shared transport policy: verified TLS, no environment proxies, and redirects are
-        // never followed. A subscribed receiver therefore cannot bounce a signed POST to a
-        // host or scheme the configured URL rule rejects.
-        let client = http_transport::build_http_client(None, None)
+        // Shared transport policy for operator webhooks (`static_operator` and
+        // `admin_webhook`): verified TLS, no environment proxies, and redirects are never
+        // followed. Validated absolute `https://` URLs, including private and internal
+        // receivers, use this client with no public-IP DNS pinning. Pinning stays on
+        // dynamic `remote_mcp` callbacks only (`transport`).
+        let local_client = http_transport::build_http_client(None, None)
             .expect("the shared HTTP transport client policy builds");
         Self {
             webhooks: Arc::new(webhooks),
@@ -134,7 +137,7 @@ impl Webhooks {
             rx: Mutex::new(Some(rx)),
             pending: Arc::new(Semaphore::new(QUEUE_DEPTH)),
             in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
-            client,
+            local_client,
             callback,
             timing,
             receipts: ReceiptLog::new(),

@@ -267,7 +267,7 @@ fn valid_bearer_token(value: &str) -> bool {
 
 /// Only `https://` targets and loopback `http://` targets are accepted; embedded credentials
 /// are always rejected.
-fn validate_url(raw: &str) -> Result<(), &'static str> {
+pub(super) fn validate_url(raw: &str) -> Result<(), &'static str> {
     if raw.len() > MAX_URL_BYTES {
         return Err("is longer than the 2048-byte webhook URL bound");
     }
@@ -283,7 +283,7 @@ fn validate_url(raw: &str) -> Result<(), &'static str> {
     }
 }
 
-fn loopback(host: Host<&str>) -> bool {
+pub(super) fn loopback(host: Host<&str>) -> bool {
     match host {
         Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
         Host::Ipv4(address) => address.is_loopback(),
