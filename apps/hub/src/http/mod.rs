@@ -111,10 +111,7 @@ fn caller_proof(
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
-    let value = header_text(headers, "idempotency-key");
-    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(header_too_long(IDEMPOTENCY_KEY_HEADER));
-    }
+    let value = bounded_write_header(headers, "idempotency-key", IDEMPOTENCY_KEY_HEADER)?;
     if value.is_empty() {
         return Err(ApiError::bad_request(
             "a non-empty Idempotency-Key header is required",
@@ -125,14 +122,24 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
 
 /// Read the `Myrlet-Connection-Id` header a Worker HTTP write must carry.
 pub(crate) fn connection_id(headers: &HeaderMap) -> Result<String, ApiError> {
-    let value = header_text(headers, CONNECTION_ID_HEADER);
-    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(header_too_long(CONNECTION_ID_HEADER));
-    }
+    let value = bounded_write_header(headers, CONNECTION_ID_HEADER, CONNECTION_ID_HEADER)?;
     if value.is_empty() {
         return Err(ApiError::missing_connection_id());
     }
     Ok(value.to_owned())
+}
+
+/// Read one Worker write header under the shared length bound.
+fn bounded_write_header<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+    display_name: &str,
+) -> Result<&'a str, ApiError> {
+    let value = header_text(headers, name);
+    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+        return Err(header_too_long(display_name));
+    }
+    Ok(value)
 }
 
 /// One bounded header value, naming the header and its byte limit.
@@ -233,23 +240,21 @@ pub(crate) fn decode_json<T: DeserializeOwned>(buffer: &[u8]) -> Result<T, ApiEr
     match serde_json::from_slice(buffer) {
         Ok(value) => Ok(value),
         Err(error) => {
-            let message = error.to_string();
-            let mut api = ApiError::bad_request(format!(
+            let raw = error.to_string();
+            let message = format!(
                 "the request body is not valid JSON: {}",
-                truncate_message(&message)
-            ));
-            if let Some(field) = serde_field_name(&message) {
-                api = api.with_field(field);
-            }
-            if let Some(field) = invalid_id_field(&message) {
-                api = ApiError::invalid_field(
+                truncate_message(&raw)
+            );
+            if let Some(field) = invalid_id_field(&raw) {
+                return Err(ApiError::invalid_field(
                     field,
-                    format!(
-                        "the request body is not valid JSON: {}",
-                        truncate_message(&message)
-                    ),
+                    message,
                     "correct the named field to the documented identifier format",
-                );
+                ));
+            }
+            let mut api = ApiError::bad_request(message);
+            if let Some(field) = serde_field_name(&raw) {
+                api = api.with_field(field);
             }
             Err(api)
         }
@@ -276,20 +281,27 @@ fn serde_field_name(message: &str) -> Option<String> {
     None
 }
 
+/// Take one ingress permit unless the Hub is shutting down.
+fn acquire_ingress_permit(
+    state: &HubState,
+    permits: &std::sync::Arc<tokio::sync::Semaphore>,
+) -> Result<tokio::sync::OwnedSemaphorePermit, ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::service_unavailable());
+    }
+    permits
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::service_unavailable())
+}
+
 /// Limit concurrent large JSON reads through the last body chunk. Store work that is
 /// already running synchronously cannot be interrupted by the preparation timeout.
 async fn read_page(
     state: &HubState,
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
-    let permit = state
-        .read_permits
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::service_unavailable())?;
+    let permit = acquire_ingress_permit(state, &state.read_permits)?;
     let response = tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS), read)
         .await
         .map_err(|_| ApiError::request_timeout())??;
@@ -309,14 +321,7 @@ pub(crate) async fn run_bounded<T>(
     state: HubState,
     command: impl Future<Output = Result<T, ApiError>>,
 ) -> Result<T, ApiError> {
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
-    let permit = state
-        .command_permits
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::service_unavailable())?;
+    let permit = acquire_ingress_permit(&state, &state.command_permits)?;
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let outcome = tokio::time::timeout(timeout, command).await;
     drop(permit);
@@ -370,14 +375,7 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
-    let permit = state
-        .download_permits
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::service_unavailable())?;
+    let permit = acquire_ingress_permit(&state, &state.download_permits)?;
     // The task owns the permit. Dropping the JoinHandle on timeout does not stop the task,
     // so a still-running blocking read continues to hold capacity until it exits.
     let task = tokio::spawn(async move {

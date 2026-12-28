@@ -138,12 +138,12 @@ struct TaskHints {
 impl Scheduler {
     async fn pass(&mut self, state: &HubState) {
         let signals = std::mem::take(&mut *signals(state));
-        let released = signals.released_workers.clone();
         self.rewind_if_reordered(state, &signals.queued_changed)
             .await;
+        self.apply_slot_releases(&signals.released_workers);
         self.absorb(signals);
-        self.apply_slot_releases(&released);
-        let workers = match state.store.scheduling_workers(state.online_map()).await {
+        let online = state.online_map();
+        let workers = match state.store.scheduling_workers(online.clone()).await {
             Ok(workers) => workers,
             Err(error) => {
                 tracing::warn!(%error, "could not read worker inventory");
@@ -153,13 +153,55 @@ impl Scheduler {
         if workers.is_empty() {
             return;
         }
-        let online = state.online_map();
-        // Every Worker is only ever offered its authoritative highest-priority claimable
-        // queued Task. The head is recomputed from the whole queue each pass, so a throttled
-        // or unresolved higher-priority Task suppresses all lower ones for that Worker across
-        // passes, and one Worker's backlog never hides another Worker's head.
+        let worker_heads = self.worker_heads(state, &workers, &online).await;
+        let page = match state
+            .store
+            .list_queued_tasks(self.after.clone(), WAKEUP_SCAN_LIMIT)
+            .await
+        {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::warn!(%error, "could not scan queued tasks");
+                return;
+            }
+        };
+        let next = page.next;
+        let visited: HashSet<&TaskId> = page.tasks.iter().map(|(id, _)| id).collect();
+        self.visit(page.tasks.iter().map(|(id, _)| id));
+        let mut space_workers: HashMap<protocol::SpaceId, HashSet<WorkerId>> = HashMap::new();
+        for (task_id, definition) in &page.tasks {
+            if state.is_shutting_down() {
+                return;
+            }
+            self.offer_task(
+                state,
+                task_id,
+                definition,
+                &workers,
+                &worker_heads,
+                &mut space_workers,
+            )
+            .await;
+        }
+        if !self
+            .offer_extra_heads(state, &workers, &worker_heads, &visited, &mut space_workers)
+            .await
+        {
+            return;
+        }
+        self.advance(next);
+    }
+
+    /// Every Worker is only ever offered its authoritative highest-priority claimable queued
+    /// Task, recomputed from the whole queue each pass.
+    async fn worker_heads(
+        &self,
+        state: &HubState,
+        workers: &[SchedulingWorker],
+        online: &HashSet<WorkerId>,
+    ) -> HashMap<WorkerId, TaskId> {
         let mut worker_heads: HashMap<WorkerId, TaskId> = HashMap::new();
-        for worker in &workers {
+        for worker in workers {
             let mut after: Option<QueuedCursor> = None;
             loop {
                 let page = match state
@@ -193,38 +235,19 @@ impl Scheduler {
                 }
             }
         }
-        let page = match state
-            .store
-            .list_queued_tasks(self.after.clone(), WAKEUP_SCAN_LIMIT)
-            .await
-        {
-            Ok(page) => page,
-            Err(error) => {
-                tracing::warn!(%error, "could not scan queued tasks");
-                return;
-            }
-        };
-        self.visit(page.tasks.iter().map(|(id, _)| id));
-        let visited: HashSet<TaskId> = page.tasks.iter().map(|(id, _)| id.clone()).collect();
-        let next = page.next;
-        let mut space_workers: HashMap<protocol::SpaceId, HashSet<WorkerId>> = HashMap::new();
-        for (task_id, definition) in page.tasks {
-            if state.is_shutting_down() {
-                return;
-            }
-            self.offer_task(
-                state,
-                &task_id,
-                &definition,
-                &workers,
-                &worker_heads,
-                &mut space_workers,
-            )
-            .await;
-        }
-        // Heads outside the current bounded scan page are offered directly, so a later-page
-        // head is reached immediately and a released Worker's head needs no global cursor
-        // rewind. The global scan cursor still advances through its page for pagination.
+        worker_heads
+    }
+
+    /// Offer heads outside the current bounded scan page directly, so a later-page head is
+    /// reached immediately without rewinding pagination. Returns `false` on shutdown.
+    async fn offer_extra_heads(
+        &mut self,
+        state: &HubState,
+        workers: &[SchedulingWorker],
+        worker_heads: &HashMap<WorkerId, TaskId>,
+        visited: &HashSet<&TaskId>,
+        space_workers: &mut HashMap<protocol::SpaceId, HashSet<WorkerId>>,
+    ) -> bool {
         let mut extra_heads: Vec<TaskId> = worker_heads
             .values()
             .filter(|task_id| !visited.contains(*task_id))
@@ -232,46 +255,47 @@ impl Scheduler {
             .collect();
         extra_heads.sort();
         extra_heads.dedup();
-        if !extra_heads.is_empty() {
-            let mut positions = match state.store.queued_positions(extra_heads).await {
-                Ok(positions) => positions,
+        if extra_heads.is_empty() {
+            return true;
+        }
+        let mut positions = match state.store.queued_positions(extra_heads).await {
+            Ok(positions) => positions,
+            Err(error) => {
+                tracing::warn!(%error, "could not read extra head Task positions");
+                Vec::new()
+            }
+        };
+        positions.sort_by(|a, b| {
+            b.priority_rank
+                .cmp(&a.priority_rank)
+                .then(a.created_at_ms.cmp(&b.created_at_ms))
+                .then(a.id.as_str().cmp(b.id.as_str()))
+        });
+        for position in positions {
+            if state.is_shutting_down() {
+                return false;
+            }
+            let task_id = position.id;
+            let definition = match state.store.queued_task_definition(task_id.clone()).await {
+                Ok(Some(definition)) => definition,
+                Ok(None) => continue,
                 Err(error) => {
-                    tracing::warn!(%error, "could not read extra head Task positions");
-                    Vec::new()
+                    tracing::warn!(%error, "could not read extra head Task definition");
+                    continue;
                 }
             };
-            positions.sort_by(|a, b| {
-                b.priority_rank
-                    .cmp(&a.priority_rank)
-                    .then(a.created_at_ms.cmp(&b.created_at_ms))
-                    .then(a.id.as_str().cmp(b.id.as_str()))
-            });
-            for position in positions {
-                if state.is_shutting_down() {
-                    return;
-                }
-                let task_id = position.id;
-                let definition = match state.store.queued_task_definition(task_id.clone()).await {
-                    Ok(Some(definition)) => definition,
-                    Ok(None) => continue,
-                    Err(error) => {
-                        tracing::warn!(%error, "could not read extra head Task definition");
-                        continue;
-                    }
-                };
-                self.visit(std::iter::once(&task_id));
-                self.offer_task(
-                    state,
-                    &task_id,
-                    &definition,
-                    &workers,
-                    &worker_heads,
-                    &mut space_workers,
-                )
-                .await;
-            }
+            self.visit(std::iter::once(&task_id));
+            self.offer_task(
+                state,
+                &task_id,
+                &definition,
+                workers,
+                worker_heads,
+                space_workers,
+            )
+            .await;
         }
-        self.advance(next);
+        true
     }
 
     /// Offer one queued Task to the Workers for which it is the authoritative head.
@@ -304,51 +328,40 @@ impl Scheduler {
         }
         let allowed = &space_workers[&definition.space_id];
         let hints = self.tasks.entry(task_id.clone()).or_default();
+        // Eligibility filtering (`supports` and refused pairs) lives in `hint_order`.
         let candidates: Vec<&SchedulingWorker> = workers
             .iter()
             .filter(|worker| {
                 worker_heads.get(&worker.worker_id) == Some(task_id)
                     && allowed.contains(&worker.worker_id)
-                    && worker.supports(definition)
-                    && !hints.refused.contains(&worker.worker_id)
             })
             .collect();
         // A full outbound queue is not a delivered hint. Try the rotation until one
         // Worker accepts the frame. Only that Worker advances the round-robin position.
         // If every candidate rejects the frame, back off one interval and leave the
         // rotation where it was so the same Worker is retried instead of being skipped.
-        let order: Vec<WorkerId> = hints
-            .hint_order(&candidates, definition)
-            .into_iter()
-            .map(|worker| worker.worker_id.clone())
-            .collect();
+        let order = hints.hint_order(&candidates, definition);
         if order.is_empty() {
             return;
         }
         let payload = HubWakeupPayload {
             task_id: task_id.clone(),
         };
-        for worker_id in &order {
+        for worker in order {
             let Some(frame) = build_hub_frame(
                 WorkerWireKind::HubWakeup,
-                worker_id,
+                &worker.worker_id,
                 now_ms(),
                 payload.clone(),
             ) else {
                 continue;
             };
-            if state.send_to_worker(worker_id, frame) {
-                self.tasks
-                    .get_mut(task_id)
-                    .expect("hint state exists")
-                    .record_hint(worker_id.clone());
+            if state.send_to_worker(&worker.worker_id, frame) {
+                hints.record_hint(worker.worker_id.clone());
                 return;
             }
         }
-        self.tasks
-            .get_mut(task_id)
-            .expect("hint state exists")
-            .backoff_failed_delivery();
+        hints.backoff_failed_delivery();
     }
 
     /// A confirmed Finish release clears only hint throttles pointing at the released
