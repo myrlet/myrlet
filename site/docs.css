@@ -9,17 +9,9 @@
 .docs-page:lang(zh-CN) { --column: minmax(0, 42rem); letter-spacing: normal; }
 .docs-page :is(button, summary) { cursor: pointer; }
 .docs-page :focus-visible { outline-color: var(--annotation); }
+.docs-page :is(a, button, summary) { scroll-margin-top: calc(var(--bar) + 6px); }
+.docs-page :is(.doc-tools, .docs-sidebar) a:focus-visible { outline-offset: -2px; }
 .docs-page ::selection { background: var(--bg-selected); color: var(--text-primary); }
-.skip {
-  position: fixed;
-  top: 8px;
-  left: 8px;
-  padding: 12px;
-  background: var(--bg-surface);
-  transform: translateY(-150%);
-  z-index: 51;
-}
-.skip:focus { transform: none; }
 .docs-topbar-inner, .docs-layout {
   width: min(100% - 2 * var(--margin), 1500px);
   margin: 0 auto;
@@ -87,7 +79,7 @@
   box-shadow: var(--shadow-window);
   padding: 0;
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-primary);
 }

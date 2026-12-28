@@ -8,8 +8,10 @@
 /* A single sheet changes colour as the colony moves between chapters. */
 .landing {
   --paper: #ff6038;
+  --paper-transition: background-color .26s var(--ease-out);
   --ink: #1c1a15;
   --art: var(--ink);
+  --art-highlight: #ff875c;
   --highlight: #d84119;
   --edge: calc(50vw - var(--frame) * .45);
   --top: clamp(64px, 11svh, 7.5rem);
@@ -18,12 +20,12 @@
   background: var(--paper);
   color: var(--ink);
   font: 500 15px/1.4 var(--font-sans);
-  transition: background-color .26s var(--ease-out);
+  transition: var(--paper-transition);
 }
 /* The cover carries the orange. On reading surfaces it moves to the colony. */
 .landing:is([data-scene="native"], [data-scene="agent-handoff"]) {
   --paper: var(--paper-white);
-  --ink: #231f16;
+  --ink: var(--text-primary);
   --art: #bd3919;
 }
 .landing[data-scene="native"] { --art: #26573a; }
@@ -37,16 +39,16 @@
   --paper: #112e27;
   --ink: var(--paper-white);
   --art: #c7e5cc;
-  --highlight: #ff875c;
+  --highlight: var(--art-highlight);
 }
 [data-theme="dark"] .landing {
   --paper: var(--night);
   --ink: var(--paper-white);
   --art: #ff7044;
-  --highlight: #ff875c;
+  --highlight: var(--art-highlight);
 }
 [data-theme="dark"] .landing[data-scene="native"] { --paper: #14291e; --art: #bce1ab; }
-[data-theme="dark"] .landing[data-scene="machines"] { --paper: #2e1e19; --art: #f6e6dd; --highlight: #ff875c; }
+[data-theme="dark"] .landing[data-scene="machines"] { --paper: #2e1e19; --art: #f6e6dd; }
 [data-theme="dark"] .landing[data-scene="away"] { --paper: #0c211d; --art: #bce1cb; --highlight: #ff9a70; }
 .landing :focus-visible { outline-color: var(--ink); outline-offset: 4px; }
 .landing ::selection { background: var(--ink); color: var(--paper); }
@@ -71,7 +73,7 @@ header::before, footer::before {
   z-index: -1;
   background: var(--paper);
   mask-image: linear-gradient(#000 72%, transparent);
-  transition: background-color .26s var(--ease-out);
+  transition: var(--paper-transition);
 }
 footer::before { transform: rotate(180deg); }
 main :is(button, a, select) { scroll-margin-block: var(--top) calc(var(--bottom) + .875rem); }
@@ -95,6 +97,8 @@ header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9;
 .interactive section { min-height: 100%; }
 section[hidden] { display: none; }
 .landing section:focus { outline: none; }
+.landing section:focus-visible :is(h1, h2) { outline: 2px solid; outline-offset: 4px; }
+.landing .skip { color: var(--text-primary); outline-color: var(--accent); }
 .page-name { font-size: .8125rem; font-variant-numeric: tabular-nums; margin-left: 1em; white-space: pre; }
 @media (max-width: 720px) {
   .page-name { display: none; }
@@ -126,8 +130,12 @@ section[hidden] { display: none; }
   z-index: -1;
   color: var(--art);
 }
-.stage svg { width: 100%; }
-.stage.ready svg { display: none; }
+/* The static version follows the same destinations without a canvas or scroll handler. */
+symbol[id^="art-"] > path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.highlight { color: var(--highlight); }
+.stage svg { display: block; width: 100%; }
+.stage.ready svg, .stage.ready + main :is(.routes, .cursor) svg { display: none; }
+.stage:not(.ready) canvas { visibility: hidden; }
 canvas {
   position: absolute;
   left: -20%;
@@ -250,7 +258,7 @@ pre {
     transform: none;
   }
   .stage:not(.ready) { position: absolute; }
-  .interactive:not([data-scene="gather"]) .stage:not(.ready) { display: none; }
+  .landing:is([data-scene="machines"], [data-scene="agent-handoff"]) .stage svg { display: none; }
   .stage canvas { inset: 0; width: 100%; height: 100%; mask-image: none; }
   /* Fade walkers at the edge of each column, including during a reversal. */
   [data-scene="gather"] canvas { mask-image: linear-gradient(90deg, transparent 40%, #000 44%); }
@@ -260,15 +268,19 @@ pre {
     position: absolute;
     top: 50%;
     left: 69.8%;
-    width: min(61.5vw, 97svh);
+    width: min(calc(var(--frame) * .615), 97svh);
     transform: translate(-50%, -50%);
   }
+  [data-scene="native"] .stage svg { left: 27.8%; scale: .765; transform-origin: 0 0; }
+  [data-scene="away"] .stage svg { left: 72.2%; scale: .792; transform-origin: 0 0; }
   #machines, #agent-handoff {
     width: calc(var(--frame) * .9);
     margin-inline: auto;
     align-items: center;
   }
-  .stage.ready + main .routes { display: block; height: min(25svh, 29vw); margin-bottom: 2.5svh; }
+  .interactive :is(.routes, .cursor) { display: grid; place-items: center; color: var(--art); }
+  .routes { height: min(25svh, 29vw); margin-bottom: 2.5svh; aspect-ratio: 1; }
+  .routes svg, .cursor svg { width: 100%; overflow: visible; }
   #handoff {
     margin: 0;
     text-align: center;
@@ -285,8 +297,9 @@ pre {
     margin: 0;
     line-height: 1;
   }
-  .stage.ready + main .cursor { display: block; width: 1.94em; height: 1.6em; }
-  .stage:not(.ready) + main #agent-handoff h2 { gap: .2em; }
+  .interactive .cursor { width: 1.94em; height: 1.6em; }
+  .cursor svg { position: absolute; width: 1.94em; }
+  .landing:not(.interactive) #agent-handoff h2 { gap: .2em; }
   #agent-handoff p { max-width: none; text-align: center; }
   .prompt { width: min(68vw, 37em); font-size: clamp(17px, 1.32vw, 1.375rem); }
   .prompt-tools { padding-block: 1.3svh; }
@@ -318,19 +331,20 @@ pre {
     transform: translateY(-.1em) rotate(45deg);
   }
   .mobile-nav[open] .mobile-nav-trigger::after { transform: translateY(.1em) rotate(225deg); }
-  .mobile-nav-menu a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .landing .mobile-nav-menu a:focus-visible { outline-color: var(--accent); outline-offset: -2px; }
   .mobile-nav-menu { overflow-y: auto; max-height: calc(100dvh - var(--top) - 14px); }
 }
 @media screen and (max-width: 850px) and (orientation: portrait), screen and (max-width: 680px) {
-  .landing { --edge: 6vw; --top: 60px; --bottom: 60px; --stage-height: min(42svh, 430px); }
+  .landing { --edge: 6vw; --top: 60px; --bottom: 60px; --cover-height: min(42svh, 430px); --stage-height: var(--cover-height); }
   .landing[data-scene]:not([data-scene="gather"]) { --stage-height: min(30svh, 320px); }
   .stage {
     top: calc(var(--stage-height) / 2 + 24px);
     left: 50%;
-    width: min(78vw, min(42svh, 430px) - 56px);
+    width: min(78vw, var(--cover-height) - 56px);
     z-index: 2;
     transition: transform .42s var(--ease-out), top .42s var(--ease-out);
   }
+  .landing[data-scene]:not([data-scene="gather"]) .stage svg { transform: scale(.9); }
   .landing[data-scene]:not([data-scene="gather"]) .stage { transform: translate(-50%, -50%) scale(.73); }
   footer::before { mask-image: linear-gradient(#000 81%, transparent); }
   canvas { mask-image: none; }
@@ -341,12 +355,11 @@ pre {
     height: var(--stage-height);
     background: var(--paper);
     z-index: 1;
-    transition: background-color .26s var(--ease-out), height .42s var(--ease-out);
+    transition: var(--paper-transition), height .42s var(--ease-out);
     pointer-events: none;
   }
-  section { width: auto; margin-inline: var(--edge); padding: calc(min(30svh, 320px) + 16px) 0 82px; justify-content: flex-start; }
+  section { width: auto; margin-inline: var(--edge); padding: calc(var(--stage-height) + 16px) 0 82px; justify-content: flex-start; }
   main :is(button, a, select) { scroll-margin-block: calc(var(--stage-height) + 16px) 75px; }
-  #gather { padding-top: calc(min(42svh, 430px) + 16px); }
   #gather p { max-width: 42ch; }
   .landing:not(.interactive) .stage { position: absolute; }
   .landing:not(.interactive)::before { display: none; }
@@ -358,7 +371,6 @@ pre {
   .caption { margin-bottom: 1.8svh; }
   .principle .text-link { margin-top: 2svh; }
   .actions { margin-top: 2.6svh; font-size: 14px; }
-  .text-link { font-size: 15px; }
   .controls { gap: 4px; }
   .theme-segment-btn { width: 36px; height: 36px; }
   .theme-segment { gap: 0; }
@@ -396,11 +408,9 @@ pre {
 /* Leave room for the fixed navigation on compact displays. If enlarged
    text still runs long, main remains a native scroll area for this page. */
 @media screen and (max-height: 650px) and (max-width: 680px) and (min-height: 501px) {
-  .landing { --top: 48px; --bottom: 48px; --stage-height: 37svh; }
+  .landing { --top: 48px; --bottom: 48px; --cover-height: 37svh; }
   .landing[data-scene]:not([data-scene="gather"]) { --stage-height: 25svh; }
-  .stage { width: calc(37svh - 56px); }
-  #gather { padding-top: calc(37svh + 10px); }
-  section { padding-block: calc(25svh + 10px) 60px; }
+  section { padding-block: calc(var(--stage-height) + 10px) 60px; }
   #agent-handoff h2 { font-size: 38px; }
 }
 @media screen and (max-height: 650px) and (max-width: 960px), screen and (max-height: 540px) {

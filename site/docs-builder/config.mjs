@@ -14,6 +14,8 @@ export async function readConfig(siteDir) {
  */
 const CHROME = {
   en: {
+    ogLocale: 'en_US',
+    socialAlt: 'Myrlet — Many as one. Let your agents work together across your machines.',
     langSwitchLabel: 'Language',
     searchAria: 'Search documentation',
     searchPlaceholder: 'Search the guides…',
@@ -47,6 +49,8 @@ const CHROME = {
     searchNoMatches: 'No matches for “{query}”.',
   },
   zh: {
+    ogLocale: 'zh_CN',
+    socialAlt: 'Myrlet — 让你的智能体跨机器协同工作。',
     langSwitchLabel: '语言',
     searchAria: '搜索文档',
     searchPlaceholder: '搜索指南…',

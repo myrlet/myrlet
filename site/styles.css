@@ -9,26 +9,26 @@
 :root {
   --paper-white: #f6f2e5;
   --night: #0c1511;
-  --bg-canvas: var(--paper-white);
-  --bg-surface: #fffcf3;
-  --bg-well: #ebe6d9;
-  --bg-hover: #eee8dc;
-  --bg-selected: #ffdfce;
+  --bg-canvas: light-dark(var(--paper-white), var(--night));
+  --bg-surface: light-dark(#fffcf3, #15221b);
+  --bg-well: light-dark(#ebe6d9, #223029);
+  --bg-hover: light-dark(#eee8dc, #1b2b22);
+  --bg-selected: light-dark(#ffdfce, #42251b);
 
-  --border-subtle: #ded9c9;
-  --border-default: #c9c2b4;
+  --border-subtle: light-dark(#ded9c9, #29372f);
+  --border-default: light-dark(#c9c2b4, #405247);
 
-  --text-primary: #231f16;
-  --text-secondary: #464238;
-  --text-muted: #655f54;
+  --text-primary: light-dark(#231f16, var(--paper-white));
+  --text-secondary: light-dark(#464238, #d3d4c9);
+  --text-muted: light-dark(#655f54, #aeb7ac);
 
   --vermilion: #ff512c;
-  --annotation: #ac3213;
+  --annotation: light-dark(#ac3213, #ff865e);
   --hairline: color-mix(in srgb, var(--text-primary) 23%, transparent);
-  --accent: #0f766e;
-  --control-primary: #181a1f;
-  --control-primary-hover: #272b33;
-  --control-primary-fg: #fffcf3;
+  --accent: light-dark(#0f766e, #2dd4bf);
+  --control-primary: light-dark(#181a1f, var(--paper-white));
+  --control-primary-hover: light-dark(#272b33, #fffcf3);
+  --control-primary-fg: light-dark(#fffcf3, var(--night));
 
   --terminal-bg: #121b16;
   --terminal-fg: var(--paper-white);
@@ -40,62 +40,15 @@
 
   --radius-md: 10px;
 
-  --shadow-window: 0 1px 2px rgba(17, 24, 39, 0.05), 0 18px 40px -20px rgba(17, 24, 39, 0.16);
+  --shadow-window: 0 1px 2px light-dark(rgb(17 24 39 / .05), rgb(0 0 0 / .34)), 0 18px 40px -20px light-dark(rgb(17 24 39 / .16), rgb(0 0 0 / .62));
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 
-  color-scheme: light;
+  color-scheme: light dark;
 }
 
-/* Follow the OS without JavaScript. An explicit preference wins before first paint. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-
-    --bg-canvas: var(--night);
-    --bg-surface: #15221b;
-    --bg-well: #223029;
-    --bg-hover: #1b2b22;
-    --bg-selected: #42251b;
-
-    --border-subtle: #29372f;
-    --border-default: #405247;
-
-    --text-primary: var(--paper-white);
-    --text-secondary: #d3d4c9;
-    --text-muted: #aeb7ac;
-
-    --annotation: #ff865e;
-    --accent: #2dd4bf;
-    --control-primary: var(--paper-white);
-    --control-primary-hover: #fffcf3;
-    --control-primary-fg: var(--night);
-    --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.34), 0 18px 40px -20px rgba(0, 0, 0, 0.62);
-  }
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --bg-canvas: var(--night);
-  --bg-surface: #15221b;
-  --bg-well: #223029;
-  --bg-hover: #1b2b22;
-  --bg-selected: #42251b;
-
-  --border-subtle: #29372f;
-  --border-default: #405247;
-
-  --text-primary: var(--paper-white);
-  --text-secondary: #d3d4c9;
-  --text-muted: #aeb7ac;
-
-  --annotation: #ff865e;
-  --accent: #2dd4bf;
-  --control-primary: var(--paper-white);
-  --control-primary-hover: #fffcf3;
-  --control-primary-fg: var(--night);
-  --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.34), 0 18px 40px -20px rgba(0, 0, 0, 0.62);
-}
+/* With no script the OS chooses. An explicit choice takes effect before paint. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 *,
 *::before,
@@ -149,6 +102,17 @@ pre code {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  padding: 12px;
+  background: var(--bg-surface);
+  transform: translateY(-150%);
+  z-index: 51;
+}
+.skip:focus { transform: none; }
 
 .container {
   width: 100%;
@@ -365,7 +329,7 @@ pre code {
   min-width: 168px;
   padding: 6px;
   border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28);
 }
