@@ -13,6 +13,7 @@ use crate::fixtures::{
 /// decides ordering; a positive event is observed before the subsequent assertion.
 const NO_MATCH_WINDOW: Duration = Duration::from_millis(500);
 
+use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability,
     registered_task_count, run_cli_once, shutdown, spawn_daemon, start_hub, write_script,
@@ -47,11 +48,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     // A Worker that reports no `gpu` cannot run it: it connects and stays approved, but the
     // Task remains queued because capability fit is a hard constraint.
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        bare_yaml(&hub_url).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &bare_yaml(&hub_url));
     let mut bare_worker = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker without gpu online", Duration::from_secs(10), || {
         online(&cli)
@@ -66,11 +63,7 @@ async fn a_queued_task_waits_for_a_compatible_worker_to_claim_it() {
     shutdown(&mut bare_worker.0, "worker");
 
     // The same identity reconfigured with `gpu` reconnects and claims the Task.
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        gpu_yaml(&hub_url, &cli_bin, &home).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &gpu_yaml(&hub_url, &cli_bin, &home));
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("gpu worker online", Duration::from_secs(10), || {
         online(&cli)
@@ -195,11 +188,7 @@ async fn a_task_preferring_the_non_default_executor_runs_on_that_kind() {
     // `process` is the default (first) Executor; the Task soft-prefers `pi`, which the Worker
     // also reports, so the Hub resolves `pi` for the claim without blocking it.
     let sleep_script = write_script(dir.path(), "sleep.sh", "#!/bin/sh\nexec sleep 30\n");
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        gpu_two_executor_yaml(&url, &sleep_script).as_bytes(),
-    )
-    .unwrap();
+    write_worker_yaml(&home, &gpu_two_executor_yaml(&url, &sleep_script));
     run_cli_once(&cli_bin, &home, &["check", "config"]);
     let mut worker_guard = spawn_daemon(
         &worker_bin,
@@ -340,11 +329,10 @@ async fn slot_release_claims_a_multi_priority_queue_high_then_normal_then_low() 
     }
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        priority_worker_yaml(&hub_url, &start_log, &release_dir).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(
+        &home,
+        &priority_worker_yaml(&hub_url, &start_log, &release_dir),
+    );
     run_cli_once(&cli_bin, &home, &["check", "config"]);
     let mut worker_guard = spawn_daemon(
         &worker_bin,

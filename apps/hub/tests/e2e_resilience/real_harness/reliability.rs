@@ -259,8 +259,7 @@ async fn superseded_connection(kind: &'static str) {
         "hub: '{}'\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: ['-c', 'true']\n",
         env.hub_url
     );
-    protocol::write_private_file_atomic(&clone.join("worker/worker.yaml"), yaml.as_bytes())
-        .expect("clone yaml");
+    crate::fixtures::write_worker_yaml(&clone, &yaml);
     let log = std::fs::File::create(env.dir.path().join("clone.log")).expect("clone log");
     let mut cloned = crate::harness::ChildGuard(
         std::process::Command::new(env.paths().0)

@@ -8,7 +8,6 @@ use crate::support;
 
 use std::time::Duration;
 
-use execution::WorkerConfig;
 use execution::{CancelReport, LocalTaskRecord, TaskStore};
 use protocol::TaskId;
 use protocol::{ensure_private_dir, MyrletHome};
@@ -16,7 +15,6 @@ use protocol::{ActivityItem, RunRecord};
 use serde_json::json;
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 /// The locally observed run window a recovered Task's record carries. The Worker must report
 /// these values, not the time an upload attempt happens to run.
@@ -108,10 +106,7 @@ async fn start_worker(
     watch::Sender<bool>,
 ) {
     write_config(home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
     hub.complete_handshake().await;
     (worker, shutdown)
 }
@@ -119,6 +114,19 @@ async fn start_worker(
 /// Collect reports until Finish, answering any reconnect handshake in between. Returns every
 /// report observed, in order, excluding the final Finish.
 async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
+    collect_until_finish_when(hub, |_| true).await
+}
+
+/// Collect reports until Finish and then until `settled` observes the reports the test needs.
+///
+/// Activity uploads and Progress retries are independent of Finish, so a fixed quiet window
+/// after Finish can return before a slow batch arrives under parallel test load. A caller
+/// whose assertions need those reports says when they are complete; a quiet drain still
+/// follows so trailing duplicate or retry reports are observed before returning.
+async fn collect_until_finish_when(
+    hub: &mut support::StubHub,
+    mut settled: impl FnMut(&[Report]) -> bool,
+) -> Vec<Report> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let mut reports = Vec::new();
     loop {
@@ -143,22 +151,57 @@ async fn collect_until_finish(hub: &mut support::StubHub) -> Vec<Report> {
                     ..
                 }
             ) {
-                // Activity is independent and may still be posted. Drain what arrives
-                // immediately after Finish without waiting on a timer when the stream is quiet.
-                let mut quiet = tokio::time::Instant::now() + Duration::from_millis(400);
-                while tokio::time::Instant::now() < quiet {
+                let settle_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+                loop {
+                    if settled(&reports) {
+                        let mut quiet = tokio::time::Instant::now() + Duration::from_millis(400);
+                        while tokio::time::Instant::now() < quiet {
+                            if let Ok(later) =
+                                tokio::time::timeout(Duration::from_millis(100), hub.next_report())
+                                    .await
+                            {
+                                reports.push(later);
+                                quiet = tokio::time::Instant::now() + Duration::from_millis(200);
+                            }
+                        }
+                        return reports;
+                    }
+                    if tokio::time::Instant::now() >= settle_deadline {
+                        return reports;
+                    }
                     if let Ok(later) =
                         tokio::time::timeout(Duration::from_millis(100), hub.next_report()).await
                     {
                         reports.push(later);
-                        quiet = tokio::time::Instant::now() + Duration::from_millis(200);
                     }
                 }
-                return reports;
             }
             reports.push(report);
         }
     }
+}
+
+fn accepted_batches(reports: &[Report]) -> usize {
+    reports
+        .iter()
+        .filter(|report| activity_items(report).is_some())
+        .count()
+}
+
+fn accepted_seqs(reports: &[Report]) -> Vec<u64> {
+    reports
+        .iter()
+        .filter_map(activity_items)
+        .flatten()
+        .map(|item| item.seq)
+        .collect()
+}
+
+fn activity_runs(reports: &[Report]) -> impl Iterator<Item = &RunRecord> {
+    reports.iter().filter_map(|report| match report {
+        Report::Activity { run: Some(run), .. } => Some(run),
+        _ => None,
+    })
 }
 
 fn activity_items(report: &Report) -> Option<&Vec<ActivityItem>> {
@@ -238,7 +281,8 @@ async fn a_restored_unresolved_tool_finalizes_incomplete_with_its_prior_payload(
     )
     .expect("activity checkpoint");
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports =
+        collect_until_finish_when(&mut hub, |reports| accepted_seqs(reports).contains(&0)).await;
     support::stop_worker(worker, shutdown).await;
 
     let items: Vec<ActivityItem> = reports
@@ -335,7 +379,14 @@ async fn a_rejected_final_item_does_not_suppress_the_run_before_finish() {
         &[message_line("rejected")],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        reports
+            .iter()
+            .filter(|report| matches!(report, Report::Activity { .. }))
+            .count()
+            >= 2
+    })
+    .await;
     let attempts = reports
         .iter()
         .filter_map(|report| match report {
@@ -380,7 +431,10 @@ async fn an_oversized_backlog_is_uploaded_as_ordered_bounded_batches_then_finish
         ],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        accepted_batches(reports) >= 2 && accepted_seqs(reports).len() >= 5
+    })
+    .await;
 
     let mut every_seq = Vec::new();
     let mut batches = 0;
@@ -430,7 +484,32 @@ async fn a_permanently_rejected_middle_batch_is_dropped_and_finish_still_converg
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
     // Returning here already proves the acceptance criterion: Finish converges even though a
     // batch was permanently rejected (otherwise this waits until its deadline and panics).
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        let rejected_max = reports
+            .iter()
+            .filter_map(|report| match report {
+                Report::Activity {
+                    items,
+                    accepted: false,
+                    ..
+                } => items.iter().map(|item| item.seq).max(),
+                _ => None,
+            })
+            .max();
+        let accepted_max = reports
+            .iter()
+            .filter_map(|report| match report {
+                Report::Activity {
+                    items,
+                    accepted: true,
+                    ..
+                } => items.iter().map(|item| item.seq).max(),
+                _ => None,
+            })
+            .max();
+        matches!((rejected_max, accepted_max), (Some(rejected), Some(accepted)) if accepted > rejected)
+    })
+    .await;
     support::stop_worker(worker, shutdown).await;
 
     let attempts: Vec<(Vec<u64>, bool)> = reports
@@ -484,7 +563,10 @@ async fn a_lost_activity_ack_does_not_replay_the_batch() {
         &[message_line(&big), message_line(&big), message_line(&big)],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        accepted_batches(reports) >= 2 && accepted_seqs(reports).len() >= 3
+    })
+    .await;
 
     let batches: Vec<&Report> = reports
         .iter()
@@ -524,7 +606,13 @@ async fn an_individually_oversized_record_becomes_a_placeholder_and_later_items_
         &[message_line(&huge), message_line("later item")],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        let seqs = accepted_seqs(reports);
+        seqs.contains(&0)
+            && seqs.contains(&1)
+            && activity_runs(reports).any(|run| run.ended_at_ms.is_some())
+    })
+    .await;
 
     let items: Vec<ActivityItem> = reports
         .iter()
@@ -591,10 +679,7 @@ async fn start_live_claude(
         home,
         &support::claude_yaml(&hub.url, 1, fake.to_str().expect("utf-8 path")),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
     hub.complete_handshake().await;
     (worker, shutdown)
 }
@@ -611,7 +696,19 @@ async fn a_final_assistant_output_and_run_record_are_uploaded_before_finish() {
     );
     let (worker, shutdown) = start_live_claude(&mut hub, &home, &body).await;
     hub.send_frame(support::wakeup_frame("E5ECBYVY3873H38W"));
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        settle_output(reports).is_some()
+            && activity_runs(reports)
+                .any(|run| run.end_outcome == Some(protocol::RunEndOutcome::Completed))
+            && reports.iter().any(|report| {
+                matches!(
+                    report,
+                    support::Report::RoundResult { text: Some(text), .. }
+                        if text == "native summary"
+                )
+            })
+    })
+    .await;
 
     // Activity keeps its last complete assistant message, while the Round Result is the
     // Claude result.result field reported independently of Activity.
@@ -686,7 +783,10 @@ async fn a_final_native_failure_is_reported_before_finish() {
         &[result_line_with_error("rate limited")],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        activity_runs(reports).any(|run| run.end_outcome == Some(protocol::RunEndOutcome::Failed))
+    })
+    .await;
     support::stop_worker(worker, shutdown).await;
 
     let run = reports
@@ -715,7 +815,9 @@ async fn an_incomplete_final_turn_reports_no_outcome() {
         ],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports =
+        collect_until_finish_when(&mut hub, |reports| activity_runs(reports).next().is_some())
+            .await;
     support::stop_worker(worker, shutdown).await;
 
     let run = reports
@@ -746,7 +848,9 @@ async fn a_confirmed_cancellation_suppresses_a_completed_outcome() {
         },
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports =
+        collect_until_finish_when(&mut hub, |reports| activity_runs(reports).next().is_some())
+            .await;
     support::stop_worker(worker, shutdown).await;
 
     let run = reports
@@ -777,7 +881,10 @@ async fn a_recovered_task_reports_its_observed_run_window_not_the_upload_time() 
         &[message_line("finished")],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        activity_runs(reports).any(|run| run.ended_at_ms == Some(OBSERVED_END_MS))
+    })
+    .await;
     support::stop_worker(worker, shutdown).await;
 
     let run = reports
@@ -816,7 +923,8 @@ async fn an_oversized_native_result_does_not_replace_the_assistant_output() {
     );
     let (worker, shutdown) = start_live_claude(&mut hub, &home, &body).await;
     hub.send_frame(support::wakeup_frame("ZJ4NM3DJZM5FK991"));
-    let reports = collect_until_finish(&mut hub).await;
+    let reports =
+        collect_until_finish_when(&mut hub, |reports| settle_output(reports).is_some()).await;
     support::stop_worker(worker, shutdown).await;
 
     for report in &reports {
@@ -858,7 +966,11 @@ async fn an_event_larger_than_the_read_chunk_is_omitted_then_finish_converges() 
         ],
     );
     let (worker, shutdown) = start_worker(&mut hub, &home).await;
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        let seqs = accepted_seqs(reports);
+        [0, 1, 2].iter().all(|seq| seqs.contains(seq))
+    })
+    .await;
     let items: Vec<_> = reports
         .iter()
         .filter_map(activity_items)
@@ -947,10 +1059,7 @@ async fn start_exiting_claude(
         home,
         &support::claude_yaml(&hub.url, 1, fake.to_str().expect("utf-8 path")),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
     hub.complete_handshake().await;
     (worker, shutdown)
 }
@@ -967,7 +1076,27 @@ printf '%s\n' '{"type":"assistant","message":{"content":[]},"parent_tool_use_id"
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"session-a"}'"#;
     let (worker, shutdown) = start_exiting_claude(&mut hub, &home, script).await;
     hub.send_frame(support::wakeup_frame(TASK));
-    let reports = collect_until_finish(&mut hub).await;
+    let reports = collect_until_finish_when(&mut hub, |reports| {
+        reports.iter().any(|report| {
+            matches!(
+                report,
+                Report::Progress { report, .. }
+                    if report.progress[0].title == "Before settle"
+            )
+        }) && reports.iter().any(|report| {
+            matches!(
+                report,
+                Report::Lifecycle {
+                    event: protocol::LifecycleEvent::Settle {
+                        round_number: 1,
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    })
+    .await;
 
     assert!(
         reports.iter().any(|report| matches!(

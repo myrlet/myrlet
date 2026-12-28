@@ -17,7 +17,6 @@ use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{LocalCommand, LocalReply, TaskId};
 use support::{temp_home, write_config, Report};
 use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 /// Write the Harness-owned Progress file with a private mode, as a Harness would.
 ///
@@ -112,10 +111,7 @@ async fn start_worker(
     watch::Sender<bool>,
 ) {
     write_config(home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("CDD5NYYMD1MVK3KK"));
@@ -167,10 +163,7 @@ async fn restart_worker_with_persisted_task(
     tokio::task::JoinHandle<Result<(), worker::RuntimeError>>,
     watch::Sender<bool>,
 ) {
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
     hub.expect_authorized().await;
     loop {
         let frame = hub.next_frame().await;
@@ -608,10 +601,7 @@ async fn an_offline_sync_receipts_locally_and_keeps_the_file_for_the_next_flush(
         &home,
         &support::process_yaml("http://127.0.0.1:1", 1, &["sleep 60"]),
     );
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     let deadline = Instant::now() + Duration::from_secs(5);
     while !home.worker_control_socket().exists() {
         assert!(Instant::now() < deadline, "control socket was never bound");
@@ -668,9 +658,7 @@ async fn a_stopped_worker_recovers_the_latest_progress_file_after_restart() {
         &config.hub,
     )
     .expect("credentials");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");
     hub.send_frame(support::welcome_frame());
@@ -855,10 +843,7 @@ async fn retention_across_a_restart_replays_the_pending_snapshot() {
 
     let mut hub = support::start().await;
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
 
@@ -977,10 +962,7 @@ async fn a_cancel_keeps_heartbeating_while_a_progress_sync_holds_the_reconcile_l
     let mut hub = support::start_with_progress_gate_once(Arc::clone(&gate)).await;
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
-    let config = WorkerConfig::load(&home.worker_config()).expect("config");
-    let runtime = WorkerRuntime::new(home.clone(), config, support::credentials()).expect("run");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     assert_eq!(hub.next_frame().await["kind"], "worker.hello");

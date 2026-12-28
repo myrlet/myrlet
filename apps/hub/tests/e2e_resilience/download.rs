@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::fixtures::{clear_trust_gates, show_status, submit_task};
+use crate::fixtures::{process_script_yaml, write_worker_yaml};
 use crate::harness::{
     binaries, cli, enroll_and_pair, poll, register_capability, run_cli_once, shutdown,
     spawn_daemon, start_hub, worker_json, write_script, SHARED_BOUNDARY,
@@ -17,13 +18,6 @@ use crate::harness::{
 /// Exact bytes the binary Artifact must round-trip: NUL and a non-UTF-8 byte prove binary
 /// handling rather than text-only copying.
 const PAYLOAD: &[u8] = b"artifact\0bytes\xff\n";
-
-fn deliver_yaml(hub_url: &str, script: &Path) -> String {
-    format!(
-        "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: '{}'\n",
-        script.display()
-    )
-}
 
 fn stray_temporary_files(directory: &Path) -> Vec<String> {
     std::fs::read_dir(directory)
@@ -67,11 +61,7 @@ printf 'artifact\000bytes\377\n' > '{binary}'
         empty = empty_file.display(),
     );
     let script_path = write_script(directory.path(), "deliver.sh", &script);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        deliver_yaml(&hub_url, &script_path).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &process_script_yaml(&hub_url, "shell", &script_path));
     run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     let mut worker_guard = spawn_daemon(
@@ -257,6 +247,8 @@ printf 'artifact\000bytes\377\n' > '{binary}'
         ])
         .env("MYRLET_HOME", &owner_home)
         .env("MYRLET_HUB_URL", &hub_url)
+        .env_remove("MYRLET_CREDENTIAL_MODE")
+        .env_remove("MYRLET_ADMIN_TOKEN")
         .stdin(Stdio::null())
         .output()
         .expect("run owner cli");

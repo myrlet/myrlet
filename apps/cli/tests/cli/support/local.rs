@@ -21,13 +21,7 @@ pub(crate) async fn run_with_home(
     run_with_home_env(args, url, home, &extras).await
 }
 
-/// Run one command against a fixed home and explicit extra environment variables.
-pub(crate) async fn run_with_home_env(
-    args: &[&str],
-    url: &str,
-    home: &Path,
-    extras: &[(&str, &str)],
-) -> (ExitCode, String, String) {
+fn home_env(url: &str, home: &Path, extras: &[(&str, &str)]) -> HashMap<String, String> {
     let mut env = HashMap::new();
     env.insert("MYRLET_HUB_URL".to_string(), url.to_string());
     env.insert(
@@ -39,7 +33,27 @@ pub(crate) async fn run_with_home_env(
             .iter()
             .map(|(key, value)| ((*key).to_string(), (*value).to_string())),
     );
-    run_with_env_map(args, &env).await
+    env
+}
+
+/// Run one command against a fixed home and explicit extra environment variables.
+pub(crate) async fn run_with_home_env(
+    args: &[&str],
+    url: &str,
+    home: &Path,
+    extras: &[(&str, &str)],
+) -> (ExitCode, String, String) {
+    run_with_env_map_stdin(args, &home_env(url, home, extras), None).await
+}
+
+/// Run one command against a fixed home with `stdin` supplied to the CLI.
+pub(crate) async fn run_with_home_stdin(
+    args: &[&str],
+    url: &str,
+    home: &Path,
+    stdin: &str,
+) -> (ExitCode, String, String) {
+    run_with_env_map_stdin(args, &home_env(url, home, &[]), Some(stdin)).await
 }
 
 /// Run one command with an explicit environment map and no inherited process variables.
@@ -51,16 +65,29 @@ pub(crate) async fn run_with_env(
         .iter()
         .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
         .collect();
-    run_with_env_map(args, &env).await
+    run_with_env_map_stdin(args, &env, None).await
 }
 
-async fn run_with_env_map(
+async fn run_with_env_map_stdin(
     args: &[&str],
     env: &HashMap<String, String>,
+    stdin: Option<&str>,
 ) -> (ExitCode, String, String) {
     let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
+    let code = match stdin {
+        Some(stdin) => {
+            myrlet::run_with_io_with_stdin(
+                &args,
+                |k| env.get(k).cloned(),
+                stdin,
+                &mut stdout,
+                &mut stderr,
+            )
+            .await
+        }
+        None => myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await,
+    };
     (
         code,
         String::from_utf8(stdout).unwrap(),

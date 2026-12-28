@@ -9,6 +9,7 @@ use serde_json::json;
 use crate::fixtures::{
     clear_trust_gates, shell_quote, show, show_status, status, submit_task, submit_task_preferring,
 };
+use crate::fixtures::{process_script_yaml, write_worker_yaml};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability, run_cli_once,
     shutdown, spawn_daemon, start_hub, write_script, SHARED_BOUNDARY,
@@ -92,11 +93,10 @@ async fn cross_process_hub_worker_cli_end_to_end() {
         ),
     );
     let context_path = directory.path().join("context.md");
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        worker_yaml(&hub_url, &sleep_script, &cli_bin, &home, &context_path).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(
+        &home,
+        &worker_yaml(&hub_url, &sleep_script, &cli_bin, &home, &context_path),
+    );
     run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     // 5. Start the daemon and wait until the hub reports it online.
@@ -262,11 +262,7 @@ async fn a_harness_can_call_done_and_clear_its_result_after_finish() {
     let cli = cli(&cli_bin, &home, &hub_url);
     register_capability(&cli, "shell");
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        done_yaml(&hub_url, &cli_bin, &home).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &done_yaml(&hub_url, &cli_bin, &home));
     let mut worker_guard = spawn_daemon(
         &worker_bin,
         &[("MYRLET_HOME", home.to_str().unwrap()), SHARED_BOUNDARY],
@@ -359,12 +355,7 @@ async fn harness_cli_registers_an_artifact_and_link() {
         cli = cli_bin.display()
     );
     let script_path = write_script(directory.path(), "deliver.sh", &script);
-    let worker_yaml = format!(
-        "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: '{}'\n",
-        script_path.display()
-    );
-    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), worker_yaml.as_bytes())
-        .expect("write worker.yaml");
+    write_worker_yaml(&home, &process_script_yaml(&hub_url, "shell", &script_path));
     run_cli_once(&cli_bin, &home, &["check", "config"]);
 
     let mut worker_guard = spawn_daemon(
@@ -439,12 +430,7 @@ async fn a_missing_executor_marks_the_task_failed_and_keeps_dependents_held() {
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     let missing = home.join("no-such-executor");
-    let yaml = format!(
-        "hub: '{hub_url}'\nslots: 1\ncapabilities: [shell]\nexecutors:\n  - kind: process\n    path: '{}'\n",
-        missing.display()
-    );
-    protocol::write_private_file_atomic(&home.join("worker/worker.yaml"), yaml.as_bytes())
-        .expect("write worker.yaml");
+    write_worker_yaml(&home, &process_script_yaml(&hub_url, "shell", &missing));
 
     let prereq = submit_task(
         &cli,

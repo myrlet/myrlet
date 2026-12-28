@@ -9,13 +9,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use execution::WorkerConfig;
 use protocol::ExecutorKind;
 use protocol::{ensure_private_dir, write_private_file_atomic, MyrletHome};
 use protocol::{LocalCommand, LocalReply, TaskId, MAX_LOCAL_REPLY_BYTES};
 use serde_json::json;
 use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 use support::{ClaimFixture, Report};
 
@@ -69,11 +67,7 @@ fn spawn_worker_at(
 ) {
     let yaml = format!("hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: process\n    path: true\n");
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-    let config = WorkerConfig::load(&home.worker_config()).expect("Worker configuration");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(home);
     (worker, shutdown)
 }
 
@@ -419,11 +413,7 @@ async fn assert_bootstrap(kind: ExecutorKind) {
         serde_json::to_string(&program.display().to_string()).expect("path json"),
     );
     write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("write config");
-    let config = WorkerConfig::load(&home.worker_config()).expect("Worker configuration");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.expect_authorized().await;
     let hello = hub.next_frame().await;

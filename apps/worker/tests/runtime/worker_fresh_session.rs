@@ -14,8 +14,6 @@ use execution::TaskStore;
 use execution::WorkerConfig;
 use protocol::{ExecutorKind, TaskId};
 use support::{eventually, temp_home, write_config, ClaimFixture, Report};
-use tokio::sync::watch;
-use worker::runtime::WorkerRuntime;
 
 /// A fake Claude that records its argv and every stdin record, reports a Session named after
 /// its Task directory, settles one turn, then exits when the Worker closes the control pipe.
@@ -135,10 +133,7 @@ async fn a_linked_task_still_starts_a_fresh_session_with_one_bootstrap() {
         &config.hub,
     )
     .expect("credentials");
-    let runtime =
-        WorkerRuntime::new(home.clone(), config, support::credentials()).expect("runtime");
-    let (shutdown, rx) = watch::channel(false);
-    let worker = tokio::spawn(async move { runtime.run(rx).await });
+    let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     wait_for_claim(&mut hub, "VDEF9MW1430B91M0").await;

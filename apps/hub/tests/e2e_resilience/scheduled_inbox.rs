@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::fixtures::write_worker_yaml;
 use crate::fixtures::{bare_yaml, show, show_status};
 use crate::harness::{
     binaries, cli, enroll_and_pair, hub_url, online, poll, shutdown, spawn_daemon,
@@ -30,6 +31,7 @@ async fn overdue_schedule_and_operator_marker_survive_restart() {
             .arg("--json")
             .args(args)
             .env_remove("MYRLET_ADMIN_TOKEN")
+            .env_remove("MYRLET_CREDENTIAL_MODE")
             .env("MYRLET_HOME", &owner_home)
             .env("MYRLET_HUB_URL", &url)
             .stdin(Stdio::null())
@@ -70,11 +72,7 @@ async fn overdue_schedule_and_operator_marker_survive_restart() {
     // The sending Worker must hold the claim on the originating Task. Start the paired
     // Worker briefly to claim and finish one Task, then stop it so the Schedule stays queued.
     admin.run(&["--json", "approve", &locator]);
-    protocol::write_private_file_atomic(
-        &owner_home.join("worker/worker.yaml"),
-        bare_yaml(&url).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&owner_home, &bare_yaml(&url));
     let mut origin_worker = spawn_daemon(
         &worker,
         &[

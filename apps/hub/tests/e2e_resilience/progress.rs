@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use crate::fixtures::{
     clear_trust_gates, create_task, round_detail, rounds_page, show, show_status, summary_of,
 };
+use crate::fixtures::{process_script_yaml, write_worker_yaml};
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, register_capability, run_cli_once, shutdown,
     spawn_daemon, start_hub, write_script, Cli, ADMIN_TOKEN, SHARED_BOUNDARY,
@@ -89,16 +90,6 @@ wait_for empty-continue
 printf '# Progress e2e result\n' >"$result"
 "$MYRLET_CLI" done "$task" >"$dir/done.json" 2>&1 || true
 "#;
-
-fn progress_yaml(hub_url: &str, script: &Path) -> String {
-    format!(
-        "hub: '{hub_url}'\n\
-slots: 1\n\
-capabilities: [shell]\n\
-executors:\n  - kind: process\n    path: {script}\n",
-        script = script.display()
-    )
-}
 
 /// One `progress` reply the Harness captured, parsed with its stderr for diagnostics.
 fn sync_reply(signals: &Path, name: &str) -> Value {
@@ -201,11 +192,7 @@ async fn progress_sync_reports_complete_step_snapshots_through_the_worker() {
     register_capability(&client, "shell");
 
     enroll_and_pair(&client, &worker_bin, &home, &hub_url);
-    protocol::write_private_file_atomic(
-        &home.join("worker/worker.yaml"),
-        progress_yaml(&hub_url, &script).as_bytes(),
-    )
-    .expect("write worker.yaml");
+    write_worker_yaml(&home, &process_script_yaml(&hub_url, "shell", &script));
     run_cli_once(&cli_bin, &home, &["check", "config"]);
     let cli_path = cli_bin.to_str().expect("cli path").to_owned();
     let mut worker_guard = spawn_daemon(
