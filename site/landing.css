@@ -82,7 +82,7 @@ header > *, footer > * { pointer-events: auto; }
 .sections, .resources { gap: clamp(16px, 2vw, 2.375rem); }
 .brand { gap: .2em; font-size: 1.5625rem; font-weight: 610; letter-spacing: -.04em; }
 .brand-mark { width: 1.4em; height: 1.4em; color: inherit; }
-header a, .mobile-nav-trigger, .replay { padding-block: 10px; }
+header a, .mobile-nav-trigger { padding-block: 10px; }
 nav a[aria-current] { text-decoration: underline; text-underline-offset: 6px; }
 header a:hover, .replay:hover, .text-link:hover, .actions a:hover { opacity: .9; }
 .text-link, .start-link, .picker { display: inline-flex; align-items: center; }
@@ -105,8 +105,17 @@ section[hidden] { display: none; }
 .pager a::before { content: ''; width: 60%; height: .125rem; background: currentColor; opacity: .62; }
 .pager a:hover::before, .pager a[aria-current]::before { opacity: 1; }
 .pager a[aria-current]::before { height: .25rem; }
-.controls { gap: .625rem; }
-.replay:not([hidden]) { display: grid; place-items: center; width: 2.375rem; height: 2.375rem; }
+/* Loading the optional replay action must not resize the footer controls. */
+.controls { position: relative; }
+.replay:not([hidden]) {
+  position: absolute;
+  right: 100%;
+  margin-right: .625rem;
+  display: grid;
+  place-items: center;
+  width: 2.375rem;
+  height: 2.375rem;
+}
 .replay svg { width: 1.125rem; height: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .theme-segment { border: 0; padding: 0; gap: 3px; }
 .theme-segment-btn { width: 2.125rem; height: 2.125rem; }
@@ -367,7 +376,7 @@ pre {
   .caption { margin-bottom: 1.8svh; }
   .principle .text-link { margin-top: 2svh; }
   .actions { margin-top: 2.6svh; font-size: 14px; }
-  .controls { gap: 4px; }
+  .replay:not([hidden]) { margin-right: 4px; }
   .theme-segment-btn { width: 36px; height: 36px; }
   .theme-segment { gap: 0; }
   .prompt { margin-top: 2svh; }
