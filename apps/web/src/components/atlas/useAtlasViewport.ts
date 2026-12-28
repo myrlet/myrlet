@@ -17,9 +17,8 @@ import type {
   AtlasView,
 } from "../workAtlasLayout";
 import {
-  ATLAS_EDGE_CLEARANCE,
   INITIAL_ATLAS_VIEW,
-  WHEEL_ZOOM_FACTOR,
+  MAX_SCALE,
   centerOnWorldPoint,
   clampViewToBounds,
   fitWholeAtlas as fitBounds,
@@ -27,6 +26,7 @@ import {
   panBy,
   safeAreaCenter,
   scaleAroundPoint,
+  wheelZoomFactor,
 } from "./atlasViewport";
 import type { AtlasViewportSize } from "./atlasViewport";
 
@@ -43,17 +43,7 @@ function dockFrame<T extends unknown[]>(
   };
 }
 const fitWholeAtlas = dockFrame(fitBounds);
-const initialAtlasView = dockFrame((...args: Parameters<typeof initialBounds>) => {
-  const [width, height, bounds] = args;
-  const view = initialBounds(...args);
-  // A near-fit graph should clear both docks. Keep a readable first frame
-  // instead of fitting arbitrarily large graphs to tiny scales; those keep the
-  // focused reading view and leave the explicit Fit action for the full board.
-  const fit = fitBounds(width, height, bounds);
-  const MIN_READABLE_INITIAL_SCALE = 0.5;
-  if (view.scale <= 0.85 && view.scale > fit.scale && fit.scale >= MIN_READABLE_INITIAL_SCALE) return fit;
-  return view;
-});
+const initialAtlasView = dockFrame(initialBounds);
 
 export interface CameraBookmark extends AtlasViewportSize {
   scope: string;
@@ -82,7 +72,6 @@ interface UseAtlasViewportArgs {
 interface AtlasViewport {
   readonly view: AtlasView;
   readonly setView: Dispatch<SetStateAction<AtlasView>>;
-  readonly zoomPercent: number;
   readonly animating: boolean;
   readonly cancelCameraAnimation: () => void;
   readonly fit: (animate?: boolean) => void;
@@ -154,15 +143,13 @@ export function useAtlasViewport({
   // A stage resize preserves the operator’s choice of framing.
   const framing = useRef<"initial" | "fit" | "manual">("initial");
   const scopeKeyRef = useRef(scopeKey);
-  const viewRef = useRef(view);
-  viewRef.current = view;
 
   const cancelCameraAnimation = useCallback(() => {
     if (animTimerRef.current !== null) {
       window.clearTimeout(animTimerRef.current);
       animTimerRef.current = null;
+      setAnimating(false);
     }
-    setAnimating(false);
   }, []);
 
   const animateCamera = useCallback(() => {
@@ -196,11 +183,15 @@ export function useAtlasViewport({
    */
   const setView = useCallback<Dispatch<SetStateAction<AtlasView>>>(
     (update) => {
+      if (!bounds) return;
       cancelCameraAnimation();
       framing.current = "manual";
       setViewState(previous => {
         const next = typeof update === "function" ? update(previous) : update;
-        return bounds && viewport.width && viewport.height ? clampViewToBounds(next, bounds, viewport) : next;
+        const result = viewport.width && viewport.height ? clampViewToBounds(next, bounds, viewport) : next;
+        // Repeated samples at a pan limit or pointer release need no render.
+        return result.panX === previous.panX && result.panY === previous.panY && result.scale === previous.scale
+          ? previous : result;
       });
     },
     [bounds, cancelCameraAnimation, viewport],
@@ -248,18 +239,16 @@ export function useAtlasViewport({
   const zoomTo = useCallback(
     (resolve: (scale: number) => number) => {
       const element = stageRef.current;
-      if (!element) return;
-      const anchor = safeAreaCenter({
-        width: element.clientWidth,
-        height: element.clientHeight,
-      });
+      if (!element || !bounds || !element.clientWidth || !element.clientHeight) return;
+      const size = { width: element.clientWidth, height: element.clientHeight };
+      const anchor = safeAreaCenter(size);
       animateCamera();
       framing.current = "manual";
-      setViewState((previous) =>
-        scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)),
-      );
+      setViewState(previous => clampViewToBounds(
+        scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)), bounds, size,
+      ));
     },
-    [animateCamera, stageRef],
+    [animateCamera, bounds, stageRef],
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
@@ -279,7 +268,7 @@ export function useAtlasViewport({
       animateCamera();
       framing.current = "manual";
       setViewState((previous) => {
-        const scale = targetScale ?? previous.scale;
+        const scale = Math.min(MAX_SCALE, targetScale ?? previous.scale);
         return {
           scale,
           panX: width / 2 - worldX * scale,
@@ -290,62 +279,47 @@ export function useAtlasViewport({
     [animateCamera, stageRef],
   );
 
-  /**
-   * A scope or filter change re-frames immediately. It is not a resize, so
-   * `framedSizeRef` would otherwise short-circuit the frame effect and strand
-   * the camera on the previous set of cards; and it is not a gesture, so the
-   * user's pan is over the moment the set changes.
-   */
-  useLayoutEffect(() => {
-    if (scopeKeyRef.current === scopeKey) {
-      return;
-    }
-    scopeKeyRef.current = scopeKey;
-    framing.current = "initial";
-    const element = stageRef.current;
-    const width = element?.clientWidth ?? 0;
-    const height = element?.clientHeight ?? 0;
-    if (!layoutReady || bounds === null || width <= 0 || height <= 0) {
-      framedSizeRef.current = null;
-      return;
-    }
-    framedSizeRef.current = { width, height };
-    setViewState(initialAtlasView(width, height, bounds, anchors, positions, focusPosition));
-  }, [anchors, bounds, focusPosition, positions, scopeKey, stageRef, layoutReady]);
   useEffect(() => {
     const element = stageRef.current;
-    if (!element) return;
+    if (!element || !bounds) return;
     const onWheel = (event: WheelEvent): void => {
       if (element.classList.contains("atlas-stage-compact")) return;
+      const zoom = event.ctrlKey || event.metaKey;
       const list = event.target instanceof Element && event.target.closest(".card-step-list");
-      if (!event.ctrlKey && !event.metaKey && list && list.scrollHeight > list.clientHeight) return;
+      if (!zoom && list && list.scrollHeight > list.clientHeight) return;
       event.preventDefault();
-      if (event.ctrlKey || event.metaKey) {
+      const { deltaMode, deltaX, deltaY } = event;
+      const pixels = (delta: number, page: number) => delta * (deltaMode === 1 ? 16 : deltaMode === 2 ? page : 1);
+      if (zoom) {
+        if (!deltaY) return;
         const rect = element.getBoundingClientRect();
         const pointerX = event.clientX - rect.left;
         const pointerY = event.clientY - rect.top;
-        const factor = event.deltaY < 0 ? WHEEL_ZOOM_FACTOR : 1 / WHEEL_ZOOM_FACTOR;
-        setView((previous) =>
-          scaleAroundPoint(previous, pointerX, pointerY, previous.scale * factor),
-        );
+        const factor = wheelZoomFactor(pixels(deltaY, viewport.height));
+        setView(previous => scaleAroundPoint(previous, pointerX, pointerY, previous.scale * factor));
         return;
       }
-      if (event.shiftKey) {
-        const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
-        setView((previous) => panBy(previous, -delta, 0));
-        return;
-      }
-      // Trackpads report both axes at once: glide on both so diagonal pans feel native.
-      setView((previous) => panBy(previous, -event.deltaX, -event.deltaY));
+      // Preserve diagonal trackpad motion. Shift maps vertical input to the horizontal page.
+      const dx = pixels(event.shiftKey ? deltaY || deltaX : deltaX, viewport.width);
+      const dy = event.shiftKey ? 0 : pixels(deltaY, viewport.height);
+      if (dx || dy) setView(previous => panBy(previous, -dx, -dy));
     };
     element.addEventListener("wheel", onWheel, { passive: false });
     return () => element.removeEventListener("wheel", onWheel);
-  }, [setView, stageRef]);
+  }, [bounds, setView, stageRef, viewport]);
 
   useLayoutEffect(() => {
+    // A different scope or an emptied graph invalidates the previous frame,
+    // even when the next board has exactly the same stage dimensions.
+    if (scopeKeyRef.current !== scopeKey || !bounds) {
+      scopeKeyRef.current = scopeKey;
+      framing.current = "initial";
+      framedSizeRef.current = null;
+      if (camera) camera.current = null;
+      cancelCameraAnimation();
+    }
     if (!layoutReady || !bounds) return;
-    const width = stageRef.current?.clientWidth ?? 0;
-    const height = stageRef.current?.clientHeight ?? 0;
+    const { width, height } = viewport;
     if (!width || !height) return;
     const previous = framedSizeRef.current;
     // Tiles redistribute the available stage when the number of cards changes.
@@ -359,13 +333,13 @@ export function useAtlasViewport({
       framing.current = "manual";
       setViewState(clampViewToBounds(last.view, bounds, { width, height }));
     } else if (previous && framing.current === "manual") {
-      setViewState(view => clampViewToBounds(view, bounds, { width, height }, ATLAS_EDGE_CLEARANCE));
+      setViewState(view => clampViewToBounds(view, bounds, viewport));
     } else if (framing.current === "fit") {
       setViewState(fitWholeAtlas(width, height, bounds));
     } else {
       setViewState(initialAtlasView(width, height, bounds, anchors, positions, focusPosition));
     }
-  }, [anchors, bounds, focusPosition, metrics, positions, layoutReady, stageRef, viewport]);
+  }, [anchors, bounds, camera, cancelCameraAnimation, focusPosition, layoutReady, metrics, positions, scopeKey, viewport]);
 
   // Keep just the previous Topology camera, never the tasks or a browser preference.
   useLayoutEffect(() => {
@@ -374,13 +348,10 @@ export function useAtlasViewport({
     }
   }, [bounds, camera, layoutReady, scopeKey, view, viewport]);
 
-  const zoomPercent = Math.round(view.scale * 100);
-
   return useMemo(
     () => ({
       view,
       setView,
-      zoomPercent,
       animating,
       cancelCameraAnimation,
       fit,
@@ -389,6 +360,6 @@ export function useAtlasViewport({
       zoomTo,
       flyTo,
     }),
-    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, resetZoom, setView, view, zoomPercent, zoomTo],
+    [animating, cancelCameraAnimation, fit, flyTo, focusSelected, resetZoom, setView, view, zoomTo],
   );
 }

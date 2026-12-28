@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { memo, useEffect, useRef, useState, type Ref } from "react";
 import { Ellipsis, GitFork, Grid2X2, ListRestart, Map as MapIcon, Maximize2, Minimize2, Minus, Plus, Scan, type LucideIcon } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { MAX_SCALE, MIN_FIT_SCALE, MIN_SCALE } from "./atlasViewport";
+import { MAX_SCALE, minimumZoom } from "./atlasViewport";
 import { AtlasMinimap } from "./AtlasMinimap";
 import type { AtlasLayout } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasPosition } from "../workAtlasLayout";
@@ -18,7 +18,7 @@ export interface AtlasToolbarProps {
   readonly viewWorld: { x: number; y: number; width: number; height: number };
   readonly onLocate: (id: string) => void;
   readonly onPanTo: (point: AtlasPosition) => void;
-  readonly zoomPercent: number;
+  readonly scale: number;
   readonly zoomIn: () => void;
   readonly zoomOut: () => void;
   readonly resetZoom: () => void;
@@ -30,7 +30,8 @@ export interface AtlasToolbarProps {
   readonly onArrange: () => void;
 }
 
-function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick, shortcut, ref }: {
+// The map rectangle follows every pan. Unchanged controls and their tooltips need not.
+const Tool = memo(function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick, shortcut, ref }: {
   label: string;
   hint?: string;
   glyph: LucideIcon;
@@ -49,7 +50,7 @@ function Tool({ label, hint = label, glyph: Glyph, pressed, unavailable, onClick
       </button>
     </Tooltip>
   );
-}
+});
 
 export function AtlasToolbar({
   nodes,
@@ -61,7 +62,7 @@ export function AtlasToolbar({
   viewWorld,
   onPanTo,
   onLocate,
-  zoomPercent,
+  scale,
   zoomIn,
   zoomOut,
   resetZoom,
@@ -117,7 +118,7 @@ export function AtlasToolbar({
     }
   };
 
-  const minimum = zoomPercent < MIN_SCALE * 100 ? MIN_FIT_SCALE : MIN_SCALE;
+  const zoomPercent = Math.round(scale * 100) || "<1";
   const fullscreenLabel = fullscreen ? "Exit fullscreen" : "Enter fullscreen";
   function closeMap() {
     setMapOpen(false);
@@ -149,12 +150,12 @@ export function AtlasToolbar({
           event.preventDefault();
           buttons[(next + buttons.length) % buttons.length].focus({ preventScroll: true });
         }}>
-        <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={zoomPercent <= minimum * 100} />
+        <Tool label="Zoom out" glyph={Minus} onClick={zoomOut} unavailable={scale <= minimumZoom(scale)} />
         <Tooltip label="Reset to 100% (0)">
           <button type="button" title="Reset zoom to 100% (0)" className="atlas-pill-btn atlas-scale tabular" aria-keyshortcuts="0"
             aria-label={`Zoom ${zoomPercent}%, reset to 100%`} onClick={resetZoom}>{zoomPercent}%</button>
         </Tooltip>
-        <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={zoomPercent >= MAX_SCALE * 100} />
+        <Tool label="Zoom in" glyph={Plus} onClick={zoomIn} unavailable={scale >= MAX_SCALE} />
         <span className="atlas-floating-divider" aria-hidden />
         <Tool label="Fit view" glyph={Scan} shortcut="f" onClick={onFit} />
         <Tool ref={mapTrigger} label="Minimap" glyph={MapIcon} pressed={mapOpen} unavailable={!bounds}
