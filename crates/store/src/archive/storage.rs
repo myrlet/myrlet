@@ -1,7 +1,6 @@
 //! Private archive-file layout, atomic installation, and retention.
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use protocol::{ensure_private_dir, verify_private_dir, verify_private_file, TaskId};
@@ -69,18 +68,18 @@ fn temp_file(root: &Path) -> Result<tempfile::NamedTempFile, StoreError> {
         .map_err(|source| io_error(root, source))
 }
 
-/// Write bytes to a private sibling `.part` file, sync it, then atomically replace the target.
-pub(super) fn write_atomic_bytes(
+/// Stream bytes to a private sibling `.part` file, sync it, then atomically replace the target.
+fn stream_atomic(
     root: &Path,
     task_id: &TaskId,
-    bytes: &[u8],
+    source: &mut impl std::io::Read,
 ) -> Result<(), StoreError> {
     ensure_root(root)?;
     let target = final_path(root, task_id);
     verify_private_file(&target)?;
     let mut temp = temp_file(root)?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.as_file().sync_all())
+    std::io::copy(source, temp.as_file_mut())
+        .and_then(|_| temp.as_file().sync_all())
         .map_err(|source| io_error(temp.path(), source))?;
     temp.persist(&target)
         .map_err(|error| io_error(&target, error.error))?;
@@ -99,10 +98,11 @@ pub(super) fn install_archive(
     match path.persist(&target) {
         Ok(()) => sync_dir(root),
         Err(error) => {
-            // A tester-created staging file can live on a different filesystem; fall back to
-            // copying into a private sibling `.part` file so the final rename stays atomic.
-            let bytes = fs::read(&error.path).map_err(|source| io_error(&error.path, source))?;
-            write_atomic_bytes(root, task_id, &bytes)
+            // A staging file can live on a different filesystem. Stream it into a private
+            // sibling `.part` file so the final rename stays atomic without reading it all.
+            let mut file = fs::File::open(&error.path)
+                .map_err(|source| io_error(error.path.as_ref(), source))?;
+            stream_atomic(root, task_id, &mut file)
         }
     }
 }
@@ -274,4 +274,37 @@ pub(crate) fn prune_archives(
         pruned += 1;
     }
     Ok(pruned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    #[test]
+    fn cross_device_install_streams_instead_of_buffering_the_file() {
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = root_dir.path().join("archives");
+        protocol::ensure_private_dir(&root).unwrap();
+        let staged_dir = tempfile::tempdir_in("/dev/shm").unwrap();
+        let root_dev = fs::metadata(&root).unwrap().dev();
+        let staged_dev = fs::metadata(staged_dir.path()).unwrap().dev();
+        assert_ne!(
+            root_dev, staged_dev,
+            "the fallback test needs a staging file on another filesystem"
+        );
+
+        let bytes = vec![0xA5u8; 300 * 1024];
+        let mut staged = tempfile::NamedTempFile::new_in(staged_dir.path()).unwrap();
+        staged.write_all(&bytes).unwrap();
+        staged.as_file().sync_all().unwrap();
+        let task_id = TaskId::new("0000000000000002").unwrap();
+        install_archive(&root, &task_id, staged.into_temp_path()).unwrap();
+
+        let installed = final_path(&root, &task_id);
+        assert_eq!(fs::read(&installed).unwrap(), bytes);
+        let mode = fs::metadata(&installed).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
 }

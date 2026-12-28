@@ -199,20 +199,28 @@ pub(crate) fn publish(
 ) -> Result<(ArchiveReceipt, Option<HubEventEnvelope>), StoreError> {
     use rusqlite::{params, OptionalExtension};
 
-    let tx = conn.transaction()?;
-    crate::access::require_claimant(&tx, worker, id)?;
-    let existing: Option<(i64, String, i64, Option<i64>)> = tx
-        .query_row(
-            "SELECT raw_length, raw_sha256, compressed_length, pruned_at_ms \
-             FROM task_archives WHERE task_id=?1",
-            [id.as_str()],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    let event = if let Some((length, digest, stored_length, pruned_at_ms)) = existing {
-        if length != archive.raw_length as i64 || digest != archive.raw_sha256 {
-            return Err(StoreError::ArchiveConflict);
+    // Read and conflict checks commit before any install. The single writer permit is
+    // still held by the caller; only the SQLite transaction is released across the copy.
+    let existing = {
+        let tx = conn.transaction()?;
+        crate::access::require_claimant(&tx, worker, id)?;
+        let existing: Option<(i64, String, i64, Option<i64>)> = tx
+            .query_row(
+                "SELECT raw_length, raw_sha256, compressed_length, pruned_at_ms \
+                 FROM task_archives WHERE task_id=?1",
+                [id.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        if let Some((length, ref digest, _, _)) = existing {
+            if length != archive.raw_length as i64 || digest != &archive.raw_sha256 {
+                return Err(StoreError::ArchiveConflict);
+            }
         }
+        tx.commit()?;
+        existing
+    };
+    let event = if let Some((_, _, stored_length, pruned_at_ms)) = existing {
         let stored_length = u64::try_from(stored_length)
             .map_err(|_| StoreError::corrupt("stored archive compressed length is invalid"))?;
         if pruned_at_ms.is_none()
@@ -223,7 +231,7 @@ pub(crate) fn publish(
         None
     } else {
         storage::install_archive(root, id, archive.path)?;
-        tx.execute(
+        conn.execute(
             "INSERT INTO task_archives(task_id,storage_path,compressed_length,raw_length, \
              raw_sha256,confirmed_at_ms,updated_at_ms,pruned_at_ms) \
              VALUES (?1,?2,?3,?4,?5,?6,?6,NULL)",
@@ -238,11 +246,10 @@ pub(crate) fn publish(
         )?;
         Some(invalidation(
             EVENT_ARCHIVE,
-            serde_json::json!({"taskId":id}),
+            serde_json::json!({"taskId": id}),
             now,
         ))
     };
-    tx.commit()?;
     Ok((
         ArchiveReceipt {
             task_id: id.clone(),

@@ -55,96 +55,114 @@ pub(crate) fn publish(
         artifact_id: artifact_id.into(),
         confirmed: true,
     };
-    let tx = conn.transaction()?;
-    crate::access::require_claimant(&tx, worker_id, task_id)?;
-    validate_source_round(&tx, task_id, request.source_round_number)?;
-    let dir = ensure_task_dir(root, task_id)?;
-    let published = final_path(root, task_id, artifact_id)?;
-    if let Some(stored) = load_artifact(&tx, task_id, artifact_id)? {
-        if stored.name != request.name
-            || stored.media_type != request.media_type
-            || stored.size_bytes != request.size_bytes
-            || stored.sha256 != request.sha256
-            || stored.source_round_number != request.source_round_number.map(i64::from)
-        {
-            return Err(StoreError::ArtifactConflict);
-        }
-        // Only replace a path already owned by this exact durable declaration.
-        // A retry repairs lost confirmed content, including a damaged private file.
-        protocol::verify_private_file(&published)?;
-        path.persist(&published)
-            .map_err(|e| io_error(&published, e.error))?;
-        sync_dir(&dir)?;
-        if stored.confirmed {
-            return Ok((receipt, None));
-        }
-        tx.execute(
-            "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
-            params![now_ms, task_id.as_str(), artifact_id],
-        )?;
-        tx.commit()?;
-        return Ok((
-            receipt,
-            Some(invalidation(
-                EVENT_DELIVERABLE,
-                serde_json::json!({"taskId":task_id}),
-                now_ms,
-            )),
-        ));
-    } else {
-        if published
-            .try_exists()
-            .map_err(|e| io_error(&published, e))?
-        {
-            return Err(StoreError::ArtifactConflict);
-        }
-        let (count, total): (i64, i64) = tx.query_row(
-            "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM task_artifacts WHERE task_id = ?1",
-            params![task_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
-        let count = u64::try_from(count).unwrap_or(u64::MAX);
-        let total = u64::try_from(total).unwrap_or(u64::MAX);
-        if count >= MAX_ARTIFACTS_PER_TASK as u64 {
-            return Err(StoreError::ArtifactLimitExceeded);
-        }
-        let new_total = total.saturating_add(request.size_bytes);
-        if request.size_bytes > MAX_ARTIFACT_BYTES || new_total > MAX_ARTIFACT_TOTAL_BYTES {
-            return Err(StoreError::ArtifactTooLarge);
-        }
-
-        tx.execute(
-            "INSERT INTO task_artifacts(task_id, artifact_id, name, media_type, size_bytes, \
-             sha256, source_round_number, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                task_id.as_str(),
-                artifact_id,
-                request.name,
-                request.media_type,
-                request.size_bytes as i64,
-                request.sha256,
-                request.source_round_number.map(i64::from),
-                now_ms
-            ],
-        )?;
+    // Metadata only while the transaction is open. File replacement and directory
+    // sync run after commit, same as the first-insert path.
+    enum Prepared {
+        Repair { confirmed: bool },
+        Inserted,
     }
-    // Commit intent first. A crash after rename is recoverable without scanning confirmed bytes.
-    tx.commit()?;
-    path.persist_noclobber(&published)
-        .map_err(|e| io_error(&published, e.error))?;
-    sync_dir(&dir)?;
-    conn.execute(
-        "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
-        params![now_ms, task_id.as_str(), artifact_id],
-    )?;
-    Ok((
-        receipt,
-        Some(invalidation(
-            EVENT_DELIVERABLE,
-            serde_json::json!({"taskId":task_id}),
-            now_ms,
-        )),
-    ))
+    let published = final_path(root, task_id, artifact_id)?;
+    let (dir, prepared) = {
+        let tx = conn.transaction()?;
+        crate::access::require_claimant(&tx, worker_id, task_id)?;
+        validate_source_round(&tx, task_id, request.source_round_number)?;
+        let dir = ensure_task_dir(root, task_id)?;
+        let prepared = if let Some(stored) = load_artifact(&tx, task_id, artifact_id)? {
+            if stored.name != request.name
+                || stored.media_type != request.media_type
+                || stored.size_bytes != request.size_bytes
+                || stored.sha256 != request.sha256
+                || stored.source_round_number != request.source_round_number.map(i64::from)
+            {
+                return Err(StoreError::ArtifactConflict);
+            }
+            Prepared::Repair {
+                confirmed: stored.confirmed,
+            }
+        } else {
+            if published
+                .try_exists()
+                .map_err(|e| io_error(&published, e))?
+            {
+                return Err(StoreError::ArtifactConflict);
+            }
+            let (count, total): (i64, i64) = tx.query_row(
+                "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM task_artifacts WHERE task_id = ?1",
+                params![task_id.as_str()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let count = u64::try_from(count).unwrap_or(u64::MAX);
+            let total = u64::try_from(total).unwrap_or(u64::MAX);
+            if count >= MAX_ARTIFACTS_PER_TASK as u64 {
+                return Err(StoreError::ArtifactLimitExceeded);
+            }
+            let new_total = total.saturating_add(request.size_bytes);
+            if request.size_bytes > MAX_ARTIFACT_BYTES || new_total > MAX_ARTIFACT_TOTAL_BYTES {
+                return Err(StoreError::ArtifactTooLarge);
+            }
+
+            tx.execute(
+                "INSERT INTO task_artifacts(task_id, artifact_id, name, media_type, size_bytes, \
+                 sha256, source_round_number, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    task_id.as_str(),
+                    artifact_id,
+                    request.name,
+                    request.media_type,
+                    request.size_bytes as i64,
+                    request.sha256,
+                    request.source_round_number.map(i64::from),
+                    now_ms
+                ],
+            )?;
+            Prepared::Inserted
+        };
+        // Commit intent first. A crash after rename is recoverable without scanning confirmed bytes.
+        tx.commit()?;
+        (dir, prepared)
+    };
+    match prepared {
+        Prepared::Repair { confirmed } => {
+            // Only replace a path already owned by this exact durable declaration.
+            // A retry repairs lost confirmed content, including a damaged private file.
+            protocol::verify_private_file(&published)?;
+            path.persist(&published)
+                .map_err(|e| io_error(&published, e.error))?;
+            sync_dir(&dir)?;
+            if confirmed {
+                return Ok((receipt, None));
+            }
+            conn.execute(
+                "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
+                params![now_ms, task_id.as_str(), artifact_id],
+            )?;
+            Ok((
+                receipt,
+                Some(invalidation(
+                    EVENT_DELIVERABLE,
+                    serde_json::json!({"taskId": task_id}),
+                    now_ms,
+                )),
+            ))
+        }
+        Prepared::Inserted => {
+            path.persist_noclobber(&published)
+                .map_err(|e| io_error(&published, e.error))?;
+            sync_dir(&dir)?;
+            conn.execute(
+                "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
+                params![now_ms, task_id.as_str(), artifact_id],
+            )?;
+            Ok((
+                receipt,
+                Some(invalidation(
+                    EVENT_DELIVERABLE,
+                    serde_json::json!({"taskId": task_id}),
+                    now_ms,
+                )),
+            ))
+        }
+    }
 }
 
 pub fn delete_artifact(
