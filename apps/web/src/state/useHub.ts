@@ -41,7 +41,7 @@ import { useTaskDetail } from "./useTaskDetail";
 import { useWorkerCommands } from "./useWorkerCommands";
 import { useHubLogout } from "./useHubLogout";
 import { useHubInvalidations } from "./useHubInvalidations";
-import { invalidateTaskCache } from "./taskEntityCache";
+import { invalidateActivity, invalidateTaskCache } from "./taskEntityCache";
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting";
 
@@ -118,6 +118,9 @@ export function useHub() {
   const resetActivityHintsRef = useRef<() => void>(() => undefined);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
+  // Publish Round corrections with the coalesced Snapshot, not during a
+  // notification-only render that React may discard. null means all Tasks.
+  const pendingRounds = useRef<Set<string> | null>(new Set());
   /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
   const streamOpenRef = useRef(false);
   /** Unmount fences the SSE loop, whose `finally` runs after cleanup refs clear. */
@@ -133,7 +136,7 @@ export function useHub() {
 
   /** Drop every non-detail fact tied to the previous Hub session. */
   const clearViewData = useCallback(() => {
-    invalidateTaskCache(clientRef.current);
+    pendingRounds.current = new Set();
     cancelRefreshRetryRef.current();
     streamOpenRef.current = false;
     refreshIntentRef.current = NO_REFRESH;
@@ -197,6 +200,9 @@ export function useHub() {
   }, [clearViewData, resetDetail]);
 
   const applySnapshot = useCallback((next: GlobalSnapshot) => {
+    if (pendingRounds.current === null) invalidateTaskCache(clientRef.current);
+    else for (const id of pendingRounds.current) invalidateTaskCache(clientRef.current, id);
+    pendingRounds.current = new Set();
     setSnapshot(next);
     setLastSyncedAtMs(Date.now());
   }, []);
@@ -214,8 +220,7 @@ export function useHub() {
     settings,
     settingsError,
     adminAuthorization,
-    setSettings,
-    setSettingsError,
+    commitSettings,
     loadSettings,
     clearSettings,
   } = useSecurityTrust({ clientRef, failSession });
@@ -261,14 +266,22 @@ export function useHub() {
       ) {
         return;
       }
-      // Registered links and artifacts can change without advancing updatedAtMs.
-      if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(eventTaskId(envelope));
+      const taskId = eventTaskId(envelope);
+      // Registered links, tool completions and Round results can change without advancing updatedAtMs.
+      if (envelope.kind === "task.deliverable") invalidateCardsRef.current?.(taskId);
+      if (envelope.kind === "task.activity" && taskId && clientRef.current) {
+        invalidateActivity(clientRef.current, taskId);
+      }
+      if (envelope.kind === "task.lifecycle" && pendingRounds.current) {
+        if (taskId) pendingRounds.current.add(taskId);
+        else pendingRounds.current = null;
+      }
       noteActivityHint(envelope);
 
       refreshIntentRef.current = mergeIntent(
         refreshIntentRef.current,
         refreshIntentFor(envelope.kind, {
-          taskId: eventTaskId(envelope),
+          taskId,
           selectedTaskId: selectedIdRef.current,
         }),
       );
@@ -281,6 +294,7 @@ export function useHub() {
 
   const refresh = useCallback(() => {
     if (!clientRef.current || restoreRef.current) return Promise.resolve();
+    pendingRounds.current = null;
     bumpRefreshAll();
     invalidateCardsRef.current?.(null);
     noteActivityReconnect();
@@ -483,13 +497,10 @@ export function useHub() {
     (request: UpdateSecurityTrustRequest) =>
       mutate(async (client) => {
         const stored = await client.updateSecurityTrust(request);
-        if (clientRef.current === client) {
-          setSettings(stored);
-          setSettingsError(null);
-        }
+        if (clientRef.current === client) commitSettings(stored);
         return stored;
       }),
-    [mutate],
+    [mutate, commitSettings],
   );
 
   const tasks = useMemo(

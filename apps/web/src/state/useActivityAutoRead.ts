@@ -52,7 +52,7 @@ export function useActivityAutoRead(
       count: activityCount,
       revision: relevantRevision ?? (taskChanged ? 0 : seen.revision),
     };
-    void retry();
+    void retry("refresh");
   }, [
     active,
     activityCount,

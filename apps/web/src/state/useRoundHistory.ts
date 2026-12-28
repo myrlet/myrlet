@@ -14,7 +14,7 @@ import type { RefObject } from "react";
 import type { HubClient } from "../api/client";
 import { tokenCount } from "../model/triage";
 import { isAbortError } from "../api/http";
-import { readCachedTaskRound } from "./taskEntityCache";
+import { readCachedTaskRound, roundGeneration } from "./taskEntityCache";
 import type { RoundDetail, RoundPage, RoundSummary, TaskRecord } from "../api/types";
 
 /** One page of Round history as the Hub returned it, tagged with its session. */
@@ -57,10 +57,11 @@ export function mergeRoundPages(
 /** The rail and Activity share one paged read, including any continuation. */
 export function useTaskRoundHistory(task: TaskRecord | null | undefined, clientRef: RefObject<HubClient | null>) {
   const stats = task?.rounds;
+  const generation = roundGeneration(clientRef.current, task?.id ?? null);
   return useRoundHistory({
     taskId: task && task.rounds.observed > 0 ? task.id : null,
     clientRef,
-    revision: stats ? [stats.observed, stats.settled, stats.knownSteps, stats.completedSteps, tokenCount(stats.usage)].join(":") : 0,
+    revision: stats ? [generation, stats.observed, stats.settled, stats.knownSteps, stats.completedSteps, tokenCount(stats.usage)].join(":") : 0,
   });
 }
 
@@ -220,6 +221,7 @@ export function useRoundDetail({
 } {
   const [detail, setDetail] = useState<{client: HubClient; round: RoundDetail} | null>(null);
   const session = clientRef.current;
+  const generation = roundGeneration(session, taskId);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -245,7 +247,7 @@ export function useRoundDetail({
     abortRef.current = controller;
     setLoading(true);
     setError(null);
-    void readCachedTaskRound(client, taskId, number, controller.signal)
+    void readCachedTaskRound(client, taskId, number, controller.signal, revision)
       .then((read) => {
         if (tokenRef.current !== token || controller.signal.aborted) return;
         if (clientRef.current === client) setDetail({client, round: read});
@@ -259,7 +261,7 @@ export function useRoundDetail({
         if (tokenRef.current === token) setLoading(false);
       });
     return () => controller.abort();
-  }, [active, attempt, clientRef, session, number, revision, taskId]);
+  }, [active, attempt, clientRef, session, number, revision, generation, taskId]);
 
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const current = detail?.client === session && detail.round.taskId === taskId && detail.round.number === number;

@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../api/client";
 import type { RoundDetail, RoundPage } from "../api/types";
+import { deferred } from "../test/fixtures";
+import { readCachedTaskRound } from "./taskEntityCache";
 import { mergeRoundPages, useRoundDetail, useRoundHistory } from "./useRoundHistory";
 
 afterEach(cleanup);
@@ -200,6 +202,43 @@ describe("useRoundDetail", () => {
   function detail(number: number): RoundDetail {
     return { ...summary(number), progress: null, result: `Round ${number}` };
   }
+
+  it("shares a revision until its last reader leaves and fences a late transport completion", async () => {
+    const old = deferred<RoundDetail>();
+    const getTaskRound = vi.fn<HubClient["getTaskRound"]>().mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(detail(1));
+    const client = { getTaskRound } as unknown as HubClient;
+    const card = new AbortController();
+    const reader = new AbortController();
+    const read = (controller: AbortController) => readCachedTaskRound(client, "t1", 1, controller.signal, 1);
+    const a = read(card);
+    const b = read(reader);
+    expect(getTaskRound).toHaveBeenCalledTimes(1);
+    card.abort();
+    await expect(a).rejects.toMatchObject({ name: "AbortError" });
+    expect(getTaskRound.mock.calls[0][2]?.aborted).toBe(false);
+    reader.abort();
+    await expect(b).rejects.toMatchObject({ name: "AbortError" });
+    expect(getTaskRound.mock.calls[0][2]?.aborted).toBe(true);
+    await read(new AbortController());
+    old.resolve({ ...detail(1), result: "stale" });
+    await old.promise;
+    expect((await read(new AbortController())).result).toBe("Round 1");
+    expect(getTaskRound).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not pin an open Round to the settled revision inside the cache TTL", async () => {
+    const getTaskRound = vi.fn<HubClient["getTaskRound"]>()
+      .mockResolvedValueOnce({ ...detail(1), endedAtMs: null, reason: null, hasResult: false, result: null })
+      .mockResolvedValueOnce(detail(1));
+    const clientRef = { current: { getTaskRound } as unknown as HubClient };
+    const { result, rerender } = renderHook((revision: number) =>
+      useRoundDetail({ taskId: "t1", number: 1, clientRef, revision }), { initialProps: 1 });
+    await act(async () => {});
+    expect(result.current.detail?.endedAtMs).toBeNull();
+    await act(async () => rerender(2));
+    expect(result.current.detail?.result).toBe("Round 1");
+  });
 
   it("reads one Round and fences a response to the selected number", async () => {
     const getTaskRound = vi.fn(async (_task: string, number: number) => detail(number));

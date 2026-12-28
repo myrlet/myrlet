@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { HubClient } from "../api/client";
 import type { SpaceMessage } from "../api/types";
 import { describeHubError } from "../api/errors";
@@ -11,15 +11,19 @@ const empty = { messages: [] as SpaceMessage[], cursor: null as string | null, e
 export function useSpaceFeed(client: HubClient | null, space: string | undefined, connected: boolean, revision: number, open: boolean) {
   const [page, setPage] = useState({ ...empty, client, space });
   const [busy, setBusy] = useState(false);
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<{ controller: AbortController; posted: boolean } | null>(null);
   const current = page.client === client && page.space === space ? page : empty;
   const [arrivals, setArrivals] = useState<SpaceMessage[]>([]);
   const seen = useRef<Set<string> | null>(null);
-  // A late POST from the previous Space must never replace the next Space's page.
-  const active = useRef({ client, space });
-  active.current = { client, space };
-  const merge = useCallback((rows: SpaceMessage[], cursor?: string | null, older = false) => {
-    if (active.current.client !== client || active.current.space !== space) return;
+  // A receipt belongs to one visit, even across A → B → A or an access denial.
+  const visit = useMemo(() => Symbol(), [client, space, current.unavailable]);
+  const active = useRef<symbol | null>(visit);
+  useLayoutEffect(() => {
+    active.current = visit;
+    return () => { active.current = null; };
+  }, [visit]);
+  const applyPage = useCallback((rows: SpaceMessage[], cursor?: string | null, older = false) => {
+    if (active.current !== visit) return;
     const messages = rows.filter(m => m.spaceId === space && m.visibility === "space");
     if (!older && seen.current) {
       const fresh = messages.filter(m => !seen.current!.has(m.id));
@@ -38,24 +42,43 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
       if (prior.ready && !prior.error && prior.cursor === nextCursor && sameJson(prior.messages, list)) return prev;
       return { ...empty, client, space, ready: true, messages: list, cursor: nextCursor };
     });
-  }, [client, space]);
+  }, [client, space, visit]);
+  const merge = useCallback((rows: SpaceMessage[]) => {
+    if (active.current !== visit || current.unavailable) return;
+    if (request.current) request.current.posted = true;
+    applyPage(rows);
+  }, [applyPage, visit, current.unavailable]);
   const load = useCallback(async (before: string | null = null) => {
-    if (!client?.listSpaceMessages || !space || request.current || !connected) return;
+    if (!client?.listSpaceMessages || !space || request.current || !connected || active.current !== visit) return;
     const controller = new AbortController();
-    request.current = controller;
+    const read = { controller, posted: false };
+    request.current = read;
     setBusy(true);
     try {
-      const result = await client.listSpaceMessages(space, before, controller.signal, 30);
-      if (!controller.signal.aborted) merge(result.messages, result.nextCursor, !!before);
+      // An empty or disjoint head sampled before a POST would erase its receipt.
+      // Keep the confirmed rows and repeat that head, not a history continuation.
+      while (true) {
+        read.posted = false;
+        const result = await client.listSpaceMessages(space, before, controller.signal, 30);
+        if (controller.signal.aborted || active.current !== visit) return;
+        if (!before && read.posted) continue;
+        applyPage(result.messages, result.nextCursor, !!before);
+        break;
+      }
     } catch (err) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || active.current !== visit) return;
       const unavailable = err instanceof HubApiError && [403, 404].includes(err.status);
+      if (unavailable) {
+        if (!current.unavailable) active.current = null;
+        seen.current = null;
+        setArrivals([]);
+      }
       setPage(prev => ({ ...(unavailable || prev.space !== space || prev.client !== client ? empty : prev), client, space, unavailable,
         error: unavailable ? "Space Chat is unavailable for this Space or account." : describeHubError(err, "Could not load Space Chat.") }));
     } finally {
-      if (request.current === controller) { request.current = null; setBusy(false); }
+      if (request.current === read) { request.current = null; setBusy(false); }
     }
-  }, [client, space, connected, merge]);
+  }, [client, space, connected, applyPage, visit, current.unavailable]);
   useEffect(() => {
     seen.current = null;
     setBusy(false);
@@ -75,7 +98,7 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
   }, [connected, space, revision, open, current.unavailable, load]);
   useEffect(() => {
     if (!connected) setBusy(false);
-    return () => { request.current?.abort(); request.current = null; };
+    return () => { request.current?.controller.abort(); request.current = null; };
   }, [load, connected]);
   return { ...current, connected, load, busy, merge, arrivals };
 }

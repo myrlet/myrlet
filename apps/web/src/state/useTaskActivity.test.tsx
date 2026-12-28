@@ -7,11 +7,13 @@
  */
 
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { ActivityItem, TaskActivityResponse } from "../api/types";
+import { useActivityAutoRead } from "./useActivityAutoRead";
 import { useTaskActivity } from "./useTaskActivity";
 
 afterEach(cleanup);
@@ -121,6 +123,29 @@ function pagingClient(items: ActivityItem[] = [item(1)]) {
 const SIGNAL = expect.any(AbortSignal);
 
 describe("useTaskActivity paging", () => {
+  it("reconciles the loaded range on reconnect even after a failed continuation", async () => {
+    const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>()
+      .mockResolvedValueOnce(activityPage([toolItem(1, "Read", "running")], 1))
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementation(async (_, after) => after === null
+        ? activityPage([toolItem(1, "Read", "completed", "done")], 1)
+        : activityPage([item(2)]));
+    const clientRef = { current: activityClient({ getTaskActivity }) };
+    const { result, rerender } = renderHook((revision: number) => {
+      const state = useTaskActivity({ taskId: "t1", clientRef });
+      useActivityAutoRead(state, { taskId: "t1", active: true, activityCount: 2, hint: { taskId: null, revision } });
+      return state;
+    }, { initialProps: 0 });
+    await act(async () => {});
+    await act(() => result.current.loadMore());
+    expect(result.current.error).toBe("offline");
+    await act(async () => rerender(1));
+    expect(outputOf(result.current.items[0])).toBe("done");
+    expect(result.current.error).toBeNull();
+    await act(() => result.current.loadMore());
+    expect(getTaskActivity.mock.calls.map(call => call[1])).toEqual([null, 1, null, 1]);
+  });
+
   it("reads the first page from after=null and exposes pagination", async () => {
     const client = pagingClient([messageItem(0, "p")]);
     const clientRef = { current: client };
@@ -346,6 +371,35 @@ describe("useTaskActivity paging", () => {
     });
     expect(textOf(result.current.items[0])).toBe("new");
   });
+});
+
+it("does not page a previous Task range during a pre-reset selection callback", async () => {
+  const client = pagingClient([messageItem(1, "old")]);
+  const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>(async () =>
+    activityPage([messageItem(1, "old")], 1),
+  );
+  client.getTaskActivity = getTaskActivity;
+  const clientRef = { current: client };
+  const view = renderHook(
+    ({ taskId }: { taskId: string }) => {
+      const state = useTaskActivity({ taskId, clientRef });
+      useLayoutEffect(() => {
+        if (taskId === "t2") void state.loadMore();
+      }, [state.loadMore, taskId]);
+      return state;
+    },
+    { initialProps: { taskId: "t1" } },
+  );
+
+  await act(async () => {
+    await view.result.current.retry();
+  });
+  expect(view.result.current.items.map((entry) => entry.seq)).toEqual([1]);
+  getTaskActivity.mockClear();
+
+  view.rerender({ taskId: "t2" });
+  expect(getTaskActivity).not.toHaveBeenCalled();
+  expect(view.result.current.items).toEqual([]);
 });
 
 it("batches history reads without losing a late item, a correction or the partial cursor", async () => {

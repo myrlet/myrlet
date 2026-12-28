@@ -2,7 +2,7 @@ import { waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import type { RoundDetail } from "../api/types";
-import { emptyRoundStats, makeSnapshot, makeTaskRecord } from "../test/fixtures";
+import { deferred, emptyRoundStats, makeSnapshot, makeTaskRecord } from "../test/fixtures";
 import { createCardFactReads, type CardRoundsMap } from "./cardFactReads";
 
 function running(current: number) {
@@ -22,6 +22,33 @@ function detail(number: number): RoundDetail {
     ],
   };
 }
+
+it("never stamps old card facts or a late same-Round plan with a newer Snapshot version", async () => {
+  vi.useFakeTimers();
+  const old = deferred<RoundDetail>();
+  const getTaskRound = vi.fn<HubClient["getTaskRound"]>().mockResolvedValueOnce(detail(2))
+    .mockReturnValueOnce(old.promise).mockResolvedValue({ ...detail(2), completedSteps: 2 });
+  const getTask = vi.fn().mockResolvedValueOnce({ task: makeTaskRecord("run", { updatedAtMs: 2 }) })
+    .mockResolvedValue({ task: makeTaskRecord("run", { updatedAtMs: 4 }) });
+  const publish = vi.fn();
+  const reads = createCardFactReads({ getTaskRound, getTask } as unknown as HubClient, publish);
+  const update = (updatedAtMs: number) =>
+    reads.update([{ ...running(2), updatedAtMs }], new Set(["run"]), undefined, null, []);
+  try {
+    update(2);
+    await vi.advanceTimersByTimeAsync(20);
+    update(3);
+    update(4);
+    old.resolve({ ...detail(2), completedSteps: 1 });
+    await vi.advanceTimersByTimeAsync(20);
+    const [facts, rounds] = publish.mock.calls.at(-1)!;
+    expect(rounds.get("run")).toMatchObject({ updatedAtMs: 4, completedSteps: 2 });
+    expect(facts.get("run")?.updatedAtMs).toBe(4);
+  } finally {
+    reads.dispose();
+    vi.useRealTimers();
+  }
+});
 
 it("loads only the visible current Round, ignores a late reply and retains only card facts", async () => {
   let resolve!: (value: RoundDetail) => void;

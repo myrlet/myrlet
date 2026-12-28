@@ -12,6 +12,9 @@ import type { EventStreamCursor } from "../api/events";
 import type { HubStreamEvent } from "../api/types";
 import { MAX_BACKOFF_ATTEMPT, backoffDelay } from "./backoff";
 
+/** An open-then-immediately-closed stream is not a stable connection. */
+const STABLE_OPEN_MS = 5_000;
+
 /** Abortable delay used by the bounded reconnect backoff. */
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -59,11 +62,12 @@ export async function runEventLoop({
 
   while (!signal.aborted && isLive()) {
     const resumeCursor = cursor;
+    let openedAtMs: number | null = null;
     const outcome = await client.openEvents(
       signal,
       {
         onOpen: () => {
-          attempt = 0;
+          openedAtMs = Date.now();
           if (!signal.aborted && isLive()) {
             onOpen(resumeCursor !== undefined);
           }
@@ -94,6 +98,11 @@ export async function runEventLoop({
       return;
     }
 
+    // Reset only after the stream was genuinely stable. Resetting on every
+    // `onOpen` makes an open-then-close flap reconnect forever at 1 second.
+    if (openedAtMs !== null && Date.now() - openedAtMs >= STABLE_OPEN_MS) {
+      attempt = 0;
+    }
     attempt = Math.min(attempt + 1, MAX_BACKOFF_ATTEMPT);
     const delay = backoffDelay(attempt);
     setConnection("reconnecting");

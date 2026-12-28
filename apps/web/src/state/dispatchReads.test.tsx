@@ -1,13 +1,123 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
-import type { SpaceMessage, TaskActivityResponse } from "../api/types";
+import type { SpaceMessage, SpaceMessagesPage, TaskActivityResponse } from "../api/types";
+import { HubApiError } from "../api/http";
 import { deferred, emptyRoundStats, makeSnapshot } from "../test/fixtures";
 import { useReviewHistory } from "./useVisit";
 import { useSpaceFeed } from "./useSpaceFeed";
 import { useObservations } from "./useObservations";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+it("limits observations across replacement Snapshots and refills freed slots", async () => {
+  vi.useFakeTimers();
+  const tasks = ["a", "b", "c", "d", "e"].map(id => makeSnapshot(id, { status: "running", activityCount: 1 }));
+  const reads = tasks.map(() => deferred<TaskActivityResponse>());
+  const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>(id => reads[tasks.findIndex(t => t.id === id)].promise);
+  const client = { getTaskActivity } as unknown as HubClient;
+  const hook = renderHook((next: typeof tasks) => useObservations(client, next, 0, true), { initialProps: tasks });
+  hook.rerender([...tasks]);
+  hook.rerender([...tasks]);
+  expect(getTaskActivity).toHaveBeenCalledTimes(2);
+  for (const [index, task] of tasks.entries()) {
+    await act(async () => reads[index].resolve({ taskId: task.id, items: [], nextSeq: null, truncated: false }));
+    expect(getTaskActivity).toHaveBeenCalledTimes(Math.min(index + 3, tasks.length));
+  }
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current.size).toBe(tasks.length);
+  hook.unmount();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("does not label an old Round list as the latest observation on settlement", async () => {
+  vi.useFakeTimers();
+  const round = { taskId: "run", number: 1 };
+  const getTaskRounds = vi.fn()
+    .mockResolvedValueOnce({ rounds: [{ ...round, endedAtMs: null }], nextAfter: null })
+    .mockResolvedValueOnce({ rounds: [{ ...round, endedAtMs: 10 }], nextAfter: null });
+  const client = { getTaskRounds } as unknown as HubClient;
+  const running = makeSnapshot("run", { status: "running", rounds: emptyRoundStats({ observed: 1, current: 1 }) });
+  const idle = makeSnapshot("run", { status: "idle", rounds: emptyRoundStats({ observed: 1, settled: 1 }) });
+  const hook = renderHook((tasks: typeof running[]) => useObservations(client, tasks, 0, true), { initialProps: [running] });
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current.get("run")?.rounds?.[0].endedAtMs).toBeNull();
+  hook.rerender([idle]);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(hook.result.current.get("run")?.rounds?.[0].endedAtMs).toBe(10);
+});
+
+it("aborts disconnected observations and ignores their late response after recovery", async () => {
+  vi.useFakeTimers();
+  const old = deferred<TaskActivityResponse>();
+  const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>().mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce({ taskId: "run", items: [], nextSeq: null, truncated: false });
+  const client = { getTaskActivity } as unknown as HubClient;
+  const tasks = [makeSnapshot("run", { status: "running", activityCount: 1 })];
+  const view = renderHook((online: boolean) => useObservations(client, tasks, 0, online), { initialProps: true });
+  view.rerender(false);
+  expect(getTaskActivity.mock.calls[0][3]?.aborted).toBe(true);
+  view.rerender(true);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  const current = view.result.current;
+  expect(current.has("run")).toBe(true);
+  await act(async () => {
+    old.resolve({ taskId: "run", items: [], nextSeq: null, truncated: false });
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(view.result.current).toBe(current);
+  expect(getTaskActivity).toHaveBeenCalledTimes(2);
+});
+
+const posted: SpaceMessage = { id: "sent", spaceId: "a", senderKind: "admin", markdown: "sent",
+  createdAtMs: 10, mentions: [], deliveries: [], inInbox: false, visibility: "space" };
+
+it("rejects the first visit's Chat callbacks on an A-B-A round trip", async () => {
+  const listSpaceMessages = vi.fn().mockResolvedValue({ messages: [], nextCursor: null });
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const { result, rerender } = renderHook((space: string) =>
+    useSpaceFeed(client, space, true, 0, true), { initialProps: "a" });
+  await act(async () => {});
+  const previous = result.current;
+  await act(async () => rerender("b"));
+  await act(async () => rerender("a"));
+  act(() => previous.merge([posted]));
+  await act(() => previous.load());
+  expect(result.current.messages).toEqual([]);
+  expect(listSpaceMessages).toHaveBeenCalledTimes(3);
+});
+
+it("does not drop a confirmed first post when a prior empty poll lands", async () => {
+  const stale = deferred<SpaceMessagesPage>();
+  const listSpaceMessages = vi.fn().mockResolvedValueOnce({ messages: [], nextCursor: null })
+    .mockReturnValueOnce(stale.promise).mockResolvedValue({ messages: [posted], nextCursor: null });
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const { result } = renderHook(() => useSpaceFeed(client, "a", true, 0, true));
+  await act(async () => {});
+  let poll!: Promise<void>;
+  act(() => { poll = result.current.load(); });
+  act(() => result.current.merge([posted]));
+  await act(async () => { stale.resolve({ messages: [], nextCursor: null }); await poll; });
+  expect(result.current.messages).toEqual([posted]);
+});
+
+it("does not restore a denied Chat page from a late send receipt", async () => {
+  const listSpaceMessages = vi.fn().mockResolvedValueOnce({ messages: [], nextCursor: null })
+    .mockRejectedValueOnce(new HubApiError(403, "Forbidden", "no access"));
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const { result } = renderHook(() => useSpaceFeed(client, "a", true, 0, true));
+  await act(async () => {});
+  const receipt = result.current.merge;
+  await act(() => result.current.load());
+  expect(result.current.unavailable).toBe(true);
+  act(() => receipt([posted]));
+  expect(result.current.unavailable).toBe(true);
+  expect(result.current.messages).toEqual([]);
+  expect(result.current.arrivals).toEqual([]);
+});
 
 it("follows sparse Activity sequences and keeps the last event even when Round reads fail", async () => {
   const getTaskActivity = vi.fn().mockResolvedValueOnce({ taskId: "run", items: [], nextSeq: 800, truncated: true })

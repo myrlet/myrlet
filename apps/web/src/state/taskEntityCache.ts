@@ -1,240 +1,101 @@
-/**
- * Shared, session-scoped entity & in-flight request deduplication cache.
- *
- * Unifies overlapping reads across `cardFactReads`, `useObservations`,
- * `useRoundHistory` / `useRoundDetail`, and `useTaskDetail` so the same
- * `(client, taskId)` is never fetched twice concurrently or redundantly
- * within a short freshness window.
- */
-
+/** Only Round detail is shared between cards and the workbench. Card records
+ * and observation pages already have a single, version-aware owner. */
 import type { HubClient } from "../api/client";
-import type { RoundDetail, TaskRecord } from "../api/types";
+import type { RoundDetail } from "../api/types";
 
-type GetTaskResponse = Awaited<ReturnType<HubClient["getTask"]>>;
-type GetTaskRoundsResponse = Awaited<ReturnType<HubClient["getTaskRounds"]>>;
-
-interface CacheEntry<T> {
-  readonly value: T;
-  readonly storedAtMs: number;
-}
-
-interface InFlightEntry<T = unknown> {
-  readonly promise: Promise<T>;
-  readonly controller: AbortController;
+interface Read {
+  revision: string | number;
+  promise: Promise<RoundDetail>;
+  controller: AbortController;
   refs: number;
+  completedAt?: number;
 }
 
-interface SessionCache {
-  readonly tasks: Map<string, CacheEntry<GetTaskResponse>>;
-  readonly rounds: Map<string, CacheEntry<RoundDetail>>;
-  readonly roundLists: Map<string, CacheEntry<GetTaskRoundsResponse>>;
-  readonly inFlight: Map<string, InFlightEntry>;
-  epoch: number;
+interface TaskRounds {
+  generation: number;
+  activity: number;
+  reads: Map<number, Read>;
 }
 
-const DEFAULT_TTL_MS = 2_000;
-const sessions = new WeakMap<HubClient, SessionCache>();
+const sessions = new WeakMap<HubClient, { generation: number; tasks: Map<string, TaskRounds> }>();
+let nextGeneration = 0;
+const TTL_MS = 2_000;
 
-function sessionFor(client: HubClient): SessionCache {
-  let cache = sessions.get(client);
-  if (!cache) {
-    cache = {
-      tasks: new Map(),
-      rounds: new Map(),
-      roundLists: new Map(),
-      inFlight: new Map(),
-      epoch: 0,
-    };
-    sessions.set(client, cache);
+function roundsFor(client: HubClient, taskId: string) {
+  let session = sessions.get(client);
+  if (!session) {
+    session = { generation: 0, tasks: new Map() };
+    sessions.set(client, session);
   }
-  return cache;
+  let task = session.tasks.get(taskId);
+  if (!task) {
+    task = { generation: session.generation, activity: 0, reads: new Map() };
+    session.tasks.set(taskId, task);
+  }
+  return task;
 }
 
-function subscribeInFlight<T>(
-  cache: SessionCache,
-  key: string,
-  entry: InFlightEntry<T>,
-  signal?: AbortSignal,
-): Promise<T> {
-  if (signal?.aborted) {
-    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-  }
-  entry.refs += 1;
-  if (!signal) {
-    return entry.promise;
-  }
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const onAbort = () => {
-      if (settled) return;
-      settled = true;
-      entry.refs -= 1;
-      if (entry.refs <= 0) {
-        if (cache.inFlight.get(key) === entry) cache.inFlight.delete(key);
-        entry.controller.abort();
-      }
-      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    entry.promise.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
+/** Round result corrections need not advance the parent Task's updatedAtMs.
+ * Readers sample this generation when the Hub publishes the next Snapshot. */
+export function roundGeneration(client: HubClient | null, taskId: string | null) {
+  const session = client && sessions.get(client);
+  return session && taskId ? session.tasks.get(taskId)?.generation ?? session.generation : 0;
 }
 
-export function seedTaskCache(client: HubClient, record: TaskRecord): void {
-  const cache = sessionFor(client);
-  const existing = cache.tasks.get(record.id);
-  if (existing && "task" in existing.value && existing.value.task.updatedAtMs >= record.updatedAtMs) {
-    return;
-  }
-  cache.tasks.set(record.id, {
-    value: { task: record } as GetTaskResponse,
-    storedAtMs: Date.now(),
-  });
+/** A tool can complete in place without advancing activityCount or updatedAtMs. */
+export function invalidateActivity(client: HubClient, taskId: string) {
+  roundsFor(client, taskId).activity++;
 }
 
-export function invalidateTaskCache(client: HubClient | null, taskId: string | null = null): void {
+export function activityGeneration(client: HubClient, taskId: string) {
+  return sessions.get(client)?.tasks.get(taskId)?.activity ?? 0;
+}
+
+export function invalidateTaskCache(client: HubClient | null, taskId: string | null = null) {
   if (!client) return;
-  const cache = sessions.get(client);
-  if (!cache) return;
-  cache.epoch += 1;
   if (taskId === null) {
-    cache.tasks.clear();
-    cache.rounds.clear();
-    cache.roundLists.clear();
-    cache.inFlight.clear();
+    sessions.set(client, { generation: ++nextGeneration, tasks: new Map() });
     return;
   }
-  cache.tasks.delete(taskId);
-  cache.inFlight.delete(`task:${taskId}`);
-  for (const key of cache.rounds.keys()) {
-    if (key.startsWith(`${taskId}:`)) cache.rounds.delete(key);
-  }
-  for (const key of cache.roundLists.keys()) {
-    if (key.startsWith(`${taskId}:`)) cache.roundLists.delete(key);
-  }
-  for (const key of cache.inFlight.keys()) {
-    if (key.startsWith(`round:${taskId}:`) || key.startsWith(`rounds:${taskId}:`)) {
-      cache.inFlight.delete(key);
-    }
-  }
-}
-
-export function readCachedTask(
-  client: HubClient,
-  taskId: string,
-  signal?: AbortSignal,
-  ttlMs = DEFAULT_TTL_MS,
-): Promise<GetTaskResponse> {
-  const cache = sessionFor(client);
-  const hit = cache.tasks.get(taskId);
-  if (hit && Date.now() - hit.storedAtMs <= ttlMs) {
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    return Promise.resolve(hit.value);
-  }
-  const key = `task:${taskId}`;
-  let entry = cache.inFlight.get(key) as InFlightEntry<GetTaskResponse> | undefined;
-  if (!entry) {
-    const startEpoch = cache.epoch;
-    const controller = new AbortController();
-    const promise = client
-      .getTask(taskId, controller.signal)
-      .then((res) => {
-        if (cache.epoch === startEpoch) {
-          cache.tasks.set(taskId, { value: res, storedAtMs: Date.now() });
-        }
-        return res;
-      })
-      .finally(() => {
-        if (cache.inFlight.get(key)?.promise === promise) cache.inFlight.delete(key);
-      });
-    entry = { promise, controller, refs: 0 };
-    cache.inFlight.set(key, entry);
-  }
-  return subscribeInFlight(cache, key, entry, signal);
+  const task = roundsFor(client, taskId);
+  task.generation = ++nextGeneration;
+  // Existing subscribers own cancellation. Detached replies cannot populate a replacement entry.
+  task.reads.clear();
 }
 
 export function readCachedTaskRound(
   client: HubClient,
   taskId: string,
   number: number,
-  signal?: AbortSignal,
-  ttlMs = DEFAULT_TTL_MS,
+  signal: AbortSignal,
+  revision: string | number,
 ): Promise<RoundDetail> {
-  const cache = sessionFor(client);
-  const roundKey = `${taskId}:${number}`;
-  const hit = cache.rounds.get(roundKey);
-  if (hit && Date.now() - hit.storedAtMs <= ttlMs) {
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    return Promise.resolve(hit.value);
-  }
-  const key = `round:${roundKey}`;
-  let entry = cache.inFlight.get(key) as InFlightEntry<RoundDetail> | undefined;
-  if (!entry) {
-    const startEpoch = cache.epoch;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  const { reads } = roundsFor(client, taskId);
+  let read = reads.get(number);
+  if (!read || read.revision !== revision || (read.completedAt !== undefined && Date.now() - read.completedAt > TTL_MS)) {
     const controller = new AbortController();
-    const promise = client
-      .getTaskRound(taskId, number, controller.signal)
-      .then((res) => {
-        if (cache.epoch === startEpoch) {
-          cache.rounds.set(roundKey, { value: res, storedAtMs: Date.now() });
-        }
-        return res;
-      })
-      .finally(() => {
-        if (cache.inFlight.get(key)?.promise === promise) cache.inFlight.delete(key);
-      });
-    entry = { promise, controller, refs: 0 };
-    cache.inFlight.set(key, entry);
+    const promise = client.getTaskRound(taskId, number, controller.signal);
+    const entry: Read = { revision, promise, controller, refs: 0 };
+    reads.set(number, entry);
+    promise.then(
+      () => { entry.completedAt = Date.now(); },
+      () => { if (reads.get(number) === entry) reads.delete(number); },
+    );
+    read = entry;
   }
-  return subscribeInFlight(cache, key, entry, signal);
-}
-
-export function readCachedTaskRounds(
-  client: HubClient,
-  taskId: string,
-  after: number | undefined,
-  limit: number,
-  signal?: AbortSignal,
-  ttlMs = DEFAULT_TTL_MS,
-): Promise<GetTaskRoundsResponse> {
-  const cache = sessionFor(client);
-  const listKey = `${taskId}:${after ?? "start"}:${limit}`;
-  const hit = cache.roundLists.get(listKey);
-  if (hit && Date.now() - hit.storedAtMs <= ttlMs) {
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    return Promise.resolve(hit.value);
-  }
-  const key = `rounds:${listKey}`;
-  let entry = cache.inFlight.get(key) as InFlightEntry<GetTaskRoundsResponse> | undefined;
-  if (!entry) {
-    const startEpoch = cache.epoch;
-    const controller = new AbortController();
-    const promise = client
-      .getTaskRounds(taskId, after, limit, controller.signal)
-      .then((res) => {
-        if (cache.epoch === startEpoch) {
-          cache.roundLists.set(listKey, { value: res, storedAtMs: Date.now() });
-        }
-        return res;
-      })
-      .finally(() => {
-        if (cache.inFlight.get(key)?.promise === promise) cache.inFlight.delete(key);
-      });
-    entry = { promise, controller, refs: 0 };
-    cache.inFlight.set(key, entry);
-  }
-  return subscribeInFlight(cache, key, entry, signal);
+  const entry = read;
+  if (entry.completedAt !== undefined) return entry.promise;
+  entry.refs++;
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      if (--entry.refs === 0) {
+        if (reads.get(number) === entry) reads.delete(number);
+        entry.controller.abort();
+      }
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", abort, { once: true });
+    entry.promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
 }
