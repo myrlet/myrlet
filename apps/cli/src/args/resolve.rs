@@ -2,14 +2,16 @@
 
 use super::locator::Target;
 use super::verb::{
-    ChatVerb, CheckTarget, ImportWorker, LocalTarget, McpVerb, OwnerVerb, TaskKey, WebhookVerb,
+    CheckTarget, ImportWorker, LocalTarget, McpVerb, OwnerVerb, TaskKey, WebhookVerb,
 };
 use super::{
-    resource, task, usage, AnswerCommand, AuthCommand, ChatCommand, ChatListCommand,
-    ChatPostCommand, CliError, Command, DownloadCommand, DownloadTarget, ExportCommand,
-    ExportFormat, ListCommand, TasksCommand, Verb,
+    resource, task, usage, AnswerCommand, AuthCommand, CliError, Command, DownloadCommand,
+    DownloadTarget, ExportCommand, ExportFormat, ListCommand, TasksCommand, Verb,
 };
 use protocol::{LocalCommand, TaskId};
+
+mod chat;
+mod watch;
 
 impl Verb {
     /// Apply the cross-field domain rules and select the operation.
@@ -105,19 +107,7 @@ impl Verb {
                         return Err(usage("--since must be a non-negative Unix-ms timestamp"));
                     }
                 }
-                let format = match args.format.as_deref() {
-                    Some("jsonl") => ExportFormat::Jsonl,
-                    Some("markdown") => ExportFormat::Markdown,
-                    Some(_) => unreachable!("clap validates --format"),
-                    None => {
-                        let lower = args.output.to_ascii_lowercase();
-                        if lower.ends_with(".md") || lower.ends_with(".markdown") {
-                            ExportFormat::Markdown
-                        } else {
-                            ExportFormat::Jsonl
-                        }
-                    }
-                };
+                let format = export_format(args.format.as_deref(), &args.output)?;
                 Ok(Command::Export(ExportCommand {
                     space_id: args.space,
                     since_ms: args.since,
@@ -152,72 +142,7 @@ impl Verb {
                     idempotency_key: args.idempotency_key,
                 }))
             }
-            Self::Chat { command } => match command {
-                ChatVerb::Post {
-                    space,
-                    from_task,
-                    message,
-                    intent,
-                    choices,
-                    idempotency_key,
-                } => {
-                    use protocol::{InboxChoice, InboxDecision};
-                    let decision = match intent.as_deref().unwrap_or("notice") {
-                        "notice" => {
-                            if !choices.is_empty() {
-                                return Err(usage("--choice requires --intent decision"));
-                            }
-                            None
-                        }
-                        "decision" => {
-                            let mut parsed = Vec::with_capacity(choices.len());
-                            for raw in choices {
-                                let (id, label) = match raw.split_once('=') {
-                                    Some((id, label))
-                                        if !id.trim().is_empty() && !label.trim().is_empty() =>
-                                    {
-                                        (id, label)
-                                    }
-                                    _ => return Err(usage("--choice must use nonblank ID=LABEL")),
-                                };
-                                parsed.push(InboxChoice {
-                                    id: id.to_owned(),
-                                    label: label.to_owned(),
-                                });
-                            }
-                            Some(InboxDecision { choices: parsed })
-                        }
-                        _ => unreachable!("clap validates --intent"),
-                    };
-                    Ok(Command::Chat(ChatCommand::Post(ChatPostCommand {
-                        space_id: space,
-                        request: protocol::CreateSpaceMessageRequest {
-                            markdown: message,
-                            from_task_id: from_task,
-                            decision,
-                        },
-                        idempotency_key,
-                    })))
-                }
-                ChatVerb::List {
-                    space,
-                    limit,
-                    before,
-                } => {
-                    let before = before
-                        .map(|raw| {
-                            protocol::SpaceMessageCursor::decode(&raw).ok_or_else(|| {
-                                usage("--before is not a Space Chat cursor this Hub issued")
-                            })
-                        })
-                        .transpose()?;
-                    Ok(Command::Chat(ChatCommand::List(ChatListCommand {
-                        space_id: space,
-                        limit,
-                        before,
-                    })))
-                }
-            },
+            Self::Chat { command } => chat::resolve(command),
             Self::Webhook { command } => match command {
                 WebhookVerb::Test { id } => Ok(Command::WebhookTest { id }),
             },
@@ -327,86 +252,7 @@ impl Verb {
                 false,
                 None,
             ),
-            Self::Watch(args) => {
-                let task_ids = args.task_ids;
-                let limit = args.limit;
-                let until = args.until;
-                let space = args.space;
-                let round = args.round;
-                let after = args.after;
-                let after_event = args.after_event;
-                let epoch = args.epoch;
-                let timeout = args.timeout;
-                task::distinct(&task_ids)?;
-                let inbox_wait = matches!(until.as_deref(), Some("inbox" | "any"));
-                let attention_wait = until.as_deref() == Some("attention");
-                if inbox_wait && !task_ids.is_empty() {
-                    return Err(usage(
-                        "--until inbox and --until any do not accept Task IDs",
-                    ));
-                }
-                if attention_wait && !task_ids.is_empty() {
-                    return Err(usage("--until attention does not accept Task IDs"));
-                }
-                if space.is_some() && !attention_wait {
-                    return Err(usage("--space applies only to --until attention"));
-                }
-                if after.is_some() && !inbox_wait {
-                    return Err(usage(
-                        "--after applies only to --until inbox or --until any",
-                    ));
-                }
-                if epoch.is_some() && after_event.is_none() {
-                    return Err(usage("--epoch requires --after-event"));
-                }
-                if let Some(epoch) = &epoch {
-                    if epoch.trim().is_empty()
-                        || epoch.len() > 128
-                        || epoch.chars().any(char::is_control)
-                    {
-                        return Err(usage(
-                            "--epoch must be a nonblank 1-128 byte identifier without control characters",
-                        ));
-                    }
-                }
-                if after_event.is_some() {
-                    let resume_wait =
-                        matches!(until.as_deref(), Some("attention" | "settled" | "any"));
-                    if !task_ids.is_empty() || round.is_some() || (!resume_wait && until.is_some())
-                    {
-                        return Err(usage(
-                            "--after-event applies only to the global stream or --until attention, --until settled, or --until any",
-                        ));
-                    }
-                }
-                if task_ids.is_empty() && timeout.is_some() && until.is_none() && round.is_none() {
-                    return Err(usage(
-                        "--timeout requires a Task ID or an --until/--round wait condition",
-                    ));
-                }
-                let inbox_after =
-                    match after.as_deref() {
-                        Some(raw) => Some(protocol::InboxCursor::decode(raw).ok_or_else(|| {
-                            usage("--after is not an Inbox cursor this Hub issued")
-                        })?),
-                        None => None,
-                    };
-                Ok(Command::Watch {
-                    limit,
-                    targets: task_ids,
-                    until_idle: until.as_deref() == Some("idle"),
-                    until_settled: until.as_deref() == Some("settled"),
-                    until_inbox: until.as_deref() == Some("inbox"),
-                    until_any: until.as_deref() == Some("any"),
-                    until_attention: attention_wait,
-                    space,
-                    inbox_after,
-                    after_event,
-                    epoch,
-                    round,
-                    timeout_seconds: timeout,
-                })
-            }
+            Self::Watch(args) => watch::resolve(args),
             Self::Stats(args) => {
                 if args.usage {
                     if let Some(raw) = &args.since {
@@ -421,16 +267,13 @@ impl Verb {
                 })
             }
             Self::Context(task) => local(LocalCommand::Context {
-                task_id: TaskId::new(task.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(task.task_id)?,
             }),
             Self::Progress(task) => local(LocalCommand::Progress {
-                task_id: TaskId::new(task.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(task.task_id)?,
             }),
             Self::Result(args) => {
-                let task_id = TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?;
+                let task_id = task_id(args.task_id)?;
                 local(match (args.check, args.status) {
                     (true, _) => LocalCommand::ResultCheck { task_id },
                     (_, true) => LocalCommand::ResultStatus { task_id },
@@ -438,39 +281,28 @@ impl Verb {
                 })
             }
             Self::Attach(args) => local(LocalCommand::Attach {
-                task_id: TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(args.task_id)?,
                 path: args.path,
             }),
             Self::Detach(args) => local(LocalCommand::Detach {
-                task_id: TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(args.task_id)?,
                 artifact_id: args.artifact_id,
             }),
             Self::Link(args) => local(LocalCommand::Link {
-                task_id: TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(args.task_id)?,
                 url: args.url,
                 title: args.title,
             }),
             Self::Unlink(args) => local(LocalCommand::Unlink {
-                task_id: TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(args.task_id)?,
                 link_id: args.link_id,
             }),
             Self::Done(task) => local(LocalCommand::Done {
-                task_id: TaskId::new(task.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(task.task_id)?,
                 close: task.close,
             }),
             Self::Claim(args) => {
-                let task_id = args
-                    .task_id
-                    .map(|raw| {
-                        TaskId::new(raw)
-                            .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))
-                    })
-                    .transpose()?;
+                let task_id = args.task_id.map(task_id).transpose()?;
                 let slot_id = args
                     .slot
                     .map(|raw| {
@@ -490,12 +322,10 @@ impl Verb {
                 })
             }
             Self::Finish(args) => Ok(Command::Finish {
-                task_id: TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(args.task_id)?,
             }),
             Self::Fail(args) => Ok(Command::Fail {
-                task_id: TaskId::new(args.task_id)
-                    .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                task_id: task_id(args.task_id)?,
                 diagnostic: args.diagnostic,
             }),
             Self::Settle(args) => {
@@ -503,8 +333,7 @@ impl Verb {
                     return Err(usage("settle requires --idle"));
                 }
                 Ok(Command::Settle {
-                    task_id: TaskId::new(args.task_id)
-                        .map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))?,
+                    task_id: task_id(args.task_id)?,
                     idle: args.idle,
                 })
             }
@@ -527,5 +356,72 @@ impl Verb {
             }
             Self::Revoke(args) => resource::revoke(args.target, args.local).map(Command::Auth),
         }
+    }
+}
+
+fn task_id(raw: String) -> Result<TaskId, CliError> {
+    TaskId::new(raw).map_err(|_| usage("a Task ID must be 16 Crockford Base32 characters"))
+}
+
+fn export_format(format: Option<&str>, output: &str) -> Result<ExportFormat, CliError> {
+    match format {
+        Some("jsonl") => Ok(ExportFormat::Jsonl),
+        Some("markdown") => Ok(ExportFormat::Markdown),
+        Some(other) => Err(usage(format!(
+            "--format must be jsonl or markdown, got {other:?}"
+        ))),
+        None if has_markdown_extension(output) => Ok(ExportFormat::Markdown),
+        None => Ok(ExportFormat::Jsonl),
+    }
+}
+
+/// Match the output path's `.md` / `.markdown` suffix without allocating a lowercase copy.
+fn has_markdown_extension(output: &str) -> bool {
+    let bytes = output.as_bytes();
+    let ends_with = |suffix: &[u8]| {
+        bytes.len() >= suffix.len()
+            && bytes[bytes.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    };
+    ends_with(b".md") || ends_with(b".markdown")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_format_matches_extension_case_insensitively() {
+        assert_eq!(
+            export_format(None, "report.MD").unwrap(),
+            ExportFormat::Markdown
+        );
+        assert_eq!(
+            export_format(None, "exports/MarkDown").unwrap(),
+            ExportFormat::Jsonl
+        );
+        assert_eq!(
+            export_format(None, "a/b.MarkDown").unwrap(),
+            ExportFormat::Markdown
+        );
+        assert_eq!(
+            export_format(None, "report.jsonl").unwrap(),
+            ExportFormat::Jsonl
+        );
+        assert_eq!(
+            export_format(None, "a.md.txt").unwrap(),
+            ExportFormat::Jsonl
+        );
+        assert_eq!(
+            export_format(Some("jsonl"), "report.md").unwrap(),
+            ExportFormat::Jsonl
+        );
+    }
+
+    #[test]
+    fn invalid_explicit_export_format_is_a_usage_error() {
+        let Err(CliError::Usage(message)) = export_format(Some("html"), "report.md") else {
+            panic!("expected a usage error");
+        };
+        assert!(message.contains("--format"), "{message}");
     }
 }
