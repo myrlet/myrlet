@@ -13,6 +13,31 @@ use crate::task_row::{summary_row, summary_select, TaskRow};
 /// A row-value bound lets SQLite seek both sort keys rather than filter a scanned prefix.
 const CURSOR_CLAUSE: &str = "(t.created_at_ms, t.id) < (?, ?)";
 
+/// A Worker's resolved Space read boundary, computed once for one list request.
+///
+/// `approved` is the implicit `general` grant; the readable-Space predicate itself stays in
+/// [`grants::readable_clause`] as the single expression of the boundary.
+struct WorkerScope<'a> {
+    worker: &'a WorkerId,
+    approved: bool,
+}
+
+impl<'a> WorkerScope<'a> {
+    fn resolve(
+        conn: &Connection,
+        worker: Option<&'a WorkerId>,
+    ) -> Result<Option<Self>, StoreError> {
+        worker
+            .map(|worker| {
+                Ok(Self {
+                    worker,
+                    approved: grants::is_approved(conn, worker)?,
+                })
+            })
+            .transpose()
+    }
+}
+
 /// Optional user filters over the `tasks` alias `t`, as clauses with their bound values.
 ///
 /// The archive filter defaults to `include`, which adds no predicate. A Worker-scoped
@@ -21,10 +46,9 @@ const CURSOR_CLAUSE: &str = "(t.created_at_ms, t.id) < (?, ?)";
 /// every Task matching these filters and must not shrink as paging advances, so only the
 /// list page appends the continuation and its values.
 fn base_filter(
-    conn: &Connection,
     query: &TaskListQuery,
-    worker: Option<&WorkerId>,
-) -> Result<(Vec<String>, Vec<Value>), StoreError> {
+    scope: Option<&WorkerScope<'_>>,
+) -> (Vec<String>, Vec<Value>) {
     let mut clauses = Vec::new();
     let mut values = Vec::new();
     if let Some(status) = query.status {
@@ -55,13 +79,12 @@ fn base_filter(
         TaskArchiveFilter::Exclude => clauses.push("t.archived_at_ms IS NULL".to_string()),
         TaskArchiveFilter::Only => clauses.push("t.archived_at_ms IS NOT NULL".to_string()),
     }
-    if let Some(worker) = worker {
-        let approved = grants::is_approved(conn, worker)?;
+    if let Some(scope) = scope {
         clauses.push(grants::readable_clause("t.space_id"));
-        values.push(Value::Integer(i64::from(approved)));
-        values.push(Value::Text(worker.as_str().to_owned()));
+        values.push(Value::Integer(i64::from(scope.approved)));
+        values.push(Value::Text(scope.worker.as_str().to_owned()));
     }
-    Ok((clauses, values))
+    (clauses, values)
 }
 
 /// The `WHERE` clause for `clauses`; `""` when nothing filters.
@@ -73,23 +96,44 @@ fn where_clause(clauses: &[String]) -> String {
     }
 }
 
-/// Filtered, keyset-paginated Task rows plus whether more matches remain.
+/// Filtered Task rows plus whether more matches remain, for the global list shape.
 #[cfg(any(test, feature = "test-support"))]
 pub fn list_filtered_task_rows(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
-    list_filtered_task_rows_for(conn, query, None)
+    page_rows(conn, query, None)
 }
 
-/// Filtered, keyset-paginated Task rows for one Worker's Space read boundary.
-pub fn list_filtered_task_rows_for(
+/// Total matching Tasks and the bounded Task List page from one resolved Worker scope.
+///
+/// Both statements reuse the same `base_filter` result and Worker approval lookup, so a
+/// Worker-scoped list request does not look up its Worker twice.
+pub(super) fn list_and_count(
     conn: &Connection,
     query: &TaskListQuery,
     worker: Option<&WorkerId>,
+) -> Result<(u64, Vec<TaskRow>, bool), StoreError> {
+    let scope = WorkerScope::resolve(conn, worker)?;
+    let (count_sql, count_values) = count_query(query, scope.as_ref());
+    let total: i64 = conn.query_row(
+        &count_sql,
+        rusqlite::params_from_iter(count_values),
+        |row| row.get(0),
+    )?;
+    let total_tasks = u64::try_from(total).unwrap_or(0);
+    let (rows, truncated) = page_rows(conn, query, scope.as_ref())?;
+    Ok((total_tasks, rows, truncated))
+}
+
+/// The filtered page rows and truncation flag for one resolved scope.
+fn page_rows(
+    conn: &Connection,
+    query: &TaskListQuery,
+    scope: Option<&WorkerScope<'_>>,
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
     let limit = query.limit.unwrap_or(usize::MAX);
-    let (sql, values) = page_query(conn, query, worker)?;
+    let (sql, values) = page_query(query, scope);
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(values), summary_row)?;
     let mut tasks = Vec::new();
@@ -101,13 +145,18 @@ pub fn list_filtered_task_rows_for(
     Ok((tasks, truncated))
 }
 
+/// The count statement: the same filters as the page, without cursor or limit.
+fn count_query(query: &TaskListQuery, scope: Option<&WorkerScope<'_>>) -> (String, Vec<Value>) {
+    let (clauses, values) = base_filter(query, scope);
+    (
+        format!("SELECT COUNT(*) FROM tasks t{}", where_clause(&clauses)),
+        values,
+    )
+}
+
 /// The Task List page statement: user filters plus the cursor continuation, newest first.
-fn page_query(
-    conn: &Connection,
-    query: &TaskListQuery,
-    worker: Option<&WorkerId>,
-) -> Result<(String, Vec<Value>), StoreError> {
-    let (mut clauses, mut values) = base_filter(conn, query, worker)?;
+fn page_query(query: &TaskListQuery, scope: Option<&WorkerScope<'_>>) -> (String, Vec<Value>) {
+    let (mut clauses, mut values) = base_filter(query, scope);
     if let Some(cursor) = query.cursor.as_deref().and_then(TaskCursor::decode) {
         clauses.push(CURSOR_CLAUSE.to_string());
         values.push(cursor.created_at_ms.into());
@@ -123,7 +172,7 @@ fn page_query(
         summary_select(),
         where_clause(&clauses)
     );
-    Ok((sql, values))
+    (sql, values)
 }
 
 /// `EXPLAIN QUERY PLAN` for the unfiltered global Task List, the Snapshot read shape.
@@ -140,19 +189,28 @@ pub fn explain_task_list(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<Vec<String>, StoreError> {
-    let (sql, _) = page_query(conn, query, None)?;
+    let (sql, _) = page_query(query, None);
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
 
-/// Total Tasks matching the user filters within one Worker's Space read boundary.
-pub fn count_filtered_tasks_for(
+/// `EXPLAIN QUERY PLAN` for a Worker-scoped Task List page, including its read predicate.
+#[cfg(test)]
+pub(super) fn explain_task_list_for_worker(
     conn: &Connection,
     query: &TaskListQuery,
-    worker: Option<&WorkerId>,
-) -> Result<u64, StoreError> {
-    let (clauses, values) = base_filter(conn, query, worker)?;
-    let sql = format!("SELECT COUNT(*) FROM tasks t{}", where_clause(&clauses));
-    let mut stmt = conn.prepare(&sql)?;
-    let total: i64 = stmt.query_row(rusqlite::params_from_iter(values), |row| row.get(0))?;
-    Ok(u64::try_from(total).unwrap_or(0))
+    worker: &WorkerId,
+) -> Result<Vec<String>, StoreError> {
+    let scope = WorkerScope::resolve(conn, Some(worker))?;
+    let (sql, _) = page_query(query, scope.as_ref());
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
+}
+
+/// `EXPLAIN QUERY PLAN` for the Task List count statement.
+#[cfg(test)]
+pub(super) fn explain_task_count(
+    conn: &Connection,
+    query: &TaskListQuery,
+) -> Result<Vec<String>, StoreError> {
+    let (sql, _) = count_query(query, None);
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }

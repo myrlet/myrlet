@@ -1,27 +1,36 @@
 //! Async `HubStore` facade for Task, bundle, claim, read, and event operations.
+//!
+//! The `store_facade!` table below stays in this module so the whole generated async surface
+//! is visible in one place. Hand-written multi-step operations live in cohesive submodules:
+//! `archive` publishes and opens verified archives, `artifact` downloads confirmed Artifacts
+//! and recovers interrupted publications, `retention` runs the prune sweeps, `claimable`
+//! serves scheduling hints, and `test_support` holds query-plan gates.
 
 use std::collections::{HashMap, HashSet};
 
-#[cfg(any(test, feature = "test-support"))]
-use protocol::EligibilityDiagnostics;
 use protocol::{
-    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArchiveReceipt,
-    ArtifactUploadReceipt, CancelTaskRequest, CapabilityListResponse, ClaimNextRequest,
-    ClaimTaskRequest, ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt,
-    LifecycleReport, LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate,
-    RoundDetail, RoundPage, RoundResultReceipt, RoundResultReport, StatsResponse,
-    TaskBundleImportRequest, TaskDefinition, TaskEligibility, TaskId, TaskListQuery,
-    TaskListResponse, TaskReadResponse, TaskRecord, TaskTreeDirection, TaskTreeResponse,
-    TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse, WorkerId, WorkerMetricSampleRecord,
+    ActivityPage, ActivityUploadReceipt, ActivityUploadRequest, ArtifactUploadReceipt,
+    CancelTaskRequest, CapabilityListResponse, ClaimNextRequest, ClaimTaskRequest,
+    ClaimTaskResponse, GlobalSnapshot, HubEventEnvelope, LifecycleReceipt, LifecycleReport,
+    LinkRegistrationReceipt, LinkRegistrationRequest, PendingTaskUpdate, RoundDetail, RoundPage,
+    RoundResultReceipt, RoundResultReport, StatsResponse, TaskBundleImportRequest, TaskDefinition,
+    TaskEligibility, TaskId, TaskListQuery, TaskListResponse, TaskReadResponse, TaskRecord,
+    TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, UsageStatsQuery, UsageStatsResponse,
+    WorkerId, WorkerMetricSampleRecord,
 };
 
 use crate::access::Coordinator;
-use crate::archive::ArchiveFile;
-use crate::deliverable::ArtifactDownload;
 use crate::{
-    activity, archive, bundle, capability, claim, commands, deliverable, reads, scoped,
-    BundleOutcome, CancellationOutcome, HubStore, StoreError, TaskMutation, TriggerOutcome,
+    activity, bundle, capability, claim, commands, deliverable, reads, scoped, BundleOutcome,
+    CancellationOutcome, TaskMutation, TriggerOutcome,
 };
+
+mod archive;
+mod artifact;
+mod claimable;
+mod retention;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 
 /// Rows changed by one [`HubStore::prune_retained`] sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -265,299 +274,5 @@ store_facade! {
         -> (protocol::RemoveCapabilityResponse, HubEventEnvelope)
     {
         capability::remove_capability(conn, &name, now_ms)
-    }
-}
-
-impl HubStore {
-    /// Publish one verified whole archive, atomically installing its private file first and
-    /// then committing the metadata row.
-    pub async fn publish_archive(
-        &self,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        upload: archive::VerifiedArchive,
-        now_ms: i64,
-    ) -> Result<(ArchiveReceipt, Option<HubEventEnvelope>), StoreError> {
-        let root = self.archives_root.clone();
-        self.db
-            .call(move |conn| archive::publish(conn, &root, &worker_id, &task_id, upload, now_ms))
-            .await
-    }
-
-    /// Open one confirmed archive file for a streaming download, verifying its compressed
-    /// stream and checksum outside the single-writer permit.
-    pub async fn open_archive(&self, task_id: TaskId) -> Result<Option<ArchiveFile>, StoreError> {
-        let metadata_task = task_id.clone();
-        let metadata = self
-            .db
-            .call(move |conn| archive::load_metadata(conn, &metadata_task))
-            .await?;
-        let Some(metadata) = metadata else {
-            return Ok(None);
-        };
-        let root = self.archives_root.clone();
-        tokio::task::spawn_blocking(move || archive::open_verified(&root, &task_id, metadata))
-            .await
-            .map_err(|_| StoreError::internal("archive verification task failed"))?
-    }
-
-    /// Download one confirmed Task archive into memory; HTTP streaming uses `open_archive`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn read_archive(
-        &self,
-        task_id: TaskId,
-    ) -> Result<Option<archive::ArchiveDownload>, StoreError> {
-        let Some(archive) = self.open_archive(task_id).await? else {
-            return Ok(None);
-        };
-        let download = tokio::task::spawn_blocking(move || archive::inflate_file(archive))
-            .await
-            .map_err(|_| StoreError::internal("archive decompression task failed"))??;
-        Ok(Some(download))
-    }
-
-    /// Download one confirmed Artifact.
-    ///
-    /// Only the metadata row is read under the single-writer permit; the bounded file read
-    /// and hash run outside it. A missing or unverifiable file stays a concealed `None`.
-    pub async fn read_artifact(
-        &self,
-        root: std::path::PathBuf,
-        task_id: TaskId,
-        artifact_id: String,
-    ) -> Result<Option<ArtifactDownload>, StoreError> {
-        let metadata_task = task_id.clone();
-        let metadata_artifact = artifact_id.clone();
-        let metadata = self
-            .db
-            .call(move |conn| {
-                deliverable::load_confirmed_artifact_metadata(
-                    conn,
-                    &metadata_task,
-                    &metadata_artifact,
-                )
-            })
-            .await?;
-        let Some(metadata) = metadata else {
-            return Ok(None);
-        };
-        tokio::task::spawn_blocking(move || {
-            deliverable::read_artifact_file(&root, &task_id, &artifact_id, metadata)
-        })
-        .await
-        .map_err(|_| StoreError::internal("artifact read task failed"))?
-    }
-
-    /// Run the periodic Hub sweep with no archive retention configured.
-    pub async fn prune_retained(
-        &self,
-        pairing_retention_ms: i64,
-        idempotency_retention_ms: i64,
-        artifacts_root: std::path::PathBuf,
-        artifact_retention_ms: i64,
-        now_ms: i64,
-    ) -> Result<RetentionSweep, StoreError> {
-        let archives_root = artifacts_root
-            .parent()
-            .map(|parent| parent.join("archives"))
-            .unwrap_or_default();
-        self.prune_retained_with_archive(
-            pairing_retention_ms,
-            idempotency_retention_ms,
-            artifacts_root,
-            artifact_retention_ms,
-            archives_root,
-            None,
-            now_ms,
-        )
-        .await
-    }
-
-    /// Run the periodic Hub sweep: trim expired bookkeeping rows, mark terminal Tasks
-    /// Archived, remove abandoned Artifact intents, and optionally prune old archive files
-    /// while retaining their metadata audit row.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn prune_retained_with_archive(
-        &self,
-        pairing_retention_ms: i64,
-        idempotency_retention_ms: i64,
-        artifacts_root: std::path::PathBuf,
-        artifact_retention_ms: i64,
-        archives_root: std::path::PathBuf,
-        archive_retention_ms: Option<i64>,
-        now_ms: i64,
-    ) -> Result<RetentionSweep, StoreError> {
-        self.db
-            .call(move |conn| {
-                let pairing_codes =
-                    crate::enrollment::prune_enrollment_codes(conn, now_ms, pairing_retention_ms)?;
-                let idempotency_keys = crate::idempotency::prune_idempotency_keys(
-                    conn,
-                    now_ms,
-                    idempotency_retention_ms,
-                )?;
-                let archived_tasks = crate::tasks::archive_terminal_tasks(conn, now_ms)?;
-                let artifacts = deliverable::prune_artifacts(
-                    conn,
-                    &artifacts_root,
-                    now_ms,
-                    artifact_retention_ms,
-                )?;
-                let archives =
-                    archive::prune_archives(conn, &archives_root, archive_retention_ms, now_ms)?;
-                Ok(RetentionSweep {
-                    pairing_codes,
-                    idempotency_keys,
-                    archived_tasks,
-                    artifacts,
-                    archives,
-                })
-            })
-            .await
-    }
-
-    /// Prune expired archive files with an explicit retention interval (store-level helper).
-    pub async fn prune_archives(
-        &self,
-        archives_root: std::path::PathBuf,
-        archive_retention_ms: i64,
-        now_ms: i64,
-    ) -> Result<usize, StoreError> {
-        self.db
-            .call(move |conn| {
-                archive::prune_archives(conn, &archives_root, Some(archive_retention_ms), now_ms)
-            })
-            .await
-    }
-
-    /// Recover interrupted publications before serving.
-    pub async fn reconcile_artifacts(
-        &self,
-        artifacts_root: std::path::PathBuf,
-        now_ms: i64,
-    ) -> Result<(), StoreError> {
-        self.db
-            .call(move |conn| deliverable::reconcile_artifacts(conn, &artifacts_root, now_ms))
-            .await
-    }
-
-    /// Query plan of the bounded related-page lookup.
-    ///
-    /// Test-only performance guard: see `scoped::explain_related_lookup`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn explain_related_lookup(
-        &self,
-        worker_id: &WorkerId,
-        task_id: &TaskId,
-    ) -> Result<Vec<String>, StoreError> {
-        let (worker_id, task_id) = (worker_id.clone(), task_id.clone());
-        self.db
-            .call(move |conn| scoped::explain_related_lookup(conn, &worker_id, &task_id))
-            .await
-    }
-
-    /// Query plan of the assignment-authorization lookup.
-    ///
-    /// Test-only performance guard: see `scoped::explain_assignment_lookup`.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn explain_assignment_lookup(
-        &self,
-        worker_id: &WorkerId,
-        task_id: &TaskId,
-    ) -> Result<Vec<String>, StoreError> {
-        let (worker_id, task_id) = (worker_id.clone(), task_id.clone());
-        self.db
-            .call(move |conn| scoped::explain_assignment_lookup(conn, &worker_id, &task_id))
-            .await
-    }
-
-    /// Execute one SQL batch against the store connection.
-    ///
-    /// Test-support only: failure-injection tests use this to make a later query fail
-    /// deterministically (for example by renaming a table the replay path reads).
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn execute_test_sql(&self, sql: String) -> Result<(), StoreError> {
-        self.db
-            .call(move |conn| {
-                conn.execute_batch(&sql)?;
-                Ok(())
-            })
-            .await
-    }
-
-    /// Claimability of one Task, used for diagnostic reads.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn task_eligibility(&self, task_id: TaskId) -> Result<TaskEligibility, StoreError> {
-        self.db
-            .call(move |conn| {
-                let row = crate::task_row::load_task(conn, &task_id)?;
-                reads::eligibility(conn, &row, EligibilityDiagnostics::default())
-            })
-            .await
-    }
-
-    /// Oldest claimable Task IDs for one Worker's latest inventory.
-    pub async fn claimable_for_worker(
-        &self,
-        worker_id: WorkerId,
-        limit: usize,
-        online_map: HashSet<WorkerId>,
-    ) -> Result<Vec<TaskId>, StoreError> {
-        self.db
-            .call(move |conn| {
-                let worker = crate::inventory::get_worker(
-                    conn,
-                    &worker_id,
-                    &online_map,
-                    &Default::default(),
-                )?;
-                if !worker.is_schedulable() {
-                    return Ok(Vec::new());
-                }
-                reads::claimable_for_worker(conn, &worker_id, worker.inventory.as_ref(), limit)
-            })
-            .await
-    }
-
-    /// Current claim lifecycle position and open Round for one Worker's claimed Task.
-    pub async fn claim_lifecycle_state(
-        &self,
-        worker_id: WorkerId,
-        task_id: TaskId,
-    ) -> Result<crate::lifecycle::ClaimLifecycleState, StoreError> {
-        self.db
-            .call(move |conn| crate::lifecycle::claim_lifecycle_state(conn, &worker_id, &task_id))
-            .await
-    }
-
-    /// One page of claimable Task IDs for one Worker's latest inventory, strictly after
-    /// `after`, with the cursor to continue from.
-    pub async fn claimable_for_worker_page(
-        &self,
-        worker_id: WorkerId,
-        after: Option<reads::QueuedCursor>,
-        limit: usize,
-        online_map: HashSet<WorkerId>,
-    ) -> Result<reads::ClaimablePage, StoreError> {
-        self.db
-            .call(move |conn| {
-                let worker = crate::inventory::get_worker(
-                    conn,
-                    &worker_id,
-                    &online_map,
-                    &Default::default(),
-                )?;
-                if !worker.is_schedulable() {
-                    return Ok(reads::ClaimablePage::default());
-                }
-                reads::claimable_for_worker_page(
-                    conn,
-                    &worker_id,
-                    worker.inventory.as_ref(),
-                    after.as_ref(),
-                    limit,
-                )
-            })
-            .await
     }
 }

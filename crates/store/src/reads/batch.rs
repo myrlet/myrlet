@@ -5,19 +5,24 @@
 //! per ID chunk: blocking dependencies, derived Round statistics, Activity counts, and subtree
 //! counts. Query count therefore stays constant as the page grows, apart from explicit
 //! parameter chunking at [`PARAM_CHUNK`].
+//!
+//! The per-relation loaders live in [`aggregates`], [`deliverable`], and [`edges`]; this
+//! module owns the shared `Derived` view and its wire projections.
+
+mod aggregates;
+mod deliverable;
+mod edges;
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write as _;
 
 use rusqlite::{params_from_iter, Connection};
 
 use protocol::{
-    ArtifactMetadata, BlockingDependency, Deliverable, DeliverableResult, Dependency,
-    DependencyCondition, ExecutorKind, LinkMetadata, RelatedTaskSummary, SlotId,
-    SnapshotTaskSummary, SpaceId, SubtreeCounts, TaskId, TaskRecord, TaskStatus, WorkerId,
+    ArtifactMetadata, BlockingDependency, Deliverable, Dependency, LinkMetadata,
+    RelatedTaskSummary, SnapshotTaskSummary, SubtreeCounts, TaskId, TaskRecord,
 };
 
-use crate::error::{stored_id, StoreError};
+use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
 use crate::rounds::load_round_stats;
 use crate::task_row::{full_select, summary_row, summary_select, task_row, TaskRow};
@@ -43,31 +48,6 @@ pub(crate) enum Projection {
     Related,
 }
 
-/// The shared Task projection every read shape is built from, derived once per row from its
-/// stored columns and batched relations. The three wire DTOs keep their own shapes while
-/// sharing these authoritative fields and ordering.
-struct TaskProjection {
-    id: TaskId,
-    parent_task_id: Option<TaskId>,
-    root_task_id: TaskId,
-    depth: u8,
-    source_task_id: Option<TaskId>,
-    space_id: SpaceId,
-    priority: protocol::TaskPriority,
-    title: String,
-    status: TaskStatus,
-    dependencies: Vec<Dependency>,
-    blocked_by: Vec<BlockingDependency>,
-    claimed_worker_id: Option<WorkerId>,
-    slot_id: Option<SlotId>,
-    executor_kind: Option<ExecutorKind>,
-    claim_released_at_ms: Option<i64>,
-    created_at_ms: i64,
-    updated_at_ms: i64,
-    finished_at_ms: Option<i64>,
-    archived_at_ms: Option<i64>,
-}
-
 impl Derived {
     /// Fetch every derived field for the unique IDs of `rows`.
     pub(crate) fn load(
@@ -79,52 +59,29 @@ impl Derived {
         if ids.is_empty() {
             return Ok(Self::default());
         }
+        // One edge statement per chunk supplies both declared and blocking dependency views.
+        let edge_sets = edges::load_edges(conn, &ids)?;
         let mut derived = Self {
-            dependencies: load_dependencies(conn, &ids)?,
-            blocked_by: load_blocked_dependencies(conn, &ids)?,
+            dependencies: edge_sets.dependencies,
+            blocked_by: edge_sets.blocked_by,
             ..Self::default()
         };
         if !matches!(projection, Projection::Related) {
             derived.round_stats = load_round_stats(conn, &ids)?;
-            derived.activity_counts = load_activity_counts(conn, &ids)?;
-            derived.subtrees = load_subtree_counts(conn, &ids)?;
+            derived.activity_counts = aggregates::load_activity_counts(conn, &ids)?;
+            derived.subtrees = aggregates::load_subtree_counts(conn, &ids)?;
         }
         if matches!(projection, Projection::Record) {
-            derived.artifacts = load_artifacts(conn, &ids)?;
-            derived.links = load_links(conn, &ids)?;
+            derived.artifacts = deliverable::load_artifacts(conn, &ids)?;
+            derived.links = deliverable::load_links(conn, &ids)?;
         }
         Ok(derived)
     }
 
-    /// Project the shared fields of one stored Task row and its batched relations.
-    fn project(&mut self, row: &TaskRow) -> TaskProjection {
-        let id = &row.id;
-        let status = row.status;
-        let dependencies = self.dependencies.remove(id).unwrap_or_default();
-        let blocked_by = self.blocked_by.remove(id).unwrap_or_default();
-        TaskProjection {
-            id: row.id.clone(),
-            parent_task_id: row.parent_task_id.clone(),
-            root_task_id: row.root_task_id.clone(),
-            depth: row.depth,
-            source_task_id: row.source_task_id.clone(),
-            space_id: row.space_id.clone(),
-            priority: row.priority,
-            title: row.title.clone(),
-            status,
-            dependencies,
-            blocked_by,
-            claimed_worker_id: row.claimed_worker_id().cloned(),
-            slot_id: row.slot_id().cloned(),
-            executor_kind: row.executor_kind(),
-            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
-            created_at_ms: row.created_at_ms,
-            updated_at_ms: row.updated_at_ms,
-            finished_at_ms: row.finished_at_ms,
-            archived_at_ms: row.archived_at_ms,
-        }
-    }
-
+    /// Snapshot/list summary for one stored Task row and its batched relations.
+    ///
+    /// All three wire projections (summary, record, related) read the same authoritative
+    /// columns from the stored row and the same batched relation maps.
     fn summary(&mut self, row: &TaskRow) -> SnapshotTaskSummary {
         let id = &row.id;
         // An absent entry means the Task has no Rounds, which is a valid zero. Aggregation
@@ -132,27 +89,28 @@ impl Derived {
         let stats = self.round_stats.remove(id).unwrap_or_default();
         let activity_count = self.activity_counts.remove(id).unwrap_or(0);
         let subtree = self.subtrees.remove(id).unwrap_or_default();
-        let task = self.project(row);
+        let dependencies = self.dependencies.remove(id).unwrap_or_default();
+        let blocked_by = self.blocked_by.remove(id).unwrap_or_default();
         SnapshotTaskSummary {
-            id: task.id,
-            parent_task_id: task.parent_task_id,
-            root_task_id: task.root_task_id,
-            depth: task.depth,
-            source_task_id: task.source_task_id,
-            dependencies: task.dependencies,
-            blocked_by: task.blocked_by,
-            space_id: task.space_id,
-            priority: task.priority,
-            title: task.title,
-            status: task.status,
-            created_at_ms: task.created_at_ms,
-            updated_at_ms: task.updated_at_ms,
-            finished_at_ms: task.finished_at_ms,
-            archived_at_ms: task.archived_at_ms,
-            claimed_worker_id: task.claimed_worker_id,
-            slot_id: task.slot_id,
-            executor_kind: task.executor_kind,
-            claim_released_at_ms: task.claim_released_at_ms,
+            id: row.id.clone(),
+            parent_task_id: row.parent_task_id.clone(),
+            root_task_id: row.root_task_id.clone(),
+            depth: row.depth,
+            source_task_id: row.source_task_id.clone(),
+            dependencies,
+            blocked_by,
+            space_id: row.space_id.clone(),
+            priority: row.priority,
+            title: row.title.clone(),
+            status: row.status,
+            created_at_ms: row.created_at_ms,
+            updated_at_ms: row.updated_at_ms,
+            finished_at_ms: row.finished_at_ms,
+            archived_at_ms: row.archived_at_ms,
+            claimed_worker_id: row.claimed_worker_id().cloned(),
+            slot_id: row.slot_id().cloned(),
+            executor_kind: row.executor_kind(),
+            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
             // Hub freshness is overlaid once per response from live Hub state.
             worker_online: false,
             control_available: false,
@@ -170,18 +128,19 @@ impl Derived {
         let subtree = self.subtrees.remove(id).unwrap_or_default();
         let artifacts = self.artifacts.remove(id).unwrap_or_default();
         let links = self.links.remove(id).unwrap_or_default();
+        let dependencies = self.dependencies.remove(id).unwrap_or_default();
+        let blocked_by = self.blocked_by.remove(id).unwrap_or_default();
         let definition = row.definition()?;
         let deliverable = Deliverable {
-            result: result_projection(row)?,
+            result: deliverable::result_projection(row)?,
             artifacts,
             links,
         };
-        let task = self.project(row);
         Ok(TaskRecord {
-            id: task.id,
-            root_task_id: task.root_task_id,
-            depth: task.depth,
-            status: task.status,
+            id: row.id.clone(),
+            root_task_id: row.root_task_id.clone(),
+            depth: row.depth,
+            status: row.status,
             owner_worker_id: row.owner_worker_id.clone(),
             created_by_worker_id: row.created_by_worker_id.clone(),
             created_at_ms: row.created_at_ms,
@@ -191,15 +150,15 @@ impl Derived {
             finished_at_ms: row.finished_at_ms,
             failure_diagnostic: row.failure_diagnostic.clone(),
             task: protocol::TaskDefinition {
-                dependencies: task.dependencies,
+                dependencies,
                 ..definition
             },
-            blocked_by: task.blocked_by,
-            claimed_worker_id: task.claimed_worker_id,
-            slot_id: task.slot_id,
-            executor_kind: task.executor_kind,
+            blocked_by,
+            claimed_worker_id: row.claimed_worker_id().cloned(),
+            slot_id: row.slot_id().cloned(),
+            executor_kind: row.executor_kind(),
             claimed_at_ms: row.claimed_at_ms(),
-            claim_released_at_ms: task.claim_released_at_ms,
+            claim_released_at_ms: row.claim.as_ref().and_then(|claim| claim.released_at_ms),
             // Hub freshness is overlaid once per response from live Hub state.
             worker_online: false,
             control_available: false,
@@ -218,15 +177,17 @@ impl Derived {
     }
 
     fn related(&mut self, row: &TaskRow) -> RelatedTaskSummary {
-        let task = self.project(row);
+        let id = &row.id;
+        let dependencies = self.dependencies.remove(id).unwrap_or_default();
+        let blocked_by = self.blocked_by.remove(id).unwrap_or_default();
         RelatedTaskSummary {
-            id: task.id,
-            parent_task_id: task.parent_task_id,
-            depth: task.depth,
-            dependencies: task.dependencies,
-            blocked_by: task.blocked_by,
-            title: task.title,
-            status: task.status,
+            id: row.id.clone(),
+            parent_task_id: row.parent_task_id.clone(),
+            depth: row.depth,
+            dependencies,
+            blocked_by,
+            title: row.title.clone(),
+            status: row.status,
         }
     }
 }
@@ -252,6 +213,15 @@ pub(crate) fn record(conn: &Connection, row: &TaskRow) -> Result<TaskRecord, Sto
     derived.record(row)
 }
 
+/// Declared dependencies of `task_id` alone, ordered by dependency Task ID.
+pub(crate) fn dependencies(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<Vec<Dependency>, StoreError> {
+    let mut edge_sets = edges::load_edges(conn, std::slice::from_ref(task_id))?;
+    Ok(edge_sets.dependencies.remove(task_id).unwrap_or_default())
+}
+
 /// Declared dependencies of `task_id` that are not yet satisfied, ordered by ID.
 ///
 /// This is the one expression of the blocked-dependency rule; the batched reader above and
@@ -260,8 +230,8 @@ pub(crate) fn blocked_dependencies(
     conn: &Connection,
     task_id: &TaskId,
 ) -> Result<Vec<BlockingDependency>, StoreError> {
-    let mut blocked = load_blocked_dependencies(conn, std::slice::from_ref(task_id))?;
-    Ok(blocked.remove(task_id).unwrap_or_default())
+    let mut edge_sets = edges::load_edges(conn, std::slice::from_ref(task_id))?;
+    Ok(edge_sets.blocked_by.remove(task_id).unwrap_or_default())
 }
 
 /// One-hop related summaries for `ids`, in caller order, in a fixed number of chunked
@@ -289,18 +259,29 @@ pub(crate) fn load_rows_by_ids(
             Projection::Record => (full_select(), task_row),
             Projection::Summary | Projection::Related => (summary_select(), summary_row),
         };
-    let mut by_id = HashMap::with_capacity(ids.len());
+    // Position map borrowed from `ids` avoids cloning each row's TaskId just to insert it
+    // into a second map. Duplicate requested IDs leave an unfilled slot and therefore still
+    // report `NotFound`, matching the prior map-removal behavior.
+    let positions: HashMap<&str, usize> = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| (id.as_str(), index))
+        .collect();
+    let mut slots: Vec<Option<TaskRow>> = (0..ids.len()).map(|_| None).collect();
     for chunk in ids.chunks(PARAM_CHUNK) {
         let sql = format!("{select} WHERE t.id IN ({})", placeholders(chunk.len()));
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), decode)?;
         for row in rows {
             let row = row?;
-            by_id.insert(row.id.clone(), row);
+            if let Some(&index) = positions.get(row.id.as_str()) {
+                slots[index] = Some(row);
+            }
         }
     }
-    ids.iter()
-        .map(|id| by_id.remove(id).ok_or(StoreError::NotFound))
+    slots
+        .into_iter()
+        .map(|slot| slot.ok_or(StoreError::NotFound))
         .collect()
 }
 
@@ -309,7 +290,7 @@ fn unique_task_ids(rows: &[TaskRow]) -> Vec<TaskId> {
     let mut seen = HashSet::with_capacity(rows.len());
     let mut ids = Vec::with_capacity(rows.len());
     for row in rows {
-        if seen.insert(row.id.clone()) {
+        if seen.insert(row.id.as_str()) {
             ids.push(row.id.clone());
         }
     }
@@ -328,313 +309,32 @@ pub(crate) fn placeholders(count: usize) -> String {
     clause
 }
 
-/// Declared dependency edges per Task, ascending by dependency Task ID.
-pub(crate) fn load_dependencies(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, Vec<Dependency>>, StoreError> {
-    let mut map: HashMap<TaskId, Vec<Dependency>> = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT task_id, depends_on_task_id, condition FROM task_dependencies \
-             WHERE task_id IN ({}) ORDER BY task_id ASC, depends_on_task_id ASC",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (task_id, depends_on, raw_condition) = row?;
-            let condition = DependencyCondition::parse(&raw_condition).ok_or_else(|| {
-                StoreError::corrupt(format!(
-                    "unknown stored dependency condition {raw_condition}"
-                ))
-            })?;
-            map.entry(stored_id::<TaskId>("task_dependencies.task_id", task_id)?)
-                .or_default()
-                .push(Dependency {
-                    task_id: stored_id("task_dependencies.depends_on_task_id", depends_on)?,
-                    condition,
-                });
-        }
-    }
-    Ok(map)
+/// `EXPLAIN QUERY PLAN` for the batched dependency-edge statement.
+#[cfg(test)]
+pub(super) fn explain_dependency_edges(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    edges::explain_edges(conn)
 }
 
-/// Blocking dependencies per Task: every declared dependency whose condition is not
-/// satisfied by the prerequisite's durable state.
-fn load_blocked_dependencies(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, Vec<BlockingDependency>>, StoreError> {
-    let mut map: HashMap<TaskId, Vec<BlockingDependency>> = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT d.task_id, t.id, t.status, d.condition, \
-                    EXISTS(SELECT 1 FROM task_rounds r \
-                           WHERE r.task_id = t.id AND r.reason = 'idle' AND r.ended_at_ms IS NOT NULL) \
-             FROM task_dependencies d \
-             JOIN tasks t ON t.id = d.depends_on_task_id \
-             WHERE d.task_id IN ({}) ORDER BY d.task_id ASC, t.id ASC",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, bool>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (task_id, dependency, raw_status, raw_condition, idle_round) = row?;
-            let status = raw_status
-                .as_deref()
-                .and_then(TaskStatus::parse)
-                .ok_or_else(|| {
-                    StoreError::corrupt(format!(
-                        "unknown stored task status {}",
-                        raw_status.as_deref().unwrap_or("NULL")
-                    ))
-                })?;
-            let condition = DependencyCondition::parse(&raw_condition).ok_or_else(|| {
-                StoreError::corrupt(format!(
-                    "unknown stored dependency condition {raw_condition}"
-                ))
-            })?;
-            let satisfied = match condition {
-                DependencyCondition::Finished => status == TaskStatus::Finished,
-                DependencyCondition::Idle => status == TaskStatus::Finished || idle_round,
-            };
-            if !satisfied {
-                map.entry(stored_id::<TaskId>("task_dependencies.task_id", task_id)?)
-                    .or_default()
-                    .push(BlockingDependency {
-                        task_id: stored_id("task_dependencies.depends_on_task_id", dependency)?,
-                        status,
-                        condition,
-                    });
-            }
-        }
-    }
-    Ok(map)
+/// `EXPLAIN QUERY PLAN` for the batched subtree-count statement.
+#[cfg(test)]
+pub(super) fn explain_subtree_counts(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    aggregates::explain_subtree_counts(conn)
 }
 
-/// Stored Activity item count per Task; an absent count is zero.
-fn load_activity_counts(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, u64>, StoreError> {
-    let mut map = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT task_id, COUNT(*) FROM task_activity WHERE task_id IN ({}) \
-             GROUP BY task_id",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        for row in rows {
-            let (task_id, count) = row?;
-            map.insert(
-                stored_id("task_activity.task_id", task_id)?,
-                u64::try_from(count).unwrap_or(0),
-            );
-        }
-    }
-    Ok(map)
+/// `EXPLAIN QUERY PLAN` for the batched Activity-count statement.
+#[cfg(test)]
+pub(super) fn explain_activity_counts(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    aggregates::explain_activity_counts(conn)
 }
 
-/// Build the Deliverable Result part, or `None` when the Task has no Result.
-///
-/// A stored Markdown body without its digest or observation time is a corrupt row, never a
-/// half-populated wire value.
-fn result_projection(row: &TaskRow) -> Result<Option<DeliverableResult>, StoreError> {
-    let Some(markdown) = &row.deliverable_result_markdown else {
-        return Ok(None);
-    };
-    let (Some(sha256), Some(recorded_at_ms)) = (
-        row.deliverable_result_sha256.clone(),
-        row.deliverable_result_recorded_at_ms,
-    ) else {
-        return Err(StoreError::corrupt(
-            "a stored Result is missing its digest or observation time",
-        ));
-    };
-    Ok(Some(DeliverableResult {
-        markdown: markdown.clone(),
-        sha256,
-        recorded_at_ms,
-    }))
+/// `EXPLAIN QUERY PLAN` for the batched Artifact metadata statement.
+#[cfg(test)]
+pub(super) fn explain_artifacts(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    deliverable::explain_artifacts(conn)
 }
 
-/// Confirmed Artifact metadata per Task, ordered by `artifact_id`.
-fn load_artifacts(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, Vec<ArtifactMetadata>>, StoreError> {
-    let mut map: HashMap<TaskId, Vec<ArtifactMetadata>> = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT task_id, artifact_id, name, media_type, size_bytes, sha256, \
-             source_round_number FROM task_artifacts \
-             WHERE task_id IN ({}) AND confirmed_at_ms IS NOT NULL \
-             ORDER BY task_id ASC, artifact_id ASC",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, Option<String>>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<i64>>(6)?,
-            ))
-        })?;
-        for row in rows {
-            let (task_id, id, name, media_type, size_bytes, sha256, source_round_number) = row?;
-            let size_bytes = u64::try_from(size_bytes)
-                .map_err(|_| StoreError::corrupt("stored Artifact size is negative"))?;
-            let source_round_number = source_round_number
-                .map(|number| {
-                    u32::try_from(number)
-                        .map_err(|_| StoreError::corrupt("stored Artifact source Round is invalid"))
-                })
-                .transpose()?;
-            map.entry(stored_id::<TaskId>("task_artifacts.task_id", task_id)?)
-                .or_default()
-                .push(ArtifactMetadata {
-                    id,
-                    name,
-                    media_type,
-                    size_bytes,
-                    sha256,
-                    source_round_number,
-                });
-        }
-    }
-    Ok(map)
-}
-
-/// Link metadata per Task, ordered by `link_id`.
-fn load_links(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, Vec<LinkMetadata>>, StoreError> {
-    let mut map: HashMap<TaskId, Vec<LinkMetadata>> = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let sql = format!(
-            "SELECT task_id, link_id, title, url, source_round_number FROM task_links \
-             WHERE task_id IN ({}) ORDER BY task_id ASC, link_id ASC",
-            placeholders(chunk.len())
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, Option<i64>>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (task_id, id, title, url, source_round_number) = row?;
-            let source_round_number = source_round_number
-                .map(|number| {
-                    u32::try_from(number)
-                        .map_err(|_| StoreError::corrupt("stored Link source Round is invalid"))
-                })
-                .transpose()?;
-            map.entry(stored_id::<TaskId>("task_links.task_id", task_id)?)
-                .or_default()
-                .push(LinkMetadata {
-                    id,
-                    title,
-                    url,
-                    source_round_number,
-                });
-        }
-    }
-    Ok(map)
-}
-
-/// Subtree counts for every requested root in one recursive query per ID chunk.
-///
-/// The anchor seeds `(root_id, id)` pairs, so one traversal serves every root. `UNION`
-/// de-duplicates a descendant reached under multiple roots (nested or overlapping
-/// selections), and `GROUP BY root_id` yields each root's own counts.
-fn load_subtree_counts(
-    conn: &Connection,
-    ids: &[TaskId],
-) -> Result<HashMap<TaskId, SubtreeCounts>, StoreError> {
-    let mut map = HashMap::new();
-    for chunk in ids.chunks(PARAM_CHUNK) {
-        let mut sql = String::from("WITH RECURSIVE seeds(root_id, id) AS (");
-        for index in 1..=chunk.len() {
-            if index > 1 {
-                sql.push_str(" UNION ALL");
-            }
-            let _ = write!(sql, " SELECT ?{index}, ?{index}");
-        }
-        sql.push_str(
-            "), subtree(root_id, id) AS ( \
-                 SELECT root_id, id FROM seeds \
-                 UNION \
-                 SELECT s.root_id, t.id FROM tasks t JOIN subtree s ON t.parent_task_id = s.id \
-             ) \
-             SELECT s.root_id, COUNT(t.status), \
-                    COALESCE(SUM(t.status = 'draft'), 0), \
-                    COALESCE(SUM(t.status = 'held'), 0), \
-                    COALESCE(SUM(t.status = 'queued'), 0), \
-                    COALESCE(SUM(t.status = 'starting'), 0), \
-                    COALESCE(SUM(t.status = 'running'), 0), \
-                    COALESCE(SUM(t.status = 'idle'), 0), \
-                    COALESCE(SUM(t.status = 'closing'), 0), \
-                    COALESCE(SUM(t.status = 'finished'), 0), \
-                    COALESCE(SUM(t.status = 'failed'), 0), \
-                    COALESCE(SUM(t.status = 'cancelled'), 0) \
-             FROM subtree s JOIN tasks t ON t.id = s.id GROUP BY s.root_id",
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(chunk.iter().map(TaskId::as_str)), |row| {
-            let mut counts = [0i64; 11];
-            for (index, slot) in counts.iter_mut().enumerate() {
-                *slot = row.get(index + 1)?;
-            }
-            Ok((row.get::<_, String>(0)?, counts))
-        })?;
-        for row in rows {
-            let (root_id, counts) = row?;
-            map.insert(
-                stored_id("subtree.root_id", root_id)?,
-                SubtreeCounts {
-                    total: u64::try_from(counts[0]).unwrap_or(0),
-                    draft: u64::try_from(counts[1]).unwrap_or(0),
-                    held: u64::try_from(counts[2]).unwrap_or(0),
-                    queued: u64::try_from(counts[3]).unwrap_or(0),
-                    starting: u64::try_from(counts[4]).unwrap_or(0),
-                    running: u64::try_from(counts[5]).unwrap_or(0),
-                    idle: u64::try_from(counts[6]).unwrap_or(0),
-                    closing: u64::try_from(counts[7]).unwrap_or(0),
-                    finished: u64::try_from(counts[8]).unwrap_or(0),
-                    failed: u64::try_from(counts[9]).unwrap_or(0),
-                    cancelled: u64::try_from(counts[10]).unwrap_or(0),
-                },
-            );
-        }
-    }
-    Ok(map)
+/// `EXPLAIN QUERY PLAN` for the batched Link metadata statement.
+#[cfg(test)]
+pub(super) fn explain_links(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    deliverable::explain_links(conn)
 }

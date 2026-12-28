@@ -1,5 +1,13 @@
 //! Unit regressions for the batched Task read models.
 
+use std::collections::HashSet;
+
+use protocol::{
+    SpaceId, TaskCursor, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection, WorkerId,
+};
+use rusqlite::{params, Connection};
+
+use super::queue::queued_keyset_sql;
 use super::*;
 use crate::schema;
 
@@ -516,7 +524,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
 
     // The Record tree fetches one edge set per batch of full records.
     let (tree, dep_queries) =
-        count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
+        count_statements_containing(&conn, "FROM task_dependencies", |conn| {
             get_task_tree(conn, &root, TaskTreeDirection::Descendants, 3, 1_000)
         })
         .unwrap();
@@ -549,7 +557,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     }
 
     let (record, dep_queries) =
-        count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
+        count_statements_containing(&conn, "FROM task_dependencies", |conn| {
             get_task(conn, &test_id("CHDR", 0))
         })
         .unwrap();
@@ -564,7 +572,7 @@ fn records_batch_dependency_edges_across_chunk_boundaries() {
     // The Summary projection still loads declared dependencies (one statement per chunk)
     // and keeps both dependencies and blockedBy correct on each chunk.
     let (snapshot, dep_queries) =
-        count_statements_containing(&conn, "FROM task_dependencies WHERE task_id IN", |conn| {
+        count_statements_containing(&conn, "FROM task_dependencies", |conn| {
             list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
         })
         .unwrap();
@@ -633,11 +641,11 @@ fn related_summary_statement_count_is_fixed_within_a_chunk() {
         count_statements(&conn, |conn| related_summaries(conn, &ids)).unwrap();
     assert_eq!(small.len(), 10);
     assert!(small.iter().all(|summary| summary.blocked_by.len() == 1));
-    // Measured: one row statement plus one per batched derived lookup (dependencies and
-    // blocked dependencies for the related summaries).
+    // Measured: one row statement plus one batched dependency-edge statement (declared and
+    // blocking dependencies share one query per chunk).
     assert_eq!(
-        small_count, 3,
-        "ten relatives cost three statements, saw {small_count}"
+        small_count, 2,
+        "ten relatives cost two statements, saw {small_count}"
     );
 
     // Ten times as many relatives stay on the same statement count: the batched read is one
@@ -890,4 +898,526 @@ fn claim_scan_uses_priority_order_and_looks_up_each_grant_by_key() {
         "{plan}"
     );
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+fn insert_worker(conn: &Connection, worker: &WorkerId, approval: &str, revoked: i64) {
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, created_at_ms) \
+         VALUES (?1, 'x', ?2, ?3, 'worker', 0)",
+        params![worker.as_str(), revoked, approval],
+    )
+    .unwrap();
+}
+
+#[test]
+fn batched_relation_queries_use_primary_key_indexes_without_sorting() {
+    let conn = initialized_connection();
+
+    let edges = super::batch::explain_dependency_edges(&conn)
+        .unwrap()
+        .join("\n");
+    assert!(edges.contains("SEARCH d USING INDEX"), "{edges}");
+    assert!(edges.contains("task_dependencies"), "{edges}");
+    assert!(edges.contains("SEARCH t USING INDEX"), "{edges}");
+    assert!(edges.contains("SEARCH r USING INDEX"), "{edges}");
+    assert!(!edges.contains("TEMP B-TREE"), "{edges}");
+
+    let subtree = super::batch::explain_subtree_counts(&conn)
+        .unwrap()
+        .join("\n");
+    assert!(subtree.contains("SEARCH tasks USING"), "{subtree}");
+    assert!(
+        subtree.contains("SEARCH t USING INDEX idx_tasks_parent (parent_task_id=?)"),
+        "{subtree}"
+    );
+    assert!(!subtree.contains("SCAN CONSTANT ROW"), "{subtree}");
+    assert!(!subtree.contains("SCAN tasks"), "{subtree}");
+
+    let activity = super::batch::explain_activity_counts(&conn)
+        .unwrap()
+        .join("\n");
+    assert!(
+        activity.contains("SEARCH task_activity USING COVERING INDEX"),
+        "{activity}"
+    );
+    assert!(activity.contains("(task_id=?)"), "{activity}");
+
+    let artifacts = super::batch::explain_artifacts(&conn).unwrap().join("\n");
+    assert!(
+        artifacts.contains("SEARCH task_artifacts USING INDEX"),
+        "{artifacts}"
+    );
+    assert!(artifacts.contains("(task_id=?)"), "{artifacts}");
+    assert!(!artifacts.contains("TEMP B-TREE"), "{artifacts}");
+
+    let links = super::batch::explain_links(&conn).unwrap().join("\n");
+    assert!(links.contains("SEARCH task_links USING INDEX"), "{links}");
+    assert!(links.contains("(task_id=?)"), "{links}");
+    assert!(!links.contains("TEMP B-TREE"), "{links}");
+
+    let positions = super::queue::explain_queued_positions(&conn)
+        .unwrap()
+        .join("\n");
+    assert!(
+        positions.contains("SEARCH tasks USING INDEX"),
+        "{positions}"
+    );
+    assert!(positions.contains("(id=?)"), "{positions}");
+    assert!(!positions.contains("TEMP B-TREE"), "{positions}");
+}
+
+#[test]
+fn filtered_task_list_plans_seek_indexes_with_a_deterministic_cursor_order() {
+    let conn = initialized_connection();
+    let plan = |query: &TaskListQuery| explain_task_list(&conn, query).unwrap().join("\n");
+
+    let plan_text = plan(&TaskListQuery::default());
+    assert!(plan_text.contains("idx_tasks_created"), "{plan_text}");
+    assert!(!plan_text.contains("TEMP B-TREE"), "{plan_text}");
+
+    let cursor = TaskCursor {
+        created_at_ms: 10,
+        id: test_id("CR", 0),
+    }
+    .encode();
+    let plan_text = plan(&TaskListQuery {
+        cursor: Some(cursor),
+        ..Default::default()
+    });
+    assert!(plan_text.contains("(created_at_ms,id)<"), "{plan_text}");
+    assert!(!plan_text.contains("TEMP B-TREE"), "{plan_text}");
+
+    let plan_text = plan(&TaskListQuery {
+        space_id: Some(SpaceId::new("general")),
+        ..Default::default()
+    });
+    assert!(
+        plan_text.contains("SEARCH t USING INDEX idx_tasks_space_created"),
+        "{plan_text}"
+    );
+    assert!(!plan_text.contains("TEMP B-TREE"), "{plan_text}");
+
+    let plan_text = plan(&TaskListQuery {
+        status: Some(TaskStatus::Finished),
+        ..Default::default()
+    });
+    assert!(
+        plan_text.contains("SEARCH t USING INDEX idx_tasks_status_created_id"),
+        "{plan_text}"
+    );
+    assert!(!plan_text.contains("TEMP B-TREE"), "{plan_text}");
+
+    let plan_text = plan(&TaskListQuery {
+        parent_task_id: Some(test_id("PAR", 0)),
+        ..Default::default()
+    });
+    assert!(plan_text.contains("idx_tasks_parent"), "{plan_text}");
+
+    let owner = WorkerId::new("0000000000000001").unwrap();
+    let plan_text = plan(&TaskListQuery {
+        owner_worker_id: Some(owner.clone()),
+        ..Default::default()
+    });
+    assert!(plan_text.contains("idx_tasks_owner"), "{plan_text}");
+
+    let count = super::list::explain_task_count(
+        &conn,
+        &TaskListQuery {
+            status: Some(TaskStatus::Finished),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .join("\n");
+    assert!(
+        count.contains("USING COVERING INDEX idx_tasks_status_created_id"),
+        "{count}"
+    );
+    assert!(!count.contains("TEMP B-TREE"), "{count}");
+
+    insert_worker(&conn, &owner, "approved", 0);
+    let scoped =
+        super::list::explain_task_list_for_worker(&conn, &TaskListQuery::default(), &owner)
+            .unwrap()
+            .join("\n");
+    assert!(scoped.contains("idx_tasks_created"), "{scoped}");
+    assert!(scoped.contains("space_worker_grants"), "{scoped}");
+    assert!(!scoped.contains("TEMP B-TREE"), "{scoped}");
+}
+
+#[test]
+fn task_list_cursor_breaks_equal_timestamp_ties_by_id_without_skipping_or_repeating() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 25, 1);
+
+    let mut query = TaskListQuery {
+        limit: Some(7),
+        ..Default::default()
+    };
+    let mut seen = Vec::new();
+    let mut pages = 0;
+    loop {
+        let page = list_tasks(&conn, &query).unwrap();
+        assert_eq!(page.total_tasks, 25);
+        assert_eq!(page.next_cursor.is_some(), page.truncated);
+        seen.extend(page.tasks.iter().map(|task| task.id.clone()));
+        pages += 1;
+        assert!(pages <= 5, "pagination must advance");
+        if !page.truncated {
+            break;
+        }
+        query.cursor = page.next_cursor;
+    }
+    let mut expected: Vec<TaskId> = (0..25).map(|index| seed_id(0, index)).collect();
+    expected.reverse();
+    assert_eq!(seen, expected, "ties break by descending Task ID");
+    assert_eq!(pages, 4);
+
+    // A cursor between two tied rows resumes strictly after it.
+    let page = list_tasks(
+        &conn,
+        &TaskListQuery {
+            limit: Some(100),
+            cursor: Some(
+                TaskCursor {
+                    created_at_ms: 1,
+                    id: seed_id(0, 10),
+                }
+                .encode(),
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(page.total_tasks, 25);
+    let ids: Vec<TaskId> = page.tasks.iter().map(|task| task.id.clone()).collect();
+    assert_eq!(
+        ids,
+        (0..10)
+            .rev()
+            .map(|index| seed_id(0, index))
+            .collect::<Vec<_>>()
+    );
+    assert!(!page.truncated);
+    assert_eq!(page.next_cursor, None);
+
+    // Past the final row the page is empty and still reports the unfiltered total.
+    let page = list_tasks(
+        &conn,
+        &TaskListQuery {
+            limit: Some(7),
+            cursor: Some(
+                TaskCursor {
+                    created_at_ms: 1,
+                    id: seed_id(0, 0),
+                }
+                .encode(),
+            ),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(page.tasks.is_empty());
+    assert_eq!(page.total_tasks, 25);
+    assert!(!page.truncated);
+    assert_eq!(page.next_cursor, None);
+}
+
+#[test]
+fn worker_task_list_uses_its_read_boundary_and_looks_up_its_worker_once() {
+    let conn = initialized_connection();
+    conn.execute_batch(
+        "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
+         VALUES ('alpha', 'Alpha', 0, 0), ('beta', 'Beta', 0, 0);",
+    )
+    .unwrap();
+    let worker = WorkerId::new("0000000000000001").unwrap();
+    insert_worker(&conn, &worker, "approved", 0);
+    conn.execute(
+        "INSERT INTO space_worker_grants \
+         (space_id, worker_id, access_level, created_at_ms, updated_at_ms) \
+         VALUES ('alpha', ?1, 'read', 0, 0)",
+        params![worker.as_str()],
+    )
+    .unwrap();
+    let general = test_id("GEN", 0);
+    let alpha = test_id("APP", 0);
+    let beta = test_id("BET", 0);
+    let tx = conn.unchecked_transaction().unwrap();
+    seed_held(&tx, &general, &general, 1, &definition("general"), 1);
+    let alpha_definition = protocol::TaskDefinition {
+        space_id: SpaceId::new("alpha"),
+        ..definition("alpha")
+    };
+    seed_held(&tx, &alpha, &alpha, 1, &alpha_definition, 2);
+    let beta_definition = protocol::TaskDefinition {
+        space_id: SpaceId::new("beta"),
+        ..definition("beta")
+    };
+    seed_held(&tx, &beta, &beta, 1, &beta_definition, 3);
+    tx.commit().unwrap();
+
+    let query = TaskListQuery {
+        limit: Some(10),
+        ..Default::default()
+    };
+    let (page, worker_reads) =
+        count_statements_containing(&conn, "FROM workers WHERE worker_id = ?1", |conn| {
+            list_tasks_for_worker(conn, &query, Some(&worker))
+        })
+        .unwrap();
+    assert_eq!(
+        worker_reads, 1,
+        "the count and page statements share one Worker approval lookup"
+    );
+    assert_eq!(page.total_tasks, 2);
+    let ids: Vec<TaskId> = page.tasks.iter().map(|task| task.id.clone()).collect();
+    assert_eq!(ids, vec![alpha.clone(), general.clone()]);
+    assert!(!page.truncated);
+    assert_eq!(page.next_cursor, None);
+
+    // A Space outside the Worker's grants stays hidden even when named explicitly.
+    let query = TaskListQuery {
+        space_id: Some(SpaceId::new("beta")),
+        limit: Some(10),
+        ..Default::default()
+    };
+    let page = list_tasks_for_worker(&conn, &query, Some(&worker)).unwrap();
+    assert_eq!(page.total_tasks, 0);
+    assert!(page.tasks.is_empty());
+
+    // Revocation removes both the implicit general grant and explicit grants.
+    conn.execute("UPDATE workers SET revoked = 1", []).unwrap();
+    let query = TaskListQuery {
+        limit: Some(10),
+        ..Default::default()
+    };
+    let page = list_tasks_for_worker(&conn, &query, Some(&worker)).unwrap();
+    assert_eq!(page.total_tasks, 0);
+    assert!(page.tasks.is_empty());
+}
+
+#[test]
+fn dependency_edges_order_declared_and_blocking_views_by_dependency_id() {
+    use protocol::DependencyCondition;
+
+    let conn = initialized_connection();
+    let dependent = test_id("EDGE", 40);
+    let finished = test_id("EDGE", 10);
+    let idle_settled = test_id("EDGE", 20);
+    let closed_only = test_id("EDGE", 25);
+    let running = test_id("EDGE", 30);
+    let tx = conn.unchecked_transaction().unwrap();
+    for id in [&finished, &idle_settled, &closed_only, &running] {
+        seed_held(&tx, id, id, 1, &definition("prerequisite"), 1);
+    }
+    seed_held(&tx, &dependent, &dependent, 1, &definition("dependent"), 1);
+    for (id, status) in [
+        (&finished, "finished"),
+        (&idle_settled, "running"),
+        (&closed_only, "running"),
+        (&running, "running"),
+    ] {
+        tx.execute(
+            "UPDATE tasks SET status = ?1 WHERE id = ?2",
+            params![status, id.as_str()],
+        )
+        .unwrap();
+    }
+    tx.execute(
+        "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason) \
+         VALUES (?1, 1, 1, 2, 'idle')",
+        params![idle_settled.as_str()],
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO task_rounds (task_id, number, started_at_ms, ended_at_ms, reason) \
+         VALUES (?1, 1, 1, 2, 'closed')",
+        params![closed_only.as_str()],
+    )
+    .unwrap();
+    // Edges are inserted out of dependency-ID order on purpose.
+    for (dependency, condition) in [
+        (&running, "finished"),
+        (&closed_only, "idle"),
+        (&finished, "idle"),
+        (&idle_settled, "idle"),
+    ] {
+        tx.execute(
+            "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition) \
+             VALUES (?1, ?2, ?3)",
+            params![dependent.as_str(), dependency.as_str(), condition],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+
+    let declared = super::dependencies(&conn, &dependent).unwrap();
+    let declared_ids: Vec<TaskId> = declared
+        .iter()
+        .map(|dependency| dependency.task_id.clone())
+        .collect();
+    assert_eq!(
+        declared_ids,
+        vec![
+            finished.clone(),
+            idle_settled.clone(),
+            closed_only.clone(),
+            running.clone()
+        ]
+    );
+    let conditions: Vec<DependencyCondition> = declared
+        .iter()
+        .map(|dependency| dependency.condition)
+        .collect();
+    assert_eq!(
+        conditions,
+        vec![
+            DependencyCondition::Idle,
+            DependencyCondition::Idle,
+            DependencyCondition::Idle,
+            DependencyCondition::Finished
+        ]
+    );
+
+    let blocked = super::blocked_dependencies(&conn, &dependent).unwrap();
+    let blocked_ids: Vec<TaskId> = blocked
+        .iter()
+        .map(|dependency| dependency.task_id.clone())
+        .collect();
+    assert_eq!(blocked_ids, vec![closed_only.clone(), running.clone()]);
+    assert_eq!(blocked[0].condition, DependencyCondition::Idle);
+    assert_eq!(blocked[0].status, TaskStatus::Running);
+    assert_eq!(blocked[1].condition, DependencyCondition::Finished);
+
+    let summary = list_snapshot(&conn, &HashSet::new(), &Default::default(), 100, 1)
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == dependent)
+        .unwrap();
+    assert_eq!(summary.dependencies, declared);
+    assert_eq!(summary.blocked_by, blocked);
+}
+
+#[test]
+fn batched_row_loader_preserves_caller_order_and_reports_missing_ids() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 3, 1);
+    let ids = vec![seed_id(0, 2), seed_id(0, 0), seed_id(0, 1)];
+    let rows =
+        super::batch::load_rows_by_ids(&conn, &ids, super::batch::Projection::Summary).unwrap();
+    let loaded: Vec<TaskId> = rows.iter().map(|row| row.id.clone()).collect();
+    assert_eq!(loaded, ids);
+    assert!(related_summaries(&conn, &[]).unwrap().is_empty());
+
+    let missing = test_id("MSS", 0);
+    let error = super::batch::load_rows_by_ids(
+        &conn,
+        &[ids[0].clone(), missing],
+        super::batch::Projection::Summary,
+    )
+    .unwrap_err();
+    assert!(matches!(error, StoreError::NotFound));
+
+    // Duplicate requested IDs keep the prior `NotFound` behavior rather than duplicating rows.
+    let duplicate = super::batch::load_rows_by_ids(
+        &conn,
+        &[ids[0].clone(), ids[0].clone()],
+        super::batch::Projection::Summary,
+    );
+    assert!(matches!(duplicate, Err(StoreError::NotFound)));
+}
+
+#[test]
+fn claimable_pages_advance_strictly_after_the_last_returned_task() {
+    let conn = initialized_connection();
+    let worker = WorkerId::new("0000000000000001").unwrap();
+    insert_worker(&conn, &worker, "approved", 0);
+    let low = test_id("QWE", 0);
+    let high_old = test_id("HGH", 0);
+    let high_new = test_id("HGH", 1);
+    let normal = test_id("NRM", 0);
+    seed_prioritized(&conn, &low, protocol::TaskPriority::Low, 10);
+    seed_prioritized(&conn, &normal, protocol::TaskPriority::Normal, 20);
+    seed_prioritized(&conn, &high_new, protocol::TaskPriority::High, 30);
+    seed_prioritized(&conn, &high_old, protocol::TaskPriority::High, 30);
+
+    let inventory = inventory(&[]);
+    let mut after: Option<QueuedCursor> = None;
+    let mut seen = Vec::new();
+    let mut pages = 0;
+    loop {
+        let page =
+            claimable_for_worker_page(&conn, &worker, Some(&inventory), after.as_ref(), 2).unwrap();
+        seen.extend(page.tasks.iter().cloned());
+        pages += 1;
+        assert!(pages <= 4, "pagination must advance");
+        match page.next {
+            Some(cursor) => {
+                assert!(!page.tasks.is_empty());
+                after = Some(cursor);
+            }
+            None => break,
+        }
+    }
+    assert_eq!(
+        seen,
+        vec![high_old, high_new, normal, low],
+        "claim order is priority DESC, then created_at_ms ASC, id ASC"
+    );
+    assert_eq!(
+        pages, 3,
+        "a full final page is followed by one empty exhausted page"
+    );
+}
+
+#[test]
+fn queued_positions_are_deterministic_and_exclude_non_queued_tasks() {
+    let conn = initialized_connection();
+    let early = test_id("QP", 0);
+    let later = test_id("QP", 1);
+    let missing = test_id("QP", 2);
+    let held = test_id("QP", 9);
+    seed_prioritized(&conn, &later, protocol::TaskPriority::High, 2);
+    seed_prioritized(&conn, &early, protocol::TaskPriority::Low, 1);
+    let tx = conn.unchecked_transaction().unwrap();
+    seed_held(&tx, &held, &held, 1, &definition("held"), 1);
+    tx.commit().unwrap();
+
+    let positions =
+        queued_positions(&conn, &[missing, later.clone(), held, early.clone()]).unwrap();
+    let ids: Vec<TaskId> = positions
+        .iter()
+        .map(|position| position.id.clone())
+        .collect();
+    assert_eq!(ids, vec![early.clone(), later.clone()]);
+    assert_eq!(positions[0].priority_rank, 0);
+    assert_eq!(positions[1].priority_rank, 2);
+    assert!(queued_positions(&conn, &[]).unwrap().is_empty());
+}
+
+#[test]
+fn task_tree_walks_use_the_task_primary_key_and_parent_indexes() {
+    let conn = initialized_connection();
+    let ancestors = super::tree::explain_tree(&conn, TaskTreeDirection::Ancestors)
+        .unwrap()
+        .join("\n");
+    assert!(
+        ancestors.contains("SEARCH tasks USING INDEX"),
+        "{ancestors}"
+    );
+    assert!(ancestors.contains("SEARCH t USING INDEX"), "{ancestors}");
+
+    let descendants = super::tree::explain_tree(&conn, TaskTreeDirection::Descendants)
+        .unwrap()
+        .join("\n");
+    assert!(
+        descendants.contains("SEARCH tasks USING COVERING INDEX"),
+        "{descendants}"
+    );
+    assert!(
+        descendants.contains("SEARCH t USING INDEX idx_tasks_parent (parent_task_id=?)"),
+        "{descendants}"
+    );
 }
