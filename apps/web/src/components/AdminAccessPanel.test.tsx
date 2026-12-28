@@ -242,4 +242,22 @@ describe("AdminAccessPanel", () => {
     expect(onCopyText).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Copied")).toBeNull();
   });
+
+  it("clears sensitive rows and rejects a late list after a write loses authorization", async () => {
+    const stale = deferred<{ credentials: { credentialId: string; createdAtMs: number }[] }>();
+    const hub = client({ revokeAdminCredential: vi.fn().mockRejectedValue(new HubApiError(401, "Unauthorized", "Expired")) });
+    render(<AdminAccessPanel open onClose={vi.fn()} client={hub as never} />);
+    await screen.findByText("adm_1");
+    fireEvent.click(screen.getByRole("button", { name: "Issue credential" }));
+    await screen.findByTestId("issued-admin-credential");
+    hub.listAdminCredentials.mockReturnValueOnce(stale.promise);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh Admin access" }));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    await screen.findByRole("alert");
+    await act(async () => stale.resolve({ credentials: [{ credentialId: "adm_1", createdAtMs: 1 }] }));
+    expect(screen.queryByTestId("issued-admin-credential")).toBeNull();
+    expect(screen.queryByText("adm_1")).toBeNull();
+    expect(screen.queryByRole("form")).toBeNull();
+  });
 });

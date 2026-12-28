@@ -156,9 +156,9 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
         latest.current = { client, messages, nextCursor: cursor, version: Symbol() };
         setPage(latest.current);
         if (!write.current && !read.again) {
-          // Retire failed writes once another operator changes the shared marker.
-          setMarker(attempt => attempt?.error && messages.some(message =>
-            message.id === attempt.id && (message.readAtMs === null) === attempt.read) ? attempt : null);
+          // Absence from the page proves nothing about a pinned message.
+          setMarker(attempt => attempt?.error && !messages.some(message =>
+            message.id === attempt.id && (message.readAtMs !== null) === attempt.read) ? attempt : null);
         }
         setError(null);
       } catch (cause) {
@@ -286,6 +286,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     const controller = new AbortController();
     client.getInboxMessage(missing, controller.signal).then(message => {
       if (controller.signal.aborted || message.id !== missing) return;
+      setMarker(attempt => attempt?.error && attempt.id === missing &&
+        (message.readAtMs !== null) === attempt.read ? null : attempt);
       // Decisions resolve once. A stale point read cannot undo a confirmed receipt.
       pin(current => current?.id === missing && (current.answer || current.withdrawnAtMs != null)
         && !message.answer && message.withdrawnAtMs == null ? current : message);

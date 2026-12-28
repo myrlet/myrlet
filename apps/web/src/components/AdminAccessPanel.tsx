@@ -105,6 +105,23 @@ export function AdminAccessPanel({
   const writable = !!client && canManage && !state.denied;
   const writing = useRef<symbol | null>(null);
   const inFlight = useRef<{ client: HubClient; again: boolean } | null>(null);
+  const reportFailure = useCallback((error: unknown, fallback: string) => {
+    const denied = error instanceof HubApiError && (error.status === 401 || error.status === 403);
+    if (denied) {
+      // A list started before a rejected write must not restore access or rows.
+      inFlight.current = null;
+      writing.current = null;
+      setBusy(null);
+      setIssued(null);
+      clearLeave();
+    }
+    setState(current => ({
+      ...(denied ? { credentials: [], denied: true } : current),
+      loading: false,
+      error: describeHubError(error, fallback),
+    }));
+  }, [clearLeave]);
+
   const load = useCallback(async () => {
     if (!client) {
       return;
@@ -124,22 +141,12 @@ export function AdminAccessPanel({
         setState({ credentials: credentials.credentials, loading: false, error: null });
       } catch (error) {
         if (inFlight.current !== read) return;
-        const denied = error instanceof HubApiError && (error.status === 401 || error.status === 403);
-        if (denied) {
-          writing.current = null;
-          setBusy(null);
-          setIssued(null);
-          clearLeave();
-        }
-        setState((current) => ({
-          ...(denied ? { credentials: [], denied: true } : current),
-          loading: false,
-          error: describeHubError(error, "Admin access could not be read."),
-        }));
+        reportFailure(error, "Admin access could not be read.");
+        if (inFlight.current !== read) return;
       }
     } while (read.again);
     inFlight.current = null;
-  }, [client, clearLeave]);
+  }, [client, reportFailure]);
 
   useLayoutEffect(() => {
     if (open) {
@@ -192,10 +199,7 @@ export function AdminAccessPanel({
       void load();
     } catch (error) {
       if (writing.current !== operation) return;
-      setState((current) => ({
-        ...current,
-        error: describeHubError(error, "The CLI/API credential could not be issued."),
-      }));
+      reportFailure(error, "The CLI/API credential could not be issued.");
     } finally {
       if (writing.current === operation) {
         writing.current = null;
@@ -218,10 +222,7 @@ export function AdminAccessPanel({
       if (writing.current === operation) await load();
     } catch (error) {
       if (writing.current !== operation) return;
-      setState((current) => ({
-        ...current,
-        error: describeHubError(error, "The credential could not be revoked."),
-      }));
+      reportFailure(error, "The credential could not be revoked.");
     } finally {
       if (writing.current === operation) {
         writing.current = null;

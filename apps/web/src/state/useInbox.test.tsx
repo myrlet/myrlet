@@ -383,3 +383,19 @@ it("does not repopulate summary counts from a read that predates a denial", asyn
   expect(result.current.hasUnread).toBe(false);
   expect(result.current.hasPendingDecisions).toBe(false);
 });
+
+it("keeps a failed pinned marker retry key until a point read confirms the change", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  const point = vi.spyOn(client, "getInboxMessage").mockResolvedValue(older);
+  const write = vi.spyOn(client, "setInboxRead").mockRejectedValue(new Error("lost response"));
+  const { result, rerender } = mountPinned(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+  await act(() => result.current.toggleRead(older));
+  expect(result.current.marker?.error).toBeTruthy();
+  await act(() => result.current.toggleRead(older));
+  expect(write.mock.calls[1][2]).toBe(write.mock.calls[0][2]);
+  point.mockResolvedValue({ ...older, readAtMs: 4 });
+  rerender(1);
+  await waitFor(() => expect(result.current.messages[0].readAtMs).toBe(4));
+  expect(result.current.marker).toBeNull();
+});
