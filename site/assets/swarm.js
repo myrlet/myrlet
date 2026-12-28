@@ -6,6 +6,7 @@
   const replay = document.querySelector('.replay');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const swarm = [];
+  const TAU = 2 * Math.PI;
   const clamp = (n) => Math.min(1, Math.max(0, n));
   let seed = 431;
   function random() {
@@ -15,7 +16,8 @@
 
   // Use the same geometry for the sampling mask and the static, motion-free artwork.
   const mask = document.createElement('canvas');
-  mask.width = mask.height = 450;
+  const maskSize = 450;
+  mask.width = mask.height = maskSize;
   let ink, highlightColor;
   // The sampling mask uses alpha for occupancy and red for the part of a
   // formation that tells the story. Display colours come from the theme.
@@ -23,31 +25,35 @@
     ink.fillStyle = ink.strokeStyle = highlightColor;
   }
   // Each drawing is a destination for the same ants, never a second cloud.
-  function sample(draw, stride, isLogo = false) {
+  function sample(draw) {
+    const isLogo = draw === drawLogo;
+    const stride = isLogo ? 4 : 2;
+    const size = isLogo ? 1 : .9;
     ink = mask.getContext('2d', { willReadFrequently: true });
     if (!ink) return [];
     highlightColor = 'red';
-    ink.clearRect(0, 0, 450, 450);
+    ink.clearRect(0, 0, maskSize, maskSize);
     ink.save();
-    ink.scale(4.5, 4.5);
-    ink.lineCap = 'round';
-    ink.lineJoin = 'round';
+    ink.scale(maskSize / 100, maskSize / 100);
+    ink.lineCap = ink.lineJoin = 'round';
     draw();
     ink.restore();
-    const pixels = ink.getImageData(0, 0, 450, 450).data,
+    const pixels = ink.getImageData(0, 0, maskSize, maskSize).data,
       points = [];
-    const inside = (x, y) => pixels[(450 * Math.floor(y) + Math.floor(x)) * 4 + 3] > 128;
-    for (let y = 0; y < 450; y += stride)
-      for (let x = 0; x < 450; x += stride) {
+    const inside = (x, y) => pixels[(maskSize * Math.floor(y) + Math.floor(x)) * 4 + 3] > 128;
+    for (let y = 0; y < maskSize; y += stride)
+      for (let x = 0; x < maskSize; x += stride) {
         if (!inside(x, y)) continue;
         // Keep the natural spacing without moving a destination across an edge or cutout.
         const px = x + (random() - 0.5) * stride,
           py = y + (random() - 0.5) * stride;
-        const point = inside(px, py)
-          ? { x: px / 450 - 0.5, y: py / 450 - 0.5 }
-          : { x: (x + 0.5) / 450 - 0.5, y: (y + 0.5) / 450 - 0.5 };
-        point.accent = pixels[(450 * y + x) * 4] > 128;
-        if (isLogo) Object.assign(point, { k: random(), a: random() * Math.PI * 2 });
+        const jitter = inside(px, py);
+        const point = {
+          x: ((jitter ? px : x + .5) / maskSize - .5) * size,
+          y: ((jitter ? py : y + .5) / maskSize - .5) * size,
+        };
+        if (isLogo) Object.assign(point, { k: random(), a: random() * TAU });
+        else point.accent = pixels[(maskSize * y + x) * 4] > 128;
         points.push(point);
       }
     return points;
@@ -128,10 +134,12 @@
   }
 
   // Use the very same paths and cutouts as the header, even before images load.
+  const logoPaths = Array.from(document.querySelectorAll('#myrlet-mark path'), path => ({
+    shape: new Path2D(path.getAttribute('d')),
+    rule: path.getAttribute('fill-rule') || 'nonzero',
+  }));
   function drawLogo() {
-    for (const path of document.querySelectorAll('#myrlet-mark path')) {
-      ink.fill(new Path2D(path.getAttribute('d')), path.getAttribute('fill-rule') || 'nonzero');
-    }
+    for (const { shape, rule } of logoPaths) ink.fill(shape, rule);
   }
   const sections = [...document.querySelectorAll('main section')];
   const shapes = {
@@ -144,15 +152,11 @@
   // Assign in chapter order, but only as far as the reader has travelled.
   function prepare() {
     if (!swarm.length) {
-      const logo = sample(drawLogo, 4, true);
+      const logo = sample(drawLogo);
       if (!logo.length) return false;
-      for (const point of logo) {
-        const { x, y, k, a } = point;
+      for (const { x, y, k, a } of logo) {
         swarm.push({
-          x,
-          y,
-          k,
-          a,
+          x, y, k, a,
           unit: 0.00225 + 0.00146 * k,
           positions: [{ x, y }],
           heading: a,
@@ -162,11 +166,7 @@
       }
     }
     for (let i = swarm[0].positions.length; i <= page; i++) {
-      const points = sample(shapes[sections[i].id], 2).map(({ x, y, accent }) => ({
-        x: x * .9,
-        y: y * .9,
-        accent,
-      }));
+      const points = sample(shapes[sections[i].id]);
       if (!points.length) return false;
       assign(swarm.slice(), points);
     }
@@ -187,15 +187,15 @@
       g.lineJoin = g.lineCap = 'round';
       g.fillStyle = g.strokeStyle = color;
       const phase = frame / cycle;
-      const sway = Math.sin(phase * 2 * Math.PI);
+      const sway = Math.sin(phase * TAU);
       g.lineWidth = 0.105;
       g.beginPath();
       for (const side of [-1, 1]) {
         for (const leg of [-1, 0, 1]) {
           const q = (phase + (side > 0 === (leg === 0) ? 0.5 : 0)) % 1;
           const plant = q < 0.5;
-          const reach = plant ? 0.4 - 0.8 * 2 * q : -0.4 * Math.cos((q - 0.5) * 2 * Math.PI);
-          const lift = plant ? 0 : 0.16 * Math.sin((q - 0.5) * 2 * Math.PI);
+          const reach = plant ? 0.4 - 0.8 * 2 * q : -0.4 * Math.cos((q - 0.5) * TAU);
+          const lift = plant ? 0 : 0.16 * Math.sin((q - 0.5) * TAU);
           const foot = leg * 0.75 + reach + 0.1;
           const knee = leg * 0.42 + 0.08 + reach * 0.5;
           g.moveTo(0.1 + leg * 0.13, 0.09 * side);
@@ -215,14 +215,13 @@
         [0.64, 0, 0.34, 0.31],
       ]) {
         g.beginPath();
-        g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+        g.ellipse(x, y, rx, ry, 0, 0, TAU);
         g.fill();
       }
       return tile;
     });
   }
 
-  const TAU = 2 * Math.PI;
   const sceneIndex = () => sections.findIndex(section => section.id === document.body.dataset.scene);
   let page = sceneIndex();
   if (page < 0) return;
@@ -246,24 +245,16 @@
       size: width / scale,
     };
   }
+  function coverOffset() {
+    return spread ? canvas.clientWidth * .198 / scale : 0;
+  }
   function frameForChapter() {
     const id = sections[page].id;
-    let frame = { x: 0, y: 0, size: 1 };
-    if (spread) {
-      if (id === 'gather') frame.x = canvas.clientWidth * .198 / scale;
-      if (id === 'native') frame = { x: -canvas.clientWidth * .222 / scale, y: 0, size: .85 };
-      if (id === 'away') frame = { x: canvas.clientWidth * .222 / scale, y: 0, size: .88 };
-      if (id === 'machines') frame = destination(routes, routes.offsetHeight * 1.36);
-      if (id === 'agent-handoff') frame = destination(cursor, cursor.offsetWidth * 1.08);
-    }
-    return frame;
-  }
-  function place(frame) {
-    for (const ant of swarm) {
-      const point = ant.positions[page];
-      ant.target = { x: frame.x + frame.size * point.x, y: frame.y + frame.size * point.y };
-      ant.targetSize = spread && sections[page].id === 'machines' ? frame.size * 1.18 : frame.size;
-    }
+    if (!spread || id === 'gather') return { x: coverOffset(), y: 0, size: 1 };
+    if (id === 'machines') return destination(routes, routes.offsetHeight * 1.36);
+    if (id === 'agent-handoff') return destination(cursor, cursor.offsetWidth * 1.08);
+    const offset = canvas.clientWidth * .222 / scale;
+    return id === 'native' ? { x: -offset, y: 0, size: .85 } : { x: offset, y: 0, size: .88 };
   }
   // Keep the route diagram and terminal aligned with their headings on scroll.
   function scrollOffset() {
@@ -298,7 +289,7 @@
     ant.stepsUntilPause = pauseInterval(ant);
   }
   function populate(scatter) {
-    const left = spread ? canvas.clientWidth * 0.198 / scale : 0;
+    const left = coverOffset();
     for (const ant of swarm) {
       const target = ant.target;
       const distance = (0.045 + random() * 0.23) * ant.size * scatter;
@@ -320,9 +311,10 @@
   function cell(x, y) {
     return Math.floor(x * 40) + rowWidth * Math.floor(y * 40);
   }
-  function indexNeighbors() {
+  function indexNeighbors(shiftDelta) {
     buckets.clear();
     for (const ant of swarm) {
+      if (shiftDelta && !ant.arrived) ant.y += shiftDelta;
       const id = cell(ant.x, ant.y);
       ant.neighbor = buckets.get(id);
       buckets.set(id, ant);
@@ -383,10 +375,10 @@
     // a short trip back after a reversal moving at a walking pace.
     const speed = ant.timeLeft ? Math.max(0.018, Math.min(cruise * 1.7, remaining / ant.timeLeft)) : cruise;
     const pace = speed * (1 + 0.09 * Math.sin(gait * 2));
-    const desired =
-      Math.min(pace, remaining * 10) * Math.max(0, Math.cos(turn)) * (1 - 0.35 * Math.abs(avoidance));
+    const alignment = Math.max(0, Math.cos(turn));
+    const desired = Math.min(pace, remaining * 10) * alignment * (1 - 0.35 * Math.abs(avoidance));
     ant.speed += (desired - ant.speed) * (1 - Math.exp(-dt * 21));
-    const step = Math.min(ant.speed * dt, remaining) * Math.max(0, Math.cos(turn));
+    const step = Math.min(ant.speed * dt, remaining) * alignment;
     ant.x += Math.cos(ant.heading) * step;
     ant.y += Math.sin(ant.heading) * step;
     ant.stride += step / (1.6 * ant.unit) + Math.min(Math.abs(turn), maxTurn) * 0.42;
@@ -431,12 +423,7 @@
     const steps = Math.ceil(dt / 0.02);
     let moving = 0;
     const sizeStep = 1 - Math.exp(-dt * 3);
-    if (swarm.some(ant => !ant.arrived)) {
-      if (shift !== previousShift) {
-        for (const ant of swarm) if (!ant.arrived) ant.y += previousShift - shift;
-      }
-      indexNeighbors();
-    }
+    if (swarm.some(ant => !ant.arrived)) indexNeighbors(previousShift - shift);
     for (const ant of swarm) {
       if (!ant.arrived) {
         ant.size += (ant.targetSize - ant.size) * sizeStep;
@@ -475,14 +462,14 @@
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const wide = style.getPropertyValue('--spread') === '1';
     const dpr = Math.min(2, window.devicePixelRatio, 3200 / Math.max(width, height));
-    const resized = (!sprites && !still) || spread !== wide || ratio !== dpr || canvas.width !== Math.round(width * dpr) ||
-      canvas.height !== Math.round(height * dpr);
+    const w = Math.round(width * dpr), h = Math.round(height * dpr);
+    const resized = (!sprites && !still) || spread !== wide || ratio !== dpr || canvas.width !== w || canvas.height !== h;
     if (resized) {
       spread = wide;
       ratio = dpr;
       scale = spread ? Math.min(width * .615, height * .97) : width / 1.4;
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
+      canvas.width = w;
+      canvas.height = h;
     }
     return resized;
   }
@@ -509,10 +496,13 @@
       replay.hidden = true;
       return;
     }
-    place(frame);
+    const targetSize = spread && sections[page].id === 'machines' ? frame.size * 1.18 : frame.size;
     const instant = resized || still || !sprites || (from !== page && !boost);
     const balance = spread && (sections[from].id === 'machines' || sections[page].id === 'machines');
     for (const ant of swarm) {
+      const point = ant.positions[page];
+      ant.target = { x: frame.x + frame.size * point.x, y: frame.y + frame.size * point.y };
+      ant.targetSize = targetSize;
       if (instant || (from === page && ant.arrived)) settle(ant);
       else if (from !== page) {
         ant.y += previousShift - shift;

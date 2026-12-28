@@ -29,10 +29,9 @@
   --control-primary: #181a1f;
   --control-primary-hover: #272b33;
   --control-primary-fg: #fffcf3;
-  --topbar-bg: var(--bg-canvas);
 
   --terminal-bg: #121b16;
-  --terminal-fg: #f6f2e5;
+  --terminal-fg: var(--paper-white);
   --terminal-muted: #b6bfb5;
   --terminal-border: #34463c;
 
@@ -61,15 +60,15 @@
     --border-subtle: #29372f;
     --border-default: #405247;
 
-    --text-primary: #f6f2e5;
+    --text-primary: var(--paper-white);
     --text-secondary: #d3d4c9;
     --text-muted: #aeb7ac;
 
     --annotation: #ff865e;
     --accent: #2dd4bf;
-    --control-primary: #f6f2e5;
+    --control-primary: var(--paper-white);
     --control-primary-hover: #fffcf3;
-    --control-primary-fg: #0c1511;
+    --control-primary-fg: var(--night);
     --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.34), 0 18px 40px -20px rgba(0, 0, 0, 0.62);
   }
 }
@@ -86,15 +85,15 @@
   --border-subtle: #29372f;
   --border-default: #405247;
 
-  --text-primary: #f6f2e5;
+  --text-primary: var(--paper-white);
   --text-secondary: #d3d4c9;
   --text-muted: #aeb7ac;
 
   --annotation: #ff865e;
   --accent: #2dd4bf;
-  --control-primary: #f6f2e5;
+  --control-primary: var(--paper-white);
   --control-primary-hover: #fffcf3;
-  --control-primary-fg: #0c1511;
+  --control-primary-fg: var(--night);
   --shadow-window: 0 1px 2px rgba(0, 0, 0, 0.34), 0 18px 40px -20px rgba(0, 0, 0, 0.62);
 }
 
@@ -118,7 +117,6 @@ body {
   font-size: 16px;
   line-height: 1.55;
   background: var(--bg-canvas);
-  color: var(--text-primary);
 }
 
 a {
@@ -166,7 +164,7 @@ pre code {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: var(--topbar-bg);
+  background: var(--bg-canvas);
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -178,12 +176,14 @@ pre code {
   gap: 24px;
 }
 
-.brand {
+.brand, .btn, .theme-segment, .theme-segment-btn {
   display: inline-flex;
   align-items: center;
+}
+
+.brand {
   gap: 9px;
   font-weight: 600;
-  font-size: 16px;
   letter-spacing: -0.02em;
 }
 
@@ -211,26 +211,21 @@ pre code {
   height: 22px;
 }
 
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 /* ==========================================================================
    BUTTONS
    ========================================================================== */
-.btn {
-  display: inline-flex;
-  align-items: center;
+.btn, .theme-segment-btn {
   justify-content: center;
+  cursor: pointer;
+}
+
+.btn {
   padding: 11px 18px;
   border-radius: var(--radius-md);
   font-size: 14px;
   font-weight: 500;
   line-height: 1;
   border: 1px solid transparent;
-  cursor: pointer;
   transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
 }
 
@@ -239,9 +234,7 @@ pre code {
 }
 
 .btn-sm {
-  padding: 8px 13px;
   border-radius: 8px;
-  font-size: 13px;
 }
 
 .btn-primary {
@@ -276,19 +269,12 @@ pre code {
    THEME SEGMENT (System / Light / Dark)
    ========================================================================== */
 .theme-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
   padding: 2px;
   border: 1px solid var(--hairline);
   border-radius: 40px;
-  background: transparent;
 }
 
 .theme-segment-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 31px;
   height: 30px;
   padding: 0;
@@ -296,7 +282,6 @@ pre code {
   border-radius: 50%;
   background: transparent;
   color: var(--ink, var(--text-secondary));
-  cursor: pointer;
   transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out);
 }
 
@@ -330,14 +315,12 @@ pre code {
   font-weight: 700;
   line-height: 1.08;
   letter-spacing: -0.035em;
-  color: var(--text-primary);
 }
 
 .hero-sub {
   margin: 18px 0 0;
   max-width: 60ch;
   font-size: 18px;
-  line-height: 1.55;
   color: var(--text-secondary);
 }
 
@@ -370,9 +353,7 @@ pre code {
   cursor: pointer;
 }
 
-.mobile-nav-trigger::-webkit-details-marker {
-  display: none;
-}
+.mobile-nav-trigger::-webkit-details-marker { display: none; }
 
 .mobile-nav-menu {
   position: absolute;
@@ -406,9 +387,7 @@ pre code {
    RESPONSIVE
    ========================================================================== */
 @media (max-width: 900px) {
-  .mobile-nav {
-    display: block;
-  }
+  .mobile-nav { display: block; }
 
   .topbar-docs-label,
   .topbar-sep {
@@ -417,18 +396,9 @@ pre code {
 }
 
 @media (max-width: 600px) {
-  .container {
-    padding: 0 16px;
-  }
-
+  .container { padding-inline: 16px; }
   .missing-page .btn { flex: 1 1 9rem; }
   .missing-page .hero-sub { font-size: 16px; }
-}
-
-@media (max-width: 420px) {
-  .topbar-actions {
-    gap: 6px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
