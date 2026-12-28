@@ -623,3 +623,30 @@ it("keeps the linked task ID retryable after a missing or inaccessible result", 
   expect(getTask).toHaveBeenCalledTimes(3);
   expect(result.current.selectedTask?.id).toBe(task.id);
 });
+
+describe("useTaskDetail unchanged refresh identity", () => {
+  it("keeps the selected Task and Tree objects when a burst-driven refresh returns identical content", async () => {
+    const task = makeTaskRecord("task-1", { status: "running", task: { title: "steady" } });
+    const getTask = vi.fn(async () => readOf(structuredClone(task)));
+    const getTree = vi.fn(async () => structuredClone(treeOf(task)));
+    const client = detailClient({ getTask, getTaskTree: getTree });
+    const clientRef = { current: client };
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useTaskDetail({ clientRef, onAuthFailure: vi.fn() });
+    });
+    await act(async () => { await result.current.selectTask(task.id); });
+    const selected = result.current.selectedTask;
+    const tree = result.current.selectedTree;
+    const settledRenders = renders;
+
+    await act(async () => { await result.current.refreshSelected(false); });
+    await act(async () => { await result.current.refreshSelected(true); });
+    expect(result.current.selectedTask).toBe(selected);
+    expect(result.current.selectedTree).toBe(tree);
+    expect(renders - settledRenders).toBeLessThanOrEqual(1);
+    expect(getTask).toHaveBeenCalledTimes(3);
+    expect(getTree).toHaveBeenCalledTimes(2);
+  });
+});

@@ -3,6 +3,7 @@ import type { HubClient } from "../api/client";
 import type { ToolCallData, RoundSummary, SnapshotTaskSummary } from "../api/types";
 import { isLiveState } from "../model/taskState";
 import { activityGeneration, roundGeneration } from "./taskEntityCache";
+import { sameJson } from "./sameJson";
 
 function toolReport(seq: number, data: ToolCallData) {
   const input = data.input && typeof data.input === "object" ? data.input as Record<string, unknown> : {};
@@ -18,6 +19,20 @@ export interface Observation {
   tools?: readonly ReturnType<typeof toolReport>[];
   toolErrors?: ReadonlySet<number>;
   last?: { seq: number; time: number; label: string };
+}
+
+/** Newly decoded summaries, bounded windows and last-row pointers compare by value. */
+function sameObservation(left: Observation | undefined, right: Observation): boolean {
+  if (left === right) return true;
+  if (left === undefined) return false;
+  if (left.last?.seq !== right.last?.seq || left.last?.time !== right.last?.time || left.last?.label !== right.last?.label) {
+    return false;
+  }
+  const errors = left.toolErrors;
+  const nextErrors = right.toolErrors;
+  if ((errors?.size ?? 0) !== (nextErrors?.size ?? 0)) return false;
+  if (errors) for (const seq of errors) if (!nextErrors?.has(seq)) return false;
+  return sameJson(left.activity, right.activity) && sameJson(left.tools, right.tools) && sameJson(left.rounds, right.rounds);
 }
 
 /** Activity sequences may have gaps. The count is only a lower bound, never a cursor for the last row. */
@@ -138,7 +153,13 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
     let timer: number | undefined;
     const publish = () => {
       timer = undefined;
-      setRows(new Map(Array.from(cache.current, ([id, entry]) => [id, entry.data])));
+      const next = new Map(Array.from(cache.current, ([id, entry]) => [id, entry.data]));
+      // An unchanged re-read publishes nothing: every Dispatch consumer keeps its Map.
+      setRows(previous => {
+        if (previous.size !== next.size) return next;
+        for (const [id, data] of next) if (previous.get(id) !== data) return next;
+        return previous;
+      });
     };
     // Changing the window can cancel a queued publish after reads populated the cache.
     if (removedAny || [...cache.current].some(([id, entry]) => rows.get(id) !== entry.data)) publish();
@@ -172,7 +193,11 @@ export function useObservations(client: HubClient | null, tasks: readonly Snapsh
         void read(t, roundVersion, controller.signal).then(result => {
           if (!result || controller.signal.aborted) return;
           inFlight.current.delete(t.id);
-          cache.current.set(t.id, { version: result.incomplete ? "" : version, roundVersion, data: result.data });
+          const previous = cache.current.get(t.id);
+          const data = previous !== undefined && sameObservation(previous.data, result.data)
+            ? previous.data
+            : result.data;
+          cache.current.set(t.id, { version: result.incomplete ? "" : version, roundVersion, data });
           complete.current?.(result.incomplete);
         });
       }

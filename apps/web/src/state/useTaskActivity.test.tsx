@@ -13,6 +13,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
 import type { ActivityItem, TaskActivityResponse } from "../api/types";
+import { deferred } from "../test/fixtures";
+import { ActivityUiCacheProvider } from "./ActivityUiCacheContext";
 import { useActivityAutoRead } from "./useActivityAutoRead";
 import { useTaskActivity } from "./useTaskActivity";
 
@@ -436,4 +438,60 @@ it("ignores a queued load-more callback after closing the reader", async () => {
   unmount();
   await queued();
   expect(getTaskActivity).toHaveBeenCalledOnce();
+});
+
+describe("useTaskActivity burst refresh discipline", () => {
+  it("keeps the state and row identities and stays silent when a refresh returns the same range", async () => {
+    const page = activityPage([messageItem(0, "p"), toolItem(1, "Bash", "completed", "ok")]);
+    const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>(async () => structuredClone(page));
+    const clientRef = { current: activityClient({ getTaskActivity }) };
+    let renders = 0;
+    const { result } = renderHook(() => {
+      renders += 1;
+      return useTaskActivity({ taskId: "t1", clientRef });
+    }, { wrapper: ActivityUiCacheProvider });
+    await act(async () => { await result.current.retry(); });
+    const before = result.current;
+    const beforeItems = result.current.items;
+    const rendersAfterFirstRead = renders;
+
+    await act(async () => { await result.current.retry("refresh"); });
+    // One re-render for the state check is allowed; the returned state keeps its identity.
+    expect(result.current).toBe(before);
+    expect(result.current.items).toBe(beforeItems);
+    expect(result.current.loading).toBe(false);
+    expect(renders - rendersAfterFirstRead).toBeLessThanOrEqual(1);
+    expect(getTaskActivity).toHaveBeenCalledTimes(2);
+  });
+
+  it("coalesces refresh hints that arrive while a refresh is already in flight", async () => {
+    const first = deferred<TaskActivityResponse>();
+    const second = deferred<TaskActivityResponse>();
+    const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>()
+      .mockResolvedValueOnce(activityPage([messageItem(0, "p")]))
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const clientRef = { current: activityClient({ getTaskActivity }) };
+    const { result } = renderHook(() => useTaskActivity({ taskId: "t1", clientRef }), { wrapper: ActivityUiCacheProvider });
+    await act(async () => { await result.current.retry(); });
+
+    let inFlight!: Promise<void>;
+    const trailing: Promise<void>[] = [];
+    act(() => { inFlight = result.current.retry("refresh"); });
+    act(() => { trailing.push(result.current.retry("refresh"), result.current.retry("refresh")); });
+    expect(getTaskActivity).toHaveBeenCalledTimes(2);
+    expect(getTaskActivity.mock.calls[1][3]?.aborted).toBe(false);
+
+    await act(async () => {
+      first.resolve(activityPage([messageItem(0, "p")]));
+      await inFlight;
+    });
+    // One trailing read covers the whole burst and commits the late row.
+    expect(getTaskActivity).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      second.resolve(activityPage([messageItem(0, "p"), messageItem(2, "late")]));
+      await Promise.all(trailing);
+    });
+    expect(result.current.items.map((entry) => entry.seq)).toEqual([0, 2]);
+  });
 });

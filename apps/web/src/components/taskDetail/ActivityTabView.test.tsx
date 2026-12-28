@@ -1669,3 +1669,59 @@ it("bounds Waterfall rows and preserves sparse sequence selection through zoom a
   fireEvent.keyDown(rows()[0], { key: "Home" });
   expect(rows()[0].getAttribute("aria-posinset")).toBe("1");
 });
+
+describe("ActivityTabView memoized entry", () => {
+  it("skips re-rendering the timeline when an unrelated parent render passes unchanged props", () => {
+    let reads = 0;
+    const base = makeTaskRecord("memo-activity", { status: "finished", activityCount: 3 });
+    const task = Object.defineProperty(base, "activityCount", {
+      enumerable: true,
+      configurable: true,
+      get: () => {
+        reads += 1;
+        return 3;
+      },
+    });
+    const activity = makeActivityState(allKinds.slice(0, 3));
+    const onCopyText = vi.fn();
+    function Probe({ tick }: { tick: number }) {
+      return <div data-tick={tick}>
+        <ActivityUiCacheProvider>
+          <Timeline task={task} activity={activity} onCopyText={onCopyText} initialFilter="all" />
+        </ActivityUiCacheProvider>
+      </div>;
+    }
+    const view = render(<Probe tick={0} />);
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(0);
+    reads = 0;
+    view.rerender(<Probe tick={1} />);
+    // The inner timeline reads task.activityCount while rendering; a memo bailout leaves it at zero.
+    expect(reads).toBe(0);
+    // A changed prop still commits and renders the new state.
+    view.rerender(<Probe tick={2} />);
+    view.rerender(<ActivityUiCacheProvider>
+      <Timeline task={task} activity={makeActivityState(allKinds.slice(0, 2))} onCopyText={onCopyText} initialFilter="all" />
+    </ActivityUiCacheProvider>);
+    expect(reads).toBeGreaterThan(0);
+  });
+
+  it("keeps the timeline mounted when only an equivalent empty round list is passed", () => {
+    const task = makeTaskRecord("memo-rounds", { status: "finished", activityCount: 1 });
+    const activity = makeActivityState([allKinds[0]]);
+    const onCopyText = vi.fn();
+    const view = render(<ActivityUiCacheProvider><Timeline task={task} activity={activity} onCopyText={onCopyText} initialFilter="all" /></ActivityUiCacheProvider>);
+    expect(screen.getByText("Planning the patch")).toBeTruthy();
+    view.rerender(<ActivityUiCacheProvider><Timeline task={task} activity={activity} rounds={[]} onCopyText={onCopyText} initialFilter="all" /></ActivityUiCacheProvider>);
+    expect(screen.getByText("Planning the patch")).toBeTruthy();
+  });
+
+  it("re-renders when the activity state or task changes", () => {
+    const task = makeTaskRecord("memo-change", { status: "running", activityCount: 1 });
+    const first = makeActivityState([allKinds[0]]);
+    const second = makeActivityState([allKinds[0], allKinds[1]]);
+    const view = render(<ActivityUiCacheProvider><Timeline task={task} activity={first} onCopyText={vi.fn()} initialFilter="all" /></ActivityUiCacheProvider>);
+    expect(screen.getByText("Planning the patch")).toBeTruthy();
+    view.rerender(<ActivityUiCacheProvider><Timeline task={task} activity={second} onCopyText={vi.fn()} initialFilter="all" /></ActivityUiCacheProvider>);
+    expect(screen.getByText(/cargo test/)).toBeTruthy();
+  });
+});

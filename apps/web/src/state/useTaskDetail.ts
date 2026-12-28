@@ -19,6 +19,7 @@ import type { RefObject } from "react";
 import { HubApiError, isAbortError } from "../api/http";
 import type { HubClient } from "../api/client";
 import type { SnapshotTaskSummary, TaskRecord, TaskTreeResponse } from "../api/types";
+import { sameJson } from "./sameJson";
 
 interface UseTaskDetailOptions {
   /** The current session client; `null` while no Hub session exists. */
@@ -122,7 +123,9 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         if (task === null) {
           throw new HubApiError(404, "NotFound", "this Task is not readable in full");
         }
-        setSelectedTask(task);
+        // Burst-driven refreshes re-decode the same record; keep its identity when the
+        // content is unchanged so memoized detail views do not re-render for nothing.
+        setSelectedTask((current) => (current !== null && sameJson(current, task) ? current : task));
         transportErrorRef.current = false;
         setDetailError(null);
         // An invalidation that cannot change hierarchy only needs the record,
@@ -149,15 +152,17 @@ export function useTaskDetail(options: UseTaskDetailOptions) {
         if (!isCurrent()) {
           return;
         }
+        let nextTree: TaskTreeResponse & { childSummaries?: SnapshotTaskSummary[] };
         if (tree.truncated) {
           // Preserve the tree's truncation notice. A direct child page can fill
           // the visible relations even if the root walk stopped before this branch.
           const children = await client.readTaskSummaries(task.id, controller.signal);
           if (!isCurrent()) return;
-          setSelectedTree({ ...tree, childSummaries: children.tasks });
+          nextTree = { ...tree, childSummaries: children.tasks };
         } else {
-          setSelectedTree(tree);
+          nextTree = tree;
         }
+        setSelectedTree((current) => (current !== null && sameJson(current, nextTree) ? current : nextTree));
         treeLoadedForRef.current = taskId;
         setDetailError(null);
       } catch (loadError) {

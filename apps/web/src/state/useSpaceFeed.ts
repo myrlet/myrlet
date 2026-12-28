@@ -11,6 +11,7 @@ const empty = { messages: [] as SpaceMessage[], cursor: null as string | null, e
 export function useSpaceFeed(client: HubClient | null, space: string | undefined, connected: boolean, revision: number, open: boolean) {
   const [page, setPage] = useState({ ...empty, client, space });
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const request = useRef<{ controller: AbortController; posted: boolean } | null>(null);
   const current = page.client === client && page.space === space ? page : empty;
   const [arrivals, setArrivals] = useState<SpaceMessage[]>([]);
@@ -48,12 +49,18 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
     if (request.current) request.current.posted = true;
     applyPage(rows);
   }, [applyPage, visit, current.unavailable]);
-  const load = useCallback(async (before: string | null = null) => {
+  const changeBusy = useCallback((next: boolean) => {
+    if (busyRef.current === next) return;
+    busyRef.current = next;
+    setBusy(next);
+  }, []);
+  const load = useCallback(async (before: string | null = null, silent = false) => {
     if (!client?.listSpaceMessages || !space || request.current || !connected || active.current !== visit) return;
     const controller = new AbortController();
     const read = { controller, posted: false };
     request.current = read;
-    setBusy(true);
+    // A background poll keeps the reader quiet unless the user is explicitly paging.
+    if (!silent || before) changeBusy(true);
     try {
       // An empty or disjoint head sampled before a POST would erase its receipt.
       // Keep the confirmed rows and repeat that head, not a history continuation.
@@ -76,18 +83,22 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
       setPage(prev => ({ ...(unavailable || prev.space !== space || prev.client !== client ? empty : prev), client, space, unavailable,
         error: unavailable ? "Space Chat is unavailable for this Space or account." : describeHubError(err, "Could not load Space Chat.") }));
     } finally {
-      if (request.current === read) { request.current = null; setBusy(false); }
+      if (request.current === read) { request.current = null; changeBusy(false); }
     }
-  }, [client, space, connected, applyPage, visit, current.unavailable]);
+  }, [client, space, connected, applyPage, visit, current.unavailable, changeBusy]);
   useEffect(() => {
     seen.current = null;
+    busyRef.current = false;
     setBusy(false);
     setArrivals([]);
     setPage({ ...empty, client, space });
   }, [client, space]);
   useEffect(() => {
     if (!connected || !space) return;
-    const poll = () => { if (!document.hidden && !current.unavailable) void load(); };
+    // Steady head polls stay silent; explicit load/refresh and history paging announce busy.
+    const poll = () => {
+      if (!document.hidden && !current.unavailable) void load(null, true);
+    };
     poll();
     const timer = window.setInterval(poll, open ? 5000 : 30000);
     document.addEventListener("visibilitychange", poll);
@@ -95,10 +106,27 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", poll);
     };
-  }, [connected, space, revision, open, current.unavailable, load]);
+  }, [connected, space, open, current.unavailable, load]);
+  // An Inbox revision asks for one extra head read without rebuilding the poll interval
+  // or re-registering the visibility listener on every burst of messages.
+  const seenRevision = useRef(revision);
   useEffect(() => {
-    if (!connected) setBusy(false);
+    if (seenRevision.current === revision) return;
+    seenRevision.current = revision;
+    if (!connected || !space || document.hidden || current.unavailable) return;
+    void load(null, true);
+  }, [revision, connected, space, current.unavailable, load]);
+  useEffect(() => {
+    if (!connected) {
+      busyRef.current = false;
+      setBusy(false);
+    }
     return () => { request.current?.controller.abort(); request.current = null; };
   }, [load, connected]);
-  return { ...current, connected, load, busy, merge, arrivals };
+  // Keep the returned slice stable across unrelated renders so memoized readers
+  // (Dispatch provider, drawer workbench) do not invalidate on every parent commit.
+  return useMemo(
+    () => ({ ...current, connected, load, busy, merge, arrivals }),
+    [current, connected, load, busy, merge, arrivals],
+  );
 }
