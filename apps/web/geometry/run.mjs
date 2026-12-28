@@ -39,7 +39,7 @@ async function run() {
     width: { type: 'string' }, zoom: { type: 'string' }, theme: { type: 'string' }, group: { type: 'string' }, help: { type: 'boolean' },
   } });
   const groups = ['home', 'lanes', 'settings', 'chat', 'documents', 'inbox', 'task', 'relations', 'density', 'map', 'workers', 'spans',
-    'extremes', 'interrupt', 'duty', 'scope', 'filtered', 'micro', 'long', 'restore', 'empty', 'access', 'reader'];
+    'extremes', 'interrupt', 'duty', 'scope', 'filtered', 'micro', 'long', 'restore', 'empty', 'access', 'reader', 'admin'];
   if (values.help) {
     console.log(`npm run test:geometry [-- --width 1920|1440|768|390 --zoom .9|1.1|1.25 --theme light|dark --group NAME]
 --zoom models the effective CSS viewport and DPR, not browser chrome or pinch zoom.
@@ -56,7 +56,7 @@ Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environme
   const widths = [1920, 1440, 768, 390].filter(w => !values.width || String(w) === values.width);
   const themes = ['light', 'dark'].filter(t => !values.theme || t === values.theme);
   if (!widths.length || !themes.length) throw new Error('Expected --width 1920|1440|768|390 and --theme light|dark');
-  const files = ['scenes.js', 'inspection.js', 'resilience.js'];
+  const files = ['scenes.js', 'inspection.js', 'resilience.js', 'admin-scenes.js'];
   const script = (await Promise.all(files.map(file => readFile(new URL(file, import.meta.url), 'utf8')))).join('\n');
   await ego('skill');
   const server = await preview();
@@ -75,7 +75,7 @@ Exit 0: passed; 1: scenario failed or blocked; 2: invalid arguments or environme
       const line = output.split('\n').find(line => line.startsWith('GEOMETRY '));
       if (!line) throw new Error(`Missing Ego result for ${label}: ${output.slice(-400)}`);
       const result = JSON.parse(line.slice('GEOMETRY '.length));
-      if (!result.total || (!run.group && result.total !== 94) || (run.group === 'long' && result.total !== 5)) {
+      if (!result.total || (!run.group && result.total !== 111) || (run.group === 'long' && result.total !== 5)) {
         throw new Error(`${label} incomplete scenario manifest: ${result.total}`);
       }
       console.log(`${label}: ${result.passed}/${result.total} scenes, ${result.checks} checks`);
