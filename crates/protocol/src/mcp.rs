@@ -5,46 +5,11 @@
 //! transport: stdio reuses the CLI's Hub client, while the Hub executes in-process subject
 //! to `mcp.mode`.
 
-use std::sync::OnceLock;
+mod catalog;
+mod frames;
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-/// Both transports forward only complete catalog occurrences, never same-name cache
-/// invalidations. An explicit Hub resync has its own envelope rather than an occurrence.
-pub fn mcp_notification_frame(event: &crate::HubStreamEvent, gap: bool) -> Option<Value> {
-    let payload = &event.payload;
-    let mut data = if event.kind == crate::EVENT_RESYNC_REQUIRED {
-        serde_json::json!({
-            "eventId": payload.get("eventId"),
-            "name": crate::EVENT_RESYNC_REQUIRED,
-            "timestamp": crate::format_rfc3339_utc(event.created_at_ms),
-            "data": payload,
-            "resyncRequired": true,
-        })
-    } else {
-        let name = crate::EventName::parse(&event.kind)?.as_str();
-        let id = payload.get("eventId")?.as_str()?;
-        let timestamp = payload.get("timestamp")?.as_str()?;
-        if id.is_empty() || timestamp.is_empty() || payload.get("name")?.as_str()? != name {
-            return None;
-        }
-        serde_json::json!({
-            "eventId": id,
-            "name": name,
-            "timestamp": timestamp,
-            "data": payload.get("data")?.as_object()?,
-        })
-    };
-    if gap {
-        data["resyncRequired"] = Value::Bool(true);
-    }
-    Some(serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/message",
-        "params": { "level": "info", "logger": "myrlet", "data": data },
-    }))
-}
+pub use catalog::*;
+pub use frames::mcp_notification_frame;
 
 /// Latest MCP protocol revision supported by both stdio and Remote MCP.
 pub const MCP_LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -53,96 +18,43 @@ pub const MCP_LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
 /// negotiation.
 pub const MCP_SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2024-11-05", "2025-03-26", "2025-06-18"];
 
-/// Hub-hosted Remote MCP capability mode (`mcp.mode` in `hub.yaml`).
-///
-/// Modes are ordered: `ReadOnly < LightActions < Full`. A mode exposes every tool whose
-/// minimum required mode it meets.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum McpMode {
-    #[default]
-    ReadOnly,
-    LightActions,
-    Full,
-}
-
-impl McpMode {
-    /// Canonical `hub.yaml` and error-message token.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ReadOnly => "read_only",
-            Self::LightActions => "light_actions",
-            Self::Full => "full",
-        }
-    }
-
-    /// Parse the canonical `hub.yaml` token; anything else is refused.
-    pub fn parse(raw: &str) -> Option<Self> {
-        match raw {
-            "read_only" => Some(Self::ReadOnly),
-            "light_actions" => Some(Self::LightActions),
-            "full" => Some(Self::Full),
-            _ => None,
-        }
-    }
-
-    /// Whether this mode exposes `tool`.
-    pub fn allows(self, tool: &str) -> bool {
-        mcp_tool_mode(tool).is_some_and(|required| required <= self)
-    }
-}
-
-/// One MCP tool name with its single source of mode and caller classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpTool {
-    ListTasks,
-    ShowTask,
-    SubmitTask,
-    AppendTask,
-    CloseTask,
-    CancelTask,
-    RetryTask,
-    ChatPost,
-    ChatList,
-    ListMessages,
-    AnswerMessage,
-    ShowDoc,
-    UpdateDoc,
-    WatchAttention,
-    Stats,
-    ListWorkers,
-    ListRoles,
-    OwnerBrief,
-    ClaimTask,
-    ReportProgress,
-    ReportResult,
-    RegisterLink,
-    SettleTask,
-}
-
-/// One MCP tool's single definition: its catalog name, Hub mode, and caller class.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ToolDef {
-    tool: McpTool,
-    name: &'static str,
-    mode: McpMode,
-    worker_only: bool,
-}
-
-/// The one ordered tool table: `TOOLS_JSON` mirrors this list for wire schemas and
-/// annotations, and every Rust classification derives from it.
+// Keep tool names and authorization metadata exhaustive without fallback values or
+// a second lookup. The wire schemas below follow this same order.
 macro_rules! tool_defs {
     ($(($tool:ident, $name:literal, $mode:ident, $worker:literal)),* $(,)?) => {
-        &[$(ToolDef {
-            tool: McpTool::$tool,
-            name: $name,
-            mode: McpMode::$mode,
-            worker_only: $worker,
-        }),*]
+        /// One MCP tool name with its single source of mode and caller classification.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum McpTool { $($tool,)* }
+
+        impl McpTool {
+            /// Every tool in catalog order.
+            pub fn all() -> impl Iterator<Item = Self> {
+                [$(Self::$tool,)*].into_iter()
+            }
+
+            pub fn parse(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(Self::$tool),)*
+                    _ => None,
+                }
+            }
+
+            pub fn name(self) -> &'static str {
+                match self { $(Self::$tool => $name,)* }
+            }
+
+            pub fn mode(self) -> McpMode {
+                match self { $(Self::$tool => McpMode::$mode,)* }
+            }
+
+            pub fn worker_only(self) -> bool {
+                match self { $(Self::$tool => $worker,)* }
+            }
+        }
     };
 }
 
-const TOOL_DEFS: &[ToolDef] = tool_defs![
+tool_defs![
     (ListTasks, "myrlet_list_tasks", ReadOnly, false),
     (ShowTask, "myrlet_show_task", ReadOnly, false),
     (SubmitTask, "myrlet_submit_task", Full, false),
@@ -168,79 +80,7 @@ const TOOL_DEFS: &[ToolDef] = tool_defs![
     (SettleTask, "myrlet_settle_task", Full, true),
 ];
 
-impl McpTool {
-    /// Every tool in catalog order.
-    pub fn all() -> impl Iterator<Item = Self> {
-        TOOL_DEFS.iter().map(|def| def.tool)
-    }
-
-    fn definition(self) -> &'static ToolDef {
-        TOOL_DEFS
-            .iter()
-            .find(|def| def.tool == self)
-            .expect("every McpTool has one ToolDef")
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        TOOL_DEFS
-            .iter()
-            .find(|def| def.name == name)
-            .map(|def| def.tool)
-    }
-
-    pub fn name(self) -> &'static str {
-        self.definition().name
-    }
-
-    pub fn mode(self) -> McpMode {
-        self.definition().mode
-    }
-
-    pub fn worker_only(self) -> bool {
-        self.definition().worker_only
-    }
-}
-
-/// The complete MCP tool catalog, including standard tool annotations.
-pub fn mcp_tools() -> &'static [Value] {
-    static TOOLS: OnceLock<Vec<Value>> = OnceLock::new();
-    TOOLS.get_or_init(|| {
-        serde_json::from_str(TOOLS_JSON).expect("the embedded MCP tool schema must be valid JSON")
-    })
-}
-
-/// Whether the catalog exposes `name`.
-pub fn mcp_tool_exists(name: &str) -> bool {
-    McpTool::parse(name).is_some()
-}
-
-/// The minimum Hub mode needed to expose `name`, or `None` for an unknown tool.
-pub fn mcp_tool_mode(name: &str) -> Option<McpMode> {
-    McpTool::parse(name).map(McpTool::mode)
-}
-
-/// Whether `name` is a Worker-execution tool that requires an authenticated Worker
-/// credential rather than an Admin or OAuth subject.
-pub fn mcp_worker_tool(name: &str) -> bool {
-    McpTool::parse(name).is_some_and(McpTool::worker_only)
-}
-
-/// The subset of tools visible in `mode` to one caller class.
-pub fn mcp_tools_for_caller(mode: McpMode, worker: bool) -> Vec<&'static Value> {
-    mcp_tools()
-        .iter()
-        .filter(|tool| {
-            tool.get("name")
-                .and_then(Value::as_str)
-                .and_then(McpTool::parse)
-                .is_some_and(|tool| {
-                    let def = tool.definition();
-                    def.worker_only == worker && def.mode <= mode
-                })
-        })
-        .collect()
-}
-
+// Documentation contracts read both the table and this schema from mcp.rs.
 const TOOLS_JSON: &str = r#"[
   {
     "name": "myrlet_list_tasks",
@@ -606,155 +446,4 @@ const TOOLS_JSON: &str = r#"[
 ]"#;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn catalog_and_tool_enum_stay_in_sync() {
-        let catalog: Vec<_> = mcp_tools()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        let enum_names: Vec<_> = McpTool::all().map(McpTool::name).collect();
-        assert_eq!(catalog, enum_names);
-        for tool in McpTool::all() {
-            assert_eq!(McpTool::parse(tool.name()), Some(tool));
-        }
-    }
-
-    #[test]
-    fn chat_post_describes_passive_and_active_delivery() {
-        let post = mcp_tools()
-            .iter()
-            .find(|tool| tool["name"] == McpTool::ChatPost.name())
-            .unwrap();
-        let description = post["description"].as_str().unwrap();
-        assert!(description.contains("omit mentions"));
-        assert!(description.contains("start a new Round on an idle Task"));
-    }
-
-    #[test]
-    fn every_tool_has_all_standard_annotations() {
-        for tool in mcp_tools() {
-            let name = tool["name"].as_str().unwrap();
-            let annotations = tool["annotations"].as_object().unwrap();
-            for key in [
-                "readOnlyHint",
-                "destructiveHint",
-                "idempotentHint",
-                "openWorldHint",
-            ] {
-                assert!(
-                    annotations.get(key).is_some_and(Value::is_boolean),
-                    "{name} is missing boolean {key}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn mode_classification_covers_every_tool_once() {
-        for tool in mcp_tools() {
-            let name = tool["name"].as_str().unwrap();
-            assert!(mcp_tool_mode(name).is_some(), "{name} has no mode");
-        }
-        assert_eq!(
-            mcp_tools_for_caller(McpMode::ReadOnly, false)
-                .iter()
-                .filter(|tool| tool["annotations"]["readOnlyHint"] != Value::Bool(true))
-                .count(),
-            0,
-            "read_only must expose only readOnlyHint tools"
-        );
-        assert!(!McpMode::ReadOnly.allows("myrlet_append_task"));
-        assert!(McpMode::LightActions.allows("myrlet_append_task"));
-        assert!(!McpMode::LightActions.allows("myrlet_submit_task"));
-        assert!(McpMode::Full.allows("myrlet_submit_task"));
-        assert_eq!(McpMode::parse("read_only"), Some(McpMode::ReadOnly));
-        assert_eq!(McpMode::parse("light_actions"), Some(McpMode::LightActions));
-        assert_eq!(McpMode::parse("full"), Some(McpMode::Full));
-        assert_eq!(McpMode::parse("admin"), None);
-    }
-
-    #[test]
-    fn report_progress_requires_progress_in_the_shared_schema() {
-        let tool = mcp_tools()
-            .iter()
-            .find(|tool| tool["name"] == "myrlet_report_progress")
-            .expect("report_progress tool");
-        assert_eq!(
-            tool["inputSchema"]["required"],
-            serde_json::json!(["task_id", "progress"])
-        );
-    }
-
-    #[test]
-    fn read_only_mode_matches_the_documented_admin_catalog() {
-        let names: Vec<_> = mcp_tools_for_caller(McpMode::ReadOnly, false)
-            .into_iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "myrlet_list_tasks",
-                "myrlet_show_task",
-                "myrlet_chat_list",
-                "myrlet_list_messages",
-                "myrlet_show_doc",
-                "myrlet_watch_attention",
-                "myrlet_stats",
-                "myrlet_list_workers",
-                "myrlet_list_roles",
-                "myrlet_owner_brief",
-            ]
-        );
-    }
-
-    #[test]
-    fn caller_visibility_splits_worker_and_admin_catalogs() {
-        let admin: Vec<_> = mcp_tools_for_caller(McpMode::Full, false)
-            .into_iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        let worker: Vec<_> = mcp_tools_for_caller(McpMode::Full, true)
-            .into_iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        assert!(admin.contains(&"myrlet_list_tasks"));
-        assert!(!admin.contains(&"myrlet_claim_task"));
-        assert_eq!(
-            worker,
-            vec![
-                "myrlet_claim_task",
-                "myrlet_report_progress",
-                "myrlet_report_result",
-                "myrlet_register_link",
-                "myrlet_settle_task",
-            ]
-        );
-        assert!(mcp_tools_for_caller(McpMode::ReadOnly, true).is_empty());
-        assert!(!mcp_tools_for_caller(McpMode::LightActions, true)
-            .iter()
-            .any(|tool| tool["name"] == "myrlet_claim_task"));
-    }
-
-    #[test]
-    fn report_progress_requires_inline_progress() {
-        let tool = mcp_tools()
-            .iter()
-            .find(|tool| tool["name"] == "myrlet_report_progress")
-            .expect("report_progress tool");
-        let required: Vec<_> = tool["inputSchema"]["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|value| value.as_str().unwrap())
-            .collect();
-        assert_eq!(required, vec!["task_id", "progress"]);
-        assert!(tool["description"]
-            .as_str()
-            .unwrap()
-            .contains("inline progress step array is required"));
-    }
-}
+mod tests;
