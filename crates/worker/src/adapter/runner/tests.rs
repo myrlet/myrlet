@@ -233,6 +233,71 @@ async fn a_clear_group_probe_returns_promptly_from_the_shim_watcher_settle() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shim_natural_exit_with_live_group_stays_unresolved_without_handling_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut live_child, identity, live_ref) = spawn_adopted_group("exec sleep 30");
+    let ready = serde_json::json!({
+        "ok": true,
+        "status": {
+            "alive": true,
+            "pgid": identity.pgid,
+            "executionRef": live_ref.as_str(),
+        }
+    });
+    let shim = dir.path().join("fake-shim");
+    std::fs::write(&shim, format!("#!/bin/sh\nprintf '%s\\n' '{ready}'\n")).unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let task_dir = dir.path().join("task");
+    std::fs::create_dir(&task_dir).unwrap();
+    let stdout = task_dir.join("events.jsonl");
+    let stderr = task_dir.join("stderr.log");
+    let spec = super::SpawnSpec {
+        program: std::path::Path::new("/bin/true"),
+        args: &[],
+        stdin: super::StdinMode::Control,
+        current_dir: Some(&task_dir),
+        stdout_path: &stdout,
+        stderr_path: &stderr,
+        timeout: None,
+        hub_url: None,
+        hub_ca_file: None,
+    };
+    let runner = super::ProcessRunner::with_shim(super::ShimProgram::Binary(shim));
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let mut spawned = runner
+        .spawn("test", &TaskId::new("GZE2H5K8HSPRRXDP").unwrap(), spec, tx)
+        .await
+        .expect("fake shim reports a live Harness");
+    assert_eq!(spawned.execution_ref, live_ref);
+    let phase = tokio::time::timeout(
+        Duration::from_secs(5),
+        spawned.phase.wait_for(|phase| {
+            matches!(
+                *phase,
+                super::ExecutionPhase::Ended | super::ExecutionPhase::Unresolved
+            )
+        }),
+    )
+    .await
+    .expect("the watcher finishes without hanging")
+    .expect("the phase channel stays open");
+    assert_eq!(
+        *phase,
+        super::ExecutionPhase::Unresolved,
+        "a live process group must not report Ended"
+    );
+    assert!(
+        rx.try_recv().is_err(),
+        "a live process group must not report HandlingEnded"
+    );
+    // SAFETY: negative pid targets only the isolated process group this test spawned.
+    unsafe {
+        libc::kill(-identity.pgid, libc::SIGKILL);
+    }
+    let _ = live_child.wait().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel_with_an_unprovable_live_group_returns_unconfirmed_without_hanging() {
     let dir = tempfile::tempdir().unwrap();
     let client = ShimClient::new(dir.path().join("missing.sock"));
