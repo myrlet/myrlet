@@ -74,23 +74,54 @@ const IO_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
 
 async fn handle_connection(mut stream: UnixStream, state: &HubState) -> std::io::Result<()> {
     let mut line = Vec::new();
-    let mut reader = BufReader::new(&mut stream).take(MAX_LOCAL_ADMIN_REPLY_BYTES as u64);
-    tokio::time::timeout(IO_BOUND, reader.read_until(b'\n', &mut line)).await??;
-    let reply = match std::str::from_utf8(&line)
+    {
+        // Drop the reader before writing so the buffered borrow of `stream` ends.
+        let mut reader = BufReader::new(&mut stream).take(MAX_LOCAL_ADMIN_REPLY_BYTES as u64);
+        tokio::time::timeout(IO_BOUND, reader.read_until(b'\n', &mut line)).await??;
+    }
+    let bytes = match std::str::from_utf8(&line)
         .ok()
         .filter(|line| line.ends_with('\n'))
         .and_then(|line| parse_local_admin_request(line).ok())
     {
-        Some(command) => run_command(state.clone(), command).await,
-        None => LocalAdminReply::refused(
+        Some(command) => {
+            let reply = run_command(state.clone(), command.clone()).await;
+            reply_line(&reply, &command)?
+        }
+        None => reply_line(
+            &LocalAdminReply::refused(
+                &LocalAdminCommand::CredentialsList,
+                "the local request could not be decoded",
+            ),
             &LocalAdminCommand::CredentialsList,
-            "the local request could not be decoded",
-        ),
+        )?,
     };
-    let mut bytes = encode_local_admin_reply(&reply).map_err(std::io::Error::other)?;
-    bytes.push(b'\n');
     tokio::time::timeout(IO_BOUND, stream.write_all(&bytes)).await??;
     Ok(())
+}
+
+/// Encode one reply as a single line. A reply over the byte bound (for example a very long
+/// credential list) becomes a short refusal instead of dropping the socket with no line,
+/// which the CLI would report as an empty peer rejection.
+fn reply_line(reply: &LocalAdminReply, command: &LocalAdminCommand) -> std::io::Result<Vec<u8>> {
+    let encoded = match encode_local_admin_reply(reply) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::warn!(
+                operation = command.kind(),
+                %error,
+                "local Root reply could not be encoded within its bound"
+            );
+            encode_local_admin_reply(&LocalAdminReply::refused(
+                command,
+                "the local reply exceeded its size limit",
+            ))
+            .map_err(std::io::Error::other)?
+        }
+    };
+    let mut bytes = encoded;
+    bytes.push(b'\n');
+    Ok(bytes)
 }
 
 /// Run one Local Root command, mapping any store failure to a refused reply that names the
@@ -146,6 +177,25 @@ pub fn remove_socket(home: &protocol::MyrletHome) {
 mod tests {
     use super::*;
     use protocol::MyrletHome;
+
+    #[test]
+    fn an_oversized_reply_is_a_short_refusal_instead_of_an_empty_close() {
+        let command = LocalAdminCommand::CredentialsList;
+        let reply = LocalAdminReply {
+            message: "x".repeat(MAX_LOCAL_ADMIN_REPLY_BYTES + 1),
+            ..LocalAdminReply::ok(&command, "")
+        };
+        let line = reply_line(&reply, &command).unwrap();
+        assert!(line.ends_with(b"\n"));
+        assert!(line.len() <= MAX_LOCAL_ADMIN_REPLY_BYTES + 1);
+        let parsed: serde_json::Value = serde_json::from_slice(&line[..line.len() - 1]).unwrap();
+        assert_eq!(parsed["ok"], false);
+        assert_eq!(parsed["operation"], "credentials_list");
+        assert_eq!(
+            parsed["message"], "the local reply exceeded its size limit",
+            "the oversized body must not be copied into the refusal"
+        );
+    }
 
     #[tokio::test]
     async fn an_incomplete_request_releases_the_recovery_socket() {

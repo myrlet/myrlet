@@ -152,10 +152,14 @@ pub(super) async fn handle_frame(
         Dispatched::Close => FrameOutcome::Close,
         Dispatched::ProtocolError(reason) => FrameOutcome::ProtocolError(reason),
         Dispatched::Reply { kind, payload } => {
-            if let Some(frame) = build_hub_frame(kind, worker_id, now, payload) {
-                if !send_message(socket, Message::Text(frame), deadline).await {
-                    return FrameOutcome::Close;
-                }
+            // Encoding failure must not count as an accepted frame: that would refresh the
+            // lease without the Worker ever seeing the ack.
+            let Some(frame) = build_hub_frame(kind, worker_id, now, payload) else {
+                tracing::warn!(%worker_id, "hub frame could not be encoded");
+                return FrameOutcome::Close;
+            };
+            if !send_message(socket, Message::Text(frame), deadline).await {
+                return FrameOutcome::Close;
             }
             FrameOutcome::Accepted
         }

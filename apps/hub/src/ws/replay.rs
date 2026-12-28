@@ -32,6 +32,8 @@ pub(super) enum ReplayError {
     Socket(#[from] axum::Error),
     #[error("cancel replay exceeded its write bound")]
     TimedOut,
+    #[error("cancel replay frame could not be encoded")]
+    Encode,
 }
 
 /// Why a replay stopped.
@@ -154,10 +156,12 @@ where
                 return Ok(ReplayOutcome::Superseded);
             }
             let payload = TaskCancelPayload { task_id, reason };
+            // Skipping an unencodable frame would admit the session with that cancellation
+            // undelivered. Fail closed so `worker.hello` retries it.
             let Some(frame) =
                 build_hub_frame(WorkerWireKind::TaskCancel, worker_id, now_ms(), payload)
             else {
-                continue;
+                return Err(ReplayError::Encode);
             };
             super::write_message(socket, Message::Text(frame)).await?;
         }
@@ -467,6 +471,51 @@ mod replay_tests {
         .expect("blocked send must release the session");
         assert!(!sent);
         assert_eq!(gate.frames(), 0);
+    }
+
+    /// A socket error is not success: the session must close and the next hello retries.
+    #[tokio::test]
+    async fn a_socket_write_error_fails_the_replay() {
+        let (_home, state) = replay_state();
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
+        let rx = install(&state, &worker, "conn_replay");
+        let ids = seed_cancels(&state, 1).await;
+
+        struct FailingSink;
+        impl Sink<Message> for FailingSink {
+            type Error = axum::Error;
+
+            fn poll_ready(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn start_send(self: Pin<&mut Self>, _item: Message) -> Result<(), Self::Error> {
+                Err(axum::Error::new(std::io::Error::other("broken pipe")))
+            }
+
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+
+            fn poll_close(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let error = replay_cancels(&state, &worker, "conn_replay", &rx, ids, &mut FailingSink)
+            .await
+            .err()
+            .expect("a socket failure must not report success");
+        assert!(matches!(error, ReplayError::Socket(_)), "{error}");
     }
 
     #[tokio::test]

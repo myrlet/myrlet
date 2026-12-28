@@ -13,12 +13,16 @@ use store::schedules::DueScheduleCursor;
 /// How often the retention sweep runs while the Hub is serving.
 const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
-/// One supervised Hub task owns both timers. Each first tick runs immediately.
+/// One supervised Hub task owns both timers.
+///
+/// Both are due immediately at startup. The due scan is preferred when they are ready
+/// together, so the first schedule release is not stuck behind retention. A retention
+/// deadline that arrives during a slow due backlog runs after the current page, so the
+/// sweep cannot be skipped either. Retention stays on this task: the single SQLite writer
+/// already serializes it with firing.
 pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(MAINTENANCE_INTERVAL);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut due = tokio::time::interval(Duration::from_secs(1));
         due.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut shutdown = state.shutdown_signal();
@@ -26,26 +30,57 @@ pub fn spawn_maintenance(state: &HubState) -> JoinHandle<()> {
         // failing earliest Schedule cannot starve later due work. The cursor is not
         // durable: a restart simply starts a fresh pass.
         let mut due_cursor: Option<DueScheduleCursor> = None;
+        // `Instant::now` makes the first sweep due immediately, after the first due page.
+        let mut next_retention = tokio::time::Instant::now();
         let artifacts_root = state.config.home.hub_artifacts_dir();
         let archives_root = state.config.home.hub_archives_dir();
         while !state.is_shutting_down() {
             tokio::select! {
                 biased;
                 _ = shutdown.changed() => break,
-                _ = ticker.tick() => {},
                 _ = due.tick() => {
+                    #[cfg(test)]
+                    note_maintenance("due");
                     release_due(&state, &mut due_cursor).await;
-                    continue;
+                    sweep_retention_if_due(
+                        &state,
+                        &mut next_retention,
+                        &artifacts_root,
+                        &archives_root,
+                    )
+                    .await;
                 }
-            }
-            if state.is_shutting_down() {
-                return;
-            }
-            if let Err(error) = run_retention_sweep(&state, &artifacts_root, &archives_root).await {
-                tracing::warn!(%error, "retention sweep failed");
+                _ = tokio::time::sleep_until(next_retention) => {
+                    sweep_retention_if_due(
+                        &state,
+                        &mut next_retention,
+                        &artifacts_root,
+                        &archives_root,
+                    )
+                    .await;
+                }
             }
         }
     })
+}
+
+/// Run one retention sweep when its deadline has arrived, then schedule the next one
+/// `MAINTENANCE_INTERVAL` after this attempt (delay, not a catch-up burst).
+async fn sweep_retention_if_due(
+    state: &HubState,
+    next_retention: &mut tokio::time::Instant,
+    artifacts_root: &std::path::Path,
+    archives_root: &std::path::Path,
+) {
+    if tokio::time::Instant::now() < *next_retention || state.is_shutting_down() {
+        return;
+    }
+    #[cfg(test)]
+    note_maintenance("retention");
+    if let Err(error) = run_retention_sweep(state, artifacts_root, archives_root).await {
+        tracing::warn!(%error, "retention sweep failed");
+    }
+    *next_retention = tokio::time::Instant::now() + MAINTENANCE_INTERVAL;
 }
 
 /// Run one retention sweep. A runtime-settings read failure skips only the archive file
@@ -117,10 +152,55 @@ async fn release_due(state: &HubState, cursor: &mut Option<DueScheduleCursor>) {
 }
 
 #[cfg(test)]
+fn note_maintenance(phase: &'static str) {
+    MAINTENANCE_PHASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(phase);
+}
+
+#[cfg(test)]
+static MAINTENANCE_PHASES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::HubConfig;
     use std::sync::Arc;
+
+    /// Both timers are due at startup. Retention used to win the biased select, so the first
+    /// schedule pass waited for a full sweep.
+    #[tokio::test]
+    async fn startup_runs_the_due_scan_before_the_retention_sweep() {
+        {
+            let mut phases = MAINTENANCE_PHASES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            phases.clear();
+        }
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig::load(Some(home.path())).unwrap();
+        let state = HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()));
+        let handle = spawn_maintenance(&state);
+        let mut observed = Vec::new();
+        for _ in 0..1_000 {
+            observed = MAINTENANCE_PHASES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if observed.len() >= 2 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        state.begin_shutdown();
+        handle.await.unwrap();
+        assert_eq!(
+            observed.get(..2),
+            Some(["due", "retention"].as_slice()),
+            "startup order was {observed:?}"
+        );
+    }
 
     #[tokio::test]
     async fn runtime_settings_failure_skips_only_archive_retention() {
