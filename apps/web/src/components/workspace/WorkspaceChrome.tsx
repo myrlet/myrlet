@@ -1,17 +1,15 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
 import { IconButton } from "../../shared/ui/Button";
-import { GlidingPill } from "../../shared/ui/GlidingPill";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, CircleAlert, Cpu, GitBranch, Inbox, Layers, MessageSquare, Search, WifiOff, X } from "lucide-react";
+import { BookOpen, Cpu, Inbox, MessageSquare, Search, X } from "lucide-react";
 import { useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
-import { isWorkerOnline } from "../../model/workerPresence";
 import type { HubClient } from "../../api/client";
 import type { WorkerRecord, SecurityTrustSettings, SnapshotTaskSummary, TaskStatus, UpdateSecurityTrustRequest } from "../../api/types";
 import type { TaskPerspective } from "../../model/taskFilters";
-import { ALL_TASKS, type TaskSpaceSummary } from "../../model/taskSpaces";
+import type { TaskSpaceSummary } from "../../model/taskSpaces";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import type { WorkspaceProjection } from "../../model/workspaceMode";
 import type { Theme } from "../../state/useAppearance";
@@ -24,21 +22,15 @@ import { Kbd } from "../Kbd";
 import { SpacePicker } from "../SpacePicker";
 import { RunningNowPill } from "./RunningNowPill";
 import { TelemetryRibbon } from "./TelemetryRibbon";
-
-const FINDER_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
-
-const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
-  connected: "Hub live",
-  connecting: "Connecting…",
-  reconnecting: "Reconnecting…",
-  disconnected: "Disconnected",
-};
-
-/** Projection order is the tab order; Arrow keys wrap at each end. */
-const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: string }[] = [
-  { id: "topology", label: "Topology" },
-  { id: "workers", label: "By Worker" },
-];
+import { ProjectionSwitch } from "./ProjectionSwitch";
+import { WorkspaceNotices } from "./WorkspaceNotices";
+import {
+  FINDER_SHORTCUT,
+  PROJECTIONS,
+  fleetSummary,
+  nextProjectionId,
+  spaceScopeLabel,
+} from "./chromeFacts";
 
 export interface WorkspaceChromeProps {
   readonly client?: HubClient | null;
@@ -143,39 +135,23 @@ export function WorkspaceChrome({
   const workerSlotsActive = projection === "workers";
   const { tasks } = useDispatchFacts();
   const mix = slotMix(workers, tasks);
-  const onlineWorkerCount = workers.filter(isWorkerOnline).length;
-  const workerTotalLabel = `${onlineWorkerCount}/${workers.length}`;
-  const offlineCount = workers.filter(w => w.approval === "approved" && !w.online && !w.revoked).length;
-  const pendingWorkerCount = workers.filter((w) => !w.revoked && w.approval === "pending").length;
-  const slotLabel = mix.slots ? `${mix.occupied}/${mix.slots} slots occupied` : "Slot capacity unavailable";
-  const pendingLabel = pendingWorkerCount > 0 ? ` · ${pendingWorkerCount} pending approval` : "";
-  const workerTooltip = `${CONNECTION_LABELS[connection]} · ${workerTotalLabel} Workers online · ${slotLabel}${pendingLabel}${mix.slots ? ` · ${mix.label}` : ""}`;
+  const fleet = fleetSummary(workers, mix, connection);
   const nonHealthy = connection !== "connected";
-  const scope = currentSpace === ALL_TASKS ? "All Tasks"
-    : spaces.find(space => space.id === currentSpace)?.name ?? currentSpace ?? "No Space";
+  const scope = spaceScopeLabel(currentSpace, spaces);
 
   /* Roving tabindex: the selected tab is the only stop; Arrow keys move
      selection and focus together, Home/End jump to either end. */
   const projectionRefs = useRef(new Map<WorkspaceProjection, HTMLButtonElement>());
   const onProjectionKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (!isPlainKey(event)) return;
-    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
-    if (!keys.includes(event.key)) return;
+    const focused = PROJECTIONS.find(entry => projectionRefs.current.get(entry.id) === event.target)?.id ?? null;
+    const nextId = nextProjectionId(projection, focused, event.key);
+    if (nextId === null) return;
     event.preventDefault();
     // Keyboard focus can already be on the next tab while the previous
     // view transition is still waiting for its first frame.
-    const focused = PROJECTIONS.findIndex(entry => projectionRefs.current.get(entry.id) === event.target);
-    const currentIndex = focused >= 0 ? focused : PROJECTIONS.findIndex(entry => entry.id === projection);
-    const nextIndex =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? PROJECTIONS.length - 1
-          : (currentIndex + (event.key === "ArrowRight" ? 1 : -1) + PROJECTIONS.length) % PROJECTIONS.length;
-    const next = PROJECTIONS[nextIndex];
-    if (next === undefined) return;
-    onSelectProjection(next.id);
-    projectionRefs.current.get(next.id)?.focus();
+    onSelectProjection(nextId);
+    projectionRefs.current.get(nextId)?.focus();
   };
 
   return (
@@ -256,56 +232,14 @@ export function WorkspaceChrome({
           </div>
         )}
         </div>
-        <div
-          className="projection-switch"
-          role="tablist"
-          aria-label="Workspace projection"
-          data-active-projection={documentsOpen || historyOpen ? undefined : projection}
+        <ProjectionSwitch
+          projection={projection}
+          suppressed={documentsOpen || historyOpen}
+          workerTooltip={fleet.workerTooltip}
+          projectionRefs={projectionRefs}
+          onSelectProjection={onSelectProjection}
           onKeyDown={onProjectionKeyDown}
-        >
-          <GlidingPill activeKey={documentsOpen || historyOpen ? null : projection} />
-          <button
-            ref={(element) => {
-              if (element === null) projectionRefs.current.delete("topology");
-              else projectionRefs.current.set("topology", element);
-            }}
-            type="button"
-            role="tab"
-            id="projection-topology"
-            aria-controls="workspace-projection"
-            aria-label="Topology"
-            aria-selected={!documentsOpen && !historyOpen && projection === "topology"}
-            tabIndex={projection === "topology" ? 0 : -1}
-            className="projection-switch-btn"
-            title="Topology"
-            data-active={!documentsOpen && !historyOpen && projection === "topology"}
-            onClick={() => onSelectProjection("topology")}
-          >
-            <GitBranch size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span>Topology</span>
-          </button>
-          <button
-            ref={(element) => {
-              if (element === null) projectionRefs.current.delete("workers");
-              else projectionRefs.current.set("workers", element);
-            }}
-            type="button"
-            role="tab"
-            id="projection-workers"
-            aria-controls="workspace-projection"
-            aria-label="By Worker"
-            aria-selected={!documentsOpen && !historyOpen && projection === "workers"}
-            tabIndex={projection === "workers" ? 0 : -1}
-            className="projection-switch-btn"
-            title={workerTooltip}
-            aria-description={workerTooltip}
-            data-active={!documentsOpen && !historyOpen && projection === "workers"}
-            onClick={() => onSelectProjection("workers")}
-          >
-            <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
-            <span>By Worker</span>
-          </button>
-        </div>
+        />
         <div className="workspace-bar-right">
           <RunningNowPill tasks={scopedTasks} scope={scope} />
           <TelemetryRibbon
@@ -313,12 +247,10 @@ export function WorkspaceChrome({
             tasks={scopedTasks}
             scope={scope}
             stale={nonHealthy}
-            workerSummary={offlineCount && !nonHealthy
-              ? `${offlineCount} ${offlineCount === 1 ? "worker" : "workers"} offline`
-              : `Workers ${workerTotalLabel}`}
-            workerAriaSummary={`Workers ${workerTotalLabel}`}
-            workerState={nonHealthy ? "unknown" : onlineWorkerCount ? "online" : "offline"}
-            workerTooltip={workerTooltip}
+            workerSummary={fleet.workerSummary}
+            workerAriaSummary={fleet.workerAriaSummary}
+            workerState={fleet.workerState}
+            workerTooltip={fleet.workerTooltip}
             onManageWorkers={onToggleWorkers}
           />
           <div className="mode-switch" role="group" aria-label="Task list panel">
@@ -398,27 +330,12 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
-      {(nonHealthy || spacesError) && (
-        <div className="workspace-notices" role="status">
-          {nonHealthy && (
-            <span className="workspace-health" data-state={connection}>
-              <WifiOff size={13} aria-hidden />
-              {CONNECTION_LABELS[connection]} · Showing last known data
-              {connection === "disconnected" && onReconnect && (
-                <button type="button" className="bench-copy ml-2" onClick={onReconnect}>
-                  Reconnect
-                </button>
-              )}
-            </span>
-          )}
-          {spacesError && (
-            <span className="workspace-catalog-error" title={spacesError}>
-              <CircleAlert size={13} aria-hidden />
-              Space catalog unavailable. Showing Task Spaces.
-            </span>
-          )}
-        </div>
-      )}
+      <WorkspaceNotices
+        nonHealthy={nonHealthy}
+        connection={connection}
+        spacesError={spacesError}
+        onReconnect={onReconnect}
+      />
     </header>
   );
 }
