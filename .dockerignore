@@ -1,8 +1,9 @@
-# Keep the build context to what
-# `cargo build --release --locked -p hub -p worker -p myrlet`
-# needs — `Cargo.toml`, `Cargo.lock`, `crates/`, and `apps/` — plus `docker/` for
-# the all-in-one entrypoint. `apps/web/` stays included: the `web-builder` stage
-# compiles the built-in UI from source.
+# Keep the build context to what the release build needs: `Cargo.toml`,
+# `Cargo.lock`, the Rust workspace manifests and sources under `crates/` and
+# `apps/{hub,worker,cli}` (staged explicitly by the `source-builder` stage), the
+# `apps/web/` sources compiled by `web-builder`, and `docker/` for the all-in-one
+# entrypoint. `.ci-binaries/` stays in the context for the CI prebuilt stage and
+# is never copied into the source build.
 
 # Build output and toolchain state
 target/
@@ -19,9 +20,15 @@ apps/web/dist/
 .git/
 .github/
 
-# Docs and brand assets are never compiled into the binaries
+# Rust integration test trees and fixtures are not compiled into release binaries.
+crates/*/tests/
+apps/*/tests/
+
+# Docs, brand assets, site sources, and Agent Skills are never compiled into the binaries
 docs/
 assets/
+site/
+skills/
 *.md
 **/*.md
 
