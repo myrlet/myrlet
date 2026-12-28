@@ -9,6 +9,26 @@ use crate::activity::{
     bounded, first_string, message_event, string_field, ActivityEvent, ActivityStatus,
 };
 
+/// Activity text bound for one emitted message snapshot.
+const MAX_TEXT_BYTES: usize = 64 * 1024;
+/// Accumulated text up to this many bytes emits a running snapshot on every update: small
+/// messages stay responsive and the copy is cheap.
+const STREAM_SNAPSHOT_SMALL_BYTES: usize = 4 * 1024;
+/// Past the small-message bound, a running snapshot is emitted only when the accumulated
+/// text crosses a multiple of this step, instead of cloning the growing string on every
+/// delta. Sequence assignment collapses updates onto one item anyway.
+const STREAM_SNAPSHOT_STEP_BYTES: usize = 4 * 1024;
+
+/// Whether a running text snapshot should be emitted when accumulated text grows from
+/// `before` to `after` bytes. Once the text is past [`MAX_TEXT_BYTES`] every running snapshot
+/// would be truncated, so only the completion carries further content.
+pub(super) fn should_emit_snapshot(before: usize, after: usize) -> bool {
+    after <= STREAM_SNAPSHOT_SMALL_BYTES
+        || (before <= MAX_TEXT_BYTES
+            && (after > MAX_TEXT_BYTES
+                || before / STREAM_SNAPSHOT_STEP_BYTES != after / STREAM_SNAPSHOT_STEP_BYTES))
+}
+
 impl PiParser {
     pub(super) fn ensure_text_block(&mut self, index: usize) {
         let Some(message) = self.message.as_mut() else {
@@ -151,8 +171,11 @@ impl PiParser {
                     if *completed {
                         return;
                     }
+                    let before = current.len();
                     current.push_str(&text);
-                    snapshot = Some(current.clone());
+                    if should_emit_snapshot(before, current.len()) {
+                        snapshot = Some(current.clone());
+                    }
                 }
                 BlockState::Thinking { .. } => {}
                 BlockState::ToolCall => {}
@@ -164,11 +187,13 @@ impl PiParser {
                             completed: false,
                         };
                     } else if role == p::MessageRole::Assistant {
+                        if should_emit_snapshot(0, text.len()) {
+                            snapshot = Some(text.clone());
+                        }
                         *slot = BlockState::Text {
-                            text: text.clone(),
+                            text,
                             completed: false,
                         };
-                        snapshot = Some(text.clone());
                     }
                 }
             }
@@ -177,7 +202,7 @@ impl PiParser {
             emit_text_block(
                 key,
                 role,
-                bounded(text, 64 * 1024),
+                bounded(text, MAX_TEXT_BYTES),
                 ActivityStatus::Running,
                 timestamp_ms,
                 out,

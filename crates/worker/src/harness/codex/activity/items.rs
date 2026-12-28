@@ -17,6 +17,26 @@ use tools::{
 
 const MAX_TOOL_PROGRESS_BYTES: usize = 1024;
 
+/// Upper bound on one emitted Activity message snapshot.
+const MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
+/// Accumulated text up to this size emits a running snapshot on every delta: small messages
+/// stay responsive and the copy is cheap.
+const SNAPSHOT_SMALL_BYTES: usize = 4 * 1024;
+/// Past the small-message bound, a running snapshot is emitted only when the accumulated
+/// text crosses a multiple of this step instead of cloning the growing string on every
+/// delta. Sequence assignment collapses deltas onto one item anyway.
+const SNAPSHOT_STEP_BYTES: usize = 4 * 1024;
+
+/// Whether a running snapshot should be emitted when the accumulated text grows from
+/// `before` to `after` bytes. Once the text is past [`MAX_SNAPSHOT_BYTES`] every running
+/// snapshot would be truncated, so only the completion carries further content.
+fn should_emit_snapshot(before: usize, after: usize) -> bool {
+    after <= SNAPSHOT_SMALL_BYTES
+        || (before <= MAX_SNAPSHOT_BYTES
+            && (after > MAX_SNAPSHOT_BYTES
+                || before / SNAPSHOT_STEP_BYTES != after / SNAPSHOT_STEP_BYTES))
+}
+
 impl CodexParser {
     pub(super) fn append_agent_delta(
         &mut self,
@@ -37,15 +57,20 @@ impl CodexParser {
         let p::ActivityData::Message(data) = &mut event.data else {
             return;
         };
-        // Accumulate in the stored item so a later delta sees the whole text, and copy it
-        // once for the snapshot. The stored text stays complete; only the emitted snapshot
-        // is bounded when it exceeds the Activity text limit.
+        // Accumulate in the stored item so a later delta sees the whole text; the stored
+        // text stays complete. Only emit (and clone) a snapshot at the small-message bound,
+        // when the text crosses a threshold step, or on completion. The emitted snapshot is
+        // bounded when it exceeds the Activity text limit.
+        let before = data.text.len();
         data.text.push_str(delta);
         data.status = ActivityStatus::Running;
         event.status = Some(ActivityStatus::Running);
+        if !should_emit_snapshot(before, data.text.len()) {
+            return;
+        }
         let mut snapshot = event.clone();
         if let p::ActivityData::Message(data) = &mut snapshot.data {
-            data.text = bounded(std::mem::take(&mut data.text), 64 * 1024);
+            data.text = bounded(std::mem::take(&mut data.text), MAX_SNAPSHOT_BYTES);
         }
         out.push(snapshot);
     }
@@ -483,5 +508,137 @@ fn reasoning_summary(event: &Option<ActivityEvent>) -> Option<String> {
     match event.as_ref()?.data {
         p::ActivityData::Reasoning(ref data) => data.display_summary.clone(),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::activity::RunFacts;
+    use crate::harness::codex::activity::CodexParser;
+
+    fn parse(records: &[Value]) -> Vec<ActivityEvent> {
+        let mut parser = CodexParser::new();
+        let mut facts = RunFacts::default();
+        let mut out = Vec::new();
+        for record in records {
+            parser.push(record, &mut facts, &mut out);
+        }
+        out
+    }
+
+    fn started() -> Value {
+        serde_json::json!({"method":"item/started","params":{"item":{"id":"m1","type":"agentMessage","text":""},"threadId":"th","turnId":"tu"}})
+    }
+
+    fn delta(text: &str) -> Value {
+        serde_json::json!({"method":"item/agentMessage/delta","params":{"itemId":"m1","delta":text,"threadId":"th","turnId":"tu"}})
+    }
+
+    fn completed(text: &str) -> Value {
+        serde_json::json!({"method":"item/completed","params":{"item":{"id":"m1","type":"agentMessage","text":text},"threadId":"th","turnId":"tu"}})
+    }
+
+    fn assistant_messages(events: &[ActivityEvent]) -> Vec<(String, ActivityStatus)> {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::Message(data) if data.role == p::MessageRole::Assistant => {
+                    Some((data.text.clone(), data.status))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Small messages keep emitting a running snapshot per delta, and the completion keeps
+    /// the complete text.
+    #[test]
+    fn small_agent_message_deltas_still_emit_running_snapshots() {
+        let events = parse(&[
+            started(),
+            delta("Hel"),
+            delta("lo, "),
+            delta("world"),
+            completed("Hello, world"),
+        ]);
+        let texts: Vec<_> = assistant_messages(&events)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["", "Hel", "Hello, ", "Hello, world", "Hello, world"]
+        );
+    }
+
+    /// A long burst of deltas past the snapshot bound does not clone and emit the whole
+    /// accumulated string on every delta; snapshots stay bounded and the final completion
+    /// still carries every byte in order.
+    #[test]
+    fn long_delta_streams_emit_bounded_snapshots_and_keep_the_full_completion() {
+        let piece = "x".repeat(2048);
+        let mut records = vec![started()];
+        for _ in 0..100 {
+            records.push(delta(&piece));
+        }
+        let full = piece.repeat(100);
+        records.push(completed(&full));
+
+        let events = parse(&records);
+        let messages = assistant_messages(&events);
+        let running: Vec<_> = messages
+            .iter()
+            .filter(|(_, status)| *status == ActivityStatus::Running)
+            .collect();
+        assert!(
+            running.len() <= 24,
+            "a 100-delta stream must not emit a snapshot per delta: {} snapshots",
+            running.len()
+        );
+        assert!(
+            running
+                .iter()
+                .all(|(text, _)| text.len() <= MAX_SNAPSHOT_BYTES),
+            "every running snapshot stays within the Activity text bound"
+        );
+        assert!(
+            running.iter().any(|(text, _)| text.contains("[truncated")),
+            "a snapshot past the bound is marked truncated"
+        );
+        let (final_text, final_status) = messages.last().expect("completed message");
+        assert_eq!(*final_status, ActivityStatus::Completed);
+        assert_eq!(
+            *final_text, full,
+            "the completion carries the full accumulated text"
+        );
+    }
+
+    /// Past the Activity text bound, further deltas are accumulated but no additional
+    /// truncated running snapshot is emitted; the completion still carries the full text.
+    #[test]
+    fn deltas_past_the_text_bound_do_not_emit_more_running_snapshots() {
+        let big = "a".repeat(MAX_SNAPSHOT_BYTES + 1024);
+        let mut records = vec![started(), delta(&big)];
+        for _ in 0..50 {
+            records.push(delta("b"));
+        }
+        let full = format!("{big}{}", "b".repeat(50));
+        records.push(completed(&full));
+
+        let events = parse(&records);
+        let messages = assistant_messages(&events);
+        let running_count = messages
+            .iter()
+            .filter(|(_, status)| *status == ActivityStatus::Running)
+            .count();
+        // The empty `item/started` row plus the single crossing snapshot.
+        assert_eq!(
+            running_count, 2,
+            "no running snapshot is emitted past the bound"
+        );
+        let (final_text, final_status) = messages.last().expect("completed message");
+        assert_eq!(*final_status, ActivityStatus::Completed);
+        assert_eq!(*final_text, full);
     }
 }

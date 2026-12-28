@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use super::super::{BlockState, PiParser};
-use super::text::{emit_text_block, has_display_text};
+use super::text::{emit_text_block, has_display_text, should_emit_snapshot};
 use super::{content_index, MAX_CONTENT_BLOCKS};
 use crate::activity::{
     first_string, first_u64, reasoning_event, record_unknown, string_field, ActivityEvent,
@@ -125,16 +125,21 @@ impl PiParser {
                     else {
                         unreachable!();
                     };
+                    let before = current.len();
                     if has_display_text(&incoming) {
                         current.clear();
                         current.push_str(&incoming);
                     }
                     *completed = *completed || final_block;
-                    (current.clone(), *completed)
+                    // A full content snapshot is authoritative, but repeated streaming
+                    // snapshots of the same block must not clone the whole text each time;
+                    // emit when it is closed or crosses a snapshot threshold step.
+                    let emit = *completed || should_emit_snapshot(before, current.len());
+                    (emit.then(|| current.clone()), *completed)
                 };
-                if !has_display_text(&text) {
+                let Some(text) = text.filter(|text| has_display_text(text)) else {
                     return;
-                }
+                };
                 let status = if completed {
                     ActivityStatus::Completed
                 } else {
