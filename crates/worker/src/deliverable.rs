@@ -97,12 +97,13 @@ pub fn stage_artifact(
         return Err(StagingError::UnsafeSource);
     }
 
-    let artifacts_dir = crate::task_store::TaskPaths::new(task_dir).artifacts_dir();
+    let paths = crate::task_store::TaskPaths::new(task_dir);
+    let artifacts_dir = paths.artifacts_dir();
     ensure_private_dir(&artifacts_dir)
         .map_err(|error| io_error(&artifacts_dir, std::io::Error::other(error.to_string())))?;
-    let staged_path = crate::task_store::TaskPaths::new(task_dir).artifact_path(artifact_id);
-    let temp = staged_path.clone();
-    let mut output = create_private(&temp)?;
+    let staged_path = paths.artifact_path(artifact_id);
+    let media_type = media_type_for(&name);
+    let mut output = create_private(&staged_path)?;
 
     let mut hasher = Sha256::new();
     let mut size_bytes = 0u64;
@@ -111,7 +112,7 @@ pub fn stage_artifact(
         let read = match input.read(&mut buffer) {
             Ok(read) => read,
             Err(error) => {
-                let _ = std::fs::remove_file(&temp);
+                let _ = std::fs::remove_file(&staged_path);
                 return Err(io_error(source, error));
             }
         };
@@ -120,29 +121,29 @@ pub fn stage_artifact(
         }
         size_bytes = size_bytes.saturating_add(read as u64);
         if size_bytes > MAX_ARTIFACT_BYTES {
-            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(&staged_path);
             return Err(StagingError::TooLarge);
         }
         hasher.update(&buffer[..read]);
         if let Err(error) = output.write_all(&buffer[..read]) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(io_error(&temp, error));
+            let _ = std::fs::remove_file(&staged_path);
+            return Err(io_error(&staged_path, error));
         }
     }
     if let Err(error) = output.sync_all() {
-        let _ = std::fs::remove_file(&temp);
-        return Err(io_error(&temp, error));
+        let _ = std::fs::remove_file(&staged_path);
+        return Err(io_error(&staged_path, error));
     }
     drop(output);
 
     if let Err(error) = sync_dir(&artifacts_dir) {
-        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(&staged_path);
         return Err(error);
     }
 
     Ok(StagedArtifact {
-        name: name.clone(),
-        media_type: media_type_for(&name),
+        name,
+        media_type,
         size_bytes,
         sha256: hex_lower(hasher.finalize()),
         staged_path,

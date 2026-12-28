@@ -211,6 +211,62 @@ fn spawn_adopted_group(script: &str) -> (tokio::process::Child, ProcessIdentity,
     (child, identity, execution_ref)
 }
 
+#[tokio::test]
+async fn a_stuck_group_probe_cannot_pin_the_shim_watcher_settle() {
+    let started = tokio::time::Instant::now();
+    let settled = super::shim::wait_for_group(|| true, Duration::from_millis(40)).await;
+    assert!(
+        !settled,
+        "a probe that stays true must expire the settle budget"
+    );
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(40), "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(2), "{elapsed:?}");
+}
+
+#[tokio::test]
+async fn a_clear_group_probe_returns_promptly_from_the_shim_watcher_settle() {
+    let started = tokio::time::Instant::now();
+    let settled = super::shim::wait_for_group(|| false, Duration::from_secs(30)).await;
+    assert!(settled, "a clear group settles immediately");
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_with_an_unprovable_live_group_returns_unconfirmed_without_hanging() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = ShimClient::new(dir.path().join("missing.sock"));
+    let mut shim = tokio::process::Command::new("/bin/true").spawn().unwrap();
+    shim.wait().await.unwrap();
+    let (mut child, identity, _) = spawn_adopted_group("exec sleep 60");
+    let unprovable = ProcessIdentity {
+        leader_start: format!("{}-bogus", identity.leader_start),
+        ..identity.clone()
+    };
+    let execution_ref = ExecutionRef::new(unprovable.encode());
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        super::shim::cancel_shim_execution(
+            &client,
+            &mut shim,
+            &execution_ref,
+            identity.pgid as u32,
+        ),
+    )
+    .await
+    .expect("cancel must not hang on an unprovable group probe");
+    assert!(
+        !outcome,
+        "an unprovable live group cannot be confirmed gone"
+    );
+    assert!(group_alive(Some(identity.pgid as u32)));
+    // SAFETY: negative pid targets only the isolated process group this test spawned.
+    unsafe {
+        libc::kill(-identity.pgid, libc::SIGKILL);
+    }
+    let _ = child.wait().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reaped_shim_does_not_strand_its_verified_live_group_on_cancel() {
     let dir = tempfile::tempdir().unwrap();
