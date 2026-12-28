@@ -2220,6 +2220,7 @@ dependencies = [
  "futures",
  "libc",
  "protocol",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",
