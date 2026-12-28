@@ -1,4 +1,5 @@
 use super::*;
+use crate::inventory::ExecutorKind;
 
 fn completed_reasoning(text: impl Into<String>) -> ReasoningData {
     ReasoningData {
@@ -754,4 +755,327 @@ fn fit_output_preview_reshrinks_an_existing_preview_without_double_marking() {
         "serialized item is {} bytes",
         serialized.len()
     );
+}
+
+#[test]
+fn activity_enum_wire_tokens_round_trip_and_reject_unknown() {
+    for (status, token) in [
+        (ActivityStatus::Running, "running"),
+        (ActivityStatus::Completed, "completed"),
+        (ActivityStatus::Incomplete, "incomplete"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&status).unwrap(),
+            format!("\"{token}\"")
+        );
+        assert_eq!(
+            serde_json::from_str::<ActivityStatus>(&format!("\"{token}\"")).unwrap(),
+            status
+        );
+    }
+    assert!(serde_json::from_str::<ActivityStatus>("\"failed\"").is_err());
+
+    for (scope, token) in [
+        (LifecycleScope::Session, "session"),
+        (LifecycleScope::Agent, "agent"),
+        (LifecycleScope::Turn, "turn"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&scope).unwrap(),
+            format!("\"{token}\"")
+        );
+        assert_eq!(
+            serde_json::from_str::<LifecycleScope>(&format!("\"{token}\"")).unwrap(),
+            scope
+        );
+    }
+    for (phase, token) in [
+        (LifecyclePhase::Start, "start"),
+        (LifecyclePhase::End, "end"),
+        (LifecyclePhase::Settled, "settled"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&phase).unwrap(),
+            format!("\"{token}\"")
+        );
+        assert_eq!(
+            serde_json::from_str::<LifecyclePhase>(&format!("\"{token}\"")).unwrap(),
+            phase
+        );
+    }
+    for (role, token) in [
+        (MessageRole::Assistant, "assistant"),
+        (MessageRole::User, "user"),
+        (MessageRole::System, "system"),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&role).unwrap(),
+            format!("\"{token}\"")
+        );
+        assert_eq!(
+            serde_json::from_str::<MessageRole>(&format!("\"{token}\"")).unwrap(),
+            role
+        );
+    }
+    for (outcome, token) in [
+        (RunEndOutcome::Completed, "completed"),
+        (RunEndOutcome::Failed, "failed"),
+        (RunEndOutcome::Interrupted, "interrupted"),
+    ] {
+        assert_eq!(outcome.as_str(), token);
+        assert_eq!(RunEndOutcome::parse(token), Some(outcome));
+        assert_eq!(
+            serde_json::to_string(&outcome).unwrap(),
+            format!("\"{token}\"")
+        );
+        assert_eq!(
+            serde_json::from_str::<RunEndOutcome>(&format!("\"{token}\"")).unwrap(),
+            outcome
+        );
+    }
+    assert_eq!(RunEndOutcome::parse("cancelled"), None);
+    assert!(serde_json::from_str::<RunEndOutcome>("\"cancelled\"").is_err());
+}
+
+#[test]
+fn run_record_and_usage_serde_boundaries() {
+    let minimal: RunRecord = serde_json::from_str(r#"{"executorKind":"claude"}"#).unwrap();
+    assert_eq!(minimal.executor_kind, ExecutorKind::Claude);
+    assert_eq!(minimal.model, None);
+    assert_eq!(minimal.session_id, None);
+    assert_eq!(minimal.started_at_ms, None);
+    assert_eq!(minimal.ended_at_ms, None);
+    assert_eq!(minimal.end_outcome, None);
+    let value = serde_json::to_value(&minimal).unwrap();
+    assert_eq!(value["executorKind"], "claude");
+    assert_eq!(value["model"], serde_json::Value::Null);
+    assert!(value.get("endOutcome").is_none());
+    assert_eq!(serde_json::from_value::<RunRecord>(value).unwrap(), minimal);
+    assert!(serde_json::from_str::<RunRecord>("{}").is_err());
+    assert!(
+        serde_json::from_str::<RunRecord>(r#"{"executorKind":"claude","extra":true}"#).is_err()
+    );
+
+    let usage = Usage {
+        input_tokens: Some(u64::MAX),
+        output_tokens: Some(0),
+        cache_read_tokens: None,
+        cache_write_tokens: Some(1),
+        reasoning_tokens: None,
+    };
+    let value = serde_json::to_value(usage).unwrap();
+    assert_eq!(value["inputTokens"], u64::MAX);
+    assert_eq!(value["cacheReadTokens"], serde_json::Value::Null);
+    assert_eq!(serde_json::from_value::<Usage>(value).unwrap(), usage);
+
+    let mut total = usage;
+    total.accumulate(&Usage {
+        input_tokens: Some(1),
+        ..Usage::default()
+    });
+    assert_eq!(total.input_tokens, Some(u64::MAX), "saturates on overflow");
+    assert_eq!(total.output_tokens, Some(0), "an observed zero stays zero");
+    assert_eq!(total.cache_read_tokens, None);
+    assert_eq!(total.cache_write_tokens, Some(1));
+    assert_eq!(total.reasoning_tokens, None);
+}
+
+#[test]
+fn activity_item_optional_provenance_round_trips_and_omits_unknowns() {
+    let mut item = ActivityItem::new(
+        2,
+        ActivityData::Output(OutputData {
+            text: "all done".into(),
+        }),
+    );
+    item.round_number = Some(3);
+    item.source_type = Some("assistant".into());
+    item.source_subtype = Some("text".into());
+    item.source_id = Some("src-1".into());
+    item.parent_seq = Some(1);
+    item.timestamp_ms = Some(1_700_000_000_000);
+    let value = serde_json::to_value(&item).unwrap();
+    for key in [
+        "roundNumber",
+        "sourceType",
+        "sourceSubtype",
+        "sourceId",
+        "parentSeq",
+        "timestampMs",
+    ] {
+        assert!(value.get(key).is_some(), "missing {key}");
+    }
+    assert!(
+        value.get("receivedAtMs").is_none(),
+        "an unknown receipt time stays omitted"
+    );
+    assert_eq!(serde_json::from_value::<ActivityItem>(value).unwrap(), item);
+}
+
+#[test]
+fn activity_item_validation_accepts_positive_or_absent_rounds_only() {
+    let mut item = ActivityItem::new(0, ActivityData::Unknown(UnknownData { count: 0 }));
+    assert!(item.validate_round_number().is_ok());
+    assert!(!item.is_omitted());
+    assert!(item.validate_received_at_ms().is_ok());
+    item.round_number = Some(1);
+    assert!(item.validate_round_number().is_ok());
+    item.round_number = Some(0);
+    assert_eq!(
+        item.validate_round_number(),
+        Err("activity roundNumber must be positive".to_owned())
+    );
+}
+
+#[test]
+fn malformed_activity_items_are_rejected() {
+    for body in [
+        serde_json::json!({ "seq": 0 }),
+        serde_json::json!({ "seq": 0, "kind": "message" }),
+        serde_json::json!({
+            "kind": "message",
+            "data": { "role": "assistant", "status": "completed", "text": "x" }
+        }),
+        serde_json::json!({ "seq": -1, "kind": "unknown", "data": { "count": 1 } }),
+        serde_json::json!({ "seq": 1.5, "kind": "unknown", "data": { "count": 1 } }),
+        serde_json::json!({ "seq": 0, "kind": "notAKind", "data": {} }),
+        serde_json::json!({
+            "seq": 0,
+            "kind": "toolCall",
+            "data": { "status": "completed" }
+        }),
+        serde_json::json!({
+            "seq": 0,
+            "kind": "error",
+            "data": { "text": "x", "extra": 1 }
+        }),
+    ] {
+        assert!(
+            serde_json::from_value::<ActivityItem>(body.clone()).is_err(),
+            "{body}"
+        );
+    }
+    for data in [serde_json::Value::Null, serde_json::json!([])] {
+        let body = serde_json::json!({ "seq": 0, "kind": "message", "data": data });
+        assert!(serde_json::from_value::<ActivityItem>(body).is_err());
+    }
+}
+
+#[test]
+fn upload_request_and_activity_page_round_trip_with_defaults() {
+    let request = ActivityUploadRequest {
+        run: Some(RunRecord {
+            executor_kind: ExecutorKind::Claude,
+            model: Some("model-a".into()),
+            session_id: None,
+            started_at_ms: Some(10),
+            ended_at_ms: Some(20),
+            end_outcome: Some(RunEndOutcome::Completed),
+        }),
+        items: vec![ActivityItem::new(
+            1,
+            ActivityData::Output(OutputData {
+                text: "done".into(),
+            }),
+        )],
+    };
+    let value = serde_json::to_value(&request).unwrap();
+    assert_eq!(value["run"]["endOutcome"], "completed");
+    assert_eq!(value["items"][0]["kind"], "output");
+    assert_eq!(
+        serde_json::from_value::<ActivityUploadRequest>(value).unwrap(),
+        request
+    );
+    assert_eq!(
+        serde_json::from_str::<ActivityUploadRequest>(r#"{"run":null}"#).unwrap(),
+        ActivityUploadRequest::default()
+    );
+    assert!(serde_json::from_str::<ActivityUploadRequest>(r#"{"items":[null]}"#).is_err());
+
+    let page: ActivityPage = serde_json::from_value(serde_json::json!({
+        "taskId": "ABCDEFGHJKMNPQRS",
+        "items": [],
+        "truncated": false
+    }))
+    .unwrap();
+    assert_eq!(page.next_seq, None);
+    assert!(!page.truncated);
+    let value = serde_json::to_value(&page).unwrap();
+    assert_eq!(value["nextSeq"], serde_json::Value::Null);
+    let receipt = ActivityUploadReceipt {
+        task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+        stored: 0,
+        changed: false,
+    };
+    let value = serde_json::to_value(&receipt).unwrap();
+    assert_eq!(
+        serde_json::from_value::<ActivityUploadReceipt>(value).unwrap(),
+        receipt
+    );
+}
+
+#[test]
+fn reasoning_preview_minimum_budget_and_infeasible_refit() {
+    let mut absent = ReasoningData {
+        text: None,
+        ..completed_reasoning("")
+    };
+    assert_eq!(absent.minimum_text_budget(), None);
+    assert!(absent.fit_text(0));
+    assert_eq!(absent.text, None);
+
+    let short = completed_reasoning("short");
+    assert_eq!(
+        short.minimum_text_budget(),
+        Some("\n... [truncated 5 bytes] ...\n".len())
+    );
+    let original = format!("HEAD{}TAIL", "x".repeat(MAX_REASONING_TEXT_BYTES + 100));
+    let mut data = completed_reasoning(original);
+    data.bound_text();
+    let minimum = data.minimum_text_budget().expect("minimum budget");
+    let before = data.clone();
+    assert!(!data.fit_text(minimum - 1));
+    assert_eq!(
+        data, before,
+        "an infeasible budget leaves the text untouched"
+    );
+    assert!(data.fit_text(minimum));
+    let fitted = data.text.as_deref().unwrap();
+    assert!(fitted.len() <= minimum);
+    assert_eq!(fitted.matches("[truncated ").count(), 1);
+
+    let mut no_output = completed_tool("Bash", None);
+    assert_eq!(no_output.minimum_output_preview_budget(), None);
+    assert!(no_output.fit_output_preview(0));
+    assert_eq!(no_output.output, None);
+}
+
+#[test]
+fn malformed_preview_markers_are_treated_as_literal_content() {
+    let malformed = "\n... [truncated 12x bytes] ...\n";
+    let overflow = "\n... [truncated 99999999999999999999999999 bytes] ...\n";
+    let original = format!(
+        "HEAD{malformed}{overflow}{}TAIL",
+        "y".repeat(MAX_REASONING_TEXT_BYTES + 512)
+    );
+    let original_len = original.len() as u64;
+    let mut data = completed_reasoning(&original);
+    data.bound_text();
+    assert!(data.fit_text(1024));
+    let fitted = data.text.as_deref().unwrap();
+    assert!(fitted.len() <= 1024);
+    let (head, tail, size) = split_output_preview(fitted, None).expect("real preview marker");
+    assert_eq!(size, original_len);
+    assert!(original.starts_with(head));
+    assert!(original.ends_with(tail));
+}
+
+#[test]
+fn plain_step_stop_reason_is_case_and_whitespace_insensitive() {
+    for reason in [" completed ", "END_TURN", "Stop", "\tSuccess\n"] {
+        assert!(is_plain_step_stop_reason(reason), "{reason:?}");
+    }
+    for reason in ["", "stopped", "cancelled", "error"] {
+        assert!(!is_plain_step_stop_reason(reason), "{reason:?}");
+    }
 }
