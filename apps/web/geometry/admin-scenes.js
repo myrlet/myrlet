@@ -10,7 +10,9 @@ await flow('admin', 'picker blueprint schedule spaces access webhooks capabiliti
   await click('.space-picker-trigger');
   await ready('.space-picker-menu');
   await key('End');
+  await wait(() => document.activeElement.matches('.space-picker-option:last-child'));
   await key('ArrowUp');
+  await wait(() => document.activeElement.matches('.space-picker-option:nth-last-child(2)'));
   await key('ArrowDown');
   await check('picker', { panel: '.space-picker-menu', hit: '.space-picker-option:focus-visible',
     focus: '.space-picker-option:last-child', text: '.space-picker-option-name' }, () =>

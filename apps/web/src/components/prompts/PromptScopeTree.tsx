@@ -59,6 +59,7 @@ function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowPro
   const configured = summary !== null;
   const active = selection?.id === target.id;
   const Icon = SCOPE_ICONS[target.kind];
+  const identity = target.kind === "worker" ? `${target.label} · ${target.promptName}` : target.label;
   const baseStatus = !configured
     ? "Not set"
     : summary.isDefault
@@ -74,7 +75,7 @@ function ScopeRow({ target, summary, unsaved, selection, onSelect }: ScopeRowPro
       className="prompts-scope-row"
       data-active={active ? "true" : undefined}
       aria-current={active ? "true" : undefined}
-      title={`${target.label} · ${summary ? `${summary.byteLength} B` : "Not set"}`}
+      title={`${identity} · ${summary ? `${summary.byteLength} B` : "Not set"}`}
       onClick={() => onSelect(target)}
     >
       <Icon size={12} strokeWidth={1.75} className="prompts-scope-icon" aria-hidden="true" />

@@ -122,7 +122,9 @@ describe("PromptScopeTree", () => {
   it("selects a Worker scope by its worker:<id> Prompt ID", () => {
     const onSelect = renderTree();
 
-    fireEvent.click(screen.getByRole("button", { name: /local Configured/ }));
+    const row = screen.getByRole("button", { name: /local Configured/ });
+    expect(row.title).toContain(WORKERS[0].workerId);
+    fireEvent.click(row);
 
     expect(onSelect).toHaveBeenCalledWith({
       id: "worker:7A5SX6ZXDS3DRBGQ",
