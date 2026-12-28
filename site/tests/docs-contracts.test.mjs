@@ -284,3 +284,48 @@ test('contributor test paths and commands resolve to real suites and CI steps', 
   }
   assert.ok((await read('assets/brand/README.md')).includes('verification.md#documentation-checks'));
 });
+
+// serde rename_all = "camelCase" lowercases only the first character of a PascalCase variant.
+function wireVariant(name) {
+  return name[0].toLowerCase() + name.slice(1);
+}
+
+function enumWireNames(source, name) {
+  const start = source.search(new RegExp(`pub enum ${name}\\s*\\{`));
+  assert.ok(start >= 0, name);
+  assert.match(source.slice(Math.max(0, start - 500), start), /rename_all\s*=\s*"camelCase"/, name);
+  let pendingRename;
+  const names = [];
+  for (const line of declaration(source, name).split('\n')) {
+    const rename = line.match(/#\[serde\(\s*rename\s*=\s*"([^"]+)"\s*\)\]/);
+    if (rename) {
+      pendingRename = rename[1];
+      continue;
+    }
+    const variant = line.match(/^\s*([A-Z]\w*)\s*\(/);
+    if (!variant) continue;
+    names.push(pendingRename ?? wireVariant(variant[1]));
+    pendingRename = undefined;
+  }
+  return names;
+}
+
+function architectureLink(markdown, label) {
+  const match = markdown.match(new RegExp(`\\[${label}\\]\\(([^)]+)\\)`));
+  assert.ok(match, label);
+  return new URL(match[1], new URL('docs/architecture/doc.md', root));
+}
+
+test('ActivityData variants and the PendingTaskUpdate link stay on their defining files', async () => {
+  const item = await read('crates/protocol/src/activity/item.rs');
+  const variants = enumWireNames(item, 'ActivityData');
+  assert.equal(variants.length, 10);
+  const sentence = api.match(/The \[Rust enum\]\(([^)]+)\) defines ([^.]+)\./);
+  assert.ok(sentence, 'ActivityData variant sentence');
+  const linkedEnum = new URL(sentence[1], new URL('docs/architecture/hub-api.md', root));
+  assert.equal(linkedEnum.href, new URL('crates/protocol/src/activity/item.rs', root).href);
+  same([...sentence[2].matchAll(/`([^`]+)`/g)].map(m => m[1]), variants, 'ActivityData serde variants');
+  const update = architectureLink(await architecture('task-model'), '`PendingTaskUpdate`');
+  assert.equal(update.href, new URL('crates/protocol/src/api/update.rs', root).href);
+  assert.match(await readFile(update, 'utf8'), /pub struct PendingTaskUpdate\s*\{/);
+});
