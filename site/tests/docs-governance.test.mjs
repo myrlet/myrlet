@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
+import { copyBuilder } from './builder-fixture.mjs';
 
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const roots = [];
@@ -13,13 +14,7 @@ const config = JSON.parse(await readFile(path.join(repoRoot, 'site/docs-config.j
 async function fixture(sections, files, extraConfig = {}) {
   const root = await mkdtemp(path.join(tmpdir(), 'myrlet-docs-governance-'));
   roots.push(root);
-  await mkdir(path.join(root, 'site'));
-  await mkdir(path.join(root, 'assets/brand'), { recursive: true });
-  await cp(
-    new URL('../../assets/brand/myrlet-mark-currentcolor.svg', import.meta.url),
-    path.join(root, 'assets/brand/myrlet-mark-currentcolor.svg')
-  );
-  await cp(new URL('../build-docs.mjs', import.meta.url), path.join(root, 'site/build-docs.mjs'));
+  await copyBuilder(root);
   await writeFile(
     path.join(root, 'site/docs-config.json'),
     JSON.stringify({

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { copyBuilder } from './builder-fixture.mjs';
 
 let root;
 let article;
@@ -13,12 +14,10 @@ before(async () => {
   const site = path.join(root, 'site');
   const guides = path.join(root, 'docs/guides');
   const architecture = path.join(root, 'docs/architecture');
-  await mkdir(site);
+  await copyBuilder(root);
   await mkdir(guides, { recursive: true });
-  await mkdir(path.join(root, 'assets/brand'), { recursive: true });
   await mkdir(architecture, { recursive: true });
   await writeFile(path.join(architecture, 'context.md'), '# Context fixture\n');
-  await cp(new URL('../build-docs.mjs', import.meta.url), path.join(site, 'build-docs.mjs'));
   // The fixture stays single-language; locale-specific behavior is covered by
   // docs-governance.test.mjs and docs-locale.test.mjs.
   await writeFile(
@@ -35,10 +34,6 @@ before(async () => {
         },
       ],
     })
-  );
-  await cp(
-    new URL('../../assets/brand/myrlet-mark-currentcolor.svg', import.meta.url),
-    path.join(root, 'assets/brand/myrlet-mark-currentcolor.svg')
   );
   await writeFile(path.join(guides, 'getting-started.md'), `# Fixture
 
