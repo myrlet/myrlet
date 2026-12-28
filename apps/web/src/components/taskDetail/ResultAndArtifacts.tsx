@@ -1,5 +1,5 @@
 import { IconButton } from "../../shared/ui/Button";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Copy, Download, Eye, File, FileCode2, FileImage, FileText, X } from "lucide-react";
 import type { HubClient } from "../../api/client";
@@ -49,21 +49,50 @@ function unavailableMessage(name: string): string {
   return `${name} is unavailable. The Hub keeps its metadata but cannot serve the file.`;
 }
 
+type FileError = { artifact: TaskArtifact; message: string };
+
+function sameFile(a: ArtifactMetadata, b: ArtifactMetadata) {
+  return a.id === b.id && a.sha256 === b.sha256;
+}
+
+async function matchesMetadata(blob: Blob, artifact: ArtifactMetadata, signal: AbortSignal) {
+  if (blob.size !== artifact.sizeBytes) return false;
+  if (!artifact.sha256 || !globalThis.crypto?.subtle || typeof blob.arrayBuffer !== "function") return true;
+  const bytes = await blob.arrayBuffer();
+  if (signal.aborted) return false;
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  return hex === artifact.sha256.toLowerCase();
+}
+
 /**
  * Listed metadata does not guarantee a download: the Hub keeps confirmed metadata when the
  * stored file is missing or fails verification and answers `404` for the bytes. Such an
  * Artifact stays listed, marked unavailable; selecting it again retries the read.
  */
-function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | null> | undefined) {
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => {
+function useArtifactDownload(task: TaskRecord, clientRef: RefObject<HubClient | null> | undefined) {
+  const taskId = task.id;
+  const request = useRef<{ controller: AbortController; artifact: TaskArtifact } | null>(null);
+  const session = clientRef?.current;
+  useLayoutEffect(() => {
     setError(null);
     setDownloadingId(null);
     setUnavailable(new Set());
-    return () => request.current?.abort();
-  }, [taskId]);
+    return () => {
+      request.current?.controller.abort();
+      request.current = null;
+    };
+  }, [taskId, session]);
+  useLayoutEffect(() => {
+    const pending = request.current;
+    if (pending && !task.deliverable.artifacts.some(file => sameFile(file, pending.artifact))) {
+      pending.controller.abort();
+      request.current = null;
+      setDownloadingId(null);
+    }
+  }, [task.deliverable.artifacts]);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FileError | null>(null);
   const [unavailable, setUnavailable] = useState<ReadonlySet<string>>(() => new Set());
   const keyOf = (artifact: ArtifactMetadata) => `${taskId}\n${artifact.id}\n${artifact.sha256}`;
   const mark = (artifact: ArtifactMetadata, missing: boolean) =>
@@ -77,36 +106,28 @@ function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | nu
     });
 
   const download = (artifact: TaskArtifact): void => {
+    const fail = (message: string) => setError({ artifact, message });
     const client = clientRef?.current ?? null;
     if (client === null) {
-      setError("Download needs an active Hub session.");
+      fail("Download needs an active Hub session.");
       return;
     }
-    if (downloadingId !== null) return;
+    if (request.current) return;
     setError(null);
     const controller = new AbortController();
-    request.current = controller;
+    request.current = { controller, artifact };
     const current = () => !controller.signal.aborted && clientRef?.current === client;
     setDownloadingId(artifact.id);
     void client
       .getTaskArtifact(taskId, artifact.id, controller.signal)
       .then(async (blob) => {
         if (!current()) return;
-        // Never save a body that does not match the confirmed metadata.
-        if (blob.size !== artifact.sizeBytes) {
+        const matches = await matchesMetadata(blob, artifact, controller.signal);
+        if (!current()) return;
+        if (!matches) {
           mark(artifact, true);
-          setError(unavailableMessage(artifact.name));
+          fail(unavailableMessage(artifact.name));
           return;
-        }
-        if (artifact.sha256 && typeof crypto !== "undefined" && crypto.subtle && typeof blob.arrayBuffer === "function") {
-          const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
-          if (!current()) return;
-          const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-          if (hex.toLowerCase() !== artifact.sha256.toLowerCase()) {
-            mark(artifact, true);
-            setError(unavailableMessage(artifact.name));
-            return;
-          }
         }
         mark(artifact, false);
         const url = URL.createObjectURL(blob);
@@ -122,12 +143,16 @@ function useArtifactDownload(taskId: string, clientRef: RefObject<HubClient | nu
         if (!current()) return;
         if (cause instanceof HubApiError && cause.status === 404) {
           mark(artifact, true);
-          setError(unavailableMessage(artifact.name));
+          fail(unavailableMessage(artifact.name));
           return;
         }
-        setError(cause instanceof Error ? cause.message : "The Artifact could not be downloaded.");
+        fail(cause instanceof Error ? cause.message : "The Artifact could not be downloaded.");
       })
-      .finally(() => { if (current()) setDownloadingId(null); });
+      .finally(() => {
+        if (request.current?.controller !== controller) return;
+        request.current = null;
+        setDownloadingId(null);
+      });
   };
 
   return {
@@ -152,15 +177,14 @@ export function ResultAndArtifacts({
   const { imageArtifacts, documentArtifacts, links, totalArtifacts } = outputsOf(task.deliverable);
   const report = useRef<HTMLDivElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
-  const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task.id, clientRef);
+  const { download, downloadingId, error, dismissError, isUnavailable } = useArtifactDownload(task, clientRef);
   const [preview, setPreview] = useState<{
-    readonly id: string;
-    readonly name: string;
+    readonly trigger: HTMLButtonElement;
     readonly url: string;
     readonly artifact: TaskArtifact;
   } | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<FileError | null>(null);
   const previewRequest = useRef<{ controller: AbortController; artifact: TaskArtifact } | null>(null);
   const previewUrlRef = useRef<string | null>(null);
   const releasePreview = () => {
@@ -186,7 +210,7 @@ export function ResultAndArtifacts({
     // A deliverable refresh can remove a file without unmounting this Task.
     // A visible image and an in-flight replacement can belong to different files.
     const retained = (artifact: TaskArtifact) => task.deliverable.artifacts.some(
-      file => file.id === artifact.id && file.sha256 === artifact.sha256,
+      file => sameFile(file, artifact),
     );
     const request = previewRequest.current;
     if (request && !retained(request.artifact)) {
@@ -200,13 +224,15 @@ export function ResultAndArtifacts({
       setPreview(null);
     }
   }, [task.deliverable.artifacts, preview]);
-  const openImagePreview = (artifact: TaskArtifact) => {
+  const openImagePreview = (artifact: TaskArtifact, trigger: HTMLButtonElement) => {
+    const fail = (message: string) => setPreviewError({ artifact, message });
+    if (previewRequest.current?.artifact.id === artifact.id) return;
     const client = clientRef?.current ?? null;
     if (!client) {
-      setPreviewError("Preview needs an active Hub session.");
+      fail("Preview needs an active Hub session.");
       return;
     }
-    if (preview?.id === artifact.id) {
+    if (preview?.artifact.id === artifact.id) {
       clearPreview();
       return;
     }
@@ -220,33 +246,24 @@ export function ResultAndArtifacts({
       .getTaskArtifact(task.id, artifact.id, controller.signal)
       .then(async (blob) => {
         if (!current()) return;
-        if (blob.size !== artifact.sizeBytes) {
-          setPreviewError(unavailableMessage(artifact.name));
+        const matches = await matchesMetadata(blob, artifact, controller.signal);
+        if (!current()) return;
+        if (!matches) {
+          fail(unavailableMessage(artifact.name));
           return;
-        }
-        if (artifact.sha256 && typeof crypto !== "undefined" && crypto.subtle && typeof blob.arrayBuffer === "function") {
-          const bytes = await blob.arrayBuffer();
-          if (!current()) return;
-          const digest = await crypto.subtle.digest("SHA-256", bytes);
-          if (!current()) return;
-          const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-          if (hex.toLowerCase() !== artifact.sha256.toLowerCase()) {
-            setPreviewError(unavailableMessage(artifact.name));
-            return;
-          }
         }
         const url = URL.createObjectURL(blob);
         if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = url;
-        setPreview({ id: artifact.id, name: artifact.name, url, artifact });
+        setPreview({ trigger, url, artifact });
       })
       .catch((cause: unknown) => {
         if (!current()) return;
         if (cause instanceof HubApiError && cause.status === 404) {
-          setPreviewError(unavailableMessage(artifact.name));
+          fail(unavailableMessage(artifact.name));
           return;
         }
-        setPreviewError(cause instanceof Error ? cause.message : "Could not load image preview.");
+        fail(cause instanceof Error ? cause.message : "Could not load image preview.");
       })
       .finally(() => {
         if (!current()) return;
@@ -275,7 +292,7 @@ export function ResultAndArtifacts({
               <time title={new Date(result.recordedAtMs).toLocaleString()}>
                 {formatRelativeTime(result.recordedAtMs)}
               </time>
-              <button className="bench-copy" onClick={() => onCopyText?.("Task Result", markdown)}>
+              <button className="bench-copy" disabled={!onCopyText} onClick={() => onCopyText?.("Task Result", markdown)}>
                 <Copy size={13} />
                 Copy
               </button>
@@ -295,7 +312,7 @@ export function ResultAndArtifacts({
               <li key={link.id} data-source-round={link.sourceRoundNumber}>
                 <OutputLink link={link} />
                 <IconButton
-                  title="Copy URL"
+                  title="Copy URL" disabled={!onCopyText}
                   label={`Copy URL for ${link.fullLabel}`}
                   onClick={() => onCopyText?.("URL", link.url)}
                 >
@@ -308,30 +325,27 @@ export function ResultAndArtifacts({
       )}
       {!!totalArtifacts && (
         <DetailSection title={`Artifacts (${totalArtifacts})`}>
-          {(error || previewError) && (
-            <div role="alert">
-              {error ?? previewError}{" "}
-              <button className="bench-copy" onClick={() => { dismissError(); setPreviewError(null); }}>
-                Dismiss
-              </button>
-            </div>
-          )}
-          <ul className="output-files flex flex-wrap gap-2" aria-label="Artifacts">
+          <ul className="output-files" aria-label="Artifacts">
             {[...imageArtifacts, ...documentArtifacts].map((file) => {
               const artifact = projectArtifact(file);
               const Icon = file.mediaType === "application/pdf" ? FileText : ARTIFACT_ICONS[artifact.kind];
               // The Hub Result is renderable Markdown. Artifact bytes stay download-only.
               const matchesReport = !!markdown && artifact.kind === "markdown" && !!file.sha256 && file.sha256 === result?.sha256;
               const unavailable = isUnavailable(file);
+              const downloading = downloadingId === file.id;
+              const showing = preview?.artifact.id === file.id;
+              const failure = [error, previewError].find(issue => issue && sameFile(issue.artifact, file));
+              const suffix = file.name.match(/\.[a-z0-9]{1,10}$/i)?.[0] ?? "";
               const source = file.sourceRoundNumber == null ? undefined : `Registered in Round ${file.sourceRoundNumber}`;
               const hint = unavailable ? `${file.name} is unavailable on the Hub · select to try again`
                 : `Download ${file.name} · ${file.mediaType || ARTIFACT_KIND_LABELS[artifact.kind]}`;
               return (
-                <li className="max-w-full flex items-center gap-1.5" key={file.id} data-source-round={file.sourceRoundNumber}>
+                <li key={file.id} data-source-round={file.sourceRoundNumber}>
                   <button
                     type="button"
                     className="bench-file"
-                    disabled={downloadingId !== null}
+                    aria-disabled={downloadingId !== null || undefined}
+                    aria-busy={downloading || undefined}
                     data-unavailable={unavailable || undefined}
                     aria-label={`Download ${file.name}${unavailable ? " (unavailable)" : ""}`}
                     aria-description={source}
@@ -339,21 +353,22 @@ export function ResultAndArtifacts({
                     onClick={() => download(artifact)}
                   >
                     <Icon size={14} />
-                    <span className="flex-1 truncate">{file.name}</span>
-                    <small>{formatBytes(file.sizeBytes)}</small>
+                    <span className="bench-filename"><span className="truncate">{file.name.slice(0, file.name.length - suffix.length)}</span>{suffix}</span>
+                    <small>{downloading ? "Downloading…" : formatBytes(file.sizeBytes)}</small>
                     {unavailable ? <small>Unavailable</small> : <Download size={12} />}
                   </button>
-                  {artifact.kind === "image" && !unavailable && (
+                  {artifact.kind === "image" && (!unavailable || showing) && (
                     <button
                       type="button"
                       className="task-section-link"
-                      disabled={previewLoadingId === file.id}
-                      aria-pressed={preview?.id === file.id}
+                      aria-disabled={previewLoadingId === file.id || undefined}
+                      aria-busy={previewLoadingId === file.id || undefined}
+                      aria-pressed={showing}
                       aria-label={`Preview ${file.name}`}
-                      onClick={() => openImagePreview(artifact)}
+                      onClick={event => openImagePreview(artifact, event.currentTarget)}
                     >
                       <Eye size={13} aria-hidden />
-                      <span>{previewLoadingId === file.id ? "Loading…" : preview?.id === file.id ? "Hide" : "Preview"}</span>
+                      <span>{previewLoadingId === file.id ? "Loading…" : showing ? "Hide" : "Preview"}</span>
                     </button>
                   )}
                   {matchesReport && (
@@ -365,30 +380,35 @@ export function ResultAndArtifacts({
                       View result
                     </button>
                   )}
+                  {failure && (
+                    <div className="alert alert-error" role="alert">
+                      {failure.message}
+                      <button className="bench-copy" onClick={() => failure === error ? dismissError() : setPreviewError(null)}>Dismiss</button>
+                    </div>
+                  )}
+                  {showing && (
+                    <figure className="artifact-preview">
+                      <figcaption>
+                        <span className="truncate font-medium" title={file.name}>{file.name}</span>
+                        <button type="button" className="bench-copy" disabled={downloadingId !== null} onClick={() => download(artifact)}>
+                          <Download size={12} aria-hidden /> Download
+                        </button>
+                        <button type="button" className="bench-copy" aria-label="Close image preview" onClick={() => {
+                          clearPreview();
+                          preview.trigger.focus();
+                        }}>
+                          <X size={12} aria-hidden /> Close
+                        </button>
+                      </figcaption>
+                      <img src={preview.url} alt={file.name} onLoad={event => {
+                        if (document.activeElement === preview.trigger) event.currentTarget.closest("li")?.scrollIntoView?.({ block: "nearest" });
+                      }} />
+                    </figure>
+                  )}
                 </li>
               );
             })}
           </ul>
-          {preview && (
-            <figure className="mt-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-well)] p-3">
-              <figcaption className="mb-2 flex items-center justify-between gap-2 text-[length:var(--type-fact)]">
-                <span className="truncate font-medium">{preview.name}</span>
-                <span className="flex items-center gap-2">
-                  <button type="button" className="bench-copy" onClick={() => download(preview.artifact)}>
-                    <Download size={12} aria-hidden /> Download
-                  </button>
-                  <button type="button" className="bench-copy" aria-label="Close image preview" onClick={clearPreview}>
-                    <X size={12} aria-hidden /> Close
-                  </button>
-                </span>
-              </figcaption>
-              <img
-                src={preview.url}
-                alt={preview.name}
-                className="max-h-[420px] max-w-full rounded-[var(--radius-sm)] border border-[var(--border-subtle)] object-contain"
-              />
-            </figure>
-          )}
         </DetailSection>
       )}
     </div>
