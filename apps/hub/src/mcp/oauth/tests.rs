@@ -271,3 +271,81 @@ async fn discovery_jwks_uri_on_another_origin_is_not_fetched() {
     assert!(error.contains("same origin"), "{error}");
     assert_eq!(jwks_hits.load(Ordering::SeqCst), 0);
 }
+
+fn loopback_verifier(jwks_url: &str) -> OAuthVerifier {
+    OAuthVerifier::new(McpOAuthConfig {
+        issuer: "https://id.example.test".to_owned(),
+        public_resource_url: "https://hub.example.test".to_owned(),
+        audience: None,
+        jwks_url: Some(jwks_url.to_owned()),
+        allowed_subjects: Vec::new(),
+        allowed_emails: Vec::new(),
+    })
+}
+
+#[test]
+fn arbitrary_hostname_resolving_to_loopback_is_rejected() {
+    let attacker = url::Host::Domain("evil.example");
+    let loopback: std::net::SocketAddr = "127.0.0.1:80".parse().unwrap();
+    let v6: std::net::SocketAddr = "[::1]:80".parse().unwrap();
+    let public: std::net::SocketAddr = "1.1.1.1:443".parse().unwrap();
+    assert!(matches!(
+        super::collect_pinned_addresses("http", &attacker, [loopback]),
+        Err(super::PinError::NonPublic)
+    ));
+    assert!(matches!(
+        super::collect_pinned_addresses("http", &attacker, [v6, public]),
+        Err(super::PinError::NonPublic)
+    ));
+    assert!(matches!(
+        super::collect_pinned_addresses(
+            "http",
+            &attacker,
+            [
+                "10.0.0.1:80".parse().unwrap(),
+                "169.254.169.254:80".parse().unwrap()
+            ]
+        ),
+        Err(super::PinError::NonPublic)
+    ));
+    let localhost = url::Host::Domain("localhost");
+    assert!(super::collect_pinned_addresses("http", &localhost, [loopback, v6]).is_ok());
+    let literal = url::Host::Ipv4("127.0.0.1".parse().unwrap());
+    assert!(super::collect_pinned_addresses("http", &literal, [loopback]).is_ok());
+}
+
+#[tokio::test]
+async fn stalled_lookup_host_is_bounded_by_the_supplied_timeout() {
+    let bound = Duration::from_millis(200);
+    let started = std::time::Instant::now();
+    let result = super::lookup_host_bounded(
+        bound,
+        std::future::pending::<std::io::Result<Vec<std::net::SocketAddr>>>(),
+    )
+    .await;
+    assert!(matches!(result, Err(super::HostLookupError::TimedOut)));
+    let elapsed = started.elapsed();
+    assert!(elapsed >= bound, "elapsed {elapsed:?} before the timeout");
+    assert!(
+        elapsed < super::FETCH_TIMEOUT,
+        "stalled lookup ran for {elapsed:?}, past the JWKS fetch bound"
+    );
+    assert_eq!(super::FETCH_TIMEOUT, Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn localhost_and_loopback_literals_still_build_a_jwks_client() {
+    let verifier = loopback_verifier("http://127.0.0.1/jwks.json");
+    for raw in [
+        "http://127.0.0.1/jwks.json",
+        "http://127.8.9.1/jwks.json",
+        "http://[::1]/jwks.json",
+        "http://localhost/jwks.json",
+    ] {
+        let url = url::Url::parse(raw).unwrap();
+        verifier
+            .client_for("JWKS", &url)
+            .await
+            .unwrap_or_else(|error| panic!("{raw} should stay allowed: {error}"));
+    }
+}

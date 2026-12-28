@@ -185,7 +185,10 @@ fn validate_fetch_url(field: &str, raw: &str) -> Result<(), ConfigError> {
         Some(url::Host::Ipv6(ip)) => std::net::IpAddr::V6(ip),
         _ => return Ok(()),
     };
-    if allows_jwks_fetch_ip(parsed.scheme(), ip) {
+    let host = parsed
+        .host()
+        .expect("validate_url requires an absolute URL with a host");
+    if allows_jwks_fetch_ip(parsed.scheme(), &host, ip) {
         return Ok(());
     }
     Err(ConfigError::InvalidMcp(format!(
@@ -193,13 +196,29 @@ fn validate_fetch_url(field: &str, raw: &str) -> Result<(), ConfigError> {
     )))
 }
 
-/// Whether a JWKS or OIDC discovery connection may use `ip`.
+/// Whether a JWKS or OIDC discovery connection to `host` may use `ip`.
 ///
-/// Public addresses reuse MCP callback pinning (`is_public_ip`). Loopback is allowed
-/// only for `http`, because Hub OAuth tests and local IdP fixtures bind `127.0.0.1`.
-/// Every other non-public address is refused. Hostnames are checked after DNS at fetch time.
-pub(crate) fn allows_jwks_fetch_ip(scheme: &str, ip: std::net::IpAddr) -> bool {
-    super::events::callback::is_public_ip(ip) || (scheme == "http" && ip.is_loopback())
+/// Public addresses reuse MCP callback pinning (`is_public_ip`). A loopback answer is
+/// allowed only for `http` when `host` itself is an explicit loopback literal
+/// (`127.0.0.0/8` or `::1`) or `localhost`, so local IdP fixtures keep working.
+/// An arbitrary hostname that resolves to loopback, private, or link-local is refused.
+/// Hostnames are checked after DNS at fetch time.
+pub(crate) fn allows_jwks_fetch_ip(
+    scheme: &str,
+    host: &url::Host<&str>,
+    ip: std::net::IpAddr,
+) -> bool {
+    super::events::callback::is_public_ip(ip)
+        || (scheme == "http" && ip.is_loopback() && host_permits_loopback(host))
+}
+
+/// `localhost` and loopback IP literals are the only hosts that may receive loopback answers.
+fn host_permits_loopback(host: &url::Host<&str>) -> bool {
+    match host {
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+    }
 }
 
 fn validate_allowlist(field: &str, values: &[String]) -> Result<(), ConfigError> {
@@ -264,21 +283,68 @@ mod tests {
                 "{issuer} {jwks:?} must be rejected"
             );
         }
+        let public = url::Host::Domain("example.test");
+        let loopback_v4 = url::Host::Ipv4("127.0.0.1".parse().unwrap());
+        let loopback_v6 = url::Host::Ipv6("::1".parse().unwrap());
+        let localhost = url::Host::Domain("localhost");
+        let attacker = url::Host::Domain("evil.example");
         assert!(allows_jwks_fetch_ip(
             "https",
+            &public,
             "1.1.1.1".parse::<IpAddr>().unwrap()
         ));
         assert!(allows_jwks_fetch_ip(
             "http",
+            &loopback_v4,
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &loopback_v6,
+            "::1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &url::Host::Ipv4("127.8.9.1".parse().unwrap()),
+            "127.8.9.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &localhost,
+            "127.0.0.1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(allows_jwks_fetch_ip(
+            "http",
+            &url::Host::Domain("LocalHost"),
+            "::1".parse::<IpAddr>().unwrap()
+        ));
+        assert!(!allows_jwks_fetch_ip(
+            "https",
+            &loopback_v4,
             "127.0.0.1".parse::<IpAddr>().unwrap()
         ));
         assert!(!allows_jwks_fetch_ip(
             "https",
+            &localhost,
             "127.0.0.1".parse::<IpAddr>().unwrap()
         ));
         assert!(!allows_jwks_fetch_ip(
             "http",
+            &url::Host::Ipv4("10.1.2.3".parse().unwrap()),
             "10.1.2.3".parse::<IpAddr>().unwrap()
         ));
+        // Arbitrary hostnames must not inherit the http loopback exception.
+        for ip in [
+            "127.0.0.1",
+            "127.0.0.8",
+            "::1",
+            "10.1.2.3",
+            "169.254.169.254",
+        ] {
+            assert!(
+                !allows_jwks_fetch_ip("http", &attacker, ip.parse::<IpAddr>().unwrap()),
+                "{ip} must be rejected for an arbitrary hostname"
+            );
+        }
     }
 }

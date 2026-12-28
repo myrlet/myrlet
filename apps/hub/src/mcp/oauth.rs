@@ -205,34 +205,41 @@ impl OAuthVerifier {
 
     /// Pin the connection to resolved addresses that pass `allows_jwks_fetch_ip`.
     /// An IP literal is checked directly and keeps the shared client, because the URL host
-    /// is already the destination. A hostname is refused when any answer is non-public
-    /// (other than http loopback) so a mixed DNS record cannot bypass the pin.
+    /// is already the destination. A hostname is refused when any answer is not allowed for
+    /// that host, so a mixed DNS record or a name that resolves to loopback cannot bypass
+    /// the pin. DNS itself is bounded by `FETCH_TIMEOUT` so a stalled resolver cannot hold
+    /// the JWKS refresh lock indefinitely.
     async fn client_for(&self, label: &str, url: &url::Url) -> Result<reqwest::Client, String> {
         let port = url
             .port_or_known_default()
             .ok_or_else(|| format!("{label} URL has no port"))?;
-        match url.host() {
-            Some(Host::Domain(domain)) => {
-                let mut addresses = Vec::new();
-                let resolved = tokio::net::lookup_host((domain, port))
-                    .await
-                    .map_err(|_| format!("{label} host could not be resolved"))?;
-                for address in resolved {
-                    if !allows_jwks_fetch_ip(url.scheme(), address.ip()) {
-                        return Err(format!("{label} host resolves to a non-public address"));
-                    }
-                    if !addresses.contains(&address) {
-                        addresses.push(address);
-                    }
-                }
-                if addresses.is_empty() {
-                    return Err(format!("{label} host did not resolve"));
-                }
+        let Some(host) = url.host() else {
+            return Err(format!("{label} URL has no host"));
+        };
+        match host {
+            Host::Domain(domain) => {
+                let resolved =
+                    lookup_host_bounded(FETCH_TIMEOUT, tokio::net::lookup_host((domain, port)))
+                        .await
+                        .map_err(|error| match error {
+                            HostLookupError::TimedOut => format!("{label} host lookup timed out"),
+                            HostLookupError::Failed => {
+                                format!("{label} host could not be resolved")
+                            }
+                        })?;
+                let addresses =
+                    collect_pinned_addresses(url.scheme(), &host, resolved).map_err(|error| {
+                        match error {
+                            PinError::NonPublic => {
+                                format!("{label} host resolves to a non-public address")
+                            }
+                            PinError::Empty => format!("{label} host did not resolve"),
+                        }
+                    })?;
                 pinned_client(domain, &addresses)
             }
-            Some(Host::Ipv4(ip)) => self.literal_client(label, url.scheme(), IpAddr::V4(ip)),
-            Some(Host::Ipv6(ip)) => self.literal_client(label, url.scheme(), IpAddr::V6(ip)),
-            None => Err(format!("{label} URL has no host")),
+            Host::Ipv4(ip) => self.literal_client(label, url.scheme(), &host, IpAddr::V4(ip)),
+            Host::Ipv6(ip) => self.literal_client(label, url.scheme(), &host, IpAddr::V6(ip)),
         }
     }
 
@@ -240,13 +247,58 @@ impl OAuthVerifier {
         &self,
         label: &str,
         scheme: &str,
+        host: &Host<&str>,
         ip: IpAddr,
     ) -> Result<reqwest::Client, String> {
-        if !allows_jwks_fetch_ip(scheme, ip) {
+        if !allows_jwks_fetch_ip(scheme, host, ip) {
             return Err(format!("{label} address is not public"));
         }
         Ok(self.client.clone())
     }
+}
+
+enum HostLookupError {
+    TimedOut,
+    Failed,
+}
+
+/// Bound one DNS lookup so a stalled resolver cannot outlive `timeout`.
+async fn lookup_host_bounded<F, T>(timeout: Duration, lookup: F) -> Result<T, HostLookupError>
+where
+    F: std::future::Future<Output = std::io::Result<T>>,
+{
+    match tokio::time::timeout(timeout, lookup).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(_)) => Err(HostLookupError::Failed),
+        Err(_) => Err(HostLookupError::TimedOut),
+    }
+}
+
+enum PinError {
+    NonPublic,
+    Empty,
+}
+
+/// Keep unique answers that `allows_jwks_fetch_ip` accepts for this URL host.
+/// One disallowed answer rejects the whole set.
+fn collect_pinned_addresses(
+    scheme: &str,
+    host: &Host<&str>,
+    resolved: impl IntoIterator<Item = SocketAddr>,
+) -> Result<Vec<SocketAddr>, PinError> {
+    let mut addresses = Vec::new();
+    for address in resolved {
+        if !allows_jwks_fetch_ip(scheme, host, address.ip()) {
+            return Err(PinError::NonPublic);
+        }
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+    if addresses.is_empty() {
+        return Err(PinError::Empty);
+    }
+    Ok(addresses)
 }
 
 fn pinned_client(host: &str, addresses: &[SocketAddr]) -> Result<reqwest::Client, String> {
