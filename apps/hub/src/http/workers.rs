@@ -1,5 +1,7 @@
 //! Public health/pairing routes, Worker claims, and the Admin fleet routes.
 
+use std::time::Duration;
+
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -31,9 +33,17 @@ pub async fn health() -> Json<HealthResponse> {
 }
 
 /// `POST /v1/worker/pair`: redeem a one-time pairing code (unauthenticated but bounded).
+///
+/// The body is read and validated outside the global command pool. A slow or invalid
+/// unauthenticated body must not occupy a `command_permits` slot; only the redemption
+/// write enters [`run_bounded`].
 pub async fn pair_worker(State(state): State<HubState>, body: Body) -> Result<Response, ApiError> {
+    let timeout = Duration::from_millis(crate::config::REQUEST_TIMEOUT_MS);
+    let bytes = tokio::time::timeout(timeout, super::read_bounded(body, MAX_BODY_BYTES))
+        .await
+        .map_err(|_| ApiError::request_timeout())??;
+    let request: PairWorkerRequest = super::decode_json(&bytes)?;
     run_bounded(state.clone(), async move {
-        let request: PairWorkerRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
         let (paired, event, notification) = state
             .store
             .redeem_pairing_code_notified(request, now_ms())
@@ -341,4 +351,88 @@ pub async fn approve_worker(
         Ok(StatusCode::NO_CONTENT.into_response())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use protocol::MyrletHome;
+
+    use super::pair_worker;
+    use crate::config::HubConfig;
+    use crate::state::HubState;
+
+    fn state() -> (HubState, tempfile::TempDir) {
+        let home = tempfile::tempdir().unwrap();
+        let config = HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+            archive_retention_days: None,
+            webhooks: Vec::new(),
+            mcp: Default::default(),
+        };
+        let state = HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()));
+        (state, home)
+    }
+
+    #[tokio::test]
+    async fn an_invalid_pair_body_does_not_take_a_command_permit() {
+        let (state, _home) = state();
+        let capacity = state.command_permits.available_permits();
+        let _held = state
+            .command_permits
+            .try_acquire_many(capacity as u32)
+            .unwrap();
+        let error = pair_worker(State(state.clone()), Body::from("not-json"))
+            .await
+            .expect_err("invalid JSON is rejected before redemption");
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+        drop(_held);
+        assert_eq!(state.command_permits.available_permits(), capacity);
+    }
+
+    #[tokio::test]
+    async fn a_slow_pair_body_does_not_take_a_command_permit() {
+        let (state, _home) = state();
+        let capacity = state.command_permits.available_permits();
+        let _held = state
+            .command_permits
+            .try_acquire_many(capacity as u32)
+            .unwrap();
+        let body = Body::from_stream(futures::stream::pending::<Result<String, std::io::Error>>());
+        let mut request = Box::pin(pair_worker(State(state.clone()), body));
+        assert!(
+            futures::poll!(&mut request).is_pending(),
+            "a slow body must wait instead of failing the saturated command pool"
+        );
+        assert_eq!(state.command_permits.available_permits(), 0);
+        drop(request);
+        drop(_held);
+        assert_eq!(state.command_permits.available_permits(), capacity);
+    }
+
+    #[tokio::test]
+    async fn a_validated_pair_body_reaches_redemption_only_inside_the_command_pool() {
+        let (state, _home) = state();
+        let capacity = state.command_permits.available_permits();
+        let _held = state
+            .command_permits
+            .try_acquire_many(capacity as u32)
+            .unwrap();
+        let error = pair_worker(
+            State(state.clone()),
+            Body::from(r#"{"enrollmentCode":"not-a-real-code"}"#),
+        )
+        .await
+        .expect_err("redemption needs a free command permit");
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        drop(_held);
+        assert_eq!(state.command_permits.available_permits(), capacity);
+    }
 }
