@@ -54,14 +54,11 @@ pub struct NativeLaunch {
 /// Everything a restarted Worker needs to attach a new live driver to a surviving shim.
 #[derive(Debug)]
 pub struct NativeResume {
-    pub harness: Harness,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
     pub stdin: ControlInput,
     pub phase: watch::Receiver<ExecutionPhase>,
     pub events_path: PathBuf,
-    pub task_dir: PathBuf,
-    pub completion_policy: CompletionPolicy,
     pub runner: ProcessRunner,
     pub lifecycle: Option<mpsc::UnboundedSender<RoundSignal>>,
     pub activity_boundaries: Option<Arc<RoundBoundaryStore>>,

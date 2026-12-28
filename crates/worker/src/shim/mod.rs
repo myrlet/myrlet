@@ -12,10 +12,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::process::ChildStdin;
 
+mod frame;
 mod server;
+
+pub(crate) use frame::read_response;
 
 pub use server::run_cli;
 
@@ -198,16 +201,7 @@ impl ShimClient {
         encoded.push('\n');
         write.write_all(encoded.as_bytes()).await?;
         write.flush().await?;
-        let mut reader = BufReader::new(read);
-        let mut line = String::new();
-        reader.read_line(&mut line).await?;
-        if line.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "shim closed the connection without a reply",
-            ));
-        }
-        serde_json::from_str(&line).map_err(io::Error::other)
+        read_response(read).await
     }
 
     async fn checked(&self, request: &ShimRequest) -> io::Result<()> {
@@ -467,6 +461,25 @@ mod tests {
         assert_eq!(
             ShimProgram::resolve(Path::new(WORKER_PROGRAM), Some(path.as_os_str()),),
             ShimProgram::Binary(path_shim)
+        );
+    }
+    #[tokio::test]
+    async fn truncated_shim_reply_is_not_an_acknowledgement() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("shim.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let client = super::ShimClient::new(socket);
+        let server = async {
+            let mut stream = BufReader::new(listener.accept().await.unwrap().0);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            stream.get_mut().write_all(br#"{"ok":true}"#).await.unwrap();
+        };
+        let (_, result) = tokio::join!(server, client.write_stdin(b"{}\n"));
+        assert_eq!(
+            result.unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
         );
     }
 }

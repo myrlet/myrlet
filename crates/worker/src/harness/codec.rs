@@ -322,22 +322,43 @@ pub(super) enum Rpc<'a> {
 
 /// Classify one native record's JSON-RPC envelope; `error.message` is the error text.
 pub(super) fn rpc(record: &Value) -> Rpc<'_> {
-    let id = record.get("id").filter(|id| !id.is_null());
-    match (text(record, "method"), id) {
-        (Some(method), Some(id)) => Rpc::Request { method, id },
-        (Some(method), None) => Rpc::Notification { method },
-        (None, Some(id)) => {
-            let result = match record.get("error") {
-                Some(error) => Err(text(error, "message").unwrap_or("error").to_owned()),
-                None => Ok(record.get("result").cloned().unwrap_or(Value::Null)),
-            };
-            match id.as_i64() {
-                Some(id) => Rpc::Response { id, result },
-                None => Rpc::Ignored,
-            }
-        }
-        (None, None) => Rpc::Ignored,
+    // Codex can omit the version. A malformed envelope must not consume a pending
+    // request, acknowledge a turn, or release a staged ACP prompt.
+    if record
+        .get("jsonrpc")
+        .is_some_and(|version| version != "2.0")
+    {
+        return Rpc::Ignored;
     }
+    let id = record.get("id");
+    let result = record.get("result");
+    let error = record.get("error");
+    if let Some(method) = record.get("method") {
+        let Some(method) = method.as_str() else {
+            return Rpc::Ignored;
+        };
+        if result.is_some() || error.is_some() {
+            return Rpc::Ignored;
+        }
+        return match id {
+            None => Rpc::Notification { method },
+            Some(id) if id.is_string() || id.is_number() => Rpc::Request { method, id },
+            _ => Rpc::Ignored,
+        };
+    }
+    let Some(id) = id.and_then(Value::as_i64) else {
+        return Rpc::Ignored;
+    };
+    let result = match (result, error) {
+        // An explicit null result is valid; a missing result is not.
+        (Some(value), None) => Ok(value.clone()),
+        (None, Some(error)) => match text(error, "message") {
+            Some(message) => Err(message.to_owned()),
+            None => return Rpc::Ignored,
+        },
+        _ => return Rpc::Ignored,
+    };
+    Rpc::Response { id, result }
 }
 
 /// A previous Worker may have sent requests with no response yet in the capture.

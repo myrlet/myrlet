@@ -131,7 +131,8 @@ async fn request(
         tokio::select! {
             biased;
             _ = stopped(&mut driver.phase) => return Err(OpenFailure::Exited),
-            record = driver.lines.recv() => {
+            // Keep an unanswered handshake bounded even if stdout never goes idle.
+            record = driver.lines.recv(), if Instant::now() < deadline => {
                 let Some(record) = record else {
                     return Err(OpenFailure::Exited);
                 };
