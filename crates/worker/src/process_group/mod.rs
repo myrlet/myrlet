@@ -5,15 +5,27 @@
 //! (and therefore its process-group ID) stays allocated, so `kill(-pgid, ..)` cannot reach
 //! an unrelated group. Every real signal below is sent before the leader is reaped; after
 //! reaping, this module only probes emptiness (`signal 0`).
+//!
+//! The module is split by responsibility: this file owns termination orchestration, [`members`]
+//! inspects group membership on Linux and macOS, [`platform`] owns the low-level Unix probes,
+//! bounded waits and signals, and [`identity`] proves or disproves a recorded execution.
 
-use std::future::Future;
 use std::time::Duration;
 
 use tokio::process::{Child, Command};
 
 mod identity;
+mod members;
+mod platform;
 
 pub use identity::{probe_identity, Probe, ProcessIdentity};
+pub use members::group_has_other_members;
+pub use platform::{group_alive, leader_exited};
+
+use platform::{
+    await_group_gone, await_leader_exit, group_exists, reap_leader, signal_group,
+    wait_other_members_gone,
+};
 
 /// Wait for the leader to exit after `SIGTERM`.
 pub const CANCEL_GRACE: Duration = Duration::from_secs(5);
@@ -39,10 +51,6 @@ pub const TERMINATION_BOUND: Duration = CANCEL_GRACE
 pub const CANCEL_ACK_BOUND: Duration = Duration::from_secs(12);
 
 const _: () = assert!(CANCEL_ACK_BOUND.as_secs() > TERMINATION_BOUND.as_secs());
-
-/// How often the leader and the group are re-checked while terminating.
-#[cfg(unix)]
-const QUIESCE_POLL: Duration = Duration::from_millis(25);
 
 /// What one termination attempt actually observed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,35 +121,6 @@ pub async fn terminate_process_group(
     }
 }
 
-/// A bounded wait confirms exit only when the child was actually reaped. A wait error is
-/// not evidence that the process ended.
-async fn wait_confirmed(
-    wait: impl Future<Output = std::io::Result<std::process::ExitStatus>>,
-    budget: Duration,
-) -> bool {
-    matches!(tokio::time::timeout(budget, wait).await, Ok(Ok(_)))
-}
-
-/// Whether the direct child `pid` has exited, without reaping it. Keeping the exited child
-/// unreaped pins its PID and therefore its process-group ID for safe group signals.
-#[cfg(unix)]
-pub fn leader_exited(pid: i32) -> bool {
-    // SAFETY: `waitid` only writes into the provided `siginfo_t`, which is zero-initialized
-    // for this call and lives for its duration.
-    unsafe {
-        let mut info: libc::siginfo_t = std::mem::zeroed();
-        let result = libc::waitid(
-            libc::P_PID,
-            pid as libc::id_t,
-            &mut info,
-            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
-        );
-        // `P_PID` targets exactly this child; a non-zero `si_signo` reports its state
-        // change. Zero means "still running or not yet reported".
-        result == 0 && info.si_signo != 0
-    }
-}
-
 /// Terminate an orphaned group while its exited leader is still unreaped, then reap the
 /// leader and report whether the whole original group is gone.
 ///
@@ -189,162 +168,6 @@ pub async fn terminate_pinned_group(
     }
 }
 
-/// Whether any process other than the unreaped zombie leader still belongs to `pgid`.
-///
-/// `kill(-pgid, 0)` cannot answer this because the zombie leader itself keeps the group
-/// alive. Returns `None` when group membership cannot be inspected reliably; callers then
-/// fall back to probe-only observation instead of signalling after reaping.
-pub fn group_has_other_members(pgid: Option<u32>) -> Option<bool> {
-    let pid = pgid
-        .and_then(|id| i32::try_from(id).ok())
-        .filter(|id| *id > 0)?;
-    other_members(pid)
-}
-
-#[cfg(target_os = "linux")]
-fn other_members(pgid: i32) -> Option<bool> {
-    let entries = std::fs::read_dir("/proc").ok()?;
-    let mut found = false;
-    for entry in entries {
-        // An iteration error makes the scan unreliable, not empty.
-        let entry = entry.ok()?;
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<i32>().ok())
-        else {
-            continue;
-        };
-        if pid == pgid {
-            continue;
-        }
-        let stat = match std::fs::read_to_string(entry.path().join("stat")) {
-            Ok(stat) => stat,
-            // A process that vanished between listing and reading is not a member.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            // Any other read failure leaves group membership unproven.
-            Err(_) => return None,
-        };
-        let (_, rest) = stat.rsplit_once(')')?;
-        let mut fields = rest.split_whitespace();
-        let state = fields.next()?;
-        let _ppid = fields.next()?;
-        let process_group = fields.next()?.parse::<i32>().ok()?;
-        // A zombie member is already dead and cannot keep handling alive.
-        if process_group == pgid && !matches!(state, "Z" | "X") {
-            found = true;
-            break;
-        }
-    }
-    Some(found)
-}
-
-#[cfg(target_os = "macos")]
-fn other_members(pgid: i32) -> Option<bool> {
-    const INITIAL_CAPACITY: usize = 64;
-    const MAX_CAPACITY: usize = 4096;
-
-    let mut capacity = INITIAL_CAPACITY;
-    loop {
-        let bytes = capacity
-            .checked_mul(std::mem::size_of::<libc::c_int>())
-            .and_then(|bytes| libc::c_int::try_from(bytes).ok())?;
-        let mut pids = vec![0 as libc::c_int; capacity];
-        clear_errno();
-        // SAFETY: `proc_listpgrppids` writes at most `bytes` bytes into `pids` and reads
-        // none; `pids` is a valid writable allocation of exactly that byte length. The API
-        // takes the buffer size in bytes and returns the number of PIDs written.
-        let returned = unsafe { libc::proc_listpgrppids(pgid, pids.as_mut_ptr().cast(), bytes) };
-        let errno = current_errno();
-        match classify_member_scan(returned, capacity, errno, &pids, pgid) {
-            MemberScan::Complete(has_members) => return Some(has_members),
-            MemberScan::Failed => return None,
-            MemberScan::Full => {
-                // A full buffer may be truncated; grow within a fixed bound or report unproven.
-                if capacity >= MAX_CAPACITY {
-                    return None;
-                }
-                capacity = (capacity * 2).min(MAX_CAPACITY);
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn clear_errno() {
-    // SAFETY: `__error` returns this thread's errno storage.
-    unsafe {
-        *libc::__error() = 0;
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn current_errno() -> i32 {
-    // SAFETY: `__error` returns this thread's errno storage.
-    unsafe { *libc::__error() }
-}
-
-/// Interpret one `proc_listpgrppids` call. `0` is ambiguous between an empty group and an
-/// error that set `errno`, and a full buffer may have truncated members.
-#[cfg(any(target_os = "macos", test))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MemberScan {
-    Complete(bool),
-    Full,
-    Failed,
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn classify_member_scan(
-    returned: i32,
-    capacity: usize,
-    errno: i32,
-    pids: &[i32],
-    pgid: i32,
-) -> MemberScan {
-    if returned < 0 {
-        return MemberScan::Failed;
-    }
-    if returned == 0 {
-        return if errno == 0 {
-            MemberScan::Complete(false)
-        } else {
-            MemberScan::Failed
-        };
-    }
-    let count = returned as usize;
-    let has_member = |limit: usize| {
-        pids.iter()
-            .take(limit.min(pids.len()))
-            .any(|pid| *pid > 0 && *pid != pgid)
-    };
-    if count < capacity {
-        MemberScan::Complete(has_member(count))
-    } else if has_member(capacity) {
-        MemberScan::Complete(true)
-    } else {
-        MemberScan::Full
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn other_members(_pgid: i32) -> Option<bool> {
-    None
-}
-
-async fn wait_other_members_gone(pgid: i32, budget: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + budget;
-    loop {
-        if matches!(other_members(pgid), Some(false)) {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(QUIESCE_POLL).await;
-    }
-}
-
 /// Terminate a process group this process did not spawn: `SIGTERM`, a bounded wait, then
 /// `SIGKILL`, and report whether the group disappeared within [`TERMINATION_BOUND`].
 ///
@@ -363,84 +186,12 @@ pub async fn terminate_foreign_group(identity: &ProcessIdentity) -> bool {
     await_group_gone(identity.pgid, KILL_GRACE.saturating_add(GROUP_SETTLE)).await
 }
 
-/// Poll `leader_exited` until it reports an exit or `budget` elapses.
-#[cfg(unix)]
-async fn await_leader_exit(pid: i32, budget: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + budget;
-    loop {
-        if leader_exited(pid) {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(QUIESCE_POLL).await;
-    }
-}
-
-/// Wait for the group to disappear, bounded by `budget`. Never signals the group, so a
-/// reaped PGID being reused cannot hurt an unrelated process.
-#[cfg(unix)]
-async fn await_group_gone(pgid: i32, budget: Duration) -> bool {
-    let deadline = tokio::time::Instant::now() + budget;
-    loop {
-        if !group_exists(pgid) {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(QUIESCE_POLL).await;
-    }
-}
-
-/// Reap the leader within `budget`; an `Err` from `wait` is not proof of exit.
-#[cfg(unix)]
-async fn reap_leader(child: &mut Child, budget: Duration) -> bool {
-    wait_confirmed(child.wait(), budget).await
-}
-
-/// Whether any process still belongs to the process group led by `pgid`.
-///
-/// Used after a leader exit to tell "the whole original group is gone" from "descendants in
-/// the original group are still alive". Once the leader is reaped the PGID can, in
-/// principle, be recycled by an unrelated group; a false "alive" then only retains the Slot
-/// longer, while a false "gone" cannot happen while any original descendant still holds the
-/// group ID. This probe never signals.
-pub fn group_alive(pgid: Option<u32>) -> bool {
-    pgid.and_then(|id| i32::try_from(id).ok())
-        .is_some_and(|id| id > 0 && group_exists(id))
-}
-
-/// Whether any process still belongs to the process group led by `pgid`.
-#[cfg(unix)]
-fn group_exists(pgid: i32) -> bool {
-    if pgid <= 0 {
-        return false;
-    }
-    // SAFETY: `kill` takes two integers and has no memory-safety preconditions; signal 0
-    // only probes for existence.
-    let result = unsafe { libc::kill(-pgid, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
-
-/// Signal the whole process group led by `pgid`; nothing to do once the group is gone.
-#[cfg(unix)]
-fn signal_group(pgid: i32, signal: libc::c_int) {
-    if pgid <= 0 {
-        return;
-    }
-    // SAFETY: a negative pid targets the process group this child leads (`setpgid(0, 0)`);
-    // `kill` takes two integers and has no memory-safety preconditions.
-    unsafe {
-        libc::kill(-pgid, signal);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{Error, ErrorKind};
 
+    use super::members::{classify_member_scan, MemberScan};
+    use super::platform::wait_confirmed;
     use super::*;
 
     #[tokio::test]
