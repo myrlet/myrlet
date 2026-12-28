@@ -31,6 +31,12 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
   const [error, setError] = useState("");
   const [now, setNow] = useState(Date.now);
   const seenCode = useRef(false);
+
+  function changeLifetime(value: string) {
+    setLifetime(value);
+    setError("");
+  }
+
   useEffect(() => {
     if (!issued) return;
     seenCode.current = true;
@@ -86,17 +92,19 @@ export function PairingCard({ baseUrl, issued, busy, onCreateEnrollmentCode, onC
         catch (reason) { setError(describeIssueError(reason)); }
       }}>
         {seenCode.current && <p className="pairing-description">The previous code expired. Generate another to pair this host.</p>}
-        <label className="field">
-          <span className="field-label">Code lifetime (seconds)</span>
+        <div className="field">
+          <label className="field-label" htmlFor="pair-lifetime">Code lifetime (seconds)</label>
           <div className="flex flex-wrap items-center gap-2">
-            <input ref={lifetimeRef} type="number" step="1" className="input input-mono" value={lifetime} onChange={e=>setLifetime(e.target.value)} disabled={busy}/>
+            <input ref={lifetimeRef} id="pair-lifetime" type="number" step="1" className="input input-mono"
+              value={lifetime} onChange={e => changeLifetime(e.target.value)} disabled={busy} />
             <div className="flex items-center gap-1" role="group" aria-label="Lifetime presets">
               {([["10m", "600"], ["30m", "1800"], ["1h", "3600"]] as const).map(([label, secs]) => (
-                <Button key={secs} size="sm" variant={lifetime === secs ? "primary" : "ghost"} disabled={busy} onClick={() => setLifetime(secs)}>{label}</Button>
+                <Button key={secs} size="sm" variant="ghost" aria-pressed={lifetime === secs}
+                  disabled={busy} onClick={() => changeLifetime(secs)}>{label}</Button>
               ))}
             </div>
           </div>
-        </label>
+        </div>
         <label className="field"><span className="field-label">Suggested Worker ID (optional)</span><input placeholder="ABCDEFGHJKMNPQRT" className="input input-mono" value={suggestedId} onChange={e=>setSuggestedId(e.target.value)} disabled={busy}/></label>
         <label className="flex items-center gap-2 text-sm cursor-pointer">
           <input

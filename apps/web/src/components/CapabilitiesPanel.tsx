@@ -77,7 +77,6 @@ export function CapabilitiesPanel({
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -86,7 +85,6 @@ export function CapabilitiesPanel({
     setName("");
     setDescription("");
     setFormError(null);
-    setRemoving(null);
     void reload();
   }, [open, reload]);
 
@@ -111,18 +109,6 @@ export function CapabilitiesPanel({
       setFormError(describeCapabilityError(createError, "add"));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const removeCapability = async (target: string): Promise<void> => {
-    setRemoving(target);
-    setFormError(null);
-    try {
-      await remove(target);
-    } catch (removeError) {
-      setFormError(describeCapabilityError(removeError, "remove"));
-    } finally {
-      setRemoving(null);
     }
   };
 
@@ -235,11 +221,8 @@ export function CapabilitiesPanel({
                   key={capability.name}
                   capability={capability}
                   workerCount={workerCountByCapability.get(capability.name) ?? 0}
-                  busy={removing === capability.name}
                   canRemove={canManage}
-                  onRemove={() => {
-                    void removeCapability(capability.name);
-                  }}
+                  onRemove={remove}
                 />
               ))}
             </ul>
@@ -252,16 +235,16 @@ export function CapabilitiesPanel({
 function CapabilityRow({
   capability,
   workerCount = 0,
-  busy,
   canRemove,
   onRemove,
 }: {
   readonly capability: Capability;
   readonly workerCount?: number;
-  readonly busy: boolean;
   readonly canRemove: boolean;
-  readonly onRemove: () => void;
+  readonly onRemove: CapabilitiesState["remove"];
 }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const {
     value: pendingRemove,
     cancelRef: cancelRemoveRef,
@@ -271,6 +254,19 @@ function CapabilityRow({
     onKeyDown: removeConfirmKeyDown,
   } = useInlineConfirmation<true>(busy);
   const confirming = pendingRemove !== null;
+
+  async function removeCapability() {
+    setBusy(true);
+    setError(null);
+    closeRemoveConfirm();
+    try {
+      await onRemove(capability.name);
+    } catch (cause) {
+      setError(describeCapabilityError(cause, "remove"));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <li className="settings-row" data-capability={capability.name}>
@@ -284,10 +280,11 @@ function CapabilityRow({
           Added {formatRelativeTime(capability.createdAtMs)}
           {workerCount > 0 ? ` · ${workerCount} ${workerCount === 1 ? "worker" : "workers"}` : ""}
         </span>
+        {canRemove && error && <p className="alert alert-error" role="alert">{error}</p>}
       </div>
       {canRemove ? (
         <Button
-          size="sm" variant="danger"
+          size="sm" variant="ghost"
           aria-label={`Remove capability ${capability.name}`}
           aria-busy={busy ? "true" : undefined}
           disabled={busy}
@@ -317,10 +314,7 @@ function CapabilityRow({
             aria-label={`Confirm remove capability ${capability.name}`}
             aria-busy={busy ? "true" : undefined}
             disabled={busy}
-            onClick={() => {
-              closeRemoveConfirm();
-              onRemove();
-            }}
+            onClick={() => void removeCapability()}
           >
             {busy ? "Removing…" : "Confirm remove"}
           </Button>

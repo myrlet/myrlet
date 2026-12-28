@@ -1,6 +1,6 @@
 import { useWorkerPanelDismiss } from "./useWorkerPanelDismiss";
 import { IconButton } from "../../shared/ui/Button";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { X } from "lucide-react";
 
 /**
@@ -11,10 +11,12 @@ export function WorkerDialog({ title, children, close }: { title: string; childr
   const panelRef = useRef<HTMLDivElement>(null);
   useWorkerPanelDismiss(panelRef, close);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const panel = panelRef.current;
-    const target = panel?.querySelector<HTMLElement>("input, textarea, select, button") ?? panel;
-    target?.focus({ preventScroll: true });
+    if (!panel) return;
+    const target = panel.querySelector("input") ?? panel.querySelector("button") ?? panel;
+    target.focus({ preventScroll: true });
+    panel.scrollIntoView?.({ block: "nearest" });
   }, []);
 
   return (
