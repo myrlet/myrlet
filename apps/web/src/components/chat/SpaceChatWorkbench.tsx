@@ -7,9 +7,7 @@ import type { HubClient } from "../../api/client";
 import type { SpaceMessage, WorkerRecord } from "../../api/types";
 import { describeHubError } from "../../api/errors";
 import { formatCompactDateTime } from "../../format";
-import { isTaskTerminal } from "../../model/taskState";
-import { workerLabel } from "../../model/workerPresence";
-import { chatTaskName, chatTarget, mentions } from "../../model/chatTargets";
+import { chatTarget, mentions } from "../../model/chatTargets";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { useDispatchFacts } from "../../state/DispatchContext";
 import type { useSpaceFeed } from "../../state/useSpaceFeed";
@@ -17,7 +15,27 @@ import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { Kbd } from "../Kbd";
 import { ChatBody } from "./ChatBody";
-import { chatHeader } from "../../model/chatHeader";
+import {
+  appendMentionToDraft,
+  applyMentionToDraft,
+  buildChatRows,
+  chatParticipants,
+  decisionLabel,
+  dayDividerLabel,
+  filterChatRows,
+  mentionCandidatesOf,
+  mentionCountText,
+  mentionGuard,
+  mentionQueryOf,
+  mentionableTargets,
+  messageDayKey,
+  messageProse,
+  recentChatRoutes,
+  soleRecipient,
+  visibleDeliveries,
+  type ChatFilter,
+} from "./chatModel";
+import { useChatAutoScroll, useChatDraft, useChatSearch } from "./useChatSearch";
 
 interface Props {
   clientRef: RefObject<HubClient | null>;
@@ -34,81 +52,30 @@ interface Props {
 }
 
 const draftBySpace = new Map<string, string>();
+const FILTERS: readonly ChatFilter[] = ["All", "Handoffs", "Selected task"];
 
 export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask, onOpenInbox, onClose }: Props) {
   const { tasks } = useDispatchFacts();
   const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
   const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const selected = useWorkspaceStore(state => state.locatedTaskId);
-  const [filter, setFilter] = useState("All");
+  const [filter, setFilter] = useState<ChatFilter>("All");
   const [participant, setParticipant] = useState<string | null>(null);
-  const messages = useMemo(() => feed.messages.map(msg => {
-    const task = msg.taskId ? taskById.get(msg.taskId) : undefined;
-    const deliveries = msg.deliveries.map(d => ({ ...d, ...chatTarget(msg, d.target, tasks) }));
-    const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
-    const senderLabel = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);
-    return { msg, task, deliveries, senderLabel, header: chatHeader(msg.markdown) };
-  }), [feed.messages, taskById, tasks, workerById]);
-  const participants = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const m of messages) counts.set(m.senderLabel, (counts.get(m.senderLabel) ?? 0) + 1);
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name]) => name);
-  }, [messages]);
-  const routes = useMemo(() => {
-    const map = new Map<string, { from: string; to: string; id: string; pr?: string; status?: string }>();
-    for (let n = messages.length - 1; n >= 0 && map.size < 3; n--) {
-      const { task, deliveries, header } = messages[n];
-      if (!task) continue;
-      for (const d of deliveries) {
-        if (map.size === 3) break;
-        if (d.outcome !== "appended" || !d.task || isTaskTerminal(d.task)) continue;
-        const key = `${task.id}/${d.task.id}`;
-        if (!map.has(key)) map.set(key, { from: chatTaskName(task), to: d.label, id: d.task.id, pr: header.pr, status: d.task.status });
-      }
-    }
-    return map;
-  }, [messages]);
+  const messages = useMemo(
+    () => buildChatRows(feed.messages, taskById, tasks, workerById),
+    [feed.messages, taskById, tasks, workerById],
+  );
+  const participants = useMemo(() => chatParticipants(messages), [messages]);
+  const routes = useMemo(() => recentChatRoutes(messages), [messages]);
   const visible = useMemo(
-    () => messages.filter(({ task, deliveries, header, senderLabel }) => {
-      const okFilter = filter === "All" || (filter === "Handoffs"
-        ? header.status || deliveries.some(d => d.outcome === "appended")
-        : !!selected && (task?.id === selected || deliveries.some(d => d.task?.id === selected)));
-      const okParticipant = !participant || senderLabel === participant;
-      return okFilter && okParticipant;
-    }),
+    () => filterChatRows(messages, filter, selected, participant),
     [messages, filter, selected, participant],
   );
-  const [query, setQuery] = useState<string | null>(null);
-  const searching = query !== null;
-  const term = query?.trim().toLowerCase();
-  const hits = useMemo(() => {
-    if (!term) return [];
-    // A bare GitHub URL is rendered as PR #123. Never match #1234 for #123.
-    const number = /^(?:pr\s*#?|#)(\d+)$/.exec(term)?.[1];
-    const pr = number && new RegExp(`(?:/pull/|#|pr\\s+)${number}(?!\\d)`, "i");
-    return visible.filter(({ msg }) => pr ? pr.test(msg.markdown) : msg.markdown.toLowerCase().includes(term));
-  }, [visible, term]);
-  const [hitId, setHitId] = useState<string>();
-  const hitIndex = Math.max(0, hits.findIndex(({ msg }) => msg.id === hitId));
-  const activeHit = hits[hitIndex]?.msg.id;
-  const hit = useRef<HTMLElement>(null);
-  const seek = useRef(false);
-  const searchButton = useRef<HTMLButtonElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const [draft, setDraftState] = useState(() => (spaceId ? draftBySpace.get(spaceId) ?? "" : ""));
-  const setDraft = (next: string | ((current: string) => string)) => {
-    setDraftState(current => {
-      const value = typeof next === "function" ? next(current) : next;
-      if (spaceId) {
-        if (value) draftBySpace.set(spaceId, value);
-        else draftBySpace.delete(spaceId);
-      }
-      return value;
-    });
-  };
-  useEffect(() => {
-    setDraftState(spaceId ? draftBySpace.get(spaceId) ?? "" : "");
-  }, [spaceId]);
+  const {
+    query, searching, term, hits, hitIndex, activeHit, hit,
+    searchButton, searchInput, openSearch, closeSearch, moveHit, changeQuery,
+  } = useChatSearch(visible);
+  const [draft, setDraft] = useChatDraft(spaceId, draftBySpace);
   const suggestionsId = useId();
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionDismissed, setMentionDismissed] = useState(false);
@@ -121,6 +88,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const match = useRef<HTMLElement>(null);
   const [located, setLocated] = useState(!focusMessageId);
   const pages = useRef(new Set<string>());
+  const { pending, resetPending, savedScroll } = useChatAutoScroll(log, searching, visible, filter, participant ?? "", follow);
   useEffect(() => {
     pages.current.clear();
     follow.current = !focusMessageId;
@@ -143,45 +111,13 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       void feed.load(feed.cursor);
     }
   }, [searching, located, feed.ready, feed.connected, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
-  const tail = useRef<string | undefined>(undefined);
-  const [pending, setPending] = useState(0);
-  const savedScroll = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (searching) searchInput.current?.focus({ preventScroll: true });
-  }, [searching]);
-  useLayoutEffect(() => {
-    // A new match arriving during search must not move the reading position.
-    if (activeHit) setHitId(activeHit);
-    if (seek.current) hit.current?.scrollIntoView?.({ block: "center" });
-    seek.current = false;
-  }, [activeHit, query]);
-  function moveHit(step: number) {
-    if (hits.length < 2) return;
-    seek.current = true;
-    setHitId(hits[(hitIndex + step + hits.length) % hits.length].msg.id);
-  }
-  function closeSearch() {
-    setQuery(null);
-    setHitId(undefined);
-    searchButton.current?.focus({ preventScroll: true });
-  }
   const sendingKey = useRef<{ text: string; key: string } | null>(null);
-  const targets = useMemo(
-    () => tasks.filter(t => t.spaceId === spaceId && !isTaskTerminal(t)),
-    [spaceId, tasks],
+  const targets = useMemo(() => mentionableTargets(tasks, spaceId), [spaceId, tasks]);
+  const mentionQuery = useMemo(() => mentionQueryOf(draft), [draft]);
+  const mentionCandidates = useMemo(
+    () => mentionCandidatesOf(targets, mentionQuery, mentionDismissed),
+    [targets, mentionQuery, mentionDismissed],
   );
-  const mentionQuery = useMemo(() => {
-    const m = /(?:^|\s)@([a-zA-Z0-9._:-]*)$/.exec(draft);
-    return m ? m[1] : null;
-  }, [draft]);
-  const mentionCandidates = useMemo(() => {
-    if (mentionQuery === null || mentionDismissed) return [];
-    const q = mentionQuery.toLowerCase();
-    return targets
-      .filter((t): t is typeof t & { handle: string } => Boolean(t.handle))
-      .filter(t => t.handle.toLowerCase().startsWith(q))
-      .slice(0, 6);
-  }, [targets, mentionQuery, mentionDismissed]);
   const activeIndex = mentionIndex < mentionCandidates.length ? mentionIndex : 0;
   const suggestion = mentionCandidates[activeIndex];
   const activeOption = suggestion ? `${suggestionsId}-${activeIndex}` : undefined;
@@ -189,43 +125,11 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     if (activeOption) document.getElementById(activeOption)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [activeOption]);
   function applyMention(handle: string) {
-    setDraft(current => current.replace(/(^|\s)@[a-zA-Z0-9._:-]*$/, `$1@${handle} `));
+    setDraft(current => applyMentionToDraft(current, handle));
     setMentionDismissed(false);
     composer.current?.focus();
   }
-  const names = new Set(draft.match(mentions));
-  const guard = names.has("@all") ? "@all is disabled. Mention specific Tasks." : names.size > 5 ? "Mention at most 5 targets." : "";
-  const filterKeyRef = useRef(`${filter}|${participant ?? ""}`);
-  useLayoutEffect(() => {
-    const node = log.current;
-    if (!node) return;
-    if (searching) return;
-    if (savedScroll.current !== null) {
-      if (!follow.current) node.scrollTop = savedScroll.current;
-      savedScroll.current = null;
-    }
-    const nextFilterKey = `${filter}|${participant ?? ""}`;
-    const nextTail = visible.at(-1)?.msg.id;
-    const previousTail = tail.current;
-    const filterChanged = filterKeyRef.current !== nextFilterKey;
-    filterKeyRef.current = nextFilterKey;
-    const advanced = !filterChanged && !!nextTail && !!previousTail && nextTail !== previousTail;
-    if (advanced && !follow.current) {
-      const previousIndex = visible.findIndex(item => item.msg.id === previousTail);
-      const arrived = previousIndex >= 0 ? visible.length - previousIndex - 1 : 1;
-      setPending(count => count + Math.max(1, arrived));
-    } else if (filterChanged) {
-      setPending(0);
-    }
-    tail.current = nextTail;
-    const scroll = () => { if (follow.current) node.scrollTop = node.scrollHeight; };
-    scroll();
-    if (follow.current) setPending(0);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(scroll);
-    observer.observe(node.firstElementChild!);
-    return () => observer.disconnect();
-  }, [visible, filter, participant, searching]);
+  const guard = mentionGuard(draft);
   async function send() {
     const client = clientRef.current;
     const text = draft.trim();
@@ -236,7 +140,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     try {
       const message = await client.postSpaceMessage(spaceId, { markdown: text }, sendingKey.current.key);
       if (!searchInput.current) follow.current = true;
-      setPending(0);
+      resetPending();
       feed.merge([message]);
       sendingKey.current = null;
       setDraft("");
@@ -266,7 +170,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           if (searching) closeSearch();
           else {
             savedScroll.current = log.current?.scrollTop ?? 0;
-            setQuery("");
+            openSearch();
           }
         }}><Search size={14} /></IconButton>
       <IconButton label="Refresh Space Chat" disabled={!feed.connected || feed.busy || !spaceId} onClick={() => void feed.load()}><RefreshCw size={14} /></IconButton>
@@ -290,7 +194,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       </nav>}
     </>}
     {!!messages.length && <div className="chat-filters" role="group" aria-label="Filter messages">
-      {["All", "Handoffs", "Selected task"].map(name => <button key={name} aria-pressed={filter === name}
+      {FILTERS.map(name => <button key={name} aria-pressed={filter === name}
         disabled={name === "Selected task" && !selected} onClick={() => { setLocated(true); if (!searching) follow.current = true; setFilter(name); }}>{name}</button>)}
       {participants.length >= 2 && (
         <select
@@ -316,12 +220,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         }
       }}>
       <input ref={searchInput} className="input" type="search" aria-label="Find in loaded messages"
-        placeholder="Search loaded messages" value={query}
-        onChange={event => {
-          seek.current = true;
-          setHitId(undefined);
-          setQuery(event.target.value);
-        }} />
+        placeholder="Search loaded messages" value={query ?? ""}
+        onChange={event => changeQuery(event.target.value)} />
       <span className="tabular" role="status">{!term ? "Loaded only" : hits.length
         ? `${hitIndex + 1} / ${hits.length}` : "No matches in loaded messages"}</span>
       <IconButton label="Previous match" disabled={hits.length < 2} onClick={() => moveHit(-1)}><ChevronUp size={14} /></IconButton>
@@ -334,28 +234,25 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         const n = e.currentTarget;
         const atEnd = n.scrollHeight - n.scrollTop - n.clientHeight < 48;
         follow.current = atEnd;
-        if (atEnd) setPending(0);
+        if (atEnd) resetPending();
       }}>
       <div>
         {feed.cursor && <Button size="sm" disabled={!feed.connected || feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</Button>}
         {!feed.error && !feed.messages.length && (feed.connected || feed.ready) && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
         {!!messages.length && !visible.length && <EmptyState>No matching messages on loaded pages.</EmptyState>}
-        {visible.map(({ msg, task, header, deliveries }, index) => {
-          const worker = msg.senderWorkerId ? workerById.get(msg.senderWorkerId) : undefined;
-          const sender = msg.senderKind === "admin" ? "Admin" : msg.senderKind === "owner" ? (worker ? `Owner · ${workerLabel(worker)}` : "Owner") : chatTaskName(task);
-          const decision = !msg.decision ? "In Inbox" : msg.answer ? "Decision answered" : msg.withdrawnAtMs ? "Decision withdrawn" : "Review decision";
+        {visible.map(({ msg, task, header, deliveries, senderLabel }, index) => {
+          const decision = decisionLabel(msg);
           const { body, status, label, href, pr, sha } = header;
-          const recipient = deliveries.length === 1 ? deliveries[0] : undefined;
+          const recipient = soleRecipient(deliveries);
           const destination = recipient?.task;
-          const prose = destination && recipient && body.startsWith(`@${recipient.target} `) ? body.slice(recipient.target.length + 2) : body;
+          const prose = messageProse(body, recipient, destination);
           const timestamp = formatCompactDateTime(msg.createdAtMs);
-          const dayKey = new Date(msg.createdAtMs).toDateString();
-          const prevDayKey = index > 0 ? new Date(visible[index - 1].msg.createdAtMs).toDateString() : null;
-          const showDayDivider = index > 0 && dayKey !== prevDayKey;
+          const showDayDivider = index > 0 && messageDayKey(msg.createdAtMs) !== messageDayKey(visible[index - 1].msg.createdAtMs);
+          const receipts = visibleDeliveries(deliveries, msg.inInbox, destination, recipient);
           return <div key={msg.id}>
             {showDayDivider && (
               <div className="chat-day-divider" role="separator">
-                <span>{new Date(msg.createdAtMs).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+                <span>{dayDividerLabel(msg.createdAtMs)}</span>
               </div>
             )}
             <article className="chat-message" data-status={status ?? undefined}
@@ -363,8 +260,8 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
               ref={msg.id === activeHit ? hit : msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
               <header className="chat-msg-header">
                 {task
-                  ? <button className="chat-link chat-sender truncate" title={`${sender} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{sender}</button>
-                  : <strong className="chat-sender truncate" title={sender}>{sender}</strong>}
+                  ? <button className="chat-link chat-sender truncate" title={`${senderLabel} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{senderLabel}</button>
+                  : <strong className="chat-sender truncate" title={senderLabel}>{senderLabel}</strong>}
                 {destination && recipient && <> → <button className="chat-link truncate" title={destination.title} aria-label={`Locate recipient ${recipient.label}`} onClick={() => onOpenTask(destination.id)}>{recipient.label}</button></>}
                 <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
               </header>
@@ -376,7 +273,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
               </div>}
               {prose && <ChatBody markdown={prose} renderText={text => renderText(text, msg)} onToggle={() => { follow.current = false; }} />}
               {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
-              {deliveries.filter(d => (d.outcome !== "inbox" || !msg.inInbox) && (!destination || d !== recipient || d.outcome !== "appended")).map(d =>
+              {receipts.map(d =>
                 <span className="chat-receipt" key={d.target} data-outcome={d.outcome} title={d.task?.title}>{d.label} <span>{d.outcome.replaceAll("_", " ")}</span></span>)}
             </article>
           </div>;
@@ -385,7 +282,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       {!searching && pending > 0 && <button type="button" className="chat-latest" onClick={() => {
         const node = log.current;
         follow.current = true;
-        setPending(0);
+        resetPending();
         if (node) node.scrollTop = node.scrollHeight;
       }}>{pending} new {pending === 1 ? "message" : "messages"} · Jump to latest</button>}
     </div>
@@ -412,7 +309,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       )}
       {mentionCandidates.length === 0 && (
         <div className="chat-targets">{targets.filter(t => t.handle).map(t => <button type="button" key={t.id} className="chat-link" disabled={sending}
-          title={`Mention ${t.title}`} onClick={() => { setDraft(d => `${d.trimEnd()}${d.trim() ? " " : ""}@${t.handle} `); composer.current?.focus(); }}>@{t.handle}</button>)}</div>
+          title={`Mention ${t.title}`} onClick={() => { setDraft(d => appendMentionToDraft(d, t.handle!)); composer.current?.focus(); }}>@{t.handle}</button>)}</div>
       )}
       <textarea ref={composer} aria-label={`Message ${spaceId}`} rows={2} placeholder="Message this Space…" disabled={sending} value={draft}
         aria-autocomplete="list" aria-controls={suggestion ? suggestionsId : undefined} aria-activedescendant={activeOption}
@@ -440,7 +337,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           }
         }} />
       {(guard || error) && <p role="alert">{guard || error}</p>}
-      <div className="drawer-tools"><span>{names.size ? `${names.size}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter"}</span>
+      <div className="drawer-tools"><span>{mentionCountText(draft)}</span>
         <Button size="sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</Button></div>
     </form> : !feed.connected ? (
       <div className="drawer-tools" role="status">Waiting for the Hub to reconnect. Chat updates are paused.</div>
