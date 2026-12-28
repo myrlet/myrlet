@@ -7,8 +7,8 @@ pub(crate) use storage::{cleanup_partials, load_metadata, open_verified, prune_a
 
 use crate::{events::invalidation, StoreError};
 use protocol::{
-    hex_lower, ArchiveMetadata, ArchiveReceipt, HubEventEnvelope, TaskId, WorkerId,
-    MAX_ARCHIVE_COMPRESSED_BYTES, MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+    hex_lower, ArchiveMetadata, HubEventEnvelope, TaskId, WorkerId, MAX_ARCHIVE_COMPRESSED_BYTES,
+    MAX_ARCHIVE_UNCOMPRESSED_BYTES,
 };
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -188,73 +188,161 @@ impl VerifiedArchive {
     }
 }
 
-/// Confirm one verified archive into the metadata table and the private disk store.
-pub(crate) fn publish(
+/// Durable conflict-check result produced under the writer permit before file I/O.
+pub(crate) struct PreparedArchive {
+    pub(super) root: std::path::PathBuf,
+    pub(super) id: TaskId,
+    pub(super) path: Option<tempfile::TempPath>,
+    pub(super) existing: Option<(u64, Option<i64>)>,
+    pub(super) compressed_length: u64,
+    pub(super) raw_length: u64,
+    pub(super) raw_sha256: String,
+    pub(super) now: i64,
+}
+
+/// Phase 1: check claimant and conflicts, then release the writer permit. No file I/O.
+pub(crate) fn prepare(
     conn: &mut rusqlite::Connection,
     root: &std::path::Path,
     worker: &WorkerId,
     id: &TaskId,
     archive: VerifiedArchive,
     now: i64,
-) -> Result<(ArchiveReceipt, Option<HubEventEnvelope>), StoreError> {
-    use rusqlite::{params, OptionalExtension};
+) -> Result<PreparedArchive, StoreError> {
+    use rusqlite::OptionalExtension;
 
-    // Read and conflict checks commit before any install. The single writer permit is
-    // still held by the caller; only the SQLite transaction is released across the copy.
-    let existing = {
-        let tx = conn.transaction()?;
-        crate::access::require_claimant(&tx, worker, id)?;
-        let existing: Option<(i64, String, i64, Option<i64>)> = tx
-            .query_row(
-                "SELECT raw_length, raw_sha256, compressed_length, pruned_at_ms \
-                 FROM task_archives WHERE task_id=?1",
-                [id.as_str()],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        if let Some((length, ref digest, _, _)) = existing {
+    let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker, id)?;
+    let existing: Option<(i64, String, i64, Option<i64>)> = tx
+        .query_row(
+            "SELECT raw_length, raw_sha256, compressed_length, pruned_at_ms \
+             FROM task_archives WHERE task_id=?1",
+            [id.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .optional()?;
+    let existing = match existing {
+        Some((length, ref digest, stored_length, pruned_at_ms)) => {
             if length != archive.raw_length as i64 || digest != &archive.raw_sha256 {
                 return Err(StoreError::ArchiveConflict);
             }
+            let stored_length = u64::try_from(stored_length)
+                .map_err(|_| StoreError::corrupt("stored archive compressed length is invalid"))?;
+            Some((stored_length, pruned_at_ms))
         }
-        tx.commit()?;
-        existing
+        None => None,
     };
-    let event = if let Some((_, _, stored_length, pruned_at_ms)) = existing {
-        let stored_length = u64::try_from(stored_length)
-            .map_err(|_| StoreError::corrupt("stored archive compressed length is invalid"))?;
-        if pruned_at_ms.is_none()
-            && !storage::private_file_has_len(&storage::final_path(root, id), stored_length)
-        {
-            storage::install_archive(root, id, archive.path)?;
+    tx.commit()?;
+    Ok(PreparedArchive {
+        root: root.to_path_buf(),
+        id: id.clone(),
+        path: Some(archive.path),
+        existing,
+        compressed_length: archive.compressed_length,
+        raw_length: archive.raw_length,
+        raw_sha256: archive.raw_sha256,
+        now,
+    })
+}
+
+/// Phase 2: install the verified file and sync its directory, holding no connection.
+///
+/// Returns whether a new metadata row still needs confirmation.
+pub(crate) fn install(prepared: PreparedArchive) -> Result<(PreparedArchive, bool), StoreError> {
+    #[cfg(any(test, feature = "test-support"))]
+    test_hooks::archive_io();
+    let mut prepared = prepared;
+    let path = prepared
+        .path
+        .take()
+        .ok_or_else(|| StoreError::internal("archive staging path already consumed"))?;
+    let needs_insert = match prepared.existing {
+        Some((stored_length, pruned_at_ms)) => {
+            if pruned_at_ms.is_none()
+                && !storage::private_file_has_len(
+                    &storage::final_path(&prepared.root, &prepared.id),
+                    stored_length,
+                )
+            {
+                storage::install_archive(&prepared.root, &prepared.id, path)?;
+            }
+            false
         }
-        None
-    } else {
-        storage::install_archive(root, id, archive.path)?;
-        conn.execute(
-            "INSERT INTO task_archives(task_id,storage_path,compressed_length,raw_length, \
-             raw_sha256,confirmed_at_ms,updated_at_ms,pruned_at_ms) \
-             VALUES (?1,?2,?3,?4,?5,?6,?6,NULL)",
-            params![
-                id.as_str(),
-                storage::relative_name(id),
-                archive.compressed_length as i64,
-                archive.raw_length as i64,
-                archive.raw_sha256,
-                now
-            ],
-        )?;
-        Some(invalidation(
-            EVENT_ARCHIVE,
-            serde_json::json!({"taskId": id}),
-            now,
-        ))
+        None => {
+            storage::install_archive(&prepared.root, &prepared.id, path)?;
+            true
+        }
     };
-    Ok((
-        ArchiveReceipt {
-            task_id: id.clone(),
-            confirmed: true,
-        },
-        event,
-    ))
+    Ok((prepared, needs_insert))
+}
+
+/// Phase 3: insert the metadata row under a short writer-permit transaction.
+pub(crate) fn confirm(
+    conn: &mut rusqlite::Connection,
+    prepared: PreparedArchive,
+    needs_insert: bool,
+) -> Result<Option<HubEventEnvelope>, StoreError> {
+    use rusqlite::{params, OptionalExtension};
+
+    if !needs_insert {
+        return Ok(None);
+    }
+    let tx = conn.transaction()?;
+    let existing: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT raw_length, raw_sha256 FROM task_archives WHERE task_id=?1",
+            [prepared.id.as_str()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    if let Some((length, digest)) = existing {
+        if length == prepared.raw_length as i64 && digest == prepared.raw_sha256 {
+            tx.commit()?;
+            return Ok(None);
+        }
+        return Err(StoreError::ArchiveConflict);
+    }
+    tx.execute(
+        "INSERT INTO task_archives(task_id,storage_path,compressed_length,raw_length, \
+         raw_sha256,confirmed_at_ms,updated_at_ms,pruned_at_ms) \
+         VALUES (?1,?2,?3,?4,?5,?6,?6,NULL)",
+        params![
+            prepared.id.as_str(),
+            storage::relative_name(&prepared.id),
+            prepared.compressed_length as i64,
+            prepared.raw_length as i64,
+            prepared.raw_sha256,
+            prepared.now
+        ],
+    )?;
+    tx.commit()?;
+    Ok(Some(invalidation(
+        EVENT_ARCHIVE,
+        serde_json::json!({"taskId": prepared.id}),
+        prepared.now,
+    )))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_hooks {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    pub type Hook = Arc<dyn Fn() + Send + Sync>;
+
+    static ARCHIVE_IO: Mutex<Option<Hook>> = Mutex::new(None);
+
+    /// Install a one-shot hook run inside the archive file-I/O phase.
+    pub fn set_archive_io_hook(hook: Hook) {
+        *ARCHIVE_IO.lock().unwrap_or_else(PoisonError::into_inner) = Some(hook);
+    }
+
+    pub(super) fn archive_io() {
+        let hook = ARCHIVE_IO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }

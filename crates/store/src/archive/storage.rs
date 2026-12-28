@@ -287,13 +287,23 @@ mod tests {
         let root_dir = tempfile::tempdir().unwrap();
         let root = root_dir.path().join("archives");
         protocol::ensure_private_dir(&root).unwrap();
-        let staged_dir = tempfile::tempdir_in("/dev/shm").unwrap();
+        let Some(staged_dir) = std::env::var_os("MYRLET_TEST_OTHER_FS_DIR")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let shm = std::path::PathBuf::from("/dev/shm");
+                shm.is_dir().then_some(shm)
+            })
+        else {
+            return;
+        };
+        let Ok(staged_dir) = tempfile::tempdir_in(staged_dir) else {
+            return;
+        };
         let root_dev = fs::metadata(&root).unwrap().dev();
         let staged_dev = fs::metadata(staged_dir.path()).unwrap().dev();
-        assert_ne!(
-            root_dev, staged_dev,
-            "the fallback test needs a staging file on another filesystem"
-        );
+        if root_dev == staged_dev {
+            return;
+        }
 
         let bytes = vec![0xA5u8; 300 * 1024];
         let mut staged = tempfile::NamedTempFile::new_in(staged_dir.path()).unwrap();

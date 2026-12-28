@@ -34,7 +34,23 @@ impl VerifiedArtifact {
     }
 }
 
-pub(crate) fn publish(
+/// Durable publication intent produced under the writer permit before any file I/O.
+pub(crate) struct PreparedArtifact {
+    pub receipt: ArtifactUploadReceipt,
+    pub root: std::path::PathBuf,
+    pub published: std::path::PathBuf,
+    pub path: Option<TempPath>,
+    pub inserted: bool,
+    pub task_id: TaskId,
+    pub artifact_id: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub now_ms: i64,
+    pub repair_confirmed: bool,
+}
+
+/// Phase 1: validate metadata, check conflicts, and record the intent row. No file writes.
+pub(crate) fn prepare(
     conn: &mut Connection,
     root: &Path,
     worker_id: &WorkerId,
@@ -42,7 +58,7 @@ pub(crate) fn publish(
     artifact_id: &str,
     upload: VerifiedArtifact,
     now_ms: i64,
-) -> Result<(ArtifactUploadReceipt, Option<HubEventEnvelope>), StoreError> {
+) -> Result<PreparedArtifact, StoreError> {
     if !is_deliverable_id(artifact_id) {
         return Err(StoreError::invalid("invalid Artifact ID"));
     }
@@ -55,19 +71,12 @@ pub(crate) fn publish(
         artifact_id: artifact_id.into(),
         confirmed: true,
     };
-    // Metadata only while the transaction is open. File replacement and directory
-    // sync run after commit, same as the first-insert path.
-    enum Prepared {
-        Repair { confirmed: bool },
-        Inserted,
-    }
     let published = final_path(root, task_id, artifact_id)?;
-    let (dir, prepared) = {
-        let tx = conn.transaction()?;
-        crate::access::require_claimant(&tx, worker_id, task_id)?;
-        validate_source_round(&tx, task_id, request.source_round_number)?;
-        let dir = ensure_task_dir(root, task_id)?;
-        let prepared = if let Some(stored) = load_artifact(&tx, task_id, artifact_id)? {
+    let tx = conn.transaction()?;
+    crate::access::require_claimant(&tx, worker_id, task_id)?;
+    validate_source_round(&tx, task_id, request.source_round_number)?;
+    let (repair_confirmed, inserted) =
+        if let Some(stored) = load_artifact(&tx, task_id, artifact_id)? {
             if stored.name != request.name
                 || stored.media_type != request.media_type
                 || stored.size_bytes != request.size_bytes
@@ -76,9 +85,7 @@ pub(crate) fn publish(
             {
                 return Err(StoreError::ArtifactConflict);
             }
-            Prepared::Repair {
-                confirmed: stored.confirmed,
-            }
+            (stored.confirmed, false)
         } else {
             if published
                 .try_exists()
@@ -87,10 +94,10 @@ pub(crate) fn publish(
                 return Err(StoreError::ArtifactConflict);
             }
             let (count, total): (i64, i64) = tx.query_row(
-                "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM task_artifacts WHERE task_id = ?1",
-                params![task_id.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+            "SELECT COUNT(*), COALESCE(SUM(size_bytes), 0) FROM task_artifacts WHERE task_id = ?1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
             let count = u64::try_from(count).unwrap_or(u64::MAX);
             let total = u64::try_from(total).unwrap_or(u64::MAX);
             if count >= MAX_ARTIFACTS_PER_TASK as u64 {
@@ -100,10 +107,10 @@ pub(crate) fn publish(
             if request.size_bytes > MAX_ARTIFACT_BYTES || new_total > MAX_ARTIFACT_TOTAL_BYTES {
                 return Err(StoreError::ArtifactTooLarge);
             }
-
-            tx.execute(
+            let changed = tx.execute(
                 "INSERT INTO task_artifacts(task_id, artifact_id, name, media_type, size_bytes, \
-                 sha256, source_round_number, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+             sha256, source_round_number, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+             ON CONFLICT(task_id, artifact_id) DO NOTHING",
                 params![
                     task_id.as_str(),
                     artifact_id,
@@ -115,52 +122,113 @@ pub(crate) fn publish(
                     now_ms
                 ],
             )?;
-            Prepared::Inserted
-        };
-        // Commit intent first. A crash after rename is recoverable without scanning confirmed bytes.
-        tx.commit()?;
-        (dir, prepared)
-    };
-    match prepared {
-        Prepared::Repair { confirmed } => {
-            // Only replace a path already owned by this exact durable declaration.
-            // A retry repairs lost confirmed content, including a damaged private file.
-            protocol::verify_private_file(&published)?;
-            path.persist(&published)
-                .map_err(|e| io_error(&published, e.error))?;
-            sync_dir(&dir)?;
-            if confirmed {
-                return Ok((receipt, None));
+            if changed == 0 {
+                return Err(StoreError::ArtifactConflict);
             }
-            conn.execute(
-                "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
-                params![now_ms, task_id.as_str(), artifact_id],
-            )?;
-            Ok((
-                receipt,
-                Some(invalidation(
-                    EVENT_DELIVERABLE,
-                    serde_json::json!({"taskId": task_id}),
-                    now_ms,
-                )),
-            ))
-        }
-        Prepared::Inserted => {
-            path.persist_noclobber(&published)
-                .map_err(|e| io_error(&published, e.error))?;
-            sync_dir(&dir)?;
-            conn.execute(
-                "UPDATE task_artifacts SET confirmed_at_ms=?1 WHERE task_id=?2 AND artifact_id=?3",
-                params![now_ms, task_id.as_str(), artifact_id],
-            )?;
-            Ok((
-                receipt,
-                Some(invalidation(
-                    EVENT_DELIVERABLE,
-                    serde_json::json!({"taskId": task_id}),
-                    now_ms,
-                )),
-            ))
+            (false, true)
+        };
+    // Commit intent first. A crash after rename is recoverable without scanning confirmed bytes.
+    tx.commit()?;
+    Ok(PreparedArtifact {
+        receipt,
+        root: root.to_path_buf(),
+        published,
+        path: Some(path),
+        inserted,
+        task_id: task_id.clone(),
+        artifact_id: artifact_id.to_string(),
+        size_bytes: request.size_bytes,
+        sha256: request.sha256,
+        now_ms,
+        repair_confirmed,
+    })
+}
+
+/// Phase 2: persist the verified file and sync its directory, holding no connection.
+pub(crate) fn install(prepared: PreparedArtifact) -> Result<PreparedArtifact, StoreError> {
+    #[cfg(any(test, feature = "test-support"))]
+    test_hooks::artifact_io();
+    let dir = ensure_task_dir(&prepared.root, &prepared.task_id)?;
+    let mut prepared = prepared;
+    let path = prepared
+        .path
+        .take()
+        .ok_or_else(|| StoreError::internal("artifact staging path already consumed"))?;
+    if prepared.inserted {
+        path.persist_noclobber(&prepared.published)
+            .map_err(|e| io_error(&prepared.published, e.error))?;
+    } else {
+        // Only replace a path already owned by this exact durable declaration.
+        // A retry repairs lost confirmed content, including a damaged private file.
+        protocol::verify_private_file(&prepared.published)?;
+        path.persist(&prepared.published)
+            .map_err(|e| io_error(&prepared.published, e.error))?;
+    }
+    sync_dir(&dir)?;
+    Ok(prepared)
+}
+
+/// Phase 3: confirm the intent row, guarded against concurrent deletion or change.
+pub(crate) fn confirm(
+    conn: &mut Connection,
+    prepared: &PreparedArtifact,
+) -> Result<Option<HubEventEnvelope>, StoreError> {
+    let tx = conn.transaction()?;
+    let stored = load_artifact(&tx, &prepared.task_id, &prepared.artifact_id)?;
+    let Some(stored) = stored else {
+        let _ = fs::remove_file(&prepared.published);
+        return Err(StoreError::NotFound);
+    };
+    if stored.size_bytes != prepared.size_bytes || stored.sha256 != prepared.sha256 {
+        return Err(StoreError::ArtifactConflict);
+    }
+    if prepared.repair_confirmed && stored.confirmed {
+        tx.commit()?;
+        return Ok(None);
+    }
+    let changed = tx.execute(
+        "UPDATE task_artifacts SET confirmed_at_ms=?1 \
+         WHERE task_id=?2 AND artifact_id=?3 AND confirmed_at_ms IS NULL \
+         AND size_bytes=?4 AND sha256=?5",
+        params![
+            prepared.now_ms,
+            prepared.task_id.as_str(),
+            prepared.artifact_id,
+            prepared.size_bytes as i64,
+            prepared.sha256
+        ],
+    )?;
+    tx.commit()?;
+    if changed == 0 {
+        return Ok(None);
+    }
+    Ok(Some(invalidation(
+        EVENT_DELIVERABLE,
+        serde_json::json!({"taskId": prepared.task_id}),
+        prepared.now_ms,
+    )))
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_hooks {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    pub type Hook = Arc<dyn Fn() + Send + Sync>;
+
+    static ARTIFACT_IO: Mutex<Option<Hook>> = Mutex::new(None);
+
+    /// Install a one-shot hook run inside the artifact file-I/O phase.
+    pub fn set_artifact_io_hook(hook: Hook) {
+        *ARTIFACT_IO.lock().unwrap_or_else(PoisonError::into_inner) = Some(hook);
+    }
+
+    pub(super) fn artifact_io() {
+        let hook = ARTIFACT_IO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
         }
     }
 }

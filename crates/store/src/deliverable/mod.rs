@@ -16,7 +16,10 @@ use crate::error::StoreError;
 
 pub use links::{delete_link, register_link};
 pub use recovery::{prune_artifacts, reconcile_artifacts};
-pub(crate) use upload::publish;
+pub use upload::test_hooks;
+pub(crate) use upload::{
+    confirm as confirm_artifact, install as install_artifact, prepare as prepare_artifact,
+};
 pub use upload::{
     delete_artifact, load_confirmed_artifact_metadata, read_artifact_file, VerifiedArtifact,
 };

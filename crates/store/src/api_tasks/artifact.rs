@@ -1,11 +1,46 @@
 //! Confirmed Artifact download and interrupted-publication recovery.
 
-use protocol::TaskId;
+use protocol::{ArtifactUploadReceipt, HubEventEnvelope, TaskId, WorkerId};
 
-use crate::deliverable::ArtifactDownload;
-use crate::{deliverable, HubStore, StoreError};
+use crate::deliverable::{self, ArtifactDownload, VerifiedArtifact};
+use crate::{HubStore, StoreError};
 
 impl HubStore {
+    /// Publish one verified Artifact without holding the SQLite writer permit during file I/O.
+    pub async fn publish_artifact(
+        &self,
+        root: std::path::PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        upload: VerifiedArtifact,
+        now_ms: i64,
+    ) -> Result<(ArtifactUploadReceipt, Option<HubEventEnvelope>), StoreError> {
+        let prepared = self
+            .db
+            .call(move |conn| {
+                deliverable::prepare_artifact(
+                    conn,
+                    &root,
+                    &worker_id,
+                    &task_id,
+                    &artifact_id,
+                    upload,
+                    now_ms,
+                )
+            })
+            .await?;
+        let prepared = tokio::task::spawn_blocking(move || deliverable::install_artifact(prepared))
+            .await
+            .map_err(|_| StoreError::internal("artifact install task failed"))??;
+        let receipt = prepared.receipt.clone();
+        let event = self
+            .db
+            .call(move |conn| deliverable::confirm_artifact(conn, &prepared))
+            .await?;
+        Ok((receipt, event))
+    }
+
     /// Download one confirmed Artifact.
     ///
     /// Only the metadata row is read under the single-writer permit; the bounded file read
