@@ -5,7 +5,7 @@ use protocol::{
     TaskReceipt, TaskTreeDirection, TaskTreeResponse, TriggerTaskRequest, TriggerTaskResponse,
 };
 
-use super::{decode_direct, Client};
+use super::{query_path, Client};
 use crate::error::ClientError;
 
 impl Client {
@@ -14,38 +14,33 @@ impl Client {
     /// Readable with either credential. The path is built from the query so a filter value
     /// is carried verbatim; server-side authorization still decides what it may return.
     pub async fn list_tasks(&self, query: &TaskListQuery) -> Result<TaskListResponse, ClientError> {
-        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
-        if let Some(status) = query.status {
-            pairs.append_pair("status", status.as_str());
-        }
-        if let Some(parent) = &query.parent_task_id {
-            pairs.append_pair("parentTaskId", parent.as_str());
-        }
-        if let Some(space_id) = &query.space_id {
-            pairs.append_pair("spaceId", space_id.as_str());
-        }
-        if let Some(worker) = &query.claimed_worker_id {
-            pairs.append_pair("claimedWorkerId", worker.as_str());
-        }
-        if let Some(worker) = &query.owner_worker_id {
-            pairs.append_pair("ownerWorkerId", worker.as_str());
-        }
-        if query.archived != TaskArchiveFilter::Include {
-            pairs.append_pair("archived", query.archived.as_str());
-        }
-        if let Some(cursor) = &query.cursor {
-            pairs.append_pair("cursor", cursor);
-        }
-        if let Some(limit) = query.limit {
-            pairs.append_pair("limit", &limit.to_string());
-        }
-        let filters = pairs.finish();
-        let path = if filters.is_empty() {
-            "/v1/tasks".to_owned()
-        } else {
-            format!("/v1/tasks?{filters}")
-        };
-        decode_direct(&self.get(&path).await?)
+        let path = query_path("/v1/tasks".to_owned(), |pairs| {
+            if let Some(status) = query.status {
+                pairs.append_pair("status", status.as_str());
+            }
+            if let Some(parent) = &query.parent_task_id {
+                pairs.append_pair("parentTaskId", parent.as_str());
+            }
+            if let Some(space_id) = &query.space_id {
+                pairs.append_pair("spaceId", space_id.as_str());
+            }
+            if let Some(worker) = &query.claimed_worker_id {
+                pairs.append_pair("claimedWorkerId", worker.as_str());
+            }
+            if let Some(worker) = &query.owner_worker_id {
+                pairs.append_pair("ownerWorkerId", worker.as_str());
+            }
+            if query.archived != TaskArchiveFilter::Include {
+                pairs.append_pair("archived", query.archived.as_str());
+            }
+            if let Some(cursor) = &query.cursor {
+                pairs.append_pair("cursor", cursor);
+            }
+            if let Some(limit) = query.limit {
+                pairs.append_pair("limit", &limit.to_string());
+            }
+        });
+        self.get_json(&path).await
     }
 
     /// Submit one Task, authorizing it for execution (`POST /v1/tasks`).
@@ -111,7 +106,7 @@ impl Client {
     /// A global reader receives the full record and an empty `related` list; a `worker`-tier
     /// Worker receives the full record plus one-hop related summaries in readable Spaces.
     pub async fn get_task(&self, id: &TaskId) -> Result<TaskReadResponse, ClientError> {
-        decode_direct(&self.get(&format!("/v1/tasks/{id}")).await?)
+        self.get_json(&format!("/v1/tasks/{id}")).await
     }
 
     /// Read bounded ancestors or descendants (`GET /v1/tasks/{id}/tree`).
@@ -130,12 +125,12 @@ impl Client {
         if let Some(limit) = limit {
             path.push_str(&format!("&limit={limit}"));
         }
-        decode_direct(&self.get(&path).await?)
+        self.get_json(&path).await
     }
 
     /// Read one Task's claimability diagnostics (`GET /v1/tasks/{id}/eligibility`).
     pub async fn get_task_eligibility(&self, id: &TaskId) -> Result<TaskEligibility, ClientError> {
-        decode_direct(&self.get(&format!("/v1/tasks/{id}/eligibility")).await?)
+        self.get_json(&format!("/v1/tasks/{id}/eligibility")).await
     }
 
     /// Apply edits to an unclaimed Task (`PATCH /v1/tasks/{id}`); no version fence.
@@ -189,7 +184,7 @@ impl Client {
         limit: Option<usize>,
     ) -> Result<ActivityPage, ClientError> {
         let path = page_path(format!("/v1/tasks/{id}/activity"), after, limit);
-        decode_direct(&self.get(&path).await?)
+        self.get_json(&path).await
     }
 
     /// Read one ascending page of Round summaries (`GET /v1/tasks/{id}/rounds`).
@@ -203,13 +198,14 @@ impl Client {
         limit: Option<u32>,
     ) -> Result<RoundPage, ClientError> {
         let path = page_path(format!("/v1/tasks/{id}/rounds"), after, limit);
-        decode_direct(&self.get(&path).await?)
+        self.get_json(&path).await
     }
 
     /// Read one Round with its latest Progress and optional Result
     /// (`GET /v1/tasks/{id}/rounds/{number}`).
     pub async fn round(&self, id: &TaskId, number: u32) -> Result<RoundDetail, ClientError> {
-        decode_direct(&self.get(&format!("/v1/tasks/{id}/rounds/{number}")).await?)
+        self.get_json(&format!("/v1/tasks/{id}/rounds/{number}"))
+            .await
     }
 }
 

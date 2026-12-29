@@ -1,10 +1,10 @@
-use super::{decode_direct, Client};
+use super::Client;
 use crate::error::ClientError;
 
 impl Client {
     /// List standalone Schedules (`GET /v1/schedules`).
     pub async fn list_schedules(&self) -> Result<protocol::ScheduleListResponse, ClientError> {
-        decode_direct(&self.get("/v1/schedules").await?)
+        self.get_json("/v1/schedules").await
     }
 
     /// Read one Schedule (`GET /v1/schedules/{id}`).
@@ -12,7 +12,7 @@ impl Client {
         &self,
         id: &protocol::ScheduleId,
     ) -> Result<protocol::Schedule, ClientError> {
-        decode_direct(&self.get(&format!("/v1/schedules/{id}")).await?)
+        self.get_json(&format!("/v1/schedules/{id}")).await
     }
 
     /// Create one Schedule (`POST /v1/schedules`).

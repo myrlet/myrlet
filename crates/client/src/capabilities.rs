@@ -6,12 +6,12 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_id, Client};
+use crate::ops::{invalid_id, Client};
 
 impl Client {
     /// Read the Admin-managed capability list (`GET /v1/capabilities`).
     pub async fn list_capabilities(&self) -> Result<CapabilityListResponse, ClientError> {
-        decode_direct(&self.get("/v1/capabilities").await?)
+        self.get_json("/v1/capabilities").await
     }
 
     /// Add one capability name (`POST /v1/capabilities`); a duplicate returns `409`.

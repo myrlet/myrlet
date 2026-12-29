@@ -71,17 +71,7 @@ pub async fn pair_with_hub(
         enrollment_code: code.to_owned(),
         worker_id,
     };
-    let response = http
-        .post(url)
-        .json(&request)
-        .send()
-        .await
-        .map_err(|error| CredentialsError::Pair {
-            url: origin.clone(),
-            message: http_transport::transport_message(error),
-        })?;
-    let status = response.status();
-    let bytes = http_transport::read_limited(response, 2 * 1024 * 1024)
+    let (status, bytes) = crate::http::receive(http.post(url).json(&request))
         .await
         .map_err(|error| CredentialsError::Pair {
             url: origin,

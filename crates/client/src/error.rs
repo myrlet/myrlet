@@ -105,7 +105,10 @@ impl ClientError {
         }
     }
 
-    /// Only transport blips, server-side unavailability, and timeouts are worth retrying.
+    /// Only transport blips and the shared transient HTTP status set are worth retrying.
+    ///
+    /// A `500` stays non-retryable here: Hub command callers hand it to their own recovery
+    /// path instead of blindly replaying, while Worker reporting retries every `5xx`.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,

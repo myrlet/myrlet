@@ -4,7 +4,7 @@ use protocol::{
     UpdateMessageRequest,
 };
 
-use crate::ops::{decode_direct, invalid_id, message_page_path, Client};
+use crate::ops::{invalid_id, message_page_path, Client};
 use crate::ClientError;
 
 fn message_path(id: &str) -> Result<String, ClientError> {
@@ -21,7 +21,7 @@ impl Client {
         cursor: Option<&str>,
     ) -> Result<InboxPage, ClientError> {
         let path = message_page_path(String::from("/v1/inbox"), limit, "cursor", cursor);
-        decode_direct(&self.get(&path).await?)
+        self.get_json(&path).await
     }
 
     /// Bounded per-Task pending-decision and unread-notice summary (`GET /v1/inbox/summary`).
@@ -31,11 +31,11 @@ impl Client {
         cursor: Option<&str>,
     ) -> Result<InboxSummaryPage, ClientError> {
         let path = message_page_path(String::from("/v1/inbox/summary"), limit, "cursor", cursor);
-        decode_direct(&self.get(&path).await?)
+        self.get_json(&path).await
     }
 
     pub async fn get_message(&self, id: &str) -> Result<InboxMessage, ClientError> {
-        decode_direct(&self.get(&message_path(id)?).await?)
+        self.get_json(&message_path(id)?).await
     }
 
     pub async fn create_message(

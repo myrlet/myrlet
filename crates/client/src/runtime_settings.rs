@@ -3,12 +3,12 @@
 use protocol::{RuntimeSettings, UpdateRuntimeSettingsRequest};
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, Client};
+use crate::ops::Client;
 
 impl Client {
     /// Read current effective runtime settings (`GET /v1/settings/runtime`).
     pub async fn runtime_settings(&self) -> Result<RuntimeSettings, ClientError> {
-        decode_direct(&self.get("/v1/settings/runtime").await?)
+        self.get_json("/v1/settings/runtime").await
     }
 
     /// Update runtime settings and return the effective values (`PATCH /v1/settings/runtime`).

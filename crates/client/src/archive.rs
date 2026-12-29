@@ -5,7 +5,6 @@
 //! caller verifies the written SHA-256 against the returned metadata before publishing.
 
 use protocol::{ArchiveMetadata, TaskId, MAX_ARCHIVE_UNCOMPRESSED_BYTES};
-use tokio::io::AsyncWriteExt;
 
 use crate::error::ClientError;
 use crate::ops::Client;
@@ -41,42 +40,23 @@ impl Client {
         W: tokio::io::AsyncWrite + Unpin,
     {
         let url = format!("{}/v1/tasks/{id}/archive", self.base_url);
-        let request = self.http.get(&url).bearer_auth(&self.bearer);
-        let mut response = http_transport::send_with_header_timeout(request, timeout)
-            .await
-            .map_err(transport::map_error)?;
-        let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            return Err(transport::http_error(response).await);
-        }
+        let response =
+            transport::open_streaming_get(&self.http, &url, &self.bearer, None, timeout).await?;
         let expected = parse_archive_headers(response.headers())?;
-        let mut written = 0_u64;
-        while let Some(chunk) = http_transport::next_chunk(&mut response, timeout)
-            .await
-            .map_err(transport::map_error)?
-        {
-            let next = written.saturating_add(chunk.len() as u64);
-            if next > expected.raw_length {
-                return Err(ClientError::Decode(
-                    "Task archive download exceeds the declared Content-Length".to_string(),
-                ));
-            }
-            writer
-                .write_all(&chunk)
-                .await
-                .map_err(|error| ClientError::Write(error.to_string()))?;
-            written = next;
-        }
+        let written = transport::copy_body(
+            response,
+            writer,
+            timeout,
+            expected.raw_length,
+            "Task archive download exceeds the declared Content-Length",
+        )
+        .await?;
         if written != expected.raw_length {
             return Err(ClientError::Decode(format!(
                 "Task archive download ended after {written} bytes, expected {}",
                 expected.raw_length
             )));
         }
-        writer
-            .flush()
-            .await
-            .map_err(|error| ClientError::Write(error.to_string()))?;
         Ok(expected)
     }
 }

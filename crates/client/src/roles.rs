@@ -3,17 +3,17 @@
 use protocol::{DeleteRoleResponse, PutRoleRequest, RoleListResponse, RoleName, RoleRecord};
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, Client};
+use crate::ops::Client;
 
 impl Client {
     /// All Roles, name-ordered (`GET /v1/roles`).
     pub async fn list_roles(&self) -> Result<RoleListResponse, ClientError> {
-        decode_direct(&self.get("/v1/roles").await?)
+        self.get_json("/v1/roles").await
     }
 
     /// One Role by canonical name (`GET /v1/roles/{name}`).
     pub async fn get_role(&self, name: &RoleName) -> Result<RoleRecord, ClientError> {
-        decode_direct(&self.get(&format!("/v1/roles/{name}")).await?)
+        self.get_json(&format!("/v1/roles/{name}")).await
     }
 
     /// Create or replace one Role (`PUT /v1/roles/{name}`).

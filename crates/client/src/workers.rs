@@ -7,7 +7,7 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, Client};
+use crate::ops::Client;
 
 impl Client {
     /// Issue a one-time Worker pairing code (`POST /v1/enrollment-codes`).
@@ -21,12 +21,12 @@ impl Client {
 
     /// List enrolled Workers with connectivity and inventory (`GET /v1/workers`).
     pub async fn list_workers(&self) -> Result<WorkerListResponse, ClientError> {
-        decode_direct(&self.get("/v1/workers").await?)
+        self.get_json("/v1/workers").await
     }
 
     /// Read one Worker's detail, inventory, and claimable Task IDs (`GET /v1/workers/{id}`).
     pub async fn get_worker(&self, id: &WorkerId) -> Result<WorkerDetailView, ClientError> {
-        decode_direct(&self.get(&format!("/v1/workers/{id}")).await?)
+        self.get_json(&format!("/v1/workers/{id}")).await
     }
 
     /// Update any present Worker attribute (`PATCH /v1/workers/{id}`).
@@ -46,47 +46,22 @@ impl Client {
 
     /// Rotate a Worker credential, fencing its WSS session (`POST /v1/workers/{id}/rotate`).
     pub async fn rotate_worker(&self, id: &WorkerId) -> Result<WorkerCredentials, ClientError> {
-        let body = self
-            .exchange(
-                reqwest::Method::POST,
-                &format!("/v1/workers/{id}/rotate"),
-                true,
-                None,
-                None,
-            )
-            .await?;
-        decode_direct(&body)
+        self.post_json(&format!("/v1/workers/{id}/rotate")).await
     }
 
     /// Revoke a Worker credential and disconnect it (`POST /v1/workers/{id}/revoke`).
     pub async fn revoke_worker(&self, id: &WorkerId) -> Result<(), ClientError> {
-        self.exchange(
-            reqwest::Method::POST,
-            &format!("/v1/workers/{id}/revoke"),
-            true,
-            None,
-            None,
-        )
-        .await
-        .map(|_| ())
+        self.post_empty(&format!("/v1/workers/{id}/revoke")).await
     }
 
     /// Approve a pending Worker (`POST /v1/workers/{id}/approve`).
     pub async fn approve_worker(&self, id: &WorkerId) -> Result<(), ClientError> {
-        self.exchange(
-            reqwest::Method::POST,
-            &format!("/v1/workers/{id}/approve"),
-            true,
-            None,
-            None,
-        )
-        .await
-        .map(|_| ())
+        self.post_empty(&format!("/v1/workers/{id}/approve")).await
     }
 
     /// Read the Hub-wide Security & Trust policy (`GET /v1/settings/security-trust`).
     pub async fn security_trust(&self) -> Result<SecurityTrustSettings, ClientError> {
-        decode_direct(&self.get("/v1/settings/security-trust").await?)
+        self.get_json("/v1/settings/security-trust").await
     }
 
     /// Update the policy and return the stored value (`PATCH /v1/settings/security-trust`).

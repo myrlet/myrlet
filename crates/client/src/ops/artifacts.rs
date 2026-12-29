@@ -1,5 +1,4 @@
 use protocol::TaskId;
-use tokio::io::AsyncWriteExt;
 
 use super::{invalid_id, Client};
 use crate::error::ClientError;
@@ -43,35 +42,16 @@ impl Client {
             "{}/v1/tasks/{id}/deliverable/artifacts/{artifact_id}",
             self.base_url
         );
-        let request = self.http.get(&url).bearer_auth(&self.bearer);
-        let mut response = http_transport::send_with_header_timeout(request, timeout)
-            .await
-            .map_err(transport::map_error)?;
-        let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            return Err(transport::http_error(response).await);
-        }
-        let mut written = 0u64;
-        while let Some(chunk) = http_transport::next_chunk(&mut response, timeout)
-            .await
-            .map_err(transport::map_error)?
-        {
-            if written + chunk.len() as u64 > protocol::MAX_ARTIFACT_BYTES {
-                return Err(ClientError::Decode(
-                    "Artifact download exceeds the maximum Artifact size".to_string(),
-                ));
-            }
-            writer
-                .write_all(&chunk)
-                .await
-                .map_err(|error| ClientError::Write(error.to_string()))?;
-            written += chunk.len() as u64;
-        }
-        writer
-            .flush()
-            .await
-            .map_err(|error| ClientError::Write(error.to_string()))?;
-        Ok(written)
+        let response =
+            transport::open_streaming_get(&self.http, &url, &self.bearer, None, timeout).await?;
+        transport::copy_body(
+            response,
+            writer,
+            timeout,
+            protocol::MAX_ARTIFACT_BYTES,
+            "Artifact download exceeds the maximum Artifact size",
+        )
+        .await
     }
 }
 

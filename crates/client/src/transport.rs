@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use http_transport::Error as TransportError;
+use tokio::io::AsyncWriteExt;
 
 use crate::error::ClientError;
 use crate::stream::{self, EventStream};
@@ -17,6 +18,10 @@ pub(crate) const REQUEST_TIMEOUT: Duration = http_transport::REQUEST_TIMEOUT;
 
 /// Maximum JSON document read by one unauthenticated public probe.
 const PUBLIC_PROBE_BODY_LIMIT: usize = 64 * 1024;
+/// Maximum successful response body buffered by an ordinary authenticated request.
+const RESPONSE_BODY_LIMIT: usize = 32 * 1024 * 1024;
+/// Maximum Hub error body buffered for structured error decoding.
+const ERROR_BODY_LIMIT: usize = 16 * 1024;
 
 /// One unauthenticated GET observation that preserves non-2xx status codes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,10 +69,19 @@ pub(crate) async fn execute(
     let response = http_transport::send_with_total_timeout(request, REQUEST_TIMEOUT)
         .await
         .map_err(map_error)?;
+    read_success_body(response, success, RESPONSE_BODY_LIMIT).await
+}
+
+/// Buffer one response body when `success` accepts its status, otherwise decode its error.
+async fn read_success_body(
+    response: reqwest::Response,
+    success: impl FnOnce(u16) -> bool,
+    limit: usize,
+) -> Result<bytes::Bytes, ClientError> {
     if !success(response.status().as_u16()) {
         return Err(http_error(response).await);
     }
-    http_transport::read_limited(response, 32 * 1024 * 1024)
+    http_transport::read_limited(response, limit)
         .await
         .map_err(map_error)
 }
@@ -95,12 +109,7 @@ pub(crate) async fn probe(
         .get(reqwest::header::DATE)
         .and_then(|value| value.to_str().ok())
         .and_then(parse_http_date_ms);
-    if !success(response.status().as_u16()) {
-        return Err(http_error(response).await);
-    }
-    let body = http_transport::read_limited(response, 32 * 1024 * 1024)
-        .await
-        .map_err(map_error)?;
+    let body = read_success_body(response, success, RESPONSE_BODY_LIMIT).await?;
     let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(ProbeResponse {
         latency_ms,
@@ -243,13 +252,67 @@ pub(crate) async fn http_error(response: reqwest::Response) -> ClientError {
     let status = response.status().as_u16();
     let body = tokio::time::timeout(
         REQUEST_TIMEOUT,
-        http_transport::read_limited(response, 16 * 1024),
+        http_transport::read_limited(response, ERROR_BODY_LIMIT),
     )
     .await
     .ok()
     .and_then(Result::ok)
     .unwrap_or_default();
     ClientError::from_http_response(status, &body)
+}
+
+/// Send one authenticated streaming GET and require a `2xx` response before returning it.
+pub(crate) async fn open_streaming_get(
+    http: &reqwest::Client,
+    url: &str,
+    bearer: &str,
+    accept: Option<&str>,
+    timeout: Duration,
+) -> Result<reqwest::Response, ClientError> {
+    let mut request = http.get(url).bearer_auth(bearer);
+    if let Some(accept) = accept {
+        request = request.header(reqwest::header::ACCEPT, accept);
+    }
+    let response = http_transport::send_with_header_timeout(request, timeout)
+        .await
+        .map_err(map_error)?;
+    if !(200..300).contains(&response.status().as_u16()) {
+        return Err(http_error(response).await);
+    }
+    Ok(response)
+}
+
+/// Stream a bounded response body into `writer`, mapping local write failures separately.
+pub(crate) async fn copy_body<W>(
+    mut response: reqwest::Response,
+    writer: &mut W,
+    timeout: Duration,
+    limit: u64,
+    too_large: &str,
+) -> Result<u64, ClientError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let mut written = 0_u64;
+    while let Some(chunk) = http_transport::next_chunk(&mut response, timeout)
+        .await
+        .map_err(map_error)?
+    {
+        let next = written.saturating_add(chunk.len() as u64);
+        if next > limit {
+            return Err(ClientError::Decode(too_large.to_owned()));
+        }
+        writer
+            .write_all(&chunk)
+            .await
+            .map_err(|error| ClientError::Write(error.to_string()))?;
+        written = next;
+    }
+    writer
+        .flush()
+        .await
+        .map_err(|error| ClientError::Write(error.to_string()))?;
+    Ok(written)
 }
 
 /// Map the shared transport classification onto the client's public error surface.
@@ -279,17 +342,8 @@ async fn open_sse_with_timeout(
     bearer: &str,
     timeout: Duration,
 ) -> Result<EventStream, ClientError> {
-    let request = http
-        .get(url)
-        .bearer_auth(bearer)
-        .header(reqwest::header::ACCEPT, "text/event-stream");
-    let response = http_transport::send_with_header_timeout(request, timeout)
-        .await
-        .map_err(map_error)?;
-    let status = response.status().as_u16();
-    if !(200..300).contains(&status) {
-        return Err(http_error(response).await);
-    }
+    let response =
+        open_streaming_get(http, url, bearer, Some("text/event-stream"), timeout).await?;
     Ok(stream::connect(response))
 }
 

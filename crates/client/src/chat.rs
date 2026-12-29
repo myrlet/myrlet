@@ -2,7 +2,7 @@
 
 use protocol::{CreateSpaceMessageRequest, SpaceId, SpaceMessage, SpaceMessagePage};
 
-use crate::ops::{decode_direct, invalid_id, message_page_path, Client};
+use crate::ops::{invalid_id, message_page_path, Client};
 use crate::ClientError;
 
 impl Client {
@@ -22,7 +22,7 @@ impl Client {
             "before",
             before,
         );
-        decode_direct(&self.get(&path).await?)
+        self.get_json(&path).await
     }
 
     /// Post one Space Chat message (`POST /v1/spaces/{id}/messages`).

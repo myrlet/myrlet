@@ -6,12 +6,12 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_id, Client};
+use crate::ops::{invalid_id, Client};
 
 impl Client {
     /// The whole Space catalog (`GET /v1/spaces`).
     pub async fn list_spaces(&self) -> Result<SpaceListResponse, ClientError> {
-        decode_direct(&self.get("/v1/spaces").await?)
+        self.get_json("/v1/spaces").await
     }
 
     /// One Space (`GET /v1/spaces/{id}`).
@@ -19,7 +19,7 @@ impl Client {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
-        decode_direct(&self.get(&format!("/v1/spaces/{id}")).await?)
+        self.get_json(&format!("/v1/spaces/{id}")).await
     }
 
     /// Create one Space (`POST /v1/spaces`).
@@ -59,7 +59,7 @@ impl Client {
         if !id.is_canonical() {
             return Err(invalid_id());
         }
-        decode_direct(&self.get(&format!("/v1/spaces/{id}/grants")).await?)
+        self.get_json(&format!("/v1/spaces/{id}/grants")).await
     }
 
     /// Create or change one explicit Worker grant

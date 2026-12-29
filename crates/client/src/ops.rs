@@ -95,12 +95,12 @@ impl Client {
 
     /// Consistent cluster read (`GET /v1/snapshot`).
     pub async fn snapshot(&self) -> Result<GlobalSnapshot, ClientError> {
-        decode_direct(&self.get("/v1/snapshot").await?)
+        self.get_json("/v1/snapshot").await
     }
 
     /// Read the Hub operations overview (`GET /v1/stats`).
     pub async fn stats(&self) -> Result<StatsResponse, ClientError> {
-        decode_direct(&self.get("/v1/stats").await?)
+        self.get_json("/v1/stats").await
     }
 
     /// Read usage and latency analytics (`GET /v1/stats/usage`).
@@ -112,26 +112,45 @@ impl Client {
         space_id: Option<&SpaceId>,
         since: Option<&str>,
     ) -> Result<UsageStatsResponse, ClientError> {
-        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
-        if let Some(space_id) = space_id {
-            pairs.append_pair("spaceId", space_id.as_str());
-        }
-        if let Some(since) = since {
-            pairs.append_pair("since", since);
-        }
-        let query = pairs.finish();
-        let path = if query.is_empty() {
-            "/v1/stats/usage".to_owned()
-        } else {
-            format!("/v1/stats/usage?{query}")
-        };
-        decode_direct(&self.get(&path).await?)
+        let path = query_path("/v1/stats/usage".to_owned(), |query| {
+            if let Some(space_id) = space_id {
+                query.append_pair("spaceId", space_id.as_str());
+            }
+            if let Some(since) = since {
+                query.append_pair("since", since);
+            }
+        });
+        self.get_json(&path).await
     }
 
     /// Authenticated `GET` returning the raw body on a 2xx status.
     pub(crate) async fn get(&self, path: &str) -> Result<bytes::Bytes, ClientError> {
         self.exchange(reqwest::Method::GET, path, true, None, None)
             .await
+    }
+
+    /// Authenticated `GET` decoded directly into one canonical DTO.
+    pub(crate) async fn get_json<R: DeserializeOwned>(&self, path: &str) -> Result<R, ClientError> {
+        decode_direct(&self.get(path).await?)
+    }
+
+    /// Authenticated bodyless POST decoded directly into one canonical DTO.
+    pub(crate) async fn post_json<R: DeserializeOwned>(
+        &self,
+        path: &str,
+    ) -> Result<R, ClientError> {
+        decode_direct(
+            &self
+                .exchange(reqwest::Method::POST, path, true, None, None)
+                .await?,
+        )
+    }
+
+    /// Authenticated bodyless POST whose response body is ignored.
+    pub(crate) async fn post_empty(&self, path: &str) -> Result<(), ClientError> {
+        self.exchange(reqwest::Method::POST, path, true, None, None)
+            .await
+            .map(|_| ())
     }
 
     /// Authenticated POST, PUT or PATCH with a JSON body and a typed JSON response.
@@ -173,13 +192,15 @@ impl Client {
         after_event: Option<u64>,
         epoch: Option<&str>,
     ) -> Result<EventStream, ClientError> {
-        let mut url = format!("{}/v1/events", self.base_url);
-        if let Some(after_event) = after_event {
-            url.push_str(&format!("?after_event={after_event}"));
-            if let Some(epoch) = epoch {
-                url.push_str(&format!("&epoch={}", encode_query_value(epoch)));
+        let path = query_path("/v1/events".to_owned(), |query| {
+            if let Some(after_event) = after_event {
+                query.append_pair("after_event", &after_event.to_string());
+                if let Some(epoch) = epoch {
+                    query.append_pair("epoch", epoch);
+                }
             }
-        }
+        });
+        let url = format!("{}{path}", self.base_url);
         transport::open_sse(&self.http, &url, &self.bearer).await
     }
 
@@ -231,20 +252,13 @@ pub(crate) fn invalid_id() -> ClientError {
     ClientError::InvalidArgument("the value is not a canonical identifier for its kind".to_string())
 }
 
-/// Inbox and Space Chat use different names for the opaque message cursor.
-pub(crate) fn message_page_path(
+/// Append a percent-encoded query string built from present fields.
+pub(crate) fn query_path(
     mut path: String,
-    limit: Option<u8>,
-    cursor_name: &str,
-    cursor: Option<&str>,
+    append: impl FnOnce(&mut url::form_urlencoded::Serializer<'static, String>),
 ) -> String {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
-    if let Some(limit) = limit {
-        query.append_pair("limit", &limit.to_string());
-    }
-    if let Some(cursor) = cursor {
-        query.append_pair(cursor_name, cursor);
-    }
+    append(&mut query);
     let query = query.finish();
     if !query.is_empty() {
         path.push('?');
@@ -253,9 +267,21 @@ pub(crate) fn message_page_path(
     path
 }
 
-/// Percent-encode one query value for interpolation into a Hub URL.
-fn encode_query_value(value: &str) -> String {
-    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+/// Inbox and Space Chat use different names for the opaque message cursor.
+pub(crate) fn message_page_path(
+    path: String,
+    limit: Option<u8>,
+    cursor_name: &str,
+    cursor: Option<&str>,
+) -> String {
+    query_path(path, |query| {
+        if let Some(limit) = limit {
+            query.append_pair("limit", &limit.to_string());
+        }
+        if let Some(cursor) = cursor {
+            query.append_pair(cursor_name, cursor);
+        }
+    })
 }
 
 #[cfg(test)]
