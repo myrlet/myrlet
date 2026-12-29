@@ -1,9 +1,10 @@
 /** Workspace navigation chrome: one navigation row with brand, Space scope, projection switcher, filters, fleet, List, and Settings. */
 
+import { Dialog } from "../../shared/ui/Dialog";
 import { IconButton } from "../../shared/ui/Button";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { BookOpen, Cpu, Inbox, MessageSquare, Search, X } from "lucide-react";
-import { useRef } from "react";
+import { BookOpen, ChartColumn, Cpu, Inbox, MessageSquare, Search, X } from "lucide-react";
+import { lazy, Suspense, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
@@ -31,6 +32,8 @@ import {
   nextProjectionId,
   spaceScopeLabel,
 } from "./chromeFacts";
+
+const MetricsWorkbench = lazy(() => import("../metrics/MetricsWorkbench"));
 
 export interface WorkspaceChromeProps {
   readonly client?: HubClient | null;
@@ -124,6 +127,7 @@ export function WorkspaceChrome({
   onSelectProjection, historyOpen = false,
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
+  const metricsTrigger = useRef<HTMLButtonElement>(null);
   const listOpen = panel === "list";
   const documentsOpen = panel === "documents";
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
@@ -303,6 +307,19 @@ export function WorkspaceChrome({
               <Inbox size={16} strokeWidth={1.8} aria-hidden />
               {!!pendingCount && <><span className="dock-inbox-label">Inbox</span><strong className="dock-badge">{formatCount(pendingCount)}</strong></>}
             </IconButton>
+          )}
+          <IconButton ref={metricsTrigger} label="Metrics" title="Metrics" className="xl:w-auto xl:gap-1 xl:px-2" aria-haspopup="dialog"
+            aria-expanded={panel === "metrics"} onClick={() => openOverlay("metrics")}>
+            <ChartColumn size={16} strokeWidth={1.8} aria-hidden /><span className="hidden xl:inline text-xs font-medium">Metrics</span>
+          </IconButton>
+          {panel === "metrics" && (
+            <Dialog workbench label="Metrics" className="bench metrics-bench" onClose={closeSurface}
+              resolveFinalFocus={() => metricsTrigger.current}>
+              <Suspense fallback={<div role="status" className="surface-loading">Loading metrics…</div>}>
+                <MetricsWorkbench key={currentSpace} spaceId={currentSpace ?? ""} client={client}
+                  workers={workers} tasks={tasks} truncated={tasksTruncated} stale={nonHealthy} />
+              </Suspense>
+            </Dialog>
           )}
           <RightIsland
             client={client}

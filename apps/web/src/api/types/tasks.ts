@@ -129,7 +129,7 @@ export interface TaskRecordFields {
   archivedAtMs: number | null;
   /** When the Task stored `finished`; `null` when it did not finish. */
   finishedAtMs: number | null;
-  task: TaskDefinition;
+  task: TaskDefinition & { role?: string | null };
   /** Claim fields committed by the one claim; all absent until a Worker claims it. */
   claimedWorkerId: WorkerId | null;
   slotId: SlotId | null;
@@ -171,6 +171,8 @@ export interface SnapshotTaskSummaryFields {
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
+  /** Only an explicit Task role; not a Worker or executor label. */
+  role?: string | null;
   /** Optional readable per-Space handle, unique across non-terminal Tasks. */
   handle?: string | null;
   /** Claim ordering priority; older Hubs may omit it. */
