@@ -1,10 +1,3 @@
-/**
- * Worker inventory presentation: Harness marks for reported Executor kinds.
- *
- * The reported inventory is `{ slots, capabilities, executors }`; this module renders the
- * Harness mark and display name for one Executor kind.
- */
-
 import { Terminal } from "lucide-react";
 
 import type { ExecutorKind } from "../../api/types";
@@ -19,25 +12,12 @@ export function harnessName(kind: ExecutorKind): string {
 }
 
 export function HarnessGlyph({ kind }: { readonly kind: ExecutorKind }) {
-  if (kind === "pi") {
-    return <span className="worker-brand-mark pi-brand-mark" data-kind="pi" aria-hidden="true" />;
-  }
   const mark = HARNESS_MARKS[kind];
-  return mark ? (
-    <img
-      className="worker-brand-mark"
-      data-kind={kind}
-      alt=""
-      width="20"
-      height="20"
-      src={mark}
-    />
-  ) : (
-    <Terminal
-      className="worker-harness-mark"
-      data-kind={kind}
-      size={20}
-      aria-hidden="true"
-    />
-  );
+  if (mark) {
+    return <img className="worker-brand-mark" data-kind={kind} alt="" width="20" height="20" src={mark} />;
+  }
+  if (kind === "pi") {
+    return <span className="worker-brand-mark pi-brand-mark" data-kind={kind} aria-hidden="true" />;
+  }
+  return <Terminal className="worker-harness-mark" data-kind={kind} size={20} aria-hidden="true" />;
 }

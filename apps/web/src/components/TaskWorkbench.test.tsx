@@ -69,6 +69,23 @@ afterEach(() => {
 });
 
 describe("Floating workbench", () => {
+  it.each([
+    ["live", "2", true],
+    ["live", "-1", false],
+    ["other", "2", false],
+  ] as const)("applies an Activity link for task %s and round %s", (id, round, showRound) => {
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, "", `?task=${id}&tab=activity&round=${round}`);
+      const dialog = within(open(makeTaskRecord("live", { status: "idle" })));
+      const name = id === "live" ? "Activity" : "Overview";
+      expect(dialog.getByRole("tabpanel", { name })).toBeTruthy();
+      expect(!!dialog.queryByRole("button", { name: "All rounds" })).toBe(showRound);
+    } finally {
+      window.history.replaceState(null, "", original);
+    }
+  });
+
   it("keeps one dialog, switches defaults per task, and restores focus", async () => {
     const dialog = open(makeTaskRecord("one", { status: "running" }), makeTaskRecord("two", { status: "finished" }));
     expect(dialog.getAttribute("aria-modal")).toBe("true");

@@ -9,6 +9,7 @@ import { TaskStatusIcon } from "./StatusBadge";
 import { hasResult } from "../model/taskResult";
 import { isLiveState } from "../model/taskState";
 import { cardRoundNumber } from "../model/triage";
+import type { TaskRecord } from "../api/types";
 import type { WorkspaceHub } from "../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../state/useWorkspaceNavigation";
 import { DialogClose } from "../shared/ui/Dialog";
@@ -27,6 +28,30 @@ import { TaskContext } from "./taskDetail/TaskContext";
 
 const modes = ["Overview", "Activity"] as const;
 type Mode = (typeof modes)[number];
+interface ViewChoice {
+  id: string;
+  mode: Mode;
+  round?: number;
+  activityFilter?: "all";
+  report?: ReturnType<typeof reportPosition>;
+  expanded?: boolean;
+}
+
+function initialView({ id, status }: TaskRecord, search: string): ViewChoice {
+  const params = new URLSearchParams(search);
+  const matches = params.get("task") === id;
+  const tab = matches ? params.get("tab") : null;
+  const round = matches ? Number(params.get("round")) : 0;
+  // Idle claims open on Overview between rounds.
+  const executing = status === "starting" || status === "running" || status === "closing";
+  const requested = modes.find((mode) => mode.toLowerCase() === tab);
+  return {
+    id,
+    mode: requested ?? (executing ? "Activity" : "Overview"),
+    round: Number.isInteger(round) && round > 0 ? round : undefined,
+  };
+}
+
 interface RelationPosition {
   id: string;
   target: string;
@@ -78,16 +103,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     holdView();
     nav.step(delta);
   }
-  const hasInstructions = task && hasTaskInstructions(task);
-  const [choice, setChoice] = useState<{
-    id: string;
-    mode: Mode;
-    round?: number;
-    activityFilter?: "all";
-    report?: ReturnType<typeof reportPosition>;
-    roundPosition?: { number: number; position: ReturnType<typeof reportPosition> };
-    expanded?: boolean;
-  } | null>(null);
+  const [choice, setChoice] = useState<ViewChoice | null>(null);
   const panelId = useId();
   const tabs = useRef<HTMLDivElement>(null);
   const split = useRef<HTMLDivElement>(null);
@@ -107,19 +123,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       if (restore?.id === task.id) {
         return { id: task.id, mode: restore.mode, round: restore.round, expanded: restore.expanded };
       }
-      const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-      const sameTask = params?.get("task") === task.id;
-      const urlTab = sameTask ? params?.get("tab") : null;
-      const rawRound = sameTask ? Number(params?.get("round")) : NaN;
-      const urlRound = Number.isInteger(rawRound) && rawRound > 0 ? rawRound : undefined;
-      if (urlTab === "activity") return { id: task.id, mode: "Activity", round: urlRound };
-      if (urlTab === "overview") return { id: task.id, mode: "Overview", round: urlRound };
-      const live = task.status === "starting" || task.status === "running" || task.status === "closing";
-      return { id: task.id, mode: live ? "Activity" : "Overview", round: urlRound };
+      return initialView(task, window.location.search);
     });
   }, [task]);
-  const mode = choice?.id === task?.id ? choice?.mode : null;
-  const selectedRound = choice?.id === task?.id ? choice?.round : undefined;
+  const view = choice?.id === task?.id ? choice : null;
+  const mode = view?.mode;
+  const selectedRound = view?.round;
   useEffect(() => {
     if (typeof window === "undefined" || !task || !mode) return;
     try {
@@ -138,16 +147,23 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
   }, [task, mode, selectedRound]);
   // Preserve the rendered report after its first visit. The narrow layout
   // shares a scrollport with task context, desktop has an independent reader.
-  const saved = choice?.report;
-  const queueInReader = mode === "Overview" && task?.status === "queued" && !!clientRef.current;
-  const blockersInReader = mode === "Overview" && task?.status === "held" && task.blockedBy.length > 0;
+  const saved = view?.report;
+  const readingReport = mode === "Overview";
+  const queueInReader = readingReport && task?.status === "queued" && !!clientRef.current;
+  const blockersInReader = readingReport && task?.status === "held" && task.blockedBy.length > 0;
   const hasOutput = task && (hasResult(task) || task.deliverable.artifacts.length > 0 || task.deliverable.links.length > 0);
   const total = reading?.order.length ?? 0;
-  const identity = task && !switching ? { title: sourceTitle(task), state: taskStateMeta(task.status) } : null;
+  const canStep = total > 1 && index >= 0;
+  const identity = selected && { title: sourceTitle(selected), state: taskStateMeta(selected.status) };
   const history = useTaskRoundHistory(task, clientRef);
   const readerSelector = `.bench-reader[aria-label="${mode}"]`;
-  const readingReport = mode === "Overview";
   useReportPosition(split, readingReport ? readerSelector : undefined, saved, task?.id);
+  function navigateRelation(navigate: () => void) {
+    // The activated link becomes inert, then unmounts. Keep shortcuts local.
+    split.current?.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
+    holdView();
+    navigate();
+  }
   function visitRelation(next: string) {
     if (!reading || reading.id === next) return;
     const pane = split.current;
@@ -160,17 +176,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       sharedTop: pane?.scrollTop ?? 0,
     };
     restoring.current = null;
-    // The activated link becomes inert, then unmounts. Keep shortcuts local.
-    pane?.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
-    holdView();
-    nav.related(next);
+    navigateRelation(() => nav.related(next));
   }
   function returnToTask() {
     if (!reading) return;
     restoring.current = trail.current.splice(reading.stack.length - 1)[0] ?? null;
-    split.current?.closest<HTMLElement>(".bench")?.focus({ preventScroll: true });
-    holdView();
-    nav.back();
+    navigateRelation(nav.back);
   }
   useLayoutEffect(() => {
     const position = restoring.current;
@@ -192,8 +203,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
     restoring.current = null;
     const pane = split.current;
     const reader = readingReport && next !== mode ? pane?.querySelector<HTMLElement>(readerSelector) : null;
-    const position = reader && pane ? reportPosition(reader, pane) : undefined;
-    const report = mode === "Overview" && position ? position : saved;
+    const report = reader && pane ? reportPosition(reader, pane) : saved;
     if (pane) pane.scrollTop = 0;
     setChoice({ id, mode: next, round: round ?? undefined, report, activityFilter });
   }
@@ -207,7 +217,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
       label="Task workbench"
       className="task-workbench"
       onClose={clearSelection}
-      onStep={total > 1 && index >= 0 ? step : undefined}
+      onStep={canStep ? step : undefined}
       fallbackRef={source.current ? {
         get current() {
           const entry = Array.from(document.querySelectorAll<HTMLElement>(".atlas-node, .atlas-compact-row"))
@@ -233,7 +243,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 <ArrowLeft size={15} /><span>{reading?.origin}</span>
               </DialogClose>
             )}
-            {total > 1 && index >= 0 && <div className="bench-stepper">
+            {canStep && <div className="bench-stepper">
               <Tooltip label="Previous task (K)">
                 <button type="button" aria-label="Previous task" disabled={index <= 0} onClick={() => step(-1)}>
                   <ArrowUp size={14} />
@@ -243,7 +253,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                 <button
                   type="button"
                   aria-label="Next task"
-                  disabled={index < 0 || index >= total - 1}
+                  disabled={index >= total - 1}
                   onClick={() => step(1)}
                 >
                   <ArrowDown size={14} />
@@ -335,8 +345,8 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             onCopyText={onCopyText}
             blockersInReader={blockersInReader}
             queueInReader={queueInReader}
-            initiallyExpanded={choice?.expanded}
-            cancellationInReader={mode === "Overview" && task.status === "cancelled"}
+            initiallyExpanded={view?.expanded}
+            cancellationInReader={readingReport && task.status === "cancelled"}
             compact
             onSelect={visitRelation}
             onOpenPlan={planRound ? () => openView("Activity", planRound) : undefined}
@@ -345,10 +355,10 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
             overviewRounds={history.rounds}
           />
           <ContextDivider />
-          {(mode === "Overview" || saved) && (
-            <Activity mode={mode === "Overview" ? "visible" : "hidden"}>
+          {(readingReport || saved) && (
+            <Activity mode={readingReport ? "visible" : "hidden"}>
               <section className="bench-reader detail-body" role="tabpanel" id={`${panelId}-Overview`} aria-label="Overview">
-                <TaskOverview task={task} hub={hub} active={mode === "Overview"} hasOutput={!!hasOutput}
+                <TaskOverview task={task} hub={hub} active={readingReport} hasOutput={!!hasOutput}
                   rounds={history.rounds}
                   onCopyText={onCopyText} onSelect={visitRelation} onInspectWorkers={onInspectWorkers}
                   openActivity={round => openView("Activity", round ?? null, "all")} />
@@ -366,12 +376,12 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
                       All rounds
                     </button>
                   </div>}
-                  initialFilter={choice?.activityFilter}
+                  initialFilter={view?.activityFilter}
                   rounds={history.rounds}
                   task={task}
                   clientRef={clientRef}
                   activityHint={hub.activityHint}
-                  fallback={isLiveState(task) && (hasOutput || hasInstructions) ? {
+                  fallback={isLiveState(task) && (hasOutput || hasTaskInstructions(task)) ? {
                     label: hasOutput ? "View deliverables" : "View instructions",
                     text: hasOutput ? task.deliverable.result?.markdown ?? "" : task.task.prompt,
                     open: () => openView("Overview"),
