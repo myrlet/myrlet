@@ -16,7 +16,7 @@ use protocol::{
 };
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
-use super::server::{ActivityCommit, HubState, Report};
+use super::server::{ActiveCount, ActivityCommit, HubState, Report};
 use crate::support::MAX_BODY_BYTES;
 
 pub(super) async fn progress(
@@ -283,6 +283,12 @@ pub(super) async fn task_read(
 ) -> (StatusCode, Json<Value>) {
     if !bearer_ok(&headers) {
         return unauthorized();
+    }
+    state.task_read_attempts.fetch_add(1, Ordering::SeqCst);
+    let _active = ActiveCount::enter(&state.task_read_active, &state.task_read_peak);
+    if let Some(hold) = &state.task_read_hold {
+        let mut released = hold.subscribe();
+        let _ = released.wait_for(|released| *released).await;
     }
     let archived_at_ms = state.archived_at_ms.lock().unwrap().get(&task_id).copied();
     let mut task = state.committed.lock().await.clone().unwrap_or_else(|| {

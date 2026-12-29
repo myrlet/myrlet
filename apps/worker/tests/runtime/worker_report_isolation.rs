@@ -11,6 +11,123 @@ use protocol::{ensure_private_dir, write_private_file_atomic, ExecutorKind, Slot
 
 const SLOW: &str = "A7P2N9Q4R6S8T1V3";
 const FAST: &str = "B8Q3P1M5S7T9V2W4";
+const UPLOAD_CONCURRENCY_BOUND: usize = 4;
+const UPLOAD_TASKS: [&str; 10] = [
+    "1000000000000001",
+    "1000000000000002",
+    "1000000000000003",
+    "1000000000000004",
+    "1000000000000005",
+    "1000000000000006",
+    "1000000000000007",
+    "1000000000000008",
+    "1000000000000009",
+    "100000000000000A",
+];
+
+/// A Hub outage that leaves many Tasks owing Artifact uploads must not let the Worker open
+/// an unbounded burst of concurrent PUTs when the session returns.
+#[tokio::test(flavor = "multi_thread")]
+async fn artifact_upload_concurrency_is_globally_bounded() {
+    let mut hub = support::start_with_artifact_hold().await;
+    let (_directory, home) = support::temp_home();
+    let tasks = home.worker_tasks_dir();
+    ensure_private_dir(&tasks).expect("tasks dir");
+    let store = TaskStore::open(tasks.clone()).expect("store");
+    for task_id in UPLOAD_TASKS {
+        let dir = tasks.join(task_id);
+        ensure_private_dir(&dir).expect("task dir");
+        let staging = dir.join("artifacts");
+        ensure_private_dir(&staging).expect("artifact staging dir");
+        let staged = staging.join("artifact.bin");
+        let bytes = task_id.as_bytes();
+        write_private_file_atomic(&staged, bytes).expect("staged artifact");
+        let mut record = LocalTaskRecord::new(
+            TaskId::new(task_id).unwrap(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Process,
+            dir,
+        );
+        record.group_observed_gone = true;
+        record.mark_finish_acked();
+        record.deliverable_artifacts.push(PendingArtifact {
+            artifact_id: "artifact_bound".into(),
+            name: "bound.bin".into(),
+            media_type: None,
+            size_bytes: bytes.len() as u64,
+            sha256: protocol::sha256_hex(bytes),
+            source_round_number: None,
+            staged_path: staged,
+            confirmed: false,
+            remove_pending: false,
+        });
+        store
+            .register_if_absent(record)
+            .expect("seed pending Artifact");
+    }
+    drop(store);
+
+    support::write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 5"]));
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    worker_sdk::credentials::save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
+    let (worker, shutdown) = support::spawn_configured(&home);
+    hub.complete_handshake().await;
+
+    assert!(
+        support::eventually(
+            || hub.artifact_attempts() >= UPLOAD_CONCURRENCY_BOUND,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the Worker started pending Artifact uploads"
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        hub.artifact_attempts(),
+        UPLOAD_CONCURRENCY_BOUND,
+        "only the bounded number of Artifact uploads may be in flight"
+    );
+    assert_eq!(
+        hub.artifact_peak(),
+        UPLOAD_CONCURRENCY_BOUND,
+        "peak concurrent Artifact uploads stays at the global bound"
+    );
+
+    hub.release_artifact_uploads();
+    assert!(
+        support::eventually(
+            || hub.committed_artifacts().len() == UPLOAD_TASKS.len(),
+            Duration::from_secs(15),
+        )
+        .await,
+        "every pending Artifact uploads after release"
+    );
+    assert!(
+        hub.artifact_peak() <= UPLOAD_CONCURRENCY_BOUND,
+        "no later upload batch exceeds the global bound"
+    );
+    let confirmed = support::eventually(
+        || {
+            UPLOAD_TASKS.iter().all(|task_id| {
+                support::stored_record(&home, task_id).is_some_and(|record| {
+                    record
+                        .deliverable_artifacts
+                        .iter()
+                        .all(|artifact| artifact.confirmed)
+                })
+            })
+        },
+        Duration::from_secs(10),
+    )
+    .await;
+    assert!(confirmed, "every uploaded Artifact is locally confirmed");
+    support::stop_worker(worker, shutdown).await;
+}
 
 /// One Task's 600 s Artifact upload is held at the Hub while another Task claims, writes
 /// Progress, and reports Finish. The second Task must not wait for the first upload.

@@ -36,6 +36,24 @@ pub async fn start_with_artifact_gate(gate: Arc<tokio::sync::Notify>) -> StubHub
     .await
 }
 
+/// Hold every Artifact PUT until the test calls `release_artifact_uploads`.
+pub async fn start_with_artifact_hold() -> StubHub {
+    launch(Options {
+        artifact_hold: true,
+        ..Options::default()
+    })
+    .await
+}
+
+/// Hold every Worker-scoped Task read until the test calls `release_task_reads`.
+pub async fn start_with_task_read_hold() -> StubHub {
+    launch(Options {
+        task_read_hold: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Hold the first Artifact PUT until `gate` is notified, then answer it with one of the
 /// three 409 classifications. Later Artifact PUTs succeed normally.
 pub async fn start_with_delayed_artifact_reply(

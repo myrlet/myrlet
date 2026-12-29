@@ -130,6 +130,23 @@ pub enum DelayedArtifactReply {
     Malformed,
 }
 
+/// Decrements one in-flight request counter when a route handler finishes or is cancelled.
+pub(super) struct ActiveCount(Arc<AtomicUsize>);
+
+impl ActiveCount {
+    pub(super) fn enter(counter: &Arc<AtomicUsize>, peak: &Arc<AtomicUsize>) -> Self {
+        let active = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(active, Ordering::SeqCst);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for ActiveCount {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct HubState {
     pub(super) reports: UnboundedSender<Report>,
@@ -212,6 +229,11 @@ pub(super) struct HubState {
     pub(super) delayed_artifact_used: Arc<AtomicBool>,
     /// Number of Artifact PUT requests observed.
     pub(super) artifact_attempts: Arc<AtomicUsize>,
+    /// Artifact PUT requests currently being handled and their observed peak.
+    pub(super) artifact_active: Arc<AtomicUsize>,
+    pub(super) artifact_peak: Arc<AtomicUsize>,
+    /// Hold every Artifact PUT response until the test releases them.
+    pub(super) artifact_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     /// Connection token presented by each Artifact PUT, in arrival order.
     pub(super) artifact_connections: Arc<std::sync::Mutex<Vec<Option<String>>>>,
     /// Every verified Artifact upload attempt, including an idempotent replay.
@@ -219,6 +241,12 @@ pub(super) struct HubState {
     /// The one committed Artifact for each `(taskId, artifactId)` key.
     pub(super) committed_artifacts:
         Arc<std::sync::Mutex<HashMap<(String, String), ArtifactUpload>>>,
+    /// Worker-scoped Task reads observed, in flight, and their observed peak.
+    pub(super) task_read_attempts: Arc<AtomicUsize>,
+    pub(super) task_read_active: Arc<AtomicUsize>,
+    pub(super) task_read_peak: Arc<AtomicUsize>,
+    /// Hold every Worker-scoped Task read until the test releases them.
+    pub(super) task_read_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     /// Number of WSS upgrades the stub accepted, so a test can prove no extra reconnect.
     pub(super) ws_connections: Arc<AtomicUsize>,
     /// Tear the current Worker socket down without stopping the stub Hub.
@@ -240,7 +268,12 @@ pub struct StubHub {
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
     artifact_attempts: Arc<AtomicUsize>,
+    artifact_peak: Arc<AtomicUsize>,
+    artifact_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     artifact_connections: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    task_read_attempts: Arc<AtomicUsize>,
+    task_read_peak: Arc<AtomicUsize>,
+    task_read_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     ws_connections: Arc<AtomicUsize>,
     activity_rows: Arc<std::sync::Mutex<BTreeMap<(String, u64), ActivityItem>>>,
     activity_commits: Arc<std::sync::Mutex<Vec<ActivityCommit>>>,
@@ -389,6 +422,35 @@ impl StubHub {
         self.artifact_attempts.load(Ordering::SeqCst)
     }
 
+    /// Peak concurrent Artifact PUT requests the stub handled.
+    pub fn artifact_peak(&self) -> usize {
+        self.artifact_peak.load(Ordering::SeqCst)
+    }
+
+    /// Release every Artifact PUT held by [`start_with_artifact_hold`].
+    pub fn release_artifact_uploads(&self) {
+        if let Some(hold) = &self.artifact_hold {
+            hold.send_replace(true);
+        }
+    }
+
+    /// Number of Worker-scoped Task reads observed by the stub.
+    pub fn task_read_attempts(&self) -> usize {
+        self.task_read_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Peak concurrent Worker-scoped Task reads the stub handled.
+    pub fn task_read_peak(&self) -> usize {
+        self.task_read_peak.load(Ordering::SeqCst)
+    }
+
+    /// Release every Task read held by [`start_with_task_read_hold`].
+    pub fn release_task_reads(&self) {
+        if let Some(hold) = &self.task_read_hold {
+            hold.send_replace(true);
+        }
+    }
+
     /// Activity commit receipts returned by the stub, in request order.
     pub fn activity_commits(&self) -> Vec<ActivityCommit> {
         self.activity_commits.lock().unwrap().clone()
@@ -528,8 +590,12 @@ pub(super) struct Options {
     pub(super) deliverable_mode: DeliverableMode,
     /// Hold Artifact PUT responses until released.
     pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Hold every Artifact PUT response until released.
+    pub(super) artifact_hold: bool,
     /// Hold the first Artifact PUT and answer it with the configured 409 classification.
     pub(super) delayed_artifact_reply: Option<(Arc<tokio::sync::Notify>, DelayedArtifactReply)>,
+    /// Hold every Worker-scoped Task read until released.
+    pub(super) task_read_hold: bool,
 }
 
 pub(super) async fn launch(options: Options) -> StubHub {
@@ -552,6 +618,17 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let artifact_attempts = Arc::new(AtomicUsize::new(0));
+    let artifact_active = Arc::new(AtomicUsize::new(0));
+    let artifact_peak = Arc::new(AtomicUsize::new(0));
+    let artifact_hold = options
+        .artifact_hold
+        .then(|| Arc::new(tokio::sync::watch::channel(false).0));
+    let task_read_attempts = Arc::new(AtomicUsize::new(0));
+    let task_read_active = Arc::new(AtomicUsize::new(0));
+    let task_read_peak = Arc::new(AtomicUsize::new(0));
+    let task_read_hold = options
+        .task_read_hold
+        .then(|| Arc::new(tokio::sync::watch::channel(false).0));
     let artifact_connections = Arc::new(std::sync::Mutex::new(Vec::new()));
     let ws_connections = Arc::new(AtomicUsize::new(0));
     let delayed_artifact_used = Arc::new(AtomicBool::new(false));
@@ -610,9 +687,16 @@ pub(super) async fn launch(options: Options) -> StubHub {
         delayed_artifact_reply: options.delayed_artifact_reply,
         delayed_artifact_used,
         artifact_attempts: Arc::clone(&artifact_attempts),
+        artifact_active,
+        artifact_peak: Arc::clone(&artifact_peak),
+        artifact_hold: artifact_hold.clone(),
         artifact_connections: Arc::clone(&artifact_connections),
         artifact_uploads: Arc::clone(&artifact_uploads),
         committed_artifacts: Arc::clone(&committed_artifacts),
+        task_read_attempts: Arc::clone(&task_read_attempts),
+        task_read_active,
+        task_read_peak: Arc::clone(&task_read_peak),
+        task_read_hold: task_read_hold.clone(),
         ws_connections: Arc::clone(&ws_connections),
     };
     let router = Router::new()
@@ -661,7 +745,12 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_fails,
         archive_attempts,
         artifact_attempts,
+        artifact_peak,
+        artifact_hold,
         artifact_connections,
+        task_read_attempts,
+        task_read_peak,
+        task_read_hold,
         ws_connections,
         activity_rows,
         activity_commits,

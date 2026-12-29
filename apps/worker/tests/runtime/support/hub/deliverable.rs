@@ -15,7 +15,7 @@ use protocol::{
 };
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
-use super::server::{ArtifactUpload, DelayedArtifactReply, DeliverableMode, HubState};
+use super::server::{ActiveCount, ArtifactUpload, DelayedArtifactReply, DeliverableMode, HubState};
 
 /// The stub response for a Deliverable write under the active mode.
 fn deliverable_rejection(mode: DeliverableMode, code: &str) -> Option<(StatusCode, Json<Value>)> {
@@ -64,6 +64,11 @@ pub(super) async fn artifact_put(
             .into_response();
     }
     state.artifact_attempts.fetch_add(1, Ordering::SeqCst);
+    let _active = ActiveCount::enter(&state.artifact_active, &state.artifact_peak);
+    if let Some(hold) = &state.artifact_hold {
+        let mut released = hold.subscribe();
+        let _ = released.wait_for(|released| *released).await;
+    }
     if let Some((gate, reply)) = &state.delayed_artifact_reply {
         if !state.delayed_artifact_used.swap(true, Ordering::SeqCst) {
             gate.notified().await;
