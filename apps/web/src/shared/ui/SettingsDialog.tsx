@@ -2,12 +2,13 @@ import "./settings-dialog.css";
 import { createContext, useContext, useRef, type ReactNode, type RefObject } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
+import { useInlineConfirmation } from "./useInlineConfirmation";
 import { Dialog } from "./Dialog";
 
 export interface SettingsNavItem {
   readonly id: string;
   readonly label: string;
-  readonly group: "Workspace" | "Security";
+  readonly group: "Spaces & Work" | "Hub Configuration";
   readonly icon: ReactNode;
 }
 
@@ -22,6 +23,27 @@ export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavVal
 // Each section mounts a new navigation strip. Reveal its selection without moving focus.
 function revealSection(node: HTMLButtonElement | null) {
   node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
+export function useSettingsDraft(dirty: boolean) {
+  const discard = useInlineConfirmation<{ leave: () => void }>();
+  function beforeLeave(leave: () => void) {
+    if (!dirty) return leave();
+    const trigger = document.activeElement;
+    discard.open({ leave }, trigger instanceof HTMLElement ? trigger : null);
+  }
+  const confirmation = discard.value && (
+    <div className="settings-row-confirm settings-confirm" role="alertdialog" aria-label="Discard unsaved changes"
+      onKeyDown={discard.onKeyDown}>
+      <p>Discard unsaved changes?</p>
+      <Button size="sm" ref={discard.cancelRef} onClick={discard.cancel}>Keep editing</Button>
+      <Button size="sm" variant="danger" onClick={() => {
+        discard.value?.leave();
+        discard.close();
+      }}>Discard</Button>
+    </div>
+  );
+  return { beforeLeave, confirmation };
 }
 
 export function SettingsDialog({ label, description, icon, meta, wide, onRefresh, busy, onClose,
@@ -49,7 +71,7 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   const requestClose = () => beforeLeave(onClose);
   const useWorkbench = nav !== null;
   const groups = useWorkbench
-    ? (["Workspace", "Security"] as const)
+    ? (["Spaces & Work", "Hub Configuration"] as const)
         .map((group) => ({ group, items: nav.items.filter((item) => item.group === group) }))
         .filter((entry) => entry.items.length > 0)
     : [];

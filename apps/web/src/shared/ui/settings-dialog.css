@@ -111,8 +111,16 @@
   .settings-dialog { height: calc(100dvh - var(--space-6)); }
   .settings-rail { max-height: 50dvh; }
 }
-@media (min-width: 640px) and (max-height: 500px) {
-  .settings-rail { max-height: none; border-block-end: 0; border-inline-end: 1px solid var(--border-subtle); }
+@media (min-width: 640px) and (max-width: 768px) {
+  .settings-dialog .master-detail[data-layout="split"] {
+    grid-template: minmax(0, 1fr) / minmax(164px, 30%) minmax(0, 1fr);
+  }
+  .settings-dialog .settings-rail {
+    align-self: start;
+    max-height: 100%;
+    border-block-end: 0;
+    border-inline-end: 1px solid var(--border-subtle);
+  }
 }
 
 /* Capabilities settings dialog */
@@ -165,6 +173,14 @@
 
 .settings-row-created { overflow-wrap: anywhere; color: var(--text-secondary); font-size: var(--type-meta); }
 .settings-row-confirm { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+
+.settings-confirm {
+  padding: var(--space-3);
+  align-items: center;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border-subtle);
+}
+.settings-confirm p { flex: 1 1 240px; font-size: var(--type-body); }
 
 .space-rename-form { display: flex; align-items: center; gap: var(--space-2); width: 100%; }
 .space-rename-form .input { flex: 1 1 auto; min-width: 0; }

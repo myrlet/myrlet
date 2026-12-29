@@ -16,7 +16,7 @@ import type { HubClient } from "../api/client";
 import { describeHubError } from "../api/errors";
 import { HubApiError } from "../api/http";
 import type { Space } from "../api/types";
-import { SettingsDialog } from "../shared/ui/SettingsDialog";
+import { useSettingsDraft, SettingsDialog } from "../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 import { SpaceCatalog, type SpaceDraft } from "./SpaceCatalog";
 
@@ -44,7 +44,7 @@ function describeSpaceError(error: unknown, action: SpaceAction): string {
       if (/protected|general/i.test(error.message)) {
         return "The default general Space cannot be deleted.";
       }
-      return "This Space is still referenced by Tasks or Schedules and cannot be deleted yet.";
+      return "This Space is still referenced by Tasks or Schedules, or is a Role’s default Space (SPACE_IN_USE).";
     }
   }
   if (error instanceof HubApiError) {
@@ -124,6 +124,14 @@ export function SpacesPanel({
     lastRevision.current = revision;
   }, [open, load, revision]);
 
+  useEffect(() => {
+    if (!canManage || !spaces.some(space => space.id === deletion.value)) deletion.close();
+    else deletion.cancelRef.current?.parentElement?.scrollIntoView?.({ block: "nearest" });
+  }, [canManage, spaces, deletion.value, deletion.close, deletion.cancelRef]);
+
+  const renamed = editing && spaces.find(space => space.id === editing.id)?.name !== editing.name;
+  const draft = useSettingsDraft(Boolean(newId || newName || renamed));
+
   if (!open) {
     return null;
   }
@@ -163,7 +171,7 @@ export function SpacesPanel({
   };
 
   return (
-    <SettingsDialog label="Spaces" onClose={onClose} returnFocus={returnFocusRef}
+    <SettingsDialog label="Spaces" onClose={onClose} beforeLeave={draft.beforeLeave} returnFocus={returnFocusRef}
       initialFocus={canManage ? idInputRef : undefined} busy={loading} onRefresh={() => void load()}
       description="Logical Task groupings managed by the Hub. Explicit per-Worker Space grants are edited in Workers.">
       <div className="dialog-body">
@@ -199,7 +207,7 @@ export function SpacesPanel({
                 }}
                 aria-describedby={formError ? formErrorId : undefined}
                 aria-invalid={formError ? true : undefined}
-                disabled={busy === "create"}
+                disabled={busy !== null}
               />
             </div>
 
@@ -217,7 +225,7 @@ export function SpacesPanel({
                   setNewName(event.target.value);
                   if (formError) setFormError(null);
                 }}
-                disabled={busy === "create"}
+                disabled={busy !== null}
               />
             </div>
 
@@ -228,7 +236,7 @@ export function SpacesPanel({
             ) : null}
 
             <div className="flex justify-end">
-              <Button type="submit" variant="primary" size="sm" disabled={busy === "create"}>
+              <Button type="submit" variant="primary" size="sm" disabled={busy !== null}>
                 {busy === "create" ? "Adding…" : "Add space"}
               </Button>
             </div>
@@ -244,7 +252,7 @@ export function SpacesPanel({
           loading={loading}
           canManage={canManage}
           taskCountsBySpace={taskCountsBySpace}
-          onInspectWorkers={onInspectWorkers}
+          onInspectWorkers={onInspectWorkers && (id => draft.beforeLeave(() => onInspectWorkers(id)))}
           busy={busy}
           editing={editing}
           onEdit={setEditing}
@@ -253,6 +261,7 @@ export function SpacesPanel({
           onRemove={(id) => void mutate("delete", id)}
         />
       </div>
+      {draft.confirmation}
     </SettingsDialog>
   );
 }

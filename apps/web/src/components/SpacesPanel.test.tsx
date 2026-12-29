@@ -79,6 +79,10 @@ describe("SpacesPanel", () => {
     // Two-step Delete
     const releaseRow = screen.getByText("Release").closest("li")!;
     fireEvent.click(within(releaseRow).getByRole("button", { name: "Delete" }));
+    const confirmation = screen.getByRole("group", { name: "Confirm delete release" });
+    expect(confirmation.closest("li")).toBeNull();
+    expect(confirmation.textContent).toMatch(/Space Prompt, Worker grants, Board and Memory documents and their revisions, and Space messages/);
+    expect(document.activeElement).toBe(within(confirmation).getByText("Cancel"));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {
@@ -119,7 +123,7 @@ describe("SpacesPanel", () => {
     fireEvent.click(within(opsRow).getByRole("button", { name: "Delete" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
-    await screen.findByText(/still referenced by Tasks or Schedules/i);
+    await screen.findByText(/still referenced by Tasks or Schedules.*Role’s default Space/i);
   });
 
   it("keeps the Space catalog read-only when canManage is false", async () => {
@@ -131,6 +135,23 @@ describe("SpacesPanel", () => {
     expect(screen.queryByRole("button", { name: "Add space" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+
+  it("guards a Space draft on dismissal and when inspecting Workers", async () => {
+    const onClose = vi.fn();
+    const inspect = vi.fn();
+    render(<SpacesPanel open canManage client={makeClient()} onClose={onClose} onInspectWorkers={inspect} />);
+    await screen.findByText("Ops");
+    const input = screen.getByLabelText("Space ID") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "draft" } });
+    fireEvent.click(screen.getByLabelText("Close Spaces"));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Keep editing"));
+    expect(input.value).toBe("draft");
+    fireEvent.click(within(screen.getByText("Ops").closest("li")!).getByText("Workers"));
+    expect(inspect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Discard"));
+    expect(inspect).toHaveBeenCalledWith("ops");
   });
 
   it("cancels delete confirmation on Escape and restores focus to the Delete trigger", async () => {

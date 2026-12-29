@@ -61,7 +61,7 @@ describe("AdminAccessPanel", () => {
     render(
       <SettingsWorkbenchNavContext.Provider value={{
         activeId: "adminAccess", onSelect,
-        items: [{ id: "spaces", label: "Spaces", group: "Workspace", icon: null }],
+        items: [{ id: "spaces", label: "Spaces", group: "Spaces & Work", icon: null }],
       }}>
         <AdminAccessPanel open onClose={onClose} client={hub as never} />
       </SettingsWorkbenchNavContext.Provider>,
@@ -129,6 +129,9 @@ describe("AdminAccessPanel", () => {
     await screen.findByText("adm_1");
     fireEvent.click(screen.getByRole("button", { name: /^revoke$/i }));
     expect(hub.revokeAdminCredential).not.toHaveBeenCalled();
+    const confirmation = screen.getByRole("group", { name: "Confirm revoke adm_1" });
+    expect(confirmation.closest("li")).toBeNull();
+    expect(confirmation.textContent).toContain("lose access immediately");
     fireEvent.click(screen.getByRole("button", { name: /confirm revoke/i }));
     await waitFor(() =>
       expect(hub.revokeAdminCredential).toHaveBeenCalledWith("adm_1"),

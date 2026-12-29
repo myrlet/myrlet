@@ -17,7 +17,7 @@ function setup() {
     updatePrompt: vi.fn().mockResolvedValue({ ...record, text: "Saved" }),
   };
   const view = render(<SettingsWorkbenchNavContext.Provider value={{ activeId: "prompts", onSelect,
-    items: [{ id: "roles", label: "Roles", icon: null, group: "Workspace" }] }}>
+    items: [{ id: "roles", label: "Roles", icon: null, group: "Spaces & Work" }] }}>
     <PromptsModal clientRef={{ current: hub as unknown as HubClient }} workers={[]}
       spaces={[{ id: "general", name: "General", taskCount: 0 }]} onClose={vi.fn()} onCopyText={vi.fn()} />
   </SettingsWorkbenchNavContext.Provider>);

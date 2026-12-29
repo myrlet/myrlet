@@ -977,7 +977,11 @@ it("omits the Hub version line when the health build identity is unavailable", a
   render(<Harness calls={[]} client={client} tasks={[]} adminAuthorization="denied" />);
   fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
   expect(await screen.findByText(/Remote MCP · Enabled/)).toBeTruthy();
-  expect(screen.queryByText(/^Hub /)).toBeNull();
+  expect(screen.getByText("This Browser")).toBeTruthy();
+  expect(screen.getByText("Spaces & Work")).toBeTruthy();
+  expect(screen.getByText("Hub Configuration")).toBeTruthy();
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Require Worker approval" })).toBeNull();
+  expect(screen.queryByText(/^Hub /, { selector: ".settings-environment-version" })).toBeNull();
 });
 
 it("restricts delivery receipts to confirmed Admin sessions", async () => {
