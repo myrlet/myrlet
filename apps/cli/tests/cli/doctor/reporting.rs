@@ -1,6 +1,28 @@
 use super::*;
 
 #[tokio::test]
+async fn doctor_overlaps_remote_probes_even_when_stats_denies_access() {
+    for (reply, status) in [
+        (StatsReply::Unauthorized, "fail"),
+        (StatsReply::Forbidden, "ok"),
+    ] {
+        let mut config = StubConfig::healthy(Some(http_date_now()), reply);
+        config.probe_barrier = Some(Arc::new(tokio::sync::Barrier::new(3)));
+        let (url, _) = start_stub(config).await;
+        let home = TestHome::new();
+        home.worker_credential("worker-bearer-secret", &url);
+        let report =
+            tokio::time::timeout(std::time::Duration::from_secs(5), home.json_report(&url))
+                .await
+                .expect("all three probes must start before any responds");
+        assert_eq!(check(&report, "auth")["status"], status);
+        assert_eq!(check(&report, "hub")["status"], "ok");
+        assert_eq!(check(&report, "remote-mcp-oauth")["status"], "skipped");
+        assert!(!report.to_string().contains("worker-bearer-secret"));
+    }
+}
+
+#[tokio::test]
 async fn doctor_json_reports_every_check_and_never_echoes_secrets() {
     let (url, seen) = start_stub(StubConfig::healthy(
         Some(http_date_now()),

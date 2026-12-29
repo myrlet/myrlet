@@ -33,6 +33,7 @@ pub(super) enum DiscoveryReply {
 
 #[derive(Clone)]
 pub(super) struct StubConfig {
+    pub(super) probe_barrier: Option<Arc<tokio::sync::Barrier>>,
     health_status: u16,
     date: Option<String>,
     stats_reply: StatsReply,
@@ -43,6 +44,7 @@ pub(super) struct StubConfig {
 impl StubConfig {
     pub(super) fn healthy(date: Option<String>, stats_reply: StatsReply) -> Self {
         Self {
+            probe_barrier: None,
             health_status: 200,
             date,
             stats_reply,
@@ -158,6 +160,9 @@ pub(super) async fn start_bare_health() -> String {
 }
 
 async fn health(State(stub): State<Stub>, headers: HeaderMap) -> Response {
+    if let Some(barrier) = &stub.config.probe_barrier {
+        barrier.wait().await;
+    }
     stub.seen.record("/v1/health", &headers);
     let mut response = if stub.config.health_status == 200 {
         Json(json!({ "status": "ok" })).into_response()
@@ -177,6 +182,9 @@ async fn health(State(stub): State<Stub>, headers: HeaderMap) -> Response {
 }
 
 async fn stats(State(stub): State<Stub>, headers: HeaderMap) -> Response {
+    if let Some(barrier) = &stub.config.probe_barrier {
+        barrier.wait().await;
+    }
     stub.seen.record("/v1/stats", &headers);
     match stub.config.stats_reply {
         StatsReply::Ok => Json(stats_value()).into_response(),
@@ -228,6 +236,9 @@ fn raw_json_response(status: u16, body: &str) -> Response {
 }
 
 async fn protected_resource(State(stub): State<Stub>, headers: HeaderMap) -> Response {
+    if let Some(barrier) = &stub.config.probe_barrier {
+        barrier.wait().await;
+    }
     stub.seen
         .record("/.well-known/oauth-protected-resource", &headers);
     match &stub.config.oauth {
