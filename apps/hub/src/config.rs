@@ -84,10 +84,7 @@ impl HubConfig {
     pub fn load(root: Option<&Path>) -> Result<Self, ConfigError> {
         let home = MyrletHome::resolve(root)?;
         let file = read_file_config(&home)?;
-        let bind_addr = match file.bind_addr {
-            Some(raw) => parse_addr(&raw)?,
-            None => parse_addr(BIND_ADDR)?,
-        };
+        let bind_addr = parse_addr(file.bind_addr.as_deref().unwrap_or(BIND_ADDR))?;
         if file.archive_retention_days == Some(0) {
             return Err(ConfigError::InvalidArchiveRetentionDays);
         }
@@ -168,6 +165,15 @@ mod tests {
         assert!(!config.ui_enabled);
         assert_eq!(config.shutdown_timeout_ms, 4_500);
         assert_eq!(config.archive_retention_days, Some(30));
+    }
+
+    #[test]
+    fn rejects_an_invalid_bind_address_instead_of_using_the_default() {
+        let home = write_home("bindAddr: localhost:4140\n");
+        assert!(matches!(
+            load(home.path()),
+            Err(ConfigError::InvalidBindAddr(raw)) if raw == "localhost:4140"
+        ));
     }
 
     #[test]

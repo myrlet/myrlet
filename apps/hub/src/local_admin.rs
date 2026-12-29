@@ -8,7 +8,7 @@
 //! bypasses the single writer, and no request is served over TCP or HTTP.
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -19,55 +19,51 @@ use protocol::{
 
 use crate::state::{now_ms, HubState};
 
-/// Start the Local Root accept loop, returning its task handle and the bound socket path.
+/// Start the Local Root accept loop, returning its task handle.
 ///
 /// The caller must already hold `hub/hub.lock`; a stale socket is unlinked only then.
-pub fn spawn_admin_socket(state: HubState) -> Result<tokio::task::JoinHandle<()>, std::io::Error> {
-    let (path, listener) = bind_admin_socket(&state.config.home.hub_admin_socket())?;
+pub fn spawn_admin_socket(state: HubState) -> std::io::Result<tokio::task::JoinHandle<()>> {
+    let path = state.config.home.hub_admin_socket();
+    let listener = bind_admin_socket(&path)?;
     tracing::info!(socket = %path.display(), "hub-local admin socket listening");
-    let handle = tokio::spawn(async move {
-        if let Err(error) = serve_admin(listener, state).await {
-            tracing::error!(%error, "hub-local admin socket stopped");
-        }
-    });
-    Ok(handle)
+    Ok(tokio::spawn(serve_admin(listener, state)))
 }
 
 /// Remove any stale socket, bind it, and restrict it to the service identity.
 ///
 /// The caller must already hold `hub/hub.lock`; a non-socket entry at the path is refused
 /// rather than replaced.
-fn bind_admin_socket(path: &Path) -> Result<(PathBuf, UnixListener), std::io::Error> {
+fn bind_admin_socket(path: &Path) -> std::io::Result<UnixListener> {
     protocol::remove_stale_socket(path)?;
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    Ok((path.to_path_buf(), listener))
+    Ok(listener)
 }
 
 /// Only one trusted peer may occupy the recovery socket at a time. Each I/O
 /// phase gets an absolute deadline, including a client that trickles bytes.
-async fn serve_admin(listener: UnixListener, state: HubState) -> std::io::Result<()> {
+async fn serve_admin(listener: UnixListener, state: HubState) {
     let mut shutdown = state.shutdown_signal();
     while !*shutdown.borrow() {
-        tokio::select! {
-            _ = shutdown.changed()=>break,
-            accepted=listener.accept()=>{
-                let (stream,_)=match accepted {
-                    Ok(peer)=>peer,
-                    Err(error)=>{
-                        tracing::warn!(%error,"local Root accept failed");
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                        continue;
-                    }
-                };
-                if !stream.peer_cred().is_ok_and(|peer|peer.uid()==0) {continue;}
-                if let Err(error)=handle_connection(stream,&state).await {
-                    tracing::warn!(%error,"hub-local admin request failed");
-                }
+        let accepted = tokio::select! {
+            _ = shutdown.changed() => break,
+            accepted = listener.accept() => accepted,
+        };
+        let (stream, _) = match accepted {
+            Ok(peer) => peer,
+            Err(error) => {
+                tracing::warn!(%error, "local Root accept failed");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
             }
+        };
+        if !stream.peer_cred().is_ok_and(|peer| peer.uid() == 0) {
+            continue;
+        }
+        if let Err(error) = handle_connection(stream, &state).await {
+            tracing::warn!(%error, "hub-local admin request failed");
         }
     }
-    Ok(())
 }
 
 const IO_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
@@ -85,7 +81,7 @@ async fn handle_connection(mut stream: UnixStream, state: &HubState) -> std::io:
         .and_then(|line| parse_local_admin_request(line).ok())
     {
         Some(command) => {
-            let reply = run_command(state.clone(), command.clone()).await;
+            let reply = run_command(state, &command).await;
             reply_line(&reply, &command)?
         }
         None => reply_line(
@@ -104,7 +100,7 @@ async fn handle_connection(mut stream: UnixStream, state: &HubState) -> std::io:
 /// credential list) becomes a short refusal instead of dropping the socket with no line,
 /// which the CLI would report as an empty peer rejection.
 fn reply_line(reply: &LocalAdminReply, command: &LocalAdminCommand) -> std::io::Result<Vec<u8>> {
-    let encoded = match encode_local_admin_reply(reply) {
+    let mut bytes = match encode_local_admin_reply(reply) {
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::warn!(
@@ -119,14 +115,13 @@ fn reply_line(reply: &LocalAdminReply, command: &LocalAdminCommand) -> std::io::
             .map_err(std::io::Error::other)?
         }
     };
-    let mut bytes = encoded;
     bytes.push(b'\n');
     Ok(bytes)
 }
 
 /// Run one Local Root command, mapping any store failure to a refused reply that names the
 /// operation and logs the cause for the Hub operator.
-async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminReply {
+async fn run_command(state: &HubState, command: &LocalAdminCommand) -> LocalAdminReply {
     match state.store.run_local_admin(command.clone(), now_ms()).await {
         Ok((reply, events)) => {
             state.publish_events(events);
@@ -141,7 +136,7 @@ async fn run_command(state: HubState, command: LocalAdminCommand) -> LocalAdminR
                 operation = command.kind(),
                 "local Root command failed"
             );
-            LocalAdminReply::refused(&command, safe_message(&error))
+            LocalAdminReply::refused(command, safe_message(&error))
         }
     }
 }
@@ -163,7 +158,7 @@ fn safe_message(error: &store::StoreError) -> String {
 
 /// Remove the socket on clean shutdown; a failure is logged, never fatal.
 pub fn remove_socket(home: &protocol::MyrletHome) {
-    let path: PathBuf = home.hub_admin_socket();
+    let path = home.hub_admin_socket();
     match protocol::remove_stale_socket(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -176,7 +171,13 @@ pub fn remove_socket(home: &protocol::MyrletHome) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::MyrletHome;
+
+    fn test_state(root: &Path) -> HubState {
+        HubState::new(
+            crate::HubConfig::load(Some(root)).unwrap(),
+            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
+        )
+    }
 
     #[test]
     fn an_oversized_reply_is_a_short_refusal_instead_of_an_empty_close() {
@@ -200,11 +201,7 @@ mod tests {
     #[tokio::test]
     async fn an_incomplete_request_releases_the_recovery_socket() {
         let home = tempfile::tempdir().unwrap();
-        let config = crate::HubConfig::load(Some(home.path())).unwrap();
-        let state = HubState::new(
-            config,
-            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
-        );
+        let state = test_state(home.path());
         let (mut peer, server) = UnixStream::pair().unwrap();
         peer.write_all(b"{").await.unwrap();
         let error = tokio::time::timeout(IO_BOUND * 2, handle_connection(server, &state))
@@ -228,19 +225,7 @@ mod tests {
         }
         let home = tempfile::tempdir().unwrap();
         protocol::ensure_private_dir(&home.path().join("hub")).unwrap();
-        let config = crate::config::HubConfig {
-            bind_addr: "127.0.0.1:0".parse().unwrap(),
-            home: MyrletHome::resolve(Some(home.path())).unwrap(),
-            shutdown_timeout_ms: 1_000,
-            ui_enabled: false,
-            archive_retention_days: None,
-            webhooks: Vec::new(),
-            mcp: Default::default(),
-        };
-        let state = crate::state::HubState::new(
-            config,
-            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
-        );
+        let state = test_state(home.path());
         let socket = home.path().join("hub/admin.sock");
         let handle = spawn_admin_socket(state.clone()).unwrap();
         let result = tokio::task::spawn_blocking(move || {
@@ -287,19 +272,7 @@ mod tests {
 
         let home = tempfile::tempdir().unwrap();
         protocol::ensure_private_dir(&home.path().join("hub")).unwrap();
-        let config = crate::config::HubConfig {
-            bind_addr: "127.0.0.1:0".parse().unwrap(),
-            home: MyrletHome::resolve(Some(home.path())).unwrap(),
-            shutdown_timeout_ms: 1_000,
-            ui_enabled: false,
-            archive_retention_days: None,
-            webhooks: Vec::new(),
-            mcp: Default::default(),
-        };
-        let state = crate::state::HubState::new(
-            config,
-            std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
-        );
+        let state = test_state(home.path());
         let created_verifier = protocol::hash_password("first passphrase").unwrap();
         let (created, _) = state
             .store
@@ -318,7 +291,7 @@ mod tests {
         let failing = LocalAdminCommand::WebPasswordCreate {
             verifier: rejected_verifier.clone(),
         };
-        let reply = run_command(state, failing).await;
+        let reply = run_command(&state, &failing).await;
         assert!(!reply.ok);
         assert_eq!(reply.operation, "web_password_create");
 
