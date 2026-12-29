@@ -1,6 +1,9 @@
 //! Space catalog and Task reference tests over an in-memory Hub.
 
-use protocol::{PendingTaskUpdate, SpaceId, TaskBundleImportRequest, UpdateSpaceRequest};
+use protocol::{
+    CreateScheduleRequest, PendingTaskUpdate, PutRoleRequest, RoleName, SpaceId,
+    TaskBundleImportRequest, UpdateSpaceRequest,
+};
 use store::{HubStore, StoreError};
 
 #[path = "common/mod.rs"]
@@ -100,6 +103,57 @@ async fn space_catalog_crud_protects_general_and_referenced_entries() {
             .0
             .removed
     );
+}
+
+#[tokio::test]
+async fn space_deletion_rejects_roles_and_schedule_definitions() {
+    let store = HubStore::open_in_memory().unwrap();
+    for (id, name) in [
+        ("role-space", "Role Space"),
+        ("schedule-space", "Schedule Space"),
+    ] {
+        store
+            .create_space(space_request(id, name), T0)
+            .await
+            .unwrap();
+    }
+
+    let role_request: PutRoleRequest =
+        serde_json::from_value(serde_json::json!({"spaceId": "role-space"})).unwrap();
+    store
+        .put_role(RoleName::new("space-role").unwrap(), role_request, T0)
+        .await
+        .unwrap();
+    let role_ref = store
+        .remove_space(SpaceId::new("role-space"), T0 + 1)
+        .await
+        .unwrap_err();
+    assert!(matches!(role_ref, StoreError::SpaceInUse));
+
+    let schedule_request: CreateScheduleRequest = serde_json::from_value(serde_json::json!({
+        "name": "space schedule",
+        "definition": {
+            "title": "Scheduled work",
+            "prompt": "do the work",
+            "spaceId": "schedule-space"
+        },
+        "nextTriggerAtMs": T0 + 60_000
+    }))
+    .unwrap();
+    store
+        .create_schedule(
+            "space-schedule".into(),
+            schedule_request,
+            store::access::Coordinator::admin(),
+            T0,
+        )
+        .await
+        .unwrap();
+    let schedule_ref = store
+        .remove_space(SpaceId::new("schedule-space"), T0 + 2)
+        .await
+        .unwrap_err();
+    assert!(matches!(schedule_ref, StoreError::SpaceInUse));
 }
 
 #[tokio::test]
