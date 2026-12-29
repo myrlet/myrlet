@@ -1,6 +1,8 @@
 import { Popover as Base } from "@base-ui/react/popover";
 import type { ReactElement, ReactNode } from "react";
 
+export const PopoverClose = Base.Close;
+
 export function Popover({
   label,
   trigger,
