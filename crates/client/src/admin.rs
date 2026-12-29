@@ -103,7 +103,7 @@ fn encode_segment(raw: &str) -> Result<String, ClientError> {
 }
 
 /// Require an absolute `http(s)` base URL with no query or fragment; drop any trailing slash.
-pub(crate) fn normalize_origin(raw: &str) -> Result<String, ClientError> {
+fn normalize_origin(raw: &str) -> Result<String, ClientError> {
     protocol::canonical_origin(raw)
         .ok_or_else(|| ClientError::InvalidUrl("expected an HTTP(S) origin".into()))
 }
