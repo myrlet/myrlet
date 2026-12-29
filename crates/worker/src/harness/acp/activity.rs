@@ -8,7 +8,7 @@
 //! items only for an open turn, and the `session/prompt` response's `stopReason` supplies the
 //! final-turn outcome; missing or unrecognized terminal evidence never manufactures success.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
@@ -16,8 +16,8 @@ use protocol as p;
 
 use crate::activity::time::field_ms;
 use crate::activity::{
-    error_event, lifecycle_event, record_unknown, string_field, ActivityEvent, RunEndOutcome,
-    RunFacts,
+    error_event, lifecycle_event, record_unknown, string_field, ActivityEvent, RecentKeys,
+    RunEndOutcome, RunFacts,
 };
 
 mod stream;
@@ -36,7 +36,8 @@ pub struct AcpParser {
     thought_seq: u64,
     current_thought: Option<StreamAccum>,
     tools: HashMap<String, ToolState>,
-    completed_tools: HashSet<String>,
+    /// Recently completed tool ids; active tools remain pinned in `tools`.
+    completed_tools: RecentKeys,
     unknown: HashMap<String, u64>,
     turn_open: bool,
 }

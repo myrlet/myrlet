@@ -385,3 +385,88 @@ fn codex_tool_duration_falls_back_to_start_and_completion_timestamps() {
         .expect("completed command");
     assert_eq!(completed.duration_ms, Some(250));
 }
+
+#[test]
+fn codex_tool_correlation_window_evicts_oldest_and_pins_active_tools() {
+    const WINDOW: usize = 256;
+    let mut records = vec![
+        json!({"method":"thread/started","params":{"thread":{"id":"th","model":"m"}}}),
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":"active","type":"mcpToolCall","server":"srv","tool":"long",
+                "status":"inProgress","arguments":{"x":1},"result":null,"error":null}}}),
+    ];
+    for index in 0..=WINDOW {
+        records.push(
+            json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+            "item":{"id":format!("t{index}"),"type":"commandExecution","command":"true",
+                "status":"completed","exitCode":0,"aggregatedOutput":"ok"}}}),
+        );
+    }
+    // t0 is evicted after 257 completions. Late correlation-only observations must not reopen
+    // it, and a completion-only tool past the full window must not recreate a row.
+    records.push(
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+        "item":{"id":"t0","type":"commandExecution","command":"true",
+            "status":"completed","exitCode":0,"aggregatedOutput":"late"}}}),
+    );
+    records.push(
+        json!({"method":"item/mcpToolCall/progress","params":{"threadId":"th","turnId":"tu",
+        "itemId":"t0","message":"late"}}),
+    );
+    records.push(
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+        "item":{"id":"orphan-at-cap","type":"mcpToolCall","server":"srv","tool":"once",
+            "status":"completed","arguments":{},
+            "result":{"content":[{"type":"text","text":"late"}]},"error":null}}}),
+    );
+    // New starts remain observable, and the active tool stays pinned across the full window.
+    records.push(
+        json!({"method":"item/started","params":{"threadId":"th","turnId":"tu",
+        "item":{"id":"fresh","type":"commandExecution","command":"echo fresh",
+            "status":"inProgress","exitCode":null}}}),
+    );
+    records.push(
+        json!({"method":"item/mcpToolCall/progress","params":{"threadId":"th","turnId":"tu",
+        "itemId":"active","message":"still running"}}),
+    );
+    records.push(
+        json!({"method":"item/completed","params":{"threadId":"th","turnId":"tu",
+        "item":{"id":"active","type":"mcpToolCall","server":"srv","tool":"long",
+            "status":"completed","arguments":{"x":1},
+            "result":{"content":[{"type":"text","text":"done"}]},"error":null}}}),
+    );
+
+    let (events, _) = parse(execution::HarnessKind::Codex, &stream(&records));
+    let tools_for = |id: &str| {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::ToolCall(data) if event.source_id.as_deref() == Some(id) => {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let evicted = tools_for("t0");
+    assert_eq!(evicted.len(), 1, "evicted terminal tool was reopened");
+    assert_eq!(evicted[0].output.as_deref(), Some("ok"));
+    assert!(
+        tools_for("orphan-at-cap").is_empty(),
+        "a completion-only tool past the window must not create a row"
+    );
+    let fresh = tools_for("fresh");
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].status, p::ActivityStatus::Running);
+
+    let active = tools_for("active");
+    assert_eq!(
+        active.len(),
+        3,
+        "the pinned active tool keeps start, progress and completion"
+    );
+    assert_eq!(active[1].progress.as_deref(), Some("still running"));
+    assert_eq!(active[2].status, p::ActivityStatus::Completed);
+    assert_eq!(active[2].output.as_deref(), Some("done"));
+}

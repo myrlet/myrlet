@@ -484,6 +484,89 @@ fn acp_completion_only_tool_does_not_fabricate_zero_duration() {
 }
 
 #[test]
+fn acp_completed_tool_window_evicts_oldest_and_pins_active_tools() {
+    const WINDOW: usize = 256;
+    let mut records = vec![
+        init(false),
+        session_result(),
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+            "update":{"sessionUpdate":"tool_call","toolCallId":"active","title":"Bash",
+                "kind":"execute","status":"in_progress"}}}),
+    ];
+    for index in 0..=WINDOW {
+        let id = format!("t{index}");
+        records.push(json!({"jsonrpc":"2.0","timestampMs":1000 + index as i64,
+            "method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call","toolCallId":id,"title":"Read",
+                    "kind":"read","status":"in_progress"}}}));
+        records.push(json!({"jsonrpc":"2.0","timestampMs":1001 + index as i64,
+            "method":"session/update","params":{"sessionId":"s1",
+                "update":{"sessionUpdate":"tool_call_update","toolCallId":id,
+                    "status":"completed"}}}));
+    }
+    // t0 is evicted after 257 completions. Late correlation-only updates must not reopen or
+    // duplicate it, and a completion-only update past a full window must not create a row.
+    records.push(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"tool_call_update","toolCallId":"t0",
+            "status":"in_progress","title":"revived"}}}),
+    );
+    records.push(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"tool_call_update","toolCallId":"t0",
+            "status":"completed","rawOutput":"late"}}}),
+    );
+    records.push(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"tool_call_update","toolCallId":"orphan-at-cap",
+            "status":"completed","rawOutput":"late"}}}),
+    );
+    // New starts remain observable, and the active tool stays pinned across the full window.
+    records.push(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"tool_call","toolCallId":"fresh","title":"Edit",
+            "kind":"edit","status":"in_progress"}}}),
+    );
+    records.push(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1",
+        "update":{"sessionUpdate":"tool_call_update","toolCallId":"active",
+            "status":"completed","rawOutput":"pinned done"}}}),
+    );
+
+    let (events, _) = parse(HarnessKind::Acp, &stream(&records));
+    let tools_for = |id: &str| {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::ToolCall(data) if event.source_id.as_deref() == Some(id) => {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let evicted = tools_for("t0");
+    assert_eq!(evicted.len(), 2, "evicted terminal tool was reopened");
+    assert!(
+        evicted.iter().all(|data| data.output.is_none()),
+        "late updates must not enrich an evicted terminal tool"
+    );
+    assert!(
+        tools_for("orphan-at-cap").is_empty(),
+        "a completion-only update past the window must not create a row"
+    );
+    let fresh = tools_for("fresh");
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].status, p::ActivityStatus::Running);
+
+    let active = tools_for("active");
+    assert_eq!(active.len(), 2, "the active tool stays pinned");
+    assert_eq!(active[1].status, p::ActivityStatus::Completed);
+    assert_eq!(active[1].output.as_deref(), Some("pinned done"));
+}
+
+#[test]
 fn acp_tool_duration_uses_start_and_completion_timestamps() {
     let records = [
         init(false),

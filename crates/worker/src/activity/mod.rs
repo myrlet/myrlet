@@ -17,10 +17,13 @@ pub use protocol::{ActivityStatus, RunEndOutcome};
 use crate::HarnessKind;
 
 pub(crate) mod category;
+mod recent;
 pub(crate) mod tail;
 #[cfg(test)]
 mod tests;
 pub(crate) mod time;
+
+pub(crate) use recent::RecentKeys;
 
 /// One Round's accumulated completed tool-call observations: observed duration sum,
 /// completed call count, and completed error count. Unknown durations contribute nothing;

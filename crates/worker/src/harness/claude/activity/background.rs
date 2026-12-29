@@ -5,13 +5,13 @@
 //! calls remain. True background records share one `bg:<task_id>` correlation key across
 //! starts, progress, updates, notifications and the authoritative live-set snapshot.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use protocol as p;
 use serde_json::{Map, Value};
 
 use crate::activity::{
-    background_task_event, bool_field, string_field, ActivityEvent, ActivityStatus,
+    background_task_event, bool_field, string_field, ActivityEvent, ActivityStatus, RecentKeys,
 };
 
 use super::{attach_parent, tag};
@@ -22,12 +22,44 @@ use fields::TaskFields;
 #[derive(Debug, Default)]
 pub(super) struct BackgroundActivity {
     tasks: BTreeMap<String, TaskState>,
+    /// Completed task ids in FIFO order. Running tasks stay pinned in `tasks` outside this
+    /// window, so completed calls cannot evict an active task.
+    recent: RecentKeys,
     /// Task ids explicitly reported as foreground. Their paired lifecycle records never
     /// create or update a background item.
-    foreground: BTreeSet<String>,
+    foreground: Foreground,
     /// Once an authoritative live-set snapshot arrives, unknown progress-only records are
     /// not enough to create a new background item.
     snapshot_seen: bool,
+}
+
+#[derive(Debug, Default)]
+struct Foreground {
+    /// Foreground tasks that have not yet reported a terminal status stay pinned.
+    active: HashSet<String>,
+    /// Recently finished foreground ids, bounded so late paired records remain excluded.
+    recent: RecentKeys,
+}
+
+impl Foreground {
+    fn contains(&self, id: &str) -> bool {
+        self.active.contains(id) || self.recent.contains(id)
+    }
+
+    fn activate(&mut self, id: &str) {
+        self.recent.remove(id);
+        self.active.insert(id.to_owned());
+    }
+
+    fn finish(&mut self, id: &str) {
+        self.active.remove(id);
+        self.recent.remember(id.to_owned());
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.active.remove(id);
+        self.recent.remove(id);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,22 +79,31 @@ impl BackgroundActivity {
         out: &mut Vec<ActivityEvent>,
     ) {
         let id = task_id(obj);
-        if self.excluded_foreground(
-            id,
-            explicit_background(obj),
-            subtype,
-            parent,
-            timestamp,
-            out,
-        ) {
-            return;
-        }
         let fields = TaskFields::from_event(obj);
         let status = fields.status(subtype);
+        let background = explicit_background(obj);
+        if self.excluded_foreground(id, background, status == ActivityStatus::Completed) {
+            if background == Some(false) {
+                if let Some(id) = id {
+                    self.demote_foreground_row(id, subtype, parent, timestamp, out);
+                }
+            }
+            return;
+        }
+        let unknown = id.is_some_and(|id| !self.tasks.contains_key(id));
+        // Once the completed-task window is full, an unknown non-start record may belong to
+        // an evicted terminal task. Do not let that correlation-only record recreate it.
+        if unknown
+            && self.recent.at_capacity()
+            && subtype != "task_started"
+            && background != Some(true)
+        {
+            return;
+        }
         // Only notifications and explicitly terminal updates can add an unknown
         // task after a live-set snapshot. Even terminal progress must wait.
         if self.snapshot_seen
-            && id.is_some_and(|id| !self.tasks.contains_key(id))
+            && unknown
             && !(status == ActivityStatus::Completed
                 && matches!(subtype, "task_updated" | "task_notification"))
         {
@@ -117,12 +158,14 @@ impl BackgroundActivity {
                 out,
             );
         }
+        let mut terminated = Vec::new();
         for (id, state) in &mut self.tasks {
             if state.status == ActivityStatus::Running
                 && !self.foreground.contains(id)
                 && !present.contains(id.as_str())
             {
                 state.status = ActivityStatus::Incomplete;
+                terminated.push(id.clone());
                 out.push(make_event(
                     Some(id),
                     state,
@@ -132,6 +175,9 @@ impl BackgroundActivity {
             }
         }
         self.snapshot_seen = true;
+        for id in terminated {
+            self.remember_completed(&id);
+        }
     }
 
     /// Apply an explicit foreground/background flag.
@@ -144,10 +190,7 @@ impl BackgroundActivity {
         &mut self,
         id: Option<&str>,
         background: Option<bool>,
-        source_subtype: &str,
-        parent: Option<&str>,
-        timestamp: Option<i64>,
-        out: &mut Vec<ActivityEvent>,
+        terminal: bool,
     ) -> bool {
         match background {
             Some(true) => {
@@ -158,12 +201,24 @@ impl BackgroundActivity {
             }
             Some(false) => {
                 if let Some(id) = id {
-                    self.foreground.insert(id.to_owned());
-                    self.demote_foreground_row(id, source_subtype, parent, timestamp, out);
+                    if terminal {
+                        self.foreground.finish(id);
+                    } else {
+                        self.foreground.activate(id);
+                    }
                 }
                 true
             }
-            None => id.is_some_and(|id| self.foreground.contains(id)),
+            None => id.is_some_and(|id| {
+                if self.foreground.contains(id) {
+                    if terminal {
+                        self.foreground.finish(id);
+                    }
+                    true
+                } else {
+                    false
+                }
+            }),
         }
     }
 
@@ -175,18 +230,22 @@ impl BackgroundActivity {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let Some(state) = self.tasks.get_mut(id) else {
-            return;
-        };
-        if state.status != ActivityStatus::Running {
-            return;
+        let mut demoted = false;
+        if let Some(state) = self.tasks.get_mut(id) {
+            if state.status != ActivityStatus::Running {
+                return;
+            }
+            state.status = ActivityStatus::Incomplete;
+            state.timestamp_ms = match (state.timestamp_ms, timestamp) {
+                (Some(existing), Some(observed)) => Some(existing.max(observed)),
+                (existing, observed) => existing.or(observed),
+            };
+            out.push(make_event(Some(id), state, source_subtype, parent));
+            demoted = true;
         }
-        state.status = ActivityStatus::Incomplete;
-        state.timestamp_ms = match (state.timestamp_ms, timestamp) {
-            (Some(existing), Some(observed)) => Some(existing.max(observed)),
-            (existing, observed) => existing.or(observed),
-        };
-        out.push(make_event(Some(id), state, source_subtype, parent));
+        if demoted {
+            self.remember_completed(id);
+        }
     }
 
     fn record(
@@ -201,6 +260,7 @@ impl BackgroundActivity {
             out.push(make_event(None, &incoming, subtype, parent));
             return;
         };
+        let mut terminal = false;
         if let Some(state) = self.tasks.get_mut(id) {
             // A closed row accepts terminal enrichment but never returns to running.
             if state.status != ActivityStatus::Running
@@ -214,10 +274,21 @@ impl BackgroundActivity {
             state.fields.merge(incoming.fields, incoming.status);
             if *state != before {
                 out.push(make_event(Some(id), state, subtype, parent));
+                terminal = state.status != ActivityStatus::Running;
             }
         } else {
             out.push(make_event(Some(id), &incoming, subtype, parent));
+            terminal = incoming.status != ActivityStatus::Running;
             self.tasks.insert(id.to_owned(), incoming);
+        }
+        if terminal {
+            self.remember_completed(id);
+        }
+    }
+
+    fn remember_completed(&mut self, id: &str) {
+        if let Some(evicted) = self.recent.remember(id.to_owned()) {
+            self.tasks.remove(&evicted);
         }
     }
 }

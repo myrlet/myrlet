@@ -31,6 +31,15 @@ impl AcpParser {
             return;
         }
         let status = tool_status(update);
+        // An ACP update without a matching active start normally seeds state, but once the
+        // completed-key window is full an unknown update may belong to an evicted terminal
+        // tool. Correlation-only updates must not reopen or duplicate that item.
+        if kind == "tool_call_update"
+            && !self.tools.contains_key(id)
+            && self.completed_tools.at_capacity()
+        {
+            return;
+        }
         let is_error = status_is_error(update, status);
         let output = tool_output(update);
         let tool_kind = string_field(update, "kind");
@@ -105,7 +114,7 @@ impl AcpParser {
         event.source_id = Some(id.to_owned());
         out.push(event);
         if completed {
-            self.completed_tools.insert(id.to_owned());
+            self.completed_tools.remember(id.to_owned());
             self.tools.remove(id);
         }
     }
