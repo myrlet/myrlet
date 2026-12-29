@@ -23,6 +23,23 @@ const PAGE_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS idx_tasks_parent_created ON tasks(parent_task_id, created_at_ms, id);
     CREATE INDEX IF NOT EXISTS idx_tasks_owner_created ON tasks(owner_worker_id, created_at_ms, id);";
 
+// Mention routing and Space deletion probe JSON fields and Space references without
+// loading the full catalog. The partial Role index matches its only live statuses and
+// supplies the complete newest-first tie-breaking order.
+const REFERENCE_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_tasks_space_live_role
+        ON tasks(
+            space_id,
+            json_extract(definition_json, '$.role'),
+            updated_at_ms DESC,
+            created_at_ms DESC,
+            id DESC
+        )
+        WHERE status IN ('running', 'idle');
+    CREATE INDEX IF NOT EXISTS idx_roles_space_id ON roles(space_id);
+    CREATE INDEX IF NOT EXISTS idx_schedules_definition_space_id
+        ON schedules(json_extract(definition_json, '$.spaceId'));";
+
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
@@ -72,6 +89,7 @@ fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Resu
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(MESSAGING)?;
     tx.execute_batch(PAGE_INDEXES)?;
+    tx.execute_batch(REFERENCE_INDEXES)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.

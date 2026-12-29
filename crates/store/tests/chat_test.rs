@@ -508,6 +508,44 @@ async fn role_mentions_route_to_the_most_recent_live_task_in_the_same_space() {
         }]
     );
 
+    // A complete timestamp tie falls through to the highest Task ID, matching the index order.
+    let tied_id = if new_id.as_str() > latest_id.as_str() {
+        &new_id
+    } else {
+        &latest_id
+    };
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET status = 'idle', updated_at_ms = 300, created_at_ms = 300 \
+             WHERE id IN ('{new_id}', '{latest_id}');"
+        ))
+        .await
+        .unwrap();
+    let plan = ready(
+        &store,
+        "role-tie",
+        caller.clone(),
+        &space("ops"),
+        &request(&format!("@role:{role}"), Some(source_id.clone())),
+    )
+    .await;
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::LiveTask {
+            target: format!("role:{role}"),
+            task_id: tied_id.clone(),
+        }]
+    );
+
+    // Restore the updated-time distinction before checking fallback behavior.
+    store
+        .execute_test_sql(format!(
+            "UPDATE tasks SET updated_at_ms = 200, created_at_ms = 200 WHERE id = '{new_id}'; \
+             UPDATE tasks SET updated_at_ms = 300, created_at_ms = 300 WHERE id = '{latest_id}';"
+        ))
+        .await
+        .unwrap();
+
     // Retiring the newest instance falls back to the remaining live Role Task.
     store
         .execute_test_sql(format!(

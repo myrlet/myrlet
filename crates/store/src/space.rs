@@ -204,7 +204,7 @@ mod tests {
     }
 
     #[test]
-    fn the_space_deletion_guard_uses_the_page_index_prefix() {
+    fn the_space_deletion_guard_seeks_all_three_reference_indexes() {
         let conn = Connection::open_in_memory().unwrap();
         crate::schema::initialize(&conn, false).unwrap();
         let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {SPACE_IN_USE}"))
@@ -214,5 +214,37 @@ mod tests {
             plan.contains("SEARCH tasks USING COVERING INDEX idx_tasks_space_created"),
             "{plan}"
         );
+        assert!(
+            plan.contains(
+                "SEARCH schedules USING COVERING INDEX idx_schedules_definition_space_id"
+            ),
+            "{plan}"
+        );
+        assert!(
+            plan.contains("SEARCH roles USING COVERING INDEX idx_roles_space_id"),
+            "{plan}"
+        );
+        assert!(
+            !plan.contains("SCAN schedules") && !plan.contains("SCAN roles"),
+            "{plan}"
+        );
+    }
+
+    #[test]
+    fn malformed_schedule_json_remains_a_storage_error() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        conn.execute_batch(
+            "DROP INDEX idx_schedules_definition_space_id;
+             INSERT INTO schedules (
+                 id, name, definition_json, next_trigger_at_ms, repeat_every_seconds,
+                 enabled, created_by_worker_id, created_at_ms, updated_at_ms
+             ) VALUES (
+                 '0123456789ABCDEF', 'malformed', '{', NULL, NULL, 1, NULL, 0, 0
+             );",
+        )
+        .unwrap();
+        let error = space_in_use(&conn, &SpaceId::new("unused")).unwrap_err();
+        assert!(error.to_string().contains("malformed JSON"), "{error}");
     }
 }

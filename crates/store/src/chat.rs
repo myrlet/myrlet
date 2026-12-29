@@ -126,6 +126,12 @@ fn authorize_sender(
 const ACTIVE_HANDLE_SQL: &str = "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2
     AND status NOT IN ('finished', 'failed', 'cancelled')";
 
+// Match the partial descending index so the newest live Role Task needs no temporary sort.
+const LIVE_ROLE_MENTION_SQL: &str = "SELECT id FROM tasks WHERE space_id = ?1 \
+     AND json_extract(definition_json, '$.role') = ?2 \
+     AND status IN ('running', 'idle') \
+     ORDER BY updated_at_ms DESC, created_at_ms DESC, id DESC LIMIT 1";
+
 fn resolve_mention(
     conn: &Connection,
     space_id: &SpaceId,
@@ -194,10 +200,7 @@ fn resolve_mention(
         MentionTarget::Role(role) => {
             let found: Option<String> = conn
                 .query_row(
-                    "SELECT id FROM tasks WHERE space_id = ?1 \
-                     AND json_extract(definition_json, '$.role') = ?2 \
-                     AND status IN ('running', 'idle') \
-                     ORDER BY updated_at_ms DESC, created_at_ms DESC, id DESC LIMIT 1",
+                    LIVE_ROLE_MENTION_SQL,
                     params![space_id.as_str(), role.as_str()],
                     |row| row.get(0),
                 )
@@ -431,7 +434,7 @@ pub(crate) fn list_space_messages(
 
 #[cfg(test)]
 mod tests {
-    use super::{deterministic_message_id, Connection, ACTIVE_HANDLE_SQL};
+    use super::{deterministic_message_id, Connection, ACTIVE_HANDLE_SQL, LIVE_ROLE_MENTION_SQL};
 
     #[test]
     fn chat_message_id_is_scoped_to_caller_and_idempotency_key() {
@@ -458,6 +461,30 @@ mod tests {
             "{plan}"
         );
         assert!(plan.contains("space_id=? AND handle=?"), "{plan}");
+        assert!(
+            !plan.contains("SCAN tasks") && !plan.contains("TEMP B-TREE"),
+            "{plan}"
+        );
+    }
+
+    #[test]
+    fn live_role_mention_lookup_seeks_the_partial_order_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let plan = crate::query_plan::explain(
+            &conn,
+            &format!("EXPLAIN QUERY PLAN {LIVE_ROLE_MENTION_SQL}"),
+        )
+        .unwrap()
+        .join("\n");
+        assert!(
+            plan.contains("SEARCH tasks USING INDEX idx_tasks_space_live_role"),
+            "{plan}"
+        );
+        assert!(
+            plan.contains("space_id=? AND <expr>=?"),
+            "the Space and Role predicates must seek the index: {plan}"
+        );
         assert!(
             !plan.contains("SCAN tasks") && !plan.contains("TEMP B-TREE"),
             "{plan}"

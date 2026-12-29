@@ -414,6 +414,9 @@ fn a_late_index_failure_rolls_back_the_entire_cutover_then_retries_once() {
         "idx_tasks_status_created_id",
         "idx_tasks_parent_created",
         "idx_tasks_owner_created",
+        "idx_tasks_space_live_role",
+        "idx_roles_space_id",
+        "idx_schedules_definition_space_id",
     ] {
         let sql = |db: &Connection| {
             db.query_row(
