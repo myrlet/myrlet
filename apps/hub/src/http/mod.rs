@@ -225,8 +225,37 @@ async fn read_page(
     state: &HubState,
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {
-    let permit = acquire_ingress_permit(state, &state.read_permits)?;
-    let response = tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS), read)
+    run_response(state, &state.read_permits, read).await
+}
+
+/// Run one ordinary GET command under the shared command permit and request timeout.
+///
+/// The permit stays attached to the response body through the last chunk, so concurrency is
+/// bounded until response delivery completes.
+pub(crate) async fn run_command_response(
+    state: &HubState,
+    command: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    run_response(state, &state.command_permits, command).await
+}
+
+async fn run_response(
+    state: &HubState,
+    permits: &std::sync::Arc<tokio::sync::Semaphore>,
+    response: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    let permit = acquire_ingress_permit(state, permits)?;
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    #[cfg(test)]
+    let response = async {
+        let _gate = state
+            .response_test_gate
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal())?;
+        response.await
+    };
+    let response = tokio::time::timeout(timeout, response)
         .await
         .map_err(|_| ApiError::request_timeout())??;
     let (parts, body) = response.into_parts();

@@ -76,6 +76,145 @@ async fn mcp_worker() -> (HubState, HeaderMap, WorkerId) {
     (state, headers, paired.worker_id)
 }
 
+fn bearer_headers(token: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+    headers
+}
+
+async fn command_state() -> (HubState, HeaderMap, HeaderMap) {
+    let (state, admin, _) = mcp_admin().await;
+    let enrollment = state
+        .store
+        .create_enrollment_code(None, None, true, protocol::now_ms())
+        .await
+        .unwrap();
+    let (worker, _) = state
+        .store
+        .redeem_pairing_code(
+            protocol::PairWorkerRequest {
+                enrollment_code: enrollment.enrollment_code,
+                worker_id: None,
+            },
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    (state, admin, bearer_headers(&worker.credential))
+}
+
+fn get_request(path: &str, headers: &HeaderMap) -> axum::http::Request<Body> {
+    let mut request = axum::http::Request::builder().method("GET").uri(path);
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    request.body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn ordinary_get_commands_share_the_command_permit_pool() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let (state, admin, worker) = command_state().await;
+    let capacity = state.command_permits.available_permits();
+    let _all = state
+        .command_permits
+        .try_acquire_many(capacity as u32)
+        .unwrap();
+
+    for (path, headers) in [
+        ("/v1/spaces", &admin),
+        ("/v1/roles", &admin),
+        ("/v1/capabilities", &admin),
+        ("/v1/webhooks", &admin),
+        ("/v1/admin/credentials", &admin),
+        ("/v1/worker/tasks/0000000000000001/result", &worker),
+    ] {
+        let response = build_router(state.clone())
+            .oneshot(get_request(path, headers))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{path} bypassed the shared command permit"
+        );
+    }
+
+    let tasks = build_router(state.clone())
+        .oneshot(get_request("/v1/tasks", &admin))
+        .await
+        .unwrap();
+    assert_eq!(
+        tasks.status(),
+        StatusCode::OK,
+        "large task reads must stay on the separate read permit pool"
+    );
+
+    let health = build_router(state.clone())
+        .oneshot(get_request("/v1/health", &HeaderMap::new()))
+        .await
+        .unwrap();
+    assert_eq!(health.status(), StatusCode::OK);
+
+    let mut sse_headers = admin.clone();
+    sse_headers.insert("accept", "text/event-stream".parse().unwrap());
+    let events = build_router(state.clone())
+        .oneshot(get_request("/v1/events", &sse_headers))
+        .await
+        .unwrap();
+    assert_eq!(events.status(), StatusCode::OK);
+
+    let connect = build_router(state.clone())
+        .oneshot(get_request("/v1/worker/connect", &worker))
+        .await
+        .unwrap();
+    assert_eq!(connect.status(), StatusCode::BAD_REQUEST);
+    assert_ne!(
+        connect.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "WSS admission must not take a command permit"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_get_handlers_time_out_after_thirty_seconds() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let (state, admin, worker) = command_state().await;
+    let capacity = state.command_permits.available_permits();
+    let _gate = state
+        .response_test_gate
+        .clone()
+        .try_acquire_owned()
+        .unwrap();
+
+    for (path, headers) in [
+        ("/v1/spaces", &admin),
+        ("/v1/roles", &admin),
+        ("/v1/capabilities", &admin),
+        ("/v1/webhooks", &admin),
+        ("/v1/admin/credentials", &admin),
+        ("/v1/worker/tasks/0000000000000001/result", &worker),
+    ] {
+        let mut response =
+            Box::pin(build_router(state.clone()).oneshot(get_request(path, headers)));
+        assert!(futures::poll!(&mut response).is_pending());
+        assert_eq!(state.command_permits.available_permits(), capacity - 1);
+
+        tokio::time::advance(Duration::from_secs(30)).await;
+        let response = response.await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::REQUEST_TIMEOUT,
+            "{path} did not enforce the command timeout"
+        );
+        assert_eq!(state.command_permits.available_permits(), capacity);
+    }
+}
+
 #[tokio::test]
 async fn mcp_body_obeys_command_capacity_after_authentication() {
     use axum::extract::State;
@@ -744,4 +883,27 @@ async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
     );
     pages.pop();
     assert_eq!(state.read_permits.available_permits(), 1);
+}
+
+#[tokio::test]
+async fn command_responses_hold_capacity_until_their_body_is_dropped() {
+    let state = state();
+    let mut responses = Vec::new();
+    for _ in 0..state.command_permits.available_permits() {
+        responses.push(
+            run_command_response(&state, async { Ok(Response::new(Body::from("data"))) })
+                .await
+                .unwrap(),
+        );
+    }
+    let rejected = run_command_response(&state, async {
+        panic!("overload must not run the command")
+    })
+    .await;
+    assert_eq!(
+        rejected.unwrap_err().status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    responses.pop();
+    assert_eq!(state.command_permits.available_permits(), 1);
 }

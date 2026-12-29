@@ -13,7 +13,7 @@ use protocol::{
 use crate::auth::{self, AdminCredential};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_optional_bounded_json, run_bounded};
+use crate::http::{read_optional_bounded_json, run_bounded, run_command_response};
 use crate::state::{now_ms, HubState};
 
 /// `POST /v1/admin/credentials`: issue one new per-device Admin CLI credential.
@@ -55,16 +55,19 @@ pub async fn list_credentials(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let caller = auth::require_admin(&state, &headers).await?;
-    let credentials = state.store.list_admin_credentials().await?;
     let current_credential_id = caller
         .admin_credential()
         .and_then(AdminCredential::credential_id)
         .map(str::to_owned);
-    Ok(Json(AdminCredentialListResponse {
-        credentials,
-        current_credential_id,
+    run_command_response(&state, async {
+        let credentials = state.store.list_admin_credentials().await?;
+        Ok(Json(AdminCredentialListResponse {
+            credentials,
+            current_credential_id,
+        })
+        .into_response())
     })
-    .into_response())
+    .await
 }
 
 /// `DELETE /v1/admin/credentials/{credentialId}`: revoke another CLI credential.

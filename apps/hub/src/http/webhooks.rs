@@ -16,7 +16,7 @@ use store::{HeadersUpdate, NewWebhook, SecretUpdate, WebhookFilterUpdate, Webhoo
 use crate::auth::require_admin;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{ids, read_bounded_json, run_bounded};
+use crate::http::{ids, read_bounded_json, run_bounded, run_command_response};
 use crate::state::{now_ms, HubState};
 use crate::webhooks::config::{
     parse_bearer_value, parse_events_for_webhook, parse_filter_parts, parse_secret_value,
@@ -42,17 +42,20 @@ pub async fn list_webhooks(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    let mut records = state.webhooks.static_webhook_records();
-    let static_ids: HashSet<String> = records.iter().map(|record| record.id.clone()).collect();
-    let dynamic = state.store.list_webhooks().await?;
-    records.extend(
-        dynamic
-            .iter()
-            .filter(|webhook| !static_ids.contains(&webhook.id))
-            .map(stored_webhook_record),
-    );
-    records.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(Json(WebhookListResponse { webhooks: records }).into_response())
+    run_command_response(&state, async {
+        let mut records = state.webhooks.static_webhook_records();
+        let static_ids: HashSet<String> = records.iter().map(|record| record.id.clone()).collect();
+        let dynamic = state.store.list_webhooks().await?;
+        records.extend(
+            dynamic
+                .iter()
+                .filter(|webhook| !static_ids.contains(&webhook.id))
+                .map(stored_webhook_record),
+        );
+        records.sort_by(|left, right| left.id.cmp(&right.id));
+        Ok(Json(WebhookListResponse { webhooks: records }).into_response())
+    })
+    .await
 }
 
 /// `GET /v1/webhooks/{id}`: one static or dynamic entry.
@@ -62,7 +65,7 @@ pub async fn get_webhook(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
+    run_command_response(&state, async {
         let id = ids::webhook_id(id)?;
         if let Some(record) = state
             .webhooks
@@ -272,7 +275,10 @@ pub async fn list_deliveries(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    Ok(Json(state.webhooks.recent_deliveries()).into_response())
+    run_command_response(&state, async {
+        Ok(Json(state.webhooks.recent_deliveries()).into_response())
+    })
+    .await
 }
 
 /// `POST /v1/webhooks/{id}/test`: send one `webhook.test` event to a static or dynamic entry.

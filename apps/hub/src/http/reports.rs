@@ -28,7 +28,9 @@ use crate::auth;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::ids;
-use crate::http::{connection_id, fenced_write, read_bounded_json, run_bounded};
+use crate::http::{
+    connection_id, fenced_write, read_bounded_json, run_bounded, run_command_response,
+};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::request_wakeup;
 
@@ -288,8 +290,11 @@ pub async fn read_result(
 ) -> Result<Response, ApiError> {
     let worker = auth::require_worker(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    let view = state.store.worker_result(worker.worker_id, task_id).await?;
-    Ok(Json(view).into_response())
+    run_command_response(&state, async {
+        let view = state.store.worker_result(worker.worker_id, task_id).await?;
+        Ok(Json(view).into_response())
+    })
+    .await
 }
 
 /// `DELETE /v1/worker/tasks/{taskId}/deliverable/artifacts/{artifactId}`.
