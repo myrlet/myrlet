@@ -40,7 +40,11 @@ async fn recreating_a_space_does_not_restore_its_grants() {
     }
 
     let ops = SpaceId::new("ops");
-    store.remove_space(ops.clone(), T0 + 1).await.unwrap();
+    let (removed, event) = store.remove_space(ops.clone(), T0 + 1).await.unwrap();
+    assert!(removed.removed);
+    assert_eq!(event.kind, "space.changed");
+    assert_eq!(event.payload["id"], "ops");
+    assert_eq!(event.payload["removed"], true);
     create_space(&store, "ops").await;
 
     assert!(store
@@ -53,6 +57,170 @@ async fn recreating_a_space_does_not_restore_its_grants() {
         .worker_space_access(worker, SpaceId::new("dev"), SpaceAccessLevel::Read)
         .await
         .unwrap());
+}
+
+#[tokio::test]
+async fn explicit_grants_are_worker_scoped_ordered_and_isolate_reads() {
+    let store = HubStore::open_in_memory().unwrap();
+    let worker_a = WorkerId::new("0000000000000001").unwrap();
+    let worker_b = WorkerId::new("0000000000000002").unwrap();
+    let worker_c = WorkerId::new("0000000000000003").unwrap();
+    let worker_d = WorkerId::new("0000000000000004").unwrap();
+    for worker in [&worker_a, &worker_b, &worker_c, &worker_d] {
+        let (paired, _credential) = pair_as(&store, worker.as_str()).await;
+        assert_eq!(&paired, worker);
+        connect(&store, &paired, &[]).await;
+    }
+    create_space(&store, "ops").await;
+    let general = SpaceId::new("general");
+    let ops = SpaceId::new("ops");
+
+    // Explicit grants are keyed by (space, worker) and listed in Worker-ID order.
+    for (worker, level) in [
+        (&worker_c, SpaceAccessLevel::Read),
+        (&worker_a, SpaceAccessLevel::Collaborate),
+        (&worker_b, SpaceAccessLevel::Read),
+    ] {
+        store
+            .put_space_grant(ops.clone(), worker.clone(), grant(level), T0)
+            .await
+            .unwrap();
+    }
+    let listed = store.list_space_grants(ops.clone()).await.unwrap();
+    assert_eq!(listed.space_id, ops);
+    let ordered: Vec<(&str, SpaceAccessLevel)> = listed
+        .grants
+        .iter()
+        .map(|grant| (grant.worker_id.as_str(), grant.level))
+        .collect();
+    assert_eq!(
+        ordered,
+        vec![
+            (worker_a.as_str(), SpaceAccessLevel::Collaborate),
+            (worker_b.as_str(), SpaceAccessLevel::Read),
+            (worker_c.as_str(), SpaceAccessLevel::Read),
+        ]
+    );
+    assert!(store
+        .list_space_grants(general.clone())
+        .await
+        .unwrap()
+        .grants
+        .is_empty());
+
+    // One Worker's grant never opens the Space or its Tasks to another Worker.
+    let mut task = definition("restricted");
+    task.space_id = ops.clone();
+    let task_id = submit(&store, "restricted", task).await;
+    for reader in [&worker_a, &worker_b, &worker_c] {
+        assert!(store
+            .worker_task_read(reader.clone(), task_id.clone())
+            .await
+            .unwrap()
+            .is_some());
+    }
+    assert!(store
+        .worker_task_read(worker_d.clone(), task_id.clone())
+        .await
+        .unwrap()
+        .is_none());
+    let spaces = |listed: protocol::SpaceListResponse| -> Vec<SpaceId> {
+        listed.spaces.into_iter().map(|space| space.id).collect()
+    };
+    assert_eq!(
+        spaces(
+            store
+                .list_spaces_for_worker(worker_a.clone())
+                .await
+                .unwrap()
+        ),
+        vec![general.clone(), ops.clone()]
+    );
+    assert_eq!(
+        spaces(
+            store
+                .list_spaces_for_worker(worker_d.clone())
+                .await
+                .unwrap()
+        ),
+        vec![general.clone()]
+    );
+    assert!(store
+        .worker_get_space(worker_d.clone(), ops.clone())
+        .await
+        .unwrap()
+        .is_none());
+
+    // Revoking Worker A leaves B and C untouched and keeps D outside.
+    store
+        .delete_space_grant(ops.clone(), worker_a.clone(), T0 + 1)
+        .await
+        .unwrap();
+    assert!(store
+        .worker_task_read(worker_a.clone(), task_id.clone())
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        spaces(
+            store
+                .list_spaces_for_worker(worker_a.clone())
+                .await
+                .unwrap()
+        ),
+        vec![general.clone()]
+    );
+    for reader in [&worker_b, &worker_c] {
+        assert!(store
+            .worker_task_read(reader.clone(), task_id.clone())
+            .await
+            .unwrap()
+            .is_some());
+    }
+    assert!(store
+        .worker_task_read(worker_d.clone(), task_id)
+        .await
+        .unwrap()
+        .is_none());
+
+    // The wakeup/eligibility grant boundary matches claim admission.
+    let mut readers: Vec<WorkerId> = store
+        .workers_with_space_access(ops.clone(), SpaceAccessLevel::Read)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    readers.sort();
+    assert_eq!(readers, vec![worker_b.clone(), worker_c.clone()]);
+    assert!(store
+        .workers_with_space_access(ops.clone(), SpaceAccessLevel::Collaborate)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .workers_with_space_access(general, SpaceAccessLevel::Collaborate)
+            .await
+            .unwrap()
+            .len(),
+        4
+    );
+    store
+        .put_space_grant(
+            ops.clone(),
+            worker_b.clone(),
+            grant(SpaceAccessLevel::Collaborate),
+            T0 + 2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .workers_with_space_access(ops, SpaceAccessLevel::Collaborate)
+            .await
+            .unwrap(),
+        HashSet::from([worker_b])
+    );
 }
 
 #[tokio::test]
