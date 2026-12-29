@@ -94,12 +94,12 @@ const ROUND_SUMMARY_COLUMNS: &str = "task_id, number, started_at_ms, ended_at_ms
      progress_known_steps, progress_completed_steps, has_result";
 const ROUND_DETAIL_COLUMNS: &str = "progress_json, progress_observed_at_ms, result_text";
 
-fn sql_to_unsigned(value: i64) -> u64 {
-    value as u64
-}
-
 fn nonnegative_column(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u64> {
     let raw: i64 = row.get(name)?;
+    nonnegative(raw, name)
+}
+
+fn nonnegative(raw: i64, name: &str) -> rusqlite::Result<u64> {
     u64::try_from(raw).map_err(|_| {
         rusqlite::Error::FromSqlConversionFailure(
             0,
@@ -113,23 +113,12 @@ fn nonnegative_column(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u
 
 fn read_usage_counter(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<Option<u64>> {
     let raw: Option<i64> = row.get(name)?;
-    Ok(raw.map(sql_to_unsigned))
+    Ok(raw.map(|value| value as u64))
 }
 
 fn read_optional_nonnegative(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<Option<u64>> {
     let raw: Option<i64> = row.get(name)?;
-    raw.map(|value| {
-        u64::try_from(value).map_err(|_| {
-            rusqlite::Error::FromSqlConversionFailure(
-                0,
-                rusqlite::types::Type::Integer,
-                Box::new(StoredRoundError(format!(
-                    "stored Round column {name} is negative"
-                ))),
-            )
-        })
-    })
-    .transpose()
+    raw.map(|value| nonnegative(value, name)).transpose()
 }
 
 fn read_usage(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Usage>> {

@@ -27,23 +27,16 @@ pub struct PrometheusCounts {
 /// Aggregate Task statuses, Round count, and reported tokens for `/metrics`.
 pub fn prometheus_counts(conn: &Connection) -> Result<PrometheusCounts, StoreError> {
     let tasks = task_status_counts(conn)?;
-    let rounds = count_where(conn, "SELECT COUNT(*) FROM task_rounds")?;
+    let mut rounds = 0;
     let mut tokens = Usage::default();
     let mut stmt = conn.prepare(
         "SELECT usage_input_tokens, usage_output_tokens, usage_cache_read_tokens, \
          usage_cache_write_tokens, usage_reasoning_tokens FROM task_rounds",
     )?;
-    let rows = stmt.query_map([], |row| {
-        Ok([
-            row.get::<_, Option<i64>>(0)?,
-            row.get::<_, Option<i64>>(1)?,
-            row.get::<_, Option<i64>>(2)?,
-            row.get::<_, Option<i64>>(3)?,
-            row.get::<_, Option<i64>>(4)?,
-        ])
-    })?;
-    for row in rows {
-        crate::usage_stats::accumulate_usage(&mut tokens, row?);
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        rounds += 1;
+        tokens.accumulate(&crate::usage_stats::read_tokens(row)?);
     }
     Ok(PrometheusCounts {
         tasks,
@@ -60,7 +53,7 @@ pub fn stats(
 ) -> Result<StatsResponse, StoreError> {
     let tasks = task_status_counts(conn)?;
     let workers = worker_stats(conn, online_map)?;
-    let queued = queued_stats(conn, now_ms)?;
+    let queued = queued_stats(conn, now_ms, tasks.queued)?;
     Ok(StatsResponse {
         generated_at_ms: now_ms,
         workers,
@@ -79,11 +72,6 @@ pub fn stats(
         tasks,
         queued,
     })
-}
-
-fn count_where(conn: &Connection, sql: &str) -> Result<u64, StoreError> {
-    let count: i64 = conn.query_row(sql, [], |row| row.get(0))?;
-    Ok(u64::try_from(count).unwrap_or(0))
 }
 
 fn task_status_counts(conn: &Connection) -> Result<TaskStatusCounts, StoreError> {
@@ -120,40 +108,27 @@ fn worker_stats(
     conn: &Connection,
     online_map: &HashSet<WorkerId>,
 ) -> Result<WorkerStats, StoreError> {
-    let enrolled = count_where(conn, "SELECT COUNT(*) FROM workers")?;
-    let pending = count_where(
-        conn,
-        "SELECT COUNT(*) FROM workers WHERE approval = 'pending' AND revoked = 0",
+    let (enrolled, pending): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE approval = 'pending' AND revoked = 0) FROM workers",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     let online = u64::try_from(online_map.len()).unwrap_or(u64::MAX);
     Ok(WorkerStats {
         online,
-        offline: enrolled.saturating_sub(online),
-        pending_approval: pending,
+        offline: (enrolled as u64).saturating_sub(online),
+        pending_approval: pending as u64,
     })
 }
 
-fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreError> {
-    let count = count_where(
-        conn,
-        &format!(
-            "SELECT COUNT(*) FROM tasks WHERE status = '{}'",
-            TaskStatus::Queued.as_str()
-        ),
-    )?;
-    let oldest_created: Option<i64> = conn.query_row(
-        "SELECT MIN(created_at_ms) FROM tasks WHERE status = 'queued'",
-        [],
-        |row| row.get(0),
-    )?;
+fn queued_stats(conn: &Connection, now_ms: i64, count: u64) -> Result<QueuedStats, StoreError> {
     // A queued Task is dependency-ready when every declared dependency's condition is
     // satisfied: `finished` requires the prerequisite to be finished, and `idle` accepts
     // a finished prerequisite or a durable Round settled with reason `idle`. This is only
     // the dependency condition: Worker connectivity, approval, Slots, and capability fit
     // are scheduling concerns and are intentionally not evaluated here.
-    let dependency_ready = count_where(
-        conn,
-        "SELECT COUNT(*) FROM tasks t WHERE t.status = 'queued' AND NOT EXISTS ( \
+    let (oldest_created, dependency_ready): (Option<i64>, i64) = conn.query_row(
+        "SELECT MIN(t.created_at_ms), COUNT(*) FILTER (WHERE NOT EXISTS ( \
              SELECT 1 FROM task_dependencies d JOIN tasks dep ON dep.id = d.depends_on_task_id \
              WHERE d.task_id = t.id AND NOT ( \
                  dep.status = 'finished' OR ( \
@@ -164,12 +139,14 @@ fn queued_stats(conn: &Connection, now_ms: i64) -> Result<QueuedStats, StoreErro
                      ) \
                  ) \
              ) \
-         )",
+         )) FROM tasks t WHERE t.status = 'queued'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     Ok(QueuedStats {
         count,
         oldest_queued_for_ms: oldest_created
             .map(|created| u64::try_from(now_ms.saturating_sub(created).max(0)).unwrap_or(0)),
-        dependency_ready,
+        dependency_ready: dependency_ready as u64,
     })
 }

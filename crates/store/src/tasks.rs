@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 
 use protocol::{
     BlockingDependency, SpaceId, TaskDefinition, TaskHandle, TaskId, TaskStatus,
@@ -56,13 +56,8 @@ fn allocate_task_id_with(
 
 fn task_exists(conn: &Connection, id: &TaskId) -> Result<bool, StoreError> {
     Ok(conn
-        .query_row(
-            "SELECT 1 FROM tasks WHERE id = ?1",
-            params![id.as_str()],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some())
+        .prepare("SELECT 1 FROM tasks WHERE id = ?1")?
+        .exists([id.as_str()])?)
 }
 
 /// Resolve a new Task's tree position and validate its dependency siblings.
@@ -191,20 +186,16 @@ pub(crate) fn ensure_handle_available(
     let Some(handle) = handle else {
         return Ok(());
     };
-    let conflict: Option<String> = conn
-        .query_row(
-            "SELECT id FROM tasks WHERE space_id = ?1 AND handle = ?2 \
-             AND status NOT IN ('finished', 'failed', 'cancelled') \
-             AND (?3 IS NULL OR id != ?3) LIMIT 1",
-            params![
-                space_id.as_str(),
-                handle.as_str(),
-                excluding.map(TaskId::as_str)
-            ],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if conflict.is_some() {
+    let mut statement = conn.prepare(
+        "SELECT 1 FROM tasks WHERE space_id = ?1 AND handle = ?2 \
+         AND status NOT IN ('finished', 'failed', 'cancelled') \
+         AND (?3 IS NULL OR id != ?3)",
+    )?;
+    if statement.exists(params![
+        space_id.as_str(),
+        handle.as_str(),
+        excluding.map(TaskId::as_str)
+    ])? {
         return Err(StoreError::invalid(format!(
             "handle {:?} is already in use in Space {:?}",
             handle.as_str(),
@@ -220,16 +211,19 @@ pub(crate) fn insert_task_dependencies(
     task_id: &TaskId,
     dependencies: &[protocol::Dependency],
 ) -> Result<(), StoreError> {
+    if dependencies.is_empty() {
+        return Ok(());
+    }
+    let mut insert = tx.prepare(
+        "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition) \
+         VALUES (?1, ?2, ?3)",
+    )?;
     for dependency in dependencies {
-        tx.execute(
-            "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition) \
-             VALUES (?1, ?2, ?3)",
-            params![
-                task_id.as_str(),
-                dependency.task_id.as_str(),
-                dependency.condition.as_str()
-            ],
-        )?;
+        insert.execute(params![
+            task_id.as_str(),
+            dependency.task_id.as_str(),
+            dependency.condition.as_str()
+        ])?;
     }
     Ok(())
 }
