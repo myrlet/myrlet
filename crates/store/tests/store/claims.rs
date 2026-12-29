@@ -229,6 +229,89 @@ async fn multi_thread_store_calls_serialize_overlapping_claims_and_progress() {
     );
 }
 
+/// A claim and a cancellation compete for the same Task through the single writer. If the
+/// claim commits first, cancellation retains that protective claim until Finish; if
+/// cancellation commits first, the claim observes the terminal Task and cannot recreate
+/// execution authority. The outcome may vary by scheduling, but both orders have exactly one
+/// valid durable state.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_claim_and_cancel_linearize_to_one_durable_outcome() {
+    for iteration in 0..8 {
+        let store = Arc::new(HubStore::open_in_memory().unwrap());
+        let _ = enrolled(&store).await;
+        let record = submit(
+            &store,
+            &format!("claim-cancel-{iteration}"),
+            definition("claim and cancel"),
+        )
+        .await;
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
+        let claim_store = Arc::clone(&store);
+        let claim_barrier = Arc::clone(&barrier);
+        let claim_task_id = record.id.clone();
+        let claim_job = tokio::spawn(async move {
+            claim_barrier.wait().await;
+            claim_store
+                .claim_task(worker(), claim(&claim_task_id), T0)
+                .await
+        });
+
+        let cancel_store = Arc::clone(&store);
+        let cancel_task_id = record.id.clone();
+        let cancel_job = tokio::spawn(async move {
+            barrier.wait().await;
+            cancel_store
+                .cancel_task(
+                    "claim-cancel".into(),
+                    cancel_task_id,
+                    cancel_request(),
+                    Coordinator::admin(),
+                    T0,
+                )
+                .await
+        });
+
+        let claim_outcome = claim_job.await.unwrap();
+        let cancel_outcome = cancel_job.await.unwrap();
+        let (claim_won, cancellation) = match (claim_outcome, cancel_outcome) {
+            (Ok((claimed, _)), Ok(cancellation)) => {
+                assert_eq!(claimed.task_id, record.id);
+                (true, cancellation)
+            }
+            (Err(StoreError::InvalidTransition), Ok(cancellation)) => (false, cancellation),
+            (claim, cancel) => {
+                panic!("claim and cancel must linearize: claim={claim:?}, cancel={cancel:?}")
+            }
+        };
+        let (receipt, cancel_target, event, replay) = cancellation;
+        assert_eq!(receipt.status, TaskStatus::Cancelled);
+        assert!(!replay);
+        assert!(event.is_some());
+        assert_eq!(cancel_target.is_some(), claim_won);
+        if claim_won {
+            assert_eq!(cancel_target, Some(worker()));
+        }
+
+        let detail = store.get_task(record.id.clone()).await.unwrap();
+        assert_eq!(detail.status, TaskStatus::Cancelled);
+        assert_eq!(detail.claimed_worker_id.is_some(), claim_won);
+        assert_eq!(
+            detail.claim_released_at_ms, None,
+            "cancellation never proves termination or frees a claim"
+        );
+
+        let replay = store.claim_task(worker(), claim(&record.id), T0 + 1).await;
+        if claim_won {
+            let (replayed, event) = replay.unwrap();
+            assert_eq!(replayed.task_id, record.id);
+            assert!(event.is_none());
+        } else {
+            assert!(matches!(replay, Err(StoreError::InvalidTransition)));
+        }
+    }
+}
+
 #[tokio::test]
 async fn claim_requires_slot_range_and_a_configured_executor_kind() {
     let store = HubStore::open_in_memory().unwrap();
