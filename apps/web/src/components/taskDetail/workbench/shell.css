@@ -100,7 +100,7 @@
   .context-round-row, .activity-wf-inspector .bench-copy, .activity-controls .bench-copy { min-height: var(--workbench-control-min); }
   .context-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
   /* The shared scrollport needs room for the reader, not a second round list. */
-  .bench-context:has(.context-toggle[aria-expanded="false"]) .context-round-list,
+  .bench-context:has(.context-toggle[aria-expanded="false"]) .context-rounds,
   .bench-context:has(.context-toggle[aria-expanded="false"]) > .context-bottom,
   .bench-context:has(.context-toggle[aria-expanded="false"]) .context-top > :not(header, .cancellation-diagnostic) {
     display: none;
