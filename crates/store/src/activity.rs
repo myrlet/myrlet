@@ -381,6 +381,11 @@ pub fn record_activity(
 /// The page is the whole Task. Activity is not filtered by Round. Both the native source
 /// time and the first Hub receipt time remain independent optional values; neither affects
 /// ordering or pagination.
+pub(crate) const ACTIVITY_PAGE_SQL: &str =
+    "SELECT seq, received_at_ms, payload_json FROM task_activity \
+     WHERE task_id = ?1 AND seq > ?2 \
+     ORDER BY seq ASC LIMIT ?3";
+
 pub fn read_activity(
     conn: &Connection,
     task_id: &TaskId,
@@ -394,11 +399,7 @@ pub fn read_activity(
         None => -1,
     };
     let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-    let mut stmt = conn.prepare(
-        "SELECT seq, received_at_ms, payload_json FROM task_activity \
-         WHERE task_id = ?1 AND seq > ?2 \
-         ORDER BY seq ASC LIMIT ?3",
-    )?;
+    let mut stmt = conn.prepare(ACTIVITY_PAGE_SQL)?;
     let mut rows = stmt.query(params![task_id.as_str(), lower, fetch])?;
     let mut items = Vec::new();
     let mut bytes = 0;

@@ -296,7 +296,7 @@ async fn the_production_authorization_queries_use_their_indexes() {
         .explain_related_lookup(&worker_id, &graph.assigned)
         .await
         .unwrap();
-    assert_uses_index(&related, "idx_tasks_parent");
+    assert_uses_index(&related, "idx_tasks_parent_created");
     assert_uses_index(&related, "idx_task_dependencies_depends_on");
 
     // The production claim lookup resolves the Task primary key instead of scanning.

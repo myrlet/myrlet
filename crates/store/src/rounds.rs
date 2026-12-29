@@ -23,6 +23,8 @@ pub use progress::{
     ProgressStamps,
 };
 pub(crate) use reads::load_round_stats;
+#[cfg(test)]
+pub(crate) use reads::page_sql as round_page_sql;
 pub use reads::{
     latest_number, load_round, open_round, read_round_detail, read_rounds, require_open_round,
 };
