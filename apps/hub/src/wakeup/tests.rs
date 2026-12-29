@@ -288,17 +288,17 @@ fn hint_order_wraps_and_a_failed_delivery_does_not_rotate() {
     let workers = [worker("00000000000A0000"), worker("00000000000B0000")];
     let refs: Vec<&SchedulingWorker> = workers.iter().collect();
     let mut hints = TaskHints::default();
-    let order = hints.hint_order(&refs, &definition());
+    let order = hints.hint_order(workers.iter(), &definition());
     assert_eq!(ids(&order), ["00000000000A0000", "00000000000B0000"]);
-    hints.record_hint(workers[0].worker_id.clone());
-    assert!(hints.hint_order(&refs, &definition()).is_empty());
+    hints.record_attempt(Some(&workers[0]));
+    assert!(hints.hint_order(workers.iter(), &definition()).is_empty());
     hints.last_hint_at = Some(Instant::now() - HINT_INTERVAL);
     assert_eq!(
-        ids(&hints.hint_order(&refs, &definition())),
+        ids(&hints.hint_order(workers.iter(), &definition())),
         ["00000000000B0000", "00000000000A0000"]
     );
-    hints.backoff_failed_delivery();
-    assert!(hints.hint_order(&refs, &definition()).is_empty());
+    hints.record_attempt(None);
+    assert!(hints.hint_order(workers.iter(), &definition()).is_empty());
     assert_eq!(hints.last_worker.as_ref(), Some(&workers[0].worker_id));
     hints.last_hint_at = Some(Instant::now() - HINT_INTERVAL);
     assert_eq!(
@@ -351,31 +351,14 @@ fn queued_cursor(priority_rank: i64, created_at_ms: i64, id: &str) -> QueuedCurs
 /// Task sorts at or before a cursor, and a newer Task at the same priority sorts after it.
 #[test]
 fn claim_order_comparison_follows_priority_then_fifo() {
-    let normal_at_ten = queued_cursor(1, 10, "0000000000000002");
-    assert!(claim_order_at_or_before(
-        &queued_cursor(2, 999, "0000000000000009"),
-        &normal_at_ten
-    ));
-    assert!(claim_order_at_or_before(
-        &queued_cursor(1, 10, "0000000000000001"),
-        &normal_at_ten
-    ));
-    assert!(claim_order_at_or_before(
-        &queued_cursor(1, 10, "0000000000000002"),
-        &normal_at_ten
-    ));
-    assert!(!claim_order_at_or_before(
-        &queued_cursor(1, 10, "0000000000000003"),
-        &normal_at_ten
-    ));
-    assert!(!claim_order_at_or_before(
-        &queued_cursor(1, 11, "0000000000000001"),
-        &normal_at_ten
-    ));
-    assert!(!claim_order_at_or_before(
-        &queued_cursor(0, 1, "0000000000000001"),
-        &normal_at_ten
-    ));
+    let cursor = queued_cursor(1, 10, "0000000000000002");
+    let key = claim_order(&cursor);
+    assert!(claim_order(&queued_cursor(2, 999, "0000000000000009")) < key);
+    assert!(claim_order(&queued_cursor(1, 10, "0000000000000001")) < key);
+    assert_eq!(claim_order(&queued_cursor(1, 10, "0000000000000002")), key);
+    assert!(claim_order(&queued_cursor(1, 10, "0000000000000003")) > key);
+    assert!(claim_order(&queued_cursor(1, 11, "0000000000000001")) > key);
+    assert!(claim_order(&queued_cursor(0, 1, "0000000000000001")) > key);
 }
 
 async fn submit_queued(
@@ -978,4 +961,47 @@ async fn a_full_outbound_queue_fails_over_to_the_next_worker() {
         wakeup_ids(&mut free_rx).is_empty(),
         "the successful failover still throttles the Task"
     );
+}
+
+#[tokio::test]
+async fn clearing_the_only_refusal_allows_an_immediate_first_hint() {
+    let (_home, state) = test_state();
+    let (worker, mut rx) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    let task = submit_queued(&state, "refused", TaskPriority::Normal, 100).await;
+    let mut scheduler = Scheduler::default();
+    context_refused(&state, &task, &worker);
+    scheduler.pass(&state).await;
+    assert!(wakeup_ids(&mut rx).is_empty());
+    assert!(scheduler.tasks[&task].last_hint_at.is_none());
+
+    context_changed(&state);
+    scheduler.pass(&state).await;
+    assert_eq!(wakeup_ids(&mut rx), vec![task]);
+}
+
+#[tokio::test]
+async fn a_failed_first_delivery_retries_the_preferred_worker_after_backoff() {
+    let (_home, state) = test_state();
+    let (worker, mut rx) =
+        connect_test_worker(&state, "00000000000B0000", test_inventory(1, &[])).await;
+    for _ in 0..rx.max_capacity() {
+        assert!(state.send_to_worker(&worker, "{}".to_owned()));
+    }
+    let mut def = definition();
+    def.routing.preferred_worker_id = Some(worker);
+    let task = submit_definition(&state, "retry", def, 100).await;
+    let mut scheduler = Scheduler::default();
+    scheduler.pass(&state).await;
+    assert!(wakeup_ids(&mut rx).is_empty());
+    let hints = scheduler.tasks.get_mut(&task).unwrap();
+    assert!(hints.last_worker.is_none());
+    assert!(hints.last_hint_at.is_some());
+    hints.last_hint_at = Some(Instant::now() - HINT_INTERVAL);
+
+    let (_, mut other) =
+        connect_test_worker(&state, "00000000000A0000", test_inventory(1, &[])).await;
+    scheduler.pass(&state).await;
+    assert_eq!(wakeup_ids(&mut rx), vec![task]);
+    assert!(wakeup_ids(&mut other).is_empty());
 }

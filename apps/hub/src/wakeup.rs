@@ -8,7 +8,8 @@
 //! an optimization; the claim transaction remains the final eligibility guard.
 //!
 //! The first hint for a Task honors the soft routing preferences in this order:
-//! `preferredWorkerId`, then a Worker whose reported inventory includes
+//! `preferredWorkerId`, then a reported match for
+//! `preferredExecutorName`, then
 //! `preferredExecutorKind`, then plain Worker-ID order. A preference never blocks a claim: an unanswered hint rotates to the
 //! next eligible Worker in ID order and wraps around while the Task stays queued.
 //!
@@ -34,6 +35,7 @@
 //! rewinding pagination and a confirmed Finish release only clears that Worker's hint
 //! throttle while preserving its round-robin rotation position.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::PoisonError;
 use std::time::{Duration, Instant};
@@ -129,7 +131,7 @@ struct TaskHints {
     sweep: u64,
     /// The Worker hinted last; preserves round-robin rotation independent of throttling.
     last_worker: Option<WorkerId>,
-    /// When the last hint was sent; cleared selectively without resetting rotation.
+    /// When delivery was last attempted; cleared selectively without resetting rotation.
     last_hint_at: Option<Instant>,
     /// Workers whose claim was refused as oversized since the last Context change.
     refused: HashSet<WorkerId>,
@@ -265,12 +267,7 @@ impl Scheduler {
                 Vec::new()
             }
         };
-        positions.sort_by(|a, b| {
-            b.priority_rank
-                .cmp(&a.priority_rank)
-                .then(a.created_at_ms.cmp(&b.created_at_ms))
-                .then(a.id.as_str().cmp(b.id.as_str()))
-        });
+        positions.sort_by(|a, b| claim_order(a).cmp(&claim_order(b)));
         for position in positions {
             if state.is_shutting_down() {
                 return false;
@@ -328,40 +325,26 @@ impl Scheduler {
         }
         let allowed = &space_workers[&definition.space_id];
         let hints = self.tasks.entry(task_id.clone()).or_default();
-        // Eligibility filtering (`supports` and refused pairs) lives in `hint_order`.
-        let candidates: Vec<&SchedulingWorker> = workers
-            .iter()
-            .filter(|worker| {
-                worker_heads.get(&worker.worker_id) == Some(task_id)
-                    && allowed.contains(&worker.worker_id)
-            })
-            .collect();
-        // A full outbound queue is not a delivered hint. Try the rotation until one
-        // Worker accepts the frame. Only that Worker advances the round-robin position.
-        // If every candidate rejects the frame, back off one interval and leave the
-        // rotation where it was so the same Worker is retried instead of being skipped.
-        let order = hints.hint_order(&candidates, definition);
+        let candidates = workers.iter().filter(|worker| {
+            worker_heads.get(&worker.worker_id) == Some(task_id)
+                && allowed.contains(&worker.worker_id)
+        });
+        let order = hints.hint_order(candidates, definition);
         if order.is_empty() {
             return;
         }
-        let payload = HubWakeupPayload {
-            task_id: task_id.clone(),
-        };
-        for worker in order {
-            let Some(frame) = build_hub_frame(
+        let delivered = order.into_iter().find(|worker| {
+            build_hub_frame(
                 WorkerWireKind::HubWakeup,
                 &worker.worker_id,
                 now_ms(),
-                payload.clone(),
-            ) else {
-                continue;
-            };
-            if state.send_to_worker(&worker.worker_id, frame) {
-                hints.record_hint(worker.worker_id.clone());
-                return;
-            }
-        }
-        hints.backoff_failed_delivery();
+                HubWakeupPayload {
+                    task_id: task_id.clone(),
+                },
+            )
+            .is_some_and(|frame| state.send_to_worker(&worker.worker_id, frame))
+        });
+        hints.record_attempt(delivered);
     }
 
     /// A confirmed Finish release clears only hint throttles pointing at the released
@@ -385,7 +368,7 @@ impl Scheduler {
     /// released, or reprioritized since the last pass is queued at or before the resume
     /// cursor. A Task that sorts after the cursor is reached by the ordinary continuation.
     async fn rewind_if_reordered(&mut self, state: &HubState, changed: &HashSet<TaskId>) {
-        let Some(after) = self.after.clone() else {
+        let Some(after) = &self.after else {
             return;
         };
         if changed.is_empty() {
@@ -401,7 +384,7 @@ impl Scheduler {
         };
         if positions
             .iter()
-            .any(|position| claim_order_at_or_before(position, &after))
+            .any(|position| claim_order(position) <= claim_order(after))
         {
             self.after = None;
         }
@@ -410,14 +393,14 @@ impl Scheduler {
     /// Apply drained signals. A Context change wins over refusals drained with it, so a
     /// refusal measured before the change costs at most one more claim attempt.
     fn absorb(&mut self, signals: WakeupSignals) {
-        let WakeupSignals {
-            refused,
-            context_changed,
-            queued_changed: _,
-            released_workers: _,
-        } = signals;
+        if signals.context_changed {
+            for hints in self.tasks.values_mut() {
+                hints.refused.clear();
+            }
+            return;
+        }
         let sweep = self.sweep;
-        for (task_id, worker_id) in refused {
+        for (task_id, worker_id) in signals.refused {
             self.tasks
                 .entry(task_id)
                 .or_insert_with(|| TaskHints {
@@ -426,11 +409,6 @@ impl Scheduler {
                 })
                 .refused
                 .insert(worker_id);
-        }
-        if context_changed {
-            for hints in self.tasks.values_mut() {
-                hints.refused.clear();
-            }
         }
     }
 
@@ -445,43 +423,36 @@ impl Scheduler {
     /// Resume after `next`, or wrap once the queue is exhausted and forget every Task the
     /// completed sweep did not find queued.
     fn advance(&mut self, next: Option<QueuedCursor>) {
-        if next.is_some() {
-            self.after = next;
+        self.after = next;
+        if self.after.is_some() {
             return;
         }
-        self.after = None;
         let sweep = self.sweep;
         self.tasks.retain(|_, hints| hints.sweep == sweep);
         self.sweep += 1;
     }
 }
 
-/// Whether `position` sorts at or before `cursor` in the claim scan order
-/// `(priority DESC, created_at_ms ASC, id ASC)`.
-fn claim_order_at_or_before(position: &QueuedCursor, cursor: &QueuedCursor) -> bool {
-    position.priority_rank > cursor.priority_rank
-        || (position.priority_rank == cursor.priority_rank
-            && (position.created_at_ms < cursor.created_at_ms
-                || (position.created_at_ms == cursor.created_at_ms && position.id <= cursor.id)))
+fn claim_order(position: &QueuedCursor) -> (Reverse<i64>, i64, &TaskId) {
+    (
+        Reverse(position.priority_rank),
+        position.created_at_ms,
+        &position.id,
+    )
 }
 
 impl TaskHints {
-    /// Whether a hint was sent to this Task less than [`HINT_INTERVAL`] ago.
+    /// Whether delivery was attempted for this Task less than [`HINT_INTERVAL`] ago.
     fn throttled(&self) -> bool {
         self.last_hint_at
             .is_some_and(|sent| sent.elapsed() < HINT_INTERVAL)
     }
 
-    /// Record a sent hint; `last_worker` carries round-robin position independently of the
-    /// timer that [`throttled`](Self::throttled) reads.
-    fn record_hint(&mut self, worker_id: WorkerId) {
-        self.last_worker = Some(worker_id);
-        self.last_hint_at = Some(Instant::now());
-    }
-
-    /// Every candidate rejected the frame. Throttle retries without moving the rotation,
-    /// so a later pass starts at the same Worker instead of treating the failure as a hint.
-    fn backoff_failed_delivery(&mut self) {
+    /// Back off after any delivery attempt. Only a successful send advances rotation.
+    fn record_attempt(&mut self, delivered: Option<&SchedulingWorker>) {
+        if let Some(worker) = delivered {
+            self.last_worker = Some(worker.worker_id.clone());
+        }
         self.last_hint_at = Some(Instant::now());
     }
 
@@ -492,15 +463,13 @@ impl TaskHints {
     /// the next eligible Worker in the same pass.
     fn hint_order<'a>(
         &self,
-        workers: &[&'a SchedulingWorker],
+        workers: impl Iterator<Item = &'a SchedulingWorker>,
         definition: &TaskDefinition,
     ) -> Vec<&'a SchedulingWorker> {
         if self.throttled() {
             return Vec::new();
         }
-        let eligible: Vec<&SchedulingWorker> = workers
-            .iter()
-            .copied()
+        let mut eligible: Vec<_> = workers
             .filter(|worker| {
                 worker.supports(definition) && !self.refused.contains(&worker.worker_id)
             })
@@ -512,12 +481,8 @@ impl TaskHints {
             Some(previous) => next_in_rotation(&eligible, previous).unwrap_or(0),
             None => first_choice(&eligible, definition),
         };
-        let start = start.min(eligible.len() - 1);
-        eligible[start..]
-            .iter()
-            .chain(eligible[..start].iter())
-            .copied()
-            .collect()
+        eligible.rotate_left(start);
+        eligible
     }
 
     /// The Worker to hint now, if any: the first choice for a Task never hinted, else the
@@ -528,7 +493,9 @@ impl TaskHints {
         workers: &[&'a SchedulingWorker],
         definition: &TaskDefinition,
     ) -> Option<&'a SchedulingWorker> {
-        self.hint_order(workers, definition).into_iter().next()
+        self.hint_order(workers.iter().copied(), definition)
+            .into_iter()
+            .next()
     }
 }
 
@@ -537,40 +504,34 @@ impl TaskHints {
 /// Worker in ID order.
 fn first_choice(eligible: &[&SchedulingWorker], definition: &TaskDefinition) -> usize {
     let routing = &definition.routing;
-    if let Some(preferred) = &routing.preferred_worker_id {
-        if let Some(index) = eligible
-            .iter()
-            .position(|worker| &worker.worker_id == preferred)
-        {
-            return index;
-        }
+    let preferred = routing
+        .preferred_worker_id
+        .as_ref()
+        .and_then(|id| eligible.iter().position(|worker| &worker.worker_id == id));
+    if let Some(index) = preferred {
+        return index;
     }
-    if let Some(name) = &routing.preferred_executor_name {
-        if let Some(index) = eligible.iter().position(|worker| {
-            worker
-                .inventory
-                .as_ref()
-                .is_some_and(|inventory| inventory.named_acp_executor(name).is_some())
-        }) {
-            return index;
-        }
+    let inventories = || eligible.iter().map(|worker| worker.inventory.as_ref());
+    let named = routing.preferred_executor_name.as_ref().and_then(|name| {
+        inventories().position(|inventory| {
+            inventory.is_some_and(|inv| inv.named_acp_executor(name).is_some())
+        })
+    });
+    if let Some(index) = named {
+        return index;
     }
-    if let Some(kind) = routing.preferred_executor_kind {
-        // Only a compatible kind can earn the preference: an incompatible `process`
-        // preference never promotes a Worker that merely reports it.
-        let policy = definition.execution.completion_policy;
-        if policy.supports_executor(kind) {
-            if let Some(index) = eligible.iter().position(|worker| {
-                worker
-                    .inventory
-                    .as_ref()
-                    .is_some_and(|inventory| inventory.has_executor(kind))
-            }) {
-                return index;
-            }
-        }
-    }
-    0
+    routing
+        .preferred_executor_kind
+        .filter(|kind| {
+            definition
+                .execution
+                .completion_policy
+                .supports_executor(*kind)
+        })
+        .and_then(|kind| {
+            inventories().position(|inventory| inventory.is_some_and(|inv| inv.has_executor(kind)))
+        })
+        .unwrap_or(0)
 }
 
 /// The next eligible Worker after `previous` in ID order, wrapping to the first.
