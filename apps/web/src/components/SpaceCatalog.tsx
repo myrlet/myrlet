@@ -1,4 +1,5 @@
 import { ArrowUpRight, FolderKanban } from "lucide-react";
+import { useEffect, useId, useRef } from "react";
 
 import type { Space } from "../api/types";
 import { formatTimestamp } from "../format";
@@ -23,11 +24,21 @@ export function SpaceCatalog({
   deletion: InlineConfirmation<string>;
   onRemove: (spaceId: string) => void;
 }) {
+  const warningId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const renameTrigger = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!editing && !busy) {
+      renameTrigger.current?.focus();
+      renameTrigger.current = null;
+    }
+  }, [editing, busy]);
+
   return (
     <>
       <div className="settings-list-head">
         <FolderKanban size={14} aria-hidden="true" />
-        <span className="field-label">Catalog ({spaces.length})</span>
+        <h3 className="field-label" ref={heading} tabIndex={-1}>Catalog ({spaces.length})</h3>
       </div>
 
       {spaces.length === 0 && loading ? (
@@ -48,6 +59,12 @@ export function SpaceCatalog({
                   {isEditing ? (
                     <form
                       className="space-rename-form"
+                      onKeyDown={(event) => {
+                        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onEdit(null);
+                      }}
                       onSubmit={(event) => {
                         event.preventDefault();
                         onRename(space.id);
@@ -59,13 +76,6 @@ export function SpaceCatalog({
                         aria-label={`New name for ${space.id}`}
                         value={editing.name}
                         onChange={(event) => onEdit({ id: space.id, name: event.target.value })}
-                        onKeyDown={(event) => {
-                          if (event.key === "Escape") {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            onEdit(null);
-                          }
-                        }}
                         disabled={rowBusy}
                         autoFocus
                       />
@@ -101,47 +111,46 @@ export function SpaceCatalog({
                   )}
                 </div>
 
-                {!isEditing && (
-                  <div
-                    className="settings-row-confirm"
-                    style={isConfirmingDelete ? { display: "none" } : undefined}
-                  >
-                    {onInspectWorkers && (
+                <div
+                  className="settings-row-confirm"
+                  style={isEditing || isConfirmingDelete ? { display: "none" } : undefined}
+                >
+                  {onInspectWorkers && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onInspectWorkers(space.id)}
+                    >
+                      Workers <ArrowUpRight size={12} aria-hidden />
+                    </Button>
+                  )}
+                  {canManage && (
+                    <>
                       <Button
                         variant="ghost"
-                        size="sm"
-                        onClick={() => onInspectWorkers(space.id)}
+                        onClick={(event) => {
+                          renameTrigger.current = event.currentTarget;
+                          deletion.close();
+                          onEdit({ id: space.id, name: space.name });
+                        }}
+                        disabled={busy !== null || !!editing}
                       >
-                        Workers <ArrowUpRight size={12} aria-hidden />
+                        Rename
                       </Button>
-                    )}
-                    {canManage && (
-                      <>
+                      {!isGeneral && (
                         <Button
                           variant="ghost"
-                          onClick={() => {
-                            deletion.close();
-                            onEdit({ id: space.id, name: space.name });
+                          onClick={(event) => {
+                            deletion.open(space.id, event.currentTarget);
                           }}
                           disabled={busy !== null || !!editing}
                         >
-                          Rename
+                          Delete
                         </Button>
-                        {!isGeneral && (
-                          <Button
-                            variant="ghost"
-                            onClick={(event) => {
-                              deletion.open(space.id, event.currentTarget);
-                            }}
-                            disabled={busy !== null || !!editing}
-                          >
-                            Delete
-                          </Button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
+                      )}
+                    </>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -150,14 +159,19 @@ export function SpaceCatalog({
       {canManage && deletion.value && spaces.some(space => space.id === deletion.value) && (
         <div className="settings-row-confirm settings-confirm" role="group"
           aria-label={`Confirm delete ${deletion.value}`} onKeyDown={deletion.onKeyDown}>
-          <p>Delete <strong>{deletion.value}</strong>? This permanently deletes its Space Prompt, Worker grants,
+          <p id={warningId}>Delete <strong>{deletion.value}</strong>? This permanently deletes its Space Prompt, Worker grants,
             Board and Memory documents and their revisions, and Space messages.
             Tasks, Schedules or a Role using this Space as its default can block deletion.</p>
-          <Button ref={deletion.cancelRef} size="sm" onClick={deletion.cancel} disabled={busy !== null}>
-            Cancel
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => deletion.value && onRemove(deletion.value)}
-            disabled={busy !== null}>Confirm delete</Button>
+          <div className="flex gap-2">
+            <Button ref={deletion.cancelRef} aria-describedby={warningId} size="sm" onClick={deletion.cancel} disabled={busy !== null}>
+              Cancel
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => {
+              if (!deletion.value) return;
+              heading.current?.focus();
+              onRemove(deletion.value);
+            }} disabled={busy !== null}>Confirm delete</Button>
+          </div>
         </div>
       )}
     </>

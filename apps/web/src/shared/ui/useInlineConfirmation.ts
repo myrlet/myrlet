@@ -55,14 +55,18 @@ export function useInlineConfirmation<T>(disabled = false): InlineConfirmation<T
   }, []);
 
   const onKeyDown = useCallback<KeyboardEventHandler<HTMLElement>>((event) => {
-    if (
-      event.key !== "Escape" ||
-      event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
-      disabledRef.current
-    ) {
-      return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || disabledRef.current) return;
+    // Keep Tab in a confirmation group so Escape still dismisses just that layer.
+    if (event.key === "Tab" && event.currentTarget.matches('[role="group"], [role="alertdialog"]')) {
+      const actions = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled");
+      const first = actions[0];
+      const last = actions[actions.length - 1];
+      if (event.target === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
     }
+    if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
     cancel();

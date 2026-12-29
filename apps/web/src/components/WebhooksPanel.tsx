@@ -126,12 +126,12 @@ export function WebhooksPanel({ client, canTest, failSession, onClose, returnFoc
                 {item.hasSecret ? <span className="hub-pill">HMAC secret</span> : null}
                 {item.hasBearerToken ? <span className="hub-pill">Bearer token</span> : null}
                 {item.headerNames.length > 0 ? (
-                  <span className="hub-pill mono" title="Custom header names (values are never shown)">
+                  <span className="hub-pill mono whitespace-normal" title="Custom header names (values are never shown)">
                     Headers: {item.headerNames.join(", ")}
                   </span>
                 ) : null}
               </div>
-              <div className="mono text-xs truncate" title={item.url}>{item.url}</div>
+              <div className="mono text-xs">{item.url}</div>
               {item.events.length > 0 ? (
                 <div className="text-xs text-muted">Events: {item.events.join(", ")}</div>
               ) : null}
