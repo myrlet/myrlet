@@ -55,7 +55,8 @@ fn batched_relation_queries_use_primary_key_indexes_without_sorting() {
     let subtree = batch::explain_subtree_counts(&conn).unwrap().join("\n");
     assert!(subtree.contains("SEARCH tasks USING"), "{subtree}");
     assert!(
-        subtree.contains("SEARCH t USING INDEX idx_tasks_parent (parent_task_id=?)"),
+        subtree
+            .contains("SEARCH t USING COVERING INDEX idx_tasks_parent_created (parent_task_id=?)"),
         "{subtree}"
     );
     assert!(!subtree.contains("SCAN CONSTANT ROW"), "{subtree}");
@@ -135,14 +136,22 @@ fn filtered_task_list_plans_seek_indexes_with_a_deterministic_cursor_order() {
         parent_task_id: Some(test_id("PAR", 0)),
         ..Default::default()
     });
-    assert!(plan_text.contains("idx_tasks_parent"), "{plan_text}");
+    assert!(
+        plan_text.contains("SEARCH t USING INDEX idx_tasks_parent_created"),
+        "{plan_text}"
+    );
+    assert!(!plan_text.contains("TEMP B-TREE"), "{plan_text}");
 
     let owner = WorkerId::new("0000000000000001").unwrap();
     let plan_text = plan(&TaskListQuery {
         owner_worker_id: Some(owner.clone()),
         ..Default::default()
     });
-    assert!(plan_text.contains("idx_tasks_owner"), "{plan_text}");
+    assert!(
+        plan_text.contains("SEARCH t USING INDEX idx_tasks_owner_created"),
+        "{plan_text}"
+    );
+    assert!(!plan_text.contains("TEMP B-TREE"), "{plan_text}");
 
     let count = list::explain_task_count(
         &conn,
@@ -188,7 +197,8 @@ fn task_tree_walks_use_the_task_primary_key_and_parent_indexes() {
         "{descendants}"
     );
     assert!(
-        descendants.contains("SEARCH t USING INDEX idx_tasks_parent (parent_task_id=?)"),
+        descendants
+            .contains("SEARCH t USING COVERING INDEX idx_tasks_parent_created (parent_task_id=?)"),
         "{descendants}"
     );
 }

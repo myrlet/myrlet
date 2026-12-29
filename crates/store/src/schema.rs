@@ -19,7 +19,9 @@ const MESSAGING: &str = include_str!("schema/messaging.sql");
 // page order, including multiple Tasks created in the same millisecond.
 const PAGE_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS idx_tasks_space_created ON tasks(space_id, created_at_ms, id);
-    CREATE INDEX IF NOT EXISTS idx_tasks_status_created_id ON tasks(status, created_at_ms, id);";
+    CREATE INDEX IF NOT EXISTS idx_tasks_status_created_id ON tasks(status, created_at_ms, id);
+    CREATE INDEX IF NOT EXISTS idx_tasks_parent_created ON tasks(parent_task_id, created_at_ms, id);
+    CREATE INDEX IF NOT EXISTS idx_tasks_owner_created ON tasks(owner_worker_id, created_at_ms, id);";
 
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///

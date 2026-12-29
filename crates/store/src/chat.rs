@@ -387,6 +387,8 @@ pub(crate) fn record(
     Ok((message, event, false))
 }
 
+pub(crate) const SPACE_MESSAGE_FILTER: &str = "m.space_id = ? AND m.visibility = 'space'";
+
 /// Bounded, newest-first Space Chat page for callers with Space access.
 pub(crate) fn list_space_messages(
     conn: &Connection,
@@ -408,7 +410,7 @@ pub(crate) fn list_space_messages(
     crate::space::get_space(conn, space_id)?;
     let (messages, next_cursor) = crate::inbox::message_page(
         conn,
-        "m.space_id = ? AND m.visibility = 'space'",
+        SPACE_MESSAGE_FILTER,
         vec![Value::Text(space_id.as_str().to_owned())],
         limit,
         before.map(|cursor| (cursor.created_at_ms, cursor.id)),

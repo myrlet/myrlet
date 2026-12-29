@@ -22,3 +22,169 @@ pub(crate) fn explain(conn: &Connection, sql: &str) -> Result<Vec<String>, Store
     }
     Ok(plan)
 }
+
+#[cfg(test)]
+mod tests {
+    use protocol::{
+        SpaceId, TaskArchiveFilter, TaskCursor, TaskId, TaskListQuery, TaskStatus, UsageStatsQuery,
+        WorkerId,
+    };
+    use rusqlite::Connection;
+
+    fn explain_text(conn: &Connection, sql: &str) -> String {
+        super::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .join("\n")
+    }
+
+    fn assert_indexed_hot_path(plan: &str, expected: &str) {
+        assert!(
+            plan.contains(expected),
+            "expected {expected} in query plan: {plan}"
+        );
+        assert!(!plan.contains("TEMP B-TREE"), "unexpected sort: {plan}");
+        for step in plan.lines() {
+            if let Some((_, scanned)) = step.split_once("SCAN ") {
+                assert!(
+                    scanned.contains("USING INDEX") || scanned.contains("USING COVERING INDEX"),
+                    "unintended full-table scan: {plan}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hot_read_queries_use_indexes_without_unintended_scans_or_sorts() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+
+        let snapshot = crate::task_row::explain_all_task_rows(&conn)
+            .unwrap()
+            .join("\n");
+        assert_indexed_hot_path(&snapshot, "idx_tasks_created");
+
+        let parent = TaskId::new("0000000000000001").unwrap();
+        let owner = WorkerId::new("0000000000000001").unwrap();
+        let cursor = TaskCursor {
+            created_at_ms: 1,
+            id: parent.clone(),
+        }
+        .encode();
+        for (query, expected) in [
+            (TaskListQuery::default(), "idx_tasks_created"),
+            (
+                TaskListQuery {
+                    parent_task_id: Some(parent.clone()),
+                    ..Default::default()
+                },
+                "idx_tasks_parent_created",
+            ),
+            (
+                TaskListQuery {
+                    parent_task_id: Some(parent),
+                    cursor: Some(cursor.clone()),
+                    ..Default::default()
+                },
+                "idx_tasks_parent_created",
+            ),
+            (
+                TaskListQuery {
+                    owner_worker_id: Some(owner.clone()),
+                    ..Default::default()
+                },
+                "idx_tasks_owner_created",
+            ),
+            (
+                TaskListQuery {
+                    owner_worker_id: Some(owner.clone()),
+                    cursor: Some(cursor),
+                    ..Default::default()
+                },
+                "idx_tasks_owner_created",
+            ),
+            (
+                TaskListQuery {
+                    claimed_worker_id: Some(owner),
+                    ..Default::default()
+                },
+                "idx_tasks_created",
+            ),
+            (
+                TaskListQuery {
+                    archived: TaskArchiveFilter::Exclude,
+                    ..Default::default()
+                },
+                "idx_tasks_created",
+            ),
+            (
+                TaskListQuery {
+                    space_id: Some(SpaceId::new("general")),
+                    ..Default::default()
+                },
+                "idx_tasks_space_created",
+            ),
+            (
+                TaskListQuery {
+                    status: Some(TaskStatus::Queued),
+                    ..Default::default()
+                },
+                "idx_tasks_status_created_id",
+            ),
+        ] {
+            let plan = crate::reads::explain_task_list(&conn, &query)
+                .unwrap()
+                .join("\n");
+            assert_indexed_hot_path(&plan, expected);
+        }
+
+        for with_cursor in [false, true] {
+            let space_plan = explain_text(
+                &conn,
+                &crate::inbox::message_page_sql(crate::chat::SPACE_MESSAGE_FILTER, with_cursor),
+            );
+            assert_indexed_hot_path(&space_plan, "idx_messages_space");
+
+            let inbox_plan = explain_text(
+                &conn,
+                &crate::inbox::message_page_sql(crate::inbox::INBOX_MESSAGE_FILTER, with_cursor),
+            );
+            assert_indexed_hot_path(&inbox_plan, "idx_messages_inbox");
+        }
+
+        let activity = explain_text(&conn, crate::activity::ACTIVITY_PAGE_SQL);
+        assert_indexed_hot_path(&activity, "SEARCH task_activity USING");
+
+        for (query, expected) in [
+            (UsageStatsQuery::default(), "idx_tasks_created"),
+            (
+                UsageStatsQuery {
+                    space_id: Some(SpaceId::new("general")),
+                    ..Default::default()
+                },
+                "idx_tasks_space_created",
+            ),
+            (
+                UsageStatsQuery {
+                    since_ms: Some(1),
+                    ..Default::default()
+                },
+                "idx_tasks_created",
+            ),
+            (
+                UsageStatsQuery {
+                    space_id: Some(SpaceId::new("general")),
+                    since_ms: Some(1),
+                },
+                "idx_tasks_space_created",
+            ),
+        ] {
+            let sql =
+                crate::usage_stats::usage_stats_sql(crate::usage_stats::usage_stats_filter(&query));
+            let plan = explain_text(&conn, &sql);
+            assert_indexed_hot_path(&plan, expected);
+        }
+
+        let rounds = explain_text(&conn, &crate::rounds::round_page_sql());
+        assert_indexed_hot_path(&rounds, "SEARCH task_rounds USING");
+    }
+}

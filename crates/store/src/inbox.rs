@@ -55,6 +55,8 @@ pub(crate) fn get_message(
     load_message(conn, id)
 }
 
+pub(crate) const INBOX_MESSAGE_FILTER: &str = "m.in_inbox = 1";
+
 pub(crate) fn list_messages(
     conn: &Connection,
     caller: &Coordinator,
@@ -67,7 +69,7 @@ pub(crate) fn list_messages(
     }
     let (messages, next_cursor) = message_page(
         conn,
-        "m.in_inbox = 1",
+        INBOX_MESSAGE_FILTER,
         Vec::new(),
         limit,
         cursor.map(|cursor| (cursor.created_at_ms, cursor.id)),
@@ -86,6 +88,15 @@ pub(crate) fn list_messages(
     })
 }
 
+pub(crate) fn message_page_sql(filter: &str, with_cursor: bool) -> String {
+    let mut sql = format!("{} WHERE {filter}", crate::messages::MESSAGE_SELECT);
+    if with_cursor {
+        sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
+    }
+    sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
+    sql
+}
+
 pub(crate) fn message_page<Item: serde::Serialize>(
     conn: &Connection,
     filter: &'static str,
@@ -95,13 +106,12 @@ pub(crate) fn message_page<Item: serde::Serialize>(
     project: impl Fn(crate::messages::StoredMessage) -> Result<Item, StoreError>,
     encode_cursor: impl FnOnce(&Item) -> String,
 ) -> Result<(Vec<Item>, Option<String>), StoreError> {
-    let mut sql = format!("{} WHERE {filter}", crate::messages::MESSAGE_SELECT);
+    let with_cursor = before.is_some();
     if let Some((created_at_ms, id)) = before {
-        sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
         values.push(Value::Integer(created_at_ms));
         values.push(Value::Text(id));
     }
-    sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
+    let sql = message_page_sql(filter, with_cursor);
     values.push(Value::Integer((limit + 1) as i64));
     let mut stmt = conn.prepare(&sql)?;
     let mut messages = Vec::new();

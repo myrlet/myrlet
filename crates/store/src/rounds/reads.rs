@@ -72,7 +72,7 @@ pub(super) fn numbered_round_sql(extra_columns: &str) -> String {
     )
 }
 
-fn page_sql() -> String {
+pub(crate) fn page_sql() -> String {
     format!(
         "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
          NULL AS progress_observed_at_ms, NULL AS result_text \

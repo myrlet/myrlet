@@ -43,6 +43,26 @@ impl crate::HubStore {
     }
 }
 
+pub(crate) fn usage_stats_filter(query: &UsageStatsQuery) -> &'static str {
+    match (query.space_id.is_some(), query.since_ms.is_some()) {
+        (false, false) => "1",
+        (true, false) => "t.space_id = ?",
+        (false, true) => "t.created_at_ms >= ?",
+        (true, true) => "t.space_id = ? AND t.created_at_ms >= ?",
+    }
+}
+
+pub(crate) fn usage_stats_sql(filter: &str) -> String {
+    format!(
+        "SELECT r.usage_input_tokens, r.usage_output_tokens, r.usage_cache_read_tokens, \
+         r.usage_cache_write_tokens, r.usage_reasoning_tokens, t.rowid, t.status, c.worker_id, \
+         r.started_at_ms, r.ended_at_ms, r.tool_duration_ms, r.tool_call_count, r.tool_error_count \
+         FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id \
+         LEFT JOIN task_rounds r ON r.task_id = t.id WHERE {filter} \
+         ORDER BY t.created_at_ms, t.id"
+    )
+}
+
 /// Return owned work so response construction can run after the connection is released.
 fn scan_usage(
     conn: &Connection,
@@ -50,25 +70,15 @@ fn scan_usage(
     now_ms: i64,
 ) -> Result<impl FnOnce() -> UsageStatsResponse, StoreError> {
     let space = query.space_id.as_ref().map(|id| id.as_str());
-    let (filter, values): (&str, &[&dyn ToSql]) = match (space, query.since_ms) {
-        (None, None) => ("1", params![]),
-        (Some(_), None) => ("t.space_id = ?", params![space]),
-        (None, Some(_)) => ("t.created_at_ms >= ?", params![query.since_ms]),
-        (Some(_), Some(_)) => (
-            "t.space_id = ? AND t.created_at_ms >= ?",
-            params![space, query.since_ms],
-        ),
+    let values: &[&dyn ToSql] = match (space, query.since_ms) {
+        (None, None) => params![],
+        (Some(_), None) => params![space],
+        (None, Some(_)) => params![query.since_ms],
+        (Some(_), Some(_)) => params![space, query.since_ms],
     };
     // One claim per Task. Keep its Rounds adjacent in creation-index order so that
     // even a claim with no Rounds contributes exactly once to the Worker count.
-    let sql = format!(
-        "SELECT r.usage_input_tokens, r.usage_output_tokens, r.usage_cache_read_tokens, \
-         r.usage_cache_write_tokens, r.usage_reasoning_tokens, t.rowid, t.status, c.worker_id, \
-         r.started_at_ms, r.ended_at_ms, r.tool_duration_ms, r.tool_call_count, r.tool_error_count \
-         FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id \
-         LEFT JOIN task_rounds r ON r.task_id = t.id WHERE {filter} \
-         ORDER BY t.created_at_ms, t.id"
-    );
+    let sql = usage_stats_sql(usage_stats_filter(query));
     let mut stmt = conn.prepare(&sql)?;
     let mut rows = stmt.query(values)?;
     let mut tasks = UsageTaskCounts::default();

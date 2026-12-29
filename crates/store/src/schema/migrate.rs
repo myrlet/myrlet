@@ -12,10 +12,12 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     cutover_legacy_coordination_rows(tx)?;
     ensure_extension_columns(tx)?;
     tx.execute_batch(PAGE_INDEXES)?;
-    // Both old indexes are strict prefixes of the replacements.
+    // Each legacy single-column index is a strict prefix of its replacement.
     tx.execute_batch(
         "DROP INDEX IF EXISTS idx_tasks_space;
-         DROP INDEX IF EXISTS idx_tasks_status_created;",
+         DROP INDEX IF EXISTS idx_tasks_status_created;
+         DROP INDEX IF EXISTS idx_tasks_parent;
+         DROP INDEX IF EXISTS idx_tasks_owner;",
     )
 }
 
