@@ -60,7 +60,6 @@
   .atlas-node .triage-zoom svg { width: min(22px, calc(15px / var(--atlas-zoom))); height: auto; }
   .atlas-stage[data-low-zoom] .atlas-node :is(.triage-body, .triage-footer) { padding-top: var(--space-half); }
 
-  .atlas-node[data-density="regular"] .triage[data-status="finished"] .triage-body { margin-top: var(--space-half); gap: var(--space-half); }
   .atlas-node[data-density="compact"] .triage-footer { margin-bottom: var(--space-1); }
   .atlas-node[data-density="compact"] .triage-body { margin-top: var(--space-half); }
   .atlas-node[data-density="compact"] .triage-head { height: 20px; }

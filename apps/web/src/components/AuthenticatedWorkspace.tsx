@@ -241,7 +241,6 @@ export function AuthenticatedWorkspace({
       <ActivityUiCacheProvider>
         <div
           className="workspace-root"
-          data-hub-offline={hub.connection !== "connected" ? "true" : undefined}
           data-modal-open={hasModalOpen ? "true" : undefined}
           data-overlay-open={hasOverlayOpen ? "true" : undefined}
           data-drawer-open={hasDrawerOpen ? "true" : undefined}

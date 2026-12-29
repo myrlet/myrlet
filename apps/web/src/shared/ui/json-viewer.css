@@ -10,9 +10,7 @@
 .json-index { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .json-string { color: var(--status-online-fg); }
 .json-number { color: var(--status-dispatched-fg); }
-.json-boolean,
 .json-literal { color: var(--status-queued-fg); }
-.json-null { color: var(--text-muted); font-style: italic; }
 .json-punct { color: var(--text-muted); }
 
 /* Collapsible Task JSON tree (JSON mode body). */
