@@ -29,7 +29,7 @@
 .lane-worker-id { color: var(--text-muted); font-size: var(--type-meta); }
 .lane-inspect-icon { flex: none; color: var(--text-muted); opacity: 0.6; }
 .lane-capacity-group { flex-wrap: wrap; }
-.lane-capacity-group .fleet-slots { flex: none; width: 64px; }
+.lane-capacity-group .fleet-slots[data-continuous] { flex: none; width: 64px; }
 .lane-count,
 .lane-scope {
   flex: none;

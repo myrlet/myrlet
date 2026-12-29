@@ -55,13 +55,17 @@ it("keeps instructions expandable and does not load a second timeline below a ta
   const { props, getTaskRound, getTaskActivity } = setup();
   const task = makeTaskRecord("sample", { status: "finished", task: props.task.task, rounds: props.task.rounds,
     deliverable: makeDeliverable({ result: { markdown: "Task report", sha256: "a".repeat(64), recordedAtMs: 1 } }) });
-  render(<TaskOverview {...props} task={task} hasOutput rounds={comparable} />);
-  expect(screen.getByText("Compare rounds").closest("details")?.open).toBe(false);
+  const view = render(<TaskOverview {...props} task={task} hasOutput rounds={comparable} />);
+  const panel = screen.getByText("Compare rounds").closest("details")!;
+  expect(panel.open).toBe(false);
   expect(await screen.findByText("Task report")).toBeTruthy();
   const summary = screen.getByText("Instructions");
   expect(summary.closest("details")?.open).toBe(false);
   fireEvent.click(summary);
   expect(await screen.findByText("Original task")).toBeTruthy();
+  view.rerender(<TaskOverview {...props} task={{ ...task }} hasOutput rounds={[...comparable]} />);
+  expect(screen.getByText("Compare rounds").closest("details")).toBe(panel);
+  expect(screen.getByText("Instructions").closest("details")?.open).toBe(true);
   expect(getTaskRound).not.toHaveBeenCalled();
   expect(getTaskActivity).not.toHaveBeenCalled();
 });

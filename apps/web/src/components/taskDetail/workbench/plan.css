@@ -60,7 +60,6 @@
 .plan-meter[data-historical] > span[data-status="running"],
 .plan-meter[data-historical] > span[data-status="blocked"] { background: var(--text-muted); opacity: 0.42; }
 
-.overview-plan-section[data-historical] .overview-plan-running,
 .plan-meter[data-historical] > span { animation: none; }
 
 .progress-block {

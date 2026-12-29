@@ -83,6 +83,7 @@
 .fleet-row .fleet-backends { justify-content: flex-start; flex-wrap: wrap; }
 .fleet-row strong { font-size: var(--type-body); color: var(--text-primary); }
 .fleet-row .fleet-capacity { font-size: var(--type-meta); }
+.fleet-capacity > :first-child { flex: none; max-width: 100%; }
 .fleet-row:hover, .fleet-filters button:hover { background: var(--bg-hover); }
 .fleet-row[aria-selected="true"] {
   background: var(--bg-surface);
@@ -175,7 +176,6 @@
 .slot-harness-glyph:focus-visible, .slot-model-glyph:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: 1px; }
 .worker-slot-identity { justify-content: center; }
 .claim-counts { gap: var(--space-2); font-size: var(--type-meta); color: var(--text-secondary); flex-wrap: wrap; }
-.claim-counts i { width: 6px; height: 6px; border-radius: 50%; }
 .worker-slot-label { color: var(--text-secondary); font-size: var(--type-fact); font-weight: 500; overflow-wrap: anywhere; }
 .worker-slot-row:has(.execution-link:hover) { background: var(--bg-hover); }
 .execution-link {

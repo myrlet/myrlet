@@ -17,3 +17,11 @@ it("keeps idle claims occupied without repeating task text in the capacity grid"
   view.rerender(<SlotBar worker={{ ...worker, inventory: null }} assignments={assignments} />);
   expect(view.container.childElementCount).toBe(0);
 });
+
+it("does not present a complete grid when reported claims exceed the slot count", () => {
+  const worker = makeWorker("worker", { activeTasks: 3 });
+  const assignments = [1, 2].map(n => makeSnapshot(`task${n}`, { slotId: `slot-${n}` }));
+  const view = render(<SlotBar worker={worker} assignments={assignments} onSelectTask={vi.fn()} />);
+  expect(view.getByRole("meter").hasAttribute("data-continuous")).toBe(true);
+  expect(view.queryByRole("button")).toBeNull();
+});

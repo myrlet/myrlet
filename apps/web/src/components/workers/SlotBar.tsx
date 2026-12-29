@@ -29,7 +29,7 @@ export function SlotBar({
       {occupied < slots && <span style={{ flex: slots - occupied }} />}
     </span>
   );
-  if (!online || worker.draining || slots > MAX_CELLS || assignments.length !== occupied) return total;
+  if (!online || worker.draining || slots > MAX_CELLS || worker.activeTasks > slots || assignments.length !== occupied) return total;
   const bySlot = new Map(assignments.map((task) => [task.slotId, task]));
   const cells = Array.from({ length: slots }, (_, i) => bySlot.get(`slot-${i + 1}`));
   if (cells.filter(Boolean).length !== occupied) return total;
