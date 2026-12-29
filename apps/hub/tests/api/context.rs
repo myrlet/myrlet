@@ -131,13 +131,9 @@ async fn prompt_management_enforces_authorization_and_not_found() {
     assert_eq!(anonymous_write.0, 401, "{}", anonymous_write.1);
 
     // A worker-tier principal cannot read or write, including named Prompts.
-    let worker_read = hub
-        .request("GET", "/v1/prompts", Some(&credential), None, None)
-        .await;
+    let worker_read = hub.get_as("/v1/prompts", &credential).await;
     assert_eq!(worker_read.0, 403, "{}", worker_read.1);
-    let worker_named_read = hub
-        .request("GET", "/v1/prompts/review", Some(&credential), None, None)
-        .await;
+    let worker_named_read = hub.get_as("/v1/prompts/review", &credential).await;
     assert_eq!(worker_named_read.0, 403, "{}", worker_named_read.1);
     let worker_write = hub
         .request(
@@ -170,18 +166,12 @@ async fn prompt_management_enforces_authorization_and_not_found() {
         200
     );
     hub.set_tier(&worker_id, "owner").await;
-    let owner_read = hub
-        .request("GET", "/v1/prompts", Some(&credential), None, None)
-        .await;
+    let owner_read = hub.get_as("/v1/prompts", &credential).await;
     assert_eq!(owner_read.0, 200, "{}", owner_read.1);
     assert_eq!(owner_read.1["prompts"][0]["id"], "review");
-    let owner_read_one = hub
-        .request("GET", "/v1/prompts/hub", Some(&credential), None, None)
-        .await;
+    let owner_read_one = hub.get_as("/v1/prompts/hub", &credential).await;
     assert_eq!(owner_read_one.0, 404, "{}", owner_read_one.1);
-    let owner_named_read = hub
-        .request("GET", "/v1/prompts/review", Some(&credential), None, None)
-        .await;
+    let owner_named_read = hub.get_as("/v1/prompts/review", &credential).await;
     assert_eq!(owner_named_read.0, 200, "{}", owner_named_read.1);
     assert_eq!(owner_named_read.1["text"], "Review prompt.");
     let owner_write = hub

@@ -31,6 +31,56 @@ fn report(seq: u64, event: Value) -> Value {
     json!({ "seq": seq, "observedAtMs": 1_000 + seq as i64, "event": event })
 }
 
+async fn claim_with_dependent(
+    hub: &Hub,
+    socket: &mut Socket,
+    credential: &str,
+    connection: &str,
+    key: &str,
+    prereq_definition: &str,
+    condition: &str,
+) -> (String, String) {
+    let prereq = hub
+        .post_admin(
+            "/v1/tasks",
+            Some(&format!("{key}-prereq")),
+            Some(prereq_definition),
+        )
+        .await;
+    assert_eq!(prereq.0, 201, "{}", prereq.1);
+    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
+    let dependent_definition = json!({
+        "title": "Dependent",
+        "prompt": "p",
+        "dependencies": [{ "taskId": prereq_id, "condition": condition }],
+    })
+    .to_string();
+    let dependent = hub
+        .post_admin(
+            "/v1/tasks",
+            Some(&format!("{key}-dependent")),
+            Some(&dependent_definition),
+        )
+        .await;
+    assert_eq!(dependent.0, 201, "{}", dependent.1);
+    assert_eq!(dependent.1["task"]["status"], "held");
+    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
+
+    let wakeup = read_frame(socket).await;
+    assert_eq!(wakeup["kind"], "hub.wakeup");
+    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            credential,
+            connection,
+            &claim_body(&prereq_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+    (prereq_id, dependent_id)
+}
+
 /// Enroll one Worker and claim a fresh Task, returning `(worker, credential, socket, task)`.
 async fn claimed(hub: &Hub) -> (String, String, Socket, String) {
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
@@ -585,13 +635,7 @@ async fn rounds_are_claim_authorized_and_restricted_space_tasks_never_see_them()
 
     // The claiming Worker may read its own Task's Round list.
     let own = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{claimed_task}/rounds"),
-            Some(&credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{claimed_task}/rounds"), &credential)
         .await;
     assert_eq!(own.0, 200, "{}", own.1);
     assert_eq!(own.1["rounds"], json!([]));
@@ -603,9 +647,7 @@ async fn rounds_are_claim_authorized_and_restricted_space_tasks_never_see_them()
         format!("/v1/tasks/{root}/rounds"),
         format!("/v1/tasks/{sibling}/rounds/1"),
     ] {
-        let hidden = hub
-            .request("GET", &path, Some(&credential), None, None)
-            .await;
+        let hidden = hub.get_as(&path, &credential).await;
         assert_eq!(hidden.0, 404, "{path}: {}", hidden.1);
         assert_eq!(hidden.1["error"], "NotFound", "{path}: {}", hidden.1);
     }
@@ -839,40 +881,16 @@ async fn idle_round_settlement_promotes_and_wakes_an_idle_dependent() {
         "execution": { "completionPolicy": "manual" },
     })
     .to_string();
-    let prereq = hub
-        .post_admin("/v1/tasks", Some("idle-prereq"), Some(&prereq_definition))
-        .await;
-    assert_eq!(prereq.0, 201, "{}", prereq.1);
-    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
-    let dependent_definition = json!({
-        "title": "Dependent",
-        "prompt": "p",
-        "dependencies": [{ "taskId": prereq_id, "condition": "idle" }],
-    })
-    .to_string();
-    let dependent = hub
-        .post_admin(
-            "/v1/tasks",
-            Some("idle-dependent"),
-            Some(&dependent_definition),
-        )
-        .await;
-    assert_eq!(dependent.0, 201, "{}", dependent.1);
-    assert_eq!(dependent.1["task"]["status"], "held");
-    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
-
-    let wakeup = read_frame(&mut socket).await;
-    assert_eq!(wakeup["kind"], "hub.wakeup");
-    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
-    let claim = hub
-        .post_worker(
-            "/v1/worker/claim",
-            &credential,
-            &connection,
-            &claim_body(&prereq_id),
-        )
-        .await;
-    assert_eq!(claim.0, 200, "{}", claim.1);
+    let (prereq_id, dependent_id) = claim_with_dependent(
+        &hub,
+        &mut socket,
+        &credential,
+        &connection,
+        "idle",
+        &prereq_definition,
+        "idle",
+    )
+    .await;
     let held = hub.get_admin(&format!("/v1/tasks/{dependent_id}")).await;
     assert_eq!(held.1["task"]["status"], "held");
     assert_eq!(
@@ -927,40 +945,16 @@ async fn terminated_settlement_is_failed_and_blocks_dependents() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let prereq_definition = json!({ "title": "Crashed", "prompt": "p" }).to_string();
-    let prereq = hub
-        .post_admin("/v1/tasks", Some("failed-prereq"), Some(&prereq_definition))
-        .await;
-    assert_eq!(prereq.0, 201, "{}", prereq.1);
-    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
-    let dependent_definition = json!({
-        "title": "Dependent",
-        "prompt": "p",
-        "dependencies": [{ "taskId": prereq_id, "condition": "finished" }],
-    })
-    .to_string();
-    let dependent = hub
-        .post_admin(
-            "/v1/tasks",
-            Some("failed-dependent"),
-            Some(&dependent_definition),
-        )
-        .await;
-    assert_eq!(dependent.0, 201, "{}", dependent.1);
-    assert_eq!(dependent.1["task"]["status"], "held");
-    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
-
-    let wakeup = read_frame(&mut socket).await;
-    assert_eq!(wakeup["kind"], "hub.wakeup");
-    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
-    let claim = hub
-        .post_worker(
-            "/v1/worker/claim",
-            &credential,
-            &connection,
-            &claim_body(&prereq_id),
-        )
-        .await;
-    assert_eq!(claim.0, 200, "{}", claim.1);
+    let (prereq_id, dependent_id) = claim_with_dependent(
+        &hub,
+        &mut socket,
+        &credential,
+        &connection,
+        "failed",
+        &prereq_definition,
+        "finished",
+    )
+    .await;
 
     let (status, body) = lifecycle(
         &hub,
@@ -1034,40 +1028,16 @@ async fn zero_round_terminated_is_failed_with_diagnostic_and_blocks_dependents()
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let prereq_definition = json!({ "title": "Missing binary", "prompt": "p" }).to_string();
-    let prereq = hub
-        .post_admin("/v1/tasks", Some("zero-prereq"), Some(&prereq_definition))
-        .await;
-    assert_eq!(prereq.0, 201, "{}", prereq.1);
-    let prereq_id = prereq.1["task"]["id"].as_str().unwrap().to_string();
-    let dependent_definition = json!({
-        "title": "Dependent",
-        "prompt": "p",
-        "dependencies": [{ "taskId": prereq_id, "condition": "finished" }],
-    })
-    .to_string();
-    let dependent = hub
-        .post_admin(
-            "/v1/tasks",
-            Some("zero-dependent"),
-            Some(&dependent_definition),
-        )
-        .await;
-    assert_eq!(dependent.0, 201, "{}", dependent.1);
-    assert_eq!(dependent.1["task"]["status"], "held");
-    let dependent_id = dependent.1["task"]["id"].as_str().unwrap().to_string();
-
-    let wakeup = read_frame(&mut socket).await;
-    assert_eq!(wakeup["kind"], "hub.wakeup");
-    assert_eq!(wakeup["payload"]["taskId"], prereq_id);
-    let claim = hub
-        .post_worker(
-            "/v1/worker/claim",
-            &credential,
-            &connection,
-            &claim_body(&prereq_id),
-        )
-        .await;
-    assert_eq!(claim.0, 200, "{}", claim.1);
+    let (prereq_id, dependent_id) = claim_with_dependent(
+        &hub,
+        &mut socket,
+        &credential,
+        &connection,
+        "zero",
+        &prereq_definition,
+        "finished",
+    )
+    .await;
 
     let (status, body) = lifecycle(
         &hub,

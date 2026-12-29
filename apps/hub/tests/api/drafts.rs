@@ -297,9 +297,7 @@ async fn schedules_are_created_and_edited_over_http_with_owner_or_admin_authorit
         .await;
     assert_eq!(paused.0, 200, "{}", paused.1);
     assert_eq!(paused.1["enabled"], false);
-    let listed = hub
-        .request("GET", "/v1/schedules", Some(&owner_token), None, None)
-        .await;
+    let listed = hub.get_as("/v1/schedules", &owner_token).await;
     assert_eq!(listed.0, 200, "{}", listed.1);
     assert_eq!(listed.1["schedules"].as_array().unwrap().len(), 1);
     let deleted = hub
@@ -350,18 +348,10 @@ async fn schedule_reads_require_owner_tier_and_idempotent_create_replays() {
         .await;
     assert_eq!(replay.0, 201, "{}", replay.1);
     assert_eq!(replay.1["id"], schedule_id);
-    let list_denied = hub
-        .request("GET", "/v1/schedules", Some(&worker_token), None, None)
-        .await;
+    let list_denied = hub.get_as("/v1/schedules", &worker_token).await;
     assert_eq!(list_denied.0, 403, "{}", list_denied.1);
     let get_denied = hub
-        .request(
-            "GET",
-            &format!("/v1/schedules/{schedule_id}"),
-            Some(&worker_token),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/schedules/{schedule_id}"), &worker_token)
         .await;
     assert_eq!(get_denied.0, 403, "{}", get_denied.1);
 }

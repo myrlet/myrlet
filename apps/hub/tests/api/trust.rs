@@ -86,9 +86,7 @@ async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
         204
     );
     assert_eq!(
-        hub.request("GET", "/v1/workers", Some(&credential), None, None)
-            .await
-            .0,
+        hub.get_as("/v1/workers", &credential).await.0,
         401,
         "a revoked credential is no longer valid"
     );
@@ -290,9 +288,7 @@ async fn capabilities_are_listed_added_and_removed() {
     hub.set_tier(&worker_id, "owner").await;
 
     // The list is readable by any authenticated tier.
-    let empty = hub
-        .request("GET", "/v1/capabilities", Some(&credential), None, None)
-        .await;
+    let empty = hub.get_as("/v1/capabilities", &credential).await;
     assert_eq!(empty.0, 200, "{}", empty.1);
     assert!(empty.1["capabilities"].as_array().unwrap().is_empty());
 
@@ -382,9 +378,7 @@ async fn worker_list_and_detail_shapes_follow_the_documented_tier_split() {
     hub.set_tier(&worker_id, "owner").await;
 
     let admin_list = hub.get_admin("/v1/workers").await;
-    let owner_list = hub
-        .request("GET", "/v1/workers", Some(&credential), None, None)
-        .await;
+    let owner_list = hub.get_as("/v1/workers", &credential).await;
     for (tier, (status, body)) in [("admin", admin_list), ("owner", owner_list)] {
         assert_eq!(status, 200, "{tier}: {body}");
         let entry = &body["workers"][0];

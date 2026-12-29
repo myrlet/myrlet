@@ -138,15 +138,7 @@ async fn malformed_path_ids_are_rejected_before_lookup() {
 
     // A syntactically valid but out-of-scope Task still follows concealment, not validation.
     let (_, credential) = hub.pair().await;
-    let hidden = hub
-        .request(
-            "GET",
-            "/v1/tasks/ABCDEFGHJKMNPQRV",
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
+    let hidden = hub.get_as("/v1/tasks/ABCDEFGHJKMNPQRV", &credential).await;
     assert_eq!(hidden.0, 404, "{}", hidden.1);
     assert_eq!(hidden.1["error"], "NotFound");
 }
@@ -364,9 +356,7 @@ async fn authorization_header_failures_are_distinguishable() {
         "Authorization header must be \"Bearer <token>\""
     );
 
-    let unknown = hub
-        .request("GET", "/v1/snapshot", Some("not-a-token"), None, None)
-        .await;
+    let unknown = hub.get_as("/v1/snapshot", "not-a-token").await;
     assert_eq!(unknown.0, 401);
     assert_eq!(unknown.1["message"], "invalid or missing bearer token");
     assert!(unknown.1.get("requestId").is_none());

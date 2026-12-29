@@ -6,7 +6,6 @@ use crate::common::*;
 
 async fn claimed_task(
     hub: &Hub,
-    _socket: &mut Socket,
     credential: &str,
     connection: &str,
     key: &str,
@@ -80,7 +79,6 @@ async fn passive_space_chat_posts_persist_without_waking_any_task_or_touching_in
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = claimed_task(
         &hub,
-        &mut socket,
         &credential,
         &connection,
         "chat-passive",
@@ -213,13 +211,12 @@ async fn passive_space_chat_posts_persist_without_waking_any_task_or_touching_in
 #[tokio::test]
 async fn task_mentions_route_append_with_deterministic_request_id_and_provenance() {
     let hub = start().await;
-    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+    let (_sender_worker, sender_credential, _sender_socket, sender_connection) =
         hub.enrolled().await;
     let (target_worker, target_credential, mut target_socket, target_connection) =
         hub.enrolled().await;
     let sender_task = claimed_task(
         &hub,
-        &mut sender_socket,
         &sender_credential,
         &sender_connection,
         "chat-sender",
@@ -228,7 +225,6 @@ async fn task_mentions_route_append_with_deterministic_request_id_and_provenance
     .await;
     let target_task = claimed_task(
         &hub,
-        &mut target_socket,
         &target_credential,
         &target_connection,
         "chat-target",
@@ -350,13 +346,12 @@ async fn expired_chat_key_uses_a_fresh_id_before_append_and_replays_the_receipt(
 #[tokio::test]
 async fn timed_out_chat_retry_reuses_one_message_and_request_id_with_one_append() {
     let hub = start().await;
-    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+    let (_sender_worker, sender_credential, _sender_socket, sender_connection) =
         hub.enrolled().await;
     let (target_worker, target_credential, mut target_socket, target_connection) =
         hub.enrolled().await;
     let sender_task = claimed_task(
         &hub,
-        &mut sender_socket,
         &sender_credential,
         &sender_connection,
         "chat-retry-sender",
@@ -365,7 +360,6 @@ async fn timed_out_chat_retry_reuses_one_message_and_request_id_with_one_append(
     .await;
     let target_task = claimed_task(
         &hub,
-        &mut target_socket,
         &target_credential,
         &target_connection,
         "chat-retry-target",
@@ -429,7 +423,6 @@ async fn mentions_skip_terminal_targets_project_inbox_and_legacy_inbox_stays_pri
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = claimed_task(
         &hub,
-        &mut socket,
         &credential,
         &connection,
         "chat-projection",
@@ -586,14 +579,13 @@ async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
         .await;
     assert_eq!(put_role.0, 200, "{}", put_role.1);
 
-    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+    let (_sender_worker, sender_credential, _sender_socket, sender_connection) =
         hub.enrolled().await;
     let (_old_worker, old_credential, mut old_socket, old_connection) = hub.enrolled().await;
     let (new_worker, new_credential, mut new_socket, new_connection) = hub.enrolled().await;
 
     let sender_task = claimed_task(
         &hub,
-        &mut sender_socket,
         &sender_credential,
         &sender_connection,
         "role-sender",
@@ -602,7 +594,6 @@ async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
     .await;
     let old_task = claimed_task(
         &hub,
-        &mut old_socket,
         &old_credential,
         &old_connection,
         "role-old",
@@ -611,7 +602,6 @@ async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
     .await;
     let new_task = claimed_task(
         &hub,
-        &mut new_socket,
         &new_credential,
         &new_connection,
         "role-new",
@@ -737,7 +727,6 @@ async fn chat_decision_answer_via_inbox_round_trips_into_the_space_timeline() {
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = claimed_task(
         &hub,
-        &mut socket,
         &credential,
         &connection,
         "chat-decision-task",
@@ -797,13 +786,12 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     let ops = json!({"id": "ops", "name": "Ops"}).to_string();
     assert_eq!(hub.post_admin("/v1/spaces", None, Some(&ops)).await.0, 201);
 
-    let (sender_worker, sender_credential, mut sender_socket, sender_connection) =
+    let (sender_worker, sender_credential, _sender_socket, sender_connection) =
         hub.enrolled().await;
     let (target_worker, target_credential, mut target_socket, target_connection) =
         hub.enrolled().await;
     let sender_task = claimed_task(
         &hub,
-        &mut sender_socket,
         &sender_credential,
         &sender_connection,
         "chat-auth-sender",
@@ -812,7 +800,6 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     .await;
     let target_task = claimed_task(
         &hub,
-        &mut target_socket,
         &target_credential,
         &target_connection,
         "chat-auth-target",

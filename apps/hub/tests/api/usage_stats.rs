@@ -485,16 +485,12 @@ async fn requires_global_reader_and_validates_query_parameters() {
         .request("GET", "/v1/stats/usage", None, None, None)
         .await;
     assert_eq!(unauth.0, 401, "{}", unauth.1);
-    let worker = hub
-        .request("GET", "/v1/stats/usage", Some("worker-token"), None, None)
-        .await;
+    let worker = hub.get_as("/v1/stats/usage", "worker-token").await;
     assert_eq!(worker.0, 403, "{}", worker.1);
     assert_eq!(worker.1["requiredTier"], "owner");
 
     hub.set_tier(worker_id.as_str(), "owner").await;
-    let owner = hub
-        .request("GET", "/v1/stats/usage", Some("worker-token"), None, None)
-        .await;
+    let owner = hub.get_as("/v1/stats/usage", "worker-token").await;
     assert_eq!(owner.0, 200, "{}", owner.1);
 
     for (query, param) in [

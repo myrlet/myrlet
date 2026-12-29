@@ -184,16 +184,12 @@ async fn metrics_exposes_only_bounded_labels_and_global_reader_auth() {
 
     let unauth = hub.request("GET", "/metrics", None, None, None).await;
     assert_eq!(unauth.0, 401, "{}", unauth.1);
-    let worker = hub
-        .request("GET", "/metrics", Some(&credential), None, None)
-        .await;
+    let worker = hub.get_as("/metrics", &credential).await;
     assert_eq!(worker.0, 403, "{}", worker.1);
     assert_eq!(worker.1["requiredTier"], "owner");
 
     hub.set_tier(&worker_id, "owner").await;
-    let owner = hub
-        .request("GET", "/metrics", Some(&credential), None, None)
-        .await;
+    let owner = hub.get_as("/metrics", &credential).await;
     assert_eq!(owner.0, 200, "{}", owner.1);
 
     let post = hub
