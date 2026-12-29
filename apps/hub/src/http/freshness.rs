@@ -6,7 +6,7 @@
 //! connection is never credited, and a live ID reported by another Worker never makes this
 //! Task controllable.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use protocol::{SnapshotTaskSummary, TaskId, TaskReadResponse, TaskRecord, TaskStatus, WorkerId};
 
@@ -15,14 +15,14 @@ use crate::state::HubState;
 /// A snapshot of the current-connection freshness facts for one response.
 pub(crate) struct TaskFreshness {
     online: HashSet<WorkerId>,
-    live: HashSet<(WorkerId, TaskId)>,
+    live: HashMap<WorkerId, HashSet<TaskId>>,
 }
 
 impl TaskFreshness {
     pub(crate) fn capture(state: &HubState) -> Self {
         Self {
             online: state.online_map(),
-            live: state.live_controls(),
+            live: state.live_controls_by_worker(),
         }
     }
 
@@ -78,7 +78,48 @@ impl TaskFreshness {
         };
         let online = self.online.contains(worker);
         let actionable = claim_released_at_ms.is_none() && !status.is_terminal();
-        let control = actionable && self.live.contains(&(worker.clone(), task_id.clone()));
+        let control = actionable
+            && self
+                .live
+                .get(worker)
+                .is_some_and(|task_ids| task_ids.contains(task_id));
         (online, control)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn freshness_overlay_preserves_online_and_control_projection() {
+        let worker = WorkerId::new("0000000000000001").unwrap();
+        let other = WorkerId::new("0000000000000002").unwrap();
+        let task = TaskId::new("0000000000000003").unwrap();
+        let freshness = TaskFreshness {
+            online: HashSet::from([worker.clone()]),
+            live: HashMap::from([(worker.clone(), HashSet::from([task.clone()]))]),
+        };
+
+        assert_eq!(
+            freshness.fields(Some(&worker), &task, None, TaskStatus::Running),
+            (true, true)
+        );
+        assert_eq!(
+            freshness.fields(Some(&worker), &task, None, TaskStatus::Finished),
+            (true, false)
+        );
+        assert_eq!(
+            freshness.fields(Some(&worker), &task, Some(1), TaskStatus::Running),
+            (true, false)
+        );
+        assert_eq!(
+            freshness.fields(Some(&other), &task, None, TaskStatus::Running),
+            (false, false)
+        );
+        assert_eq!(
+            freshness.fields(None, &task, None, TaskStatus::Running),
+            (false, false)
+        );
     }
 }

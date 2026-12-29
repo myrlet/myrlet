@@ -16,6 +16,7 @@ mod queue;
 mod tree;
 
 use std::collections::HashSet;
+use std::io;
 
 use rusqlite::Connection;
 
@@ -82,6 +83,25 @@ pub(crate) fn failed_task_ids(conn: &Connection) -> Result<HashSet<TaskId>, Stor
 /// Count bytes after JSON escaping, including the array brackets and separators.
 pub(crate) const PAGE_BYTES: usize = 2 * 1024 * 1024;
 
+struct ByteCount(usize);
+
+impl io::Write for ByteCount {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.saturating_add(buffer.len());
+        Ok(buffer.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn serialized_len<T: serde::Serialize>(item: &T) -> Result<usize, serde_json::Error> {
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, item)?;
+    Ok(count.0)
+}
+
 /// Always include the first
 /// record so even a single large object cannot strand a keyset cursor.
 fn bounded_page<R, T: serde::Serialize>(
@@ -90,13 +110,10 @@ fn bounded_page<R, T: serde::Serialize>(
     load: impl Fn(&[R]) -> Result<Vec<T>, StoreError>,
 ) -> Result<Vec<T>, StoreError> {
     let mut page = Vec::new();
-    let mut encoded = Vec::new();
-    let mut used = 2; // array brackets
+    let mut used: usize = 2; // array brackets
     for chunk in source.chunks(batch_size) {
         for item in load(chunk)? {
-            encoded.clear();
-            serde_json::to_writer(&mut encoded, &item)?;
-            used += encoded.len() + usize::from(!page.is_empty());
+            used = used.saturating_add(serialized_len(&item)? + usize::from(!page.is_empty()));
             if used > PAGE_BYTES && !page.is_empty() {
                 return Ok(page);
             }

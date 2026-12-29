@@ -39,15 +39,17 @@ pub(crate) const CLAIM_FULL_COLUMNS: &str = "c.worker_id, c.slot_id, c.executor_
 /// Deliverable bodies to the same base list.
 pub(crate) const TASK_SUMMARY_COLUMNS: &str =
     task_columns!("json_extract(t.definition_json, '$.role') AS role");
-pub(crate) const TASK_COLUMNS: &str = task_columns!(
-    "t.definition_json",
-    "t.deliverable_result_markdown",
-    "json_extract(t.definition_json, '$.role') AS role"
-);
+pub(crate) const TASK_RELATED_COLUMNS: &str = task_columns!();
+pub(crate) const TASK_COLUMNS: &str =
+    task_columns!("t.definition_json", "t.deliverable_result_markdown");
 
 /// `SELECT ... FROM tasks t LEFT JOIN task_claims c` for summary projections.
 pub(crate) fn summary_select() -> String {
     format!("SELECT {TASK_SUMMARY_COLUMNS}, {CLAIM_SUMMARY_COLUMNS} FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id")
+}
+
+pub(crate) fn related_select() -> String {
+    format!("SELECT {TASK_RELATED_COLUMNS}, {CLAIM_SUMMARY_COLUMNS} FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id")
 }
 
 /// The full projection, including the stored definition, Result body, and claim context.
@@ -252,15 +254,19 @@ pub(crate) fn stored_definition(
 /// into the wrong field. A stored value that no longer parses is a conversion failure,
 /// which the Hub reports as an internal storage error rather than client input.
 pub(crate) fn task_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
-    read_row(row, true)
+    read_row(row, true, false)
 }
 
 /// Summary queries omit the large text fields from the projection. Never use for full reads.
 pub(crate) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
-    read_row(row, false)
+    read_row(row, false, true)
 }
 
-fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
+pub(crate) fn related_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskRow> {
+    read_row(row, false, false)
+}
+
+fn read_row(row: &rusqlite::Row<'_>, full: bool, include_role: bool) -> rusqlite::Result<TaskRow> {
     let depth: i64 = row.get("depth")?;
     let depth = u8::try_from(depth)
         .map_err(|_| corrupt("depth", format!("stored depth {depth} is out of range")))?;
@@ -300,13 +306,17 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         title: row.get("title")?,
         priority: TaskPriority::from_rank(row.get::<_, i64>("priority")?)
             .ok_or_else(|| corrupt("priority", "stored priority rank is out of range"))?,
-        role: row
-            .get::<_, Option<String>>("role")?
-            .map(|raw| {
-                RoleName::new(raw)
-                    .map_err(|error| corrupt("role", format!("stored role is invalid: {error}")))
-            })
-            .transpose()?,
+        role: if include_role {
+            row.get::<_, Option<String>>("role")?
+                .map(|raw| {
+                    RoleName::new(raw).map_err(|error| {
+                        corrupt("role", format!("stored role is invalid: {error}"))
+                    })
+                })
+                .transpose()?
+        } else {
+            None
+        },
         definition_json: if full {
             row.get("definition_json")?
         } else {
