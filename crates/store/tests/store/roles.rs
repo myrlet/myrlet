@@ -292,6 +292,373 @@ async fn explicit_submit_fields_override_role_defaults() {
 }
 
 #[tokio::test]
+async fn role_prompt_composes_or_stands_alone() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "ROLE PROMPT".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({"promptKey": "review"})),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let composed: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Composed prompt",
+        "prompt": "TASK BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "composed-prompt", composed)
+            .await
+            .task
+            .prompt,
+        "ROLE PROMPT\n\nTASK BODY"
+    );
+
+    let blank: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Blank prompt",
+        "prompt": "  \n\t ",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "blank-prompt", blank).await.task.prompt,
+        "ROLE PROMPT",
+        "a blank Task prompt leaves only the Role's Named Prompt"
+    );
+
+    store
+        .put_role(
+            RoleName::new("plain").unwrap(),
+            role_request(serde_json::json!({})),
+            T0,
+        )
+        .await
+        .unwrap();
+    let plain: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Plain Role",
+        "prompt": "UNCHANGED BODY",
+        "role": "plain"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "plain-role-prompt", plain).await.task.prompt,
+        "UNCHANGED BODY",
+        "a Role without promptKey does not change the Task prompt"
+    );
+}
+
+#[tokio::test]
+async fn role_defaults_respect_explicit_nulls_and_deduplicate_tags() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .add_capability(
+            protocol::CreateCapabilityRequest {
+                name: "engineering".into(),
+                description: "Engineering work".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let role_name = RoleName::new("reviewer").unwrap();
+    store
+        .put_role(
+            role_name.clone(),
+            role_request(serde_json::json!({
+                "tags": ["shared", "role:reviewer"],
+                "routing": {
+                    "requiredCapabilities": ["engineering"],
+                    "preferredWorkerId": "ABCDEFGHJKMNPQRT",
+                    "preferredExecutorKind": "codex",
+                    "preferredExecutorName": "codex-fast"
+                },
+                "execution": {
+                    "preferredModel": "model-role",
+                    "timeoutSeconds": 900,
+                    "completionPolicy": "manual",
+                    "parameters": {"checklist": "strict"}
+                }
+            })),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let inherited: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Inherited",
+        "prompt": "BODY",
+        "tags": ["shared", "task-only"],
+        "role": "reviewer"
+    }))
+    .unwrap();
+    let inherited = submit(&store, "inherit-all-role-defaults", inherited)
+        .await
+        .task;
+    assert_eq!(
+        inherited.routing.required_capabilities,
+        vec!["engineering".to_string()]
+    );
+    assert_eq!(
+        inherited
+            .routing
+            .preferred_worker_id
+            .as_ref()
+            .map(protocol::WorkerId::as_str),
+        Some("ABCDEFGHJKMNPQRT")
+    );
+    assert_eq!(
+        inherited.routing.preferred_executor_kind,
+        Some(ExecutorKind::Codex)
+    );
+    assert_eq!(
+        inherited.routing.preferred_executor_name.as_deref(),
+        Some("codex-fast")
+    );
+    assert_eq!(
+        inherited.execution.preferred_model.as_deref(),
+        Some("model-role")
+    );
+    assert_eq!(inherited.execution.timeout_seconds, Some(900));
+    assert_eq!(
+        inherited.execution.completion_policy,
+        protocol::CompletionPolicy::Manual
+    );
+    assert_eq!(
+        inherited.execution.parameters.get("checklist"),
+        Some(&serde_json::json!("strict"))
+    );
+    assert_eq!(
+        inherited.tags,
+        vec![
+            "shared".to_string(),
+            "task-only".to_string(),
+            "role:reviewer".to_string(),
+        ],
+        "Role tags merge once without duplicating Task or automatic role tags"
+    );
+
+    let explicit: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Explicit",
+        "prompt": "BODY",
+        "role": "reviewer",
+        "routing": {
+            "requiredCapabilities": [],
+            "preferredWorkerId": null,
+            "preferredExecutorKind": null,
+            "preferredExecutorName": null
+        },
+        "execution": {
+            "preferredModel": null,
+            "timeoutSeconds": null,
+            "completionPolicy": "auto",
+            "parameters": {}
+        }
+    }))
+    .unwrap();
+    let explicit = submit(&store, "override-role-defaults", explicit)
+        .await
+        .task;
+    assert!(explicit.routing.required_capabilities.is_empty());
+    assert!(explicit.routing.preferred_worker_id.is_none());
+    assert!(explicit.routing.preferred_executor_kind.is_none());
+    assert!(explicit.routing.preferred_executor_name.is_none());
+    assert!(explicit.execution.preferred_model.is_none());
+    assert!(explicit.execution.timeout_seconds.is_none());
+    assert_eq!(
+        explicit.execution.completion_policy,
+        protocol::CompletionPolicy::Auto
+    );
+    assert!(explicit.execution.parameters.is_empty());
+    assert_eq!(
+        explicit.tags,
+        vec!["shared".to_string(), "role:reviewer".to_string()],
+        "explicit routing/execution overrides do not suppress merged Role tags"
+    );
+}
+
+#[tokio::test]
+async fn deleting_referenced_named_prompt_blocks_role_submission_until_recreated() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "OLD INSTRUCTIONS".into(),
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let role_name = RoleName::new("reviewer").unwrap();
+    let created = store
+        .put_role(
+            role_name.clone(),
+            role_request(serde_json::json!({
+                "description": "Original",
+                "promptKey": "review"
+            })),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let original: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Original",
+        "prompt": "BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    let original = submit(&store, "before-prompt-delete", original).await;
+    assert_eq!(original.task.prompt, "OLD INSTRUCTIONS\n\nBODY");
+
+    store.delete_prompt("review".into()).await.unwrap();
+    assert_eq!(store.get_role(role_name.clone()).await.unwrap(), created);
+
+    let blocked: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Blocked",
+        "prompt": "BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    let error = store
+        .create_task(
+            "after-prompt-delete".into(),
+            blocked,
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+
+    let failed_update = store
+        .put_role(
+            role_name.clone(),
+            role_request(serde_json::json!({
+                "description": "Should not apply",
+                "promptKey": "review"
+            })),
+            T0 + 2,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(failed_update, StoreError::InvalidInput(_)));
+    assert_eq!(
+        store.get_role(role_name.clone()).await.unwrap(),
+        created,
+        "a failed update leaves the stored Role unchanged"
+    );
+
+    store
+        .put_prompt(
+            "review".into(),
+            PutPromptRequest {
+                text: "NEW INSTRUCTIONS".into(),
+            },
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+    let restored: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Restored",
+        "prompt": "BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+    assert_eq!(
+        submit(&store, "after-prompt-recreate", restored)
+            .await
+            .task
+            .prompt,
+        "NEW INSTRUCTIONS\n\nBODY"
+    );
+
+    store.delete_role(role_name).await.unwrap();
+    assert_eq!(
+        store.get_prompt("review".into()).await.unwrap().text,
+        "NEW INSTRUCTIONS",
+        "deleting a Role never deletes its independent Named Prompt"
+    );
+    assert_eq!(
+        store.get_task(original.id).await.unwrap().task,
+        original.task,
+        "prompt and Role deletion never mutate an existing Task snapshot"
+    );
+}
+
+#[tokio::test]
+async fn role_is_rejected_for_draft_and_schedule_capture() {
+    let store = HubStore::open_in_memory().unwrap();
+    store
+        .put_role(
+            RoleName::new("reviewer").unwrap(),
+            role_request(serde_json::json!({})),
+            T0,
+        )
+        .await
+        .unwrap();
+    let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+        "title": "Role-backed",
+        "prompt": "BODY",
+        "role": "reviewer"
+    }))
+    .unwrap();
+
+    let draft_error = store
+        .create_draft(
+            "role-draft".into(),
+            definition.clone(),
+            Coordinator::admin(),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(draft_error, StoreError::InvalidInput(_)),
+        "{draft_error}"
+    );
+
+    let schedule: protocol::CreateScheduleRequest = serde_json::from_value(serde_json::json!({
+        "name": "Role-backed schedule",
+        "definition": definition,
+        "nextTriggerAtMs": T0 + 60_000
+    }))
+    .unwrap();
+    let schedule_error = store
+        .create_schedule("role-schedule".into(), schedule, Coordinator::admin(), T0)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(schedule_error, StoreError::InvalidInput(_)),
+        "{schedule_error}"
+    );
+
+    assert_eq!(
+        store.list_tasks(list_limit(10)).await.unwrap().total_tasks,
+        0
+    );
+    assert!(store
+        .list_schedules(Coordinator::admin())
+        .await
+        .unwrap()
+        .schedules
+        .is_empty());
+}
+
+#[tokio::test]
 async fn readable_handles_are_unique_per_space_until_terminal() {
     let store = HubStore::open_in_memory().unwrap();
     let ops = {
