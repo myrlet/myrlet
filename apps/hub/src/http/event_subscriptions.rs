@@ -11,7 +11,7 @@ use protocol::{
 
 use crate::auth::require_admin;
 use crate::error::ApiError;
-use crate::http::run_bounded;
+use crate::http::{run_bounded, run_command_response};
 use crate::state::{now_ms, HubState};
 
 /// `GET /v1/event-subscriptions`: sanitized dynamic subscriptions, id-ordered.
@@ -20,23 +20,26 @@ pub async fn list_subscriptions(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    let subscriptions = state
-        .store
-        .list_mcp_event_subscriptions()
-        .await?
-        .into_iter()
-        .map(|subscription| EventSubscriptionRecord {
-            id: subscription.id,
-            principal_kind: subscription.principal_kind,
-            principal_id: subscription.principal_id,
-            event_name: subscription.event_name,
-            filter: EventSubscriptionFilter::from(&subscription.filter),
-            callback_url: subscription.callback_url,
-            expires_at_ms: subscription.expires_at_ms,
-            revoked_at_ms: subscription.revoked_at_ms,
-        })
-        .collect();
-    Ok(Json(EventSubscriptionListResponse { subscriptions }).into_response())
+    run_command_response(&state, async {
+        let subscriptions = state
+            .store
+            .list_mcp_event_subscriptions()
+            .await?
+            .into_iter()
+            .map(|subscription| EventSubscriptionRecord {
+                id: subscription.id,
+                principal_kind: subscription.principal_kind,
+                principal_id: subscription.principal_id,
+                event_name: subscription.event_name,
+                filter: EventSubscriptionFilter::from(&subscription.filter),
+                callback_url: subscription.callback_url,
+                expires_at_ms: subscription.expires_at_ms,
+                revoked_at_ms: subscription.revoked_at_ms,
+            })
+            .collect();
+        Ok(Json(EventSubscriptionListResponse { subscriptions }).into_response())
+    })
+    .await
 }
 
 /// `DELETE /v1/event-subscriptions/{id}`: revoke one dynamic subscription.

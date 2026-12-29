@@ -226,18 +226,48 @@ async fn read_page(
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {
     let permit = acquire_ingress_permit(state, &state.read_permits)?;
-    let response = tokio::time::timeout(Duration::from_millis(REQUEST_TIMEOUT_MS), read)
+    let response = prepare_response(state, read).await?;
+    Ok(response_with_permit(response, permit))
+}
+
+/// Run one ordinary GET command under the shared command permit and request timeout.
+///
+/// The permit protects Store preparation and is released before the in-memory response is
+/// returned, so a slow client cannot retain shared command capacity while receiving its body.
+pub(crate) async fn run_command_response(
+    state: &HubState,
+    command: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    let permit = acquire_ingress_permit(state, &state.command_permits)?;
+    let response = prepare_response(state, command).await;
+    drop(permit);
+    response
+}
+
+async fn prepare_response(
+    _state: &HubState,
+    response: impl Future<Output = Result<Response, ApiError>>,
+) -> Result<Response, ApiError> {
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    #[cfg(test)]
+    let response = async {
+        let _gate = _state
+            .response_test_gate
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal())?;
+        response.await
+    };
+    let response = tokio::time::timeout(timeout, response)
         .await
         .map_err(|_| ApiError::request_timeout())??;
+    Ok(response)
+}
+
+fn response_with_permit(response: Response, permit: tokio::sync::OwnedSemaphorePermit) -> Response {
     let (parts, body) = response.into_parts();
-    let stream = async_stream::stream! {
-        let _permit = permit;
-        let mut chunks = body.into_data_stream();
-        while let Some(chunk) = chunks.next().await {
-            yield chunk;
-        }
-    };
-    Ok(Response::from_parts(parts, Body::from_stream(stream)))
+    let stream = hold_stream_permit(body.into_data_stream(), permit);
+    Response::from_parts(parts, Body::from_stream(stream))
 }
 
 /// Run one bounded command under a concurrency permit and the request timeout.

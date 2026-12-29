@@ -11,7 +11,7 @@ use protocol::PutPromptRequest;
 use crate::auth::{require_admin, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, run_bounded};
+use crate::http::{read_bounded_json, run_bounded, run_command_response};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::prompt_changed;
 
@@ -20,7 +20,10 @@ pub async fn list_prompts(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.list_prompts().await?).into_response())
+    run_command_response(&state, async {
+        Ok(Json(state.store.list_prompts().await?).into_response())
+    })
+    .await
 }
 
 pub async fn get_prompt(
@@ -29,7 +32,10 @@ pub async fn get_prompt(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_global_reader(&state, &headers).await?;
-    Ok(Json(state.store.get_prompt(id).await?).into_response())
+    run_command_response(&state, async {
+        Ok(Json(state.store.get_prompt(id).await?).into_response())
+    })
+    .await
 }
 
 pub async fn put_prompt(

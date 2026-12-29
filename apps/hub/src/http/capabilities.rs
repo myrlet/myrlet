@@ -10,7 +10,7 @@ use protocol::CreateCapabilityRequest;
 use crate::auth::{authenticate, require_admin};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, run_bounded};
+use crate::http::{read_bounded_json, run_bounded, run_command_response};
 use crate::state::{now_ms, HubState};
 
 /// `GET /v1/capabilities`: the whole list, readable by any authenticated tier.
@@ -19,8 +19,11 @@ pub async fn list_capabilities(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     authenticate(&state, &headers).await?;
-    let list = state.store.list_capabilities().await?;
-    Ok(Json(list).into_response())
+    run_command_response(&state, async {
+        let list = state.store.list_capabilities().await?;
+        Ok(Json(list).into_response())
+    })
+    .await
 }
 
 /// `POST /v1/capabilities`: add one capability; a duplicate name is a conflict.

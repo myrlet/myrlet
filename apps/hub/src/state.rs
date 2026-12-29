@@ -76,6 +76,8 @@ pub struct HubState {
     pub(crate) live_stream_permits: Arc<Semaphore>,
     /// Bounds long-poll Remote MCP attention watches independent of command permits.
     pub(crate) watch_permits: Arc<Semaphore>,
+    #[cfg(test)]
+    pub(crate) response_test_gate: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
     pub download_permits: Arc<Semaphore>,
     /// Bounds how many binary uploads can stage or verify at once, independently of downloads.
@@ -134,6 +136,8 @@ impl HubState {
             read_permits: Arc::new(Semaphore::new(8)),
             live_stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_STREAMS)),
             watch_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_MCP_WATCHES)),
+            #[cfg(test)]
+            response_test_gate: Arc::new(Semaphore::new(1)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
             upload_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)),
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),

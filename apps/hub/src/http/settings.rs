@@ -13,7 +13,7 @@ use protocol::{
 use crate::auth;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{read_bounded_json, run_bounded};
+use crate::http::{read_bounded_json, run_bounded, run_command_response};
 use crate::state::{now_ms, HubState};
 
 /// `GET /v1/settings/security-trust`: the stored Worker-approval policy. Admin only.
@@ -22,8 +22,11 @@ pub async fn read_settings(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
-    let settings: SecurityTrustSettings = state.store.load_settings().await?;
-    Ok(Json(settings).into_response())
+    run_command_response(&state, async {
+        let settings: SecurityTrustSettings = state.store.load_settings().await?;
+        Ok(Json(settings).into_response())
+    })
+    .await
 }
 
 /// `PATCH /v1/settings/security-trust`: update the Worker-approval policy.
@@ -49,11 +52,14 @@ pub async fn read_runtime_settings(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
-    let settings: RuntimeSettings = state
-        .store
-        .load_runtime_settings(state.runtime_defaults())
-        .await?;
-    Ok(Json(settings).into_response())
+    run_command_response(&state, async {
+        let settings: RuntimeSettings = state
+            .store
+            .load_runtime_settings(state.runtime_defaults())
+            .await?;
+        Ok(Json(settings).into_response())
+    })
+    .await
 }
 
 /// `PATCH /v1/settings/runtime`: update one or more runtime overrides or reset a field to

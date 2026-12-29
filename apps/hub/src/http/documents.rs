@@ -14,7 +14,9 @@ use protocol::PutDocumentRequest;
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::query;
-use crate::http::{caller_proof, ids, read_bounded_json, run_bounded, task_write_credential};
+use crate::http::{
+    caller_proof, ids, read_bounded_json, run_bounded, run_command_response, task_write_credential,
+};
 use crate::state::{now_ms, HubState};
 
 async fn document_reader(
@@ -32,7 +34,10 @@ pub async fn get_document(
 ) -> Result<Response, ApiError> {
     let caller = document_reader(&state, &headers).await?;
     let id = ids::document_id(id)?;
-    Ok(Json(state.store.get_document(id, caller).await?).into_response())
+    run_command_response(&state, async {
+        Ok(Json(state.store.get_document(id, caller).await?).into_response())
+    })
+    .await
 }
 
 pub async fn put_document(
@@ -63,9 +68,12 @@ pub async fn list_document_revisions(
     let caller = document_reader(&state, &headers).await?;
     let revision = query::document_revision(query)?;
     let id = ids::document_id(id)?;
-    let revisions = state
-        .store
-        .list_document_revisions(id, caller, revision)
-        .await?;
-    Ok(Json(revisions).into_response())
+    run_command_response(&state, async {
+        let revisions = state
+            .store
+            .list_document_revisions(id, caller, revision)
+            .await?;
+        Ok(Json(revisions).into_response())
+    })
+    .await
 }
