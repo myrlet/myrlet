@@ -22,7 +22,16 @@ pub async fn usage_stats(
     crate::http::read_page(&state, async {
         let now = now_ms();
         let request = crate::http::query::usage_stats(query, now)?;
-        let response = state.store.usage_stats(request, now).await?;
+        let response = state
+            .store
+            .usage_stats_timed(request, now, |wait, hold| {
+                tracing::debug!(
+                    wait_ms = wait.as_secs_f64() * 1000.0,
+                    hold_ms = hold.as_secs_f64() * 1000.0,
+                    "usage stats SQLite permit"
+                );
+            })
+            .await?;
         Ok(Json(response).into_response())
     })
     .await
