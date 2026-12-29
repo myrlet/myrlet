@@ -50,7 +50,7 @@ pub use store::workers::EVENT_WORKER_PRESENCE;
 /// installed itself. Frame handling holds the fence across exactly one current-connection
 /// re-check plus one Hub mutation, and never across reply I/O, so a superseded session
 /// cannot mutate Hub state and a new connection is never blocked by a slow socket.
-type Fence = Arc<AsyncMutex<()>>;
+type Fence = Weak<AsyncMutex<()>>;
 
 /// Cloneable Hub state shared by every HTTP and WSS handler.
 #[derive(Clone)]
@@ -61,8 +61,8 @@ pub struct HubState {
     /// Monotonic positioned events with the bounded replay ring and live fan-out.
     pub events: Arc<EventBroadcaster>,
     connections: Arc<RwLock<HashMap<WorkerId, LiveWorker>>>,
-    /// One fence per Worker, created on first use and retained for the process lifetime so
-    /// a frame and a concurrent `register_connection` always contend on the same lock.
+    /// One weak fence per Worker, created on first use and pruned once no caller holds a
+    /// strong reference; active callers keep the lock alive through their guard.
     fences: Arc<Mutex<HashMap<WorkerId, Fence>>>,
     /// Per-Inbox-message serialization for the one durable answer and withdrawal race;
     /// weak entries are pruned so the map stays bounded by active mutations.
