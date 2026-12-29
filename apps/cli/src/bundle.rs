@@ -150,18 +150,17 @@ fn sort_tasks(request: &mut TaskBundleImportRequest) -> Result<(), String> {
     let mut edges = vec![Vec::new(); count];
     let mut indegree = vec![0usize; count];
     for (index, task) in request.tasks.iter().enumerate() {
-        if let Some(parent) = &task.parent_task_id {
-            if let Some(parent_index) =
-                resolve_reference(index, parent, &refs, &handles, &request.tasks)?
-            {
-                if parent_index == index {
-                    return Err(format!(
-                        "task {} cannot be its own parent",
-                        task_label(index, task)
-                    ));
-                }
-            }
+        let parent = match &task.parent_task_id {
+            Some(parent) => resolve_reference(index, parent, &refs, &handles, &request.tasks)?,
+            None => None,
+        };
+        if parent == Some(index) {
+            return Err(format!(
+                "task {} cannot be its own parent",
+                task_label(index, task)
+            ));
         }
+        let mut dependencies = Vec::new();
         let mut seen = HashSet::new();
         for dependency in &task.dependencies {
             let Some(target) =
@@ -174,6 +173,16 @@ fn sort_tasks(request: &mut TaskBundleImportRequest) -> Result<(), String> {
                     "task {} has duplicate dependencies after reference resolution",
                     task_label(index, task)
                 ));
+            }
+            dependencies.push(target);
+        }
+        if let Some(parent) = parent {
+            edges[parent].push(index);
+            indegree[index] += 1;
+        }
+        for target in dependencies {
+            if Some(target) == parent {
+                continue;
             }
             edges[target].push(index);
             indegree[index] += 1;
@@ -205,7 +214,7 @@ fn sort_tasks(request: &mut TaskBundleImportRequest) -> Result<(), String> {
             .map(|(index, task)| task_label(index, task))
             .collect();
         return Err(format!(
-            "bundle dependency cycle involves {}",
+            "bundle parent or dependency cycle involves {}",
             cycle.join(", ")
         ));
     }
@@ -355,5 +364,53 @@ mod tests {
         }));
         let error = sort_tasks(&mut missing).unwrap_err();
         assert!(error.contains("unknown bundle handle"), "{error}");
+    }
+
+    #[test]
+    fn rejects_mutual_parents_and_parent_dependency_cycles() {
+        let mut mutual_parents = request(json!({
+            "tasks": [
+                { "clientRef": "a", "handle": "a", "title": "A", "prompt": "p",
+                  "parentTaskId": "@b" },
+                { "clientRef": "b", "handle": "b", "title": "B", "prompt": "p",
+                  "parentTaskId": "@a" }
+            ]
+        }));
+        let error = sort_tasks(&mut mutual_parents).unwrap_err();
+        assert!(error.contains("cycle"), "{error}");
+
+        let mut parent_dependency = request(json!({
+            "tasks": [
+                { "clientRef": "parent", "handle": "parent", "title": "Parent", "prompt": "p",
+                  "dependencies": [{"taskId": "@child"}] },
+                { "clientRef": "child", "handle": "child", "title": "Child", "prompt": "p",
+                  "parentTaskId": "@parent" }
+            ]
+        }));
+        let error = sort_tasks(&mut parent_dependency).unwrap_err();
+        assert!(error.contains("cycle"), "{error}");
+    }
+
+    #[test]
+    fn sorts_acyclic_parent_and_dependency_chains() {
+        let mut bundle = request(json!({
+            "tasks": [
+                { "clientRef": "grandchild", "title": "Grandchild", "prompt": "p",
+                  "parentTaskId": "@child" },
+                { "clientRef": "sibling", "title": "Sibling", "prompt": "p",
+                  "parentTaskId": "@root",
+                  "dependencies": [{"taskId": "@root"}, {"taskId": "@child"}] },
+                { "clientRef": "child", "handle": "child", "title": "Child", "prompt": "p",
+                  "parentTaskId": "@root" },
+                { "clientRef": "root", "handle": "root", "title": "Root", "prompt": "p" }
+            ]
+        }));
+        sort_tasks(&mut bundle).unwrap();
+        let order: Vec<&str> = bundle
+            .tasks
+            .iter()
+            .map(|task| task.client_ref.as_deref().unwrap())
+            .collect();
+        assert_eq!(order, vec!["root", "child", "grandchild", "sibling"]);
     }
 }

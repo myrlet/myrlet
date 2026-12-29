@@ -190,6 +190,82 @@ async fn export_since_limits_tasks_rounds_and_space_chat() {
 }
 
 #[tokio::test]
+async fn export_since_stops_paging_space_chat_after_reaching_older_messages() {
+    let hub = Hub::default();
+    let chat_message = |id: &str, created_at_ms: i64, markdown: &str| {
+        json!({
+            "id": id,
+            "spaceId": "general",
+            "senderKind": "task",
+            "senderWorkerId": "0000000000000000",
+            "taskId": "R1DX502S605EFK24",
+            "markdown": markdown,
+            "createdAtMs": created_at_ms,
+            "mentions": [],
+            "deliveries": [],
+            "inInbox": false,
+            "visibility": "space"
+        })
+    };
+    *hub.chat_messages.lock().unwrap() = Some(vec![
+        chat_message("msg_00000000000000000000000000000005", 500, "m500"),
+        chat_message("msg_00000000000000000000000000000004", 400, "m400"),
+        chat_message("msg_00000000000000000000000000000003", 300, "m300"),
+        chat_message("msg_00000000000000000000000000000002", 200, "m200"),
+        chat_message("msg_00000000000000000000000000000001", 100, "m100"),
+    ]);
+    *hub.chat_page_size.lock().unwrap() = Some(2);
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("recent-chat.jsonl");
+
+    let (code, stdout, err) = run_with_home(
+        &[
+            "--json",
+            "export",
+            "--space",
+            "general",
+            "--since",
+            "250",
+            "--output",
+            out.to_str().unwrap(),
+        ],
+        &url,
+        Some("admin-token"),
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let receipt: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(receipt["spaceChatMessages"], 3);
+
+    let content = std::fs::read_to_string(&out).unwrap();
+    let messages: Vec<Value> = content
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["type"] == "spaceChatMessage")
+        .map(|line| line["message"].clone())
+        .collect();
+    let markdowns: Vec<&str> = messages
+        .iter()
+        .map(|message| message["markdown"].as_str().unwrap())
+        .collect();
+    assert_eq!(markdowns, vec!["m300", "m400", "m500"]);
+
+    let chat_requests: Vec<_> = hub
+        .all()
+        .into_iter()
+        .filter(|request| request.path.split('?').next() == Some("/v1/spaces/general/messages"))
+        .collect();
+    assert_eq!(
+        chat_requests.len(),
+        2,
+        "paging must stop before fetching the third page: {chat_requests:?}"
+    );
+}
+
+#[tokio::test]
 async fn export_refuses_to_overwrite_an_existing_output_and_honours_format_override() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

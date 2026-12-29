@@ -113,7 +113,17 @@ async fn list_messages(
             .list_space_messages(space_id, Some(50), before.as_deref())
             .await
             .map_err(runtime)?;
-        messages.extend(page.messages);
+        let mut reached_since_boundary = false;
+        for message in page.messages {
+            if since_ms.is_some_and(|since| message.created_at_ms < since) {
+                reached_since_boundary = true;
+                break;
+            }
+            messages.push(message);
+        }
+        if reached_since_boundary {
+            break;
+        }
         match page.next_cursor {
             Some(next) => before = Some(next),
             None => break,
@@ -121,9 +131,6 @@ async fn list_messages(
     }
     // The API page order is newest first; a summary reads chronologically.
     messages.reverse();
-    if let Some(since) = since_ms {
-        messages.retain(|message| message.created_at_ms >= since);
-    }
     Ok(messages)
 }
 
