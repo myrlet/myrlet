@@ -30,7 +30,7 @@ Hub 数据库包含 token 验证器，因此请以与在线数据根相同的谨
 
 `admin.sock`、`hub.lock`、在线 SQLite 辅助文件（`hub.sqlite-wal`、`hub.sqlite-shm`）以及保留的上传暂存文件（`.myrlet-upload-*`）不会进入归档。解压归档并对照 `manifest.json` 校验每个文件即可验证备份。 静态 `hub.yaml` 可能含密，务必保护归档。Hub 本地的 `mcp-events.key` 不在备份中，仅恢复数据库不能还原密封的回调凭据。
 
-在清理或 schema 切换前，可用 `myrlet export --space <id> [--since <ms>] --output <path.jsonl>`（或 `.md` 目标，或 `--format markdown`）以只读方式导出单个 Space 的复盘摘要。它包含 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要，绝不包含凭据或 token 材料。
+在清理或 schema 切换前，可用 `myrlet export --space <id> [--since <ms>] --output <path.jsonl>`（或 `.md` 目标，或 `--format markdown`）以只读方式导出单个 Space 的复盘摘要。它包含 Tasks、Rounds、Usage、Links、Space Chat 与 Inbox 摘要，绝不包含凭据或 token 材料。导出会通过目标旁的私有临时文件增量流式写出，并在不覆盖既有文件的前提下原子发布；使用 `--since` 时，Space Chat 分页在遇到第一条早于截止时间的消息后停止。
 
 以模式 `0600` 单独备份每个 Worker 的 `credentials.json`：
 

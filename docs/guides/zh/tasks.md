@@ -34,6 +34,8 @@ myrlet --json trigger '<task-id>' --idempotency-key release-A
 
 Schedule 是独立记录，不是草稿或 Task。全局读者可列出并查看，`owner` 或 `admin` 可创建、编辑、暂停、恢复及删除；Task 的 owner 分配不是授权边界。到期的 Schedule 会在单个事务中根据其 Task Definition 模板创建普通 Task（不设 Task owner），并记录 occurrence 身份，使重启或重复扫描不会为同一个 occurrence 创建第二个 Task。重复 Schedule 会推进到触发时间之后的第一个完整间隔；一次性 Schedule 在触发后清除其触发时间。Web UI 只对独立 Schedule 提供只读监控；创建、编辑、暂停/恢复和删除请通过 CLI 或 Owner Agent 完成。
 
+Schedule 的 Task Definition 模板不能设置 `role` 或 `handle`：两者只用于 Task 提交，Hub 会以 `400 InvalidInput` 拒绝其中任一项。
+
 ```bash
 # 从五分钟后开始，然后每 24 小时重复。
 at_ms=$(( ($(date +%s) + 300) * 1000 ))
@@ -132,7 +134,7 @@ myrlet --json submit \
 条目可以使用 Hub 上已存储的
 [Role](../../architecture/collaboration.md#roles-and-readable-handles) 提供默认值、设置可读
 `handle`，并用 `dependsOn`（`finished`）或 `dependsOnIdle`（`idle`）声明 bundle 内依赖。
-依赖值可以是同一文件内的 `clientRef` 或 `@handle`：
+bundle 内的 `parentTaskId` 与依赖值可以是同一文件内的 `clientRef` 或 `@handle`：
 
 ```yaml
 tasks:
@@ -174,8 +176,9 @@ myrlet import --file release.yaml --var version=1.4.0 --dry-run
 ```
 
 `--var` 可重复使用，并替换字符串值中的 `{key}` 和 `{{key}}`。缺少变量时，命令会在提交前
-停止。实际导入时，CLI 会把前置任务排在依赖任务之前，拒绝未解析的本地引用和环，并原子地
-发送 Bundle：
+停止。在 `--dry-run` 与实际导入中，CLI 都会把 bundle 内的父任务和前置任务排在子任务或依赖
+方之前，并拒绝未解析的本地引用、解析后重复的依赖、以自身为父任务的情况，以及父级或依赖
+环。实际导入随后会原子地发送 Bundle：
 
 ```bash
 myrlet --json import --file release.yaml \

@@ -34,6 +34,8 @@ Drafts release only through an explicit `trigger`. No successor Draft is created
 
 Schedules are standalone records, not Drafts or Tasks. Global readers can list and inspect them; `owner` or `admin` can create, edit, pause, resume and delete them; Task owner assignment is not an authorization boundary. A due Schedule transactionally creates a normal Task from its Task Definition template (with no Task owner assignment) and records the occurrence identity so restart or duplicate scans cannot create a second Task for one occurrence. A repeating Schedule advances to the first whole interval after the firing time; a one-shot Schedule clears its trigger after firing. The Web UI only monitors standalone Schedules read-only; create, edit, pause/resume, and delete them through the CLI or an Owner Agent.
 
+A Schedule’s Task Definition template cannot set `role` or `handle`: both apply only to Task submission, and the Hub rejects either with `400 InvalidInput`.
+
 ```bash
 # Start five minutes from now, then repeat every 24 hours.
 at_ms=$(( ($(date +%s) + 300) * 1000 ))
@@ -132,8 +134,8 @@ Put reusable project conventions in the Space Prompt, and instruct Harnesses to 
 (`.yaml`/`.yml`). Entries may use a stored
 [Role](../architecture/collaboration.md#roles-and-readable-handles) for defaults, set a readable
 `handle`, and declare bundle-local dependencies with `dependsOn` (`finished`) or
-`dependsOnIdle` (`idle`). A dependency value is either a `clientRef` or `@handle` from the same
-file:
+`dependsOnIdle` (`idle`). Bundle-local `parentTaskId` and dependency values use a `clientRef` or
+`@handle` from the same file:
 
 ```yaml
 tasks:
@@ -175,8 +177,10 @@ myrlet import --file release.yaml --var version=1.4.0 --dry-run
 ```
 
 `--var` is repeatable and replaces `{key}` and `{{key}}` in string values. A missing variable
-stops the command before submission. During a real import, the CLI orders prerequisites before
-dependents, rejects unresolved local references and cycles, and sends the Bundle atomically:
+stops the command before submission. During both `--dry-run` and real import, the CLI orders
+bundle-local parents and prerequisites before dependents and rejects unresolved local references,
+duplicate resolved dependencies, self-parenting, and parent or dependency cycles. A real import
+then sends the Bundle atomically:
 
 ```bash
 myrlet --json import --file release.yaml \

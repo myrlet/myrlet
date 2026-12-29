@@ -30,7 +30,7 @@ On the Hub host as the OS administrator, run `myrlet backup --local --output <pa
 
 `admin.sock`, `hub.lock`, live SQLite sidecars (`hub.sqlite-wal`, `hub.sqlite-shm`), and reserved in-progress upload staging files (`.myrlet-upload-*`) are not archived. Verify a backup by extracting it and checking every file against `manifest.json`. Protect the archive: static `hub.yaml` can contain secrets. The Hub-local `mcp-events.key` is excluded, so restoring the database alone cannot recover sealed callback credentials.
 
-Before a cleanup or schema cutover, export one Space as a read-only retrospective summary with `myrlet export --space <id> [--since <ms>] --output <path.jsonl>` (or a `.md` destination, or `--format markdown`). It includes Tasks, Rounds, Usage, Links, Space Chat, and the Inbox summary and never includes credentials or token material.
+Before a cleanup or schema cutover, export one Space as a read-only retrospective summary with `myrlet export --space <id> [--since <ms>] --output <path.jsonl>` (or a `.md` destination, or `--format markdown`). It includes Tasks, Rounds, Usage, Links, Space Chat, and the Inbox summary and never includes credentials or token material. Export streams records incrementally through private temporary files beside the destination and publishes atomically without overwriting an existing file; with `--since`, Space Chat pagination stops at the first message older than the cutoff.
 
 Back up each Worker's `credentials.json` separately with mode `0600`:
 
