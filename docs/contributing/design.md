@@ -68,13 +68,13 @@ Keep Task, Claim, Execution, and Session distinct. Explain `held` with blocking 
 
 - **Appearance**: exactly two visual themes — **light** and **dark** — selected by **System** (default, follows `prefers-color-scheme`), **Light**, or **Dark**. `useAppearance` writes the resolved value to `<html data-theme>` and persists the selected preference in `myrlet.theme`.
 - **Brand**: `BrandMark` (the ant collaboration silhouette) paints with `currentColor`; `public/favicon.svg` mirrors the same path and swaps ink to `prefers-color-scheme`.
-- **Fact wording**: Single formatting source for Task status (`Draft`, `Held`, `Queued`, `Starting`, `Running`, `Idle`, `Closing`, `Finished`, `Cancelled`), Claim milestones, Round outcomes, and Progress provenance.
+- **Fact wording**: Single formatting source for Task status (`Draft`, `Held`, `Queued`, `Starting`, `Running`, `Idle`, `Closing`, `Finished`, `Failed`, `Cancelled`), Claim milestones, Round outcomes, and Progress provenance.
 - **Spacing and controls**: Use the shared `--space-*` scale and the `--control-compact` /
   `--control-default` sizes in `tokens.css`; dense rows stay within `28–38px`.
 - **Typography**: System sans and monospace, with usage defined under Typography and visual craft.
 - **Motion**: Use `--duration-fast` / `--duration-base`; see Motion below.
 - **Storage**: keep persisted view state non-sensitive. The current UI uses `localStorage` for `myrlet.theme`, `myrlet.atlas.positions`, `myrlet.lastSpace` and `myrlet.lastView`. These preferences can outlive a login on the same origin. `sessionStorage` temporarily holds selected route parameters (including Space, Task and message identifiers) for return after login; the UI consumes and removes that entry. Treat identifiers as visible to users of the same browser profile. The Web login credential and HttpOnly session do not belong in JavaScript state or web storage. **Never** store bearer tokens in `localStorage`, `sessionStorage`, URLs, or packaged assets.
-- **Controls**: no native `<select>` anywhere. Segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry every choice.
+- **Controls**: segmented controls (`.mode-switch`, `.theme-segment`), pills, and buttons carry most choices; the Activity filter and Space Chat participant filter use styled native `<select>` controls (`.activity-filter-select`, `.chat-participant-select`).
 
 ### 3. Shared Visual and Interaction Rules
 
@@ -209,7 +209,7 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 - `App` composes authentication and the workspace. `useHub` and its hooks own transport, Snapshot, SSE, permissions and request lifetimes. `useTaskDetail` owns the active request target and response fencing. `useWorkspaceStore` owns shared navigation, the canvas highlight and one top-level surface. `useWorkspaceNavigation` pairs reading actions with detail requests. Keep local interactions in React and release workspace caches and navigation on unmount.
 - Prefer Snapshot fields. Supplement visible cards only for missing facts, reuse selected records and tree reads, and reconcile in-flight requests by task ID and version. Keep cancellation and concurrency limits in the data hooks. Context distributes the resulting projections.
 - Views consume hooks and pure `src/model/` projections. Models can use protocol types and pure utilities. Keep React, network requests and component imports out of models. The Atlas owns viewport, gestures and saved positions. Split graph calculations, layout and rendering by responsibility. Prefer existing mechanisms over speculative wrappers or new frameworks. The Web build checks import direction with `check-imports.mjs`.
-- `styles/tokens.css` owns shared tokens. `styles/tailwind.css` maps semantic utilities to those tokens and `styles/app.css` layers legacy styles below utilities. Keep tests beside their feature. See [Frontend test boundary](web-tests.md).
+- `styles/tokens.css` owns shared tokens and `styles/tailwind.css` maps semantic utilities to those tokens and declares the cascade layer order. `styles/app.css` imports the shared token, base, component, and reduced-motion layers; feature styles live beside their components and are imported there. Keep tests beside their feature. See [Frontend test boundary](web-tests.md).
 
 ### 6. Verification
 

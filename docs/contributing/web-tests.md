@@ -1,6 +1,7 @@
 # Frontend test boundary
 
-Run `npm --prefix apps/web test` from the repository root for the active Vitest suite
+Run `npm --prefix apps/web test` from the repository root. It runs the browser-independent
+geometry harness unit suite (`geometry/suite.test.mjs`) and then the active Vitest suite
 (`src/**/*.{test,spec}.{ts,tsx}` under `apps/web/`). CI runs it on the Web path.
 The separate browser geometry check below is opt-in, not another Vitest suite.
 

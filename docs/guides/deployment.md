@@ -2,7 +2,7 @@
 
 By the end of this guide you will have a Hub running and at least one Worker enrolled, approved, and connected, using either the published images or a source build. The sections below cover the data root, native startup, Worker enrollment and approval, TLS, and container layouts. For a first local run, start with [Getting started](getting-started.md); for backup, restore, and upgrades, see [Backup and recovery](backup-and-recovery.md).
 
-Myrlet ships three binaries — `hub`, `worker`, and `myrlet` — or the equivalent published images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
+Myrlet ships four binaries — `hub`, `worker`, `myrlet-shim`, and `myrlet` — or the equivalent published images (`ghcr.io/myrlet/{hub,worker,myrlet}`). The Hub and the all-in-one image serve the built-in Web UI from the same origin.
 
 ## Data root
 
@@ -124,8 +124,8 @@ The repository-root [`Dockerfile`](../../Dockerfile) is a multi-stage build matc
 | Target | Image | Entrypoint |
 | --- | --- | --- |
 | `hub` | `ghcr.io/myrlet/hub` | `hub` (Hub with the embedded Web UI; bundles `myrlet` for in-container administration) |
-| `worker` | `ghcr.io/myrlet/worker` | `worker` (Worker only; bundles `myrlet` for Harnesses inside the container) |
-| `myrlet` | `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, Web UI, and an auto-paired local Worker |
+| `worker` | `ghcr.io/myrlet/worker` | `worker` (Worker only; bundles `myrlet-shim` for per-Task interactive Harness control and `myrlet` for Harnesses inside the container) |
+| `myrlet` | `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, Web UI, an auto-paired local Worker, `myrlet-shim`, and `myrlet` |
 
 Every push to `main` publishes the `edge` and `sha-*` tags; a `v*` tag additionally publishes `latest` and the semver tag. Pull the images directly:
 
@@ -215,6 +215,6 @@ Approve the ID printed by `pair` and verify `myrlet --json list workers` shows i
 
 ### Readiness and health
 
-`GET /v1/health` is the unauthenticated liveness probe used by container health checks. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
+`GET /v1/health` is the unauthenticated liveness probe used by container health checks. It returns `{ status, version?, revision? }`: `status` is `"ok"`, `version` is the Hub package version, and `revision` is the embedded Git revision when built from a checkout. Scheduling readiness is separate: a Worker appears in `GET /v1/workers` with `online: true` and `approval: "approved"`. A pending Worker is healthy but claims nothing. See [Operations](operations.md) for monitoring.
 
 The unified [CI workflow](../../.github/workflows/ci.yml) publishes images on `main` (tags `edge` and `sha-*`) and on `v*` tags (`latest` and semver). It also publishes rolling Edge binaries from `main` when shipped binary inputs change. Pull requests build without pushing to verify the Dockerfile. Keep Hub and Workers on the same tag or digest.

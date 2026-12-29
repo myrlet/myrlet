@@ -46,8 +46,8 @@ The Space catalog is Hub data, not Worker inventory. A Worker credential sees on
 
 | Method & Path | Authorization | Purpose |
 | --- | --- | --- |
-| `GET /v1/spaces` | Global readers; Worker | Global readers receive the whole catalog, id-ordered. A Worker receives only Spaces where it holds `read` or higher (`general` for an approved Worker). |
-| `GET /v1/spaces/{id}` | Global readers; Worker with `read` | One catalog entry. A Worker without `read` receives `404 NotFound`. |
+| `GET /v1/spaces` | Global readers; Worker | Global readers receive `{ spaces: [Space] }`, id-ordered. A Worker receives only Spaces where it holds `read` or higher (`general` for an approved Worker). |
+| `GET /v1/spaces/{id}` | Global readers; Worker with `read` | One `Space` object. A Worker without `read` receives `404 NotFound`. |
 | `POST /v1/spaces` | Admin only | Create `{ id, name }`; duplicate id is `409 SpaceExists`. |
 | `PATCH /v1/spaces/{id}` | Admin only | Update a present `name`. |
 | `DELETE /v1/spaces/{id}` | Admin only | Delete an unreferenced Space and its grants and Space Prompt. `general` returns `409 SpaceProtected`; a referenced Space returns `409 SpaceInUse`. |

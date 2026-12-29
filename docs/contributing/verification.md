@@ -78,7 +78,7 @@ Start with the suite that crosses the boundary you changed. The [local build ste
 | The CLI submits a Task, a Worker claims it, and the Worker opens Rounds and reports per-Round Progress, the Task Result, and settlement | [Cross-process scenarios](../../apps/hub/tests/e2e_resilience/), including [the process fixture](../../apps/hub/tests/e2e_resilience/e2e_process.rs) |
 | Hub HTTP/WSS authorization, connection fencing, Activity, ordered lifecycle reports, or SSE invalidation | [Hub API tests](../../apps/hub/tests/api/) |
 | A Worker reconnects, recovers after a restart, or retries an unacknowledged lifecycle report | [Worker runtime tests](../../apps/worker/tests/runtime/) |
-| An adapter interprets Harness output or a local Task record and Round progress survive recovery | [Worker core](../../crates/worker/src/activity/) and [Worker integration tests](../../crates/worker/tests/) |
+| An adapter interprets Harness output or a local Task record and Round progress survive recovery | [Worker harness adapters](../../crates/worker/src/harness/), [Activity tail](../../crates/worker/src/activity/), and [Worker integration tests](../../crates/worker/tests/) |
 | A state transition, Round boundary, or ownership check commits atomically | [Store tests](../../crates/store/tests/) |
 | Native Harness interaction, fresh native Session launch, or recovery against the installed Pi, Claude Code, or Codex | [Real-Harness acceptance](#real-harness-acceptance) (opt-in) |
 

@@ -36,7 +36,7 @@ Binary names (`hub`, `worker`, `myrlet-shim`, `myrlet`) map 1:1 to the [`Dockerf
 | --- | --- |
 | `ghcr.io/myrlet/hub` | Hub plus the built-in Web UI, and `myrlet` for in-container administration. |
 | `ghcr.io/myrlet/worker` | Worker only, plus `myrlet-shim` for per-Task interactive Harness control and `myrlet` for Harnesses running inside the container. |
-| `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, built-in Web UI, an auto-paired local Worker, and `myrlet-shim`. |
+| `ghcr.io/myrlet/myrlet` | All-in-one local/homelab image: Hub, built-in Web UI, an auto-paired local Worker, `myrlet-shim`, and `myrlet` for in-container CLI use. |
 
 `myrlet-shim` is a standalone lightweight per-Task shim executable with no Hub, WSS, HTTP, or SQLite client. A Worker prefers a sibling or `PATH` `myrlet-shim` and falls back to its internal `worker shim` subcommand; the shim protocol and fallback rule are owned by [Worker protocol — Worker local state, control socket, and shutdown](worker-protocol.md#worker-local-state-control-socket-and-shutdown).
 

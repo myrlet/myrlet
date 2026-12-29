@@ -23,7 +23,7 @@ This walkthrough uses **two data roots**: the Hub and Worker share one (`$HOME/.
 
 ## 1. Build the binaries and Web UI
 
-**Goal:** release binaries for the Hub, Worker, and CLI in `$REPO/target/release/`.
+**Goal:** release binaries for the Hub, Worker, `myrlet-shim`, and CLI in `$REPO/target/release/`.
 
 The Hub embeds the browser application at compile time, and every command below runs a release binary. From the repository root:
 
