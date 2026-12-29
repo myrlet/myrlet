@@ -581,14 +581,25 @@ async fn event_resume_query_is_validated() {
         assert_eq!(body["error"], "InvalidInput", "{query}: {body}");
         assert_eq!(body["param"], param, "{query}: {body}");
     }
-    let response = reqwest::Client::new()
-        .get(format!("{}/v1/events?after_event=1", hub.base))
-        .bearer_auth(ADMIN)
-        .header("last-event-id", "1")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status().as_u16(), 400);
-    let body: Value = response.json().await.unwrap();
-    assert_eq!(body["param"], "Last-Event-ID");
+    for path in ["/v1/events", "/v1/events?after_event=1"] {
+        let response = reqwest::Client::new()
+            .get(format!("{}{path}", hub.base))
+            .bearer_auth(ADMIN)
+            .header("last-event-id", "1")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 400, "{path}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["error"], "InvalidInput", "{path}: {body}");
+        assert_eq!(body["param"], "Last-Event-ID", "{path}: {body}");
+        assert!(
+            body["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("after_event")),
+            "{path}: {body}"
+        );
+    }
 }
+
+mod replay;
