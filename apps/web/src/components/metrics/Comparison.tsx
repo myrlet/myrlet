@@ -1,8 +1,9 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { formatCount, formatDurationMs } from "../../format";
+import { formatCount, formatDuration, formatDurationMs } from "../../format";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
-export const duration = (n: number) => formatDurationMs(n) ?? "—";
+// Keep sub-second precision on short stages; round once before splitting minutes.
+export const duration = (n: number) => n >= 10_000 ? formatDuration(0, n) : formatDurationMs(n) ?? "—";
 export const percent = (n: number | null) => n == null ? "—" : `${Number((n * 100).toFixed(2))}%`;
 export const count = (n: number | null) => n == null ? "—" : formatCount(Math.round(n * 100) / 100);
 export const milliseconds = (n: number | null) => n == null ? "—" : `${formatCount(n)} ms`;
@@ -47,7 +48,8 @@ export function Comparison({ label, columns, rows, children }: {
   return <div className="metrics-split">
     <div>
       <div role="group" aria-label={label} className="metrics-chart" data-columns={columns.length}
-        onKeyDown={e => navigate(e, ".metrics-row")} onMouseLeave={() => setPreview(undefined)}>
+        onKeyDown={e => navigate(e, ".metrics-row")}
+        onMouseLeave={e => setPreview(e.currentTarget.contains(document.activeElement) ? stop : undefined)}>
         <div className="metrics-head" aria-hidden>
           <span>{label}</span>
           {columns.map(c => <span key={c.label}>{c.label}</span>)}
@@ -72,14 +74,14 @@ export function Comparison({ label, columns, rows, children }: {
         ))}
       </div>
       {children}
-      {selected?.records && <section className="metrics-records" aria-label="Selected records">
-        <h3>{selected.name} · {selected.note}</h3>{selected.records()}
-      </section>}
     </div>
     <aside className="metrics-readout" aria-label="Metric readout" aria-live="polite">
       <h3>{current.name}</h3><p>{current.note}</p>
       <dl>{current.facts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
       <p>{current.records ? "Select a row to inspect records below." : "Select a row to pin its reading."}</p>
     </aside>
+    {selected?.records && <section className="metrics-records" aria-label="Selected records">
+      <h3>{selected.name} · {selected.note}</h3>{selected.records()}
+    </section>}
   </div>;
 }

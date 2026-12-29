@@ -10,6 +10,7 @@
 }
 .metrics-bench.bench-dialog:has(> p.metrics-body) { width: min(94vw, 480px); height: fit-content; }
 .metrics-bench .bench-bar { grid-template-columns: minmax(0, 1fr) auto; min-height: calc(2 * var(--space-6)); }
+.metrics-bench .bench-bar button:disabled { opacity: .7; }
 .metrics-bench .bench-nav > span { color: var(--text-secondary); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .metrics-bench .bench-nav svg { flex: none; }
 .metrics-bench :is(h1,h2,h3) { font-weight: 600; line-height: 1.35; margin: 0; }
@@ -31,7 +32,7 @@
 .metrics-body .metrics-scope { margin: 0; font-size: var(--type-fact); }
 .metrics-body p[role=status] { color: var(--text-primary); font-weight: 500; }
 .metrics-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 25%); margin-top: var(--space-4); gap: var(--space-5); align-items: start; }
-.metrics-readout { padding: var(--space-4); background: var(--bg-well); position: sticky; top: 0; }
+.metrics-readout { padding: var(--space-4); background: var(--bg-well); position: sticky; top: 0; grid-area: 1 / 2 / span 2; }
 .metrics-readout dl { margin: var(--space-3) 0; }
 .metrics-readout dl > div, .metrics-records > div, .metrics-outcome {
   display: flex; align-items: center; gap: var(--space-2); min-height: var(--surface-row-height);
@@ -66,7 +67,6 @@
 .metrics-plot [role=slider] { cursor: crosshair; }
 .metrics-plot [role=slider]:focus-visible { outline: 2px solid var(--selection-ring); }
 .metrics-plot p { font: var(--type-fact) var(--font-mono); }
-.metrics-records { margin-top: var(--space-4); }
 .metrics-records > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
 .metrics-records > div > span:last-child { grid-column-end: -1; }
 .metrics-legend, .metrics-summary { display: flex; align-items: center; gap: var(--space-2) var(--space-4); flex-wrap: wrap; margin-block: var(--space-4); }
@@ -90,11 +90,12 @@
     grid-template-columns: minmax(0, 4fr) repeat(4, minmax(0, 1fr));
     padding-block: var(--space-1); min-height: var(--workbench-row-min);
   }
-  .metrics-name:has(.metrics-stack) { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.2fr); align-items: center; }
+  .metrics-name:has(.metrics-stack) { display: grid; grid-template-columns: minmax(0, 1fr) 5ch minmax(0, 1.2fr); align-items: center; }
+  .metrics-name:has(.metrics-stack) > span { text-align: right; }
 }
 @media (max-width: 1024px) {
   .metrics-split { grid-template-columns: minmax(0, 1fr); }
-  .metrics-readout { position: static; }
+  .metrics-readout { position: static; grid-area: auto; }
   .metrics-readout dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); }
   .metrics-body { padding: var(--space-3); }
 }
@@ -103,7 +104,11 @@
   .metrics-tabs.bench-modes { padding: 0; justify-content: space-evenly; }
   .metrics-tabs.bench-modes button { padding-inline: var(--space-1); font-size: var(--type-fact); }
   .metrics-tabs button svg, .metrics-head { display: none; }
-  .metrics-row { grid-template-columns: repeat(var(--metric-columns), minmax(0, 1fr)); gap: var(--space-2); padding-inline: var(--space-1); }
+  .metrics-row { grid-template-columns: repeat(var(--metric-columns), minmax(0, 1fr)); align-items: start; gap: var(--space-2); padding-inline: var(--space-1); }
+  /* Keep seven-digit per-task token means and their decimals together. */
+  .metrics-chart[data-columns="4"]:has(.metrics-value svg) .metrics-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) minmax(0, 1.4fr) minmax(0, 1fr);
+  }
   .metrics-name { grid-column: 1 / -1; }
   .metrics-row .metrics-value, .metrics-records > div > span { margin: 0; text-align: left; }
   .metrics-value > span { position: static; clip-path: none; display: block; font-family: var(--font-sans); color: var(--text-secondary); }

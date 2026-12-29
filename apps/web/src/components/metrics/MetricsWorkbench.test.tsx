@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HubClient } from "../../api/client";
@@ -16,7 +16,7 @@ const task = makeSnapshot("sample", { status: "finished", finishedAtMs: 50,
 function setup() {
   const client = new HubClient({ baseUrl: "" });
   const fetch = vi.fn(async () => Response.json({ spaceId: "general", generatedAtMs: 12345, tasks: { total: 1 },
-    rounds: { total: 2, durationMs: { median: 10 } }, tokens: { cacheHitRate: .5 } }));
+    rounds: { total: 2, durationMs: { median: 599_800 } }, tokens: { cacheHitRate: .5 } }));
   vi.stubGlobal("fetch", fetch);
   const detail = makeTaskRecord(task.id, { ...task, claimedAtMs: 10 });
   detail.task.role = "dev";
@@ -53,12 +53,17 @@ it("only reads the chosen Space on open, follows round pages and restores focus 
   opener.focus();
   fireEvent.click(opener);
   await screen.findByText("Time to finish");
+  expect(screen.getByText(/10m round P50/)).toBeVisible();
   expect(read).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/v1/stats/usage?spaceId=general"), expect.anything());
   expect(messages).toHaveBeenCalledWith("general", null, expect.any(AbortSignal), 50);
   expect(rounds).toHaveBeenLastCalledWith("sample", 1, 100, expect.any(AbortSignal));
   const dev = screen.getByRole("button", { name: /dev n=1/ });
-  fireEvent.mouseEnter(dev);
+  const chart = screen.getByRole("group");
+  act(() => dev.focus());
+  fireEvent.mouseEnter(within(chart).getByRole("button", { name: /All roles/ }));
+  expect(screen.getByRole("complementary")).toHaveTextContent("All roles");
+  fireEvent.mouseLeave(chart);
   expect(screen.getByRole("complementary")).toHaveTextContent("dev");
   fireEvent.click(dev);
   expect(screen.getByText("sample")).toBeVisible();
@@ -68,6 +73,29 @@ it("only reads the chosen Space on open, follows round pages and restores focus 
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   await waitFor(() => expect(opener).toHaveFocus());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("does not announce a refresh while the first empty Space read is pending", async () => {
+  const { client, messages } = setup();
+  const pending = deferred<Awaited<ReturnType<typeof client.listSpaceMessages>>>();
+  messages.mockReturnValue(pending.promise);
+  render(<Harness client={client} tasks={[]} />);
+  fireEvent.click(trigger());
+  await screen.findByText(/Space totals/);
+  expect(screen.getByText(/Loading task timings/)).toBeVisible();
+  expect(screen.queryByText(/previous readings/)).toBeNull();
+  pending.resolve({ messages: [], nextCursor: null });
+  expect(await screen.findByText(/No sampled tasks available/)).toBeVisible();
+});
+
+it("keeps the snapshot role on partial detail reads", async () => {
+  const { client, read } = setup();
+  read.mockRejectedValue(new Error());
+  render(<Harness client={client} tasks={[{ ...task, role: "dev-codex" }]} />);
+  fireEvent.click(trigger());
+  await screen.findByText(/Partial reads/);
+  fireEvent.click(screen.getByRole("tab", { name: "Efficiency" }));
+  expect(within(screen.getByRole("group")).getByText("dev-codex")).toBeVisible();
 });
 
 it("does not query all Spaces on a global canvas", async () => {

@@ -16,7 +16,7 @@ export default function MetricsWorkbench({ client, stale, ...source }: Sample & 
   const [tab, setTab] = useState<string>(tabs[0][0]);
   const { model, usage, capacity, messages, partial, analyzed, loaded, missing, loading, truncated, refresh } = useMetrics(client, source);
   const measured = model.measuredRounds;
-  const pending = loading && missing == null;
+  const pending = loading && (missing == null || usage === undefined || messages === undefined);
   const header = <PanelHeader actions={source.spaceId && <IconButton label="Refresh metrics" title="Refresh metrics"
     disabled={loading || !client} onClick={refresh}><RefreshCw size={15} aria-hidden /></IconButton>}>
     <div className="bench-nav"><ChartColumn size={17} aria-hidden /><h1>Metrics</h1><span>{source.spaceId}</span></div>

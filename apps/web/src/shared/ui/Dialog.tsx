@@ -70,7 +70,8 @@ export function Dialog({
             const resolved = resolveFinalFocus?.();
             if (resolved?.isConnected) return resolved;
             const source = opener.current;
-            if (source?.isConnected && !source.closest('[role="menu"]') && !source.matches(":disabled")) {
+            if (source?.isConnected && source.checkVisibility?.() !== false &&
+                !source.closest('[role="menu"]') && !source.matches(":disabled")) {
               return source;
             }
             return returnFocus?.current ?? true;

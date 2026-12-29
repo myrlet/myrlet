@@ -98,18 +98,20 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   const focusTaskOnCanvas = (id: string) => {
     setHistoryOpen(false);
     locateTask(id);
-    setFlyToTaskId(id);
+    // A changed location already schedules a Topology flight above. Enqueuing
+    // it twice can overwrite the completion reset and swallow the next locate.
+    if (projection === "workers") finishFlight(id);
+    else if (id === located) setFlyToTaskId(id);
   };
-  // Focus only after the atlas has revealed a potentially collapsed group.
-  const finishFlight = () => {
-    if (!flyToTaskId) return;
+  // Worker lanes reveal selection directly; the atlas first expands collapsed groups.
+  const finishFlight = (target = flyToTaskId) => {
+    if (!target) return;
     setFlyToTaskId(null);
     requestAnimationFrame(() => {
       const { surface, locatedTaskId } = useWorkspaceStore.getState();
-      if ((surface && surface.kind !== "chat") || locatedTaskId !== flyToTaskId) return;
-      const id = CSS.escape(flyToTaskId);
+      if ((surface && surface.kind !== "chat") || locatedTaskId !== target) return;
       const card = workspaceRef.current?.querySelector<HTMLElement>(
-        `.atlas-node[data-task-id="${id}"] .triage-open, .atlas-compact-row[data-task-id="${id}"] .atlas-compact-select`,
+        `[data-task-id="${CSS.escape(target)}"] :is(.triage-open, .atlas-compact-select, .slot-open, .staging-row-btn)`,
       );
       card?.focus({ preventScroll: true });
       if (card?.classList.contains("atlas-compact-select")) card.scrollIntoView?.({ block: "nearest" });
