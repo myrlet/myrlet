@@ -225,23 +225,11 @@ impl DirHandle {
     }
 
     /// Rename one child of this directory to one child of `destination`.
-    pub(super) fn rename_to(
-        &self,
-        name: &OsStr,
-        destination: &DirHandle,
-        new_name: &OsStr,
-    ) -> io::Result<()> {
-        let source_name = name_cstring(name)?;
-        let destination_name = name_cstring(new_name)?;
-        // SAFETY: both directory descriptors are live and both C strings are NUL-terminated.
-        let result = unsafe {
-            libc::renameat(
-                self.fd(),
-                source_name.as_ptr(),
-                destination.fd(),
-                destination_name.as_ptr(),
-            )
-        };
+    pub(super) fn rename_to(&self, name: &OsStr, destination: &DirHandle) -> io::Result<()> {
+        let name = name_cstring(name)?;
+        // SAFETY: both directory descriptors are live and the name is NUL-terminated.
+        let result =
+            unsafe { libc::renameat(self.fd(), name.as_ptr(), destination.fd(), name.as_ptr()) };
         if result != 0 {
             return Err(io::Error::last_os_error());
         }
@@ -256,10 +244,8 @@ impl DirHandle {
             for child_name in child.read_names()? {
                 child.remove_entry_recursive(&child_name)?;
             }
-            self.unlink(name, true)
-        } else {
-            self.unlink(name, false)
         }
+        self.unlink(name, stat.is_dir)
     }
 
     /// Give every descendant of this directory the requested owner and group.
@@ -328,31 +314,22 @@ impl DirHandle {
         }
         Ok(())
     }
-
-    fn unlink_dir(&self, name: &OsStr) -> io::Result<()> {
-        self.unlink(name, true)
-    }
 }
 
 /// A uniquely named temporary child directory whose cleanup is descriptor-relative.
-pub(super) struct TempDirHandle {
-    parent: DirHandle,
+pub(super) struct TempDirHandle<'parent> {
+    cleanup_parent: Option<&'parent DirHandle>,
     name: OsString,
     dir: DirHandle,
-    preserved: bool,
-    cleaned: bool,
 }
 
-impl TempDirHandle {
-    pub(super) fn create(parent: &DirHandle, prefix: &str) -> io::Result<Self> {
-        let parent_clone = parent.reopen()?;
+impl<'parent> TempDirHandle<'parent> {
+    pub(super) fn create(parent: &'parent DirHandle, prefix: &str) -> io::Result<Self> {
         let (dir, name) = parent.create_child_temp_dir(prefix)?;
         Ok(Self {
-            parent: parent_clone,
+            cleanup_parent: Some(parent),
             name,
             dir,
-            preserved: false,
-            cleaned: false,
         })
     }
 
@@ -366,38 +343,35 @@ impl TempDirHandle {
 
     /// Remove all remaining contents and the directory entry if it still names this handle.
     pub(super) fn cleanup(&mut self) -> io::Result<()> {
-        if self.preserved || self.cleaned {
+        let Some(parent) = self.cleanup_parent else {
             return Ok(());
-        }
+        };
         for name in self.dir.read_names()? {
             self.dir.remove_entry_recursive(&name)?;
         }
         let dir_meta = self.dir.metadata()?;
-        match self.parent.entry_stat(&self.name) {
-            Ok(entry) => {
-                if entry.dev == dir_meta.dev() && entry.ino == dir_meta.ino() {
-                    self.parent.unlink_dir(&self.name)?;
-                }
+        match parent.entry_stat(&self.name) {
+            Ok(entry) if entry.dev == dir_meta.dev() && entry.ino == dir_meta.ino() => {
+                parent.unlink(&self.name, true)?;
             }
+            Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        self.cleaned = true;
+        self.cleanup_parent = None;
         Ok(())
     }
 
     /// Keep the directory in place and return its name, disarming cleanup.
     pub(super) fn preserve(mut self) -> OsString {
-        self.preserved = true;
-        self.name.clone()
+        self.cleanup_parent = None;
+        std::mem::take(&mut self.name)
     }
 }
 
-impl Drop for TempDirHandle {
+impl Drop for TempDirHandle<'_> {
     fn drop(&mut self) {
-        if !self.preserved && !self.cleaned {
-            let _ = self.cleanup();
-        }
+        let _ = self.cleanup();
     }
 }
 
@@ -483,16 +457,44 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repeated_enumeration_starts_from_the_beginning() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("alpha"), b"a").unwrap();
-        std::fs::write(root.path().join("beta"), b"b").unwrap();
-        let handle = DirHandle::open(root.path()).unwrap();
-        let mut first = handle.read_names().unwrap();
-        let mut second = handle.read_names().unwrap();
+    fn cleanup_leaves_a_replacement_directory_in_place() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let parent = DirHandle::open(root.path())?;
+        let mut temp = TempDirHandle::create(&parent, "stage-")?;
+        let path = root.path().join(temp.name());
+        std::fs::write(path.join("staged"), b"data")?;
+        std::fs::rename(&path, root.path().join("moved"))?;
+        std::fs::create_dir(&path)?;
+        temp.cleanup()?;
+        assert!(temp.dir().read_names()?.is_empty());
+        drop(temp);
+        assert!(path.is_dir());
+        Ok(())
+    }
+
+    #[test]
+    fn preserve_keeps_backup_contents_after_drop() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let parent = DirHandle::open(root.path())?;
+        let temp = TempDirHandle::create(&parent, "backup-")?;
+        std::fs::write(root.path().join(temp.name()).join("old"), b"data")?;
+        let backup = root.path().join(temp.preserve());
+        assert_eq!(std::fs::read(backup.join("old"))?, b"data");
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_enumeration_starts_from_the_beginning() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        std::fs::write(root.path().join("alpha"), b"a")?;
+        std::fs::write(root.path().join("beta"), b"b")?;
+        let handle = DirHandle::open(root.path())?;
+        let mut first = handle.read_names()?;
+        let mut second = handle.read_names()?;
         first.sort();
         second.sort();
         assert_eq!(first, second);
         assert_eq!(first.len(), 2);
+        Ok(())
     }
 }

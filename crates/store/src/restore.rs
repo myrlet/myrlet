@@ -325,7 +325,7 @@ fn swap_into_target(
             if name == HUB_LOCK_NAME {
                 continue;
             }
-            target_dir.rename_to(&name, backup_dir, &name)?;
+            target_dir.rename_to(&name, backup_dir)?;
             moved_old += 1;
             if fail_point.after_old_moved == Some(moved_old) {
                 return Err(injected_failure());
@@ -337,18 +337,18 @@ fn swap_into_target(
             return Err(injected_failure());
         }
         lock.verify(target_dir)?;
-        if !force {
-            let current_names = target_dir.read_names()?;
-            if current_names.iter().any(|name| name != HUB_LOCK_NAME) {
-                return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf()));
-            }
+        if !force && has_non_lock_entries(target_dir)? {
+            return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf()));
         }
-        let staging_names = staging_dir.read_names()?;
-        for name in staging_names {
-            if !force && target_dir.entry_stat(&name).is_ok() {
-                return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf()));
+        for name in staging_dir.read_names()? {
+            if !force {
+                match target_dir.entry_stat(&name) {
+                    Ok(_) => return Err(RestoreError::TargetNotEmpty(target_path.to_path_buf())),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
             }
-            staging_dir.rename_to(&name, target_dir, &name)?;
+            staging_dir.rename_to(&name, target_dir)?;
             installed.push(name);
             if fail_point.after_installed == Some(installed.len()) {
                 return Err(injected_failure());
@@ -392,10 +392,8 @@ fn rollback_swap(
         }
     }
     for name in backup_dir.read_names()? {
-        if let Err(error) = backup_dir.rename_to(&name, target_dir, &name) {
-            if first_error.is_none() {
-                first_error = Some(error);
-            }
+        if let Err(error) = backup_dir.rename_to(&name, target_dir) {
+            first_error.get_or_insert(error);
         }
     }
     target_dir.sync_all()?;
@@ -411,16 +409,17 @@ fn injected_failure() -> RestoreError {
 }
 
 #[test]
-fn replacing_an_ancestor_invalidates_the_verified_target() {
-    let root = tempfile::tempdir().unwrap();
+fn replacing_an_ancestor_invalidates_the_verified_target() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
     let parent = root.path().join("parent");
     let target = parent.join("target");
-    fs::create_dir_all(&target).unwrap();
-    let expected = fs::metadata(&target).unwrap();
-    fs::rename(&parent, root.path().join("previous")).unwrap();
-    fs::create_dir_all(&target).unwrap();
+    fs::create_dir_all(&target)?;
+    let expected = fs::metadata(&target)?;
+    fs::rename(&parent, root.path().join("previous"))?;
+    fs::create_dir_all(&target)?;
     assert!(matches!(
         verify_target_identity(&target, &expected),
         Err(RestoreError::InvalidTarget(_))
     ));
+    Ok(())
 }

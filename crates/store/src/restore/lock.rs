@@ -2,7 +2,7 @@
 
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use super::fsops::{chown_fd, open_new_or_existing_lock, DirHandle};
@@ -72,7 +72,7 @@ impl TargetLock {
             chown_fd(&self.file, uid, gid)?;
         }
         self.file.set_len(0)?;
-        self.file.seek(SeekFrom::Start(0))?;
+        self.file.rewind()?;
         writeln!(self.file, "{}", std::process::id())?;
         self.verify(target)
     }
@@ -107,19 +107,23 @@ fn verify_lock_entry(target: &DirHandle, metadata: &Metadata) -> Result<(), Rest
 }
 
 #[test]
-fn replaced_lock_is_rejected_before_writing_the_pid() {
-    let root = tempfile::tempdir().unwrap();
-    let target = DirHandle::open(root.path()).unwrap();
+fn replaced_lock_is_rejected_before_writing_the_pid() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let target = DirHandle::open(root.path())?;
     let path = root.path().join(HUB_LOCK_NAME);
-    let mut file = open_new_or_existing_lock(&target, HUB_LOCK_NAME).unwrap();
-    file.write_all(b"preserve").unwrap();
-    file.try_lock().unwrap();
+    let mut file = open_new_or_existing_lock(&target, HUB_LOCK_NAME)?;
+    file.write_all(b"preserve")?;
+    file.try_lock()?;
     let old = root.path().join("previous");
-    std::fs::rename(&path, &old).unwrap();
-    std::fs::write(&path, b"replacement").unwrap();
-    let meta = file.metadata().unwrap();
+    std::fs::rename(&path, &old)?;
+    std::fs::write(&path, b"replacement")?;
+    let meta = file.metadata()?;
     let mut lock = TargetLock { file };
-    assert!(lock.write_pid(&target, meta.uid(), meta.gid()).is_err());
-    assert_eq!(std::fs::read(old).unwrap(), b"preserve");
-    assert_eq!(std::fs::read(path).unwrap(), b"replacement");
+    assert!(matches!(
+        lock.write_pid(&target, meta.uid(), meta.gid()),
+        Err(RestoreError::Lock(_))
+    ));
+    assert_eq!(std::fs::read(old)?, b"preserve");
+    assert_eq!(std::fs::read(path)?, b"replacement");
+    Ok(())
 }
