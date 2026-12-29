@@ -1,7 +1,13 @@
 //! Usage and latency aggregation over tasks, claims, and Rounds.
 
-use protocol::{SpaceId, UsageStatsQuery};
-use rusqlite::{params, Connection};
+use std::collections::BTreeMap;
+
+use protocol::{
+    RoundDurationPercentiles, SpaceId, TokenTotals, Usage, UsageRoundAggregate, UsageStatsQuery,
+    UsageStatsResponse, UsageTaskCounts, WorkerId, WorkerUsage,
+};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection};
 use store::test_support::in_memory_connection;
 
 const T0: i64 = 1_764_070_000_000;
@@ -357,4 +363,235 @@ fn oldest_queued_time_includes_blocked_tasks_and_pending_excludes_revoked() {
     assert_eq!(stats.queued.count, 2);
     assert_eq!(stats.queued.dependency_ready, 1);
     assert_eq!(stats.queued.oldest_queued_for_ms, Some(4000));
+}
+
+fn oracle_usage_stats(
+    conn: &Connection,
+    query: &UsageStatsQuery,
+    now_ms: i64,
+) -> UsageStatsResponse {
+    let mut clauses = Vec::new();
+    let mut values = Vec::<Value>::new();
+    if let Some(space_id) = &query.space_id {
+        clauses.push("t.space_id = ?");
+        values.push(space_id.as_str().to_string().into());
+    }
+    if let Some(since_ms) = query.since_ms {
+        clauses.push("t.created_at_ms >= ?");
+        values.push(since_ms.into());
+    }
+    let filter = if clauses.is_empty() {
+        "1".to_string()
+    } else {
+        clauses.join(" AND ")
+    };
+    let sql = format!(
+        "SELECT r.usage_input_tokens, r.usage_output_tokens, r.usage_cache_read_tokens, \
+         r.usage_cache_write_tokens, r.usage_reasoning_tokens, t.id, t.status, c.worker_id, \
+         r.started_at_ms, r.ended_at_ms, r.tool_duration_ms, r.tool_call_count, r.tool_error_count \
+         FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id \
+         LEFT JOIN task_rounds r ON r.task_id = t.id WHERE {filter} \
+         ORDER BY t.created_at_ms, t.id, r.number"
+    );
+    let mut stmt = conn.prepare(&sql).unwrap();
+    let mut rows = stmt.query(params_from_iter(values.iter())).unwrap();
+    let mut tasks = UsageTaskCounts::default();
+    let mut rounds = 0_u64;
+    let mut durations = Vec::new();
+    let mut tool_duration_ms = None;
+    let mut tool_call_count = None;
+    let mut tool_error_count = None;
+    let mut reported_round_duration_ms = 0_u64;
+    let mut usage = Usage::default();
+    let mut per_worker: BTreeMap<WorkerId, (u64, Usage)> = BTreeMap::new();
+    let mut last_task = None;
+    let mut current_worker = None;
+    while let Some(row) = rows.next().unwrap() {
+        let task_id: String = row.get(5).unwrap();
+        if last_task.as_ref() != Some(&task_id) {
+            last_task = Some(task_id);
+            let status: String = row.get(6).unwrap();
+            match status.as_str() {
+                "finished" => tasks.finished += 1,
+                "failed" => tasks.failed += 1,
+                "cancelled" => tasks.cancelled += 1,
+                "draft" | "held" | "queued" | "starting" | "running" | "idle" | "closing" => {}
+                _ => panic!("unknown stored task status {status}"),
+            }
+            tasks.total += 1;
+            current_worker = row.get::<_, Option<String>>(7).unwrap().map(|raw| {
+                let worker_id = WorkerId::new(raw).unwrap();
+                per_worker.entry(worker_id.clone()).or_default().0 += 1;
+                worker_id
+            });
+        }
+        let Some(start) = row.get::<_, Option<i64>>(8).unwrap() else {
+            continue;
+        };
+        rounds += 1;
+        let tokens = Usage {
+            input_tokens: row.get::<_, Option<i64>>(0).unwrap().map(|n| n as u64),
+            output_tokens: row.get::<_, Option<i64>>(1).unwrap().map(|n| n as u64),
+            cache_read_tokens: row.get::<_, Option<i64>>(2).unwrap().map(|n| n as u64),
+            cache_write_tokens: row.get::<_, Option<i64>>(3).unwrap().map(|n| n as u64),
+            reasoning_tokens: row.get::<_, Option<i64>>(4).unwrap().map(|n| n as u64),
+        };
+        usage.accumulate(&tokens);
+        if let Some(worker_id) = &current_worker {
+            per_worker.get_mut(worker_id).unwrap().1.accumulate(&tokens);
+        }
+        if let Some(end) = row.get::<_, Option<i64>>(9).unwrap() {
+            let duration = u64::try_from(end.saturating_sub(start)).unwrap_or(0);
+            durations.push(duration);
+            if let (Some(ms), Some(calls), Some(errors)) = (
+                row.get::<_, Option<i64>>(10).unwrap(),
+                row.get::<_, Option<i64>>(11).unwrap(),
+                row.get::<_, Option<i64>>(12).unwrap(),
+            ) {
+                tool_duration_ms =
+                    Some(tool_duration_ms.unwrap_or(0_u64).saturating_add(ms as u64));
+                tool_call_count = Some(
+                    tool_call_count
+                        .unwrap_or(0_u64)
+                        .saturating_add(calls as u64),
+                );
+                tool_error_count = Some(
+                    tool_error_count
+                        .unwrap_or(0_u64)
+                        .saturating_add(errors as u64),
+                );
+                reported_round_duration_ms = reported_round_duration_ms.saturating_add(duration);
+            }
+        }
+    }
+    let tool_latency_share = tool_duration_ms.and_then(|duration| {
+        (reported_round_duration_ms > 0)
+            .then(|| (duration as f64 / reported_round_duration_ms as f64).clamp(0.0, 1.0))
+    });
+    let tool_error_rate = match (tool_error_count, tool_call_count) {
+        (Some(errors), Some(calls)) if calls > 0 => Some(errors as f64 / calls as f64),
+        _ => None,
+    };
+    UsageStatsResponse {
+        generated_at_ms: now_ms,
+        since_ms: query.since_ms,
+        space_id: query.space_id.clone(),
+        tasks,
+        rounds: UsageRoundAggregate {
+            total: rounds,
+            duration_ms: oracle_percentiles(durations),
+            tool_duration_ms,
+            tool_call_count,
+            tool_error_count,
+            tool_latency_share,
+            tool_error_rate,
+        },
+        tokens: TokenTotals::from_usage(usage),
+        workers: per_worker
+            .into_iter()
+            .map(|(worker_id, (tasks, usage))| WorkerUsage {
+                worker_id,
+                tasks,
+                tokens: TokenTotals::from_usage(usage),
+            })
+            .collect(),
+    }
+}
+
+fn oracle_percentiles(mut durations: Vec<u64>) -> RoundDurationPercentiles {
+    if durations.is_empty() {
+        return RoundDurationPercentiles::default();
+    }
+    durations.sort_unstable();
+    let rank =
+        |percent: usize| ((percent * durations.len()).div_ceil(100)).clamp(1, durations.len());
+    RoundDurationPercentiles {
+        median: Some(durations[rank(50) - 1]),
+        p90: Some(durations[rank(90) - 1]),
+        max: durations.last().copied(),
+    }
+}
+
+#[test]
+fn grouped_sql_matches_row_oracle_for_full_multi_entity_cohort() {
+    let conn = in_memory_connection().unwrap();
+    seed(&conn);
+    insert_task(&conn, "T000000000000006", "ops", Some("idle"), T0 + 5_000);
+    insert_claim(&conn, "T000000000000006", WORKER_B, "slot-3");
+    insert_round(
+        &conn,
+        "T000000000000006",
+        1,
+        T0 + 6_000,
+        Some(T0 + 9_500),
+        Some([Some(7), None, Some(11), Some(13), None]),
+    );
+    insert_round(
+        &conn,
+        "T000000000000006",
+        2,
+        T0 + 10_000,
+        Some(T0 + 8_000),
+        Some([None, Some(17), None, Some(19), Some(21)]),
+    );
+    insert_round(
+        &conn,
+        "T000000000000006",
+        3,
+        T0 + 11_000,
+        None,
+        Some([Some(100), Some(200), None, None, None]),
+    );
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = CASE number \
+             WHEN 1 THEN 2500 WHEN 2 THEN 1500 WHEN 3 THEN 2000 ELSE 0 END, \
+             tool_call_count = CASE number WHEN 1 THEN 4 WHEN 2 THEN 2 WHEN 3 THEN 1 ELSE 0 END, \
+             tool_error_count = CASE number WHEN 1 THEN 1 WHEN 2 THEN 1 WHEN 3 THEN 0 ELSE 0 END \
+         WHERE task_id = 'T000000000000001'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = 1000, tool_call_count = 3, \
+         tool_error_count = 0 WHERE task_id = 'T000000000000006' AND number = 1",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = 0, tool_call_count = 0, \
+         tool_error_count = 0 WHERE task_id = 'T000000000000006' AND number = 2",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE task_rounds SET tool_duration_ms = 9999, tool_call_count = 9, \
+         tool_error_count = 9 WHERE task_id = 'T000000000000006' AND number = 3",
+        [],
+    )
+    .unwrap();
+
+    let queries = [
+        UsageStatsQuery::default(),
+        UsageStatsQuery {
+            space_id: Some(SpaceId::new("ops")),
+            since_ms: None,
+        },
+        UsageStatsQuery {
+            space_id: None,
+            since_ms: Some(T0 + 2_000),
+        },
+        UsageStatsQuery {
+            space_id: Some(SpaceId::new("ops")),
+            since_ms: Some(T0 + 2_000),
+        },
+    ];
+    let full = oracle_usage_stats(&conn, &queries[0], T0 + 20_000);
+    assert_eq!(full.rounds.tool_duration_ms, Some(5_000));
+    assert_eq!(full.rounds.tool_call_count, Some(9));
+    assert_eq!(full.rounds.tool_error_count, Some(2));
+    for query in queries {
+        let actual = store::usage_stats::usage_stats(&conn, &query, T0 + 20_000).unwrap();
+        let expected = oracle_usage_stats(&conn, &query, T0 + 20_000);
+        assert_eq!(actual, expected, "query: {query:?}");
+    }
 }

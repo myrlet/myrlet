@@ -72,6 +72,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> rusqlite::Result<
         in_transaction(conn, migrate::migrate)?;
         apply(conn, "PRAGMA journal_mode = WAL")?;
     }
+    crate::usage_stats::register_u64_sum(conn)?;
     Ok(())
 }
 
