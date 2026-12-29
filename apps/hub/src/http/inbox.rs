@@ -26,23 +26,9 @@ use crate::http::query;
 use crate::http::{idempotency_key, ids, read_bounded_json, run_command};
 use crate::state::{now_ms, HubState};
 
-async fn authorize_write(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
-    let caller = auth::authenticate(state, headers).await?;
-    super::reject_readonly(&caller)?;
-    super::caller_proof(caller, headers)
-}
-
 /// Require Admin or Owner-tier Worker for shared Inbox access.
 async fn authorize_shared(state: &HubState, headers: &HeaderMap) -> Result<Coordinator, ApiError> {
     let caller = auth::require_global_reader(state, headers).await?;
-    super::caller_proof(caller, headers)
-}
-
-async fn authorize_shared_write(
-    state: &HubState,
-    headers: &HeaderMap,
-) -> Result<Coordinator, ApiError> {
-    let caller = auth::require_global_writer(state, headers).await?;
     super::caller_proof(caller, headers)
 }
 
@@ -97,7 +83,7 @@ pub async fn create_message(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = authorize_write(&state, &headers).await?;
+    let caller = super::control_credential(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
     run_command(
         state.clone(),
@@ -201,21 +187,13 @@ pub async fn answer_message(
     Path(id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let caller = authorize_shared_write(&state, &headers).await?;
-    let key = idempotency_key(&headers)?;
+    let (key, caller) = super::authorize_command(&state, &headers).await?;
     let id = ids::message_id(id)?;
 
     // Keep command concurrency bounded while giving body reading and the post-body answer
     // phase separate request-timeout budgets. A slow body can no longer consume the budget
     // needed to relay the Append and persist its accepted/rejected/uncertain outcome.
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
-    let permit = state
-        .command_permits
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::service_unavailable())?;
+    let permit = super::acquire_ingress_permit(&state, &state.command_permits)?;
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let request: AnswerMessageRequest =
         tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
@@ -235,16 +213,10 @@ pub(crate) async fn answer_message_in_process(
     request: AnswerMessageRequest,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<InboxMessage, ApiError> {
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
     let permit = match permit {
+        Some(_) if state.is_shutting_down() => return Err(ApiError::service_unavailable()),
         Some(permit) => permit,
-        None => state
-            .command_permits
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| ApiError::service_unavailable())?,
+        None => super::acquire_ingress_permit(state, &state.command_permits)?,
     };
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     // Gates and preflight happen before any Append; a timeout here can safely cancel with
@@ -274,47 +246,34 @@ pub(crate) async fn answer_message_in_process(
     // still bounds the HTTP response; a retry with the same key waits on the held gate and
     // then replays the committed response.
     let task_state = state.clone();
-    let task_key = key;
     let task_commit = store::inbox::AnswerCommit {
         caller_scope: caller.idempotency_caller().to_owned(),
         responder: ready.responder.clone(),
     };
-    let task_caller = caller;
-    let task_id = id;
-    let task_request = request;
     let task = tokio::spawn(async move {
         let _permit = permit;
         let _key_gate = key_gate;
         let _gate = gate;
-        let append_text = answer_append_text(&ready.message, &task_request, &ready.responder)?;
+        let append_text = answer_append_text(&ready.message, &request, &ready.responder)?;
         let originating_task = ready.message.task_id.clone();
-        let request_id = protocol::inbox_answer_request_id(&task_id);
+        let request_id = protocol::inbox_answer_request_id(&id);
         let append_result = crate::http::control::append_for_inbox(
             &task_state,
             originating_task,
-            task_caller,
+            caller,
             request_id,
             append_text,
         )
         .await?;
         let (message, event, _) = task_state
             .store
-            .inbox_answer_record(
-                task_key,
-                task_commit,
-                task_id,
-                task_request,
-                append_result,
-                now_ms(),
-            )
+            .inbox_answer_record(key, task_commit, id, request, append_result, now_ms())
             .await?;
         task_state.publish_event(event);
         Ok::<InboxMessage, ApiError>(message)
     });
-    match tokio::time::timeout(timeout, task).await {
-        Ok(Ok(Ok(message))) => Ok(message),
-        Ok(Ok(Err(error))) => Err(error),
-        Ok(Err(_)) => Err(ApiError::internal()),
-        Err(_) => Err(ApiError::request_timeout()),
-    }
+    tokio::time::timeout(timeout, task)
+        .await
+        .map_err(|_| ApiError::request_timeout())?
+        .map_err(|_| ApiError::internal())?
 }

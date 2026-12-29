@@ -71,7 +71,6 @@ async fn deliver_mention(
     state: &HubState,
     caller: &Coordinator,
     plan: &SpaceMessagePreflight,
-    message_id: &str,
     resolution: &MentionResolution,
     provenance: &str,
 ) -> MessageDelivery {
@@ -82,7 +81,7 @@ async fn deliver_mention(
             request_id: None,
         },
         MentionResolution::LiveTask { target, task_id } => {
-            let request_id = mention_request_id(message_id, task_id);
+            let request_id = mention_request_id(&plan.message_id, task_id);
             let append_text = format!("{provenance}\n\n{}", plan.markdown);
             if append_text.len() > MAX_CONTROL_MESSAGE_BYTES {
                 return MessageDelivery {
@@ -135,19 +134,10 @@ pub async fn create_message(
     Path(space_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let auth_caller = auth::authenticate(&state, &headers).await?;
-    super::reject_readonly(&auth_caller)?;
-    let caller = super::caller_proof(auth_caller, &headers)?;
+    let caller = super::control_credential(&state, &headers).await?;
     let key = idempotency_key(&headers)?;
     let space_id = ids::space_id(space_id)?;
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
-    let permit = state
-        .command_permits
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::service_unavailable())?;
+    let permit = super::acquire_ingress_permit(&state, &state.command_permits)?;
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let request: CreateSpaceMessageRequest =
         tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
@@ -167,16 +157,10 @@ pub(crate) async fn create_space_message(
     request: CreateSpaceMessageRequest,
     permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<SpaceMessage, ApiError> {
-    if state.is_shutting_down() {
-        return Err(ApiError::service_unavailable());
-    }
     let permit = match permit {
+        Some(_) if state.is_shutting_down() => return Err(ApiError::service_unavailable()),
         Some(permit) => permit,
-        None => state
-            .command_permits
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| ApiError::service_unavailable())?,
+        None => super::acquire_ingress_permit(state, &state.command_permits)?,
     };
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     let (key_gate, preflight) = tokio::time::timeout(timeout, async {
@@ -185,7 +169,7 @@ pub(crate) async fn create_space_message(
             .await;
         let preflight = state
             .store
-            .space_message_preflight(key.clone(), caller.clone(), space_id, request.clone())
+            .space_message_preflight(key.clone(), caller.clone(), space_id, request)
             .await?;
         Ok::<_, ApiError>((key_gate, preflight))
     })
@@ -196,30 +180,19 @@ pub(crate) async fn create_space_message(
         store::chat::SpaceMessagePreparation::Ready(plan) => plan,
     };
     let task_state = state.clone();
-    let task_key = key;
-    let task_caller = caller;
     let task = tokio::spawn(async move {
         let _permit = permit;
         let _key_gate = key_gate;
         let provenance = provenance_header(&plan.sender)?;
         let mut deliveries = Vec::with_capacity(plan.resolutions.len());
         for resolution in &plan.resolutions {
-            deliveries.push(
-                deliver_mention(
-                    &task_state,
-                    &task_caller,
-                    &plan,
-                    &plan.message_id,
-                    resolution,
-                    &provenance,
-                )
-                .await,
-            );
+            deliveries
+                .push(deliver_mention(&task_state, &caller, &plan, resolution, &provenance).await);
         }
         let now_ms = now_ms();
         let (message, event, replay) = task_state
             .store
-            .space_message_record(task_key, task_caller, plan, deliveries, now_ms)
+            .space_message_record(key, caller, plan, deliveries, now_ms)
             .await?;
         let mut notifications = Vec::new();
         if !replay {
@@ -248,10 +221,8 @@ pub(crate) async fn create_space_message(
         }
         Ok::<SpaceMessage, ApiError>(message)
     });
-    match tokio::time::timeout(timeout, task).await {
-        Ok(Ok(Ok(message))) => Ok(message),
-        Ok(Ok(Err(error))) => Err(error),
-        Ok(Err(_)) => Err(ApiError::internal()),
-        Err(_) => Err(ApiError::request_timeout()),
-    }
+    tokio::time::timeout(timeout, task)
+        .await
+        .map_err(|_| ApiError::request_timeout())?
+        .map_err(|_| ApiError::internal())?
 }
