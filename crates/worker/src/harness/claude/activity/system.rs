@@ -62,12 +62,9 @@ impl ClaudeParser {
                     ));
                 }
             }
-            "task_started" => self.background.task_started(obj, parent, timestamp, out),
-            "task_progress" => self.background.task_progress(obj, parent, timestamp, out),
-            "task_updated" => self.background.task_updated(obj, parent, timestamp, out),
-            "task_notification" => self
+            "task_started" | "task_progress" | "task_updated" | "task_notification" => self
                 .background
-                .task_notification(obj, parent, timestamp, out),
+                .task_event(subtype, obj, parent, timestamp, out),
             "background_tasks_changed" => self.background.snapshot(obj, parent, timestamp, out),
             "code_change_published" => {
                 let provider = first_string(obj, &["provider"]);
