@@ -1,6 +1,6 @@
 import "./inbox.css";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowUpRight, ChevronRight, ChevronUp, Info, Mail, MailOpen, MessageSquare } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ArrowUpRight, Info, MessageSquare } from "lucide-react";
 import type { InboxMessage, SnapshotTaskSummary, WorkerRecord } from "../api/types";
 import { formatCompactDateTime, formatTimestamp } from "../format";
 import { compactInboxPreview, inboxSemantic } from "../model/triage";
@@ -37,8 +37,23 @@ interface Props {
   onTaskContextChange?: (context: { returnFocusRef: RefObject<HTMLButtonElement | null>; question?: string } | null) => void;
 }
 
-const filters = ["All", "Unread", "Pending", "Blocked", "Failed", "Merged"] as const;
+const filters = ["All", "Pending", "Notices", "History", "Unread"] as const;
 type Filter = typeof filters[number];
+
+const labels = { All: "All", Unread: "Shared Unread", Pending: "Pending Decisions", Notices: "Notices", History: "History" };
+
+function MessageBody({ markdown }: { markdown: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const characters = useMemo(() => markdown.length > 500 ? Array.from(markdown) : null, [markdown]);
+  const long = characters && characters.length > 500;
+  return <>
+    {long && !expanded
+      ? <p className="inbox-excerpt">{characters.slice(0, 500).join("")}…</p>
+      : <MarkdownText compactGitHubLinks markdown={markdown} />}
+    {long && <button type="button" className="inbox-expand" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Show more"}</button>}
+  </>;
+}
 
 function PendingAge({ since }: { since: number }) {
   const elapsed = useTaskClock() - since;
@@ -59,12 +74,12 @@ function messageRow(message: InboxMessage) {
     ? message.markdown.replace(/^(\s*(?:@\S+\s+)?)\[(?:decision-needed|decision)\]\s*/i, "$1")
     : state === "Review requested" ? message.markdown.replace(review, "$1")
     : state ? parsed.markdown : message.markdown;
-  return { message, state, markdown, preview: compactInboxPreview(markdown) || markdown.slice(0, 240) };
+  const group: Filter = !message.decision ? "Notices" : state === "Pending" ? "Pending" : "History";
+  return { message, state, group, markdown, preview: compactInboxPreview(markdown) || markdown.slice(0, 240) };
 }
 
 export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pendingFirst, onPreview, focusMessageId, focusTaskId, fallbackRef, onOpenTask, onOpenChat, onReturnToHistory, onClose, taskOpen, onTaskContextChange }: Props) {
   const { messages: loaded, marker, loading, error, hasMore, load, toggleRead, decisionAction, answerMessage } = inbox;
-  const contentId = useId();
   const initialFilter = useRef<Filter>(pendingFirst ? "Pending" : "All");
   const [filter, setFilter] = useState<Filter>(initialFilter.current);
   const [taskOnly, setTaskOnly] = useState(false);
@@ -73,7 +88,6 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   const [open, setOpen] = useState<string | null>(focusMessageId ?? null);
   const [targetTask, setTargetTask] = useState(focusTaskId);
   const [drafts] = useState(() => new Map<string, DecisionDraft>());
-  const form = useRef<HTMLFormElement>(null);
   // The list becomes inert before a lazy task dialog can capture its opener.
   const taskLink = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLElement>(null);
@@ -83,24 +97,17 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
   const machines = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const rows = useMemo(() => loaded.filter(m => !taskFilter || m.taskId === taskFilter).map(messageRow)
     .sort((a, b) => Number(b.state === "Pending") - Number(a.state === "Pending")), [loaded, taskFilter]);
-  const counts = { All: rows.length, Unread: 0, Pending: 0, Blocked: 0, Merged: 0, Failed: 0 };
+  const counts = { All: rows.length, Unread: 0, Pending: 0, Notices: 0, History: 0 };
   let oldestPending = Infinity;
-  for (const { state, message } of rows) {
+  for (const { state, message, group } of rows) {
     if (state === "Pending") oldestPending = Math.min(oldestPending, message.createdAtMs);
     if (message.readAtMs == null) counts.Unread++;
-    if (state === "Pending" || state === "Blocked" || state === "Merged" || state === "Failed") counts[state]++;
+    counts[group]++;
   }
   // A remote read or answer should not remove the receipt being inspected.
-  const visible = rows.filter(({ state, message }) => filter === "All" || message.id === open ||
-    (filter === "Unread" ? message.readAtMs == null : state === filter));
+  const visible = rows.filter(({ group, message }) => filter === "All" || message.id === open ||
+    (filter === "Unread" ? message.readAtMs == null : group === filter));
   const current = visible.find(row => row.message.id === selected) ?? visible[0];
-  // Leaving and reopening the same row is a new selection, even if the old
-  // submission is still in flight. Never move focus for a superseded selection.
-  const selectionVersion = useRef(0);
-  const visibleRef = useRef(visible);
-  useLayoutEffect(() => () => { selectionVersion.current += 1; },
-    [current?.message.id, open, filter, taskFilter, taskOpen, focusTaskId, focusMessageId]);
-  useLayoutEffect(() => { visibleRef.current = visible; }, [visible]);
   const index = visible.indexOf(current);
   const target = targetTask ? rows.find(row => row.message.taskId === targetTask) : null;
   const waitingForPending = targetTask && !!inbox.summaryByTask?.get(targetTask)?.pendingDecisionCount && target?.state !== "Pending";
@@ -138,7 +145,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     } else if (!selected && current) setSelected(current.message.id);
   }, [current, targetTask, target, focusTaskId, findOlder, selected, error]);
 
-  // Keep the expanded row anchored across insertions and pending-to-answered reordering.
+  // Keep the active row anchored across insertions and pending-to-answered reordering.
   const anchor = useRef<{ id: string; top: number } | null>(null);
   const focusNext = useRef(false);
   const quickRead = useRef<HTMLButtonElement | null>(null);
@@ -161,7 +168,10 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     if (!port || !item || !open || current?.message.id !== open) return;
     const top = item.offsetTop;
     if (prior?.id !== open) {
-      item.scrollIntoView?.({ block: item.offsetHeight > port.clientHeight ? "start" : "nearest" });
+      // A pointer press inside a tall message must not scroll its control away before click.
+      if (!item.querySelector(".inbox-content :focus")) {
+        item.scrollIntoView?.({ block: item.offsetHeight > port.clientHeight ? "start" : "nearest" });
+      }
     } else if (prior.top !== top) {
       port.scrollTop += top - prior.top;
     }
@@ -185,10 +195,10 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     return () => onTaskContextChange?.(null);
   }, [onTaskContextChange, activeQuestion]);
 
-  function select(id: string, expand: boolean, focus = false) {
+  function select(id: string, activate: boolean, focus = false) {
     setTargetTask(null);
     setSelected(id);
-    setOpen(expand ? id : null);
+    setOpen(activate ? id : null);
     focusNext.current = focus;
   }
   function changeFilter(next: Filter) {
@@ -196,7 +206,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     setTargetTask(null);
     const active = filter === next ? "All" : next;
     setFilter(active);
-    const keep = current && (active === "All" || (active === "Unread" ? current.message.readAtMs == null : current.state === active));
+    const keep = current && (active === "All" || (active === "Unread" ? current.message.readAtMs == null : current.group === active));
     if (!keep) {
       setOpen(null);
       setSelected(null);
@@ -208,8 +218,11 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
     onKeyDown={event => {
       if (taskOpen || event.defaultPrevented || event.nativeEvent.isComposing) return;
       const target = event.target as HTMLElement;
-      const request = form.current;
-      if (request && canWrite && !event.repeat && (target === event.currentTarget || target.closest('.inbox-item[data-open]'))) {
+      const item = target === event.currentTarget
+        ? list.current?.querySelector(".inbox-item[data-open]")
+        : target.closest(".inbox-item");
+      const request = item?.querySelector<HTMLFormElement>("form");
+      if (request && canWrite && !event.repeat) {
         if (event.key === "Enter" && isPlainKey(event) && target.matches('input[type="radio"]')) {
           event.preventDefault();
           return;
@@ -255,62 +268,47 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
       <button type="button" className="bench-copy" disabled={loading} onClick={() => void load()}>Retry</button>
     </div>}
     {loaded.length > 0 && <div ref={filtersRef} className="inbox-triage" role="group" aria-label="Inbox triage filters" title="Counts reflect loaded messages">
-      {filters.map(name => (name === "All" || name === "Unread" || counts[name] || name === filter) ? (
-        <button key={name} type="button" aria-label={name}
+      {filters.map(name => (
+        <button key={name} type="button" aria-label={labels[name]}
           aria-description={`${counts[name]} loaded ${counts[name] === 1 ? "message" : "messages"}`} aria-pressed={filter === name} onClick={() => changeFilter(name)}>
-          {name} <span aria-hidden>{counts[name]}</span>
+          {labels[name]} <span aria-hidden>{counts[name]}</span>
         </button>
-      ) : null)}
+      ))}
+      {hasMore && <span className="inbox-shared text-muted">Loaded only</span>}
     </div>}
     {filter === "Pending" && Number.isFinite(oldestPending) && <PendingAge since={oldestPending} />}
     <nav className="inbox-list" ref={list} aria-label="Messages" inert={taskOpen ? true : undefined}>
       {visible.map(({ message, markdown, state, preview }) => {
         const { id, taskId, senderWorkerId, createdAtMs } = message;
-        const expanded = id === open;
+        const active = id === open;
         const title = titles.get(taskId) || taskId;
         const worker = machines.get(senderWorkerId);
         const name = worker ? workerLabel(worker) : `Worker ${senderWorkerId.slice(-5)}`;
         const unread = message.readAtMs === null;
         const decision = decisionAction?.id === id ? decisionAction : null;
         const markerError = marker?.id === id && marker.read === unread && marker.error;
-        return <div key={id} className="inbox-item" data-open={expanded || undefined} data-state={state}>
+        return <div key={id} className="inbox-item" data-open={active || undefined} data-state={state}
+          onFocus={event => {
+            if (!active && event.target.closest(".inbox-content")) select(id, true);
+          }}>
           <button type="button" className="inbox-row" data-message="" data-unread={unread || undefined}
-            aria-current={current?.message.id === id || undefined} aria-expanded={expanded} aria-controls={expanded ? contentId : undefined} tabIndex={current?.message.id === id ? 0 : -1}
+            aria-current={current?.message.id === id || undefined} tabIndex={current?.message.id === id ? 0 : -1}
             aria-label={`${unread ? "Unread · " : ""}${state ?? "Notice"} · ${name} · ${preview} · ${title}`}
-            onClick={() => select(id, !expanded, expanded)}>
+            onClick={() => select(id, !active, active)}>
             <span className="inbox-byline">
               <span className="inbox-state">{state ?? "Notice"}</span>
               <WorkerMark id={senderWorkerId} label={name} osFamily={worker && workerOsFamily(worker)} />
               <span className="truncate" title={senderWorkerId}>{name}</span>
               <time className="tabular" title={formatTimestamp(createdAtMs)}>{formatCompactDateTime(createdAtMs)}</time>
-              {expanded ? <ChevronUp size={14} aria-hidden /> : <ChevronRight size={14} className="text-muted" aria-hidden />}
             </span>
-            {!expanded && <span className="inbox-preview"><span className="inbox-task-short">#{taskId.slice(-6)}</span> {preview}</span>}
           </button>
-          {!expanded && !readOnly && connected && (
-            <button
-              type="button"
-              className="icon-button inbox-quick-read"
-              aria-disabled={busy || undefined}
-              aria-busy={marker?.id === id && !marker.error || undefined}
-              aria-label={unread ? "Quick mark as read" : "Quick mark as unread"}
-              title={`${unread ? "Mark as read" : "Mark as unread"} for all operators`}
-              onClick={event => {
-                if (!canWrite) return;
-                if (filter === "Unread") quickRead.current = event.currentTarget;
-                void toggleRead(message);
-              }}
-            >
-              {unread ? <MailOpen size={14} aria-hidden /> : <Mail size={14} aria-hidden />}
-            </button>
-          )}
-          {markerError && <p className="inbox-marker-error alert alert-error" role="alert">{markerError}
-            <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
-          </p>}
-          {expanded && <article id={contentId} className="inbox-content" aria-label="Message content">
-            <MarkdownText compactGitHubLinks markdown={markdown} />
+          <article className="inbox-content" aria-label="Message content">
             <div className="inbox-source">
-              <button ref={taskLink} type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={() => onOpenTask(taskId)}>
+              <button type="button" className="inbox-task" aria-label={`Open task ${title}`} title={taskId} onClick={event => {
+                taskLink.current = event.currentTarget;
+                select(id, true);
+                onOpenTask(taskId);
+              }}>
                 <span><b>#{taskId.slice(-6)}</b> {title} <ArrowUpRight size={13} aria-hidden /></span>
               </button>
               {onOpenChat && (
@@ -336,10 +334,21 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                   <div><dt>Shared status</dt><dd>{message.readAtMs === null ? "Unread" : `Read ${formatTimestamp(message.readAtMs)}`}</dd></div>
                 </dl>
               </Popover>
-              <button type="button" className="icon-button" disabled={!canWrite} aria-busy={marker?.id === id && !marker.error || undefined}
-                aria-label={unread ? "Mark as read" : "Mark as unread"} title={`${unread ? "Mark as read" : "Mark as unread"} for all operators`}
-                onClick={() => void toggleRead(message)}>{unread ? <MailOpen size={15} /> : <Mail size={15} />}</button>
             </div>
+            <MessageBody markdown={markdown} />
+            {!readOnly && <button type="button" className="inbox-quick-read" disabled={!connected}
+              aria-disabled={busy || undefined} aria-busy={marker?.id === id && !marker.error || undefined}
+              onClick={event => {
+                if (!canWrite) return;
+                if (filter === "Unread") {
+                  quickRead.current = event.currentTarget;
+                  setOpen(null);
+                }
+                void toggleRead(message);
+              }}>{unread ? "Mark read for all" : "Mark unread for all"}</button>}
+            {markerError && <p className="inbox-marker-error alert alert-error" role="alert">{markerError}
+              <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
+            </p>}
             {message.decision && (
               readOnly && !message.answer && message.withdrawnAtMs == null ? (
                 <div className="inbox-decision-receipt" role="status">
@@ -347,21 +356,16 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                   <p className="text-muted">Sign in with a writable admin session to answer this decision.</p>
                 </div>
               ) : (
-                <InboxDecision message={message} form={form} drafts={drafts} disabled={!canWrite || !answerMessage}
+                <InboxDecision message={message} title={title} drafts={drafts} disabled={!canWrite || !answerMessage}
                   submitting={decision?.kind === "answer" && !decision.error} error={decision?.error}
                   onAnswer={payload => {
-                    if (!answerMessage) return;
-                    const version = selectionVersion.current;
-                    void answerMessage(message, payload).then(success => {
-                      // In Pending, advancing would immediately filter out the submitted receipt.
-                      if (!success || version !== selectionVersion.current || filter === "Pending") return;
-                      const next = visibleRef.current.find(row => row.state === "Pending" && row.message.id !== id);
-                      if (next) select(next.message.id, true, true);
-                    });
+                    if (!canWrite || !answerMessage) return;
+                    select(id, true);
+                    void answerMessage(message, payload);
                   }} />
               )
             )}
-          </article>}
+          </article>
         </div>;
       })}
       {!current && error !== "refresh" && (loading && !findOlder ? (

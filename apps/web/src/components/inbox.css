@@ -1,6 +1,6 @@
 @layer components {
-/* One scrollport for the queue, the open message and its answer. */
-.workspace-stage > .workspace-drawer.inbox-bench { flex-basis: clamp(380px, 39vw, 500px); }
+/* One scrollport for the entire feed. */
+.workspace-stage > .workspace-drawer.inbox-bench:not([data-folded]) { width: min(680px, 100%); }
 .inbox-bench .bench-nav { font-size: var(--type-fact); min-width: 0; }
 .inbox-task-scope {
   flex: none;
@@ -33,6 +33,7 @@
 .inbox-item {
   position: relative;
   margin: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   transition: background-color var(--duration-fast) var(--ease-out);
 }
@@ -52,15 +53,12 @@
   cursor: pointer;
   transition: var(--transition-colors);
 }
-.inbox-row[aria-expanded="true"] { padding-block-end: var(--space-1); }
+
 .inbox-row:hover { background: var(--bg-hover); }
 .inbox-row:focus-visible, .inbox-triage button:focus-visible, .inbox-task-scope button:focus-visible { outline-offset: -2px; }
 .inbox-row[data-unread] .inbox-byline::before {
   content: "";
-  position: absolute;
-  inset-inline-start: calc(-1 * var(--surface-inline-inset) / 2);
-  top: 50%;
-  transform: translate(-50%, -50%);
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -78,42 +76,24 @@
 .inbox-byline .worker-mark { width: 17px; height: 17px; flex: none; }
 .inbox-byline time { white-space: nowrap; margin-inline-start: auto; }
 .inbox-byline > .truncate { flex: 1 1 6ch; min-width: 0; }
-.inbox-byline > svg { flex: none; }
+
 .inbox-state { font-weight: 550; }
-.inbox-item[data-state="Pending"] .inbox-state { color: var(--status-pending-fg); }
+.inbox-item[data-state="Pending"] .inbox-state { color: var(--status-pending-fg); background: var(--status-pending-bg); border-radius: var(--radius-md); padding: 2px var(--space-2); }
 .inbox-item[data-state="Merged"] .inbox-state { color: var(--status-idle-fg); }
 .inbox-item[data-state="Blocked"] .inbox-state { color: var(--status-queued-fg); }
 .inbox-item[data-state="Failed"] .inbox-state { color: var(--status-cancelled-fg); }
-.inbox-preview, .inbox-content .result-markdown { font-size: var(--type-body); line-height: 1.55; overflow-wrap: anywhere; }
-.inbox-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-secondary); }
-.inbox-row[data-unread] .inbox-preview { color: var(--text-primary); font-weight: 500; }
-.inbox-task-short {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--type-meta);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.inbox-excerpt, .inbox-content .result-markdown { font-size: var(--type-body); line-height: 1.55; overflow-wrap: anywhere; }
+.inbox-excerpt { margin: 0; white-space: pre-wrap; }
+.inbox-marker-error { flex-wrap: wrap; }
+.inbox-quick-read, .inbox-expand {
+  align-self: flex-start;
+  min-height: var(--workbench-control-min);
+  color: var(--text-secondary);
+  font-size: var(--type-fact);
 }
-.inbox-item:has(> .inbox-quick-read) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  padding-inline-end: var(--space-2);
-}
-.inbox-marker-error { grid-column: 1 / -1; margin: 0 var(--space-3) var(--space-2); flex-wrap: wrap; }
+.inbox-expand, .inbox-quick-read:hover { color: var(--accent); }
 .inbox-quick-read[aria-disabled] { cursor: default; color: var(--text-muted); }
-.inbox-quick-read { width: var(--control-default); height: var(--control-default); }
-@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
-  .inbox-item:not(:hover, :focus-within) .inbox-quick-read:not([aria-busy]) { opacity: 0; pointer-events: none; }
-}
-.inbox-content { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3); }
-@media (prefers-reduced-motion: no-preference) {
-  .inbox-content { animation: inbox-reveal var(--duration-fast) var(--ease-out); }
-  @keyframes inbox-reveal {
-    from { opacity: 0; transform: translateY(-2px); }
-    to { opacity: 1; transform: none; }
-  }
-}
+.inbox-content { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-2); }
 .inbox-content .result-markdown > :first-child { margin-top: 0; }
 .inbox-content .result-markdown > :last-child { margin-bottom: 0; }
 .inbox-content .result-markdown :is(h1,h2,h3) { font-size: var(--type-item-title); }
@@ -122,16 +102,18 @@
 .inbox-task {
   display: flex;
   align-items: center;
-  flex: 1;
+  margin-inline-end: auto;
   min-width: 0;
-  min-height: var(--workbench-row-min);
-  padding: 0;
+  min-height: var(--workbench-control-min);
+  padding: 0 var(--space-2);
+  background: var(--bg-well);
+  border-radius: var(--radius-md);
   text-align: start;
   font-size: var(--type-fact);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-.inbox-task > span { min-width: 0; }
+.inbox-task > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-task svg { display: inline; vertical-align: text-bottom; }
 .inbox-task:hover { color: var(--accent); }
 .inbox-source .icon-button { width: var(--workbench-control-min); height: var(--workbench-control-min); }
@@ -185,7 +167,7 @@
   border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
-.inbox-decision-meta { overflow-wrap: anywhere; }
+.inbox-decision-meta, .inbox-decision-receipt { overflow-wrap: anywhere; }
 .inbox-decision-receipt { gap: var(--space-1); background: var(--bg-well); }
 .inbox-choice-list { display: flex; flex-direction: column; gap: var(--space-2); }
 .inbox-choice-btn {
@@ -226,11 +208,13 @@
   .inbox-row { padding-block: var(--space-2); gap: var(--space-1); }
 }
 @container reader (max-width: 420px) {
-  .inbox-triage:has(:nth-child(5)) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .inbox-triage { column-gap: var(--space-4); }
+  .inbox-decision-textarea { font-size: 16px; }
+  .inbox-decision-actions button, .inbox-quick-read, .inbox-expand { min-height: 44px; }
   .inbox-triage button { flex-wrap: wrap; }
 }
 @container reader (max-width: 380px) {
-  .inbox-triage { column-gap: var(--space-2); }
+  .inbox-triage { column-gap: var(--space-3); }
   .inbox-byline { flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 }
 }
