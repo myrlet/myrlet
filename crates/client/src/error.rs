@@ -261,4 +261,31 @@ mod tests {
             Some("req_9")
         );
     }
+
+    #[test]
+    fn client_retry_classification_matches_the_command_transport_contract() {
+        let http = |status| ClientError::Http {
+            status,
+            code: String::new(),
+            message: String::new(),
+            detail: None,
+        };
+        for status in [408, 429, 502, 503, 504] {
+            assert!(http(status).is_retryable(), "status {status}");
+        }
+        for status in [400, 401, 403, 404, 409, 410, 413, 500, 501] {
+            assert!(!http(status).is_retryable(), "status {status}");
+        }
+        assert!(ClientError::Transport("connection reset".into()).is_retryable());
+        for error in [
+            ClientError::Decode("bad body".into()),
+            ClientError::Write("disk full".into()),
+            ClientError::InvalidUrl("bad url".into()),
+            ClientError::InvalidArgument("bad argument".into()),
+            ClientError::StreamOverflow,
+            ClientError::Unauthorized(None),
+        ] {
+            assert!(!error.is_retryable(), "{error:?}");
+        }
+    }
 }

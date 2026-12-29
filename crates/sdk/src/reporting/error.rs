@@ -227,4 +227,52 @@ mod tests {
         assert!(!ReportError::Unauthorized.is_retryable());
         assert!(!ReportError::StaleWrite("BXEGG8W34WTZTRM8".into()).is_retryable());
     }
+
+    #[test]
+    fn retry_classification_covers_terminal_and_transient_hub_statuses() {
+        let response = |status| ReportError::Response {
+            status,
+            code: None,
+            field: None,
+            message: String::new(),
+        };
+        for status in (500..=599).chain([408, 429]) {
+            assert!(response(status).is_retryable(), "status {status}");
+        }
+        for status in [400, 401, 403, 404, 405, 409, 410, 413, 422, 499] {
+            assert!(!response(status).is_retryable(), "status {status}");
+        }
+    }
+
+    #[test]
+    fn hub_response_mapping_preserves_terminal_and_malformed_outcomes() {
+        let not_found = ReportError::from_hub_response(
+            "BXEGG8W34WTZTRM8",
+            404,
+            br#"{"error":"NotFound","message":"missing","field":"taskId"}"#,
+        );
+        assert!(matches!(
+            &not_found,
+            ReportError::Response {
+                status: 404,
+                code: Some(code),
+                field: Some(field),
+                ..
+            } if code == "NotFound" && field == "taskId"
+        ));
+        assert!(!not_found.is_retryable());
+
+        let unavailable = ReportError::from_hub_response("BXEGG8W34WTZTRM8", 503, b"gateway down");
+        assert!(matches!(
+            &unavailable,
+            ReportError::Response {
+                status: 503,
+                code: None,
+                field: None,
+                ..
+            }
+        ));
+        assert!(unavailable.is_retryable());
+        assert!(unavailable.to_string().contains("Hub returned HTTP 503"));
+    }
 }
