@@ -81,6 +81,9 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
+        if record.finish_acked() {
+            entry.drop_activity();
+        }
         if record.settled() {
             return;
         }
@@ -181,7 +184,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return false;
         };
-        record.settled()
+        record.finish_acked()
     }
 
     /// Post the current Round's Progress before the queued Settle.
@@ -210,7 +213,7 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
-    use axum::{extract::Path, routing::post, Json, Router};
+    use axum::{extract::Path, http::StatusCode, routing::post, Json, Router};
     use execution::{LocalTaskRecord, WorkerConfig};
     use protocol::{
         ensure_private_dir, write_private_file_atomic, ExecutorKind, LifecycleEvent, MyrletHome,
@@ -240,6 +243,10 @@ mod tests {
         }))
     }
 
+    async fn unavailable_round_fact() -> StatusCode {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+
     #[tokio::test]
     #[cfg(unix)]
     async fn finish_acknowledgement_releases_an_undrained_activity_tracker() {
@@ -248,7 +255,11 @@ mod tests {
                 "/v1/worker/tasks/:task_id/lifecycle",
                 post(lifecycle_receipt),
             )
-            .route("/v1/worker/tasks/:task_id/activity", post(activity_receipt));
+            .route("/v1/worker/tasks/:task_id/activity", post(activity_receipt))
+            .route(
+                "/v1/worker/tasks/:task_id/rounds/:number/result",
+                post(unavailable_round_fact),
+            );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind stub Hub");
@@ -297,6 +308,11 @@ mod tests {
             task_dir,
         );
         record.mark_finish_pending_at(1);
+        let mut round = execution::LocalRound::new(1, 1);
+        round.ended_at_ms = Some(1);
+        round.result_text = Some("final result".to_owned());
+        round.result_pending = true;
+        record.rounds.push(round);
         record.group_observed_gone = true;
         record.archive_confirmed = true;
         record.archived_at_ms = Some(1);
@@ -321,14 +337,37 @@ mod tests {
             stored.terminal_at_ms.is_some(),
             "the lifecycle acknowledgement records the terminal stamp"
         );
-        assert!(stored.settled(), "nothing else remains owed");
+        assert!(
+            stored.rounds.iter().any(|round| round.result_pending),
+            "the final Round fact remains owed during this pass"
+        );
+        assert!(
+            !stored.settled(),
+            "the Task stays unsettled while the Round fact remains pending"
+        );
         assert!(
             entry.activity_drained(),
-            "Finish acknowledgement releases the undrained tracker that would otherwise pin the archived directory"
+            "Finish acknowledgement releases the undrained tracker even when another fact remains pending"
         );
         assert!(
             stored.cleanup_due(crate::now_ms()),
-            "the archived Task meets every remaining cleanup condition"
+            "the archived Task is already past the cleanup window"
+        );
+        core.store
+            .update(&task_id, |record| {
+                for round in &mut record.rounds {
+                    round.result_pending = false;
+                }
+            })
+            .expect("clear pending Round fact");
+        let stored = core.store.get(&task_id).expect("stored Task");
+        assert!(
+            stored.settled() && stored.archive_settled() && stored.cleanup_due(crate::now_ms()),
+            "once the Round fact clears, every non-Activity cleanup gate is satisfied"
+        );
+        assert!(
+            entry.activity_drained(),
+            "the maintenance sweep is no longer pinned by Activity"
         );
 
         server.abort();
