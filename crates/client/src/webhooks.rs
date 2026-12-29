@@ -8,12 +8,12 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, invalid_id, Client};
+use crate::ops::{invalid_id, Client};
 
 impl Client {
     /// Merged static and dynamic outbound webhooks (`GET /v1/webhooks`).
     pub async fn list_webhooks(&self) -> Result<WebhookListResponse, ClientError> {
-        decode_direct(&self.get("/v1/webhooks").await?)
+        self.get_json("/v1/webhooks").await
     }
 
     /// One static or dynamic outbound webhook (`GET /v1/webhooks/{id}`).
@@ -21,7 +21,7 @@ impl Client {
         if !is_webhook_id(webhook_id) {
             return Err(invalid_id());
         }
-        decode_direct(&self.get(&format!("/v1/webhooks/{webhook_id}")).await?)
+        self.get_json(&format!("/v1/webhooks/{webhook_id}")).await
     }
 
     /// Create one dynamic SQLite webhook (`POST /v1/webhooks`).
@@ -69,11 +69,7 @@ impl Client {
             return Err(invalid_id());
         }
         let path = format!("/v1/webhooks/{webhook_id}/test");
-        decode_direct(
-            &self
-                .exchange(reqwest::Method::POST, &path, true, None, None)
-                .await?,
-        )
+        self.post_json(&path).await
     }
 
     /// Read the bounded in-memory recent webhook delivery receipts
@@ -81,14 +77,14 @@ impl Client {
     pub async fn list_webhook_deliveries(
         &self,
     ) -> Result<WebhookDeliveryListResponse, ClientError> {
-        decode_direct(&self.get("/v1/webhook-deliveries").await?)
+        self.get_json("/v1/webhook-deliveries").await
     }
 
     /// Sanitized dynamic Remote MCP Events subscriptions (`GET /v1/event-subscriptions`).
     pub async fn list_event_subscriptions(
         &self,
     ) -> Result<EventSubscriptionListResponse, ClientError> {
-        decode_direct(&self.get("/v1/event-subscriptions").await?)
+        self.get_json("/v1/event-subscriptions").await
     }
 
     /// Revoke one dynamic Remote MCP Events subscription

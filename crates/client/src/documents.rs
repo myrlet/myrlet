@@ -8,7 +8,7 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, Client};
+use crate::ops::Client;
 
 /// Reject a malformed Document ID before it can reach a URL.
 fn document_segment(id: &str) -> Result<String, ClientError> {
@@ -21,7 +21,7 @@ impl Client {
     /// One coordinator Document (`GET /v1/documents/{id}`).
     pub async fn get_document(&self, id: &str) -> Result<Document, ClientError> {
         let id = document_segment(id)?;
-        decode_direct(&self.get(&format!("/v1/documents/{id}")).await?)
+        self.get_json(&format!("/v1/documents/{id}")).await
     }
 
     /// Write one coordinator Document under optimistic locking (`PUT /v1/documents/{id}`).
@@ -43,7 +43,8 @@ impl Client {
         id: &str,
     ) -> Result<DocumentRevisionListResponse, ClientError> {
         let id = document_segment(id)?;
-        decode_direct(&self.get(&format!("/v1/documents/{id}/revisions")).await?)
+        self.get_json(&format!("/v1/documents/{id}/revisions"))
+            .await
     }
 
     /// One retained prior revision (`GET /v1/documents/{id}/revisions?revision=N`).
@@ -53,11 +54,9 @@ impl Client {
         revision: u64,
     ) -> Result<DocumentRevision, ClientError> {
         let id = document_segment(id)?;
-        let page: DocumentRevisionListResponse = decode_direct(
-            &self
-                .get(&format!("/v1/documents/{id}/revisions?revision={revision}"))
-                .await?,
-        )?;
+        let page: DocumentRevisionListResponse = self
+            .get_json(&format!("/v1/documents/{id}/revisions?revision={revision}"))
+            .await?;
         page.revisions.into_iter().next().ok_or_else(|| {
             ClientError::Decode("the Hub returned no matching Document revision".into())
         })

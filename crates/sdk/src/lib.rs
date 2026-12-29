@@ -23,6 +23,7 @@
 //! See `docs/architecture/worker-protocol.md` for ordering and recovery.
 
 pub mod credentials;
+mod http;
 pub mod reconnect;
 pub mod reporting;
 pub mod session;

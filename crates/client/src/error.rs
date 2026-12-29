@@ -105,11 +105,14 @@ impl ClientError {
         }
     }
 
-    /// Only transport blips, server-side unavailability, and timeouts are worth retrying.
+    /// Only transport blips, request timeouts, rate limits, and server-side failures are
+    /// worth retrying. This matches the Worker SDK and CLI ambiguity classification.
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Transport(_) => true,
-            Self::Http { status, .. } => http_transport::is_retryable_status(*status),
+            Self::Http { status, .. } => {
+                *status >= 500 || http_transport::is_retryable_status(*status)
+            }
             _ => false,
         }
     }
@@ -212,6 +215,30 @@ mod tests {
         );
         assert!(message.contains("owner tier required"), "{message}");
         assert!(message.contains("current tier: worker"), "{message}");
+    }
+
+    #[test]
+    fn retry_classification_includes_server_failures_and_shared_transient_statuses() {
+        for status in [408, 429, 500, 502, 503, 504] {
+            let error = ClientError::Http {
+                status,
+                code: "code".into(),
+                message: "message".into(),
+                detail: None,
+            };
+            assert!(error.is_retryable(), "{status}");
+        }
+        for status in [400, 401, 403, 404, 409, 410, 413] {
+            let error = ClientError::Http {
+                status,
+                code: "code".into(),
+                message: "message".into(),
+                detail: None,
+            };
+            assert!(!error.is_retryable(), "{status}");
+        }
+        assert!(ClientError::Transport("reset".into()).is_retryable());
+        assert!(!ClientError::Decode("bad".into()).is_retryable());
     }
 
     #[test]

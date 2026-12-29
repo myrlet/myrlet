@@ -9,7 +9,7 @@ use protocol::{
 };
 
 use crate::error::ClientError;
-use crate::ops::{decode_direct, Client};
+use crate::ops::Client;
 
 /// Reject a malformed Prompt ID before it can reach a URL.
 fn prompt_segment(id: &str) -> Result<String, ClientError> {
@@ -21,13 +21,13 @@ fn prompt_segment(id: &str) -> Result<String, ClientError> {
 impl Client {
     /// Configured scoped and named Prompts, id-ordered (`GET /v1/prompts`).
     pub async fn list_prompts(&self) -> Result<PromptListResponse, ClientError> {
-        decode_direct(&self.get("/v1/prompts").await?)
+        self.get_json("/v1/prompts").await
     }
 
     /// One configured Prompt (`GET /v1/prompts/{id}`).
     pub async fn get_prompt(&self, id: &str) -> Result<Prompt, ClientError> {
         let id = prompt_segment(id)?;
-        decode_direct(&self.get(&format!("/v1/prompts/{id}")).await?)
+        self.get_json(&format!("/v1/prompts/{id}")).await
     }
 
     /// Create or replace one scoped or named Prompt (`PUT /v1/prompts/{id}`).

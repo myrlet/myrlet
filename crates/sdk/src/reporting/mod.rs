@@ -5,8 +5,9 @@
 
 mod error;
 
-use error::claim_conflict;
 pub use error::ReportError;
+
+use crate::http::{self, authenticated};
 
 use protocol::{
     ActivityUploadReceipt, ActivityUploadRequest, ArchiveMetadata, ArchiveReceipt,
@@ -14,10 +15,9 @@ use protocol::{
     LinkRegistrationRequest,
 };
 use protocol::{
-    ClaimNextRequest, ClaimTaskRequest, ClaimTaskResponse, ErrorResponse, LifecycleReceipt,
-    LifecycleReport, ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest,
-    RoundResultReceipt, RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerResultView,
-    CONNECTION_ID_HEADER,
+    ClaimNextRequest, ClaimTaskRequest, ClaimTaskResponse, LifecycleReceipt, LifecycleReport,
+    ProgressReceipt, ProgressReportRequest, ResultReceipt, ResultReportRequest, RoundResultReceipt,
+    RoundResultReport, TaskId, TaskReadResponse, TaskRecord, WorkerResultView,
 };
 use serde::Serialize;
 
@@ -58,23 +58,23 @@ impl HubReporter {
         connection_id: Option<&str>,
         request: &ClaimTaskRequest,
     ) -> Result<ClaimTaskResponse, ReportError> {
-        let url = format!("{}/v1/worker/claim", self.base_url());
-        let mut builder = self.http.post(url).bearer_auth(&self.bearer);
-        if let Some(connection_id) = connection_id {
-            builder = builder.header(CONNECTION_ID_HEADER, connection_id);
-        }
-        let response = builder.json(request);
-        let (status, bytes) = receive(response).await?;
+        let request_builder = authenticated(
+            &self.http,
+            reqwest::Method::POST,
+            format!("{}/v1/worker/claim", self.base_url()),
+            &self.bearer,
+            connection_id,
+        )
+        .json(request);
+        let (status, bytes) = receive(request_builder).await?;
         if status.is_success() {
-            return serde_json::from_slice(&bytes)
-                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
+            return decode_json(&bytes, "claim reply");
         }
-        if status.as_u16() == 409 {
-            // Preserve the ContextSnapshotTooLarge diagnostic; every other conflict is
-            // classified by the shared error decoder.
-            claim_conflict(request.task_id.as_str(), &bytes)?;
-        }
-        Err(self.classify(request.task_id.as_str(), status.as_u16(), &bytes))
+        Err(ReportError::from_hub_response(
+            request.task_id.as_str(),
+            status.as_u16(),
+            &bytes,
+        ))
     }
 
     /// Relay the latest Progress value (`POST .../progress`).
@@ -88,8 +88,7 @@ impl HubReporter {
         let body = self
             .post(connection_id, task_id, "progress", request)
             .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Progress receipt: {error}")))
+        decode_json(&body, "Progress receipt")
     }
 
     /// Upload Activity items, the run record, and the optional Summary
@@ -103,8 +102,7 @@ impl HubReporter {
         let body = self
             .post(connection_id, task_id, "activity", request)
             .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Activity receipt: {error}")))
+        decode_json(&body, "Activity receipt")
     }
 
     /// Submit one ordered lifecycle report (`POST .../lifecycle`).
@@ -121,8 +119,7 @@ impl HubReporter {
         let body = self
             .post(connection_id, task_id, "lifecycle", report)
             .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Lifecycle receipt: {error}")))
+        decode_json(&body, "Lifecycle receipt")
     }
 
     /// Report Round-owned Result text and Usage. Independent of lifecycle and Activity.
@@ -141,8 +138,7 @@ impl HubReporter {
                 report,
             )
             .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Round result receipt: {error}")))
+        decode_json(&body, "Round result receipt")
     }
 
     /// Reconcile the Hub copy with the current local Result (`Some` writes, `None` clears).
@@ -154,20 +150,27 @@ impl HubReporter {
     ) -> Result<ResultReceipt, ReportError> {
         request.validate()?;
         let body = self.post(connection_id, task_id, "result", request).await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Result receipt: {error}")))
+        decode_json(&body, "Result receipt")
     }
 
     /// Read the Hub's current Result copy for one owned Task without writing.
     pub async fn get_result(&self, task_id: &TaskId) -> Result<WorkerResultView, ReportError> {
-        let url = self.task_url(task_id, "result");
-        let response = self.http.get(url).bearer_auth(&self.bearer);
-        let (status, bytes) = receive(response).await?;
+        let request = authenticated(
+            &self.http,
+            reqwest::Method::GET,
+            self.task_url(task_id, "result"),
+            &self.bearer,
+            None,
+        );
+        let (status, bytes) = receive(request).await?;
         if !status.is_success() {
-            return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
+            return Err(ReportError::from_hub_response(
+                task_id.as_str(),
+                status.as_u16(),
+                &bytes,
+            ));
         }
-        serde_json::from_slice(&bytes)
-            .map_err(|error| ReportError::Decode(format!("invalid result view: {error}")))
+        decode_json(&bytes, "result view")
     }
 
     /// Read one claimed Task's Hub record, including its authoritative archive stamp.
@@ -175,17 +178,25 @@ impl HubReporter {
     /// This is the existing Worker-scoped Task read; the Hub returns the full Task only to
     /// its claimant. `None` means the Task is outside this Worker's visibility.
     pub async fn get_task(&self, task_id: &TaskId) -> Result<Option<TaskRecord>, ReportError> {
-        let url = format!("{}/v1/tasks/{task_id}", self.base_url());
-        let response = self.http.get(url).bearer_auth(&self.bearer);
-        let (status, bytes) = receive(response).await?;
+        let request = authenticated(
+            &self.http,
+            reqwest::Method::GET,
+            format!("{}/v1/tasks/{task_id}", self.base_url()),
+            &self.bearer,
+            None,
+        );
+        let (status, bytes) = receive(request).await?;
         if status.as_u16() == 404 {
             return Ok(None);
         }
         if !status.is_success() {
-            return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
+            return Err(ReportError::from_hub_response(
+                task_id.as_str(),
+                status.as_u16(),
+                &bytes,
+            ));
         }
-        let TaskReadResponse::Full { task, .. } = serde_json::from_slice(&bytes)
-            .map_err(|error| ReportError::Decode(format!("invalid task read: {error}")))?;
+        let TaskReadResponse::Full { task, .. } = decode_json(&bytes, "task read")?;
         Ok(Some(task))
     }
 
@@ -214,11 +225,13 @@ impl HubReporter {
         action: &str,
         body: Option<&B>,
     ) -> Result<bytes::Bytes, ReportError> {
-        let url = self.task_url(task_id, action);
-        let mut builder = self.http.request(method, url).bearer_auth(&self.bearer);
-        if let Some(connection_id) = connection_id {
-            builder = builder.header(CONNECTION_ID_HEADER, connection_id);
-        }
+        let mut builder = authenticated(
+            &self.http,
+            method,
+            self.task_url(task_id, action),
+            &self.bearer,
+            connection_id,
+        );
         if let Some(body) = body {
             builder = builder.json(body);
         }
@@ -232,7 +245,11 @@ impl HubReporter {
     ) -> Result<bytes::Bytes, ReportError> {
         let (status, bytes) = receive(builder).await?;
         if !status.is_success() {
-            return Err(self.classify(task_id.as_str(), status.as_u16(), &bytes));
+            return Err(ReportError::from_hub_response(
+                task_id.as_str(),
+                status.as_u16(),
+                &bytes,
+            ));
         }
         Ok(bytes)
     }
@@ -245,20 +262,19 @@ impl HubReporter {
         meta: &impl Serialize,
         body: reqwest::Body,
     ) -> Result<T, ReportError> {
-        let mut builder = self
-            .http
-            .put(self.task_url(id, resource))
-            .timeout(protocol::UPLOAD_TIMEOUT)
-            .query(meta)
-            .bearer_auth(&self.bearer);
-        if let Some(connection) = connection {
-            builder = builder.header(CONNECTION_ID_HEADER, connection);
-        }
-        let request = builder
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(body);
+        let request = authenticated(
+            &self.http,
+            reqwest::Method::PUT,
+            self.task_url(id, resource),
+            &self.bearer,
+            connection,
+        )
+        .timeout(protocol::UPLOAD_TIMEOUT)
+        .query(meta)
+        .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+        .body(body);
         let response = self.send(id, request).await?;
-        serde_json::from_slice(&response).map_err(|e| ReportError::Decode(e.to_string()))
+        decode_json(&response, "receipt")
     }
 
     pub async fn put_archive(
@@ -325,8 +341,7 @@ impl HubReporter {
                 Some(request),
             )
             .await?;
-        serde_json::from_slice(&body)
-            .map_err(|error| ReportError::Decode(format!("invalid Link receipt: {error}")))
+        decode_json(&body, "Link receipt")
     }
 
     /// Remove one Link.
@@ -353,19 +368,20 @@ impl HubReporter {
         connection_id: Option<&str>,
         request: &ClaimNextRequest,
     ) -> Result<Option<ClaimTaskResponse>, ReportError> {
-        let url = format!("{}/v1/worker/claim-next", self.base_url());
-        let mut builder = self.http.post(url).bearer_auth(&self.bearer);
-        if let Some(connection_id) = connection_id {
-            builder = builder.header(CONNECTION_ID_HEADER, connection_id);
-        }
-        let response = builder.json(request);
-        let (status, bytes) = receive(response).await?;
+        let request_builder = authenticated(
+            &self.http,
+            reqwest::Method::POST,
+            format!("{}/v1/worker/claim-next", self.base_url()),
+            &self.bearer,
+            connection_id,
+        )
+        .json(request);
+        let (status, bytes) = receive(request_builder).await?;
         if status.as_u16() == 204 {
             return Ok(None);
         }
         if status.is_success() {
-            let value: serde_json::Value = serde_json::from_slice(&bytes)
-                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")))?;
+            let value: serde_json::Value = decode_json(&bytes, "claim reply")?;
             if value.get("claimed").is_some_and(serde_json::Value::is_null) {
                 return Ok(None);
             }
@@ -373,7 +389,11 @@ impl HubReporter {
                 .map(Some)
                 .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
         }
-        Err(self.classify("claim-next", status.as_u16(), &bytes))
+        Err(ReportError::from_hub_response(
+            "claim-next",
+            status.as_u16(),
+            &bytes,
+        ))
     }
 
     fn base_url(&self) -> &str {
@@ -383,50 +403,17 @@ impl HubReporter {
     fn task_url(&self, task_id: &TaskId, action: &str) -> String {
         format!("{}/v1/worker/tasks/{task_id}/{action}", self.base_url())
     }
+}
 
-    fn classify(&self, id: &str, status: u16, body: &[u8]) -> ReportError {
-        match status {
-            409 if serde_json::from_slice::<ErrorResponse>(body)
-                .is_ok_and(|error| error.error == "StaleWrite") =>
-            {
-                ReportError::StaleWrite(id.to_owned())
-            }
-            401 | 403 => ReportError::Unauthorized,
-            _ => {
-                let parsed = serde_json::from_slice::<ErrorResponse>(body).ok();
-                ReportError::Response {
-                    status,
-                    code: parsed.as_ref().map(|error| error.error.clone()),
-                    field: parsed.as_ref().and_then(|error| error.field.clone()),
-                    message: parsed
-                        .map(|error| error.message)
-                        .unwrap_or_else(|| format!("Hub returned HTTP {status}")),
-                }
-            }
-        }
-    }
+fn decode_json<T: serde::de::DeserializeOwned>(body: &[u8], what: &str) -> Result<T, ReportError> {
+    serde_json::from_slice(body)
+        .map_err(|error| ReportError::Decode(format!("invalid {what}: {error}")))
 }
 
 async fn receive(
     request: reqwest::RequestBuilder,
 ) -> Result<(reqwest::StatusCode, bytes::Bytes), ReportError> {
-    let response = request
-        .send()
-        .await
-        .map_err(|error| map_transport(http_transport::Error::transport(error)))?;
-    let status = response.status();
-    let limit = if status.is_success() {
-        2 * 1024 * 1024
-    } else {
-        16 * 1024
-    };
-    match http_transport::read_limited(response, limit).await {
-        Ok(bytes) => Ok((status, bytes)),
-        Err(http_transport::Error::ResponseTooLarge) if !status.is_success() => {
-            Ok((status, bytes::Bytes::new()))
-        }
-        Err(error) => Err(map_transport(error)),
-    }
+    http::receive(request).await.map_err(map_transport)
 }
 
 fn map_transport(error: http_transport::Error) -> ReportError {
@@ -438,13 +425,12 @@ fn map_transport(error: http_transport::Error) -> ReportError {
 
 #[cfg(test)]
 mod tests {
-    use super::{HubReporter, ReportError};
+    use super::ReportError;
 
     #[test]
     fn only_a_superseded_connection_requests_reconnection() {
-        let reporter = HubReporter::new("http://localhost", "token", reqwest::Client::new());
         assert!(matches!(
-            reporter.classify(
+            ReportError::from_hub_response(
                 "BXEGG8W34WTZTRM8",
                 409,
                 br#"{"error":"StaleWrite","message":"superseded"}"#,
@@ -457,12 +443,12 @@ mod tests {
             b"invalid response".as_slice(),
         ] {
             assert!(matches!(
-                reporter.classify("BXEGG8W34WTZTRM8", 409, body),
+                ReportError::from_hub_response("BXEGG8W34WTZTRM8", 409, body),
                 ReportError::Response { status: 409, .. }
             ));
         }
         assert!(matches!(
-            reporter.classify(
+            ReportError::from_hub_response(
                 "BXEGG8W34WTZTRM8",
                 400,
                 br#"{"error":"InvalidInput","message":"m","field":"sourceRoundNumber"}"#,
