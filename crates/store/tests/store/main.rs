@@ -4,9 +4,11 @@
 
 mod activity;
 mod authority;
+mod capabilities;
 mod claims;
 mod deliverable;
 mod drafts;
+mod eligibility;
 mod events;
 mod graph;
 mod lifecycle;
