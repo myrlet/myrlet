@@ -14,7 +14,6 @@ mod transport;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -227,29 +226,13 @@ impl Webhooks {
         };
         let body = Arc::new(body);
         let event_name = occurrence.data.event_name();
-        let static_ids: HashSet<String> = self
-            .webhooks
-            .iter()
-            .map(|webhook| webhook.id.clone())
-            .collect();
         for webhook in self.webhooks.iter() {
-            if !webhook.enabled
-                || !webhook.events.contains(&event_name)
-                || !occurrence.data.matches(&webhook.filter)
-            {
+            if !matches_webhook(webhook, event_name, &occurrence) {
                 continue;
             }
-            let Some(pending) = self.reserve_delivery(event_name) else {
+            if !self.spawn_delivery(webhook, event_name, &occurrence, &body, deliveries) {
                 return;
-            };
-            let this = self.clone();
-            let webhook = webhook.clone();
-            let occurrence = occurrence.clone();
-            let body = body.clone();
-            deliveries.spawn(async move {
-                let _pending = pending;
-                this.deliver_static(&webhook, &occurrence, &body).await;
-            });
+            }
         }
         let dynamic = match self.store.list_webhooks_with_secrets().await {
             Ok(webhooks) => webhooks,
@@ -259,28 +242,18 @@ impl Webhooks {
             }
         };
         for stored in dynamic {
-            if static_ids.contains(&stored.webhook.id) {
+            if self.has_static_webhook(&stored.webhook.id) {
                 continue;
             }
             let Some(webhook) = dynamic_webhook(stored) else {
                 continue;
             };
-            if !webhook.enabled
-                || !webhook.events.contains(&event_name)
-                || !occurrence.data.matches(&webhook.filter)
-            {
+            if !matches_webhook(&webhook, event_name, &occurrence) {
                 continue;
             }
-            let Some(pending) = self.reserve_delivery(event_name) else {
+            if !self.spawn_delivery(&webhook, event_name, &occurrence, &body, deliveries) {
                 return;
-            };
-            let this = self.clone();
-            let occurrence = occurrence.clone();
-            let body = body.clone();
-            deliveries.spawn(async move {
-                let _pending = pending;
-                this.deliver_static(&webhook, &occurrence, &body).await;
-            });
+            }
         }
         let subscriptions = match self
             .store
@@ -310,6 +283,30 @@ impl Webhooks {
                     .await;
             });
         }
+    }
+
+    /// Reserve delivery budget and spawn one static-webhook delivery. Returns `false` when
+    /// the bounded delivery budget is exhausted and this occurrence must stop fanning out.
+    fn spawn_delivery(
+        self: &Arc<Self>,
+        webhook: &Webhook,
+        event: WebhookEvent,
+        occurrence: &Arc<EventOccurrence>,
+        body: &Arc<Vec<u8>>,
+        deliveries: &mut JoinSet<()>,
+    ) -> bool {
+        let Some(pending) = self.reserve_delivery(event) else {
+            return false;
+        };
+        let this = self.clone();
+        let webhook = webhook.clone();
+        let occurrence = occurrence.clone();
+        let body = body.clone();
+        deliveries.spawn(async move {
+            let _pending = pending;
+            this.deliver_static(&webhook, &occurrence, &body).await;
+        });
+        true
     }
 
     /// Synchronously send one `webhook.test` event to the named configured webhook, with
@@ -356,7 +353,11 @@ impl Webhooks {
             data: serde_json::json!({}),
             cursor: None,
         })
-        .expect("webhook test body serializes");
+        .map_err(|error| {
+            store::StoreError::internal(format!(
+                "webhook test body could not be serialized: {error}"
+            ))
+        })?;
         let started = Instant::now();
         let outcome = self
             .attempt_static(&webhook, &event_id, &body, timestamp_ms.max(0) / 1_000)
@@ -381,6 +382,10 @@ impl Webhooks {
         });
         Ok(Some(response))
     }
+}
+
+fn matches_webhook(webhook: &Webhook, event: WebhookEvent, occurrence: &EventOccurrence) -> bool {
+    webhook.enabled && webhook.events.contains(&event) && occurrence.data.matches(&webhook.filter)
 }
 
 fn static_webhook_record(webhook: &Webhook) -> WebhookRecord {

@@ -42,12 +42,7 @@ impl Webhooks {
             if outcome.error.is_none() || !outcome.retryable {
                 break;
             }
-            let Some(delay_ms) = self.timing.retry_delays_ms.get(attempt) else {
-                break;
-            };
-            if *delay_ms > 0 {
-                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
-            }
+            self.wait_before_retry(attempt).await;
         }
         let latency_ms = started.map(elapsed_ms).unwrap_or(0);
         self.record_receipt(
@@ -106,7 +101,10 @@ impl Webhooks {
             .header(WEBHOOK_TIMESTAMP_HEADER, timestamp_secs.to_string())
             .body(body.to_vec());
         if let Some(token) = &webhook.bearer_token {
-            request = request.header(reqwest::header::AUTHORIZATION, bearer_header(token.bytes()));
+            let Some(header) = bearer_header(token.bytes()) else {
+                return AttemptOutcome::terminal_transport();
+            };
+            request = request.header(reqwest::header::AUTHORIZATION, header);
         }
         if let Some(secret) = &webhook.secret {
             request = request.header(
@@ -115,10 +113,12 @@ impl Webhooks {
             );
         }
         for (name, value) in &webhook.headers {
-            let name = reqwest::header::HeaderName::from_bytes(name.as_bytes())
-                .expect("validated custom header name");
-            let mut value = reqwest::header::HeaderValue::from_bytes(value.bytes())
-                .expect("validated custom header value");
+            let (Ok(name), Ok(mut value)) = (
+                reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+                reqwest::header::HeaderValue::from_bytes(value.bytes()),
+            ) else {
+                return AttemptOutcome::terminal_transport();
+            };
             value.set_sensitive(true);
             request = request.header(name, value);
         }
@@ -214,12 +214,7 @@ impl Webhooks {
             if outcome.error.is_none() || !outcome.retryable {
                 break;
             }
-            let Some(delay_ms) = self.timing.retry_delays_ms.get(attempt) else {
-                break;
-            };
-            if *delay_ms > 0 {
-                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
-            }
+            self.wait_before_retry(attempt).await;
         }
         self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
     }
@@ -307,6 +302,15 @@ impl Webhooks {
             error: outcome.error.map(str::to_owned),
         });
     }
+
+    /// Sleep for the fixed retry delay after `attempt`, if one remains.
+    async fn wait_before_retry(&self, attempt: usize) {
+        if let Some(delay_ms) = self.timing.retry_delays_ms.get(attempt) {
+            if *delay_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+            }
+        }
+    }
 }
 
 fn destination_error_outcome(error: DestinationError) -> AttemptOutcome {
@@ -315,14 +319,13 @@ fn destination_error_outcome(error: DestinationError) -> AttemptOutcome {
     }
 }
 
-fn bearer_header(token: &[u8]) -> reqwest::header::HeaderValue {
+fn bearer_header(token: &[u8]) -> Option<reqwest::header::HeaderValue> {
     let mut value = Vec::with_capacity(7 + token.len());
     value.extend_from_slice(b"Bearer ");
     value.extend_from_slice(token);
-    let mut header = reqwest::header::HeaderValue::from_bytes(&value)
-        .expect("validated bearer token is a valid header value");
+    let mut header = reqwest::header::HeaderValue::from_bytes(&value).ok()?;
     header.set_sensitive(true);
-    header
+    Some(header)
 }
 
 fn classify_callback_error(error: CallbackError) -> AttemptOutcome {
@@ -347,7 +350,7 @@ mod tests {
 
     #[test]
     fn bearer_header_is_marked_sensitive() {
-        let header = bearer_header(b"cursor-token");
+        let header = bearer_header(b"cursor-token").expect("valid bearer header");
         assert_eq!(header, "Bearer cursor-token");
         assert!(header.is_sensitive());
     }
