@@ -106,7 +106,8 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   await click("Inbox");
   await click(/Which checklist/);
   fireEvent.click(await screen.findByRole("radio", { name: "Review the update" }));
-  await click("Submit answer");
+  await click("Review");
+  await click("Confirm");
   const receipt = await screen.findByRole("region", { name: "Recorded answer" });
   expect(receipt.textContent).toContain("Review the update");
   expect(within(receipt).getByText("Delivery").nextElementSibling?.textContent).toBe("Append rejected");

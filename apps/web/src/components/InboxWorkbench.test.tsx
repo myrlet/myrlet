@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { InboxMessage } from "../api/types";
-import { deferred, makeSnapshot, makeWorker } from "../test/fixtures";
+import { makeSnapshot, makeWorker } from "../test/fixtures";
+import { TaskClockProvider } from "../state/TaskClockContext";
 import { InboxWorkbench } from "./InboxWorkbench";
 
 afterEach(cleanup);
@@ -30,51 +31,53 @@ function open(hasMore = false) {
 
 it("reads safe Markdown without changing the marker and only follows an explicit task", async () => {
   const { toggleRead, onOpenTask } = open();
-  expect(screen.queryByRole("article")).toBeNull();
-  fireEvent.click(messageButtons()[0]);
-  const article = screen.getByRole("article");
-  expect(messageButtons()[0].getAttribute("aria-controls")).toBe(article.id);
-  expect(messageButtons()[1].hasAttribute("aria-controls")).toBe(false);
-  expect(screen.getByRole("button", { name: "Unread" }).getAttribute("aria-description")).toContain("1 loaded");
+  const [article] = screen.getAllByRole("article");
+  expect(await screen.findByText("Independent message")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Shared Unread" }).getAttribute("aria-description")).toContain("1 loaded");
   const link = await within(article).findByRole("link", { name: /notes/ });
   expect(link.getAttribute("rel")).toContain("noreferrer");
   expect(article.querySelector("img")).toBeNull();
   expect(toggleRead).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Open task Release notes" }));
   expect(onOpenTask).toHaveBeenCalledWith(first.taskId);
-  fireEvent.click(screen.getByRole("button", { name: "Mark as read" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mark read for all" }));
   expect(toggleRead).toHaveBeenCalledWith(first);
   fireEvent.click(screen.getByRole("button", { name: /Independent message/ }));
   expect(screen.getByRole("button", { name: "Open task other-task" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Mark as unread" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Mark unread for all" })).toBeTruthy();
 });
 
 it("removes the shared marker action from the keyboard path while disconnected", () => {
   const { update } = open();
   fireEvent.click(messageButtons()[0]);
   update([first, second], false);
-  expect((screen.getByRole("button", { name: "Mark as read" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: "Mark read for all" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it("shows loaded triage counts and filters semantic Inbox messages", () => {
-  const { update } = open();
-  update([
-    { ...first, markdown: "[failed] Build failed on dev" },
-    { ...second, markdown: "[merged] PR #482 merged", readAtMs: null },
-  ]);
-  expect(screen.getByRole("button", { name: "Failed" }).textContent).toContain("1");
-  expect(screen.getByRole("button", { name: "Merged" }).textContent).toContain("1");
-  fireEvent.click(screen.getByRole("button", { name: "Failed" }));
-  const list = within(screen.getByRole("navigation", { name: "Messages" }));
+it("only collapses messages longer than 500 characters and expands independently", async () => {
+  const { update, toggleRead } = open();
+  const limit = "a".repeat(499) + "🌱";
+  update([{ ...first, markdown: limit }, { ...second, markdown: limit + "b" }]);
+  expect(await screen.findByText(limit)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(await screen.findByText(limit + "b")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.queryByText(limit + "b")).toBeNull();
+  expect(toggleRead).not.toHaveBeenCalled();
+});
+
+it("groups semantic notices separately from decisions and history", async () => {
+  queue([{ ...first, markdown: "@owner [merged] PR #482 merged" }, second, pending,
+    { ...pending, id: "old", withdrawnAtMs: 1 }]);
+  const notices = screen.getByRole("button", { name: "Notices" });
+  expect(notices.textContent).toContain("2");
+  fireEvent.click(notices);
+  expect(messageButtons()).toHaveLength(2);
+  expect(messageButtons()[0].textContent).toContain("Merged");
+  expect(await screen.findByText(/@owner PR/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
   expect(messageButtons()).toHaveLength(1);
-  expect(list.getByRole("button", { name: /Release notes/ })).toBeTruthy();
-});
-
-it("recognizes status markers after an explicit sender mention", () => {
-  const { update } = open();
-  update([{ ...first, markdown: "@owner [merged] PR #482 merged" }]);
-  expect(screen.getByRole("button", { name: "Merged" }).textContent).toContain("1");
-  expect(messageButtons()[0].textContent).toContain("@owner PR #482 merged");
+  expect(screen.getByText(/Decision withdrawn/)).toBeTruthy();
 });
 
 it("retains the selected message, scroll and keyboard target through an insertion", async () => {
@@ -85,22 +88,22 @@ it("retains the selected message, scroll and keyboard target through an insertio
   act(() => rows[0].focus());
   fireEvent.keyDown(rows[0], { key: "ArrowDown" });
   expect(document.activeElement).toBe(rows[1]);
-  const content = screen.getByRole("article", { name: "Message content" });
+  const content = screen.getAllByRole("article")[1];
   const port = screen.getByRole("navigation", { name: "Messages" });
   port.scrollTop = 320;
   // The row moves relative to the list. Its own button stays at offset zero.
   Object.defineProperty(rows[1].parentElement!, "offsetTop", { get: () => port.querySelectorAll("[data-message]").length === 3 ? 86 : 0 });
   update([{ ...first, id: "new" }, first, second], false);
-  expect(screen.getByRole("article", { name: "Message content" })).toBe(content);
+  expect(screen.getAllByRole("article")[2]).toBe(content);
   expect(port.scrollTop).toBe(406);
   expect(document.activeElement).toBe(rows[1]);
   fireEvent.keyDown(content, { key: "ArrowUp" });
   expect(rows[1].getAttribute("aria-current")).toBe("true");
-  fireEvent.click(screen.getByRole("button", { name: "Mark as unread" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mark unread for all" }));
   expect(toggleRead).not.toHaveBeenCalled();
   update([first, { ...second, readAtMs: null }]);
   expect(await within(content).findByText("Independent message")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Mark read for all" })).toHaveLength(2);
 });
 
 it("keeps one message in the tab order and supports unmodified Home and End", () => {
@@ -120,20 +123,20 @@ it("keeps one message in the tab order and supports unmodified Home and End", ()
 
 it("retains the message being read in the unread view until the operator moves on", async () => {
   const { update } = open();
-  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shared Unread" }));
   const list = within(screen.getByRole("navigation", { name: "Messages" }));
   expect(messageButtons()).toHaveLength(1);
   fireEvent.click(messageButtons()[0]);
-  const content = screen.getByRole("article", { name: "Message content" });
+  const content = screen.getAllByRole("article")[0];
   const port = screen.getByRole("navigation", { name: "Messages" });
   port.scrollTop = 280;
   update([{ ...first, readAtMs: 4 }, { ...second, readAtMs: null }]);
   expect(messageButtons()).toHaveLength(2);
-  expect(screen.getByRole("article", { name: "Message content" })).toBe(content);
+  expect(screen.getAllByRole("article")[0]).toBe(content);
   expect(port.scrollTop).toBe(280);
   fireEvent.click(list.getByRole("button", { name: /Independent message/ }));
   expect(messageButtons()).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shared Unread" }));
   expect(messageButtons()).toHaveLength(2);
   expect(list.getByRole("button", { name: /Independent message/ }).getAttribute("aria-current")).toBe("true");
 });
@@ -141,7 +144,7 @@ it("retains the message being read in the unread view until the operator moves o
 it("distinguishes unread filter misses on partial pages from a fully read inbox", () => {
   const { update } = open(true);
   update([second]);
-  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shared Unread" }));
   expect(screen.getByText("No unread messages here")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Load older messages" })).toBeTruthy();
   update([second, first]);
@@ -166,13 +169,9 @@ it("uses the Worker OS glyph and accessible name in the Inbox", () => {
 it("leads with the message and keeps task identity and the sending Worker accessible", () => {
   const { onOpenTask } = open();
   const rows = messageButtons();
-  expect(rows[0].textContent).toMatch(/Studio.*Handoff/);
-  expect(rows[0].textContent).toContain("#d-task");
+  expect(rows[0].textContent).toContain("Studio");
   expect(rows[0].getAttribute("aria-label")).toContain("Release notes");
-  expect(rows[1].textContent).toMatch(/Studio.*Independent message/);
-  expect(rows[1].textContent).toContain("#r-task");
-  fireEvent.click(rows[1]);
-  const article = screen.getByRole("article");
+  const article = screen.getAllByRole("article")[1];
   expect(within(article).getByText("#r-task")).toBeTruthy();
   expect(article.textContent?.match(/#r-task/g)).toHaveLength(1);
   expect(rows[1].textContent).not.toContain("#r-task");
@@ -180,11 +179,11 @@ it("leads with the message and keeps task identity and the sending Worker access
   expect(onOpenTask).toHaveBeenCalledWith("other-task");
 });
 
-it("releases a read message on collapse and focuses the next unread row or the filter", () => {
+it("releases a read message on deselection and focuses the next unread row or the filter", () => {
   const { update } = open();
   const unread = { ...second, readAtMs: null };
   update([first, unread]);
-  const filter = screen.getByRole("button", { name: "Unread" });
+  const filter = screen.getByRole("button", { name: "Shared Unread" });
   fireEvent.click(filter);
   fireEvent.click(screen.getByRole("button", { name: /Handoff/ }));
   update([{ ...first, readAtMs: 3 }, unread]);
@@ -206,7 +205,7 @@ it("finds the first older unread message without moving an existing selection", 
       inbox={{ messages, hasUnread: true, olderMatch: true, loading: false, marker: null, error: null, load, hasMore: true, toggleRead: vi.fn() }} />
   );
   const { rerender } = render(view([second]));
-  fireEvent.click(screen.getByRole("button", { name: "Unread" }));
+  fireEvent.click(screen.getByRole("button", { name: "Shared Unread" }));
   expect(load).toHaveBeenCalledWith(true, true);
   rerender(view([second, first]));
   expect(messageButtons()[0].getAttribute("aria-label")).toContain("linked-task");
@@ -219,7 +218,7 @@ it("continues paging when Pending is the initial view but the decision is older"
     onOpenTask={vi.fn()} onClose={vi.fn()}
     inbox={{ messages: [first], hasUnread: true, hasPendingDecisions: true, olderMatch: false, loading: false, marker: null,
       error: null, load, hasMore: true, toggleRead: vi.fn() }} />);
-  expect(screen.getByRole("button", { name: "Pending" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Pending Decisions" }).getAttribute("aria-pressed")).toBe("true");
   expect(load).toHaveBeenCalledWith(true, false);
   expect(screen.getByText("Finding messages…")).toBeTruthy();
 });
@@ -241,20 +240,23 @@ it("scopes choice shortcuts to an actionable decision and keeps the custom draft
   expect(b.checked).toBe(true);
   expect(answerMessage).not.toHaveBeenCalled();
   fireEvent.keyDown(b, { key: "Enter", metaKey: true });
-  expect(answerMessage).toHaveBeenCalledWith(message, { choiceId: "b" });
+  expect(answerMessage).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Go back" }));
+  fireEvent.click(document.activeElement!);
+  expect((screen.getByRole("radio", { name: "Beta" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(screen.getByText("Write a custom reply"));
   const text = screen.getByRole("textbox");
   fireEvent.change(text, { target: { value: "Draft" } });
   fireEvent.keyDown(text, { key: "1" });
   expect(a.checked).toBe(false);
-  fireEvent.click(a);
+  fireEvent.click(screen.getByRole("radio", { name: "Alpha" }));
   fireEvent.click(screen.getByText("Resume custom reply"));
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Draft");
   rerender(view(false));
   fireEvent.keyDown(panel, { key: "1" });
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", metaKey: true });
   expect(a.checked).toBe(false);
-  expect(answerMessage).toHaveBeenCalledTimes(1);
+  expect(answerMessage).not.toHaveBeenCalled();
 });
 
 const pending = { ...first, id: "pending", markdown: "[decision-needed] Choose a branch",
@@ -269,59 +271,49 @@ function queue(messages: InboxMessage[], options: { focusTaskId?: string; focusM
     onOpenTask={vi.fn()} onClose={vi.fn()} inbox={{ messages, hasUnread: true, olderMatch: false,
       loading: false, hasMore, load, marker: null, error: null, toggleRead: vi.fn(), answerMessage,
       summaryByTask: new Map([[first.taskId, { taskId: first.taskId, pendingDecisionCount: 1, unreadNoticeCount: 0 }]]) }} />;
-  const result = render(app(messages));
+  const result = render(app(messages), { wrapper: TaskClockProvider });
   return { answerMessage, load, update: (next: InboxMessage[]) => result.rerender(app(next)) };
 }
 
-it("keeps a failed decision draft open and advances only after successful retry", async () => {
-  const draft = { ...pending, decision: { choices: [] } };
-  const other = { ...pending, id: "other", markdown: "Other decision" };
-  const { answerMessage } = queue([draft, other], { focusMessageId: draft.id });
+it("keeps pending decisions visible without exposing writes in read-only sessions", () => {
+  const answerMessage = vi.fn();
+  render(<InboxWorkbench workers={[worker]} tasks={[]} connected readOnly
+    fallbackRef={{ current: null }} onOpenTask={vi.fn()} onClose={vi.fn()}
+    inbox={{ messages: [pending], hasUnread: true, olderMatch: false, loading: false, marker: null,
+      error: null, load: vi.fn(), hasMore: false, toggleRead: vi.fn(), answerMessage }} />);
+  expect(screen.getByText(/read-only session/)).toBeTruthy();
+  expect(screen.queryByRole("form")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Mark read/ })).toBeNull();
+  fireEvent.keyDown(messageButtons()[0], { key: "Enter", ctrlKey: true });
+  expect(answerMessage).not.toHaveBeenCalled();
+});
+
+it("reviews the exact choice before confirming and keeps a failed answer available for retry", () => {
+  const { answerMessage } = queue([pending]);
   answerMessage.mockResolvedValueOnce(false);
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Reply draft" } });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit answer" })); });
-  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Reply draft");
-  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit answer" })); });
+  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  const review = screen.getByRole("region", { name: "Review answer" });
+  expect(review.textContent).toContain("#linked-task");
+  expect(within(review).getByText("Main")).toBeTruthy();
+  expect(within(review).getByText("private-id")).toBeTruthy();
+  expect(document.activeElement).toBe(within(review).getByText("Go back"));
+  fireEvent.keyDown(document.activeElement!, { key: "Enter", ctrlKey: true });
+  expect(answerMessage).not.toHaveBeenCalled();
+  fireEvent.click(within(review).getByText("Confirm"));
+  expect(answerMessage).toHaveBeenCalledWith(pending, { choiceId: "private-id" });
+  fireEvent.click(within(review).getByText("Confirm"));
   expect(answerMessage).toHaveBeenCalledTimes(2);
-  expect(messageButtons()[1].getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(messageButtons()[1]);
-});
-
-it.each([false, true])("does not move a changed selection after a late success (reopened: %s)", async reopened => {
-  const result = deferred<boolean>();
-  const other = { ...pending, id: "other", markdown: "Other decision" };
-  const { answerMessage } = queue([pending, other, first], { focusMessageId: pending.id });
-  answerMessage.mockReturnValueOnce(result.promise);
-  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
-  fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
-  expect(answerMessage).toHaveBeenCalledOnce();
-  fireEvent.click(messageButtons()[2]);
-  if (reopened) fireEvent.click(messageButtons()[0]);
-  await act(async () => result.resolve(true));
-  expect(messageButtons()[reopened ? 0 : 2].getAttribute("aria-expanded")).toBe("true");
-});
-
-it("does not advance to a decision resolved by another operator during submission", async () => {
-  const result = deferred<boolean>();
-  const other = { ...pending, id: "other", markdown: "Other decision" };
-  const { answerMessage, update } = queue([pending, other], { focusMessageId: pending.id });
-  answerMessage.mockReturnValueOnce(result.promise);
-  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
-  fireEvent.click(screen.getByRole("button", { name: "Submit answer" }));
-  update([pending, { ...other, withdrawnAtMs: 3 }]);
-  await act(async () => result.resolve(true));
-  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
 });
 
 it("only counts structured actionable requests and keeps notices readable without opening them", () => {
   queue([{ ...first, markdown: "[decision] FYI only" }, { ...second, markdown: "Line one\n\nLine two\n\nLine three\n\nLine four" },
     { ...pending, id: "withdrawn", withdrawnAtMs: 1234 }, pending]);
-  expect(messageButtons()[0].textContent).toContain("Choose a branch");
+  expect(messageButtons()[0].getAttribute("aria-label")).toContain("Choose a branch");
   expect(messageButtons()[0].textContent).not.toContain("decision-needed");
-  expect(messageButtons()[2].textContent).toContain("Line four");
-  expect(screen.queryByRole("form")).toBeNull();
-  const filter = screen.getByRole("button", { name: "Pending" });
+  expect(messageButtons()[2].getAttribute("aria-label")).toContain("Line four");
+  expect(screen.getByRole("form")).toBeTruthy();
+  const filter = screen.getByRole("button", { name: "Pending Decisions" });
   expect(filter.textContent).toContain("1");
   fireEvent.click(filter);
   expect(messageButtons()).toHaveLength(1);
@@ -330,20 +322,23 @@ it("only counts structured actionable requests and keeps notices readable withou
   expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
 });
 
-it("opens only the targeted request and keeps each message's draft isolated", () => {
+it("targets the requested message and keeps each message's draft isolated", () => {
   const other = { ...pending, id: "p2", markdown: "Second decision", decision: { choices: [] } };
   const { answerMessage } = queue([pending, other], { focusMessageId: other.id });
   const text = screen.getByRole("textbox");
   fireEvent.change(text, { target: { value: "Draft two" } });
   fireEvent.click(messageButtons()[0]);
-  expect(screen.queryByRole("textbox")).toBeNull();
-  expect((screen.getByRole("button", { name: "Submit answer" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("textbox")).toBe(text);
+  expect((screen.getAllByRole("button", { name: "Review" })[0] as HTMLButtonElement).disabled).toBe(true);
   fireEvent.keyDown(messageButtons()[0], { key: "1" });
   fireEvent.keyDown(screen.getByRole("radio", { name: "Main" }), { key: "Enter" });
   expect(answerMessage).not.toHaveBeenCalled();
   fireEvent.click(messageButtons()[1]);
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Draft two");
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", ctrlKey: true });
+  expect(answerMessage).not.toHaveBeenCalled();
+  expect(screen.getByText("Draft two")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   expect(answerMessage).toHaveBeenCalledWith(other, { text: "Draft two" });
   fireEvent.click(messageButtons()[0]);
   expect((screen.getByRole("radio", { name: "Main" }) as HTMLInputElement).checked).toBe(true);
@@ -353,10 +348,10 @@ it("opens only the targeted request and keeps each message's draft isolated", ()
 it("finds an older task decision without opening an unrelated notice", () => {
   const { load, update } = queue([first, second], { focusTaskId: first.taskId, hasMore: true });
   expect(load).toHaveBeenCalledWith(true, false);
-  expect(screen.queryByRole("article")).toBeNull();
+  expect(screen.queryByRole("form")).toBeNull();
   update([first, second, pending]);
   expect(screen.getByRole("form", { name: "Decision request" })).toBeTruthy();
-  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+  expect(messageButtons()[0].getAttribute("aria-current")).toBe("true");
   expect(messageButtons()).toHaveLength(3);
   const all = screen.getByRole("button", { name: "All tasks" });
   const only = screen.getByRole("button", { name: "Only #d-task" });
@@ -366,18 +361,19 @@ it("finds an older task decision without opening an unrelated notice", () => {
   expect(only.getAttribute("aria-pressed")).toBe("true");
   expect(all.getAttribute("aria-pressed")).toBe("false");
   expect(messageButtons()).toHaveLength(2);
-  expect(messageButtons()[0].getAttribute("aria-expanded")).toBe("true");
+  expect(messageButtons()[0].getAttribute("aria-current")).toBe("true");
   fireEvent.click(all);
   expect(all.getAttribute("aria-pressed")).toBe("true");
   expect(only.getAttribute("aria-pressed")).toBe("false");
   expect(messageButtons()).toHaveLength(3);
 });
 
-it("keeps an incoming answer visible until collapse and blocks stale submission", () => {
+it("keeps an incoming answer visible until deselection and blocks stale submission", () => {
   const { answerMessage, update } = queue([pending]);
-  fireEvent.click(screen.getByRole("button", { name: "Pending" }));
+  fireEvent.click(screen.getByRole("button", { name: "Pending Decisions" }));
   fireEvent.click(messageButtons()[0]);
   fireEvent.click(screen.getByRole("radio", { name: "Main" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
   update([{ ...pending, answer: { choiceId: "release", answeredAtMs: 2000, answeredBy: { kind: "admin" },
     appendResult: { outcome: "unavailable", taskId: first.taskId, requestId: "reply", operation: "append", startsRound: false } } }]);
   expect(screen.getByText("Append unavailable")).toBeTruthy();
@@ -408,7 +404,7 @@ it("opens Pending first, previews the expanded task, and exposes the folded stat
     fallbackRef={{ current: null }} onOpenTask={vi.fn()} onClose={vi.fn()}
     inbox={{ messages: [first, pending], hasUnread: true, olderMatch: false, loading: false, marker: null, error: null,
       load: vi.fn(), hasMore: false, toggleRead: vi.fn(), answerMessage: vi.fn() }} />);
-  expect(screen.getByRole("button", { name: "Pending" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Pending Decisions" }).getAttribute("aria-pressed")).toBe("true");
   expect(messageButtons()).toHaveLength(1);
   const minimize = screen.getByRole("button", { name: "Minimize Inbox" });
   expect(minimize.getAttribute("aria-expanded")).toBe("true");
@@ -423,11 +419,12 @@ it("ages only loaded pending decisions and keeps the submitted receipt when anot
   const older = { ...pending, readAtMs: now, createdAtMs: now - 24 * 60_000 - 30_000 };
   const other = { ...pending, id: "other", createdAtMs: now - 70_000, markdown: "Another question" };
   const { update } = queue([other, older, first, { ...pending, id: "withdrawn", withdrawnAtMs: 5 }], { hasMore: true });
-  fireEvent.click(screen.getByRole("button", { name: "Pending" }));
+  fireEvent.click(screen.getByRole("button", { name: "Pending Decisions" }));
   expect(screen.getByText("Oldest loaded · 24m")).toBeTruthy();
-  fireEvent.click(messageButtons()[1]);
-  fireEvent.click(screen.getByRole("radio", { name: "Main" }));
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit answer" })); });
+  const request = within(screen.getAllByRole("form")[1]);
+  fireEvent.click(request.getByRole("radio", { name: "Main" }));
+  fireEvent.click(request.getByRole("button", { name: "Review" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   update([other, { ...older, answer: { choiceId: "private-id", answeredAtMs: now, answeredBy: { kind: "admin" },
     appendResult: { outcome: "accepted", taskId: first.taskId, requestId: "reply-a", operation: "append", startsRound: true, roundNumber: 4 } } }]);
   const receipt = within(screen.getByRole("region", { name: "Recorded answer" }));
@@ -438,7 +435,7 @@ it("ages only loaded pending decisions and keeps the submitted receipt when anot
   expect(screen.getByText("Oldest loaded · 1m")).toBeTruthy();
 });
 
-it("keeps a collapsed quick action focused while busy and exposes a local retry on failure", () => {
+it("keeps a shared marker focused while busy and exposes a local retry on failure", () => {
   const toggleRead = vi.fn();
   const attempt = { id: first.id, read: true, key: "one" };
   const view = (marker: (typeof attempt & { error?: string }) | null) => (
@@ -447,7 +444,7 @@ it("keeps a collapsed quick action focused while busy and exposes a local retry 
         loading: false, marker, error: null, load: vi.fn(), hasMore: false, toggleRead }} />
   );
   const { rerender } = render(view(null));
-  const quick = screen.getByRole("button", { name: "Quick mark as read" });
+  const quick = screen.getByRole("button", { name: "Mark read for all" });
   quick.focus();
   rerender(view(attempt));
   expect(document.activeElement).toBe(quick);
@@ -462,9 +459,9 @@ it("keeps a collapsed quick action focused while busy and exposes a local retry 
 
 it("returns focus to Unread when a quick read removes the last match", () => {
   const { update } = open();
-  const filter = screen.getByRole("button", { name: "Unread" });
+  const filter = screen.getByRole("button", { name: "Shared Unread" });
   fireEvent.click(filter);
-  const quick = screen.getByRole("button", { name: "Quick mark as read" });
+  const quick = screen.getByRole("button", { name: "Mark read for all" });
   quick.focus();
   fireEvent.click(quick);
   update([{ ...first, readAtMs: 4 }, second]);

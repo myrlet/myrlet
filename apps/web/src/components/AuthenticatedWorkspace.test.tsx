@@ -829,7 +829,7 @@ it("only loads Inbox for a confirmed Admin and immediately discards it after acc
   fireEvent.click(trigger);
   const panel = await screen.findByRole("dialog", { name: "Inbox" });
   fireEvent.click(within(panel).getByRole("button", { name: /Review handoff/ }));
-  expect(within(panel).getByRole("button", { name: "Mark as read" })).toBeTruthy();
+  expect(within(panel).getByRole("button", { name: "Mark read for all" })).toBeTruthy();
   view.rerender(app("denied"));
   expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Inbox" })).toBeNull();

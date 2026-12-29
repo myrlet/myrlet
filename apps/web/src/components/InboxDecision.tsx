@@ -1,5 +1,5 @@
 import { Button } from "../shared/ui/Button";
-import { useState, type RefObject } from "react";
+import { useRef, useState } from "react";
 import type { AnswerInboxRequest, InboxMessage } from "../api/types";
 import { formatTimestamp } from "../format";
 import { Kbd } from "./Kbd";
@@ -8,7 +8,7 @@ export type DecisionDraft = { choice: string | null; custom: boolean; text: stri
 
 interface Props {
   message: InboxMessage;
-  form: RefObject<HTMLFormElement | null>;
+  title: string;
   drafts: Map<string, DecisionDraft>;
   disabled: boolean;
   submitting: boolean;
@@ -16,10 +16,12 @@ interface Props {
   onAnswer: (answer: AnswerInboxRequest) => void;
 }
 
-/** Mounted only inside the open row. Drafts live for the lifetime of this Inbox. */
-export function InboxDecision({ message, form, drafts, disabled, submitting, error, onAnswer }: Props) {
+/** Drafts live for the lifetime of this Inbox. */
+export function InboxDecision({ message, title, drafts, disabled, submitting, error, onAnswer }: Props) {
   const { decision, answer, withdrawnAtMs, id } = message;
   const [draft, setDraft] = useState<DecisionDraft>(() => drafts.get(id) ?? { choice: null, custom: false, text: "" });
+  const [review, setReview] = useState<AnswerInboxRequest | null>(null);
+  const returning = useRef(false);
   function update(changes: Partial<DecisionDraft>) {
     const next = { ...draft, ...changes };
     drafts.set(id, next);
@@ -48,9 +50,29 @@ export function InboxDecision({ message, form, drafts, disabled, submitting, err
   const writing = draft.custom || !decision.choices.length;
   const text = draft.text.trim();
   const payload: AnswerInboxRequest | null = writing ? text ? { text } : null : draft.choice ? { choiceId: draft.choice } : null;
-  return <form ref={form} className="inbox-decision-form" aria-label="Decision request" aria-busy={submitting || undefined} onSubmit={event => {
+  if (review) {
+    const choice = decision.choices.find(option => option.id === review.choiceId);
+    return <section className="inbox-decision-receipt" aria-label="Review answer" aria-busy={submitting}>
+      <strong>Confirm answer to #{message.taskId}</strong>
+      {title !== message.taskId && <span>{title}</span>}
+      <p>{choice ? choice.label : review.text}</p>
+      {choice && <span className="inbox-decision-meta">Choice ID <code>{choice.id}</code></span>}
+      <span className="inbox-decision-meta">This answer is permanent and will be forwarded once.</span>
+      {error && <p className="alert alert-error" role="alert">{error}</p>}
+      <div className="inbox-decision-actions">
+        <Button autoFocus disabled={submitting} onClick={() => {
+          returning.current = true;
+          setReview(null);
+        }}>Go back</Button>
+        <Button variant="primary" disabled={disabled} onClick={() => onAnswer(review)}>
+          {submitting ? "Submitting…" : "Confirm"}
+        </Button>
+      </div>
+    </section>;
+  }
+  return <form className="inbox-decision-form" aria-label="Decision request" aria-busy={submitting || undefined} onSubmit={event => {
     event.preventDefault();
-    if (!disabled && payload) onAnswer(payload);
+    if (!disabled && payload) setReview(payload);
   }}>
     {decision.choices.length > 0 && <>
       <div className="inbox-choice-list" role="radiogroup" aria-label="Decision choices">
@@ -75,9 +97,9 @@ export function InboxDecision({ message, form, drafts, disabled, submitting, err
     {error && <p className="alert alert-error" role="alert">{error}</p>}
     <div className="inbox-decision-actions">
       <span>One reply · forwarded to this task</span>
-      <Button type="submit" variant="primary" size="sm" disabled={disabled || !payload}
+      <Button autoFocus={returning.current} type="submit" variant="primary" size="sm" disabled={disabled || !payload}
         aria-keyshortcuts="Meta+Enter Control+Enter">
-        {submitting ? "Submitting…" : <>Submit answer <span aria-hidden="true">⌘↵</span></>}
+        {submitting ? "Submitting…" : <>Review <span aria-hidden="true">⌘↵</span></>}
       </Button>
     </div>
   </form>;
