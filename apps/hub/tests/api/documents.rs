@@ -26,6 +26,7 @@ async fn documents_are_coordinator_only_without_existence_oracles() {
         ("GET", "/v1/documents/hub:memory", None),
         ("GET", "/v1/documents/space:missing:board", None),
         ("GET", "/v1/documents/hub:memory/revisions", None),
+        ("GET", "/v1/documents/space:missing:board/revisions", None),
         (
             "PUT",
             "/v1/documents/hub:memory",
@@ -91,6 +92,24 @@ async fn document_reads_and_writes_handle_initialized_missing_and_invalid_slots(
     let invalid = hub.get_admin("/v1/documents/space:bad%20id:board").await;
     assert_eq!(invalid.0, 400, "{}", invalid.1);
     assert_eq!(invalid.1["error"], "InvalidInput");
+    let missing_write = put(
+        &hub,
+        "space:missing:board",
+        common::ADMIN,
+        &put_body("x", 0),
+    )
+    .await;
+    assert_eq!(missing_write.0, 404, "{}", missing_write.1);
+    assert_eq!(missing_write.1["error"], "NotFound");
+    let invalid_write = put(
+        &hub,
+        "space:bad%20id:board",
+        common::ADMIN,
+        &put_body("x", 0),
+    )
+    .await;
+    assert_eq!(invalid_write.0, 400, "{}", invalid_write.1);
+    assert_eq!(invalid_write.1["error"], "InvalidInput");
 
     let board = hub.get_admin("/v1/documents/space:general:board").await;
     assert_eq!(board.0, 200, "{}", board.1);
@@ -125,6 +144,22 @@ async fn document_reads_and_writes_handle_initialized_missing_and_invalid_slots(
         hub.get_admin("/v1/documents/space:general:board").await.1["markdown"],
         "Board v1"
     );
+
+    let cleared = put(&hub, "space:general:board", common::ADMIN, &put_body("", 1)).await;
+    assert_eq!(cleared.0, 200, "{}", cleared.1);
+    assert_eq!(cleared.1["revision"], 2);
+    assert_eq!(cleared.1["markdown"], "");
+    let current = hub.get_admin("/v1/documents/space:general:board").await;
+    assert_eq!(current.0, 200, "{}", current.1);
+    assert_eq!(current.1["revision"], 2);
+    assert_eq!(current.1["markdown"], "");
+    let history = hub
+        .get_admin("/v1/documents/space:general:board/revisions")
+        .await;
+    assert_eq!(history.0, 200, "{}", history.1);
+    assert_eq!(history.1["revisions"].as_array().unwrap().len(), 1);
+    assert_eq!(history.1["revisions"][0]["revision"], 1);
+    assert_eq!(history.1["revisions"][0]["markdown"], "Board v1");
 }
 
 #[tokio::test]
@@ -248,15 +283,19 @@ async fn revisions_keep_five_prior_snapshots_and_support_exact_lookup() {
     assert_eq!(exact.1["revisions"].as_array().unwrap().len(), 1);
     assert_eq!(exact.1["revisions"][0]["revision"], 4);
     assert_eq!(exact.1["revisions"][0]["markdown"], "v4");
-    assert_eq!(
-        hub.get_admin("/v1/documents/hub:memory/revisions?revision=2")
-            .await
-            .0,
-        404
-    );
+    for not_retained in [2, 8] {
+        let response = hub
+            .get_admin(&format!(
+                "/v1/documents/hub:memory/revisions?revision={not_retained}"
+            ))
+            .await;
+        assert_eq!(response.0, 404, "{not_retained}: {}", response.1);
+        assert_eq!(response.1["error"], "NotFound");
+    }
     for query in [
         "revision=0",
         "revision=abc",
+        "revision=-1",
         "revision=1&revision=2",
         "extra=1",
     ] {
@@ -266,6 +305,57 @@ async fn revisions_keep_five_prior_snapshots_and_support_exact_lookup() {
         assert_eq!(response.0, 400, "{query}: {}", response.1);
         assert_eq!(response.1["error"], "InvalidInput");
     }
+}
+
+#[tokio::test]
+async fn revision_history_preserves_each_writers_attribution() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    hub.set_tier(&worker_id, "owner").await;
+
+    assert_eq!(
+        put(&hub, "hub:memory", common::ADMIN, &put_body("v1", 0))
+            .await
+            .0,
+        200
+    );
+    let worker_write = put(&hub, "hub:memory", &credential, &put_body("v2", 1)).await;
+    assert_eq!(worker_write.0, 200, "{}", worker_write.1);
+    let worker_author = json!({ "kind": "worker", "workerId": worker_id });
+    assert_eq!(worker_write.1["updatedBy"], worker_author);
+    assert_eq!(
+        put(&hub, "hub:memory", common::ADMIN, &put_body("v3", 2))
+            .await
+            .0,
+        200
+    );
+
+    let history = hub.get_admin("/v1/documents/hub:memory/revisions").await;
+    assert_eq!(history.0, 200, "{}", history.1);
+    let revisions = history.1["revisions"].as_array().unwrap();
+    assert_eq!(revisions.len(), 2);
+    assert_eq!(revisions[0]["revision"], 2);
+    assert_eq!(revisions[0]["markdown"], "v2");
+    assert_eq!(revisions[0]["updatedBy"], worker_author);
+    assert!(revisions[0]["savedAtMs"].as_i64().unwrap() > 0);
+    assert_eq!(revisions[1]["revision"], 1);
+    assert_eq!(revisions[1]["markdown"], "v1");
+    assert_eq!(revisions[1]["updatedBy"], json!({ "kind": "admin" }));
+    assert!(revisions[1]["savedAtMs"].as_i64().unwrap() > 0);
+
+    let exact = hub
+        .get_admin("/v1/documents/hub:memory/revisions?revision=2")
+        .await;
+    assert_eq!(exact.0, 200, "{}", exact.1);
+    assert_eq!(exact.1["revisions"].as_array().unwrap().len(), 1);
+    assert_eq!(exact.1["revisions"][0], revisions[0]);
+
+    let current = hub
+        .get_admin("/v1/documents/hub:memory/revisions?revision=3")
+        .await;
+    assert_eq!(current.0, 404, "{}", current.1);
+    assert_eq!(current.1["error"], "NotFound");
 }
 
 #[tokio::test]
@@ -279,6 +369,10 @@ async fn deleting_a_space_cascades_documents_and_revisions_and_never_injects_con
         )
         .await;
     assert_eq!(created.0, 201, "{}", created.1);
+    let kept = hub
+        .post_admin("/v1/spaces", None, Some(r#"{"id":"keep","name":"Keep"}"#))
+        .await;
+    assert_eq!(kept.0, 201, "{}", kept.1);
     assert_eq!(
         put(
             &hub,
@@ -312,8 +406,37 @@ async fn deleting_a_space_cascades_documents_and_revisions_and_never_injects_con
         .0,
         200
     );
+    for revision in 0..2 {
+        let body = put_body(&format!("keep board v{}", revision + 1), revision);
+        assert_eq!(
+            put(&hub, "space:keep:board", common::ADMIN, &body).await.0,
+            200
+        );
+    }
     let deleted = hub.delete_admin("/v1/spaces/ops").await;
     assert_eq!(deleted.0, 200, "{}", deleted.1);
+
+    for path in [
+        "/v1/documents/space:ops:board",
+        "/v1/documents/space:ops:board/revisions",
+        "/v1/documents/space:ops:memory",
+    ] {
+        let missing = hub.get_admin(path).await;
+        assert_eq!(missing.0, 404, "{path}: {}", missing.1);
+        assert_eq!(missing.1["error"], "NotFound");
+    }
+    let kept_board = hub.get_admin("/v1/documents/space:keep:board").await;
+    assert_eq!(kept_board.0, 200, "{}", kept_board.1);
+    assert_eq!(kept_board.1["revision"], 2);
+    assert_eq!(kept_board.1["markdown"], "keep board v2");
+    let kept_history = hub
+        .get_admin("/v1/documents/space:keep:board/revisions")
+        .await;
+    assert_eq!(kept_history.0, 200, "{}", kept_history.1);
+    assert_eq!(kept_history.1["revisions"].as_array().unwrap().len(), 1);
+    assert_eq!(kept_history.1["revisions"][0]["revision"], 1);
+    assert_eq!(kept_history.1["revisions"][0]["markdown"], "keep board v1");
+
     assert_eq!(
         hub.post_admin(
             "/v1/spaces",
@@ -332,6 +455,10 @@ async fn deleting_a_space_cascades_documents_and_revisions_and_never_injects_con
         .get_admin("/v1/documents/space:ops:board/revisions")
         .await;
     assert_eq!(history.1["revisions"], json!([]));
+    let memory = hub.get_admin("/v1/documents/space:ops:memory").await;
+    assert_eq!(memory.0, 200, "{}", memory.1);
+    assert_eq!(memory.1["revision"], 0);
+    assert_eq!(memory.1["markdown"], "");
 
     // Docs are never captured into claim Context, even for the same Space.
     for (id, marker) in [
