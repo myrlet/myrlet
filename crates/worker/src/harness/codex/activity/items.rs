@@ -4,16 +4,12 @@ use protocol as p;
 
 use super::CodexParser;
 use crate::activity::{
-    bounded, category, error_event, first_string, input_value, message_event, reasoning_event,
-    string_field, text_content, tool_call_event, unknown_event, ActivityEvent, ActivityStatus,
+    bounded, error_event, message_event, reasoning_event, string_field, text_content,
+    tool_call_event, unknown_event, ActivityEvent, ActivityStatus,
 };
 
 mod tools;
-use tools::{
-    collab_agent_tool_data, command_is_error, dynamic_tool_data, file_change_input,
-    function_call_output_data, is_tool_item, mcp_tool_is_error, mcp_tool_name, mcp_tool_output,
-    native_tool_is_error, tool_data,
-};
+use tools::{is_tool_item, project_tool};
 
 const MAX_TOOL_PROGRESS_BYTES: usize = 1024;
 
@@ -130,7 +126,7 @@ impl CodexParser {
             ActivityStatus::Running
         };
 
-        if !is_known_item(kind) {
+        if !is_tool && !matches!(kind, "userMessage" | "agentMessage" | "reasoning" | "error") {
             if !is_ignored_item(kind) {
                 self.unknown_item(kind, id, status, timestamp_ms, out);
             }
@@ -156,24 +152,22 @@ impl CodexParser {
         } else {
             None
         };
-        let previous_tool = tool_data(&fallback);
-        let tool_duration = tool_duration_ms(item, previous_timestamp);
-        let event = match kind {
+
+        let mut event = match kind {
             "userMessage" => {
-                let text = user_message_text(item).or_else(|| message_text(&fallback));
-                let text = text.unwrap_or_default();
-                // A user message is already complete at its first observation.
-                let mut event = message_event(Some(key), p::MessageRole::User, text);
-                if let p::ActivityData::Message(data) = &mut event.data {
-                    data.status = ActivityStatus::Completed;
-                }
-                event.status = Some(ActivityStatus::Completed);
-                event
+                let text = item
+                    .get("content")
+                    .filter(|value| value.is_array())
+                    .and_then(text_content)
+                    .or_else(|| message_text(&fallback))
+                    .unwrap_or_default();
+                // message_event defaults to completed, even on the first observation.
+                message_event(Some(key), p::MessageRole::User, text)
             }
             "agentMessage" => {
                 let text = string_field(item, "text")
-                    .map(str::to_owned)
                     .filter(|text| !text.is_empty())
+                    .map(str::to_owned)
                     .or_else(|| message_text(&fallback))
                     .unwrap_or_default();
                 let mut event = message_event(Some(key), p::MessageRole::Assistant, text);
@@ -202,134 +196,17 @@ impl CodexParser {
                     },
                 )
             }
-            "commandExecution" => {
-                let input = item
-                    .get("command")
-                    .map(|command| serde_json::json!({"command":command}))
-                    .or_else(|| previous_tool.and_then(|data| data.input.clone()));
-                let (output, truncated, original_bytes) =
-                    match string_field(item, "aggregatedOutput") {
-                        Some(text) => (Some(text.to_owned()), None, None),
-                        None => prior_output(previous_tool),
-                    };
-                tool_call_event(
-                    Some(key),
-                    p::ToolCallData {
-                        status,
-                        name: kind.into(),
-                        category: Some(category::from_name(kind)),
-                        input,
-                        output,
-                        truncated,
-                        original_bytes,
-                        is_error: command_is_error(item),
-                        duration_ms: tool_duration,
-                        progress: previous_tool.and_then(|data| data.progress.clone()),
-                    },
-                )
-            }
-            "fileChange" => {
-                let input = file_change_input(item)
-                    .or_else(|| previous_tool.and_then(|data| data.input.clone()));
-                tool_call_event(
-                    Some(key),
-                    p::ToolCallData {
-                        status,
-                        name: kind.into(),
-                        category: Some(category::from_name(kind)),
-                        input,
-                        output: None,
-                        truncated: None,
-                        original_bytes: None,
-                        is_error: native_tool_is_error(item),
-                        duration_ms: tool_duration,
-                        progress: previous_tool.and_then(|data| data.progress.clone()),
-                    },
-                )
-            }
             "error" => {
                 let text = string_field(item, "message")
                     .map(str::to_owned)
                     .unwrap_or_else(|| "the Harness reported an error".to_owned());
                 error_event(text)
             }
-            "mcpToolCall" => {
-                let name = mcp_tool_name(item)
-                    .or_else(|| previous_tool.map(|data| data.name.clone()))
-                    .unwrap_or_else(|| "mcp_tool_call".to_owned());
-                let input = item
-                    .get("arguments")
-                    .or_else(|| item.get("input"))
-                    .and_then(|value| input_value(Some(value)))
-                    .or_else(|| previous_tool.and_then(|data| data.input.clone()));
-                let (output, truncated, original_bytes) = if terminal {
-                    match mcp_tool_output(item) {
-                        Some(output) => (Some(output), None, None),
-                        None => prior_output(previous_tool),
-                    }
-                } else {
-                    (None, None, None)
-                };
-                tool_call_event(
-                    Some(key),
-                    p::ToolCallData {
-                        status,
-                        duration_ms: tool_duration,
-                        is_error: mcp_tool_is_error(item),
-                        progress: previous_tool.and_then(|data| data.progress.clone()),
-                        name,
-                        category: Some(category::from_name(kind)),
-                        input,
-                        output,
-                        truncated,
-                        original_bytes,
-                    },
-                )
-            }
-            "webSearch" => {
-                let name = first_string(item, &["query"])
-                    .map(|query| format!("web_search: {query}"))
-                    .unwrap_or_else(|| "web_search".to_owned());
-                generic_tool(
-                    Some(key),
-                    name,
-                    item,
-                    status,
-                    completed,
-                    category::from_name(kind),
-                    previous_timestamp,
-                )
-            }
-            "collabAgentToolCall" => tool_call_event(
+            _ => tool_call_event(
                 Some(key),
-                collab_agent_tool_data(item, status, previous_tool, category::from_name(kind)),
+                project_tool(kind, item, status, completed, &fallback, previous_timestamp),
             ),
-            "dynamicToolCall" => tool_call_event(
-                Some(key),
-                dynamic_tool_data(
-                    item,
-                    status,
-                    terminal,
-                    previous_tool,
-                    category::from_name(kind),
-                ),
-            ),
-            "functionCallOutput" => tool_call_event(
-                Some(key),
-                function_call_output_data(item, status, previous_tool, category::from_name(kind)),
-            ),
-            "imageGeneration" => generic_tool(
-                Some(key),
-                "imageGeneration".to_owned(),
-                item,
-                status,
-                completed,
-                category::from_name(kind),
-                previous_timestamp,
-            ),
-            _ => unreachable!("known item kinds are matched"),
         };
-        let mut event = event;
         event.timestamp_ms = timestamp_ms;
         event.source_type = Some(kind.to_owned());
         event.source_id = Some(id.to_owned());
@@ -373,25 +250,6 @@ impl CodexParser {
     }
 }
 
-/// Item types the parser understands, in the wire's camelCase vocabulary.
-fn is_known_item(kind: &str) -> bool {
-    matches!(
-        kind,
-        "userMessage"
-            | "agentMessage"
-            | "reasoning"
-            | "commandExecution"
-            | "fileChange"
-            | "error"
-            | "mcpToolCall"
-            | "webSearch"
-            | "collabAgentToolCall"
-            | "dynamicToolCall"
-            | "functionCallOutput"
-            | "imageGeneration"
-    )
-}
-
 /// Known Codex item kinds that carry stream/UI state rather than Activity.
 fn is_ignored_item(kind: &str) -> bool {
     matches!(
@@ -405,15 +263,6 @@ fn is_ignored_item(kind: &str) -> bool {
             | "exitedReviewMode"
             | "contextCompaction"
     )
-}
-
-fn user_message_text(item: &Map<String, Value>) -> Option<String> {
-    let content = item.get("content").and_then(Value::as_array)?;
-    let texts: Vec<&str> = content
-        .iter()
-        .filter_map(|part| part.get("text").and_then(Value::as_str))
-        .collect();
-    (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
 /// The provider-designated display summary of a Codex `reasoning` item.
@@ -440,61 +289,6 @@ fn reasoning_summary_text(item: &Map<String, Value>) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
         .collect();
     (!texts.is_empty()).then(|| texts.join("\n"))
-}
-
-fn generic_tool(
-    key: Option<String>,
-    name: String,
-    item: &Map<String, Value>,
-    status: ActivityStatus,
-    completed: bool,
-    category: p::ToolCallCategory,
-    previous_timestamp: Option<i64>,
-) -> ActivityEvent {
-    let input = item
-        .get("arguments")
-        .or_else(|| item.get("input"))
-        .and_then(|value| input_value(Some(value)));
-    let output = if completed {
-        item.get("result").and_then(text_content).or_else(|| {
-            item.get("output")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-    } else {
-        None
-    };
-    tool_call_event(
-        key,
-        p::ToolCallData {
-            status,
-            duration_ms: tool_duration_ms(item, previous_timestamp),
-            is_error: item.get("is_error").and_then(Value::as_bool),
-            progress: None,
-            name,
-            category: Some(category),
-            input,
-            output,
-            truncated: None,
-            original_bytes: None,
-        },
-    )
-}
-
-fn tool_duration_ms(item: &Map<String, Value>, previous_timestamp: Option<i64>) -> Option<u64> {
-    item.get("durationMs").and_then(Value::as_u64).or_else(|| {
-        let started = crate::activity::time::field_ms(item, "startedAtMs").or(previous_timestamp);
-        crate::activity::elapsed_ms(
-            started,
-            crate::activity::time::field_ms(item, "completedAtMs"),
-        )
-    })
-}
-
-fn prior_output(previous: Option<&p::ToolCallData>) -> (Option<String>, Option<bool>, Option<u64>) {
-    previous.map_or((None, None, None), |data| {
-        (data.output.clone(), data.truncated, data.original_bytes)
-    })
 }
 
 fn message_text(event: &Option<ActivityEvent>) -> Option<String> {
@@ -640,5 +434,25 @@ mod tests {
         let (final_text, final_status) = messages.last().expect("completed message");
         assert_eq!(*final_status, ActivityStatus::Completed);
         assert_eq!(*final_text, full);
+    }
+
+    #[test]
+    fn early_terminal_status_gates_web_and_image_output_but_allows_dynamic_output() {
+        let events = parse(
+            &["webSearch", "imageGeneration", "dynamicToolCall"].map(|kind| {
+                serde_json::json!({"method":"item/started","params":{"item":{
+                    "id":kind, "type":kind, "status":"completed",
+                    "output":"generic", "contentItems":"dynamic"
+                }}})
+            }),
+        );
+        assert_eq!(events.len(), 3);
+        for (event, expected) in events.iter().zip([None, None, Some("dynamic")]) {
+            let p::ActivityData::ToolCall(data) = &event.data else {
+                panic!("expected tool")
+            };
+            assert_eq!(data.status, ActivityStatus::Completed);
+            assert_eq!(data.output.as_deref(), expected);
+        }
     }
 }
