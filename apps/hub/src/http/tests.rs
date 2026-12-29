@@ -352,11 +352,20 @@ async fn large_downloads_are_bounded_by_the_download_pool() {
 /// must keep its slot while it drains the buffered bytes.
 #[tokio::test]
 async fn a_download_permit_is_held_until_its_body_is_dropped() {
+    use std::io::{Seek, Write};
+
     let state = state();
+    let mut file = tempfile::tempfile().unwrap();
+    let bytes = vec![7u8; 200 * 1024];
+    file.write_all(&bytes).unwrap();
+    file.rewind().unwrap();
     let permit = state.download_permits.clone().try_acquire_owned().unwrap();
     let response = download_response(
         Download {
-            body: DownloadBody::Bytes(vec![7u8; 200 * 1024]),
+            body: DownloadBody::File {
+                file,
+                length: bytes.len() as u64,
+            },
             headers: HeaderMap::new(),
         },
         permit,
@@ -376,6 +385,88 @@ async fn a_download_permit_is_held_until_its_body_is_dropped() {
     );
 
     // Dropping an unread body releases the slot for the next download.
+    drop(stream);
+    assert_eq!(
+        state.download_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_DOWNLOADS
+    );
+}
+
+/// A verified Artifact file rewinds after chunked hashing, streams in 64 KiB frames, and
+/// terminates with an error if the file is truncated before the second pass finishes.
+#[tokio::test]
+async fn artifact_file_download_rewinds_and_detects_a_truncated_second_pass() {
+    let state = state();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("artifacts");
+    protocol::ensure_private_dir(&root).unwrap();
+    let task_id = protocol::TaskId::new("0000000000000001").unwrap();
+    let artifact_id = "art_chunked";
+    let path = root.join(task_id.as_str()).join(artifact_id);
+    let bytes: Vec<u8> = (0..(64 * 1024 * 2 + 17))
+        .map(|offset| (offset % 251) as u8)
+        .collect();
+    protocol::write_private_file_atomic(&path, &bytes).unwrap();
+    let metadata = || store::deliverable::ArtifactMetadata {
+        name: "chunked.bin".into(),
+        media_type: Some("application/octet-stream".into()),
+        size_bytes: bytes.len() as u64,
+        sha256: protocol::sha256_hex(&bytes),
+    };
+
+    let artifact = store::deliverable::read_artifact_file(&root, &task_id, artifact_id, metadata())
+        .unwrap()
+        .expect("verified artifact");
+    let length = artifact.size_bytes;
+    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let response = download_response(
+        Download {
+            body: DownloadBody::File {
+                file: artifact.file,
+                length,
+            },
+            headers: HeaderMap::new(),
+        },
+        permit,
+    );
+    let mut stream = response.into_body().into_data_stream();
+    let mut chunk_lengths = Vec::new();
+    let mut received = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.expect("complete file stream");
+        chunk_lengths.push(chunk.len());
+        received.extend_from_slice(&chunk);
+    }
+    drop(stream);
+    assert_eq!(chunk_lengths, vec![64 * 1024, 64 * 1024, 17]);
+    assert_eq!(received, bytes);
+
+    let artifact = store::deliverable::read_artifact_file(&root, &task_id, artifact_id, metadata())
+        .unwrap()
+        .expect("verified artifact");
+    let length = artifact.size_bytes;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len((64 * 1024 + 17) as u64)
+        .unwrap();
+    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let response = download_response(
+        Download {
+            body: DownloadBody::File {
+                file: artifact.file,
+                length,
+            },
+            headers: HeaderMap::new(),
+        },
+        permit,
+    );
+    let mut stream = response.into_body().into_data_stream();
+    assert_eq!(stream.next().await.unwrap().unwrap().len(), 64 * 1024);
+    assert_eq!(stream.next().await.unwrap().unwrap().len(), 17);
+    assert!(stream.next().await.expect("truncation error").is_err());
+    assert!(stream.next().await.is_none());
     drop(stream);
     assert_eq!(
         state.download_permits.available_permits(),

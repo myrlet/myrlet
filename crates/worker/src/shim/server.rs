@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
 use std::time::Duration;
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use super::frame::{read_line, REQUEST_LIMIT};
@@ -16,12 +17,21 @@ use super::{ShimRequest, ShimResponse, ShimStatus};
 use crate::adapter::runner::open_append;
 use crate::process_group::{
     group_alive, group_has_other_members, leader_exited, terminate_pinned_group,
-    terminate_process_group, ProcessIdentity, CANCEL_GRACE, GROUP_SETTLE,
+    terminate_process_group, ProcessIdentity, Termination, CANCEL_ACK_BOUND, CANCEL_GRACE,
+    GROUP_SETTLE, TERMINATION_BOUND,
 };
 
 const POLL: Duration = Duration::from_millis(25);
 const ORPHAN_GRACE: Duration = Duration::from_secs(2);
 const CLIENT_READ_BOUND: Duration = Duration::from_secs(5);
+const CLIENT_WRITE_BOUND: Duration = Duration::from_secs(1);
+const CLIENT_QUEUE: usize = 16;
+const MALFORMED_REQUEST: &str = "malformed shim request";
+const CANCEL_UNCONFIRMED: &str = "cancel did not confirm termination of the Harness group";
+
+const _: () = assert!(
+    TERMINATION_BOUND.as_millis() + CLIENT_WRITE_BOUND.as_millis() <= CANCEL_ACK_BOUND.as_millis()
+);
 
 struct Config {
     socket: PathBuf,
@@ -153,7 +163,7 @@ async fn run(config: Config) -> Result<i32, String> {
         let _ = child.kill().await;
         return Ok(1);
     };
-    let mut stdin = Some(stdin);
+    let stdin = Some(stdin);
     let ready = ShimResponse::status(ShimStatus {
         alive: true,
         pgid,
@@ -172,37 +182,72 @@ async fn run(config: Config) -> Result<i32, String> {
         return Ok(1);
     }
 
-    let exit_code = loop {
+    let exit_code = serve(listener, child, stdin, pgid, pid, execution_ref).await;
+    let _ = std::fs::remove_file(&config.socket);
+    Ok(exit_code)
+}
+
+struct ClientRequest {
+    stream: UnixStream,
+    line: Vec<u8>,
+}
+
+async fn serve(
+    listener: UnixListener,
+    mut child: Child,
+    mut stdin: Option<ChildStdin>,
+    pgid: u32,
+    pid: i32,
+    execution_ref: String,
+) -> i32 {
+    let (requests_tx, mut requests_rx) = mpsc::channel::<ClientRequest>(CLIENT_QUEUE);
+    loop {
         tokio::select! {
             biased;
+            Some(request) = requests_rx.recv() => {
+                if let Some(code) =
+                    handle_client(request, &mut stdin, &mut child, pgid, pid, &execution_ref).await
+                {
+                    return code;
+                }
+                if leader_exited(pid) {
+                    return finish_natural(&mut child, pgid).await;
+                }
+            }
             accepted = listener.accept() => {
                 // A permanently failing listener must not busy-spin ahead of the exit poll.
                 let Ok((stream, _)) = accepted else {
                     tokio::time::sleep(POLL).await;
                     if leader_exited(pid) {
-                        break finish_natural(&mut child, pgid).await;
+                        return finish_natural(&mut child, pgid).await;
                     }
                     continue;
                 };
-                if let Some(code) =
-                    handle_client(stream, &mut stdin, &mut child, pgid, pid, &execution_ref).await
-                {
-                    break code;
-                }
-                // `biased` prefers accept, so a reconnecting client must not hide an exit.
+                let requests = requests_tx.clone();
+                tokio::spawn(async move {
+                    if let Some(request) = read_client(stream).await {
+                        let _ = requests.try_send(request);
+                    }
+                });
                 if leader_exited(pid) {
-                    break finish_natural(&mut child, pgid).await;
+                    return finish_natural(&mut child, pgid).await;
                 }
             }
             _ = tokio::time::sleep(POLL) => {
                 if leader_exited(pid) {
-                    break finish_natural(&mut child, pgid).await;
+                    return finish_natural(&mut child, pgid).await;
                 }
             }
         }
-    };
-    let _ = std::fs::remove_file(&config.socket);
-    Ok(exit_code)
+    }
+}
+
+async fn read_client(mut stream: UnixStream) -> Option<ClientRequest> {
+    let read = tokio::time::timeout(CLIENT_READ_BOUND, read_line(&mut stream, REQUEST_LIMIT)).await;
+    match read {
+        Ok(Ok(line)) => Some(ClientRequest { stream, line }),
+        _ => None,
+    }
 }
 
 fn prepare_socket_path(path: &std::path::Path) -> Result<(), String> {
@@ -228,24 +273,20 @@ fn write_ready(response: &ShimResponse) -> std::io::Result<()> {
 /// Handle one newline-JSON request on a fresh client connection. Returns an exit code only
 /// when this request ended the Harness (cancel or an observed exit during status).
 async fn handle_client(
-    stream: UnixStream,
+    request: ClientRequest,
     stdin: &mut Option<ChildStdin>,
     child: &mut Child,
     pgid: u32,
     pid: i32,
     execution_ref: &str,
 ) -> Option<i32> {
-    let (read, mut write) = stream.into_split();
-    let read_result = tokio::time::timeout(CLIENT_READ_BOUND, read_line(read, REQUEST_LIMIT)).await;
-    let request = match read_result {
-        Ok(Ok(line)) => match serde_json::from_slice::<ShimRequest>(&line) {
-            Ok(request) => request,
-            Err(error) => {
-                let _ = reply(&mut write, ShimResponse::error(error.to_string())).await;
-                return None;
-            }
-        },
-        _ => return None,
+    let ClientRequest { mut stream, line } = request;
+    let request = match serde_json::from_slice::<ShimRequest>(&line) {
+        Ok(request) => request,
+        Err(_) => {
+            let _ = reply(&mut stream, ShimResponse::error(MALFORMED_REQUEST)).await;
+            return None;
+        }
     };
     let mut exit_code = None;
     let response = match request {
@@ -284,16 +325,9 @@ async fn handle_client(
         }
         ShimRequest::Cancel => {
             let termination = terminate_process_group(child, Some(pgid), CANCEL_GRACE).await;
-            if termination.leader_exited {
-                // `group_alive` stays true on `EPERM` and can also observe a recycled
-                // PGID. Termination already bounded its own settle; an unbounded wait
-                // here would pin the shim (and `shim.sock`) forever.
-                await_group_settled(pgid).await;
-                exit_code = Some(1);
-                ShimResponse::ok()
-            } else {
-                ShimResponse::error("cancel did not confirm termination of the Harness group")
-            }
+            let (code, response) = cancel_outcome(termination);
+            exit_code = code;
+            response
         }
         ShimRequest::Status => {
             if leader_exited(pid) {
@@ -315,18 +349,31 @@ async fn handle_client(
             }
         }
     };
-    let _ = reply(&mut write, response).await;
+    let _ = reply(&mut stream, response).await;
     exit_code
 }
 
-async fn reply(
-    writer: &mut tokio::net::unix::OwnedWriteHalf,
+fn cancel_outcome(termination: Termination) -> (Option<i32>, ShimResponse) {
+    let exit_code = termination.leader_exited.then_some(1);
+    if termination.confirmed() {
+        (exit_code, ShimResponse::ok())
+    } else {
+        (exit_code, ShimResponse::error(CANCEL_UNCONFIRMED))
+    }
+}
+
+async fn reply<W: AsyncWrite + Unpin>(
+    writer: &mut W,
     response: ShimResponse,
 ) -> std::io::Result<()> {
     let mut encoded = serde_json::to_string(&response).map_err(std::io::Error::other)?;
     encoded.push('\n');
-    writer.write_all(encoded.as_bytes()).await?;
-    writer.flush().await
+    tokio::time::timeout(CLIENT_WRITE_BOUND, async {
+        writer.write_all(encoded.as_bytes()).await?;
+        writer.flush().await
+    })
+    .await
+    .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "shim reply timed out"))?
 }
 
 /// Reap the naturally exited Harness and clean any same-group descendants before the shim
@@ -376,8 +423,36 @@ fn exit_status_code(status: std::process::ExitStatus) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::wait_until;
-    use std::time::{Duration, Instant};
+    use super::*;
+
+    async fn spawn_serve(
+        script: &str,
+    ) -> (tempfile::TempDir, PathBuf, tokio::task::JoinHandle<i32>) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let socket = dir.path().join("shim.sock");
+        let listener = UnixListener::bind(&socket).expect("bind shim socket");
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        command.process_group(0);
+        let mut child = command.spawn().expect("spawn test harness");
+        let pgid = child.id().expect("child pid");
+        let pid = i32::try_from(pgid).expect("pid");
+        let stdin = child.stdin.take();
+        let server = tokio::spawn(serve(
+            listener,
+            child,
+            stdin,
+            pgid,
+            pid,
+            "exec_test".to_owned(),
+        ));
+        (dir, socket, server)
+    }
 
     #[tokio::test]
     async fn stuck_group_probe_cannot_wait_forever() {
@@ -393,5 +468,153 @@ mod tests {
         let started = Instant::now();
         wait_until(|| false, Duration::from_secs(30)).await;
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn stalled_socket_reply_is_bounded() {
+        let (client, mut server) = tokio::io::duplex(1);
+        let response = ShimResponse::status(ShimStatus {
+            alive: true,
+            pgid: 1,
+            execution_ref: "exec_test".to_owned(),
+            exit_code: None,
+        });
+        let error = tokio::time::timeout(
+            CLIENT_WRITE_BOUND + Duration::from_secs(2),
+            reply(&mut server, response),
+        )
+        .await
+        .expect("the reply write must time out before the outer test bound")
+        .expect_err("a client that never reads must not block the reply forever");
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+        drop(client);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn malformed_request_reply_is_fixed_and_does_not_echo_input() {
+        let (_dir, socket, server) = spawn_serve("exec sleep 30").await;
+        let attacker_input = "x".repeat(64 * 1024);
+        let payload = format!(r#"{{"op":"{attacker_input}"}}"#);
+        let mut stream = UnixStream::connect(&socket).await.expect("connect");
+        stream
+            .write_all(payload.as_bytes())
+            .await
+            .expect("write malformed request");
+        stream.write_all(b"\n").await.expect("write newline");
+        let response = tokio::time::timeout(
+            Duration::from_secs(2),
+            crate::shim::read_response(&mut stream),
+        )
+        .await
+        .expect("malformed request must receive a reply")
+        .expect("valid reply frame");
+        assert!(!response.ok);
+        let message = response
+            .error
+            .expect("malformed reply carries a diagnostic");
+        assert_eq!(message, MALFORMED_REQUEST);
+        assert!(!message.contains("xxxx"));
+        assert!(message.len() <= 64);
+
+        let client = crate::shim::ShimClient::new(socket);
+        let status = tokio::time::timeout(Duration::from_secs(1), client.status())
+            .await
+            .expect("status must still be served after a malformed request")
+            .expect("status reply");
+        assert!(status.alive);
+        client.cancel().await.expect("cancel");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), server)
+                .await
+                .expect("shim exits after cancel")
+                .expect("shim task"),
+            1
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn partial_client_frames_do_not_starve_control_or_exit() {
+        let (_dir, socket, server) = spawn_serve("exec sleep 30").await;
+        let mut partial = Vec::new();
+        for _ in 0..4 {
+            let mut stream = UnixStream::connect(&socket).await.expect("connect partial");
+            stream
+                .write_all(br#"{"op":"sta"#)
+                .await
+                .expect("write partial request");
+            partial.push(stream);
+        }
+
+        let client = crate::shim::ShimClient::new(socket);
+        let status = tokio::time::timeout(Duration::from_secs(1), client.status())
+            .await
+            .expect("status must not wait for partial frames")
+            .expect("status reply");
+        assert!(status.alive);
+
+        let cancel_started = tokio::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(3), client.cancel())
+            .await
+            .expect("cancel must not wait for partial frames")
+            .expect("cancel reply");
+        assert!(cancel_started.elapsed() < CANCEL_ACK_BOUND);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), server)
+                .await
+                .expect("shim exits after cancel")
+                .expect("shim task"),
+            1
+        );
+        drop(partial);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn partial_client_frames_do_not_delay_natural_exit() {
+        let (_dir, socket, server) = spawn_serve("sleep 1").await;
+        let mut partial = Vec::new();
+        for _ in 0..4 {
+            let mut stream = UnixStream::connect(&socket).await.expect("connect partial");
+            stream
+                .write_all(br#"{"op":"write_stdin","data":"#)
+                .await
+                .expect("write partial request");
+            partial.push(stream);
+        }
+        let code = tokio::time::timeout(Duration::from_secs(3), server)
+            .await
+            .expect("natural exit must not wait for partial client frames")
+            .expect("shim task");
+        assert_eq!(code, 0);
+        drop(partial);
+    }
+
+    #[test]
+    fn cancel_requires_confirmed_termination_without_extra_settle_wait() {
+        let confirmed = cancel_outcome(Termination {
+            leader_exited: true,
+            group_clear: true,
+        });
+        assert_eq!(confirmed.0, Some(1));
+        assert!(confirmed.1.ok);
+        assert!(confirmed.1.error.is_none());
+
+        let leader_gone_group_live = cancel_outcome(Termination {
+            leader_exited: true,
+            group_clear: false,
+        });
+        assert_eq!(leader_gone_group_live.0, Some(1));
+        assert!(!leader_gone_group_live.1.ok);
+        assert_eq!(
+            leader_gone_group_live.1.error.as_deref(),
+            Some(CANCEL_UNCONFIRMED)
+        );
+
+        let leader_live = cancel_outcome(Termination {
+            leader_exited: false,
+            group_clear: false,
+        });
+        assert_eq!(leader_live.0, None);
+        assert!(!leader_live.1.ok);
+        assert_eq!(leader_live.1.error.as_deref(), Some(CANCEL_UNCONFIRMED));
     }
 }
