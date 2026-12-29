@@ -19,9 +19,6 @@ use super::build_hub_frame;
 /// of keeping the Worker half-admitted; its next `worker.hello` retries the replay.
 const CANCEL_REPLAY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Maximum time a failed replay's best-effort close frame may block teardown.
-pub(super) const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-
 /// A cancellation replay that could not finish. The caller closes the session so the
 /// Worker reconnects and `worker.hello` retries; no queue or scheduler is involved.
 #[derive(Debug, thiserror::Error)]
@@ -42,57 +39,6 @@ pub(super) enum ReplayOutcome {
     Complete,
     /// A newer connection replaced this session before replay finished; it owns delivery.
     Superseded,
-}
-
-/// Whether a newer session has replaced this one, or its outbound receiver was closed.
-fn replay_superseded(
-    state: &HubState,
-    worker_id: &WorkerId,
-    connection_id: &str,
-    rx: &mpsc::Receiver<Outbound>,
-) -> bool {
-    rx.is_closed() || !state.is_current_connection(worker_id, connection_id)
-}
-
-/// Unregister a session whose replay failed, then best-effort close it.
-///
-/// Unregistration comes first: a replay that timed out may have stalled on this very
-/// socket, and an unbounded close write must never keep the Worker advertised as online.
-/// The close frame is therefore bounded and may be dropped.
-pub(super) async fn close_after_replay_failure<S>(
-    state: &HubState,
-    worker_id: &WorkerId,
-    connection_id: &str,
-    socket: &mut S,
-) where
-    S: futures::Sink<Message, Error = axum::Error> + Unpin,
-{
-    close_after_replay_failure_within(
-        state,
-        worker_id,
-        connection_id,
-        socket,
-        SESSION_CLOSE_TIMEOUT,
-    )
-    .await
-}
-
-/// [`close_after_replay_failure`] with an explicit close bound, so tests need not wait 1 s.
-async fn close_after_replay_failure_within<S>(
-    state: &HubState,
-    worker_id: &WorkerId,
-    connection_id: &str,
-    socket: &mut S,
-    limit: Duration,
-) where
-    S: futures::Sink<Message, Error = axum::Error> + Unpin,
-{
-    state.unregister_connection(worker_id, connection_id);
-    let close = Message::Close(Some(axum::extract::ws::CloseFrame {
-        code: 1011,
-        reason: "cancel replay failed".into(),
-    }));
-    let _ = tokio::time::timeout(limit, super::write_message(socket, close)).await;
 }
 
 /// Replay one `task.cancel` for each retained Task whose cancellation is still unacknowledged.
@@ -138,11 +84,12 @@ async fn replay_cancels_within<S>(
 where
     S: futures::Sink<Message, Error = axum::Error> + Unpin,
 {
+    let superseded = || rx.is_closed() || !state.is_current_connection(worker_id, connection_id);
+    if superseded() {
+        return Ok(ReplayOutcome::Superseded);
+    }
     if retained_task_ids.is_empty() {
         return Ok(ReplayOutcome::Complete);
-    }
-    if replay_superseded(state, worker_id, connection_id, rx) {
-        return Ok(ReplayOutcome::Superseded);
     }
     // The Store read and every socket write share one admission bound, so neither a slow
     // read nor a stalled socket can keep the Worker half-admitted indefinitely.
@@ -152,7 +99,7 @@ where
             .unacknowledged_cancels(worker_id.clone(), retained_task_ids)
             .await?;
         for (task_id, reason) in cancels {
-            if replay_superseded(state, worker_id, connection_id, rx) {
+            if superseded() {
                 return Ok(ReplayOutcome::Superseded);
             }
             let payload = TaskCancelPayload { task_id, reason };
@@ -165,12 +112,16 @@ where
             };
             super::write_message(socket, Message::Text(frame)).await?;
         }
-        Ok::<ReplayOutcome, ReplayError>(ReplayOutcome::Complete)
+        // The store read may yield no rows, and the last write may have stalled
+        // across a replacement. Neither path has another iteration to check ownership.
+        if superseded() {
+            return Ok(ReplayOutcome::Superseded);
+        }
+        Ok(ReplayOutcome::Complete)
     };
-    match tokio::time::timeout(limit, replay).await {
-        Ok(outcome) => outcome,
-        Err(_) => Err(ReplayError::TimedOut),
-    }
+    tokio::time::timeout(limit, replay)
+        .await
+        .map_err(|_| ReplayError::TimedOut)?
 }
 
 /// Cancellation replay failure paths: Store errors fail closed, a superseded session stops
@@ -325,9 +276,9 @@ mod replay_tests {
         rx
     }
 
-    async fn wait_for_frames(gate: &Gate, expected: usize) {
+    async fn wait_for_blocked_write(gate: &Gate) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while gate.frames() < expected {
+        while gate.waker.lock().unwrap().is_none() {
             assert!(Instant::now() < deadline, "replay made no progress");
             tokio::task::yield_now().await;
         }
@@ -381,11 +332,32 @@ mod replay_tests {
     }
 
     #[tokio::test]
-    async fn a_superseded_session_stops_replay_promptly() {
+    async fn empty_replay_still_requires_the_current_connection() {
         let (_home, state) = replay_state();
         let worker = WorkerId::new(REPLAY_WORKER).unwrap();
         let rx = install(&state, &worker, "conn_old");
-        let backlog = CONNECTION_QUEUE + 44;
+        let _new_rx = install(&state, &worker, "conn_new");
+        let mut sink = RecordingSink::new(Gate::ready());
+        let outcome = replay_cancels(&state, &worker, "conn_old", &rx, vec![], &mut sink)
+            .await
+            .unwrap();
+        assert!(matches!(outcome, ReplayOutcome::Superseded));
+    }
+
+    #[tokio::test]
+    async fn replacement_during_the_last_write_prevents_admission() {
+        check_supersession(2).await;
+    }
+
+    #[tokio::test]
+    async fn a_superseded_session_stops_replay_promptly() {
+        check_supersession(CONNECTION_QUEUE + 44).await;
+    }
+
+    async fn check_supersession(backlog: usize) {
+        let (_home, state) = replay_state();
+        let worker = WorkerId::new(REPLAY_WORKER).unwrap();
+        let rx = install(&state, &worker, "conn_old");
         let ids = seed_cancels(&state, backlog).await;
         // Let the first frame through, then hold the second write while the test replaces
         // the connection.
@@ -400,7 +372,7 @@ mod replay_tests {
             })
         };
         // The first frame is written, then the sink holds the second write.
-        wait_for_frames(&gate, 1).await;
+        wait_for_blocked_write(&gate).await;
 
         // A replacement drops this session's outbound sender.
         let (new_tx, _new_rx) = mpsc::channel(CONNECTION_QUEUE);
@@ -435,22 +407,22 @@ mod replay_tests {
         let gate = Gate::closed_at(0);
         let mut sink = RecordingSink::new(gate.clone());
 
-        let started = Instant::now();
-        close_after_replay_failure_within(
+        let teardown = crate::ws::end_session(
             &state,
             &worker,
             "conn_replay",
             &mut sink,
-            Duration::from_millis(20),
-        )
-        .await;
-
-        assert!(started.elapsed() < Duration::from_secs(1));
+            (1011, "cancel replay failed"),
+        );
+        tokio::pin!(teardown);
+        assert!(futures::poll!(&mut teardown).is_pending());
         assert!(
             !state.is_online(&worker),
             "teardown must not wait for a stalled close write"
         );
-        assert!(state.current_connection(&worker).is_none());
+        tokio::time::timeout(Duration::from_secs(2), teardown)
+            .await
+            .expect("close must be bounded");
         assert_eq!(
             gate.frames(),
             0,
