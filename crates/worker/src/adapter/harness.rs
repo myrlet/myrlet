@@ -322,39 +322,44 @@ impl ExecutorAdapter for HarnessCliAdapter {
         let completion_policy = task
             .map(|task| task.execution.completion_policy)
             .unwrap_or(protocol::CompletionPolicy::Auto);
-        let surface = recover_surface(
-            self.kind,
-            &record.task_dir,
-            &record.events_path(),
-            model.as_deref(),
-            completion_policy,
-            &record.rounds,
-            &record.lifecycle,
-        )
-        .await
-        .ok();
-        if !alive {
-            if let Some(mut surface) = surface {
-                replay_dead(
-                    &mut surface.machine,
-                    surface.replay,
-                    &record.task_id,
-                    Some(&request.lifecycle),
-                    request.activity_boundaries.as_ref(),
-                )
-                .await;
+        let mut retry_delay = Duration::from_millis(500);
+        let recovered = loop {
+            match recover_surface(
+                self.kind,
+                &record.task_dir,
+                &record.events_path(),
+                model.as_deref(),
+                completion_policy,
+                &record.rounds,
+                &record.lifecycle,
+            )
+            .await
+            {
+                Ok(surface) if alive => break surface,
+                Ok(mut surface) => {
+                    if replay_dead(
+                        &mut surface.machine,
+                        surface.replay,
+                        &record.task_id,
+                        Some(&request.lifecycle),
+                        request.activity_boundaries.as_ref(),
+                    )
+                    .await
+                    {
+                        return RecoveryOutcome::Exited { exit_code };
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(task = %record.task_id, %error, "native replay read failed");
+                    if alive {
+                        return RecoveryOutcome::Unreachable;
+                    }
+                }
             }
-            return RecoveryOutcome::Exited { exit_code };
-        }
-        let recovered = match surface {
-            Some(recovered) => recovered,
-            None => {
-                tracing::warn!(
-                    task = %record.task_id,
-                    "native records could not be replayed for recovered shim"
-                );
-                return RecoveryOutcome::Unreachable;
-            }
+            // Keep the original exit evidence and lifecycle pump. Already checkpointed
+            // Begin/Settle events are idempotent when replaying the same native prefix.
+            tokio::time::sleep(retry_delay).await;
+            retry_delay = (retry_delay * 2).min(Duration::from_secs(30));
         };
         let timeout = task
             .and_then(|task| task.execution.timeout_seconds)

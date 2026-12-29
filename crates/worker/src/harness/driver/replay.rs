@@ -75,7 +75,7 @@ pub(crate) async fn replay_dead(
     task_id: &TaskId,
     lifecycle: Option<&mpsc::UnboundedSender<RoundSignal>>,
     activity_boundaries: Option<&Arc<RoundBoundaryStore>>,
-) {
+) -> bool {
     let mut pending_facts: Option<crate::harness::RoundFacts> = None;
     for (span, events) in replay {
         machine.observe(span);
@@ -87,7 +87,7 @@ pub(crate) async fn replay_dead(
                         pending_facts = Some(crate::harness::RoundFacts { text, usage });
                     }
                     Action::Lifecycle { event, end_offset } => {
-                        let _ = checkpoint(
+                        if !checkpoint(
                             task_id,
                             activity_boundaries.map(Arc::as_ref),
                             lifecycle,
@@ -95,13 +95,17 @@ pub(crate) async fn replay_dead(
                             event,
                             end_offset,
                         )
-                        .await;
+                        .await
+                        {
+                            return false;
+                        }
                     }
                     _ => {}
                 }
             }
         }
     }
+    true
 }
 
 impl Driver {
