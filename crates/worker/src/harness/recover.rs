@@ -44,7 +44,7 @@ pub(crate) async fn recover_surface(
     let replay_from = match open_round {
         Some(round) => Some(round.start_offset.unwrap_or(0)),
         None if rounds.is_empty() => Some(0),
-        None => None,
+        None => rounds.last().and_then(|round| round.end_offset),
     };
     let next_round = open_round.map_or_else(
         || {
@@ -56,8 +56,7 @@ pub(crate) async fn recover_surface(
     );
     // Zero Rounds alone cannot distinguish a prompt awaiting evidence from a
     // definitive rejection. Only the latter is already safe to drain on Close.
-    let turn_active = open_round.is_some() || (rounds.is_empty() && !lifecycle.startup_rejected);
-
+    let startup_active = rounds.is_empty() && !lifecycle.startup_rejected;
     let mut file = match tokio::fs::File::open(events_path).await {
         Ok(file) => Some(file),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -65,13 +64,15 @@ pub(crate) async fn recover_surface(
     };
     let mut framer = Framer::new(0);
     let next_op = super::codec::recovered_id_base(0) as u64;
-    let startup =
-        (matches!(kind, HarnessKind::Acp) && rounds.is_empty() && turn_active).then_some(next_op);
+    let startup = (matches!(kind, HarnessKind::Acp) && startup_active).then_some(next_op);
     let mut recovery = RecoveryCodec::new(kind, task_dir, model, startup);
     let mut replay = Vec::new();
     let mut follow_offset = 0;
     let mut capabilities = None;
-    let mut opening_boundary = open_round.and_then(|round| round.start_offset);
+    let mut opening_boundary = match open_round {
+        Some(round) => round.start_offset,
+        None => replay_from,
+    };
 
     if let Some(file) = file.as_mut() {
         let mut chunk = vec![0_u8; 64 * 1024];
@@ -112,6 +113,18 @@ pub(crate) async fn recover_surface(
         }
     }
 
+    // A Round can open from an idle Append before the Harness writes its first
+    // native record. Reset at the boundary even when replay found no record at it,
+    // so the previous Round's child bookkeeping cannot survive into the new Round.
+    if opening_boundary.is_some() {
+        recovery.begin_round();
+    }
+
+    let pending_idle_request = (open_round.is_none() && !startup_active)
+        .then(|| lifecycle.pending_round_start(next_round))
+        .flatten();
+    let turn_active = open_round.is_some() || startup_active;
+
     let harness = kind.harness();
     let mut machine = Machine::resume(
         harness.profile,
@@ -126,6 +139,9 @@ pub(crate) async fn recover_surface(
     let codec = recovery.into_codec();
     if startup.is_some() && codec.is_some() {
         machine.resume_startup();
+    }
+    if let Some(request_id) = pending_idle_request {
+        machine.resume_idle_request(request_id.to_owned());
     }
     Ok(RecoveredSurface {
         codec,
@@ -155,7 +171,7 @@ mod tests {
             after_round: None,
         };
         let mut lifecycle = LifecycleQueue::default();
-        assert!(lifecycle.recent.reserve(&request, None).is_none());
+        assert!(lifecycle.recent.reserve(&request, None, 1).is_none());
         let checkpoint = serde_json::to_string(&lifecycle).unwrap();
         assert!(!checkpoint.contains("private instruction"));
         let restored = serde_json::from_str(&checkpoint).unwrap();
@@ -276,6 +292,391 @@ mod tests {
             ));
             assert!(live.decode_value(&terminal).events.is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn recovery_replays_a_new_turn_after_the_last_durable_idle() {
+        use serde_json::json;
+
+        for completed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.jsonl");
+            let first = [
+                json!({"type": "system", "subtype": "init"}),
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": "first turn"}
+                ]}}),
+                json!({"type": "result", "subtype": "success", "is_error": false, "result": "one"}),
+            ];
+            let mut bytes: Vec<u8> = first.iter().flat_map(super::super::codec::line).collect();
+            let boundary = bytes.len() as u64;
+            let mut round = LocalRound::new(1, 1);
+            round.start_offset = Some(0);
+            round.ended_at_ms = Some(2);
+            round.end_offset = Some(boundary);
+
+            let mut second = vec![
+                json!({"type": "system", "subtype": "init"}),
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "text", "text": "second turn"}
+                ]}}),
+            ];
+            if completed {
+                second.push(
+                    json!({"type": "result", "subtype": "success", "is_error": false, "result": "two"}),
+                );
+            }
+            bytes.extend(second.iter().flat_map(super::super::codec::line));
+            std::fs::write(&path, &bytes).unwrap();
+
+            let mut queue = LifecycleQueue::default();
+            let request = protocol::TaskControlPayload {
+                task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+                request_id: "resume-round-two".into(),
+                operation: protocol::ControlOperation::Append,
+                message: Some("continue".into()),
+                after_round: Some(1),
+            };
+            assert!(queue.recent.reserve(&request, None, 2).is_none());
+            queue.recent.record(
+                &request.request_id,
+                protocol::ControlAnswer {
+                    outcome: protocol::ControlOutcome::Accepted,
+                    reason: None,
+                    round_number: Some(2),
+                    starts_round: true,
+                },
+            );
+
+            let surface = recover_surface(
+                HarnessKind::Claude,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &[round.clone()],
+                &queue,
+            )
+            .await
+            .unwrap();
+            assert_eq!(surface.follow_offset, bytes.len() as u64);
+            assert!(!surface.replay.is_empty());
+            assert!(surface
+                .replay
+                .iter()
+                .all(|(span, _)| span.start >= boundary));
+
+            let mut machine = surface.machine;
+            let mut lifecycle = Vec::new();
+            for (span, events) in surface.replay {
+                machine.observe(span);
+                for event in events {
+                    lifecycle.extend(machine.native(event).into_iter().filter_map(|action| {
+                        if let Action::Lifecycle { event, .. } = action {
+                            Some(event)
+                        } else {
+                            None
+                        }
+                    }));
+                }
+            }
+
+            let expected = if completed {
+                vec![
+                    LifecycleEvent::Begin {
+                        round_number: 2,
+                        request_id: Some("resume-round-two".into()),
+                    },
+                    LifecycleEvent::Settle {
+                        round_number: 2,
+                        reason: RoundEndReason::Idle,
+                    },
+                ]
+            } else {
+                vec![LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("resume-round-two".into()),
+                }]
+            };
+            assert_eq!(lifecycle, expected, "completed={completed}");
+            assert_eq!(machine.open_round(), (!completed).then_some(2));
+            assert!(machine.control_available());
+
+            let mut open_round = LocalRound::new(2, 3);
+            open_round.start_offset = Some(boundary);
+            open_round.request_id = Some("resume-round-two".into());
+            let mut consumed = queue.clone();
+            consumed.consume_round_start("resume-round-two");
+            let surface = recover_surface(
+                HarnessKind::Claude,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &[round, open_round],
+                &consumed,
+            )
+            .await
+            .unwrap();
+            let mut machine = surface.machine;
+            let mut lifecycle = Vec::new();
+            for (span, events) in surface.replay {
+                machine.observe(span);
+                for event in events {
+                    lifecycle.extend(machine.native(event).into_iter().filter_map(|action| {
+                        if let Action::Lifecycle { event, .. } = action {
+                            Some(event)
+                        } else {
+                            None
+                        }
+                    }));
+                }
+            }
+            let expected = if completed {
+                vec![LifecycleEvent::Settle {
+                    round_number: 2,
+                    reason: RoundEndReason::Idle,
+                }]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                lifecycle, expected,
+                "duplicate recovery completed={completed}"
+            );
+            assert_eq!(machine.open_round(), (!completed).then_some(2));
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_keeps_an_unchanged_idle_execution_idle() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let first = [
+            json!({"type": "system", "subtype": "init"}),
+            json!({"type": "result", "subtype": "success", "is_error": false, "result": "one"}),
+        ];
+        let bytes: Vec<u8> = first.iter().flat_map(super::super::codec::line).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let mut round = LocalRound::new(1, 1);
+        round.start_offset = Some(0);
+        round.ended_at_ms = Some(2);
+        round.end_offset = Some(bytes.len() as u64);
+
+        let surface = recover_surface(
+            HarnessKind::Claude,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[round],
+            &LifecycleQueue::default(),
+        )
+        .await
+        .unwrap();
+
+        assert!(surface.replay.is_empty());
+        assert!(surface.machine.control_available());
+        assert_eq!(surface.machine.open_round(), None);
+    }
+
+    #[tokio::test]
+    async fn recovery_replays_round_one_after_a_zero_round_idle() {
+        use serde_json::json;
+
+        for completed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("events.jsonl");
+            let mut bytes = super::super::codec::line(&json!({
+                "id": "myrlet-1",
+                "type": "response",
+                "command": "prompt",
+                "success": false,
+                "error": "rejected"
+            }));
+            bytes.extend(super::super::codec::line(&json!({"type": "agent_start"})));
+            if completed {
+                bytes.extend(super::super::codec::line(
+                    &json!({"type": "agent_settled", "aborted": false}),
+                ));
+            }
+            std::fs::write(&path, &bytes).unwrap();
+
+            let mut queue = LifecycleQueue::default();
+            queue.enqueue(LifecycleEvent::Rejected { request_id: None }, 1);
+            let request = protocol::TaskControlPayload {
+                task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+                request_id: "idle-round-one".into(),
+                operation: protocol::ControlOperation::Append,
+                message: Some("continue".into()),
+                after_round: None,
+            };
+            assert!(queue.recent.reserve(&request, None, 1).is_none());
+            queue.recent.record(
+                &request.request_id,
+                protocol::ControlAnswer {
+                    outcome: protocol::ControlOutcome::Accepted,
+                    reason: None,
+                    round_number: Some(1),
+                    starts_round: true,
+                },
+            );
+
+            let surface = recover_surface(
+                HarnessKind::Pi,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &[],
+                &queue,
+            )
+            .await
+            .unwrap();
+            assert_eq!(surface.follow_offset, bytes.len() as u64);
+            assert!(!surface.replay.is_empty());
+
+            let mut machine = surface.machine;
+            let mut lifecycle = Vec::new();
+            for (span, events) in surface.replay {
+                machine.observe(span);
+                for event in events {
+                    lifecycle.extend(machine.native(event).into_iter().filter_map(|action| {
+                        if let Action::Lifecycle { event, .. } = action {
+                            Some(event)
+                        } else {
+                            None
+                        }
+                    }));
+                }
+            }
+
+            let expected = if completed {
+                vec![
+                    LifecycleEvent::Begin {
+                        round_number: 1,
+                        request_id: Some("idle-round-one".into()),
+                    },
+                    LifecycleEvent::Settle {
+                        round_number: 1,
+                        reason: RoundEndReason::Idle,
+                    },
+                ]
+            } else {
+                vec![LifecycleEvent::Begin {
+                    round_number: 1,
+                    request_id: Some("idle-round-one".into()),
+                }]
+            };
+            assert_eq!(lifecycle, expected, "completed={completed}");
+            assert_eq!(machine.open_round(), (!completed).then_some(1));
+        }
+    }
+
+    #[tokio::test]
+    async fn recovery_scopes_codex_children_to_a_new_turn_after_durable_idle() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let history = [
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"thread":{"id":"t"}}}),
+            json!({"id":3,"result":{"turn":{"id":"one"}}}),
+            json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["old"]}}}),
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"one","status":"interrupted"}}}),
+        ];
+        let mut bytes: Vec<u8> = history.iter().flat_map(super::super::codec::line).collect();
+        let boundary = bytes.len() as u64;
+        let new_turn = [
+            json!({"id":4,"result":{"turn":{"id":"two"}}}),
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"two","status":"completed"}}}),
+        ];
+        bytes.extend(new_turn.iter().flat_map(super::super::codec::line));
+        std::fs::write(&path, &bytes).unwrap();
+
+        let mut round = LocalRound::new(1, 1);
+        round.start_offset = Some(0);
+        round.ended_at_ms = Some(2);
+        round.end_offset = Some(boundary);
+
+        let mut queue = LifecycleQueue::default();
+        let request = protocol::TaskControlPayload {
+            task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+            request_id: "codex-round-two".into(),
+            operation: protocol::ControlOperation::Append,
+            message: Some("continue".into()),
+            after_round: Some(1),
+        };
+        assert!(queue.recent.reserve(&request, None, 2).is_none());
+        queue.recent.record(
+            &request.request_id,
+            protocol::ControlAnswer {
+                outcome: protocol::ControlOutcome::Accepted,
+                reason: None,
+                round_number: Some(2),
+                starts_round: true,
+            },
+        );
+
+        let surface = recover_surface(
+            HarnessKind::Codex,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[round],
+            &queue,
+        )
+        .await
+        .unwrap();
+        assert_eq!(surface.follow_offset, bytes.len() as u64);
+        assert!(surface
+            .replay
+            .iter()
+            .all(|(span, _)| span.start >= boundary));
+
+        let mut machine = surface.machine;
+        let mut lifecycle = Vec::new();
+        for (span, events) in surface.replay {
+            machine.observe(span);
+            for event in events {
+                lifecycle.extend(machine.native(event).into_iter().filter_map(|action| {
+                    if let Action::Lifecycle { event, .. } = action {
+                        Some(event)
+                    } else {
+                        None
+                    }
+                }));
+            }
+        }
+        assert_eq!(
+            lifecycle,
+            vec![
+                LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("codex-round-two".into()),
+                },
+                LifecycleEvent::Settle {
+                    round_number: 2,
+                    reason: RoundEndReason::Idle,
+                },
+            ]
+        );
+        assert_eq!(machine.open_round(), None);
+        assert!(machine.control_available());
+
+        let mut codec = surface.codec.unwrap();
+        let events = codec
+            .decode_value(
+                &json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["new"]}}}),
+            )
+            .events;
+        assert_eq!(events, [Native::ChildAgentsChanged { active: 1 }]);
     }
 
     #[tokio::test]
@@ -434,6 +835,70 @@ mod tests {
                 assert_eq!(events, [Native::ChildAgentsChanged { active: 1 }]);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn recovery_resets_codex_children_when_the_new_turn_has_no_record_yet() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let history = [
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"thread":{"id":"t"}}}),
+            json!({"id":3,"result":{"turn":{"id":"one"}}}),
+            json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["old"]}}}),
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"one","status":"interrupted"}}}),
+        ];
+        let bytes: Vec<u8> = history.iter().flat_map(super::super::codec::line).collect();
+        std::fs::write(&path, &bytes).unwrap();
+
+        let mut round = LocalRound::new(1, 1);
+        round.start_offset = Some(0);
+        round.ended_at_ms = Some(2);
+        round.end_offset = Some(bytes.len() as u64);
+
+        let mut queue = LifecycleQueue::default();
+        let request = protocol::TaskControlPayload {
+            task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+            request_id: "codex-round-two".into(),
+            operation: protocol::ControlOperation::Append,
+            message: Some("continue".into()),
+            after_round: Some(1),
+        };
+        assert!(queue.recent.reserve(&request, None, 2).is_none());
+        queue.recent.record(
+            &request.request_id,
+            protocol::ControlAnswer {
+                outcome: protocol::ControlOutcome::Accepted,
+                reason: None,
+                round_number: Some(2),
+                starts_round: true,
+            },
+        );
+
+        let surface = recover_surface(
+            HarnessKind::Codex,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[round],
+            &queue,
+        )
+        .await
+        .unwrap();
+        assert!(surface.replay.is_empty());
+
+        let mut codec = surface.codec.unwrap();
+        let events = codec
+            .decode_value(
+                &json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["new"]}}}),
+            )
+            .events;
+        assert_eq!(events, [Native::ChildAgentsChanged { active: 1 }]);
     }
 
     #[tokio::test]

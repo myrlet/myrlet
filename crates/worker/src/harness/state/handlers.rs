@@ -361,6 +361,9 @@ impl Machine {
     /// is attributed.
     pub(super) fn on_observation(&mut self) {
         self.ensure_round();
+        if self.open_round.is_some() {
+            self.optimistic_prompt = None;
+        }
     }
 
     /// Explicitly tracked child agents changed. Only an already-open Round is gated; a late
