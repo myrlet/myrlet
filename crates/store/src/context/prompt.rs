@@ -17,13 +17,7 @@ pub fn list_prompts(conn: &Connection) -> Result<PromptListResponse, StoreError>
     )?;
     let rows = stmt.query_map([DEFAULT_HUB_PROMPT], |row| {
         let id: String = row.get(0)?;
-        let name = PromptScope::parse(&id)
-            .map(|scope| scope.name())
-            .ok_or_else(|| {
-                rusqlite::Error::InvalidParameterName(format!(
-                    "stored prompt {id:?} is not a scope"
-                ))
-            })?;
+        let name = stored_prompt_name(&id)?;
         Ok(PromptSummary {
             id,
             name,
@@ -33,10 +27,7 @@ pub fn list_prompts(conn: &Connection) -> Result<PromptListResponse, StoreError>
             updated_at_ms: row.get(3)?,
         })
     })?;
-    let mut prompts = Vec::new();
-    for row in rows {
-        prompts.push(row?);
-    }
+    let prompts = rows.collect::<rusqlite::Result<_>>()?;
     Ok(PromptListResponse { prompts })
 }
 
@@ -113,16 +104,16 @@ fn parse_scope(id: &str) -> Result<PromptScope, StoreError> {
 
 /// A `space:`/`worker:` Prompt requires the referenced Space or Worker to exist.
 fn require_scope_target(conn: &Connection, scope: &PromptScope) -> Result<(), StoreError> {
-    let (table, column, id) = match scope {
+    let exists: bool = match scope {
         PromptScope::Hub | PromptScope::Named(_) => return Ok(()),
-        PromptScope::Space(id) => ("spaces", "id", id.as_str()),
-        PromptScope::Worker(id) => ("workers", "worker_id", id.as_str()),
+        PromptScope::Space(id) => crate::space::space_exists(conn, id)?,
+        PromptScope::Worker(id) => conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workers WHERE worker_id = ?1)",
+            [id.as_str()],
+            |row| row.get(0),
+        )?,
     };
-    let sql = format!("SELECT 1 FROM {table} WHERE {column} = ?1");
-    let exists: Option<i64> = conn
-        .query_row(&sql, params![id], |row| row.get(0))
-        .optional()?;
-    if exists.is_none() {
+    if !exists {
         return Err(StoreError::NotFound);
     }
     Ok(())
@@ -131,11 +122,7 @@ fn require_scope_target(conn: &Connection, scope: &PromptScope) -> Result<(), St
 fn prompt_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Prompt> {
     let id: String = row.get(0)?;
     let text: String = row.get(1)?;
-    let name = PromptScope::parse(&id)
-        .map(|scope| scope.name())
-        .ok_or_else(|| {
-            rusqlite::Error::InvalidParameterName(format!("stored prompt {id:?} is not a scope"))
-        })?;
+    let name = stored_prompt_name(&id)?;
     Ok(Prompt {
         is_default: is_default_prompt(&id, &text),
         id,
@@ -144,4 +131,12 @@ fn prompt_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Prompt> {
         created_at_ms: row.get(2)?,
         updated_at_ms: row.get(3)?,
     })
+}
+
+fn stored_prompt_name(id: &str) -> rusqlite::Result<String> {
+    PromptScope::parse(id)
+        .map(|scope| scope.name())
+        .ok_or_else(|| {
+            rusqlite::Error::InvalidParameterName(format!("stored prompt {id:?} is not a scope"))
+        })
 }

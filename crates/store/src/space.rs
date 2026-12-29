@@ -21,23 +21,29 @@ pub const GENERAL_SPACE_ID: &str = "general";
 pub fn list_spaces(conn: &Connection) -> Result<SpaceListResponse, StoreError> {
     let mut stmt =
         conn.prepare("SELECT id, name, created_at_ms, updated_at_ms FROM spaces ORDER BY id ASC")?;
-    let rows = stmt.query_map([], |row| {
-        Ok(Space {
-            id: SpaceId::new(row.get::<_, String>(0)?),
-            name: row.get(1)?,
-            created_at_ms: row.get(2)?,
-            updated_at_ms: row.get(3)?,
-        })
-    })?;
-    let mut spaces = Vec::new();
-    for row in rows {
-        spaces.push(row?);
-    }
+    let spaces = stmt
+        .query_map([], space_row)?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(SpaceListResponse { spaces })
 }
 
 pub fn get_space(conn: &Connection, id: &SpaceId) -> Result<Space, StoreError> {
-    load_space(conn, id)?.ok_or(StoreError::NotFound)
+    conn.query_row(
+        "SELECT id, name, created_at_ms, updated_at_ms FROM spaces WHERE id = ?1",
+        [id.as_str()],
+        space_row,
+    )
+    .optional()?
+    .ok_or(StoreError::NotFound)
+}
+
+fn space_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Space> {
+    Ok(Space {
+        id: SpaceId::new(row.get::<_, String>(0)?),
+        name: row.get(1)?,
+        created_at_ms: row.get(2)?,
+        updated_at_ms: row.get(3)?,
+    })
 }
 
 /// Add one Space; the request is validated here so no caller can bypass it.
@@ -50,14 +56,7 @@ pub fn create_space(
         .validate()
         .map_err(|error: SpaceValidationError| StoreError::invalid(error.to_string()))?;
     let tx = conn.transaction()?;
-    let exists: Option<i64> = tx
-        .query_row(
-            "SELECT 1 FROM spaces WHERE id = ?1",
-            params![request.id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if exists.is_some() {
+    if space_exists(&tx, &request.id)? {
         return Err(StoreError::SpaceExists);
     }
     tx.execute(
@@ -87,8 +86,8 @@ pub fn update_space(
         .validate()
         .map_err(|error: SpaceValidationError| StoreError::invalid(error.to_string()))?;
     let tx = conn.transaction()?;
-    let current = load_space(&tx, id)?.ok_or(StoreError::NotFound)?;
-    let name = request.name.clone().unwrap_or_else(|| current.name.clone());
+    let current = get_space(&tx, id)?;
+    let name = request.name.clone().unwrap_or(current.name);
     tx.execute(
         "UPDATE spaces SET name = ?1, updated_at_ms = ?2 WHERE id = ?3",
         params![name, now_ms, id.as_str()],
@@ -135,37 +134,25 @@ pub fn remove_space(
 
 /// Reject a Task definition whose `spaceId` names no stored Space.
 pub fn require_space(conn: &Connection, def: &TaskDefinition) -> Result<(), StoreError> {
-    let exists: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM spaces WHERE id = ?1",
-            params![def.space_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if exists.is_none() {
+    require_space_id(conn, &def.space_id)
+}
+
+pub(crate) fn require_space_id(conn: &Connection, id: &SpaceId) -> Result<(), StoreError> {
+    if !space_exists(conn, id)? {
         return Err(StoreError::invalid(format!(
             "spaceId {:?} does not reference an existing Space",
-            def.space_id.as_str()
+            id.as_str()
         )));
     }
     Ok(())
 }
 
-fn load_space(conn: &Connection, id: &SpaceId) -> Result<Option<Space>, StoreError> {
-    Ok(conn
-        .query_row(
-            "SELECT id, name, created_at_ms, updated_at_ms FROM spaces WHERE id = ?1",
-            params![id.as_str()],
-            |row| {
-                Ok(Space {
-                    id: SpaceId::new(row.get::<_, String>(0)?),
-                    name: row.get(1)?,
-                    created_at_ms: row.get(2)?,
-                    updated_at_ms: row.get(3)?,
-                })
-            },
-        )
-        .optional()?)
+pub(crate) fn space_exists(conn: &Connection, id: &SpaceId) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM spaces WHERE id = ?1)",
+        [id.as_str()],
+        |row| row.get(0),
+    )
 }
 
 // Stop at the first Task or Role. Keep evaluating every stored Schedule definition
@@ -193,6 +180,28 @@ fn changed_event(id: &SpaceId, removed: bool, now_ms: i64) -> Result<HubEventEnv
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_space_errors_depend_on_the_operation() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let missing = SpaceId::new("missing");
+        let update = UpdateSpaceRequest {
+            name: Some("Missing".into()),
+        };
+        assert!(matches!(
+            get_space(&conn, &missing),
+            Err(StoreError::NotFound)
+        ));
+        assert!(matches!(
+            update_space(&mut conn, &missing, &update, 1),
+            Err(StoreError::NotFound)
+        ));
+        assert!(matches!(
+            require_space_id(&conn, &missing),
+            Err(StoreError::InvalidInput(_))
+        ));
+    }
 
     #[test]
     fn the_space_deletion_guard_uses_the_page_index_prefix() {

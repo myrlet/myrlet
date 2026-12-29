@@ -94,13 +94,7 @@ impl WorkerProof {
 
     /// Recheck the presented bearer against the current stored verifier and revocation.
     pub(crate) fn verify(&self, conn: &Connection) -> Result<WorkerRow, StoreError> {
-        let worker = load_worker(conn, &self.worker_id).map_err(|error| match error {
-            StoreError::NotFound => StoreError::Unauthorized,
-            other => other,
-        })?;
-        if worker.revoked {
-            return Err(StoreError::Unauthorized);
-        }
+        let worker = require_active_worker(conn, &self.worker_id)?;
         let stored: String = conn.query_row(
             "SELECT token_sha256 FROM workers WHERE worker_id=?1",
             [self.worker_id.as_str()],
