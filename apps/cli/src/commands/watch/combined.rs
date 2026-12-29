@@ -11,13 +11,13 @@ use protocol::{InboxCursor, InboxMessage, TaskId};
 use super::fleet::{
     arm_settled_baseline, observe_fleet_settled, settled_candidates, verify_pending_baseline,
 };
-use super::fleet_scan::{next_watermark_step, TaskScan, TaskStep, WatermarkStep};
+use super::fleet_scan::{next_watermark_step, TaskPage, TaskScan, TaskStep, WatermarkStep};
 use super::inbox_wait::{InboxStep, InboxWatch};
 use super::resume::{
     self, ActiveInboxScan, Check, CompletedInboxScan, InboxScanStep, ResumeDriver, ResumeInterest,
 };
 use super::{finish_wait, Backoff, EventCursor, TARGET_POLL_INTERVAL};
-use crate::output::{WatchDecision, WatchInboxMessage, WatchTerminal};
+use crate::output::{WatchDecision, WatchTerminal};
 use crate::CliError;
 
 /// Pending page scan and completed coverage for resumed Inbox hints.
@@ -35,6 +35,44 @@ impl CombinedResumeState {
             self.position = Some(position);
             self.inbox_scan = None;
         }
+    }
+
+    fn partial_messages(&self) -> &[InboxMessage] {
+        self.inbox_scan
+            .as_ref()
+            .map(ActiveInboxScan::messages)
+            .unwrap_or_default()
+    }
+}
+
+fn matched_any(
+    terminals: Vec<WatchTerminal>,
+    messages: Vec<InboxMessage>,
+    cursor: Option<String>,
+) -> WatchDecision {
+    WatchDecision::matched_any(terminals, resume::watch_inbox_messages(messages), cursor)
+}
+
+fn push_unique_messages(target: &mut Vec<InboxMessage>, extra: &[InboxMessage]) {
+    for message in extra {
+        if !target.iter().any(|existing| existing.id == message.id) {
+            target.push(message.clone());
+        }
+    }
+}
+
+/// Cursor fallback when no matched-message cursor is available.
+fn fallback_cursor(
+    inbox: &InboxWatch,
+    after: Option<&InboxCursor>,
+    resume_enabled: bool,
+) -> Option<String> {
+    if let Some(after) = after {
+        Some(after.encode())
+    } else if resume_enabled {
+        None
+    } else {
+        inbox.cursor_string()
     }
 }
 
@@ -84,45 +122,38 @@ async fn resume_any_step(
             if !terminals.is_empty() {
                 break;
             }
-            if state.inbox_scan.is_none() {
-                if state
-                    .completed_scan
-                    .as_ref()
-                    .is_some_and(|scan| scan.covers(&event))
-                {
-                    resume.resolve();
-                    continue;
+            let scan = match state.inbox_scan.as_mut() {
+                Some(scan) => scan,
+                None => {
+                    if state
+                        .completed_scan
+                        .as_ref()
+                        .is_some_and(|scan| scan.covers(&event))
+                    {
+                        resume.resolve();
+                        continue;
+                    }
+                    if !messages.is_empty() {
+                        break;
+                    }
+                    state.inbox_scan.insert(ActiveInboxScan::new(
+                        event.created_at_ms,
+                        after.cloned(),
+                        resume.received_position(),
+                    ))
                 }
-                if !messages.is_empty() {
-                    break;
-                }
-                state.inbox_scan = Some(ActiveInboxScan::new(
-                    event.created_at_ms,
-                    after.cloned(),
-                    resume.received_position(),
-                ));
-            }
-            let Some(scan) = state.inbox_scan.as_mut() else {
-                return Err(CliError::Runtime(
-                    "internal error: inbox scan was not created".into(),
-                ));
             };
-            let step = scan.next_step(client, deadline).await?;
-            match step {
+            match scan.next_step(client, deadline).await? {
                 InboxScanStep::Progress => continue,
                 InboxScanStep::Retry => return Ok(None),
                 InboxScanStep::TimedOut => {
-                    let partial = state
-                        .inbox_scan
-                        .as_ref()
-                        .map(|scan| scan.messages().to_vec())
-                        .unwrap_or_default();
+                    let partial = scan.messages().to_vec();
                     if partial.is_empty() {
                         return Ok(None);
                     }
-                    return Ok(Some(WatchDecision::matched_any(
+                    return Ok(Some(matched_any(
                         Vec::new(),
-                        resume::watch_inbox_messages(partial),
+                        partial,
                         after.map(InboxCursor::encode),
                     )));
                 }
@@ -150,11 +181,7 @@ async fn resume_any_step(
     } else {
         resume::newest_inbox_cursor(&messages)
     };
-    Ok(Some(WatchDecision::matched_any(
-        terminals,
-        resume::watch_inbox_messages(messages),
-        cursor,
-    )))
+    Ok(Some(matched_any(terminals, messages, cursor)))
 }
 
 fn deadline_any_decision(
@@ -163,33 +190,13 @@ fn deadline_any_decision(
     resume_state: &CombinedResumeState,
     resume_enabled: bool,
 ) -> WatchDecision {
-    let poll = inbox.take_deadline_poll();
-    let mut raw_messages = poll.messages;
-    if let Some(scan) = &resume_state.inbox_scan {
-        for message in scan.messages() {
-            if !raw_messages
-                .iter()
-                .any(|existing| existing.id == message.id)
-            {
-                raw_messages.push(message.clone());
-            }
-        }
-    }
-    let cursor = if let Some(after) = after {
-        Some(after.encode())
-    } else if resume_enabled {
-        None
-    } else {
-        inbox.cursor_string()
-    };
-    if raw_messages.is_empty() {
+    let mut messages = inbox.take_deadline_poll().messages;
+    push_unique_messages(&mut messages, resume_state.partial_messages());
+    let cursor = fallback_cursor(inbox, after, resume_enabled);
+    if messages.is_empty() {
         return WatchDecision::timeout(Vec::new()).with_inbox_cursor(cursor);
     }
-    let messages = raw_messages
-        .into_iter()
-        .map(WatchInboxMessage::from)
-        .collect();
-    WatchDecision::matched_any(Vec::new(), messages, cursor)
+    matched_any(Vec::new(), messages, cursor)
 }
 
 /// Combined wait: wake on a new fleet Round settlement or a new Inbox message.
@@ -209,15 +216,51 @@ pub(super) async fn watch_any<W: Write, E: Write>(
         cursor.epoch,
         ResumeInterest::Any,
     );
-    let resume_after = after.clone();
-    let result = match wait_any(client, after, deadline, &mut resume, &resume_after, stderr).await {
-        Ok(decision) => Ok(decision),
+    let result = match wait_any(client, after, deadline, &mut resume, stderr).await {
         Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
-        Err(error) => Err(error),
+        result => result,
     };
     super::emit_resume_diagnostic(&mut resume, stderr);
     let result = result.map(|decision| resume.decorate(decision));
     finish_wait(result, Vec::new(), json, stdout).await
+}
+
+async fn fleet_rounds(
+    client: &Client,
+    page: &TaskPage,
+    watermark: i64,
+    settled_armed: bool,
+    settled_baseline: &mut HashMap<TaskId, u32>,
+    pending_baseline: &mut HashMap<TaskId, u32>,
+    deadline: Option<Instant>,
+) -> Result<(Vec<WatchTerminal>, bool), CliError> {
+    if !settled_armed {
+        return match arm_settled_baseline(
+            client,
+            &page.tasks,
+            watermark,
+            settled_baseline,
+            pending_baseline,
+            deadline,
+        )
+        .await
+        {
+            Ok(matched) => Ok((matched, false)),
+            Err(CliError::Timeout) => Ok((Vec::new(), true)),
+            Err(error) => Err(error),
+        };
+    }
+    let mut matched =
+        match verify_pending_baseline(client, &page.tasks, watermark, pending_baseline, deadline)
+            .await
+        {
+            Ok(matched) => matched,
+            Err(CliError::Timeout) => return Ok((Vec::new(), true)),
+            Err(error) => return Err(error),
+        };
+    let candidates = settled_candidates(&page.tasks, settled_baseline);
+    matched.extend(observe_fleet_settled(client, candidates, deadline).await?);
+    Ok((matched, false))
 }
 
 async fn wait_any<W: Write>(
@@ -225,14 +268,13 @@ async fn wait_any<W: Write>(
     after: Option<InboxCursor>,
     deadline: Option<Instant>,
     resume: &mut ResumeDriver,
-    resume_after: &Option<InboxCursor>,
     stderr: &mut W,
 ) -> Result<WatchDecision, CliError> {
     let mut backoff = Backoff::new();
     let mut watermark_backoff = Backoff::new();
     let mut next_watermark_at = Instant::now();
     let mut task_scan = TaskScan::new();
-    let mut inbox = InboxWatch::new(after);
+    let mut inbox = InboxWatch::new(after.clone());
     let mut watermark: Option<i64> = None;
     let mut settled_baseline: HashMap<TaskId, u32> = HashMap::new();
     let mut pending_baseline: HashMap<TaskId, u32> = HashMap::new();
@@ -242,14 +284,8 @@ async fn wait_any<W: Write>(
     loop {
         super::emit_resume_diagnostic(resume, stderr);
         let poll_started = Instant::now();
-        if let Some(decision) = resume_any_step(
-            client,
-            resume,
-            resume_after.as_ref(),
-            &mut resume_state,
-            deadline,
-        )
-        .await?
+        if let Some(decision) =
+            resume_any_step(client, resume, after.as_ref(), &mut resume_state, deadline).await?
         {
             return Ok(decision);
         }
@@ -259,193 +295,124 @@ async fn wait_any<W: Write>(
         // a slow or retrying Stats route cannot starve Inbox progress until the deadline.
         // Once a retryable Stats failure schedules its own bounded retry delay, Inbox pages
         // keep progressing without reissuing Stats on every page.
-        let (task_step, inbox_step, watermark_step) = match (watermark, poll_tasks) {
-            (None, _) if poll_watermark => {
-                let (watermark_step, inbox_step) = tokio::join!(
-                    next_watermark_step(client, deadline),
-                    inbox.next_step(client, deadline)
-                );
-                (None, inbox_step, Some(watermark_step))
-            }
-            (None, _) => (None, inbox.next_step(client, deadline).await, None),
-            (Some(_), true) => {
-                let (task_step, inbox_step) = tokio::join!(
-                    task_scan.next_step(client, deadline),
-                    inbox.next_step(client, deadline)
-                );
-                (Some(task_step), inbox_step, None)
-            }
-            (Some(_), false) => (None, inbox.next_step(client, deadline).await, None),
+        let (task_step, inbox_step, watermark_step) = if poll_watermark {
+            let (watermark_step, inbox_step) = tokio::join!(
+                next_watermark_step(client, deadline),
+                inbox.next_step(client, deadline)
+            );
+            (None, inbox_step, Some(watermark_step))
+        } else if poll_tasks {
+            let (task_step, inbox_step) = tokio::join!(
+                task_scan.next_step(client, deadline),
+                inbox.next_step(client, deadline)
+            );
+            (Some(task_step), inbox_step, None)
+        } else {
+            (None, inbox.next_step(client, deadline).await, None)
         };
-        let mut watermark_ready = false;
-        let mut watermark_timed_out = false;
-        let mut watermark_error = None;
-        if let Some(result) = watermark_step {
-            match result {
-                Ok(WatermarkStep::Ready(value)) => {
-                    watermark = Some(value);
-                    watermark_ready = true;
-                }
-                Ok(WatermarkStep::Retry) => {
-                    next_watermark_at = Instant::now() + watermark_backoff.next_delay();
-                }
-                Ok(WatermarkStep::TimedOut) | Err(CliError::Timeout) => {
-                    watermark_timed_out = true;
-                }
-                Err(error) => watermark_error = Some(error),
+        let (mut made_progress, watermark_timed_out, watermark_error) = match watermark_step {
+            None => (false, false, None),
+            Some(Ok(WatermarkStep::Ready(value))) => {
+                watermark = Some(value);
+                (true, false, None)
             }
-        }
-        let task_timed_out = task_step
-            .as_ref()
-            .is_some_and(|result| matches!(result, Err(CliError::Timeout)));
-        let mut inbox_timed_out = matches!(&inbox_step, Err(CliError::Timeout));
-        let mut made_progress = watermark_ready;
-        let mut any_ready = false;
-        let mut task_complete = false;
-        let task_page = match task_step {
-            Some(step) => match step {
-                Ok(TaskStep::Page(page)) => {
-                    next_task_poll = if page.complete {
-                        Instant::now() + TARGET_POLL_INTERVAL
+            Some(Ok(WatermarkStep::Retry)) => {
+                next_watermark_at = Instant::now() + watermark_backoff.next_delay();
+                (false, false, None)
+            }
+            Some(Ok(WatermarkStep::TimedOut) | Err(CliError::Timeout)) => (false, true, None),
+            Some(Err(error)) => (false, false, Some(error)),
+        };
+        let (task_page, task_timed_out) = match task_step {
+            None => (None, false),
+            Some(Ok(TaskStep::Page(page))) => {
+                next_task_poll = Instant::now()
+                    + if page.complete {
+                        TARGET_POLL_INTERVAL
                     } else {
-                        Instant::now()
+                        std::time::Duration::ZERO
                     };
-                    if !page.complete {
-                        made_progress = true;
-                    }
-                    task_complete = page.complete;
-                    Some(page)
-                }
-                Ok(TaskStep::Retry) => {
-                    next_task_poll = Instant::now() + TARGET_POLL_INTERVAL;
-                    None
-                }
-                Err(CliError::Timeout) => None,
-                Err(error) => return Err(error),
-            },
-            None => None,
+                made_progress |= !page.complete;
+                (Some(page), false)
+            }
+            Some(Ok(TaskStep::Retry)) => {
+                next_task_poll = Instant::now() + TARGET_POLL_INTERVAL;
+                (None, false)
+            }
+            Some(Err(CliError::Timeout)) => (None, true),
+            Some(Err(error)) => return Err(error),
         };
-        let inbox_poll = match inbox_step {
+        let mut any_ready = false;
+        let (inbox_poll, inbox_timed_out) = match inbox_step {
             Ok(InboxStep::Progress) => {
                 made_progress = true;
-                None
+                (None, false)
             }
             Ok(InboxStep::Ready(poll)) => {
                 any_ready = true;
-                Some(poll)
+                (Some(poll), false)
             }
-            Ok(InboxStep::TimedOut) => {
-                inbox_timed_out = true;
-                Some(inbox.take_deadline_poll())
-            }
-            Ok(InboxStep::Retry) | Err(CliError::Timeout) => None,
+            Ok(InboxStep::TimedOut) => (Some(inbox.take_deadline_poll()), true),
+            Ok(InboxStep::Retry) | Err(CliError::Timeout) => (None, false),
             Err(error) => return Err(error),
         };
 
-        let mut matched_rounds = Vec::new();
-        let mut baseline_timed_out = false;
-        if let Some(page) = task_page {
+        let (matched_rounds, baseline_timed_out) = if let Some(page) = task_page {
             let Some(wait_watermark) = watermark else {
                 return Err(CliError::Runtime(
                     "internal error: task scan observed before watermark acquisition".into(),
                 ));
             };
-            if !settled_armed {
-                match arm_settled_baseline(
-                    client,
-                    &page.tasks,
-                    wait_watermark,
-                    &mut settled_baseline,
-                    &mut pending_baseline,
-                    deadline,
-                )
-                .await
-                {
-                    Ok(matched) => matched_rounds.extend(matched),
-                    Err(CliError::Timeout) => baseline_timed_out = true,
-                    Err(error) => return Err(error),
-                }
-            } else {
-                match verify_pending_baseline(
-                    client,
-                    &page.tasks,
-                    wait_watermark,
-                    &mut pending_baseline,
-                    deadline,
-                )
-                .await
-                {
-                    Ok(mut matched) => matched_rounds.append(&mut matched),
-                    Err(CliError::Timeout) => baseline_timed_out = true,
-                    Err(error) => return Err(error),
-                }
-                if !baseline_timed_out {
-                    let candidates = settled_candidates(&page.tasks, &mut settled_baseline);
-                    matched_rounds
-                        .extend(observe_fleet_settled(client, candidates, deadline).await?);
-                }
-            }
-            if task_complete {
+            let (matched, timed_out) = fleet_rounds(
+                client,
+                &page,
+                wait_watermark,
+                settled_armed,
+                &mut settled_baseline,
+                &mut pending_baseline,
+                deadline,
+            )
+            .await?;
+            if page.complete {
                 settled_armed = true;
                 any_ready = true;
             }
-        }
-        let (mut matched_messages, mut cursor): (Vec<WatchInboxMessage>, Option<String>) =
+            (matched, timed_out)
+        } else {
+            (Vec::new(), false)
+        };
+        let (mut matched_messages, mut cursor): (Vec<InboxMessage>, Option<String>) =
             match inbox_poll {
                 Some(poll) => {
-                    let matched_cursor = poll.cursor.map(|cursor| cursor.encode());
-                    let messages = poll
-                        .messages
-                        .into_iter()
-                        .map(WatchInboxMessage::from)
-                        .collect();
-                    let fallback = if resume.enabled() && resume_after.is_none() {
-                        None
-                    } else {
-                        inbox.cursor_string()
-                    };
-                    (messages, matched_cursor.or(fallback))
+                    let cursor = poll
+                        .cursor
+                        .map(|cursor| cursor.encode())
+                        .or_else(|| fallback_cursor(&inbox, after.as_ref(), resume.enabled()));
+                    (poll.messages, cursor)
                 }
                 None => (
                     Vec::new(),
-                    if resume.enabled() && resume_after.is_none() {
-                        None
-                    } else {
-                        inbox.cursor_string()
-                    },
+                    fallback_cursor(&inbox, after.as_ref(), resume.enabled()),
                 ),
             };
         if let Some(error) = watermark_error {
             return Err(error);
         }
         if !matched_rounds.is_empty() || !matched_messages.is_empty() {
-            if let Some(scan) = &resume_state.inbox_scan {
-                let partial = scan.messages();
-                if !partial.is_empty() {
-                    for message in partial {
-                        if !matched_messages
-                            .iter()
-                            .any(|existing| existing.id == message.id)
-                        {
-                            matched_messages.push(WatchInboxMessage::from(message.clone()));
-                        }
-                    }
-                    cursor = resume_after.as_ref().map(InboxCursor::encode);
-                }
+            let partial = resume_state.partial_messages();
+            if !partial.is_empty() {
+                push_unique_messages(&mut matched_messages, partial);
+                cursor = after.as_ref().map(InboxCursor::encode);
             }
-            if resume.enabled() && resume_after.is_none() {
+            if resume.enabled() && after.is_none() {
                 cursor = None;
             }
-            return Ok(WatchDecision::matched_any(
-                matched_rounds,
-                matched_messages,
-                cursor,
-            ));
+            return Ok(matched_any(matched_rounds, matched_messages, cursor));
         }
         if watermark_timed_out || baseline_timed_out || task_timed_out || inbox_timed_out {
             return Ok(deadline_any_decision(
                 &mut inbox,
-                resume_after.as_ref(),
+                after.as_ref(),
                 &resume_state,
                 resume.enabled(),
             ));
@@ -454,29 +421,19 @@ async fn wait_any<W: Write>(
             backoff.reset();
             continue;
         }
-        if any_ready {
+        let delay = if any_ready {
             backoff.reset();
-            let delay = TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed());
-            if resume::pause_or_event(resume, deadline, delay)
-                .await
-                .is_err()
-            {
-                return Ok(deadline_any_decision(
-                    &mut inbox,
-                    resume_after.as_ref(),
-                    &resume_state,
-                    resume.enabled(),
-                ));
-            }
-            continue;
-        }
-        if resume::pause_or_event(resume, deadline, backoff.next_delay())
+            TARGET_POLL_INTERVAL.saturating_sub(poll_started.elapsed())
+        } else {
+            backoff.next_delay()
+        };
+        if resume::pause_or_event(resume, deadline, delay)
             .await
             .is_err()
         {
             return Ok(deadline_any_decision(
                 &mut inbox,
-                resume_after.as_ref(),
+                after.as_ref(),
                 &resume_state,
                 resume.enabled(),
             ));
