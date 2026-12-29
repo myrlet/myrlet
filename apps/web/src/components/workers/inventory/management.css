@@ -52,7 +52,9 @@
 
 .terminal-bar .button { background: transparent; border-color: var(--terminal-border); color: var(--terminal-fg); }
 
-.terminal-bar .button:hover:not(:disabled) { background: var(--terminal-hover); border-color: var(--terminal-hover-border); }
+@media (hover: hover) and (pointer: fine) {
+  .terminal-bar .button:hover:not(:disabled) { background: var(--terminal-hover); border-color: var(--terminal-hover-border); }
+}
 
 .worker-pair-panel {
   width: min(460px, 100%);

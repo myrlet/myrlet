@@ -74,7 +74,7 @@
 .space-picker-menu .space-picker-option:focus-visible {
   color: var(--text-primary);
   outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: calc(-1 * var(--focus-ring-width));
+  outline-offset: var(--focus-ring-inset);
 }
 
 @media (hover: hover) and (pointer: fine) {

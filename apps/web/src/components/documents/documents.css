@@ -64,7 +64,7 @@
 }
 .docs-pane .hub-empty-hint .docs-diff { flex: none; padding: 0; overflow: visible; }
 .docs-pane .hub-empty-hint > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.docs-pane :is(.docs-reader, .docs-diff, .docs-rail button):focus-visible { outline-offset: -2px; }
+.docs-pane :is(.docs-reader, .docs-diff, .docs-rail button):focus-visible { outline-offset: var(--focus-ring-inset); }
 @container reader (max-width: 600px) {
   .docs-space, .docs-back .control-content > span { display: none; }
   .docs-pane .bench-bar { gap: var(--space-2); padding-inline: var(--space-2); }

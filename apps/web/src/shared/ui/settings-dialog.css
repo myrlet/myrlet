@@ -168,7 +168,7 @@
 .settings-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--bg-surface); }
 
 .settings-row + .settings-row { border-top: 1px solid var(--border-subtle); }
-.settings-row:focus-visible { outline-offset: -2px; }
+.settings-row:focus-visible { outline-offset: var(--focus-ring-inset); }
 
 .settings-row-body { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
 

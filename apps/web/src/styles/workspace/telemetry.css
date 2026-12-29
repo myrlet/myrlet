@@ -12,7 +12,9 @@
   font-variant-numeric: tabular-nums;
   transition: var(--transition-colors);
 }
-.telemetry-trigger:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .telemetry-trigger:hover { background: var(--bg-hover); color: var(--text-primary); }
+}
 .telemetry-trigger[aria-expanded="true"] {
   background: var(--bg-selected);
   color: var(--accent);
@@ -91,7 +93,9 @@
   font-weight: 600;
   cursor: pointer;
 }
-.workspace-filter-clear:hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) {
+  .workspace-filter-clear:hover { text-decoration: underline; }
+}
 
 .telemetry-panel { width: 288px; color: var(--text-secondary); font-size: var(--type-fact); font-variant-numeric: tabular-nums; }
 .telemetry-panel h2 { font-size: var(--type-body); font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }

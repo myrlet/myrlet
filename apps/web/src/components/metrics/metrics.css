@@ -26,7 +26,7 @@
 .metrics-tabs.bench-modes button { min-height: calc(2 * var(--space-6)); font-weight: 500; }
 .metrics-tabs button[aria-selected=true] { color: var(--text-primary); }
 .metrics-tabs button > span, .metrics-outcome { display: flex; gap: var(--space-2); align-items: center; }
-.metrics-bench :is(button, .metrics-body):focus-visible { outline: 2px solid var(--selection-ring); outline-offset: -2px; }
+.metrics-bench :is(button, .metrics-body):focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-inset); }
 .metrics-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-4) var(--space-6); overflow-wrap: anywhere; }
 .metrics-body p, p.metrics-body { margin: var(--space-2) 0; color: var(--text-secondary); line-height: 1.55; }
 .metrics-body .metrics-scope { margin: 0; font-size: var(--type-fact); }
@@ -65,7 +65,7 @@
 .metrics-plot > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); margin-top: var(--space-2); }
 .metrics-plot text { fill: var(--text-secondary); font: var(--type-fact) var(--font-mono); }
 .metrics-plot [role=slider] { cursor: crosshair; }
-.metrics-plot [role=slider]:focus-visible { outline: 2px solid var(--selection-ring); }
+.metrics-plot [role=slider]:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); }
 .metrics-plot p { font: var(--type-fact) var(--font-mono); }
 .metrics-records > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
 .metrics-records > div > span:last-child { grid-column-end: -1; }

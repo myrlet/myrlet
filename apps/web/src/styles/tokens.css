@@ -77,6 +77,7 @@
   /* Focus ------------------------------------------------------------- */
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
+  --focus-ring-inset: calc(-1 * var(--focus-ring-width));
 
   /* Terminal surfaces: deliberately dark in both themes. -------------- */
   --terminal-bg: #0d1117;

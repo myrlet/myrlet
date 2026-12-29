@@ -75,7 +75,9 @@
   cursor: pointer;
 }
 
-.json-fold:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .json-fold:hover { background: var(--bg-hover); color: var(--text-primary); }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .json-fold-chevron { transition: transform var(--duration-fast) var(--ease-out); }

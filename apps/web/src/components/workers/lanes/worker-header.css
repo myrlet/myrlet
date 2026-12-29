@@ -17,12 +17,14 @@
   font-size: var(--type-fact);
   text-align: left;
   cursor: pointer;
-  outline-offset: calc(-1 * var(--focus-ring-offset));
+  outline-offset: var(--focus-ring-inset);
   transition: var(--transition-control);
 }
-.worker-lane-header:hover { background: var(--bg-hover); }
-.worker-lane-header:hover strong { color: var(--accent); }
-.worker-lane-header:hover .lane-inspect-icon { color: var(--accent); }
+@media (hover: hover) and (pointer: fine) {
+  .worker-lane-header:hover { background: var(--bg-hover); }
+  .worker-lane-header:hover strong { color: var(--accent); }
+  .worker-lane-header:hover .lane-inspect-icon { color: var(--accent); }
+}
 .lane-identity, .lane-capacity-group { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .lane-identity strong { color: var(--text-primary); font-size: var(--type-item-title); font-weight: 600; }
 .lane-worker-id { color: var(--text-muted); font-size: var(--type-meta); }

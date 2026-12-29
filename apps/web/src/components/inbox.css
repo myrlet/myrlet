@@ -53,7 +53,7 @@
   transition: var(--transition-colors);
 }
 
-.inbox-row:focus-visible, .inbox-triage button:focus-visible, .inbox-task-scope button:focus-visible { outline-offset: -2px; }
+.inbox-row:focus-visible, .inbox-triage button:focus-visible, .inbox-task-scope button:focus-visible { outline-offset: var(--focus-ring-inset); }
 .inbox-row[data-unread] .inbox-byline::before {
   content: "";
   flex: none;
@@ -184,7 +184,7 @@
 .inbox-choice-btn:has(:disabled) { cursor: default; color: var(--text-muted); }
 .inbox-choice-btn:has(:checked) { background: var(--bg-selected); }
 .inbox-choice-btn input:focus-visible { outline: none; }
-.inbox-choice-btn:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.inbox-choice-btn:has(:focus-visible) { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 .inbox-custom { justify-self: start; align-self: start; font-size: var(--type-fact); color: var(--text-secondary); min-height: var(--control-compact); }
 .inbox-custom:enabled { min-height: var(--workbench-control-min); }
 .inbox-decision-textarea { width: 100%; height: auto; min-height: 4lh; padding-block: var(--space-2); resize: vertical; font-size: var(--type-fact); }

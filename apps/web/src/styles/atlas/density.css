@@ -25,13 +25,16 @@
 
 .triage .triage-swap button.open-label { display: inline-flex; align-items: center; gap: var(--space-half); padding: 0; background: transparent; }
 .atlas-node .triage-actions button { display: grid; place-items: center; min-height: 26px; padding: 0; background: transparent; color: var(--text-secondary); }
-.atlas-node .triage-actions button:is(:hover, :focus-visible) { background: var(--bg-well); color: var(--accent); }
+@media (hover: hover) and (pointer: fine) {
+  .triage-swap:has(button:hover) > :first-child { opacity: 0; }
+  .atlas-node .triage-actions button:hover { background: var(--bg-well); color: var(--accent); }
+}
+.atlas-node .triage-actions button:focus-visible { background: var(--bg-well); color: var(--accent); }
 .atlas-node .triage-actions button:active { background: var(--bg-active); }
 @media (hover: none) {
   .atlas-node .triage-footer .triage-swap:last-child { display: flex; align-items: center; gap: var(--space-1); }
   .atlas-node:focus-within .triage-footer .triage-swap:last-child > :first-child { opacity: 1; }
 }
-.triage-swap:has(button:hover) > :first-child { opacity: 0; }
 .triage-footer button { transition:
     var(--transition-control),
     opacity var(--duration-fast) var(--ease-out); }

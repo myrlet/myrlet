@@ -62,7 +62,6 @@
   color: var(--text-secondary);
   font-size: var(--type-fact);
 }
-.list-panel-actions .bench-copy:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 .list-panel-scope {
   background: var(--bg-well);
