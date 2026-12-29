@@ -67,8 +67,6 @@ export function buildPageHtml(item, { bodyHtml, toc }, guides, config, markSprit
   const copyStrings = scriptJson({
     copied: chrome.copied,
     copyFailed: chrome.copyFailed,
-    copy: chrome.copy,
-    copyMarkdown: chrome.copyMarkdown,
   });
   const searchI18n = scriptJson({
     loading: chrome.searchLoading,
@@ -180,28 +178,24 @@ ${themeSegmentHtml(chrome)}
     (() => {
       const rawMarkdown = ${rawJson};
       const strings = ${copyStrings};
-      const copyMdBtn = document.getElementById('copy-md-btn');
-      if (copyMdBtn) {
-        copyMdBtn.addEventListener('click', async () => {
-          try {
-            await navigator.clipboard.writeText(rawMarkdown);
-            copyMdBtn.textContent = strings.copied;
-            setTimeout(() => { copyMdBtn.textContent = strings.copyMarkdown; }, 1800);
-          } catch {
-            copyMdBtn.textContent = strings.copyFailed;
-          }
-        });
-      }
-      document.querySelectorAll('.code-copy-btn').forEach((btn) => {
+      document.querySelectorAll('#copy-md-btn, .code-copy-btn').forEach((btn) => {
+        const label = btn.textContent;
+        let reset;
         btn.addEventListener('click', async () => {
-          const code = btn.closest('.code-block')?.querySelector('code')?.textContent || '';
+          if (btn.hasAttribute('aria-busy')) return;
+          btn.setAttribute('aria-busy', 'true');
+          clearTimeout(reset);
+          btn.textContent = label;
           try {
-            await navigator.clipboard.writeText(code);
+            const text = btn.id === 'copy-md-btn' ? rawMarkdown
+              : btn.closest('.code-block').querySelector('code').textContent;
+            await navigator.clipboard.writeText(text);
             btn.textContent = strings.copied;
-            setTimeout(() => { btn.textContent = strings.copy; }, 1500);
           } catch {
             btn.textContent = strings.copyFailed;
           }
+          btn.removeAttribute('aria-busy');
+          reset = setTimeout(() => { btn.textContent = label; }, 1800);
         });
       });
     })();

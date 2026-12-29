@@ -2,7 +2,7 @@
 
 本指南跟随一个任务从创建到留下结果的全过程。你会创建草稿、释放它、让 Worker 领取并执行、跟踪它的各个 Round、读取每个 Round Result 和 Task Result，然后决定接受结果、追加指导开启下一个 Round，还是重试。后面的章节再介绍 bundle、编辑、取消、实时控制以及如何读取状态。
 
-Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owner Agent 身份运行，Web UI 则是只读的任务监控器。规范的 Task 与 Round 模型见[任务模型](../../architecture/task-model.md)；完整的命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
+Myrlet 以 CLI 为主：这些命令通常由你自己的编码 Harness 以 Owner Agent 身份运行，Web 界面中的任务工作区只供查看。规范的 Task 与 Round 模型见[任务模型](../../architecture/task-model.md)；完整的命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
 
 **Task 是工作单位；Round 是交互单位；Idle 分隔 Round。** 一个 Task 在多个 Round 之间保留其 ID、所有权、依赖、claim、Slot 和实时原生执行。Round 是一段连续的实际工作时间，从 1 开始编号。相邻两个 Round 之间必须有 Worker 实际观测到的 Idle 边界；没有 Idle 分隔的连续跟进输入属于同一个 Round。被拒绝的输入不会创建 Round。
 
@@ -272,7 +272,7 @@ myrlet --json retry '<task-id>'
 
 **目标：** 引导正在执行的工作，或在 Idle 边界之后开启下一个 Round。
 
-处于 `running` 或 `idle` 的 `claude`、`codex`、`pi` 或 `acp` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`acp` 没有 Steer，因此运行中的 `append` 返回 `unsupported`；`pause`（`session/cancel`）和空闲 `append` 可用。`process` Executor 没有交互式控制。Web UI 不提供任何实时控制界面；追加的消息会被动出现在 Activity 时间线中。
+处于 `running` 或 `idle` 的 `claude`、`codex`、`pi` 或 `acp` 执行会通过其领取 Worker 接受来自 CLI 的实时控制。`acp` 没有 Steer，因此运行中的 `append` 返回 `unsupported`；`pause`（`session/cancel`）和空闲 `append` 可用。`process` Executor 没有交互式控制。任务工作区在 **Activity** 中显示追加的消息，不提供直接控制 Harness 的操作。在 [Space Chat](operations.md#space-chat-空间聊天) 中显式提及活动任务也可通过 `append` 向它发送消息。
 
 ```bash
 # 引导活动轮次（或在 idle 时开启下一个 Round）

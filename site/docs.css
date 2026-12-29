@@ -198,7 +198,8 @@ html:has(.search-dialog[open]) { overflow: hidden; }
 .code-block { margin: 22px 0 26px; background: var(--terminal-bg); color: var(--terminal-fg); border: 1px solid var(--terminal-border); border-radius: 6px; overflow: hidden; }
 .code-block :focus-visible { outline-color: #ff865e; outline-offset: -2px; }
 .code-block-bar { gap: 8px; padding: 4px 6px 4px 18px; border-bottom: 1px solid var(--terminal-border); justify-content: space-between; font: 13px var(--font-mono); color: var(--terminal-muted); }
-.code-copy-btn { border: 0; border-radius: 4px; padding: 10px 12px; min-width: 64px; background: transparent; color: var(--terminal-fg); font: 500 13px var(--font-sans); }
+/* Reserve room for both the action and its localized clipboard feedback. */
+.code-copy-btn { border: 0; border-radius: 4px; padding: 10px 12px; min-width: 7.5em; min-height: 44px; background: transparent; color: var(--terminal-fg); font: 500 13px var(--font-sans); }
 .code-copy-btn:hover { text-decoration: underline; text-underline-offset: 4px; }
 .code-block pre, .table-wrap { overflow-x: auto; overscroll-behavior-x: contain; scroll-margin-top: calc(var(--bar) + 12px); }
 .table-wrap:focus-visible { outline-offset: -2px; }

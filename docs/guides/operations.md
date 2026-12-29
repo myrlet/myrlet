@@ -1,12 +1,10 @@
 # Operations
 
-By the end of this guide you will be able to check whether the Hub and Workers are healthy, observe the fleet, find logs and data, drain or stop a Worker safely, and diagnose the most common failures. The underlying state model is owned by the [architecture contract](../architecture/README.md); exact commands by the [CLI reference](../../skills/myrlet/references/cli.md).
+Check Hub and Worker health, diagnose a waiting Task, or find your way around the [Web workspace](#web-workspace). For the underlying state model, see the [architecture contract](../architecture/README.md). For command syntax, see the [CLI reference](../../skills/myrlet/references/cli.md).
 
 ## Health and readiness
 
 `GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving with `{ status, version?, revision? }`: `status` is `"ok"`, `version` is the Hub package version, and `revision` is the embedded Git revision when built from a checkout.
-
-The Web UI **Settings** menu displays the running Hub version and short embedded Git revision when available at the bottom of **Hub Configuration**, alongside Remote MCP status; `/v1/health` returns the same version and revision.
 
 For a resident Worker, check WSS connectivity, approval, draining, free Slots and eligibility. An approved Pull Worker can claim directly **without** a live WSS connection, subject to grants, inventory and Slot checks. Inspect the fleet:
 
@@ -58,13 +56,27 @@ myrlet --json rounds '<task-id>'
 myrlet --json watch
 ```
 
+`stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
+
+`stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
+
+For Prometheus, use a `readonly` API credential in a protected `bearer_token_file` for `GET /metrics`. This global reader can also read Task content. The endpoint exposes aggregate gauges and counters, not Task or Worker identifiers.
+
+Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
+
+Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
+
+## Web workspace
+
 In the Web UI, **Overview** shows reported progress, deliverables and instructions. If a Task has no deliverables, the latest settled Round’s output, when available, is labeled separately. Open **Activity** to inspect all events or select a Round to read its plan, output and attributed events. Choose **All rounds** to return to the full timeline.
 
 For a held Task, check **Overview** for the condition each upstream Task must meet. For a queued Task, the same view shows how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
 
 ### Topology canvas
 
-**Topology** remains a free-form pan-and-zoom canvas at every viewport width, including narrow layouts; the **Canvas/List** control optionally opens a reading list without replacing the projection. Drag empty canvas to pan, drag a card to reposition it, scroll to pan, and use `Ctrl`/`⌘`+wheel or a two-finger pinch to zoom continuously. Button zoom uses fixed stops; `0` resets to 100%, and `F` fits the loaded graph. Card positions and camera state are view-only and never change Tasks.
+Use **Topology** to trace dependencies or **By Worker** to see which Slots are occupied. Both layouts let you pan and zoom, even on a phone. Open **Search** (`⌘K` or `Ctrl+K`) and use the arrow keys to highlight a Task. Press `Enter` to open it or `Shift+Enter` to locate it if it’s on the canvas. Check **History** for completed Tasks that no longer appear there.
+
+Drag empty space or scroll to pan. Drag a card to reposition it. Pinch or hold `Ctrl`/`⌘` while scrolling to zoom. Press `0` to reset to 100% or `F` to fit the loaded graph. Moving cards never changes Tasks or dependencies.
 
 Zoom adjusts information density without making text unreadable:
 
@@ -76,31 +88,45 @@ Below 75%, the status and title remain visible. Hovering, focusing, or selecting
 
 The optional **Minimap** encodes graph extent, the current viewport, and selection rather than Task status, and opens automatically only when the graph extends beyond a large stage. The **Minimap** control toggles it; clicking or dragging pans the canvas, arrow keys move the viewport, Enter recenters, and the collapse control or Escape hides it. At 120 or more nodes it also searches by title, ID, or `@handle`.
 
-**History** is a resizable flex sibling below the canvas, not an overlay. Drag its top separator or use Up/Down to resize, Home/End to collapse or expand to the limits, and Enter or double-click to toggle; Escape closes History or cancels an in-progress resize. The canvas reflows and keeps its camera, and History remains usable at responsive widths.
+Resize **History** below the canvas by dragging its top edge or pressing `↑` or `↓` on the separator. `Home` and `End` set the minimum and maximum height. Press `Enter` or double-click to toggle it. `Escape` cancels a resize or closes History.
 
 ### Metrics workbench
 
-With a Space selected, **Metrics** in the top-right workspace actions opens a centered, lazily loaded dialog while the canvas stays mounted behind it; on the global canvas it asks you to select a Space and starts no reads. Escape closes it and returns focus to **Metrics**. The workbench observes the workspace and does not submit or control Tasks.
+Select a Space and open **Metrics** in the top right. The global view asks you to choose a Space first. Press `Escape` to return to the workspace.
 
 Opening the workbench or choosing **Refresh metrics** captures one frozen sample; it does not poll. The sample is bounded to the newest 200 loaded Tasks in the selected Space, plus the Space usage aggregate and the latest 50 Space Chat messages for handoff receipts. The workbench labels partial sampling or reads and marks a detached Hub snapshot as stale:
 
 - **Wall time** decomposes valid finished-Task wall time into queue time (creation to claim, including any earlier held time), active Round time, and post-claim wait (startup, gaps between Rounds, and closing). Bars show cumulative shares; columns are independent P50 values and are not additive.
 - **Rounds** groups settled Rounds by the Task’s stored Role and shows R1, R2, R3, and R4+ medians for active duration, uncached input plus output, and cache reads. R4+ pools later Rounds, and an ongoing session’s settled Rounds are included.
-- **Rework & handoffs** limits the development cohort to finished `dev` and `dev-codex` Tasks: 1–2 Rounds is clean, 3+ is whole-Task rework, and R3+ shows incremental rework. Round count is a proxy, not a defect verdict; other Roles, including standing reviewers, are excluded. Failed and cancelled outcomes and Space Chat handoff receipts appear separately, and an Inbox handoff is not a failure.
+- **Rework** limits the development cohort to finished `dev` and `dev-codex` Tasks: 1–2 Rounds is clean, 3+ is whole-Task rework, and R3+ shows incremental rework. Round count is a proxy, not a defect verdict; other Roles, including standing reviewers, are excluded. Failed and cancelled outcomes and Space Chat handoff receipts appear separately, and an Inbox handoff is not a failure.
 - **Efficiency** groups finished Tasks by declared Role with active-time and Round P50, mean uncached input plus output per Task with complete usage, and cache hit rate. **Finished** means closed, not accepted.
 - **Capacity** summarizes global Worker inventory and the selected Space’s queued count. It separates running, idle, other held, and free Slots; idle still occupies a Slot, and free Slots may not match queued work. Only online, claim-admitting, reconciled inventory contributes to totals; offline, draining, unknown, or conflicting inventory is not counted as free.
 
 Metrics use only the stored `role`; a missing Role appears as **Unspecified** and is never inferred from Worker identity or tags. Unknown or incomplete observations remain unknown rather than zero, and a disconnected snapshot cannot establish current Worker capacity.
 
-`stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
+### Board and Memory
 
-`stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
+Select a Space and open **Board & Memory** (on phones, under **Settings → Spaces & Work**). Use **Board** for current work, blockers and next steps, and **Memory** for lasting decisions. Without a Space selected, only **Hub memory** is available.
 
-For Prometheus, use a `readonly` API credential in a protected `bearer_token_file` for `GET /metrics`. This global reader can also read Task content. The endpoint exposes aggregate gauges and counters, not Task or Worker identifiers.
+Check **Revisions** before editing. If someone saves first, compare the changes and copy your draft before reloading. See the [Space Board template](agent-integration.md#maintain-the-space-board) for a handoff example.
 
-Subscribe with `myrlet --json watch`. Refresh the Snapshot and visible Tasks on every connection. Events carry `eventSeq` and `epochId`; the CLI resumes reconnects from the last sequence, and `--after-event <seq>` replays retained missed events, while `resyncRequired` means the gap exceeded the in-memory ring or the Hub restarted. Re-read current state over HTTP before acting.
+### Space Chat
 
-Task and Round changes publish a `task.lifecycle` invalidation hint. Treat it as a signal to reread the Task and `rounds`; it is not a durable event log, carries no payload for replay, and a missed hint changes nothing about the stored facts.
+Choose a Space and open **Space Chat** (on phones, under **Settings → Spaces & Work**). Expand **Recent handoffs** or search the loaded messages. Check the Hub receipt for each recipient: a tag in the message does not confirm delivery.
+
+A plain message wakes no Task. Mentioning `@task:<id>`, `@role:<name>` or `@<handle>` can send the message to a live Task through `append` and start a new Round if it’s idle. This never creates a Task.
+
+### Inbox
+
+**Inbox** is shared across Spaces. Open **Pending Decisions**, select a request and check the originating Task. Choose an option or write a reply, then select **Review** and **Confirm**. You can answer only once. Check **Delivery** for the outcome. Even an accepted reply does not prove the Task acted on it.
+
+Opening a message does not mark it read. **Mark read for all** and **Mark unread for all** update **Shared Unread** for everyone without changing the decision.
+
+### Settings
+
+Use **This Browser** for appearance and keyboard shortcuts. Under **Spaces & Work**, manage Spaces, Roles, Prompts and Workers, or inspect Schedules. Use the CLI to submit Tasks and author Schedules.
+
+Under **Hub Configuration**, manage capabilities, Admin access, Worker approval policy and webhooks. The menu footer shows Remote MCP status and, when available, the Hub version and short revision. Compare the version and revision with `/v1/health`.
 
 ## Outbound webhooks
 

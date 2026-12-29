@@ -157,10 +157,14 @@ test('locales publish every paired guide and link declared English-only guides',
       for (const slug of paired) assert.ok(slugs.has(slug), `${primaryName}: missing paired ${slug}`);
     } else {
       assert.deepEqual(
-        [...slugs].sort(),
-        [...paired].sort(),
-        `${locale.name}: paired guide slugs must mirror ${primaryName}`
+        [...slugs],
+        [...paired],
+        `${locale.name}: paired guide order must mirror ${primaryName}`
       );
+      const sidebar = lang => lang.groups.map(group =>
+        group.items.filter(item => !item.unpaired).map(item => item.slug)
+      );
+      assert.deepEqual(sidebar(locale), sidebar(primary), `${locale.name}: paired sidebar groups differ`);
       for (const slug of unpaired) {
         assert.ok(
           !slugs.has(slug),
@@ -361,8 +365,8 @@ test('both locales expose User & Operator, Agent, and Technical Reference areas'
       `${name}: Worker guide must be paired, not cross-locale linked`
     );
   }
-  const enPaths = locales.get('en').reference.links.map((link) => link.path).sort();
-  const zhPaths = locales.get('zh').reference.links.map((link) => link.path).sort();
+  const enPaths = locales.get('en').reference.links.map((link) => link.path);
+  const zhPaths = locales.get('zh').reference.links.map((link) => link.path);
   assert.deepEqual(zhPaths, enPaths, 'Technical Reference sources must match across locales');
 });
 
