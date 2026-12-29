@@ -151,6 +151,12 @@ pub struct HubStore {
     /// has snapshotted the row that references it. Ordinary Task reads and writes never
     /// acquire this gate.
     backup_gate: tokio::sync::RwLock<()>,
+    /// Gates Artifact publication against reconciliation and deletion.
+    ///
+    /// Publications hold a read permit across preparation, file installation, and
+    /// confirmation. Reconciliation and deletion hold the write permit, so an unconfirmed
+    /// file can never be classified as an orphan while its publisher is still active.
+    artifact_publication_gate: tokio::sync::RwLock<()>,
     /// Keeps the private temp root alive for in-memory test stores.
     _archives_temp: Option<tempfile::TempDir>,
     /// Local AES-GCM keyring encrypting MCP Events signing secrets at rest.
@@ -172,13 +178,14 @@ impl HubStore {
         }
         schema::initialize(&connection, !existed)?;
         let archives_root = parent.join("archives");
-        archive::cleanup_partials(&archives_root);
+        archive::cleanup_startup(&connection, &archives_root)?;
         let mcp_event_keyring = mcp_events_crypto::EventSecretKeyring::load_or_create(parent)?;
         Ok(Self {
             db: BlockingSqlite::new(connection),
             archives_root,
             hub_dir: Some(parent.to_path_buf()),
             backup_gate: tokio::sync::RwLock::new(()),
+            artifact_publication_gate: tokio::sync::RwLock::new(()),
             _archives_temp: None,
             mcp_event_keyring,
         })
@@ -196,6 +203,7 @@ impl HubStore {
             archives_root,
             hub_dir: None,
             backup_gate: tokio::sync::RwLock::new(()),
+            artifact_publication_gate: tokio::sync::RwLock::new(()),
             _archives_temp: Some(temp),
             mcp_event_keyring: mcp_events_crypto::EventSecretKeyring::ephemeral(),
         })

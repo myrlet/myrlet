@@ -240,7 +240,7 @@ pub fn delete_artifact(
     task_id: &TaskId,
     artifact_id: &str,
     now_ms: i64,
-) -> Result<Option<HubEventEnvelope>, StoreError> {
+) -> Result<(Option<HubEventEnvelope>, bool), StoreError> {
     let tx = conn.transaction()?;
     crate::access::require_claimant(&tx, worker_id, task_id)?;
     let published = final_path(root, task_id, artifact_id)?;
@@ -260,15 +260,14 @@ pub fn delete_artifact(
     );
     tx.commit()?;
 
-    if protocol::verify_private_dir(root).is_ok()
-        && published
-            .parent()
-            .is_some_and(|dir| protocol::verify_private_dir(dir).is_ok())
-        && protocol::verify_private_file(&published).is_ok()
-    {
-        let _ = fs::remove_file(&published);
-    }
-    Ok(Some(event))
+    let cleanup_pending = published.try_exists().unwrap_or(true)
+        && !(protocol::verify_private_dir(root).is_ok()
+            && published
+                .parent()
+                .is_some_and(|dir| protocol::verify_private_dir(dir).is_ok())
+            && protocol::verify_private_file(&published).is_ok()
+            && fs::remove_file(&published).is_ok());
+    Ok((Some(event), cleanup_pending))
 }
 
 /// Load one confirmed Artifact's verified metadata.

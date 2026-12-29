@@ -513,9 +513,143 @@ async fn a_filesystem_cleanup_failure_after_commit_never_restores_metadata() {
 
     store.reconcile_artifacts(root, T0 + 4).await.unwrap();
     assert!(
-        published.exists(),
-        "startup does not delete unreferenced files"
+        !published.exists(),
+        "startup reconciliation removes the unreferenced canonical file"
     );
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn orphan_cleanup_after_failed_delete_allows_reusing_the_artifact_id() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "delete-orphan-reuse").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_reuse", &bytes).await;
+    let task_dir = root.join(record.id.as_str());
+
+    // A permissive directory makes the post-commit unlink fail its private-path guard even
+    // when tests run as root, leaving a canonical file with no metadata row.
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let removed = store
+        .delete_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_reuse".into(),
+            T0 + 3,
+        )
+        .await;
+    std::fs::set_permissions(&task_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(removed.is_ok());
+    assert!(published.exists(), "the failed unlink leaves an orphan");
+    assert!(store
+        .get_task(record.id.clone())
+        .await
+        .unwrap()
+        .deliverable
+        .artifacts
+        .is_empty());
+
+    let conflict = store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_reuse".into(),
+            stage(&root, "reuse.txt", &bytes),
+            T0 + 4,
+        )
+        .await;
+    assert!(
+        matches!(conflict, Err(StoreError::ArtifactConflict)),
+        "the orphan blocks ID reuse before reconciliation: {conflict:?}"
+    );
+
+    store
+        .reconcile_artifacts(root.clone(), T0 + 5)
+        .await
+        .unwrap();
+    assert!(!published.exists(), "reconciliation removed the orphan");
+
+    let (receipt, event) = store
+        .publish_artifact(
+            root.clone(),
+            worker(),
+            record.id.clone(),
+            "art_reuse".into(),
+            stage(&root, "reuse.txt", &bytes),
+            T0 + 6,
+        )
+        .await
+        .unwrap();
+    assert!(receipt.confirmed);
+    assert!(event.is_some(), "reusing the ID publishes afresh");
+    assert_eq!(
+        store
+            .read_artifact(root, record.id, "art_reuse".into())
+            .await
+            .unwrap()
+            .unwrap()
+            .bytes,
+        bytes
+    );
+}
+
+#[tokio::test]
+async fn periodic_retention_reconciles_a_resident_interrupted_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub_dir = dir.path().join("hub");
+    let db = hub_dir.join("hub.sqlite");
+    let root = hub_dir.join("artifacts");
+    let store = HubStore::open(&db).unwrap();
+    let record = claimed_task(&store, "resident-recovery").await;
+    let bytes = payload();
+    let published = confirmed_artifact_file(&store, &record, &root, "art_resident", &bytes).await;
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other
+        .execute(
+            "UPDATE task_artifacts SET confirmed_at_ms=NULL, created_at_ms=?1 \
+             WHERE task_id=?2 AND artifact_id='art_resident'",
+            rusqlite::params![T0, record.id.as_str()],
+        )
+        .unwrap();
+    drop(other);
+
+    let sweep = store
+        .prune_retained(0, 0, root.clone(), 0, T0 + 10)
+        .await
+        .unwrap();
+    assert_eq!(
+        sweep.artifacts, 0,
+        "the matching interrupted publication is confirmed before prune"
+    );
+    assert!(published.exists());
+    assert_eq!(
+        store
+            .read_artifact(root, record.id.clone(), "art_resident".into())
+            .await
+            .unwrap()
+            .unwrap()
+            .bytes,
+        bytes
+    );
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    let confirmed_at: Option<i64> = other
+        .query_row(
+            "SELECT confirmed_at_ms FROM task_artifacts \
+             WHERE task_id=?1 AND artifact_id='art_resident'",
+            [record.id.as_str()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(confirmed_at, Some(T0 + 10));
 }
 
 fn stage_with_round(
