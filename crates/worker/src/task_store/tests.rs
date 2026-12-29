@@ -113,6 +113,134 @@ fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
 }
 
 #[test]
+fn prune_deletes_trash_outside_the_write_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_a, dir_a) = store(&temp);
+    let task_b = TaskId::new("9A6VXQSWS9MCZ1JH").unwrap();
+    let dir_b = dir_a.parent().unwrap().join(task_b.as_str());
+    ensure_private_dir(&dir_b).unwrap();
+    store
+        .register_if_absent(LocalTaskRecord::new(
+            task_b.clone(),
+            SlotId::new("slot-2"),
+            ExecutorKind::Process,
+            dir_b,
+        ))
+        .unwrap();
+    let store = Arc::new(store);
+
+    let (blocked_tx, blocked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let pruner = {
+        let store = Arc::clone(&store);
+        let task_a = task_a.clone();
+        std::thread::spawn(move || {
+            store.prune_with(&task_a, move |trash| {
+                blocked_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(10));
+                super::filesystem::remove_trash_dir(trash)
+            })
+        })
+    };
+    blocked_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("prune reached recursive trash deletion");
+    let trash = dir_a
+        .parent()
+        .unwrap()
+        .join(super::filesystem::TRASH_DIR)
+        .join(task_a.as_str());
+    assert!(
+        !dir_a.exists(),
+        "the canonical directory is already renamed"
+    );
+    assert!(
+        trash.is_dir(),
+        "the renamed directory waits in private trash"
+    );
+    assert!(
+        store.get(&task_a).is_none(),
+        "the index entry is already removed"
+    );
+
+    assert!(
+        store
+            .update(&task_a, |record| {
+                record.submit_error = Some("late update".to_owned());
+            })
+            .unwrap()
+            .is_none(),
+        "an update after the rename observes the removed record"
+    );
+    assert!(
+        !dir_a.exists(),
+        "the late update cannot recreate the canonical directory"
+    );
+
+    let updated = store
+        .update(&task_b, |record| {
+            record.submit_error = Some("updated while Task A is deleting".to_owned());
+        })
+        .unwrap()
+        .expect("Task B remains registered");
+    assert_eq!(
+        updated.submit_error.as_deref(),
+        Some("updated while Task A is deleting"),
+        "Task B persists while Task A's recursive delete is blocked"
+    );
+
+    release_tx.send(()).unwrap();
+    assert!(pruner.join().unwrap().unwrap());
+    assert!(
+        !trash.exists(),
+        "the trash directory is removed after release"
+    );
+}
+
+#[test]
+fn open_removes_leftover_trash_after_an_interrupted_prune() {
+    let temp = tempfile::tempdir().unwrap();
+    ensure_private_dir(&temp.path().join("worker")).unwrap();
+    let tasks = temp.path().join("worker/tasks");
+    ensure_private_dir(&tasks).unwrap();
+    let trash = tasks.join(super::filesystem::TRASH_DIR);
+    let leftover = trash.join("4QWFZ2T2MR7907R3");
+    ensure_private_dir(&trash).unwrap();
+    ensure_private_dir(&leftover).unwrap();
+    std::fs::write(leftover.join("events.jsonl"), b"stale").unwrap();
+
+    let store = TaskStore::open(tasks).unwrap();
+    assert!(store.is_empty());
+    assert!(
+        !leftover.exists(),
+        "startup removes a directory left in the trash"
+    );
+    assert!(trash.is_dir(), "the private trash directory is recreated");
+}
+
+#[test]
+fn open_refuses_a_symlinked_leftover_trash_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    ensure_private_dir(&temp.path().join("worker")).unwrap();
+    let tasks = temp.path().join("worker/tasks");
+    ensure_private_dir(&tasks).unwrap();
+    let trash = tasks.join(super::filesystem::TRASH_DIR);
+    ensure_private_dir(&trash).unwrap();
+    let external = temp.path().join("external");
+    ensure_private_dir(&external).unwrap();
+    let marker = external.join("keep");
+    std::fs::write(&marker, b"keep").unwrap();
+    std::os::unix::fs::symlink(&external, trash.join("4QWFZ2T2MR7907R3")).unwrap();
+
+    let error = TaskStore::open(tasks).expect_err("a symlinked trash entry must fail closed");
+    assert!(
+        matches!(error, StoreError::UnsafeTaskDir { .. }),
+        "{error:?}"
+    );
+    assert!(marker.exists(), "the symlink target is never traversed");
+}
+
+#[test]
 fn non_option_fields_are_required_while_option_fields_stay_optional() {
     let value = serde_json::to_value(record("TEMN0K82QFM8W604")).unwrap();
     for field in [

@@ -1,14 +1,126 @@
 use std::fs;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
-use execution::{LocalRound, LocalTaskRecord, Probe, ProcessIdentity};
+use async_trait::async_trait;
+use execution::{
+    AdapterError, ExecutorAdapter, HandlingEnded, LocalRound, LocalTaskRecord, Probe,
+    ProcessIdentity, RecoverRequest, RecoveryOutcome, SubmitRequest,
+};
 use protocol::{
-    ensure_private_dir, ExecutionRef, ExecutorKind, LifecycleEvent, MyrletHome, RoundEndReason,
-    SlotId, TaskId, WorkerId,
+    ensure_private_dir, CancelState, ExecutionRef, ExecutorKind, LifecycleEvent, MyrletHome,
+    RoundEndReason, SlotId, TaskId, WorkerId,
 };
 use tokio::time::{sleep, timeout};
 
+use super::RECOVERY_CONCURRENCY;
 use crate::runtime::{WorkerConfig, WorkerCredentials, WorkerRuntime, REPORT_POLL};
+
+struct BlockingRecovery {
+    barrier: Option<Arc<tokio::sync::Barrier>>,
+    entered: AtomicUsize,
+    active: AtomicUsize,
+    max_active: AtomicUsize,
+}
+
+impl BlockingRecovery {
+    fn with_barrier(count: usize) -> Arc<Self> {
+        Arc::new(Self {
+            barrier: Some(Arc::new(tokio::sync::Barrier::new(count))),
+            entered: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
+            max_active: AtomicUsize::new(0),
+        })
+    }
+
+    fn hanging() -> Arc<Self> {
+        Arc::new(Self {
+            barrier: None,
+            entered: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
+            max_active: AtomicUsize::new(0),
+        })
+    }
+}
+
+struct ActiveGuard<'a>(&'a AtomicUsize);
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl ExecutorAdapter for BlockingRecovery {
+    async fn submit(
+        &self,
+        _req: SubmitRequest,
+        _on_exit: tokio::sync::mpsc::Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        panic!("recovery test adapter never submits");
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+
+    async fn recover(
+        &self,
+        _request: RecoverRequest,
+        _on_exit: tokio::sync::mpsc::Sender<HandlingEnded>,
+    ) -> RecoveryOutcome {
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_active.fetch_max(active, Ordering::SeqCst);
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        let _guard = ActiveGuard(&self.active);
+        if let Some(barrier) = &self.barrier {
+            let _ = barrier.wait().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+        RecoveryOutcome::Live
+    }
+}
+
+fn recovery_runtime(directory: &tempfile::TempDir) -> (WorkerRuntime, MyrletHome) {
+    let home = MyrletHome::resolve(Some(directory.path())).unwrap();
+    ensure_private_dir(&home.worker_dir()).unwrap();
+    protocol::write_private_file_atomic(
+        &home.worker_config(),
+        b"hub: http://127.0.0.1:1\nslots: 10\nexecutors:\n  - kind: claude\n    path: /bin/sh\n",
+    )
+    .unwrap();
+    let config = WorkerConfig::load(&home.worker_config()).unwrap();
+    let credentials = WorkerCredentials {
+        worker_id: WorkerId::new("0000000000000000").unwrap(),
+        credential: "recovery-test-credential".to_owned(),
+    };
+    let runtime = WorkerRuntime::new(home.clone(), config, credentials).unwrap();
+    (runtime, home)
+}
+
+fn seed_shim_recovery(
+    store: &execution::TaskStore,
+    home: &MyrletHome,
+    index: usize,
+    execution_ref: &str,
+) {
+    let id = TaskId::new(format!("000000000000000{index}")).unwrap();
+    let dir = home.worker_tasks_dir().join(id.as_str());
+    ensure_private_dir(&dir).unwrap();
+    let mut record = LocalTaskRecord::new(
+        id,
+        SlotId::new(format!("slot-{index}")),
+        ExecutorKind::Claude,
+        dir.clone(),
+    );
+    record.execution_ref = Some(ExecutionRef::new(execution_ref));
+    record.shim_pid = Some(1);
+    record.shim_socket = Some(dir.join("shim.sock"));
+    store.register_if_absent(record).unwrap();
+}
 
 enum Fault {
     Read,
@@ -204,4 +316,72 @@ async fn recover_after(fault: Fault) {
         Some(LifecycleEvent::Finish)
     );
     assert!(record.lifecycle.head().is_none());
+}
+
+#[tokio::test]
+async fn surviving_shim_recovery_probes_run_concurrently() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut runtime, home) = recovery_runtime(&directory);
+    let adapter = BlockingRecovery::with_barrier(RECOVERY_CONCURRENCY);
+    runtime.install_adapter(ExecutorKind::Claude, adapter.clone());
+    let core = runtime.core;
+    for index in 1..=RECOVERY_CONCURRENCY {
+        seed_shim_recovery(&core.store, &home, index, "opaque");
+    }
+
+    timeout(Duration::from_secs(2), core.clone().recover())
+        .await
+        .expect("all recovery probes entered the barrier concurrently");
+    assert_eq!(adapter.entered.load(Ordering::SeqCst), RECOVERY_CONCURRENCY);
+    assert_eq!(
+        adapter.max_active.load(Ordering::SeqCst),
+        RECOVERY_CONCURRENCY,
+        "all probes were in flight at the same time"
+    );
+    assert_eq!(adapter.active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn slow_shim_recovery_escalates_and_shutdown_aborts_every_task() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut runtime, home) = recovery_runtime(&directory);
+    let adapter = BlockingRecovery::hanging();
+    runtime.install_adapter(ExecutorKind::Claude, adapter.clone());
+    let core = runtime.core;
+    for index in 1..=RECOVERY_CONCURRENCY {
+        // A different boot proves the recorded group gone, so escalation uses the short
+        // replay wait instead of the full shim status bound.
+        seed_shim_recovery(&core.store, &home, index, "pg:previous-boot:123:1");
+    }
+
+    timeout(Duration::from_secs(3), core.clone().recover())
+        .await
+        .expect("slow recovery escalates to the background");
+    assert_eq!(
+        adapter.active.load(Ordering::SeqCst),
+        RECOVERY_CONCURRENCY,
+        "every timed-out probe continues in the background"
+    );
+    assert!(
+        core.lifecycle_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+            >= RECOVERY_CONCURRENCY,
+        "background recoveries remain tracked for shutdown"
+    );
+
+    core.detach_drivers().await;
+    assert_eq!(
+        adapter.active.load(Ordering::SeqCst),
+        0,
+        "shutdown aborts every background recovery future"
+    );
+    assert!(
+        core.lifecycle_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty(),
+        "shutdown drains and awaits every tracked recovery task"
+    );
 }
