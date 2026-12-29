@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use crate::harness::codec::{line, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc};
 use crate::harness::state::{Command, Native, NativeReply, Op};
@@ -75,22 +75,20 @@ impl Codec {
 
     /// `thread/start` in the Task directory.
     pub fn open_params(cwd: &Path, model: Option<&str>) -> (&'static str, Value) {
-        let mut params = Map::new();
-        params.insert("cwd".into(), json!(cwd.display().to_string()));
-        params.insert("approvalPolicy".into(), json!(APPROVAL_POLICY));
-        params.insert("sandbox".into(), json!(SANDBOX));
+        let mut params = json!({
+            "cwd": cwd.display().to_string(),
+            "approvalPolicy": APPROVAL_POLICY,
+            "sandbox": SANDBOX,
+        });
         if let Some(model) = model {
-            params.insert("model".into(), json!(model));
+            params["model"] = json!(model);
         }
-        ("thread/start", Value::Object(params))
+        ("thread/start", params)
     }
 
     /// Bind the opened thread from the `thread/start` result.
     pub fn opened(&mut self, result: &Value) -> Option<&str> {
-        let id = result
-            .get("thread")
-            .and_then(|thread| text(thread, "id"))
-            .filter(|id| !id.trim().is_empty())?;
+        let id = text(result.get("thread")?, "id").filter(|id| !id.trim().is_empty())?;
         self.thread_id = Some(id.to_owned());
         self.thread_id.as_deref()
     }
@@ -145,7 +143,7 @@ impl Codec {
                 )
             }
             Command::Interrupt => {
-                let turn = self.turn_id.clone()?;
+                let turn = self.turn_id.as_deref()?;
                 (
                     "turn/interrupt",
                     json!({"threadId": thread, "turnId": turn}),
@@ -153,7 +151,7 @@ impl Codec {
                 )
             }
             Command::Steer(message) => {
-                let turn = self.turn_id.clone()?;
+                let turn = self.turn_id.as_deref()?;
                 let client_id = format!("myrlet-steer-{op}");
                 self.steer_ids.insert(client_id.clone(), op);
                 (
@@ -188,32 +186,25 @@ impl Codec {
                 };
                 // Validate before removing the correlation. A malformed success is
                 // neither an ACK nor a refusal; the real reply can still arrive.
-                let (op, started) = match pending {
-                    Pending::Start { op, seq } => {
-                        let started = if let Ok(value) = &result {
-                            let Some(turn) = start_turn_id(value) else {
-                                return decoded;
-                            };
-                            self.adopt(turn, seq)
-                        } else {
-                            false
+                let mut started = false;
+                let op = match (pending, &result) {
+                    (Pending::Start { op, seq }, Ok(value)) => {
+                        let Some(turn) = start_turn_id(value) else {
+                            return decoded;
                         };
-                        (op, started)
+                        started = self.adopt(turn, seq);
+                        op
                     }
-                    Pending::Steer(op) => {
-                        if result.as_ref().is_ok_and(|value| {
-                            text(value, "turnId").is_none_or(|id| id.trim().is_empty())
-                        }) {
-                            return decoded;
-                        }
-                        (op, false)
+                    (Pending::Steer(_), Ok(value))
+                        if text(value, "turnId").is_none_or(|id| id.trim().is_empty()) =>
+                    {
+                        return decoded;
                     }
-                    Pending::Interrupt(op) => {
-                        if result.as_ref().is_ok_and(|value| !value.is_object()) {
-                            return decoded;
-                        }
-                        (op, false)
-                    }
+                    (Pending::Interrupt(_), Ok(value)) if !value.is_object() => return decoded,
+                    (
+                        Pending::Start { op, .. } | Pending::Steer(op) | Pending::Interrupt(op),
+                        _,
+                    ) => op,
                 };
                 self.pending.remove(&id);
                 // Reconcile the original prompt before delivering any new start evidence.
@@ -242,7 +233,7 @@ fn start_turn_id(value: &Value) -> Option<&str> {
 }
 
 fn turn_id(value: &Value) -> Option<&str> {
-    value.get("turn").and_then(|turn| text(turn, "id"))
+    text(value.get("turn")?, "id")
 }
 
 /// Answer a server-initiated request the Worker cannot honour: decline approvals and
@@ -250,16 +241,13 @@ fn turn_id(value: &Value) -> Option<&str> {
 fn decline(method: &str, id: &Value) -> Vec<u8> {
     let result = match method {
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-            Some(json!({"decision": "decline"}))
+            json!({"decision": "decline"})
         }
-        "execCommandApproval" | "applyPatchApproval" => Some(json!({"decision": "denied"})),
-        "mcpServer/elicitation/request" => Some(json!({"action": "decline"})),
-        _ => None,
+        "execCommandApproval" | "applyPatchApproval" => json!({"decision": "denied"}),
+        "mcpServer/elicitation/request" => json!({"action": "decline"}),
+        _ => return rpc_error(id),
     };
-    match result {
-        Some(result) => rpc_result(id, result),
-        None => rpc_error(id),
-    }
+    rpc_result(id, result)
 }
 
 #[cfg(test)]

@@ -180,76 +180,38 @@ impl Codec {
                     });
                     decoded.events.push(Native::TurnStarted);
                 }
-                Some("background_tasks_changed") => {
-                    if let Some(active) = self.children.snapshot(record) {
+                subtype => {
+                    let changed = match subtype {
+                        Some("background_tasks_changed") => self.children.snapshot(record),
+                        Some("task_started") => self.children.task_started(record),
+                        Some("task_updated") => self.children.task_updated(record),
+                        Some("task_notification") => self.children.task_notification(record),
+                        _ => None,
+                    };
+                    if let Some(active) = changed {
                         decoded.events.push(Native::ChildAgentsChanged { active });
                     }
                 }
-                Some("task_started") => {
-                    if let Some(active) = self.children.task_started(record) {
-                        decoded.events.push(Native::ChildAgentsChanged { active });
-                    }
-                }
-                Some("task_updated") => {
-                    if let Some(active) = self.children.task_updated(record) {
-                        decoded.events.push(Native::ChildAgentsChanged { active });
-                    }
-                }
-                Some("task_notification") => {
-                    if let Some(active) = self.children.task_notification(record) {
-                        decoded.events.push(Native::ChildAgentsChanged { active });
-                    }
-                }
-                _ => {}
             },
-            Some("command_lifecycle") => {
-                if let (Some(uuid), Some(state)) =
-                    (text(record, "command_uuid"), text(record, "state"))
-                {
-                    match state {
-                        "queued" => {
-                            if let Some(op) = self.steers.get(uuid).copied() {
-                                decoded.events.push(Native::Response {
-                                    op,
-                                    result: Ok(NativeReply::default()),
-                                });
-                            }
-                        }
-                        "started" => {
-                            if let Some(op) = self.steers.remove(uuid) {
-                                decoded.events.push(Native::SteerConsumed { op });
-                            }
-                        }
-                        "cancelled" | "discarded" => {
-                            if let Some(op) = self.steers.remove(uuid) {
-                                decoded.events.push(Native::SteerCancelled { op });
-                            }
-                        }
-                        "completed" => {
-                            self.steers.remove(uuid);
-                        }
-                        _ => {}
-                    }
-                }
-            }
+            Some("command_lifecycle") => decoded.events.extend(self.command_lifecycle(record)),
             Some("result") => {
                 for key in ["user_message_uuid", "user_message_uuids"] {
-                    if let Some(value) = record.get(key) {
-                        let uuids: Vec<&str> = match value {
-                            Value::String(uuid) => vec![uuid.as_str()],
-                            Value::Array(values) => {
-                                values.iter().filter_map(Value::as_str).collect()
-                            }
-                            _ => Vec::new(),
-                        };
-                        for uuid in uuids {
-                            if let Some(op) = self.steers.remove(uuid) {
-                                decoded.events.push(Native::SteerConsumed { op });
-                            }
+                    let Some(value) = record.get(key) else {
+                        continue;
+                    };
+                    let values = match value {
+                        Value::Array(values) => values.as_slice(),
+                        _ => std::slice::from_ref(value),
+                    };
+                    for uuid in values.iter().filter_map(Value::as_str) {
+                        if let Some(op) = self.steers.remove(uuid) {
+                            decoded.events.push(Native::SteerConsumed { op });
                         }
                     }
                 }
-                let result = claude_result_text(record);
+                let result = text(record, "result")
+                    .filter(|text| !text.trim().is_empty())
+                    .map(str::to_owned);
                 let usage = claude_usage(record);
                 if let Some(note) = round_note(result, usage) {
                     decoded.events.push(note);
@@ -273,34 +235,28 @@ impl Codec {
                 // `result.result` carried by the turn-ending result record owns that value.
                 decoded.events.push(Native::Observed);
             }
-            Some("user") => {
-                if record.get("isReplay").and_then(Value::as_bool) == Some(true) {
-                    if let Some(uuid) = text(record, "uuid") {
-                        if let Some(op) = self.steers.remove(uuid) {
-                            decoded.events.push(Native::SteerConsumed { op });
-                        }
-                    }
+            Some("user") if record.get("isReplay").and_then(Value::as_bool) == Some(true) => {
+                if let Some(op) = text(record, "uuid").and_then(|uuid| self.steers.remove(uuid)) {
+                    decoded.events.push(Native::SteerConsumed { op });
                 }
             }
             Some("control_response") => {
-                if let Some(response) = record.get("response") {
-                    if let Some(request_id) = text(response, "request_id") {
-                        if let Some(op) = self.pending_interrupts.remove(request_id) {
-                            if text(response, "subtype") != Some("success") {
-                                let error = text(response, "error")
-                                    .unwrap_or("interrupt control request failed")
-                                    .to_owned();
-                                decoded.events.push(Native::Response {
-                                    op,
-                                    result: Err(error),
-                                });
-                            } else {
-                                let result = self.apply_interrupt_receipt(response, &mut decoded);
-                                decoded.events.push(Native::Response { op, result });
-                            }
-                        }
-                    }
-                }
+                let Some(response) = record.get("response") else {
+                    return decoded;
+                };
+                let Some(op) =
+                    text(response, "request_id").and_then(|id| self.pending_interrupts.remove(id))
+                else {
+                    return decoded;
+                };
+                let result = if text(response, "subtype") == Some("success") {
+                    self.apply_interrupt_receipt(response, &mut decoded)
+                } else {
+                    Err(text(response, "error")
+                        .unwrap_or("interrupt control request failed")
+                        .to_owned())
+                };
+                decoded.events.push(Native::Response { op, result });
             }
             Some("control_request") => {
                 // A CLI-initiated request (for example a permission prompt) is answered with
@@ -320,9 +276,28 @@ impl Codec {
         }
         decoded
     }
-}
 
-impl Codec {
+    fn command_lifecycle(&mut self, record: &Value) -> Option<Native> {
+        let uuid = text(record, "command_uuid")?;
+        match text(record, "state")? {
+            "queued" => Some(Native::Response {
+                op: *self.steers.get(uuid)?,
+                result: Ok(NativeReply::default()),
+            }),
+            "started" => Some(Native::SteerConsumed {
+                op: self.steers.remove(uuid)?,
+            }),
+            "cancelled" | "discarded" => Some(Native::SteerCancelled {
+                op: self.steers.remove(uuid)?,
+            }),
+            "completed" => {
+                self.steers.remove(uuid);
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Validate a successful interrupt receipt and withdraw only when it proves every
     /// tracked queued steer was cancelled or was already consumed (removed from `steers`).
     fn apply_interrupt_receipt(
@@ -372,14 +347,6 @@ impl Codec {
         }
         Ok(NativeReply::default())
     }
-}
-
-fn claude_result_text(record: &Value) -> Option<String> {
-    record
-        .get("result")
-        .and_then(Value::as_str)
-        .filter(|text| !text.trim().is_empty())
-        .map(str::to_owned)
 }
 
 fn claude_usage(record: &Value) -> Option<protocol::Usage> {

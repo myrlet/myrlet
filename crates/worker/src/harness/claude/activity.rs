@@ -168,14 +168,9 @@ fn claude_timestamp(obj: &Map<String, Value>) -> Option<i64> {
         })
 }
 
-fn content_blocks(obj: &Map<String, Value>) -> Option<Vec<Value>> {
-    crate::activity::content_blocks(obj)
-}
-
 /// The parent tool ID of a nested/subagent event, when the source reports one.
 fn nested_parent(obj: &Map<String, Value>) -> Option<String> {
-    obj.get("parent_tool_use_id")
-        .and_then(Value::as_str)
+    string_field(obj, "parent_tool_use_id")
         .filter(|id| !id.is_empty())
         .map(|id| format!("tool:{id}"))
 }
