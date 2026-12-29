@@ -42,6 +42,8 @@ export type WorkspaceHub = Pick<
   | "capabilities"
   | "spaces"
   | "spacesError"
+  | "spacesLoading"
+  | "reloadSpaces"
   | "settings"
   | "settingsError"
   | "adminAuthorization"

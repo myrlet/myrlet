@@ -105,17 +105,16 @@ export function SpacePicker({
                 ? "Space: none. Choose Space"
                 : `Space: ${current.name}, ${visibleCount} ${visibleCount === 1 ? "task" : "tasks"}. Choose Space${hint(currentSignals)}`
             }
-            title={current === null ? "No Spaces" : `Space: ${current.name} · ${countHint}${hint(currentSignals)}`}
-            disabled={options.length === 0}
+            title={current === null ? "Choose Space" : `Space: ${current.name} · ${countHint}${hint(currentSignals)}`}
           >
-            <span className="space-picker-value truncate">{current?.name ?? "None"}</span>
+            <span className="space-picker-value truncate">{current?.name ?? "Choose Space"}</span>
             {current === null ? null : <span className="space-picker-count tabular">{visibleCount}</span>}
             <SignalsRow value={currentSignals} compact />
             <ChevronDown size={12} aria-hidden="true" className="space-picker-chevron" />
           </button>
         }
       >
-        <MenuRadioGroup value={currentSpace ?? ""} onValueChange={onSelectSpace}>
+        <MenuRadioGroup value={currentSpace} onValueChange={onSelectSpace}>
           {options.map((option) => (
             <MenuRadio
               key={option.value}

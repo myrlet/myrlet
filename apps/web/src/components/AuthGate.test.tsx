@@ -41,8 +41,37 @@ describe("AuthGate", () => {
     expect(screen.getByRole("alert").textContent).toContain(
       "Sign-in failed. Check the credential and try again.",
     );
+    const field = screen.getByLabelText("Web Admin Token or passphrase");
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(field.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
     // The fixed marker is removed without retaining the submitted credential.
     await waitFor(() => expect(window.location.search).toBe(""));
+  });
+
+  it("keeps the native submit and visibility controls separate", () => {
+    renderGate();
+    const field = screen.getByLabelText("Web Admin Token or passphrase") as HTMLInputElement;
+    const toggle = screen.getByRole("button", { name: "Show Web login credential" });
+    expect(toggle.getAttribute("type")).toBe("button");
+    expect(field.required).toBe(true);
+    expect(field.form?.method).toBe("post");
+    expect(screen.getByRole("button", { name: "Sign in" }).getAttribute("type")).toBe("submit");
+    const hiddenType = field.type;
+    expect(fireEvent.mouseDown(toggle)).toBe(false);
+    fireEvent.click(toggle);
+    expect(field.type).toBe("text");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Hide Web login credential" }));
+    expect(field.type).toBe(hiddenType);
+    expect(document.activeElement).toBe(field);
+  });
+
+  it("does not mark an untried credential as rejected after a session failure", () => {
+    render(<AuthGate error="Sign in again." theme="system" onChangeTheme={() => {}} />);
+    const field = screen.getByLabelText("Web Admin Token or passphrase");
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+    expect(field.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
   });
 
   it("does not show a failure alert on an ordinary visit", () => {

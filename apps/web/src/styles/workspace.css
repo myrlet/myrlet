@@ -32,10 +32,6 @@
 
 .workspace-chrome { position: absolute; inset: 0; z-index: var(--z-chrome); background: transparent; pointer-events: none; }
 
-.workspace-logout-error { flex: none; margin: var(--space-2) var(--space-4); }
-
-.workspace-logout-error-text { flex: 1 1 auto; min-width: 0; }
-
 /* ---- Top App Bar (48px flush chrome) -------------------------------- */
 .workspace-bar {
   display: grid;

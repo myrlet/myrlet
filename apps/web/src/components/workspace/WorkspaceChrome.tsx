@@ -24,7 +24,6 @@ import { SpacePicker } from "../SpacePicker";
 import { RunningNowPill } from "./RunningNowPill";
 import { TelemetryRibbon } from "./TelemetryRibbon";
 import { ProjectionSwitch } from "./ProjectionSwitch";
-import { WorkspaceNotices } from "./WorkspaceNotices";
 import {
   FINDER_SHORTCUT,
   PROJECTIONS,
@@ -41,7 +40,6 @@ export interface WorkspaceChromeProps {
   readonly canManageSecurity?: boolean;
   readonly readOnly?: boolean;
   readonly connection: ConnectionStatus;
-  readonly onReconnect?: () => void;
   readonly workers: readonly WorkerRecord[];
   readonly theme: Theme;
   readonly onChangeTheme: (theme: Theme) => void;
@@ -77,7 +75,6 @@ export interface WorkspaceChromeProps {
   readonly tasksTruncated?: boolean;
   readonly totalTaskCount: number;
   readonly onSelectSpace: (space: string) => void;
-  readonly spacesError: string | null;
   readonly historyOpen?: boolean;
   readonly onSelectProjection: (projection: WorkspaceProjection) => void;
 }
@@ -88,7 +85,6 @@ export function WorkspaceChrome({
   canManageSecurity = true,
   readOnly = false,
   connection,
-  onReconnect,
   workers,
   theme,
   onChangeTheme,
@@ -123,7 +119,6 @@ export function WorkspaceChrome({
   matchingCount,
   tasksTruncated,
   onSelectSpace,
-  spacesError,
   onSelectProjection, historyOpen = false,
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
@@ -347,12 +342,6 @@ export function WorkspaceChrome({
           />
         </div>
       </div>
-      <WorkspaceNotices
-        nonHealthy={nonHealthy}
-        connection={connection}
-        spacesError={spacesError}
-        onReconnect={onReconnect}
-      />
     </header>
   );
 }

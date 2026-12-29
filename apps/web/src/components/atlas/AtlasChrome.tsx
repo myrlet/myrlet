@@ -1,10 +1,17 @@
-/**
- * Board chrome that is not the toolbar: the empty-board / quiet-canvas state.
- * Pure presentation; every action arrives as a callback.
- */
-
+import { FilterX, History } from "lucide-react";
+import { createContext, useContext } from "react";
+import type { GlobalSnapshot } from "../../api/types";
+import { ALL_TASKS } from "../../model/taskSpaces";
 import { Button } from "../../shared/ui/Button";
-import { History, Waypoints } from "lucide-react";
+
+/** Only the empty board needs the scope behind a zero-card layout. */
+export const AtlasEmptyScope = createContext<{
+  currentSpace: string | null;
+  snapshot: GlobalSnapshot | null;
+  connected: boolean;
+  catalogReady: boolean;
+  showAllSpaces: () => void;
+} | null>(null);
 
 interface AtlasEmptyBoardProps {
   readonly activeStatusLabel: string | null;
@@ -19,13 +26,6 @@ interface AtlasEmptyBoardProps {
   readonly onOpenHistory?: () => void;
 }
 
-/**
- * Board with no canvas cards:
- * - Filtered to zero -> filter recovery controls.
- * - No active/topology tasks, but standalone history exists -> calm quiet state
- *   with a direct button to open the History Ledger.
- * - Truly empty Space -> honest empty state.
- */
 export function AtlasEmptyBoard({
   activeStatusLabel,
   filterActive = false,
@@ -34,11 +34,25 @@ export function AtlasEmptyBoard({
   standaloneHistoryCount = 0,
   onOpenHistory,
 }: AtlasEmptyBoardProps) {
+  const scope = useContext(AtlasEmptyScope);
+  const snapshot = scope?.snapshot;
+  if (!snapshot) {
+    return (
+      <div className="pane-empty atlas-empty" role="status">
+        {scope?.connected ? "Loading Tasks…" : "Waiting for a Hub snapshot…"}
+      </div>
+    );
+  }
+
+  const partial = snapshot.tasksTruncated && (
+    <span>{snapshot.tasks.length} of {snapshot.totalTasks} Tasks loaded across Spaces.</span>
+  );
   if (activeStatusLabel !== null || filterActive) {
     return (
-      <div className="pane-empty atlas-empty">
-        <Waypoints size={20} aria-hidden="true" />
-        <span className="pane-empty-title">No Tasks match the current filters</span>
+      <div className="pane-empty atlas-empty" role="status">
+        <FilterX size={20} aria-hidden />
+        <span className="pane-empty-title">No loaded Tasks match the current filters</span>
+        {partial}
         <Button size="sm" onClick={onClearFilter}>
           {showAll ? "View all Tasks" : "Clear status filters"}
         </Button>
@@ -48,34 +62,45 @@ export function AtlasEmptyBoard({
 
   if (standaloneHistoryCount > 0) {
     return (
-      <div className="pane-empty atlas-empty atlas-quiet">
-        <Waypoints size={20} aria-hidden="true" />
-        <span className="pane-empty-title">
-          All quiet — no active tasks or dependency graphs
-        </span>
-        <span className="atlas-quiet-sub">
-          {standaloneHistoryCount} standalone {standaloneHistoryCount === 1 ? "task" : "tasks"} in History.
-        </span>
+      <div className="pane-empty atlas-empty atlas-quiet" role="status">
+        <History size={20} aria-hidden />
+        <span className="pane-empty-title">No Tasks on the canvas</span>
+        {partial}
         {onOpenHistory ? (
-          <Button
-            size="sm"
-            onClick={onOpenHistory}
-          >
-            <History size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>Open History ({standaloneHistoryCount})</span>
-          </Button>
-        ) : null}
+          <Button size="sm" onClick={onOpenHistory}>Open History ({standaloneHistoryCount})</Button>
+        ) : (
+          <span>{standaloneHistoryCount} {standaloneHistoryCount === 1 ? "Task" : "Tasks"} in History</span>
+        )}
       </div>
     );
   }
 
+  const allSpaces = scope.currentSpace === ALL_TASKS;
+  const unselected = scope.currentSpace === null;
+  const knownEmpty = scope.connected && !snapshot.tasksTruncated && !unselected;
+  let title = allSpaces ? "No Tasks in the last snapshot" : "No Tasks loaded for this Space";
+  if (unselected) title = "No Space selected";
+  if (knownEmpty) title = allSpaces ? "No Tasks in any Space" : "No Tasks in this Space";
+
   return (
-    <div className="pane-empty atlas-empty">
-      <Waypoints size={20} aria-hidden="true" />
-      <span className="pane-empty-title">No Tasks in this Space</span>
-      <span>
-        Choose another Space or submit a Task through the Myrlet CLI or an enrolled agent.
-      </span>
+    <div className="pane-empty atlas-empty" role="status">
+      {!unselected && (
+        <div className="atlas-empty-mark">
+          {knownEmpty && scope.catalogReady && (
+            <svg aria-hidden="true" width="154" height="98" viewBox="0 0 154 98" fill="none"
+              stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M39 31v-9h9m58 0h9v9m0 36v9h-9m-58 0h-9v-9" />
+              <rect x="49" y="32" width="56" height="34" rx="5" />
+              <path d="M59 44h36M59 54h20" />
+            </svg>
+          )}
+        </div>
+      )}
+      <span className="pane-empty-title">{title}</span>
+      {partial}
+      {knownEmpty && <span>Run <code>myrlet submit --help</code> for CLI options.</span>}
+      {!unselected && !scope.connected && !partial && <span>The current Task count is unknown.</span>}
+      {!allSpaces && <Button size="sm" onClick={scope.showAllSpaces}>View all Tasks</Button>}
     </div>
   );
 }
