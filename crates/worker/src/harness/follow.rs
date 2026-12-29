@@ -21,6 +21,8 @@ const POLL: Duration = Duration::from_millis(20);
 pub const MAX_RECORD_BYTES: usize = 32 * 1024 * 1024;
 /// Records buffered between the follower and the driver.
 const CHANNEL: usize = 256;
+/// Drain after this much queued allocation. One final record can cross the window.
+const WINDOW_BYTES: usize = 4 * 1024 * 1024;
 
 /// One observed byte interval of `events.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,27 +61,46 @@ async fn run(
     file.seek(std::io::SeekFrom::Start(offset)).await?;
     let mut framer = Framer::new(offset);
     let mut chunk = vec![0_u8; 64 * 1024];
-    loop {
+    let mut window = 0;
+    while !tx.is_closed() {
         let read = file.read(&mut chunk).await?;
         if read == 0 {
-            if tx.is_closed()
-                || matches!(
-                    *phase.borrow(),
-                    crate::adapter::runner::ExecutionPhase::Ended
-                        | crate::adapter::runner::ExecutionPhase::Unresolved
-                )
-            {
+            if matches!(
+                *phase.borrow(),
+                crate::adapter::runner::ExecutionPhase::Ended
+                    | crate::adapter::runner::ExecutionPhase::Unresolved
+            ) {
                 return Ok(());
             }
             tokio::time::sleep(POLL).await;
             continue;
         }
-        for record in framer.push(&chunk[..read]) {
+        for mut record in framer.push(&chunk[..read]) {
+            if tx.capacity() == CHANNEL {
+                window = 0;
+            }
+            if let Some(bytes) = &mut record.bytes {
+                // Vec growth (including a stripped CR) can exceed the payload limit.
+                if bytes.capacity() > MAX_RECORD_BYTES {
+                    bytes.shrink_to_fit();
+                }
+                window += bytes.capacity();
+            }
             if tx.send(record).await.is_err() {
                 return Ok(());
             }
+            if window >= WINDOW_BYTES {
+                // As the sole sender we can wait for an empty queue without
+                // polling. Dropping the reservation returns all slots at once.
+                let Ok(slots) = tx.reserve_many(CHANNEL).await else {
+                    return Ok(());
+                };
+                drop(slots);
+                window = 0;
+            }
         }
     }
+    Ok(())
 }
 
 /// Strict LF framing (an optional CR before LF is stripped from the payload only); never
@@ -171,6 +192,65 @@ impl Framer {
 #[cfg(test)]
 mod tests {
     use super::{Framer, Record};
+
+    #[tokio::test]
+    async fn stalled_driver_bounds_queue_then_drains_in_order_and_releases_follower() {
+        use super::{CHANNEL, MAX_RECORD_BYTES, WINDOW_BYTES};
+        use crate::adapter::runner::ExecutionPhase;
+        use std::io::Write;
+        use tokio::sync::{mpsc, watch};
+
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let reply = br#"{"id":1,"result":null}"#;
+        let small = WINDOW_BYTES / 4;
+        file.write_all(b"old\n").unwrap();
+        for size in [small, MAX_RECORD_BYTES] {
+            file.write_all(&vec![b'x'; size]).unwrap();
+            file.write_all(b"\r\n").unwrap();
+        }
+        file.write_all(reply).unwrap();
+        file.write_all(b"\n").unwrap();
+        file.write_all(&vec![b'y'; WINDOW_BYTES]).unwrap();
+        file.write_all(b"\n").unwrap();
+
+        let (tx, mut rx) = mpsc::channel(CHANNEL);
+        let (_, phase) = watch::channel(ExecutionPhase::Running);
+        let path = file.path().to_owned();
+        let follower = tokio::spawn(async move { super::run(&path, 4, &tx, phase).await });
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            // A pending full-channel reservation takes the remaining free slots.
+            while rx.capacity() != 0 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(rx.len(), 2);
+            let mut start = 4;
+            let mut queued = 0;
+            for size in [small, MAX_RECORD_BYTES] {
+                let record = rx.recv().await.unwrap();
+                let end = start + size as u64 + 2;
+                assert_eq!((record.start, record.end), (start, end));
+                let bytes = record.bytes.unwrap();
+                assert_eq!(bytes.len(), size);
+                queued += bytes.capacity();
+                start = end;
+            }
+            assert!(queued <= WINDOW_BYTES + MAX_RECORD_BYTES);
+            let control = rx.recv().await.unwrap();
+            assert_eq!(control.bytes.as_deref(), Some(reply.as_slice()));
+            assert_eq!(
+                (control.start, control.end),
+                (start, start + reply.len() as u64 + 1)
+            );
+            while rx.capacity() != 0 {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(rx.len(), 1);
+            drop(rx);
+            follower.await.unwrap().unwrap();
+        })
+        .await
+        .expect("follower should resume and stop on receiver drop");
+    }
 
     #[test]
     fn frames_split_only_on_lf_and_strip_cr() {
