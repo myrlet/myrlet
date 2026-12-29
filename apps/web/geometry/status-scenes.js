@@ -67,13 +67,12 @@ await flow('status', 'choices quickRetry lastPage', async check => {
   await check('choices', { panel: ['.inbox-triage', '.inbox-choice-btn'], hit: ['.inbox-triage button', '.inbox-decision-actions button'],
     focus: '.inbox-choice-btn input:checked' });
   await click(row);
-  await act('hover', row);
   await click('.inbox-item:first-child .inbox-quick-read');
   await ready('.inbox-marker-error');
   await check('quickRetry', { panel: '.inbox-marker-error', hit: '.inbox-marker-error button', focus: '.inbox-quick-read' });
   await click('.inbox-more');
   await gone('.inbox-more');
   await check('lastPage', { panel: '.inbox-list', focus: '.inbox-item:last-child .inbox-row', hit: '.inbox-item:last-child .inbox-row' }, () =>
-    document.querySelectorAll('.inbox-row').length === 5 && document.querySelector('.inbox-triage [aria-label=Unread] span').textContent === '5',
+    document.querySelectorAll('.inbox-row').length === 5 && document.querySelector('.inbox-triage [aria-label="Shared Unread"] span').textContent === '5',
   'wrong final page or loaded unread count');
 });

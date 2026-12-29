@@ -149,6 +149,8 @@
 @container reader (max-width: 480px) {
   .docs-table:has(.result-wide-table) > button { display: flex; margin-inline-start: auto; }
   .docs-table:not([data-grid]) .result-wide-table {
+    /* Contain the visually hidden header inside the reader, not the page. */
+    position: relative;
     display: block;
     & thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     & tbody, & tr { display: block; }

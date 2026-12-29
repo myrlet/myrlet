@@ -67,7 +67,9 @@ await flow('settings', 'roles tags prompt draft', async check => {
   await text('Roles');
   await ready('.property-list');
   await check('roles', { panel: '.settings-detail', hit: button('Close Roles') },
-    () => document.querySelectorAll('.settings-workbench-nav-item').length === 7, 'expected seven settings entries');
+    () => document.querySelectorAll('.settings-workbench-nav-item').length === 8 &&
+      document.querySelector('.settings-workbench-nav').innerText.includes('Worker Approval Policy'),
+    'expected eight settings entries including a separate Worker Approval Policy');
   await check('tags', { panel: '.property-list', hit: button('Refresh Roles'), text: '.property-list .hub-pill' },
     () => document.querySelectorAll('.property-list .hub-pill').length >= 16, 'missing role tags');
   await click('loc=role:button[name="Prompts"]');
@@ -93,7 +95,8 @@ await flow('chat', 'chat phone return reducedMotion reducedTask', async check =>
   await page.keyboard.insertText('PR');
   await btn('Next match');
   await check('chat', { panel: [drawer, '.chat-search'], hit: [button('Next match'), close], motion: drawer },
-    () => document.querySelector('.chat-search').innerText.includes('2 / 2'), '.chat-search expected second hit');
+    () => document.querySelector('.chat-ledger').offsetWidth === document.querySelector('.workspace-stage').clientWidth &&
+      document.querySelector('.chat-search').innerText.includes('2 / 2'), 'expected full-width ledger at second hit');
   await page.snapshot();
   await page.fill('.chat-search input', 'zz_no_results');
   await check('phone', { panel: '.chat-search', hit: button('Close search') },
@@ -134,24 +137,27 @@ await flow('inbox', 'inbox folded pending receipt', async check => {
   await btn('Inbox');
   await ready('.inbox-row');
   await btn('All');
-  await act('hover', '.inbox-row');
-  await btn('Quick mark as read');
-  await ready(button('Quick mark as unread'));
-  await click('.inbox-row');
   await ready('.inbox-content');
-  await check('inbox', { panel: drawer, hit: [button('Minimize Inbox'), close], text: '.inbox-triage button' });
+  await text('Mark read for all');
+  await wait(() => document.querySelector('.inbox-quick-read').textContent === 'Mark unread for all');
+  await check('inbox', { panel: drawer, hit: [button('Minimize Inbox'), close, '.inbox-quick-read'], text: '.inbox-triage button' },
+    () => document.querySelector('.inbox-bench').offsetWidth === Math.min(680, document.querySelector('.workspace-stage').clientWidth),
+    'expected a single feed capped at 680px');
   await btn('Minimize Inbox');
   await ready(button('Restore Inbox'));
   await check('folded', { panel: stage, hit: button('Restore Inbox') });
   await btn('Restore Inbox');
-  await btn('Pending');
+  await btn('Pending Decisions');
   if (!await page.evaluate(() => !!document.querySelector('.inbox-item[data-open]'))) await click('.inbox-row');
   await ready('input[type=radio]');
   await act('focus', '.inbox-row');
   await key('2');
   await check('pending', { panel: ['.inbox-content', '.inbox-pending-age'], hit: '.inbox-decision-actions button', text: '.inbox-state' },
     () => document.querySelector('input:checked')?.value === 'b', 'radio shortcut 2 did not choose Release');
-  await click('.inbox-decision-actions button');
+  await click('.inbox-decision-actions button[type=submit]');
+  await ready('[aria-label="Review answer"]');
+  await wait(() => document.activeElement.textContent === 'Go back' && !document.querySelector('.inbox-append-facts'));
+  await text('Confirm');
   await ready('.inbox-append-facts');
   await check('receipt', { panel: '.inbox-append-facts', hit: close, text: '.inbox-append-facts dd' },
     () => /Append accepted.*Starts round.*Yes/s.test(document.querySelector('.inbox-append-facts').innerText), 'missing append receipt');

@@ -309,7 +309,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                 select(id, true);
                 onOpenTask(taskId);
               }}>
-                <span><b>#{taskId.slice(-6)}</b> {title} <ArrowUpRight size={13} aria-hidden /></span>
+                <span><b>#{taskId.slice(-6)}</b> {title}</span><ArrowUpRight size={13} aria-hidden />
               </button>
               {onOpenChat && (
                 <button
