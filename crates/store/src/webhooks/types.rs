@@ -22,6 +22,15 @@ pub struct StoredWebhook {
     pub updated_at_ms: i64,
 }
 
+/// Minimal stored webhook metadata used to select matching rows before opening secrets.
+#[derive(Debug, Clone)]
+pub struct StoredWebhookCandidate {
+    pub id: String,
+    pub events: Vec<EventName>,
+    pub filter: EventFilter,
+    pub enabled: bool,
+}
+
 /// Stored webhook plus opened material for Hub delivery or an explicit test.
 #[derive(Clone)]
 pub struct StoredWebhookWithSecrets {

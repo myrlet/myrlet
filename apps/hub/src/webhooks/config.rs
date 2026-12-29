@@ -14,7 +14,7 @@ use url::{Host, Url};
 pub use protocol::EventName as WebhookEvent;
 
 /// Maximum `webhooks` entries in one `hub.yaml`.
-pub const MAX_WEBHOOKS: usize = 64;
+pub const MAX_WEBHOOKS: usize = protocol::MAX_WEBHOOKS;
 /// Maximum webhook `id` length in chars (`[a-z0-9][a-z0-9._-]*`).
 pub const MAX_ID_CHARS: usize = protocol::MAX_WEBHOOK_ID_CHARS;
 /// Maximum webhook `url` length in UTF-8 bytes.

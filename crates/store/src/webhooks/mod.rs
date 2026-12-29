@@ -9,10 +9,11 @@ mod types;
 mod write;
 
 pub(crate) use records::{
-    get_webhook, get_webhook_with_secrets, list_webhooks, list_webhooks_with_secrets,
+    get_webhook, get_webhook_with_secrets, list_webhook_candidates, list_webhooks,
+    list_webhooks_with_secrets,
 };
 pub use types::{
-    HeadersUpdate, NewWebhook, SecretUpdate, StoredWebhook, StoredWebhookWithSecrets,
-    WebhookFilterUpdate, WebhookUpdate,
+    HeadersUpdate, NewWebhook, SecretUpdate, StoredWebhook, StoredWebhookCandidate,
+    StoredWebhookWithSecrets, WebhookFilterUpdate, WebhookUpdate,
 };
 pub(crate) use write::{create_webhook, delete_webhook, update_webhook};

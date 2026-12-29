@@ -146,6 +146,62 @@ async fn dynamic_webhooks_crud_rotates_and_clears_secrets() {
 }
 
 #[tokio::test]
+async fn dynamic_webhooks_are_capped_at_the_fixed_row_limit() {
+    let store = HubStore::open_in_memory().unwrap();
+    for index in 0..protocol::MAX_WEBHOOKS {
+        store
+            .create_webhook(
+                input(
+                    &format!("hook-{index:02}"),
+                    "https://hooks.example.test/hook",
+                ),
+                10,
+            )
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        store
+            .create_webhook(input("hook-64", "https://hooks.example.test/hook"), 11)
+            .await,
+        Err(StoreError::WebhookLimitExceeded)
+    ));
+    assert!(matches!(
+        store
+            .create_webhook(input("hook-00", "https://hooks.example.test/hook"), 12)
+            .await,
+        Err(StoreError::WebhookExists)
+    ));
+    assert_eq!(
+        store.list_webhooks().await.unwrap().len(),
+        protocol::MAX_WEBHOOKS
+    );
+
+    let updated = store
+        .update_webhook(
+            "hook-00".to_owned(),
+            WebhookUpdate {
+                enabled: Some(false),
+                ..WebhookUpdate::default()
+            },
+            13,
+        )
+        .await
+        .unwrap();
+    assert!(!updated.enabled);
+
+    store.delete_webhook("hook-00".to_owned()).await.unwrap();
+    store
+        .create_webhook(input("hook-64", "https://hooks.example.test/hook"), 14)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.list_webhooks().await.unwrap().len(),
+        protocol::MAX_WEBHOOKS
+    );
+}
+
+#[tokio::test]
 async fn webhook_secrets_are_sealed_at_rest_and_reopen_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let hub_dir = root.path().join("hub");
@@ -381,7 +437,13 @@ async fn unreadable_webhook_secret_fails_strict_read_but_list_tolerates() {
         .await
         .unwrap_err();
     assert!(matches!(strict, StoreError::Internal(_)), "{strict:?}");
-    let listed = store.list_webhooks_with_secrets().await.unwrap();
+    let candidates = store.list_webhook_candidates().await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].id, "sealed");
+    let listed = store
+        .list_webhooks_with_secrets(vec!["sealed".to_owned()])
+        .await
+        .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].secret, None);
 }
