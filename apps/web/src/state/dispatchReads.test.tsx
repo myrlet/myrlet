@@ -249,6 +249,42 @@ it("does not republish identical Chat polls but observes same-id receipt changes
   expect(result.current.arrivals).toEqual([]);
 });
 
+it("short-circuits unchanged Chat heads before sorting loaded history and republishes changed heads", async () => {
+  const row = (id: string, createdAtMs: number): SpaceMessage => ({ id, spaceId: "a", senderKind: "admin",
+    markdown: id, createdAtMs, inInbox: false, visibility: "space", mentions: [], deliveries: [] });
+  const history = Array.from({ length: 40 }, (_, index) => row(String(index + 1), index + 1));
+  let olderReads = 0;
+  Object.defineProperty(history[0], "createdAtMs", {
+    enumerable: true,
+    get() { olderReads += 1; return 1; },
+  });
+  const head = history.slice(10).reverse();
+  const older = history.slice(0, 10).reverse();
+  const listSpaceMessages = vi.fn()
+    .mockResolvedValueOnce({ messages: head, nextCursor: "older" })
+    .mockResolvedValueOnce({ messages: older, nextCursor: null })
+    .mockImplementation(async () => ({ messages: head.map(message => structuredClone(message)), nextCursor: "older" }));
+  const client = { listSpaceMessages } as unknown as HubClient;
+  const hook = renderHook(() => useSpaceFeed(client, "a", true, 0, true));
+  await waitFor(() => expect(hook.result.current.ready).toBe(true));
+  await act(() => hook.result.current.load(hook.result.current.cursor));
+  const full = hook.result.current.messages;
+  expect(full.map(message => message.id)).toEqual(history.map(message => message.id));
+
+  olderReads = 0;
+  await act(() => hook.result.current.load());
+  expect(hook.result.current.messages).toBe(full);
+  expect(hook.result.current.messages.map(message => message.id)).toEqual(history.map(message => message.id));
+  expect(olderReads).toBe(0);
+
+  head[0] = { ...head[0], markdown: "changed" };
+  await act(() => hook.result.current.load());
+  expect(hook.result.current.messages).not.toBe(full);
+  expect(hook.result.current.messages.map(message => message.id)).toEqual(history.map(message => message.id));
+  expect(hook.result.current.messages.at(-1)?.markdown).toBe("changed");
+  expect(olderReads).toBeGreaterThan(0);
+});
+
 it("publishes no new observation Map when an Activity burst re-reads identical tool data", async () => {
   vi.useFakeTimers();
   let complete = false;
