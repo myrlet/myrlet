@@ -44,6 +44,7 @@ fn summary(id: &str, space: &str, status: TaskStatus, updated_at_ms: i64) -> Sna
         blocked_by: Vec::new(),
         space_id: SpaceId::new(space),
         priority: crate::TaskPriority::Normal,
+        role: None,
         title: format!("Task {id}"),
         status,
         created_at_ms: 1,

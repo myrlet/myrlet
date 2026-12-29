@@ -7,6 +7,7 @@ use crate::id::{SlotId, SpaceId, TaskId, WorkerId};
 use crate::inventory::ExecutorKind;
 use crate::inventory::WorkerInventory;
 use crate::metrics::WorkerMetricsSummary;
+use crate::role::RoleName;
 use crate::round::RoundStats;
 use crate::task::{BlockingDependency, CancelState, SubtreeCounts, TaskPriority, TaskStatus};
 use crate::trust::{PermissionTier, WorkerApprovalStatus};
@@ -73,6 +74,9 @@ pub struct SnapshotTaskSummary {
     /// Claim ordering priority, always present on a summary.
     #[serde(default)]
     pub priority: TaskPriority,
+    /// Resolved submit-time Role name; `null` when the Task had no Role.
+    #[serde(default)]
+    pub role: Option<RoleName>,
     pub title: String,
     pub status: TaskStatus,
     pub created_at_ms: i64,
@@ -208,9 +212,8 @@ mod tests {
         assert!(decoded.workers[0].may_receive_work());
     }
 
-    #[test]
-    fn task_summary_carries_claim_rounds_and_activity_count_not_bodies() {
-        let summary = SnapshotTaskSummary {
+    fn task_summary() -> SnapshotTaskSummary {
+        SnapshotTaskSummary {
             id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             parent_task_id: None,
             root_task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
@@ -220,6 +223,7 @@ mod tests {
             blocked_by: Vec::new(),
             space_id: SpaceId::new("general"),
             priority: crate::TaskPriority::Normal,
+            role: Some(RoleName::new("reviewer").unwrap()),
             title: "t".into(),
             status: TaskStatus::Running,
             created_at_ms: 1,
@@ -245,11 +249,17 @@ mod tests {
             },
             activity_count: 3,
             subtree: SubtreeCounts::default(),
-        };
+        }
+    }
+
+    #[test]
+    fn task_summary_carries_claim_rounds_and_activity_count_not_bodies() {
+        let summary = task_summary();
         let value = serde_json::to_value(&summary).unwrap();
         assert_eq!(value["claimedWorkerId"], "0000000000000000");
         assert_eq!(value["slotId"], "slot-1");
         assert_eq!(value["executorKind"], "claude");
+        assert_eq!(value["role"], "reviewer");
         assert_eq!(value["cancelState"], "uncertain");
         assert_eq!(value["activityCount"], 3);
         assert_eq!(value["rounds"]["current"], 2);
@@ -258,6 +268,15 @@ mod tests {
         assert_eq!(value["controlAvailable"], true);
         assert!(value.get("progressSummary").is_none());
         assert!(value["archivedAtMs"].is_null());
+    }
+
+    #[test]
+    fn task_summary_accepts_a_payload_omitting_role_as_null() {
+        let mut value = serde_json::to_value(task_summary()).unwrap();
+        value.as_object_mut().unwrap().remove("role");
+        let decoded: SnapshotTaskSummary = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.role, None);
+        assert!(serde_json::to_value(&decoded).unwrap()["role"].is_null());
     }
 
     #[test]

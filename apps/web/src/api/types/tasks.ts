@@ -177,6 +177,8 @@ export interface SnapshotTaskSummaryFields {
   handle?: string | null;
   /** Claim ordering priority; older Hubs may omit it. */
   priority?: TaskPriority;
+  /** Resolved submit-time Role name; absent or null when the Task had no Role. */
+  role?: string | null;
   title: string;
   createdAtMs: number;
   updatedAtMs: number;

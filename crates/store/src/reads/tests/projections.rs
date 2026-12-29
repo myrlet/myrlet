@@ -163,7 +163,11 @@ fn summary_reads_select_only_the_narrow_projection() {
     let conn = initialized_connection();
     seed(&conn, 0, 2, 1);
     let ids = vec![seed_id(0, 0), seed_id(0, 1)];
-    for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
+    for needle in [
+        "t.definition_json, t.deliverable_result_markdown",
+        "run_json",
+        "deliverable_result_markdown",
+    ] {
         let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
             list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
         })
@@ -184,6 +188,36 @@ fn summary_reads_select_only_the_narrow_projection() {
         assert_eq!(related.len(), 2);
         assert_eq!(count, 0, "related summaries must not select {needle}");
     }
+    const ROLE_COLUMN: &str = "json_extract(t.definition_json, '$.role') AS role";
+    for (label, count) in [
+        (
+            "Snapshot",
+            count_statements_containing(&conn, ROLE_COLUMN, |conn| {
+                list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+            })
+            .unwrap()
+            .1,
+        ),
+        (
+            "Task List",
+            count_statements_containing(&conn, ROLE_COLUMN, |conn| {
+                list_tasks(conn, &TaskListQuery::default())
+            })
+            .unwrap()
+            .1,
+        ),
+        (
+            "related summaries",
+            count_statements_containing(&conn, ROLE_COLUMN, |conn| related_summaries(conn, &ids))
+                .unwrap()
+                .1,
+        ),
+    ] {
+        assert_eq!(
+            count, 1,
+            "{label} must project role from the stored definition"
+        );
+    }
 
     let (record, count) =
         count_statements_containing(&conn, "definition_json", |conn| get_task(conn, &ids[0]))
@@ -203,6 +237,7 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     let mut child_definition = definition("child");
     child_definition.parent_task_id = Some(root.clone());
     child_definition.dependencies = vec![protocol::Dependency::finished(root.clone())];
+    child_definition.role = Some(RoleName::new("reviewer").unwrap());
     for (id, depth, def) in [
         (&root, 1, definition("root")),
         (&child, 2, child_definition),
@@ -233,6 +268,11 @@ fn snapshot_record_and_related_projections_agree_on_shared_fields() {
     assert_eq!(summary.status, record.status);
     assert_eq!(summary.dependencies, record.task.dependencies);
     assert_eq!(summary.blocked_by, record.blocked_by);
+    assert_eq!(summary.role, record.task.role);
+    assert_eq!(
+        summary.role.as_ref().map(RoleName::as_str),
+        Some("reviewer")
+    );
     assert_eq!(summary.created_at_ms, record.created_at_ms);
     assert_eq!(summary.updated_at_ms, record.updated_at_ms);
 

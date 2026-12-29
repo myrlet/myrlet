@@ -7,8 +7,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    CancelState, ExecutorKind, RunRecord, SlotId, SpaceId, TaskDefinition, TaskHandle, TaskId,
-    TaskPriority, TaskStatus, WorkerId,
+    CancelState, ExecutorKind, RoleName, RunRecord, SlotId, SpaceId, TaskDefinition, TaskHandle,
+    TaskId, TaskPriority, TaskStatus, WorkerId,
 };
 
 use crate::error::{stored_id, StoreError};
@@ -37,9 +37,13 @@ pub(crate) const CLAIM_FULL_COLUMNS: &str = "c.worker_id, c.slot_id, c.executor_
 
 /// Columns every summary projection reads; full rows append the stored definition and
 /// Deliverable bodies to the same base list.
-pub(crate) const TASK_SUMMARY_COLUMNS: &str = task_columns!();
-pub(crate) const TASK_COLUMNS: &str =
-    task_columns!("t.definition_json", "t.deliverable_result_markdown");
+pub(crate) const TASK_SUMMARY_COLUMNS: &str =
+    task_columns!("json_extract(t.definition_json, '$.role') AS role");
+pub(crate) const TASK_COLUMNS: &str = task_columns!(
+    "t.definition_json",
+    "t.deliverable_result_markdown",
+    "json_extract(t.definition_json, '$.role') AS role"
+);
 
 /// `SELECT ... FROM tasks t LEFT JOIN task_claims c` for summary projections.
 pub(crate) fn summary_select() -> String {
@@ -86,6 +90,8 @@ pub struct TaskRow {
     pub handle: Option<TaskHandle>,
     /// Claim ordering priority, stored as its numeric rank in the dedicated column.
     pub priority: TaskPriority,
+    /// Resolved submit-time Role name extracted from the stored definition.
+    pub role: Option<RoleName>,
     pub title: String,
     /// Stored definition fields that have no dedicated Task column. The column-backed
     /// `title`, `spaceId`, `parentTaskId`, `sourceTaskId`, and dependency edges are never
@@ -294,6 +300,13 @@ fn read_row(row: &rusqlite::Row<'_>, full: bool) -> rusqlite::Result<TaskRow> {
         title: row.get("title")?,
         priority: TaskPriority::from_rank(row.get::<_, i64>("priority")?)
             .ok_or_else(|| corrupt("priority", "stored priority rank is out of range"))?,
+        role: row
+            .get::<_, Option<String>>("role")?
+            .map(|raw| {
+                RoleName::new(raw)
+                    .map_err(|error| corrupt("role", format!("stored role is invalid: {error}")))
+            })
+            .transpose()?,
         definition_json: if full {
             row.get("definition_json")?
         } else {

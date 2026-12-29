@@ -718,3 +718,77 @@ async fn bundle_import_rejects_cross_space_dependencies_after_role_resolution() 
         "the rejected bundle persisted nothing"
     );
 }
+
+#[tokio::test]
+async fn task_summaries_expose_the_stored_role_and_never_infer_one() {
+    let store = HubStore::open_in_memory().unwrap();
+    let role_name = RoleName::new("reviewer").unwrap();
+    store
+        .put_role(role_name.clone(), role_request(serde_json::json!({})), T0)
+        .await
+        .unwrap();
+
+    let (worker_id, _credential) = crate::common::worker::enrolled_with(&store, &[]).await;
+    store
+        .update_worker_attributes(
+            worker_id.clone(),
+            protocol::WorkerUpdateRequest {
+                name: Some("reviewer".into()),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let mut with_role = definition("With Role");
+    with_role.role = Some(role_name.clone());
+    let with_role_id = store
+        .create_task(
+            "summary-role".into(),
+            with_role,
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+    let plain_id = store
+        .create_task(
+            "summary-plain".into(),
+            definition("Plain"),
+            Coordinator::admin(),
+            T0 + 2,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+    store
+        .claim_task(worker_id, claim(&plain_id), T0 + 3)
+        .await
+        .unwrap();
+
+    let listed = store.list_tasks(list_limit(10)).await.unwrap().tasks;
+    let snapshot = store
+        .list_snapshot(HashSet::new(), Default::default(), 100, T0 + 4)
+        .await
+        .unwrap()
+        .tasks;
+    for summaries in [&listed, &snapshot] {
+        let summary = summaries
+            .iter()
+            .find(|task| task.id == with_role_id)
+            .expect("role Task is in the summary page");
+        assert_eq!(summary.role.as_ref(), Some(&role_name));
+        let plain = summaries
+            .iter()
+            .find(|task| task.id == plain_id)
+            .expect("plain Task is in the summary page");
+        assert_eq!(
+            plain.role, None,
+            "a Task without a Role never infers one from its Worker"
+        );
+    }
+}
