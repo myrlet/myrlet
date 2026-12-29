@@ -186,14 +186,15 @@
 .atlas-cluster-left .atlas-minimap { border-color: var(--border-default); background: var(--bg-surface); }
 .atlas-cluster-left .atlas-pill-btn.atlas-list-toggle {
   display: flex; justify-content: center; align-items: center; gap: var(--space-1);
-  width: auto; min-width: var(--control-compact); padding-inline: var(--space-2);
+  width: auto; padding-inline: var(--space-2);
 }
 .atlas-cluster-left .atlas-pill-btn:not([aria-disabled]):active { transform: none; }
 @media (prefers-reduced-motion: no-preference) {
   .atlas-pill-btn:not([aria-disabled]):active > svg { transform: scale(.97); }
 }
 @media (max-width: 640px) {
-  .atlas-cluster-left .atlas-cluster-row { gap: 0; }
-  .atlas-cluster-left .atlas-pill-btn { min-width: 0; width: clamp(32px, 10vw, 44px); height: var(--control-default); }
+  .atlas-cluster-left { max-width: calc(100% - 2 * var(--space-2)); }
+  .atlas-cluster-left .atlas-cluster-row { max-width: 100%; flex-wrap: wrap; gap: 0; padding-inline: var(--space-half); }
+  .atlas-cluster-left .atlas-pill-btn { min-width: 44px; }
   .atlas-cluster-left .atlas-pill-btn.atlas-scale { width: 52px; padding-inline: 0; }
 }

@@ -694,6 +694,18 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
 });
 
 describe("AuthenticatedWorkspace Worker administration", () => {
+  it("dismisses statistics when opening Workers and returns to its trigger", async () => {
+    render(<Harness calls={[]} tasks={[TARGET]} />);
+    const trigger = screen.getByRole("button", { name: /Workspace statistics/ });
+    fireEvent.click(trigger);
+    const statistics = await screen.findByRole("dialog", { name: "Workspace statistics" });
+    fireEvent.click(within(statistics).getByRole("button", { name: "Manage workers" }));
+    const workers = await screen.findByRole("dialog", { name: "Workers and pairing" });
+    await waitFor(() => expect(statistics.isConnected).toBe(false));
+    fireEvent.keyDown(workers, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
   async function openWorkers() {
     fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Manage workers" }));

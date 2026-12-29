@@ -45,9 +45,8 @@
 @media (prefers-reduced-motion: no-preference) {
   .atlas-pill-btn:not([aria-disabled]):active { transform: scale(.92); }
 }
-@media (pointer: coarse) {
-  .atlas-cluster-row.atlas-pill { height: 44px; }
-  .atlas-pill-btn { height: var(--surface-row-height); min-width: var(--surface-row-height); }
+@media (max-width: 640px), (any-pointer: coarse) {
+  .atlas-cluster-row.atlas-pill { height: auto; padding-block: 0; }
 }
 
 @media (max-width: 768px) {

@@ -36,12 +36,12 @@ function edgePaths(container: HTMLElement): SVGPathElement[] {
 }
 
 describe("AtlasEdgeLayer emphasis", () => {
-  it("keeps every unselected edge quiet by default", () => {
+  it("keeps ordinary routes readable but below highlighted opacity", () => {
     const { container } = render(
       <AtlasEdgeLayer width={100} height={100} edges={EDGES} subgraph={null} />,
     );
     for (const path of edgePaths(container)) {
-      expect(Number(path.getAttribute("opacity"))).toBeCloseTo(0.35, 2);
+      expect(Number(path.getAttribute("opacity"))).toBeCloseTo(0.8, 2);
       expect(path.getAttribute("data-dimmed")).toBeNull();
     }
   });
