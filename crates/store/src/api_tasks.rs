@@ -233,16 +233,6 @@ store_facade! {
     require_upload(worker_id:WorkerId,task_id:TaskId) -> () {
         crate::access::require_claimant(conn,&worker_id,&task_id)
     }
-    delete_artifact(
-        root: std::path::PathBuf,
-        worker_id: WorkerId,
-        task_id: TaskId,
-        artifact_id: String,
-        now_ms: i64,
-    ) -> Vec<HubEventEnvelope> {
-        deliverable::delete_artifact(conn, &root, &worker_id, &task_id, &artifact_id, now_ms)
-            .map(|event| event.into_iter().collect())
-    }
     register_link(
         worker_id: WorkerId,
         task_id: TaskId,

@@ -144,12 +144,12 @@ pub struct HubStore {
     archives_root: PathBuf,
     /// The Hub data directory (`MYRLET_HOME/hub`) for a file-backed store; `None` in memory.
     hub_dir: Option<PathBuf>,
-    /// Serializes destructive Archive and Artifact pruning against online backup capture.
+    /// Serializes destructive Archive pruning and Artifact deletion against online backup capture.
     ///
     /// Backups hold a read permit across the SQLite snapshot and file capture; prune and
-    /// retention sweeps hold the write permit, so they cannot delete a file after a backup
-    /// has snapshotted the row that references it. Ordinary Task reads and writes never
-    /// acquire this gate.
+    /// retention sweeps and Artifact deletion hold the write permit, so they cannot delete
+    /// a file after a backup has snapshotted the row that references it. Ordinary Task reads
+    /// and writes never acquire this gate.
     backup_gate: tokio::sync::RwLock<()>,
     /// Keeps the private temp root alive for in-memory test stores.
     _archives_temp: Option<tempfile::TempDir>,

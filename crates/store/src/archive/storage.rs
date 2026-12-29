@@ -163,13 +163,6 @@ pub(super) fn existing_archive_len(
     Some(compressed_length)
 }
 
-pub(super) fn private_file_has_len(path: &Path, len: u64) -> bool {
-    verify_private_file(path).is_ok()
-        && fs::metadata(path)
-            .map(|metadata| metadata.is_file() && metadata.len() == len)
-            .unwrap_or(false)
-}
-
 /// Remove abandoned upload `.part` files with the reserved Hub name. Confirmed bytes are
 /// never touched; an unsafe or missing root is left untouched.
 pub(crate) fn cleanup_partials(root: &Path) {
