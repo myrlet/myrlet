@@ -187,7 +187,8 @@ async fn named_acp_instances_route_by_alias_then_listed_model() {
 /// tracker seeded before submission would upload an Activity timeline that never started.
 struct SlowFailedHarness {
     event: String,
-    delay: Duration,
+    written: tokio::sync::Notify,
+    release: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -199,7 +200,8 @@ impl ExecutorAdapter for SlowFailedHarness {
     ) -> Result<ExecutionRef, AdapterError> {
         write_private_file_atomic(&req.task_dir.join("events.jsonl"), self.event.as_bytes())
             .expect("write native event");
-        tokio::time::sleep(self.delay).await;
+        self.written.notify_one();
+        self.release.notified().await;
         Err(AdapterError::Start {
             executor: "claude".to_owned(),
             diagnostic: "native session did not open".to_owned(),
@@ -410,17 +412,43 @@ impl Drop for RestorePrivateDir {
     }
 }
 
+// Keep the child alive until the test observes its durable execution identity.
+fn wait_for_release(marker: &std::path::Path) -> String {
+    format!(
+        "i=0; while [ ! -f '{}' ]; do i=$((i+1)); [ $i -lt 500 ] || exit 1; sleep 0.02; done",
+        marker.display()
+    )
+}
+
+async fn release_started_task(home: &MyrletHome, task: &str, marker: &std::path::Path) {
+    assert!(
+        eventually(
+            || support::stored_record(home, task)
+                .is_some_and(|record| record.execution_ref.is_some()),
+            Duration::from_secs(5)
+        )
+        .await,
+        "execution identity persisted for {task}"
+    );
+    std::fs::write(marker, []).expect("release started child");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_finished_task_releases_its_pinned_adapter_and_slot() {
     let mut hub = support::start().await;
-    let (_directory, home) = temp_home();
-    write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 1.2"]));
+    let (directory, home) = temp_home();
+    let marker = directory.path().join("release");
+    write_config(
+        &home,
+        &support::process_yaml(&hub.url, 1, &[&wait_for_release(&marker)]),
+    );
     let (worker, shutdown) = support::spawn_configured(&home);
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame("GTAWJR6J12RSW289"));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
     wait_for_task(&home, "GTAWJR6J12RSW289").await;
+    release_started_task(&home, "GTAWJR6J12RSW289", &marker).await;
 
     let finish = wait_for_report(&mut hub, Duration::from_secs(8), |report| {
         matches!(
@@ -455,20 +483,14 @@ async fn a_committed_claim_runs_the_executor_kind_the_hub_resolved() {
     let (directory, home) = temp_home();
     let process_marker = directory.path().join("process-ran");
     let claude_marker = directory.path().join("claude-ran");
-    let fake = directory.path().join("claude");
-    std::fs::write(
-        &fake,
-        format!(
+    let fake = support::write_script(
+        directory.path(),
+        "claude",
+        &format!(
             "#!/bin/sh\n: > '{}'\nexec sleep 5\n",
             claude_marker.display()
         ),
-    )
-    .expect("write fake claude");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    );
     write_config(
         &home,
         &format!(
@@ -785,6 +807,15 @@ fn far_past_gone_ref() -> String {
     "pg:00000000-0000-0000-0000-000000000000:4000000:1".to_owned()
 }
 
+fn recovery_group() -> tokio::process::Child {
+    tokio::process::Command::new("sleep")
+        .arg("60")
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn a process that outlives recovery")
+}
+
 /// A recorded execution whose identity cannot be proven is never signalled; only a later
 /// observation that the group is gone frees the Slot and posts Finish
 /// (`worker-protocol.md#restart-recovery`, `#slot-release`).
@@ -800,17 +831,8 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
 
     // Its own process group: a child that merely inherits the test's group has no group of
     // its own, so the probe would answer `Gone` (no such group) instead of `Unprovable`.
-    let mut command = std::process::Command::new("sleep");
-    command.arg("60");
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .expect("spawn a process that outlives recovery");
-    let pgid = child.id();
+    let mut child = recovery_group();
+    let pgid = child.id().expect("live child");
     let mut identity = execution::ProcessIdentity::capture(pgid).expect("capture identity");
     identity.leader_start = "mismatched-start-time".to_owned();
     seed_record(
@@ -826,7 +848,19 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
 
     hub.complete_handshake().await;
 
-    tokio::time::sleep(Duration::from_millis(1200)).await;
+    // Observe the live group across multiple probe intervals before killing it.
+    let early_finish = wait_for_report(&mut hub, Duration::from_millis(1200), |report| {
+        matches!(
+            report,
+            Report::Lifecycle {
+                event: protocol::LifecycleEvent::Finish,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(early_finish.is_none(), "no Finish while the group is live");
+    assert!(child.try_wait().expect("probe leader").is_none());
     assert_eq!(
         support::occupied_slots(&home),
         vec![SlotId::new("slot-1")],
@@ -837,7 +871,7 @@ async fn an_unprovable_then_gone_group_frees_its_slot_and_finishes() {
     unsafe {
         libc::kill(-(pgid as i32), libc::SIGKILL);
     }
-    let _ = child.wait();
+    child.wait().await.expect("reap recovery group leader");
 
     let finish = wait_for_report(
         &mut hub,
@@ -876,19 +910,33 @@ async fn a_slow_failed_submission_never_uploads_activity() {
                 "parent_tool_use_id": null
             })
         ),
-        delay: Duration::from_millis(1500),
+        written: tokio::sync::Notify::new(),
+        release: tokio::sync::Notify::new(),
     });
     let running = support::boot_with_adapter(
         &hub,
         &support::claude_yaml(&hub.url, 1, "/bin/sh"),
         ExecutorKind::Claude,
-        adapter,
+        adapter.clone(),
     );
 
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
+    tokio::time::timeout(Duration::from_secs(5), adapter.written.notified())
+        .await
+        .expect("native evidence written during submit");
+    // Observe a full upload window while submission is still pending.
+    let early = wait_for_report(&mut hub, Duration::from_millis(1500), |report| {
+        matches!(report, Report::Activity { .. } | Report::Lifecycle { .. })
+    })
+    .await;
+    adapter.release.notify_one();
+    assert!(
+        early.is_none(),
+        "no Activity or lifecycle before submit returns"
+    );
     let mut saw_activity = false;
     let mut saw_terminated = false;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
@@ -1157,20 +1205,15 @@ async fn a_zero_round_nonzero_exit_reports_terminated_with_bounded_stderr() {
     const TASK: &str = "M3N4P5Q6R7S8T9V2";
     let mut hub = support::start_with_claude_executor().await;
     let (directory, home) = temp_home();
-    let script = directory.path().join("claude-exits-before-round");
-    std::fs::write(
-        &script,
+    let script = support::write_script(
+        directory.path(),
+        "claude-exits-before-round",
         "#!/bin/sh\n\
 printf 'fatal: node: command not found\\n' >&2\n\
 i=0\n\
 while [ \"$i\" -lt 400 ]; do printf '0123456789abcdef' >&2; i=$((i + 1)); done\n\
 exit 7\n",
-    )
-    .expect("write failing Harness");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    );
     write_config(
         &home,
         &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
@@ -1246,20 +1289,20 @@ async fn a_started_zero_round_abnormal_exit_uploads_no_activity_or_archive() {
     const TASK: &str = "N4P5Q6R7S8T9V2W3";
     let mut hub = support::start_with_claude_executor().await;
     let (directory, home) = temp_home();
-    let script = directory.path().join("claude-exits-before-evidence");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\n\
-IFS= read -r line || true\n\
-sleep 0.1\n\
-printf 'fatal: exited before execution evidence\\n' >&2\n\
-exit 7\n",
-    )
-    .expect("write failing Harness");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    let marker = directory.path().join("release");
+    let script = support::write_script(
+        directory.path(),
+        "claude-exits-before-evidence",
+        &format!(
+            r#"#!/bin/sh
+IFS= read -r line || true
+{}
+printf 'fatal: exited before execution evidence\n' >&2
+exit 7
+"#,
+            wait_for_release(&marker)
+        ),
+    );
     write_config(
         &home,
         &support::claude_yaml(&hub.url, 1, script.to_str().unwrap()),
@@ -1270,6 +1313,7 @@ exit 7\n",
     hub.send_frame(support::wakeup_frame(TASK));
     assert!(matches!(hub.next_report().await, Report::Claim { .. }));
 
+    release_started_task(&home, TASK, &marker).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
     let mut diagnostic = None;
     let mut finished = false;
@@ -1350,21 +1394,14 @@ async fn a_committed_kind_absent_from_the_snapshot_never_launches_another_adapte
     let mut hub = support::start_with_held_codex_claim().await;
     let (directory, home) = temp_home();
     let claude_marker = directory.path().join("claude-ran");
-    let fake_claude = directory.path().join("claude");
-    std::fs::write(
-        &fake_claude,
-        format!(
+    let fake_claude = support::write_script(
+        directory.path(),
+        "claude",
+        &format!(
             "#!/bin/sh\n: > '{}'\nexec sleep 5\n",
             claude_marker.display()
         ),
-    )
-    .expect("write fake claude");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755))
-            .expect("chmod");
-    }
+    );
     write_config(
         &home,
         &support::claude_yaml(&hub.url, 1, fake_claude.to_str().unwrap()),
@@ -1692,12 +1729,7 @@ async fn assert_handshake_end(
     )
     .await;
     let (directory, home) = temp_home();
-    let program = directory.path().join("fake-harness");
-    std::fs::write(&program, script).expect("write fake Harness");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    let program = support::write_script(directory.path(), "fake-harness", script);
     let yaml = format!(
         "hub: {}\nslots: 1\nexecutors:\n  - kind: {}\n    path: {}\n",
         hub.url,
@@ -1803,19 +1835,14 @@ async fn a_rejected_native_session_open_reports_terminated_without_activity() {
         support::start_with_claim_fixture(ExecutorKind::Acp, support::ClaimFixture::default())
             .await;
     let (directory, home) = temp_home();
-    let program = directory.path().join("rejecting-acp");
-    std::fs::write(
-        &program,
+    let program = support::write_script(
+        directory.path(),
+        "rejecting-acp",
         "#!/bin/sh\n\
 IFS= read -r line || true\n\
 printf '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":2}}\\n'\n\
 sleep 5\n",
-    )
-    .expect("write rejecting ACP");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    }
+    );
     let yaml = format!(
         "hub: {}\nslots: 1\nexecutors:\n  - kind: acp\n    path: {}\n",
         hub.url,
@@ -1888,25 +1915,9 @@ async fn restart_recovery_ends_a_live_execution_with_a_missing_executor_alias() 
     let (_directory, home) = temp_home();
     write_config(&home, &support::process_yaml(&hub.url, 1, &["sleep 60"]));
 
-    let mut command = std::process::Command::new("sleep");
-    command.arg("60");
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.process_group(0);
-    }
-    let mut child = command
-        .spawn()
-        .expect("spawn a process that outlives recovery");
-    let pgid = child.id();
-    let _reaper = tokio::spawn(async move {
-        loop {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    });
+    let mut child = recovery_group();
+    let pgid = child.id().expect("live child");
+    let reaper = tokio::spawn(async move { child.wait().await });
     let identity = execution::ProcessIdentity::capture(pgid).expect("capture identity");
     let tasks_dir = home.worker_tasks_dir();
     ensure_private_dir(&tasks_dir).expect("tasks dir");
@@ -1939,6 +1950,11 @@ async fn restart_recovery_ends_a_live_execution_with_a_missing_executor_alias() 
         finish.is_some(),
         "recovery must end the live execution even when its Executor alias is gone"
     );
+    tokio::time::timeout(Duration::from_secs(5), reaper)
+        .await
+        .expect("group leader exited")
+        .expect("reaper joined")
+        .expect("reaped leader");
     assert!(
         eventually(
             || !support::process_alive(i32::try_from(pgid).unwrap()),
