@@ -9,7 +9,7 @@ use protocol::{
 };
 use store::StoredSubscription;
 
-use super::transport::{self, DestinationError};
+use super::transport;
 use super::{elapsed_ms, signature_header, AttemptOutcome, Webhook, Webhooks};
 use crate::mcp::config::allows_principal;
 use crate::mcp::events::callback::{CallbackError, SignedCallbackHeaders};
@@ -92,9 +92,8 @@ impl Webhooks {
         let Ok(local_client) = &self.local_client else {
             return AttemptOutcome::terminal_transport();
         };
-        let (url, client) = match transport::client_for(&webhook.url, local_client) {
-            Ok(found) => found,
-            Err(error) => return destination_error_outcome(error),
+        let Ok((url, client)) = transport::client_for(&webhook.url, local_client) else {
+            return AttemptOutcome::terminal_transport();
         };
         let mut request = client
             .post(url)
@@ -157,22 +156,18 @@ impl Webhooks {
                 Ok(loaded) => loaded,
                 Err(error) => {
                     tracing::warn!(%error, "MCP Events subscription load failed");
-                    self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
-                    return;
+                    break;
                 }
             };
             let Some((subscription, signing_key)) = loaded else {
-                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
-                return;
+                break;
             };
             if !self.principal_authorized(&subscription).await {
-                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
-                return;
+                break;
             }
             let now_ms = protocol::now_ms();
             if !subscription.is_active(now_ms) {
-                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
-                return;
+                break;
             }
             let Some(signing_key) = signing_key else {
                 tracing::warn!(
@@ -180,8 +175,7 @@ impl Webhooks {
                     event = event_name.as_str(),
                     "MCP Events signing key is unavailable; delivery dropped"
                 );
-                self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
-                return;
+                break;
             };
             if started.is_none() {
                 started = Some(Instant::now());
@@ -219,7 +213,7 @@ impl Webhooks {
             }
             self.wait_before_retry(attempt).await;
         }
-        self.finish_suppressed(occurrence, subscription_id, made, started, outcome);
+        self.finish_dynamic(occurrence, subscription_id, made, started, outcome);
     }
 
     async fn principal_authorized(&self, subscription: &StoredSubscription) -> bool {
@@ -253,7 +247,7 @@ impl Webhooks {
         }
     }
 
-    fn finish_suppressed(
+    fn finish_dynamic(
         &self,
         occurrence: &EventOccurrence,
         subscription_id: &str,
@@ -313,12 +307,6 @@ impl Webhooks {
                 tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
             }
         }
-    }
-}
-
-fn destination_error_outcome(error: DestinationError) -> AttemptOutcome {
-    match error {
-        DestinationError::Invalid => AttemptOutcome::terminal_transport(),
     }
 }
 

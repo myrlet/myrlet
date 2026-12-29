@@ -251,7 +251,9 @@ pub(crate) fn parse_bearer_value(raw: Option<&str>) -> Result<Option<Secret>, St
 
 /// Validate one dynamic webhook URL using the static-entry rule.
 pub(crate) fn validate_dynamic_url(raw: &str) -> Result<(), String> {
-    validate_url(raw).map_err(|reason| format!("url {reason}"))
+    validate_url(raw)
+        .map(drop)
+        .map_err(|reason| format!("url {reason}"))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -267,7 +269,7 @@ fn valid_bearer_token(value: &str) -> bool {
 
 /// Only `https://` targets and loopback `http://` targets are accepted; embedded credentials
 /// are always rejected.
-pub(super) fn validate_url(raw: &str) -> Result<(), &'static str> {
+pub(super) fn validate_url(raw: &str) -> Result<Url, &'static str> {
     if raw.len() > MAX_URL_BYTES {
         return Err("is longer than the 2048-byte webhook URL bound");
     }
@@ -277,8 +279,8 @@ pub(super) fn validate_url(raw: &str) -> Result<(), &'static str> {
     }
     let host = url.host().ok_or("must name a host")?;
     match url.scheme() {
-        "https" => Ok(()),
-        "http" if loopback(host) => Ok(()),
+        "https" => Ok(url),
+        "http" if loopback(host) => Ok(url),
         _ => Err("must use https:// or loopback http://"),
     }
 }

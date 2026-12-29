@@ -22,8 +22,7 @@ pub(super) fn client_for(
     raw_url: &str,
     local_client: &reqwest::Client,
 ) -> Result<(Url, reqwest::Client), DestinationError> {
-    super::config::validate_url(raw_url).map_err(|_| DestinationError::Invalid)?;
-    let url = Url::parse(raw_url).map_err(|_| DestinationError::Invalid)?;
+    let url = super::config::validate_url(raw_url).map_err(|_| DestinationError::Invalid)?;
     Ok((url, local_client.clone()))
 }
 
