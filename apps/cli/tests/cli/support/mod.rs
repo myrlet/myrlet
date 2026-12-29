@@ -24,3 +24,15 @@ pub(crate) use axum::routing::{delete, get, post};
 pub(crate) use axum::{Json, Router};
 pub(crate) use protocol::{ExecutorKind, TaskDefinition, WorkerCredentials, WorkerId};
 pub(crate) use serde_json::{json, Value};
+
+/// Assert that a CLI JSON object has exactly the expected fields.
+pub(crate) fn assert_json_keys(value: &Value, expected: &[&str], context: &str) {
+    let actual: std::collections::BTreeSet<_> = value
+        .as_object()
+        .unwrap_or_else(|| panic!("{context} must be a JSON object: {value}"))
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let expected: std::collections::BTreeSet<_> = expected.iter().copied().collect();
+    assert_eq!(actual, expected, "{context} JSON shape changed: {value}");
+}

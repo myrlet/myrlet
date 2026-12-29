@@ -2,6 +2,8 @@
 
 use crate::support::*;
 
+const CONTROL_REPLY_KEYS: &[&str] = &["operation", "outcome", "requestId", "startsRound", "taskId"];
+
 fn last(hub: &Hub) -> Recorded {
     hub.all().pop().expect("a request was sent")
 }
@@ -52,8 +54,10 @@ async fn append_sends_one_request_with_a_generated_or_explicit_request_id() {
     )
     .await;
     let reply: Value = serde_json::from_str(&json_out).unwrap();
+    assert_json_keys(&reply, CONTROL_REPLY_KEYS, "append accepted");
     assert_eq!(reply["requestId"], "req_again");
     assert_eq!(reply["outcome"], "accepted");
+    assert_eq!(reply["startsRound"], false);
     let request = last(&hub);
     assert_eq!(request.body["requestId"], "req_again");
     assert_eq!(request.body["operation"], "append");
@@ -75,6 +79,46 @@ async fn a_non_accepted_append_prints_the_reply_and_exits_one() {
     let request = last(&hub);
     assert_eq!(request.body["operation"], "append");
     assert_eq!(request.body["message"], "REJECT");
+
+    let (code, out, err) = run(
+        &[
+            "--json",
+            "append",
+            "R1DX502S605EFK24",
+            "--message",
+            "REJECT",
+            "--request-id",
+            "req_reject_json",
+        ],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(1u8), "{err}");
+    let reply: Value = serde_json::from_str(&out).unwrap();
+    assert_json_keys(
+        &reply,
+        &[
+            "operation",
+            "outcome",
+            "reason",
+            "requestId",
+            "startsRound",
+            "taskId",
+        ],
+        "append rejected",
+    );
+    assert_eq!(reply["outcome"], "rejected");
+    assert_eq!(reply["reason"], "closing");
+    let error: Value = serde_json::from_str(&err).unwrap();
+    assert_json_keys(&error, &["error"], "append rejected error");
+    assert_json_keys(
+        &error["error"],
+        &["code", "exitCode", "message"],
+        "append rejected error.error",
+    );
+    assert_eq!(error["error"]["code"], "RuntimeError");
+    assert_eq!(error["error"]["exitCode"], 1);
 }
 
 #[tokio::test]
@@ -132,8 +176,11 @@ async fn close_sends_one_request_with_no_message_or_delivery() {
     )
     .await;
     let reply: Value = serde_json::from_str(&json_out).unwrap();
+    assert_json_keys(&reply, CONTROL_REPLY_KEYS, "close accepted");
     assert_eq!(reply["requestId"], "req_close");
     assert_eq!(reply["outcome"], "accepted");
+    assert_eq!(reply["operation"], "close");
+    assert_eq!(reply["startsRound"], false);
     assert_eq!(last(&hub).body["requestId"], "req_close");
 }
 
@@ -387,6 +434,18 @@ async fn an_accepted_idle_append_names_the_anticipated_round_for_correlation() {
     )
     .await;
     let reply: Value = serde_json::from_str(&raw).unwrap();
+    assert_json_keys(
+        &reply,
+        &[
+            "operation",
+            "outcome",
+            "requestId",
+            "roundNumber",
+            "startsRound",
+            "taskId",
+        ],
+        "append accepted idle input",
+    );
     assert_eq!(reply["roundNumber"], 3);
     assert_eq!(reply["startsRound"], true);
 }
@@ -418,6 +477,11 @@ async fn append_wait_correlates_an_idle_input_with_the_settled_round() {
     )
     .await;
     let receipt: Value = serde_json::from_str(&raw).unwrap();
+    assert_json_keys(
+        &receipt,
+        &["outcome", "requestId", "round", "taskId"],
+        "append --wait settled",
+    );
     assert_eq!(receipt["outcome"], "settled", "{raw}");
     assert_eq!(receipt["requestId"], "req_idle");
     assert_eq!(receipt["round"], 3);
@@ -459,6 +523,11 @@ async fn append_wait_never_matches_a_previous_idle_without_a_started_round() {
     .await;
     assert_eq!(code, ExitCode::from(8u8), "{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
+    assert_json_keys(
+        &receipt,
+        &["outcome", "reason", "requestId", "round", "taskId"],
+        "append --wait timeout",
+    );
     assert_eq!(receipt["outcome"], "timeout", "{out}");
 }
 
@@ -490,6 +559,11 @@ async fn append_wait_refuses_a_round_started_by_a_different_request() {
     .await;
     assert_eq!(code, ExitCode::from(1u8), "{err}");
     let receipt: Value = serde_json::from_str(&out).unwrap();
+    assert_json_keys(
+        &receipt,
+        &["outcome", "reason", "requestId", "round", "taskId"],
+        "append --wait rejected",
+    );
     assert_eq!(receipt["outcome"], "rejected", "{out}");
     assert!(
         receipt["reason"]
