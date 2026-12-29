@@ -72,8 +72,8 @@ export function DocumentHistory({ client, doc, onRestore }: {
         </button>
       </li>)}
     </ol>
-    <div className="drawer-tools">
-      <strong>rev {prior.revision} → rev {doc.revision}</strong>
+    <div className="drawer-tools docs-compare">
+      <strong>r{prior.revision} → r{doc.revision}</strong>
       {onRestore && <Button size="sm" variant="ghost" onClick={() => onRestore(prior.markdown)}>Restore as draft</Button>}
     </div>
     <DocumentDiff key={prior.revision} before={prior.markdown} after={doc.markdown} label="Changes from prior revision to current" />

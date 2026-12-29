@@ -82,8 +82,7 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   await click("Edit");
   const editor = screen.getByRole("textbox", { name: "Edit space:general:board" });
   fireEvent.change(editor, { target: { value: "Operator draft" } });
-  await click("Expand fullscreen");
-  await click("Exit fullscreen");
+  expect(screen.getByRole("region", { name: "Board & Memory" }).contains(editor)).toBe(true);
   await click("Save rev 2");
   const diff = await screen.findByLabelText("Conflict diff against Hub rev 2");
   expect(diff.textContent).toContain("− Concurrent update");
@@ -91,7 +90,7 @@ it("returns from login to a shared board, reviews a conflict and prompt chain, t
   expect(screen.getByDisplayValue("Operator draft")).toBe(editor);
   await click("Discard & reload");
   await screen.findByText("Concurrent update");
-  await click("Close workbench");
+  await click("Back");
 
   await click("Settings and theme");
   fireEvent.click(await screen.findByRole("menuitem", { name: "Prompts" }));

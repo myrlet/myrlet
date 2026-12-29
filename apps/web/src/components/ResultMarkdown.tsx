@@ -11,12 +11,13 @@ import { githubLabel } from "../model/triage";
  * Hub, never a verdict.
  */
 
-import { Children, createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { Children, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, ExternalLink } from "lucide-react";
-import Markdown from "react-markdown";
+import Markdown, { type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 export interface ResultMarkdownProps {
+  readonly documentMode?: boolean;
   readonly markdown: string;
   readonly compactGitHubLinks?: boolean;
   readonly renderText?: (text: string) => ReactNode;
@@ -26,9 +27,9 @@ export interface ResultMarkdownProps {
 
 // Make the rendered column names available beside each value in the narrow layout.
 // The original table, header associations, links and selectable text stay intact.
-function labelWideTable(table: HTMLTableElement | null) {
+function labelWideTable(table: HTMLTableElement | null, minimum = 5) {
   const headers = table?.tHead?.rows[0]?.cells;
-  if (!table || !headers || headers.length < 5) return;
+  if (!table || !headers || headers.length < minimum) return;
   const labels = Array.from(headers, cell => cell.textContent?.trim());
   if (labels.some(label => !label) || table.tHead?.querySelector("a")) return;
   table.classList.add("result-wide-table");
@@ -42,7 +43,7 @@ function prepareTable(table: HTMLTableElement | null) {
   const port = table?.parentElement;
   const first = table?.tHead?.rows[0]?.cells[0];
   if (!table || !port || !first) return;
-  labelWideTable(table);
+  labelWideTable(table, port.closest(".docs-table") ? 4 : 5);
   const updateEdge = () => {
     port.dataset.scrollEnd = String(port.scrollLeft + port.clientWidth >= port.scrollWidth - 2);
   };
@@ -81,10 +82,35 @@ const inlineComponents = {
   h1: inlineElement("h1"), h2: inlineElement("h2"), h3: inlineElement("h3"),
 };
 
-export default function ResultMarkdown({ markdown, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
+function documentHeading(Tag: "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
+  return function Heading({ children, node }: ExtraProps & { children?: ReactNode }) {
+    return <Tag data-source={node?.position?.start.offset} tabIndex={-1}>{children}</Tag>;
+  };
+}
+
+const documentHeadings = {
+  h1: documentHeading("h1"), h2: documentHeading("h2"), h3: documentHeading("h3"),
+  h4: documentHeading("h4"), h5: documentHeading("h5"), h6: documentHeading("h6"),
+};
+
+function DocumentTable({ children }: { children?: ReactNode }) {
+  const [grid, setGrid] = useState(false);
+  return <div className="docs-table" data-grid={grid || undefined}>
+    <button type="button" onClick={() => setGrid(!grid)}>{grid ? "Show cards" : "Show table"}</button>
+    <div className="result-table-scroll">
+      <table ref={prepareTable}>{children}</table>
+    </div>
+  </div>;
+}
+
+export default function ResultMarkdown({ markdown, documentMode, onSections, onCopyText, renderText, compactGitHubLinks }: ResultMarkdownProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (onSections && root.current) {
+      if (documentMode) {
+        onSections(Array.from(root.current.querySelectorAll<HTMLElement>(":scope > [data-source]")));
+        return;
+      }
       const headings = Array.from(root.current.querySelectorAll<HTMLElement>(":scope > :is(h1,h2,h3)"));
       for (const level of ["H1", "H2", "H3"]) {
         const sections = headings.filter(heading => heading.tagName === level && heading.textContent?.trim());
@@ -95,7 +121,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
       }
       onSections([]);
     }
-  }, [markdown, onSections]);
+  }, [markdown, onSections, documentMode]);
   return (
     <div className="result-markdown" ref={root}>
       <TextRenderer.Provider value={renderText}>
@@ -104,7 +130,22 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
         remarkPlugins={[remarkGfm]}
         components={{
           ...(renderText && inlineComponents),
-          pre({ children }) {
+          ...(documentMode && documentHeadings),
+          pre({ children, node }) {
+            if (documentMode && onCopyText) {
+              const code = node?.children[0];
+              const classes = code?.type === "element" ? code.properties.className : null;
+              const lang = Array.isArray(classes) && classes.find(name => String(name).startsWith("language-"));
+              return <div className="docs-code">
+                <div><span>{lang ? String(lang).slice(9) : "Text"}</span>
+                  <button type="button" aria-label="Copy code" onClick={event => {
+                    const text = event.currentTarget.parentElement?.nextElementSibling?.textContent;
+                    if (text) onCopyText("code", text.replace(/\n$/, ""));
+                  }}><Copy size={14} aria-hidden />Copy</button>
+                </div>
+                <pre>{children}</pre>
+              </div>;
+            }
             if (!onCopyText) return <pre>{children}</pre>;
             return (
               <div className="result-code">
@@ -135,7 +176,7 @@ export default function ResultMarkdown({ markdown, onSections, onCopyText, rende
             return <td {...props} data-short={typeof children === "string" && children.length <= 24 || undefined}><span>{children}</span></td>;
           },
           // Keep wide tables inside the reading pane.
-          table({ children }) {
+          table: documentMode ? DocumentTable : function Table({ children }) {
             return (
               <div className="result-table-scroll">
                 <table ref={prepareTable}>{children}</table>

@@ -50,3 +50,67 @@ it("releases the revision request on returning to the reader", async () => {
   expect(screen.queryByText("late history")).toBeNull();
   expect(await screen.findByText("Current")).toBeTruthy();
 });
+
+function renderBoard(markdown: string) {
+  const getDocument = vi.fn(async (id: string) => ({
+    id, markdown: id.endsWith(":board") ? markdown : "Memory text", revision: 2, updatedBy: null, updatedAtMs: null,
+  }));
+  const listDocumentRevisions = vi.fn().mockResolvedValue({ revisions: [] });
+  const client = { getDocument, listDocumentRevisions } as unknown as HubClient;
+  const onClose = vi.fn();
+  const onCopyText = vi.fn();
+  render(<DocumentsModal clientRef={{ current: client }} spaceId="team" workers={[]} canManage
+    onCopyText={onCopyText} onClose={onClose} />);
+  return { onClose, onCopyText, listDocumentRevisions };
+}
+
+it("opens a page, remembers each document and returns via Back", async () => {
+  const { onClose } = renderBoard("Board text");
+  const page = screen.getByRole("region", { name: "Board & Memory" });
+  expect(page.classList.contains("workspace-page")).toBe(true);
+  await screen.findByText("Board text");
+  const board = screen.getByLabelText("space:team:board content");
+  fireEvent.scroll(board, { target: { scrollTop: 240 } });
+  fireEvent.click(screen.getByText("Memory"));
+  await screen.findByText("Memory text");
+  const memory = screen.getByLabelText("space:team:memory content");
+  expect(memory.scrollTop).toBe(0);
+  fireEvent.scroll(memory, { target: { scrollTop: 42 } });
+  fireEvent.click(screen.getByText("Board"));
+  await screen.findByText("Board text");
+  expect(screen.getByLabelText("space:team:board content").scrollTop).toBe(240);
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it("anchors edit to the selected source heading and keeps the selection across preview", async () => {
+  const markdown = "# Title\n\n~~~md\n## Same\n~~~\n\n## Same\n\n## **Same**\nBody";
+  const { listDocumentRevisions } = renderBoard(markdown);
+  const page = screen.getByRole("region", { name: "Board & Memory" });
+  const headings = await screen.findAllByRole("heading", { name: "Same" });
+  fireEvent.click(headings[1]);
+  fireEvent.keyDown(page, { key: "e" });
+  const editor = screen.getByRole<HTMLTextAreaElement>("textbox");
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe(markdown.lastIndexOf("##"));
+  fireEvent.keyDown(editor, { key: "h" });
+  expect(listDocumentRevisions).not.toHaveBeenCalled();
+  editor.setSelectionRange(2, 7);
+  fireEvent.click(screen.getByText("Preview"));
+  fireEvent.click(screen.getByText("Write"));
+  const restored = screen.getByRole<HTMLTextAreaElement>("textbox");
+  expect([restored.selectionStart, restored.selectionEnd]).toEqual([2, 7]);
+  fireEvent.click(screen.getByText("Cancel"));
+  fireEvent.keyDown(page, { key: "h" });
+  expect(await screen.findByText("No prior revisions.")).toBeTruthy();
+});
+
+it("offers language and copy for code and labelled cards only for regular wide tables", async () => {
+  const { onCopyText } = renderBoard("~~~ts\nconst answer = 42;\n~~~\n\nA|B|C|D\n-|-|-|-\n1|2|3|4");
+  await screen.findByText("ts");
+  fireEvent.click(screen.getByLabelText("Copy code"));
+  expect(onCopyText).toHaveBeenCalledWith("code", "const answer = 42;");
+  expect(screen.getByText("4").closest("td")?.dataset.column).toBe("D");
+  fireEvent.click(screen.getByText("Show table"));
+  expect(screen.getByText("Show cards").parentElement?.dataset.grid).toBe("true");
+});
