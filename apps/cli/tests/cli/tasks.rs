@@ -79,6 +79,42 @@ async fn submit_omits_preferred_model_when_the_default_is_selected() {
 }
 
 #[tokio::test]
+async fn submit_json_returns_the_unwrapped_task_receipt_shape() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+
+    let (raw, err) = ok(
+        &[
+            "--json",
+            "submit",
+            "--title",
+            "JSON contract",
+            "--prompt",
+            "Verify the receipt shape.",
+            "--idempotency-key",
+            "submit-json",
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let receipt: Value = serde_json::from_str(&raw).unwrap();
+    assert_json_keys(&receipt, &["id", "ownerWorkerId", "status"], "submit");
+    assert_eq!(receipt["id"], "R1DX502S605EFK24");
+    assert_eq!(receipt["status"], "queued");
+    assert_eq!(receipt["ownerWorkerId"], "0000000000000000");
+    assert!(
+        receipt.get("task").is_none() && receipt.get("eligible").is_none(),
+        "submit prints the unwrapped TaskReceipt: {receipt}"
+    );
+
+    let request = hub.all().pop().unwrap();
+    assert_eq!(request.method, "POST");
+    assert_eq!(request.path, "/v1/tasks");
+    assert_eq!(request.key.as_deref(), Some("submit-json"));
+}
+
+#[tokio::test]
 async fn submit_show_and_update() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;
@@ -179,6 +215,73 @@ async fn submit_show_and_update() {
     assert!(human.contains("ActivityCount: 3"), "{human}");
     let (json_out, _) = ok(&["--json", "show", "R1DX502S605EFK24"], &url).await;
     let show: Value = serde_json::from_str(&json_out).unwrap();
+    assert_json_keys(&show, &["related", "relatedTruncated", "task"], "show");
+    assert_eq!(show["related"], json!([]));
+    assert_eq!(show["relatedTruncated"], false);
+    assert_json_keys(
+        &show["task"],
+        &[
+            "activityCount",
+            "archivedAtMs",
+            "blockedBy",
+            "cancelReason",
+            "cancelState",
+            "claimReleasedAtMs",
+            "claimedAtMs",
+            "claimedWorkerId",
+            "controlAvailable",
+            "createdAtMs",
+            "createdByWorkerId",
+            "deliverable",
+            "depth",
+            "executorKind",
+            "finishedAtMs",
+            "id",
+            "lastRejectedRequestId",
+            "ownerWorkerId",
+            "rootTaskId",
+            "rounds",
+            "run",
+            "slotId",
+            "status",
+            "subtree",
+            "task",
+            "terminalAtMs",
+            "updatedAtMs",
+            "workerOnline",
+        ],
+        "show.task",
+    );
+    assert_json_keys(
+        &show["task"]["task"],
+        &[
+            "clientRef",
+            "dependencies",
+            "execution",
+            "expectedOutput",
+            "externalReferences",
+            "input",
+            "metadata",
+            "parentTaskId",
+            "prompt",
+            "routing",
+            "sourceTaskId",
+            "spaceId",
+            "tags",
+            "title",
+        ],
+        "show.task.task",
+    );
+    assert_json_keys(
+        &show["task"]["deliverable"],
+        &["artifacts", "links", "result"],
+        "show.task.deliverable",
+    );
+    assert_json_keys(
+        &show["task"]["deliverable"]["result"],
+        &["markdown", "recordedAtMs", "sha256"],
+        "show.task.deliverable.result",
+    );
     assert_eq!(show["task"]["claimedWorkerId"], "0000000000000000");
     assert_eq!(show["task"]["deliverable"]["result"]["sha256"], "abc123");
 

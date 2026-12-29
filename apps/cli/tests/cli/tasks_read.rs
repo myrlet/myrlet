@@ -9,6 +9,48 @@ async fn list_import_workers_show_and_watch() {
 
     let (list, _) = ok(&["list", "tasks", "--json"], &url).await;
     let list: Value = serde_json::from_str(&list).unwrap();
+    assert_json_keys(
+        &list,
+        &["nextCursor", "tasks", "totalTasks", "truncated"],
+        "list tasks",
+    );
+    assert_json_keys(
+        &list["tasks"][0],
+        &[
+            "activityCount",
+            "archivedAtMs",
+            "blockedBy",
+            "cancelState",
+            "claimReleasedAtMs",
+            "claimedWorkerId",
+            "controlAvailable",
+            "createdAtMs",
+            "dependencies",
+            "depth",
+            "executorKind",
+            "finishedAtMs",
+            "id",
+            "parentTaskId",
+            "priority",
+            "role",
+            "rootTaskId",
+            "rounds",
+            "slotId",
+            "sourceTaskId",
+            "spaceId",
+            "status",
+            "subtree",
+            "title",
+            "updatedAtMs",
+            "workerOnline",
+        ],
+        "list tasks summary",
+    );
+    assert_eq!(list["totalTasks"], 1);
+    assert_eq!(list["truncated"], false);
+    assert_eq!(list["nextCursor"], Value::Null);
+    assert_eq!(list["tasks"][0]["priority"], "normal");
+    assert_eq!(list["tasks"][0]["role"], Value::Null);
     assert_eq!(list["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(list["tasks"][0]["rounds"]["observed"], 1);
     let (list, _) = ok(&["list", "tasks"], &url).await;
