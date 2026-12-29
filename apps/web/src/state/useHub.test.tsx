@@ -945,6 +945,83 @@ describe("useHub SSE invalidation scope", () => {
     expect(control.task).toHaveBeenCalledTimes(2);
   });
 
+  it("coalesces another Task's Activity burst into at most one Snapshot refresh per second", async () => {
+    await selectTaskForHints();
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    for (let index = 0; index < 25; index += 1) {
+      act(() => {
+        streamHandlers?.onEvent({
+          ...envelope(100 + index, "task.activity"),
+          payload: { taskId: "task-2" },
+        });
+      });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+    }
+
+    // The first burst refreshes at 150 ms, then at most once per second.
+    expect(control.snapshot).toHaveBeenCalledTimes(3);
+    expect(control.task).not.toHaveBeenCalled();
+
+    // The final burst still gets a trailing read so its count settles.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(control.snapshot).toHaveBeenCalledTimes(4);
+    expect(control.task).not.toHaveBeenCalled();
+  });
+
+  it("keeps the selected Task's Activity prompt inside a background throttle window", async () => {
+    await selectTaskForHints();
+    control.snapshot.mockClear();
+    control.task.mockClear();
+
+    await emitEvent({ ...envelope(20, "task.activity"), payload: { taskId: "task-2" } });
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    control.snapshot.mockClear();
+    control.task.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent(envelope(21, "task.activity"));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps lifecycle and terminal transitions prompt inside a background throttle window", async () => {
+    await selectTaskForHints();
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    await emitEvent({ ...envelope(30, "task.activity"), payload: { taskId: "task-2" } });
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    control.snapshot.mockClear();
+    control.task.mockClear();
+    control.tree.mockClear();
+
+    act(() => {
+      streamHandlers?.onEvent({
+        ...envelope(31, "task.lifecycle"),
+        payload: { taskId: "task-2", roundNumber: 1 },
+      });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).not.toHaveBeenCalled();
+
+    control.snapshot.mockClear();
+    act(() => {
+      streamHandlers?.onEvent({ ...envelope(32, "task.finished"), payload: { taskId: "task-2" } });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.task).toHaveBeenCalledTimes(1);
+    expect(control.tree).toHaveBeenCalledTimes(1);
+  });
+
   it("skips a detail hint for another known Task and reads without an ID", async () => {
     await selectTaskForHints();
     control.snapshot.mockClear();
