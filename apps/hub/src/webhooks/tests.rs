@@ -6,6 +6,7 @@ mod configuration;
 mod delivery;
 mod headers;
 mod retries;
+mod selection;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -221,7 +222,19 @@ struct Running {
 }
 
 async fn running(webhooks: Vec<Webhook>, timing: Timing) -> Running {
-    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    running_with_store(
+        webhooks,
+        Arc::new(HubStore::open_in_memory().unwrap()),
+        timing,
+    )
+    .await
+}
+
+async fn running_with_store(
+    webhooks: Vec<Webhook>,
+    store: Arc<HubStore>,
+    timing: Timing,
+) -> Running {
     let webhooks = Arc::new(Webhooks::for_test(
         webhooks,
         store,

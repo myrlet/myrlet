@@ -19,6 +19,8 @@ and managed through the Admin routes (`GET`/`POST /v1/webhooks`, `GET`/`PATCH`/`
 /v1/webhooks/{id}`) or the flat CLI commands (`myrlet list webhooks`, `show webhook:<id>`,
 `create webhook:<id>`, `update webhook:<id>`, `delete webhook:<id>`). A dynamic create, update,
 or delete takes effect immediately in the unified dispatcher without restarting the Hub.
+The dynamic `webhooks` table holds at most 64 rows; creating a 65th entry returns
+`409 WebhookLimitExceeded`, while updates and deletes remain allowed at the cap.
 
 `webhooks` in [`hub/hub.yaml`](storage.md#hubyaml) remains available for immutable /
 infrastructure-as-code deployments. Static entries are read at Hub startup only and are

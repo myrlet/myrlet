@@ -13,6 +13,8 @@ use crate::{EventName, SpaceId, TaskId, WorkerId};
 
 /// Maximum webhook identifier length in characters (`[a-z0-9][a-z0-9._-]*`).
 pub const MAX_WEBHOOK_ID_CHARS: usize = 64;
+/// Maximum outbound webhooks in one static configuration or dynamic `webhooks` table.
+pub const MAX_WEBHOOKS: usize = 64;
 /// Synthetic event name sent only by the explicit Admin connectivity test.
 pub const WEBHOOK_TEST_EVENT: &str = "webhook.test";
 /// Maximum custom static headers accepted on one webhook.

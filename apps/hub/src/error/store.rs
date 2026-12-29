@@ -87,6 +87,11 @@ impl From<StoreError> for ApiError {
                 "WebhookExists",
                 "a webhook with this id already exists",
             ),
+            StoreError::WebhookLimitExceeded => (
+                StatusCode::CONFLICT,
+                "WebhookLimitExceeded",
+                "the Hub already has the maximum number of dynamic webhooks",
+            ),
             StoreError::OwnerTierRequired => {
                 return Self::forbidden(
                     "the owner or admin tier is required for Task management",

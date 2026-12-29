@@ -7,13 +7,14 @@ use protocol::{EventFilter, EventName, SpaceId, TaskId, WorkerId};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::sealed::{open_optional, parse_headers_bytes, SecretRow};
-use super::types::{StoredWebhook, StoredWebhookWithSecrets};
+use super::types::{StoredWebhook, StoredWebhookCandidate, StoredWebhookWithSecrets};
 use crate::error::StoreError;
 use crate::mcp_events_crypto::EventSecretKeyring;
 
 const META_COLUMNS: &str = "id, url, events_json, space_id, task_id, worker_id, enabled, \
      secret_nonce IS NOT NULL, bearer_nonce IS NOT NULL, headers_nonce IS NOT NULL, \
      headers_nonce, headers_ciphertext, created_at_ms, updated_at_ms";
+const CANDIDATE_COLUMNS: &str = "id, events_json, space_id, task_id, worker_id, enabled";
 
 type RawMeta = (
     String,
@@ -38,6 +39,15 @@ type RawWithSecrets = (
     Option<Vec<u8>>,
     Option<Vec<u8>>,
     Option<Vec<u8>>,
+);
+
+type RawCandidate = (
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
 );
 
 fn decode_filter(
@@ -130,7 +140,22 @@ fn decode_meta(
     })
 }
 
+fn decode_candidate(raw: RawCandidate) -> Result<StoredWebhookCandidate, StoreError> {
+    let (id, events_json, space_id, task_id, worker_id, enabled) = raw;
+    let (events, filter) = decode_filter(&events_json, space_id, task_id, worker_id)?;
+    Ok(StoredWebhookCandidate {
+        id,
+        events,
+        filter,
+        enabled: enabled != 0,
+    })
+}
+
 fn read_meta(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawMeta> {
+    row.try_into()
+}
+
+fn read_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawCandidate> {
     row.try_into()
 }
 
@@ -330,17 +355,39 @@ pub(crate) fn get_webhook(
     load_meta(conn, keyring, id)
 }
 
-/// List every dynamic webhook with opened secret material for fan-out.
+/// List every dynamic webhook's match metadata without opening any sealed material.
+pub(crate) fn list_webhook_candidates(
+    conn: &Connection,
+) -> Result<Vec<StoredWebhookCandidate>, StoreError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CANDIDATE_COLUMNS} FROM webhooks ORDER BY id ASC"
+    ))?;
+    let rows = stmt.query_map([], read_candidate)?;
+    let mut candidates = Vec::new();
+    for row in rows {
+        candidates.push(decode_candidate(row?)?);
+    }
+    Ok(candidates)
+}
+
+/// List the named dynamic webhooks with opened secret material for fan-out.
 pub(crate) fn list_webhooks_with_secrets(
     conn: &Connection,
     keyring: &EventSecretKeyring,
+    ids: &[String],
 ) -> Result<Vec<StoredWebhookWithSecrets>, StoreError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = std::iter::repeat_n("?", ids.len())
+        .collect::<Vec<_>>()
+        .join(",");
     let mut stmt = conn.prepare(&format!(
         "SELECT {META_COLUMNS}, secret_nonce, secret_ciphertext, bearer_nonce, \
-         bearer_ciphertext FROM webhooks ORDER BY id ASC"
+         bearer_ciphertext FROM webhooks WHERE id IN ({placeholders}) ORDER BY id ASC"
     ))?;
-    let rows = stmt.query_map([], read_with_secrets_row)?;
-    let mut loaded = Vec::new();
+    let rows = stmt.query_map(rusqlite::params_from_iter(ids), read_with_secrets_row)?;
+    let mut loaded = Vec::with_capacity(ids.len());
     for row in rows {
         loaded.push(decode_with_secrets(row?, keyring, true)?);
     }
@@ -367,7 +414,66 @@ mod tests {
     use crate::webhooks::write::create_webhook;
 
     #[test]
-    fn list_and_single_secret_reads_use_one_statement_for_multiple_webhooks() {
+    fn candidate_listing_reads_only_match_metadata() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let keyring = EventSecretKeyring::ephemeral();
+        for id in ["alpha", "beta"] {
+            create_webhook(
+                &mut conn,
+                &NewWebhook {
+                    id: id.to_owned(),
+                    url: format!("https://hooks.example.test/{id}"),
+                    events: vec![EventName::TaskFailed],
+                    filter: EventFilter::default(),
+                    enabled: true,
+                    secret: Some(b"secret".to_vec()),
+                    bearer_token: Some(b"bearer".to_vec()),
+                    headers: BTreeMap::from([("X-Test".to_owned(), "one".to_owned())]),
+                },
+                &keyring,
+                10,
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE webhooks SET secret_ciphertext = X'00', bearer_ciphertext = X'00', \
+             headers_ciphertext = X'00'",
+            [],
+        )
+        .unwrap();
+        assert!(get_webhook_with_secrets(&conn, "alpha", &keyring).is_err());
+
+        let (candidates, statements) =
+            crate::test_support::count_statements(&conn, list_webhook_candidates).unwrap();
+        assert_eq!(statements, 1);
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|candidate| candidate.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["alpha", "beta"]
+        );
+        for column in [
+            "secret_nonce",
+            "secret_ciphertext",
+            "bearer_nonce",
+            "bearer_ciphertext",
+            "headers_nonce",
+            "headers_ciphertext",
+        ] {
+            let (_, matched) = crate::test_support::count_statements_containing(
+                &conn,
+                column,
+                list_webhook_candidates,
+            )
+            .unwrap();
+            assert_eq!(matched, 0, "candidate selection read {column}");
+        }
+    }
+
+    #[test]
+    fn matched_secret_reads_use_one_statement_for_multiple_webhooks() {
         let mut conn = Connection::open_in_memory().unwrap();
         crate::schema::initialize(&conn, false).unwrap();
         let keyring = EventSecretKeyring::ephemeral();
@@ -412,8 +518,9 @@ mod tests {
             .unwrap();
         }
 
+        let ids = vec!["alpha".to_owned(), "beta".to_owned(), "gamma".to_owned()];
         let (listed, statements) = crate::test_support::count_statements(&conn, |conn| {
-            list_webhooks_with_secrets(conn, &keyring)
+            list_webhooks_with_secrets(conn, &keyring, &ids)
         })
         .unwrap();
         assert_eq!(statements, 1);
@@ -442,6 +549,13 @@ mod tests {
             listed[2].bearer_token.as_deref(),
             Some(b"bearer-gamma".as_slice())
         );
+
+        let (empty, statements) = crate::test_support::count_statements(&conn, |conn| {
+            list_webhooks_with_secrets(conn, &keyring, &[])
+        })
+        .unwrap();
+        assert_eq!(statements, 0);
+        assert!(empty.is_empty());
 
         let (single, statements) = crate::test_support::count_statements(&conn, |conn| {
             get_webhook_with_secrets(conn, "beta", &keyring)
