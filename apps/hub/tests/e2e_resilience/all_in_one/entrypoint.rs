@@ -104,14 +104,14 @@ impl Entrypoint {
     /// Start the entrypoint against `home`, where the bind address already lives in
     /// `hub/hub.yaml` (the Hub's only source) and the test reads the port from `bind`.
     pub(crate) fn start(
-        hub: &Path,
-        worker: &Path,
-        cli: &Path,
+        binaries: (&Path, &Path, &Path),
         home: &Path,
         bind: &str,
         log_path: &Path,
         boundary: Option<&str>,
+        envs: &[(&str, &str)],
     ) -> Self {
+        let (hub, worker, cli) = binaries;
         let port = bind.rsplit(':').next().expect("port");
         let hub_url = format!("http://127.0.0.1:{port}");
         // A fresh local Hub has no Admin credential. The production entrypoint creates one
@@ -161,18 +161,22 @@ impl Entrypoint {
             }
         }
         // The root-only Admin home is under the test's disposable tree, never /var.
-        let child = command
+        command
             .env("MYRLET_HOME", home)
             .env("MYRLET_ADMIN_HOME", &admin_home)
+            .env_remove("MYRLET_ADMIN_TOKEN")
             .env_remove("MYRLET_CREDENTIAL_MODE")
             .env_remove("MYRLET_HUB_URL")
+            .env_remove("MYRLET_HUB_CA_FILE")
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
             .stdout(Stdio::null())
-            .stderr(log)
-            .spawn()
-            .expect("spawn myrlet-start");
+            .stderr(log);
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        let child = command.spawn().expect("spawn myrlet-start");
         Self {
             child: Some(child),
             hub_url,
@@ -496,12 +500,25 @@ impl Fixture {
         log_name: &str,
         boundary: Option<&str>,
     ) -> Entrypoint {
-        let (hub, worker, cli) = binaries;
+        self.start_with_env(binaries, home, bind, log_name, boundary, &[])
+    }
+
+    /// Start the entrypoint with explicit environment overrides after the fixture clears the
+    /// inherited CLI selectors that would otherwise make the tests depend on the caller's env.
+    pub(crate) fn start_with_env(
+        &self,
+        binaries: (&Path, &Path, &Path),
+        home: &Path,
+        bind: &str,
+        log_name: &str,
+        boundary: Option<&str>,
+        envs: &[(&str, &str)],
+    ) -> Entrypoint {
         // The test chooses the port by writing `hub/hub.yaml` before the entrypoint starts;
         // that file is the Hub's only bind-address source, so the entrypoint never has to
         // invent one (and never reads a bind environment variable).
         crate::harness::write_hub_yaml(home, bind.rsplit(':').next().unwrap().parse().unwrap());
-        Entrypoint::start(hub, worker, cli, home, bind, &self.path(log_name), boundary)
+        Entrypoint::start(binaries, home, bind, &self.path(log_name), boundary, envs)
     }
 }
 

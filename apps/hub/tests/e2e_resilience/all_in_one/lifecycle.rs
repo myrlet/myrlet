@@ -2,11 +2,14 @@
 //! unapproved Worker, a separately enrolled Worker staying pending, and restart convergence.
 
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::ensure_private_dir;
 
-use super::entrypoint::{enroll_extra_worker, submit_shell_task, wait_worker_approved, Fixture};
+use super::entrypoint::{
+    enroll_extra_worker, pid_alive, signal_process, submit_shell_task, wait_worker_approved,
+    Fixture,
+};
 use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, free_port, shutdown, start_hub_retrying, ChildGuard,
@@ -424,4 +427,35 @@ async fn generated_configuration_is_owned_by_the_service_identity() {
         );
     }
     entry.stop();
+}
+
+#[tokio::test]
+async fn sigint_stops_both_daemons_and_exits_cleanly() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    let mut entry = fixture.start(&hub_bin, &worker_bin, &cli_bin, &home, &bind, "sigint.log");
+    wait_worker_approved(&entry, &cli_bin, &home, "the local worker approved");
+    let (hub_pid, worker_pid) = entry.daemon_pids(Duration::from_secs(10));
+    let entrypoint_pid = entry.child.as_ref().expect("entrypoint running").id();
+
+    assert!(
+        signal_process(entrypoint_pid, libc::SIGINT),
+        "send SIGINT to the entrypoint"
+    );
+    let status = entry.wait_exit(Duration::from_secs(15));
+    assert!(status.success(), "SIGINT exits cleanly: {status}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while (pid_alive(hub_pid) || pid_alive(worker_pid)) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!pid_alive(hub_pid), "the Hub was stopped and reaped");
+    assert!(!pid_alive(worker_pid), "the Worker was stopped and reaped");
+    assert!(
+        entry.log().contains("shutdown signal received"),
+        "the shutdown trap handled SIGINT: {}",
+        entry.log()
+    );
 }
