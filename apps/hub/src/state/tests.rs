@@ -205,6 +205,7 @@ async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replaceme
     state.unregister_connection(&worker, "current");
     let mut found_offline = false;
     while let Ok(event) = events.try_recv() {
+        let event = event.event();
         if event.kind == "worker.offline" {
             assert_eq!(event.payload["name"], "worker.offline");
             assert_eq!(event.payload["data"]["worker_id"], worker.as_str());
@@ -239,7 +240,8 @@ async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replaceme
     );
     while let Ok(event) = events.try_recv() {
         assert_ne!(
-            event.kind, "worker.offline",
+            event.event().kind,
+            "worker.offline",
             "replacement connection must not emit worker.offline"
         );
     }
@@ -250,7 +252,8 @@ async fn worker_offline_notification_is_emitted_once_and_suppressed_on_replaceme
     state.unregister_connection(&worker, "new");
     while let Ok(event) = events.try_recv() {
         assert_ne!(
-            event.kind, "worker.offline",
+            event.event().kind,
+            "worker.offline",
             "graceful shutdown suppresses worker.offline"
         );
     }

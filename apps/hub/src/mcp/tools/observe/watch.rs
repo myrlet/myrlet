@@ -69,7 +69,7 @@ pub(in crate::mcp::tools) async fn watch_attention(
                     }
                 }
                 received = events.recv() => match received {
-                    Ok(event) if EventName::parse(&event.kind).is_some() => {
+                    Ok(event) if EventName::parse(&event.event().kind).is_some() => {
                         // Coalesce a rapid notification burst so one authoritative poll
                         // observes the whole burst instead of only its first message. The
                         // regular 1-second fallback check bounds the wait.

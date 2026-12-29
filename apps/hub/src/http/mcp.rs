@@ -12,13 +12,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::Stream;
-use protocol::{mcp_notification_frame, HubStreamEvent};
+use protocol::mcp_notification_frame;
 use serde_json::json;
 use tokio::sync::broadcast;
 
 use crate::auth::{extract_bearer, AdminCredential};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
+use crate::event_stream::PublishedEvent;
 use crate::http::{read_bounded_json, run_bounded};
 use crate::state::HubState;
 
@@ -174,7 +175,7 @@ fn mcp_event_stream(
     state: HubState,
     auth: McpStreamAuth,
     interval: Duration,
-    mut receiver: broadcast::Receiver<Arc<HubStreamEvent>>,
+    mut receiver: broadcast::Receiver<Arc<PublishedEvent>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let mut shutdown = state.shutdown_signal();
     async_stream::stream! {
@@ -204,12 +205,13 @@ fn mcp_event_stream(
                     if *shutdown.borrow() {
                         break;
                     }
+                    let event = event.event();
                     if affects_authority(&auth, &event.kind)
                         && (!reauthorize(&state, &auth).await || *shutdown.borrow())
                     {
                         break;
                     }
-                    if let Some(frame) = mcp_notification_frame(&event, resync_required) {
+                    if let Some(frame) = mcp_notification_frame(event, resync_required) {
                         resync_required = false;
                         if let Ok(frame) = Event::default().event("message").json_data(&frame) {
                             yield Ok(frame);
@@ -298,7 +300,7 @@ fn unauthorized(state: &HubState, error: ApiError) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::HubEventEnvelope;
+    use protocol::{HubEventEnvelope, HubStreamEvent};
     use serde_json::Value;
 
     fn stream_event(kind: &str, payload: Value) -> HubStreamEvent {

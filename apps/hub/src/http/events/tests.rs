@@ -196,6 +196,93 @@ async fn lagged_readers_disconnect_instead_of_accumulating_history() {
     assert!(stream.next().await.is_none());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscribers_receive_identical_wire_frames_in_order() {
+    let (state, worker_id) = test_state();
+    let auth = owner(&state, &worker_id).await;
+    let first = event_stream(
+        state.clone(),
+        auth.clone(),
+        Duration::from_secs(60),
+        StreamStart::Live(state.events.subscribe()),
+    )
+    .take(2);
+    let second = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(60),
+        StreamStart::Live(state.events.subscribe()),
+    )
+    .take(2);
+
+    for (created_at_ms, task_id) in [(10, "first"), (20, "second")] {
+        state.events.publish(protocol::HubEventEnvelope {
+            kind: "task.updated".into(),
+            created_at_ms,
+            payload: serde_json::json!({
+                "taskId": task_id,
+                "message": "line\n\"quoted\" café",
+            }),
+        });
+    }
+
+    let first_response = Sse::new(first).into_response();
+    let first_bytes = axum::body::to_bytes(first_response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let second_response = Sse::new(second).into_response();
+    let second_bytes = axum::body::to_bytes(second_response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(first_bytes, second_bytes);
+
+    let text = std::str::from_utf8(&first_bytes).unwrap();
+    let data: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .collect();
+    assert_eq!(data.len(), 2);
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("event: "))
+            .collect::<Vec<_>>(),
+        vec!["event: task.updated", "event: task.updated"]
+    );
+
+    let events: Vec<protocol::HubStreamEvent> = data
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event_seq)
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.created_at_ms)
+            .collect::<Vec<_>>(),
+        vec![10, 20]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.payload["taskId"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["first", "second"]
+    );
+    assert_eq!(events[0].payload["message"], "line\n\"quoted\" café");
+    assert!(events
+        .iter()
+        .all(|event| event.epoch_id == events[0].epoch_id));
+    for (line, event) in data.iter().zip(&events) {
+        assert_eq!(*line, serde_json::to_string(event).unwrap());
+    }
+}
+
 #[test]
 fn task_and_telemetry_hints_do_not_trigger_a_credential_read() {
     let worker_id = WorkerId::new("0000000000000000").unwrap();
