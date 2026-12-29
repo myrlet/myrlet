@@ -168,6 +168,35 @@ export function computeAtlasEdges(
     statusById.set(task.id, task.status);
   }
 
+  // Build once, only for routes that need obstacles. Even positions without
+  // a visible task occupy space. Their fallback height is the standard card.
+  let obstacles: (AtlasPosition & { id: string; bottom: number })[] | undefined;
+  let maxHeight = 0;
+  function cardsByTop() {
+    if (!obstacles) {
+      obstacles = [];
+      for (const [id, { x, y }] of positions) {
+        const status = statusById.get(id);
+        const height = status ? heightFor(status) : NODE_HEIGHT;
+        maxHeight = Math.max(maxHeight, height);
+        obstacles.push({ id, x, y, bottom: y + height });
+      }
+      obstacles.sort((a, b) => a.y - b.y);
+    }
+    return obstacles;
+  }
+
+  function lastCardAbove(y: number) {
+    const cards = cardsByTop();
+    let low = 0, high = cards.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (cards[mid].y < y) low = mid + 1;
+      else high = mid;
+    }
+    return low - 1;
+  }
+
   const hasInterveningCard = (
     sourceId: string,
     targetId: string,
@@ -178,14 +207,12 @@ export function computeAtlasEdges(
     const top = source.y + sourceHeight + 4;
     const bottom = target.y - 5;
     if (bottom <= top) return false;
-    for (const [id, pos] of positions) {
-      if (id === sourceId || id === targetId) continue;
-      if (Math.abs(pos.x - source.x) >= cardWidth * 0.8) continue;
-      const status = statusById.get(id);
-      const height = status ? heightFor(status) : NODE_HEIGHT;
-      if (pos.y + height > top && pos.y < bottom) {
-        return true;
-      }
+    const cards = cardsByTop();
+    for (let i = lastCardAbove(bottom); i >= 0; i--) {
+      const card = cards[i];
+      if (card.y + maxHeight <= top) break;
+      if (card.id === sourceId || card.id === targetId) continue;
+      if (Math.abs(card.x - source.x) < cardWidth * 0.8 && card.bottom > top) return true;
     }
     return false;
   };
@@ -205,12 +232,14 @@ export function computeAtlasEdges(
     const left = Math.min(sourceX, targetX);
     const right = Math.max(sourceX, targetX);
     let ceiling = upperBottom;
-    for (const [id, pos] of positions) {
-      if (pos.x >= right || pos.x + cardWidth <= left || pos.y >= lower.y) continue;
+    const cards = cardsByTop();
+    for (let i = lastCardAbove(lower.y); i >= 0; i--) {
+      const card = cards[i];
+      if (card.y <= upper.y && card.y + maxHeight <= ceiling) break;
+      if (card.x >= right || card.x + cardWidth <= left) continue;
       // An intervening row or manually offset card interrupts this corridor.
-      if (pos.y > upper.y) return null;
-      const status = statusById.get(id);
-      ceiling = Math.max(ceiling, pos.y + (status ? heightFor(status) : NODE_HEIGHT));
+      if (card.y > upper.y) return null;
+      ceiling = Math.max(ceiling, card.bottom);
     }
     if (ceiling >= lower.y) return null;
     const sourceY = down ? upperBottom + 5 : lower.y - 5;
@@ -233,22 +262,22 @@ export function computeAtlasEdges(
     const targetX = target.x - 5;
     const sourceY = source.y + sourceHeight / 2;
     const targetY = target.y + targetHeight / 2;
-    const obstacles: { top: number; bottom: number }[] = [];
-    for (const [id, pos] of positions) {
-      if (pos.x >= targetX || pos.x + cardWidth <= sourceX) continue;
-      const status = statusById.get(id);
-      obstacles.push({ top: pos.y - 10, bottom: pos.y + (status ? heightFor(status) : NODE_HEIGHT) + 10 });
-    }
-    if (!obstacles.length) return null;
+    const cards = cardsByTop();
+    const crosses = (x: number) => x < targetX && x + cardWidth > sourceX;
+    let found = false;
     let above = sourceY;
     let below = sourceY;
-    obstacles.sort((a, b) => a.top - b.top);
-    for (const { top, bottom } of obstacles) {
-      if (top < below && below < bottom) below = bottom;
+    for (const card of cards) {
+      if (!crosses(card.x)) continue;
+      found = true;
+      if (card.y - 10 >= below) break;
+      if (below < card.bottom + 10) below = card.bottom + 10;
     }
-    for (let i = obstacles.length - 1; i >= 0; i--) {
-      const { top, bottom } = obstacles[i];
-      if (top < above && above < bottom) above = top;
+    if (!found) return null;
+    for (let i = cards.length - 1; i >= 0; i--) {
+      const card = cards[i];
+      if (card.y + maxHeight + 10 <= above) break;
+      if (crosses(card.x) && card.y - 10 < above && above < card.bottom + 10) above = card.y - 10;
     }
     const y = Math.abs(targetY - above) < Math.abs(targetY - below) ? above : below;
     const x1 = sourceX + 26;

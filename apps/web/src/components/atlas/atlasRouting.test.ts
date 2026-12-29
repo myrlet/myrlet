@@ -32,3 +32,18 @@ it("walks all descendant levels without including a sibling when focused below t
   expect([...computeConnectedSubgraph("root", edges).nodeIds]).toEqual(["root", "a", "b", "c", "d"]);
   expect([...computeConnectedSubgraph("a", edges).nodeIds]).toEqual(["a", "root", "c", "d"]);
 });
+
+it("checks tall obstacles above the gap and excludes cards touching either boundary", () => {
+  const tasks = [makeSnapshot("source", { status: "running" }),
+    makeSnapshot("target", { parentTaskId: "source" })];
+  const positions = new Map([
+    ["target", { x: 0, y: 400 }],
+    ["lower", { x: 0, y: 395 }],
+    ["source", { x: 0, y: 0 }],
+    ["upper", { x: 0, y: -28 }],
+  ]);
+  // The fallback card ends exactly at 160 + 4 until it moves down a pixel.
+  expect(computeAtlasEdges(tasks, positions)[0].sourceY).toBe(165);
+  positions.set("upper", { x: 0, y: -27 });
+  expect(computeAtlasEdges(tasks, positions)[0].sourceY).toBe(80);
+});

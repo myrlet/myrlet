@@ -92,6 +92,14 @@ function reducedMotion(): boolean {
   );
 }
 
+// Commands read the live stage even before ResizeObserver fires. A hidden
+// stage cannot supply an anchor for a camera move.
+function stageSize(element: HTMLElement | null): AtlasViewportSize | null {
+  if (!element) return null;
+  const { clientWidth: width, clientHeight: height } = element;
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
 export function useStageSize(stageRef: RefObject<HTMLElement | null>, textProbe: RefObject<HTMLElement | null>) {
   const [enlargedText, setEnlargedText] = useState(false);
   const [viewport, setViewport] = useState<AtlasViewportSize>({ width: 0, height: 0 });
@@ -200,45 +208,33 @@ export function useAtlasViewport({
   );
 
   const fit = useCallback((animate = true) => {
-    const element = stageRef.current;
-    if (!element || bounds === null) return;
-    const width = element.clientWidth;
-    const height = element.clientHeight;
-    if (width <= 0 || height <= 0) return;
-    /* Fit re-establishes the automatic frame, so later stage resizes keep
-       following instead of freezing the board at this width. */
-    framedSizeRef.current = { width, height };
+    const size = stageSize(stageRef.current);
+    if (!size || !bounds) return;
+    framedSizeRef.current = size;
     if (animate) animateCamera();
     else cancelCameraAnimation();
-    setCamera({ view: fitWholeAtlas(width, height, bounds), framing: "fit" });
+    setCamera({ view: fitWholeAtlas(size.width, size.height, bounds), framing: "fit" });
   }, [animateCamera, bounds, cancelCameraAnimation, stageRef]);
 
   const focusSelected = useCallback(() => {
-    const element = stageRef.current;
-    if (!element || selectedTaskId === null) return;
+    if (selectedTaskId === null) return;
     const position = positions.get(selectedTaskId);
-    if (!position) return;
-    const width = element.clientWidth;
-    const height = element.clientHeight;
-    // A hidden board has no geometry; centering against zero would write a
-    // meaningless camera that is still in effect when the Board is shown.
-    if (width <= 0 || height <= 0) return;
+    const size = stageSize(stageRef.current);
+    if (!position || !size) return;
     setView(previous => centerOnWorldPoint(
       previous,
       position.x + cardWidthFor(metrics, selectedTaskId) / 2,
       position.y + metrics.standardHeight / 2,
-      width,
-      height,
+      size.width,
+      size.height,
     ), true);
   }, [metrics, positions, selectedTaskId, setView, stageRef]);
 
   /** Zoom around the usable viewport safe-area center; `resolve` receives current scale. */
   const zoomTo = useCallback(
     (resolve: (scale: number) => number) => {
-      const element = stageRef.current;
-      if (!element) return;
-      const size = { width: element.clientWidth, height: element.clientHeight };
-      if (!size.width || !size.height) return;
+      const size = stageSize(stageRef.current);
+      if (!size) return;
       const anchor = safeAreaCenter(size);
       setView(previous => scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)), true);
     },
@@ -254,13 +250,10 @@ export function useAtlasViewport({
    */
   const flyTo = useCallback(
     (worldX: number, worldY: number, targetScale?: number) => {
-      const element = stageRef.current;
-      if (!element) return;
-      const width = element.clientWidth;
-      const height = element.clientHeight;
-      if (width <= 0 || height <= 0) return;
+      const size = stageSize(stageRef.current);
+      if (!size) return;
       setView(previous => centerOnWorldPoint(
-        { ...previous, scale: Math.min(MAX_SCALE, targetScale ?? previous.scale) }, worldX, worldY, width, height,
+        { ...previous, scale: Math.min(MAX_SCALE, targetScale ?? previous.scale) }, worldX, worldY, size.width, size.height,
       ), true);
     },
     [setView, stageRef],
@@ -313,7 +306,7 @@ export function useAtlasViewport({
     const countChanged = !!metrics.widths && framedTileCount.current !== positions.size;
     framedTileCount.current = positions.size;
     if (previous?.width === width && previous.height === height && (!countChanged || framing === "manual")) return;
-    framedSizeRef.current = { width, height };
+    framedSizeRef.current = viewport;
     const last = camera?.current;
     if (!previous && last?.scope === scopeKey && last.width === width && last.height === height) {
       setCamera({ view: clampViewToBounds(last.view, bounds, viewport), framing: "manual" });

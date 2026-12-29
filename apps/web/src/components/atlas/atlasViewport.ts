@@ -270,22 +270,17 @@ export function clampViewToBounds(
   viewport: AtlasViewportSize,
   clearance: number = ATLAS_EDGE_CLEARANCE,
 ): AtlasView {
-  const left = view.panX + bounds.minX * view.scale;
-  const top = view.panY + bounds.minY * view.scale;
-  const right = left + bounds.width * view.scale;
-  const bottom = top + bounds.height * view.scale;
-  let panX = view.panX;
-  let panY = view.panY;
-  if (right < clearance) {
-    panX += clearance - right;
-  } else if (left > viewport.width - clearance) {
-    panX -= left - (viewport.width - clearance);
+  // Clamp in stage pixels. When the stage is smaller than both clearances,
+  // the trailing edge still gets the first correction.
+  function clampAxis(pan: number, min: number, extent: number, size: number) {
+    const start = pan + min * view.scale;
+    const end = start + extent * view.scale;
+    if (end < clearance) return pan + (clearance - end);
+    if (start > size - clearance) return pan - (start - (size - clearance));
+    return pan;
   }
-  if (bottom < clearance) {
-    panY += clearance - bottom;
-  } else if (top > viewport.height - clearance) {
-    panY -= top - (viewport.height - clearance);
-  }
+  const panX = clampAxis(view.panX, bounds.minX, bounds.width, viewport.width);
+  const panY = clampAxis(view.panY, bounds.minY, bounds.height, viewport.height);
   return panX === view.panX && panY === view.panY ? view : { ...view, panX, panY };
 }
 
@@ -297,15 +292,13 @@ export function settleOffset(base: AtlasPosition, offset: AtlasPosition): AtlasP
   return { x: snapToStep(base.x + offset.x) - base.x, y: snapToStep(base.y + offset.y) - base.y };
 }
 
+const minimapArea = {
+  width: MINIMAP_WIDTH - MINIMAP_PADDING * 2,
+  height: MINIMAP_HEIGHT - MINIMAP_PADDING * 2,
+};
+
 export const minimapScaleFor = (bounds: AtlasFramingBounds): number =>
-  Math.max(
-    0.0001,
-    Math.min(
-      (MINIMAP_WIDTH - MINIMAP_PADDING * 2) / Math.max(1, bounds.width),
-      (MINIMAP_HEIGHT - MINIMAP_PADDING * 2) / Math.max(1, bounds.height),
-      1,
-    ),
-  );
+  Math.max(0.0001, atlasFitScale(minimapArea, bounds.width, bounds.height));
 
 /** World rectangle currently visible through the stage viewport. */
 export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize, rightInset = 0): {
@@ -322,11 +315,12 @@ export function visibleWorldRect(view: AtlasView, viewport: AtlasViewportSize, r
   };
 }
 
-function minimapOrigin(bounds: AtlasFramingBounds, scale: number): AtlasPosition {
-  return {
-    x: (MINIMAP_WIDTH - bounds.width * scale) / 2,
-    y: (MINIMAP_HEIGHT - bounds.height * scale) / 2,
-  };
+function minimapOffset(size: number, extent: number, scale: number) {
+  return (size - extent * scale) / 2;
+}
+
+function minimapCoordinate(value: number, min: number, origin: number, scale: number) {
+  return origin + (value - min) * scale;
 }
 
 /** Map a world point into minimap-local pixels, inside the padded body. */
@@ -335,10 +329,9 @@ export function minimapPointFor(
   minimapScale: number,
   point: AtlasPosition,
 ): AtlasPosition {
-  const origin = minimapOrigin(bounds, minimapScale);
   return {
-    x: origin.x + (point.x - bounds.minX) * minimapScale,
-    y: origin.y + (point.y - bounds.minY) * minimapScale,
+    x: minimapCoordinate(point.x, bounds.minX, minimapOffset(MINIMAP_WIDTH, bounds.width, minimapScale), minimapScale),
+    y: minimapCoordinate(point.y, bounds.minY, minimapOffset(MINIMAP_HEIGHT, bounds.height, minimapScale), minimapScale),
   };
 }
 
@@ -351,20 +344,16 @@ export function minimapRectFor(
   minimapScale: number,
   worldRect: { x: number; y: number; width: number; height: number },
 ): { left: number; top: number; width: number; height: number } {
-  const origin = minimapOrigin(bounds, minimapScale);
-  const min = MINIMAP_PADDING;
+  const originX = minimapOffset(MINIMAP_WIDTH, bounds.width, minimapScale);
+  const originY = minimapOffset(MINIMAP_HEIGHT, bounds.height, minimapScale);
   const maxX = MINIMAP_WIDTH - MINIMAP_PADDING;
   const maxY = MINIMAP_HEIGHT - MINIMAP_PADDING;
-  const left = Math.max(min, Math.min(maxX - 2, origin.x + (worldRect.x - bounds.minX) * minimapScale));
-  const top = Math.max(min, Math.min(maxY - 2, origin.y + (worldRect.y - bounds.minY) * minimapScale));
-  const right = Math.max(
-    left,
-    Math.min(maxX, origin.x + (worldRect.x + worldRect.width - bounds.minX) * minimapScale),
-  );
-  const bottom = Math.max(
-    top,
-    Math.min(maxY, origin.y + (worldRect.y + worldRect.height - bounds.minY) * minimapScale),
-  );
+  const x = minimapCoordinate(worldRect.x, bounds.minX, originX, minimapScale);
+  const y = minimapCoordinate(worldRect.y, bounds.minY, originY, minimapScale);
+  const left = Math.max(MINIMAP_PADDING, Math.min(maxX - 2, x));
+  const top = Math.max(MINIMAP_PADDING, Math.min(maxY - 2, y));
+  const right = Math.min(maxX, minimapCoordinate(worldRect.x + worldRect.width, bounds.minX, originX, minimapScale));
+  const bottom = Math.min(maxY, minimapCoordinate(worldRect.y + worldRect.height, bounds.minY, originY, minimapScale));
   return { left, top, width: Math.max(2, right - left), height: Math.max(2, bottom - top) };
 }
 
@@ -375,9 +364,8 @@ export function worldPointFromMinimap(
   localX: number,
   localY: number,
 ): AtlasPosition {
-  const origin = minimapOrigin(bounds, minimapScale);
   return {
-    x: bounds.minX + (localX - origin.x) / minimapScale,
-    y: bounds.minY + (localY - origin.y) / minimapScale,
+    x: bounds.minX + (localX - minimapOffset(MINIMAP_WIDTH, bounds.width, minimapScale)) / minimapScale,
+    y: bounds.minY + (localY - minimapOffset(MINIMAP_HEIGHT, bounds.height, minimapScale)) / minimapScale,
   };
 }

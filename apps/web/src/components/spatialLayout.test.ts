@@ -26,6 +26,7 @@ import {
   minimapPointFor, minimapRectFor, minimapScaleFor, worldPointFromMinimap,
   MIN_SCALE,
   clampViewToBounds,
+  scaleAroundPoint,
   fitWholeAtlas,
   initialAtlasView,
   standaloneColumnsFor,
@@ -334,6 +335,19 @@ describe("initialAtlasView readable first frame", () => {
     expect(view.panY + (focus.y + NODE_HEIGHT) * view.scale).toBeLessThan(397 - 62);
     expect(fitWholeAtlas(1366, 397, large).scale).toBeLessThan(view.scale);
   });
+});
+
+it("preserves the pointer anchor and the zoom floor after a tiny Fit", () => {
+  const view = { panX: -12, panY: 8, scale: 0.03125 };
+  expect(scaleAroundPoint(view, 20, 24, 0.01)).toBe(view);
+  expect(scaleAroundPoint(view, 20, 24, 0.125)).toEqual({ panX: -108, panY: -40, scale: 0.125 });
+});
+
+it("clamps both axes in stage pixels even when the stage is smaller than the clearance", () => {
+  const view = { panX: 0, panY: 0, scale: 0.5 };
+  const bounds = { minX: 4, minY: 60, width: 10, height: 10 };
+  expect(clampViewToBounds(view, bounds, { width: 10, height: 10 }))
+    .toEqual({ panX: 13, panY: -40, scale: 0.5 });
 });
 
 describe("clampViewToBounds", () => {
