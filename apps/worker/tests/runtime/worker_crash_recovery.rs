@@ -112,7 +112,7 @@ fn seed_pending_activity_task(home: &MyrletHome) -> std::path::PathBuf {
         r#"{"type":"result","subtype":"success","is_error":false,"session_id":"session-a"}"#,
         "\n",
     );
-    std::fs::write(&events_path, events).expect("events");
+    protocol::write_private_file_atomic(&events_path, events.as_bytes()).expect("events");
     let mut record = LocalTaskRecord::new(
         TaskId::new(ACTIVITY_TASK).unwrap(),
         SlotId::new("slot-1"),

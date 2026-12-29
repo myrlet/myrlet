@@ -328,13 +328,16 @@ mod tests {
     /// directory while final Activity reporting is still pending.
     #[tokio::test]
     async fn a_task_with_pending_activity_is_not_ready_to_prune() {
+        use std::os::unix::fs::PermissionsExt;
+
         let registry = ActiveTaskRegistry::default();
         let entry = registry.entry(&TaskId::new("VDEF9MW1430B91M0").unwrap());
         let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.path().join("events.jsonl");
-        std::fs::write(
+        protocol::write_private_file_atomic(
             &path,
-            "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n",
+            b"{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n",
         )
         .unwrap();
         let mut tracker = ActivityTracker::new(

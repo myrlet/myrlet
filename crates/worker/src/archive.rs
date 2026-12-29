@@ -4,7 +4,6 @@
 //! unknown event types, and a final line without a newline. The gzip header is the default
 //! (zero mtime), so a retry produces the same whole object.
 
-use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -34,7 +33,7 @@ pub fn compress_events(path: &Path) -> std::io::Result<CompressedArchive> {
     let mut hasher = Sha256::new();
     let mut raw_length = 0u64;
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    match File::open(path) {
+    match crate::private_file::open_private_readonly(path) {
         Ok(mut file) => {
             // Check the size first so a huge stdout is refused before it is read.
             if file.metadata()?.len() > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
@@ -82,6 +81,14 @@ mod tests {
     use super::*;
     use flate2::read::GzDecoder;
 
+    fn private_tempdir() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        directory
+    }
+
     fn decompress(bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         GzDecoder::new(bytes).read_to_end(&mut out).unwrap();
@@ -90,10 +97,10 @@ mod tests {
 
     #[test]
     fn exact_bytes_round_trip_including_malformed_and_unterminated_lines() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let raw = b"{\"type\":\"unknown\",\"nested\":{\"a\":1}}\r\nnot json\n{\"type\":\"result\"}";
-        std::fs::write(&path, raw).unwrap();
+        protocol::write_private_file_atomic(&path, raw).unwrap();
         let archive = compress_events(&path).unwrap();
         assert_eq!(archive.raw_length, raw.len() as u64);
         assert_eq!(archive.raw_sha256, protocol::sha256_hex(raw));
@@ -102,7 +109,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_an_empty_archive_and_recompresses_deterministically() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("missing.jsonl");
         let first = compress_events(&path).unwrap();
         let second = compress_events(&path).unwrap();
@@ -114,9 +121,16 @@ mod tests {
 
     #[test]
     fn an_oversized_harness_stdout_is_refused_without_truncating_the_file() {
-        let dir = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
-        let file = File::create(&path).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
         file.set_len(MAX_ARCHIVE_UNCOMPRESSED_BYTES + 1).unwrap();
         drop(file);
         let error = compress_events(&path).expect_err("oversized stdout is refused");
@@ -154,10 +168,10 @@ mod tests {
             "not json\n",
             "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[]}}",
         );
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         for (name, raw) in [("claude", claude), ("codex", codex), ("pi", pi)] {
             let path = dir.path().join(format!("{name}.jsonl"));
-            std::fs::write(&path, raw).unwrap();
+            protocol::write_private_file_atomic(&path, raw.as_bytes()).unwrap();
             let archive = compress_events(&path).unwrap();
             assert_eq!(archive.raw_length, raw.len() as u64, "{name} length");
             assert_eq!(
@@ -171,5 +185,53 @@ mod tests {
                 "{name} bytes"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_events_are_not_followed_to_a_sibling() {
+        use std::os::unix::fs::symlink;
+
+        let dir = private_tempdir();
+        let sibling = dir.path().join("sibling.jsonl");
+        let events = dir.path().join("events.jsonl");
+        protocol::write_private_file_atomic(&sibling, b"sibling bytes\n").unwrap();
+        symlink(&sibling, &events).unwrap();
+
+        assert!(compress_events(&events).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_events_are_rejected_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::sync::mpsc;
+
+        let dir = private_tempdir();
+        let path = dir.path().join("events.jsonl");
+        let path_c = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+        assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+
+        let (sender, receiver) = mpsc::channel();
+        let reader_path = path.clone();
+        let reader = std::thread::spawn(move || {
+            let _ = sender.send(compress_events(&reader_path));
+        });
+        let result = receiver
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap_or_else(|_| {
+                // Release a regression that opened the FIFO before failing this test.
+                let _writer = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&path);
+                panic!("compress_events blocked on a FIFO");
+            });
+        reader.join().unwrap();
+
+        assert!(result.is_err());
     }
 }

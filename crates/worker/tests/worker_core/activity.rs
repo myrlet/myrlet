@@ -6,24 +6,38 @@ use execution::{ActivityCheckpoint, ActivityTailer, HarnessKind};
 use protocol::ActivityData;
 use serde_json::json;
 
+fn private_tempdir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    temp
+}
+
 fn append_events(path: &std::path::Path, value: &serde_json::Value) {
+    use std::os::unix::fs::OpenOptionsExt;
+
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
         .open(path)
         .unwrap();
     writeln!(file, "{value}").unwrap();
 }
 
+fn write_events(path: &std::path::Path, bytes: impl AsRef<[u8]>) {
+    protocol::write_private_file_atomic(path, bytes.as_ref()).unwrap();
+}
+
 #[test]
 fn activity_tailer_resumes_from_a_persisted_offset() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_tempdir();
     let events = temp.path().join("events.jsonl");
-    std::fs::write(
+    write_events(
         &events,
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n",
-    )
-    .unwrap();
+    );
     let mut tailer = ActivityTailer::new(HarnessKind::Claude, ActivityCheckpoint::fresh());
     let first = tailer.poll(&events);
     assert_eq!(first.items.len(), 1);
@@ -38,7 +52,7 @@ fn activity_tailer_resumes_from_a_persisted_offset() {
 
 #[test]
 fn restored_codex_tailer_keeps_missing_and_unknown_turn_observations_ungrouped() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_tempdir();
     let events = temp.path().join("events.jsonl");
     let mut tailer = ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh());
     append_events(
@@ -130,7 +144,7 @@ fn restored_codex_tailer_keeps_missing_and_unknown_turn_observations_ungrouped()
 
 #[test]
 fn restored_codex_tailer_rejects_stale_turn_starts_and_responses() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_tempdir();
     let events = temp.path().join("events.jsonl");
     let checkpoint = ActivityCheckpoint {
         facts: execution::RunFacts {
@@ -195,7 +209,7 @@ fn restored_codex_tailer_rejects_stale_turn_starts_and_responses() {
 
 #[test]
 fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_tempdir();
     let events = temp.path().join("events.jsonl");
     let checkpoint = ActivityCheckpoint {
         facts: execution::RunFacts {
@@ -258,7 +272,7 @@ fn restored_codex_tailer_ignores_a_duplicate_completion_of_a_finished_turn() {
 
 #[test]
 fn empty_reasoning_creates_no_activity_rows_while_summaries_are_kept() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_tempdir();
 
     let pi_events = temp.path().join("pi.jsonl");
     let mut pi_tailer = ActivityTailer::new(HarnessKind::Pi, ActivityCheckpoint::fresh());

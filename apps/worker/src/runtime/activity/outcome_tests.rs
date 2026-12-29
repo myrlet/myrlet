@@ -2,10 +2,19 @@ use super::*;
 use execution::HarnessKind;
 use protocol::{CancelState, RunEndOutcome, TaskId};
 
-fn tracker_with(kind: HarnessKind, events: &str) -> ActivityTracker {
+fn private_tempdir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
     let directory = tempfile::tempdir().expect("temp dir");
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("private temp dir");
+    directory
+}
+
+fn tracker_with(kind: HarnessKind, events: &str) -> ActivityTracker {
+    let directory = private_tempdir();
     let path = directory.path().join("events.jsonl");
-    std::fs::write(&path, events).expect("events");
+    protocol::write_private_file_atomic(&path, events.as_bytes()).expect("events");
     let mut tracker =
         ActivityTracker::new(ActivityTailer::new(kind, ActivityCheckpoint::fresh()), path);
     let _ = tracker.refresh(true);
@@ -35,9 +44,9 @@ const CODEX_FAILED: &str = concat!(
 
 #[test]
 fn an_unread_final_suffix_cannot_publish_an_earlier_turn_as_final() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir();
     let path = dir.path().join("events.jsonl");
-    std::fs::write(&path, CODEX_FAILED).unwrap();
+    protocol::write_private_file_atomic(&path, CODEX_FAILED.as_bytes()).unwrap();
     let mut tracker = ActivityTracker::new(
         ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh()),
         path.clone(),
@@ -57,7 +66,7 @@ fn an_unread_final_suffix_cannot_publish_an_earlier_turn_as_final() {
     let _ = tracker.refresh(true);
     assert!(tracker.run_record(&record(true)).end_outcome.is_none());
     assert!(!tracker.is_drained());
-    std::fs::write(&path, CODEX_FAILED).unwrap();
+    protocol::write_private_file_atomic(&path, CODEX_FAILED.as_bytes()).unwrap();
     let _ = tracker.refresh(true);
     assert_eq!(
         tracker.run_record(&record(true)).end_outcome,
