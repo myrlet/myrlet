@@ -87,9 +87,10 @@ impl HubAdmin {
     }
 }
 
-/// Reject an empty or oversized identifier before it is interpolated into a path.
+/// Reject an empty, dot-segment, or oversized identifier before it is interpolated into a path.
 fn encode_segment(raw: &str) -> Result<String, ClientError> {
     if raw.is_empty()
+        || matches!(raw, "." | "..")
         || raw.len() > 128
         || !raw
             .bytes()
