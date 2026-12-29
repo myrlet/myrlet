@@ -102,6 +102,7 @@ impl crate::HubStore {
                 StoreError::internal("a backup requires a file-backed Hub database")
             })?;
             let output = std::path::PathBuf::from(output);
+            let _backup = self.backup_gate.read().await;
             let summary = tokio::task::spawn_blocking(move || {
                 crate::backup::create_backup(&hub_dir, &output, now_ms)
             })
