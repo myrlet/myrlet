@@ -16,5 +16,6 @@ pub use claim::ClaimFixture;
 pub use frames::*;
 pub use scenarios::*;
 pub use server::{
-    ActivityCommit, ArtifactUpload, DelayedArtifactReply, DeliverableMode, Report, StubHub,
+    ActivityCommit, ArtifactUpload, DelayedArtifactReply, DeliverableMode, LifecycleAttempt,
+    Report, StubHub,
 };

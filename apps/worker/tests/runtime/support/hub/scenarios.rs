@@ -169,6 +169,16 @@ pub async fn start_with_failing_lifecycle() -> StubHub {
     .await
 }
 
+/// Accept the first lifecycle report, lose its acknowledgement, and answer an exact retry
+/// with `duplicate: true`.
+pub async fn start_with_lost_first_lifecycle_reply() -> StubHub {
+    launch(Options {
+        lose_first_lifecycle_reply: true,
+        ..Options::default()
+    })
+    .await
+}
+
 /// Hold one claim response until the test releases it.
 pub async fn start_with_held_claim() -> StubHub {
     let gate = Arc::new(tokio::sync::Notify::new());

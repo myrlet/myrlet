@@ -151,6 +151,17 @@ pub(super) async fn claim(
             })),
         );
     }
+    if state
+        .refused_claims
+        .lock()
+        .unwrap()
+        .contains(body.task_id.as_str())
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "AlreadyClaimed", "message": "another worker holds it" })),
+        );
+    }
     if state.claim_refused {
         return (
             StatusCode::CONFLICT,
