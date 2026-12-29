@@ -95,18 +95,19 @@ async fn run(
     let mut chunk = vec![0_u8; 64 * 1024];
     let mut window = 0;
     let mut idle_poll = IdlePoll::new();
+    let mut phase_closed = false;
     while !tx.is_closed() {
         let read = file.read(&mut chunk).await?;
         if read == 0 {
-            if phase_ended(&phase) {
+            if phase_closed || phase_ended(&phase) {
                 return Ok(());
             }
             tokio::select! {
                 () = tokio::time::sleep(idle_poll.current()) => idle_poll.advance(),
                 () = tx.closed() => return Ok(()),
                 changed = phase.changed() => {
-                    if changed.is_err() || phase_ended(&phase) {
-                        return Ok(());
+                    if changed.is_err() {
+                        phase_closed = true;
                     }
                 }
             }
@@ -243,6 +244,65 @@ mod tests {
         }
         poll.reset();
         assert_eq!(poll.current(), super::POLL_MIN);
+    }
+
+    async fn assert_trailing_record_survives_idle_backoff(drop_phase_sender: bool) {
+        use crate::adapter::runner::ExecutionPhase;
+        use std::io::Write;
+        use std::time::Duration;
+        use tokio::sync::watch;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("events.jsonl");
+        std::fs::write(&path, b"").expect("events file");
+        let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
+        let mut records = super::follow(path.clone(), 0, phase);
+
+        // Let the follower observe EOF and enter its bounded idle wait before the
+        // trailing record and terminal phase transition arrive.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        let final_record = br#"{"id":1,"result":null}"#;
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .expect("append events");
+            file.write_all(final_record).expect("write final record");
+            file.write_all(b"\n").expect("write record newline");
+        }
+        if drop_phase_sender {
+            drop(phase_tx);
+        } else {
+            phase_tx.send_replace(ExecutionPhase::Ended);
+        }
+
+        let record = tokio::time::timeout(Duration::from_secs(2), records.recv())
+            .await
+            .expect("the follower reads after the phase transition")
+            .expect("the follower still delivers the trailing record");
+        assert_eq!(record.bytes.as_deref(), Some(&final_record[..]));
+        assert_eq!(
+            (record.start, record.end),
+            (0, final_record.len() as u64 + 1)
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), records.recv())
+                .await
+                .expect("the follower closes after draining EOF")
+                .is_none(),
+            "the follower exits only after its final EOF read"
+        );
+    }
+
+    #[tokio::test]
+    async fn phase_end_does_not_drop_a_trailing_record_after_idle_backoff() {
+        assert_trailing_record_survives_idle_backoff(false).await;
+    }
+
+    #[tokio::test]
+    async fn dropped_phase_sender_does_not_drop_a_trailing_record_after_idle_backoff() {
+        assert_trailing_record_survives_idle_backoff(true).await;
     }
 
     #[cfg(target_os = "linux")]
