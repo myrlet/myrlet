@@ -1,28 +1,41 @@
-//! Task control-plane handlers: submission, reads, pending edits, cancel, ownership,
-//! Round and Activity reads.
+//! Task submission and management commands.
+
+mod reads;
+
+pub use reads::{
+    get_task, get_task_tree, list_tasks, task_activity, task_eligibility, task_round, task_rounds,
+};
 
 use axum::body::Body;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
     CancelTaskRequest, PendingTaskUpdate, SubmitTaskResponse, TakeOwnershipRequest,
-    TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskId, TaskReadResponse,
-    TaskStatus, TriggerTaskRequest, WorkerId, WorkerWireKind, MAX_WS_FRAME_BYTES,
+    TaskBundleImportRequest, TaskCancelPayload, TaskDefinition, TaskId, TaskStatus,
+    TriggerTaskRequest, WorkerId, WorkerWireKind, MAX_WS_FRAME_BYTES,
 };
-use serde::Serialize;
 
-use crate::auth::authenticate;
 use crate::config::{MAX_BODY_BYTES, MAX_BUNDLE_BYTES};
 use crate::error::ApiError;
-use crate::http::freshness::TaskFreshness;
-use crate::http::ids;
-use crate::http::query;
-use crate::http::{authorize_command, run_command};
+use crate::http::{authorize_command, ids, run_command};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::{context_changed, request_wakeup};
 use crate::ws::build_hub_frame;
+
+async fn authorize_task_command(
+    state: &HubState,
+    headers: &HeaderMap,
+    task_id: String,
+) -> Result<(String, store::access::Coordinator, TaskId), ApiError> {
+    let (key, caller) = authorize_command(state, headers).await?;
+    Ok((key, caller, ids::task_id(task_id)?))
+}
+
+fn created(value: impl serde::Serialize) -> Response {
+    (StatusCode::CREATED, Json(value)).into_response()
+}
 
 /// `POST /v1/tasks`: submit one Task, which authorizes it for execution.
 pub async fn create_task(
@@ -49,7 +62,7 @@ pub async fn create_task(
                 task: record,
                 eligible,
             };
-            Ok((StatusCode::CREATED, Json(response)).into_response())
+            Ok(created(response))
         },
     )
     .await
@@ -74,7 +87,7 @@ pub async fn create_draft(
                 .create_draft(key, definition, owner, now_ms())
                 .await?;
             state.publish_events(events);
-            Ok((StatusCode::CREATED, Json(record)).into_response())
+            Ok(created(record))
         },
     )
     .await
@@ -82,16 +95,14 @@ pub async fn create_draft(
 
 /// `POST /v1/tasks/{id}/trigger`: manually release an existing draft Task.
 ///
-/// The Task ID never changes. A repeat draft also creates exactly one successor draft in the
-/// same transaction; the response names it.
+/// The Task ID stays the same.
 pub async fn trigger_task(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let (key, caller) = authorize_command(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
+    let (key, caller, task_id) = authorize_task_command(&state, &headers, task_id).await?;
     run_command(
         state.clone(),
         body,
@@ -130,231 +141,10 @@ pub async fn import_bundle(
             if !response.eligible_task_ids.is_empty() {
                 request_wakeup(&state);
             }
-            Ok((StatusCode::CREATED, Json(response)).into_response())
+            Ok(created(response))
         },
     )
     .await
-}
-
-/// `GET /v1/tasks`: bounded, filtered, keyset-paginated Task summaries.
-///
-/// Owner/Admin see every Task; a Worker credential sees only Tasks in Spaces it may read.
-/// Filters and `cursor` combine with `AND`; the page stays newest-first by `(createdAtMs, id)`
-/// and `nextCursor` continues strictly after the last returned Task.
-pub async fn list_tasks(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Query(query): Query<Vec<(String, String)>>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let request = query::task_list(query)?;
-        let mut page = if caller.is_global() {
-            state.store.list_tasks(request).await?
-        } else {
-            let worker_id = caller.worker_scope()?;
-            state
-                .store
-                .list_tasks_for_worker(worker_id, request)
-                .await?
-        };
-        let freshness = TaskFreshness::capture(&state);
-        for task in &mut page.tasks {
-            freshness.apply_summary(task);
-        }
-        Ok(Json(page).into_response())
-    })
-    .await
-}
-
-/// `GET /v1/tasks/{id}`: a global reader gets the full Task; a `worker`-tier credential
-/// gets a full Task inside its Space/claim boundary with one-hop related summaries. A Task
-/// outside that boundary is concealed as `404`.
-pub async fn get_task(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let task_id = ids::task_id(task_id)?;
-        let read = if caller.is_global() {
-            TaskReadResponse::Full {
-                task: state.store.get_task(task_id).await?,
-                related: Vec::new(),
-                related_truncated: false,
-            }
-        } else {
-            state
-                .store
-                .worker_task_read(caller.worker_scope()?, task_id)
-                .await?
-                .ok_or_else(ApiError::not_found)?
-        };
-        // Connectivity and control availability are live freshness observations, so the Hub
-        // overlays them *after* the Store read. A superseded or removed connection never
-        // shows a stale actionable idle.
-        let freshness = TaskFreshness::capture(&state);
-        Ok(Json(freshness.apply_read(read)).into_response())
-    })
-    .await
-}
-
-/// `GET /v1/tasks/{id}/activity`: a `seq`-ordered Task Activity page.
-/// Owner/Admin for any Task; a Worker for its own Task or a readable Space.
-pub async fn task_activity(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-    Query(query): Query<Vec<(String, String)>>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let query::ActivityQuery { after, limit } = query::task_activity(query)?;
-        let task_id = ids::task_id(task_id)?;
-        let page = if caller.is_global() {
-            Some(state.store.task_activity(task_id, after, limit).await?)
-        } else {
-            let worker_id = caller.worker_scope()?;
-            state
-                .store
-                .worker_task_activity(worker_id, task_id, after, limit)
-                .await?
-        };
-        concealed(page)
-    })
-    .await
-}
-
-/// `GET /v1/tasks/{id}/rounds`: an ascending, bounded page of Round summaries.
-///
-/// Full read authorization: Owner/Admin for any Task; a Worker for its own Task or a
-/// readable Space. Rounds are never exposed to a related-only projection.
-pub async fn task_rounds(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-    Query(query): Query<Vec<(String, String)>>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let (after, limit) = query::round_page(query)?;
-        let task_id = ids::task_id(task_id)?;
-        let page = if caller.is_global() {
-            Some(state.store.task_rounds(task_id, after, limit).await?)
-        } else {
-            let worker_id = caller.worker_scope()?;
-            state
-                .store
-                .worker_task_rounds(worker_id, task_id, after, limit)
-                .await?
-        };
-        concealed(page)
-    })
-    .await
-}
-
-/// `GET /v1/tasks/{id}/rounds/{number}`: one Round with its Progress and Result text.
-pub async fn task_round(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path((task_id, number)): Path<(String, String)>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let number = query::round_number(&number)?;
-        let task_id = ids::task_id(task_id)?;
-        let detail = if caller.is_global() {
-            // A missing Round is a `404`; the Store's `NotFound` already maps through.
-            Some(state.store.task_round(task_id, number).await?)
-        } else {
-            let worker_id = caller.worker_scope()?;
-            state
-                .store
-                .worker_task_round(worker_id, task_id, number)
-                .await?
-        };
-        concealed(detail)
-    })
-    .await
-}
-
-/// `GET /v1/tasks/{id}/eligibility`: whether this Task can be claimed, and why not.
-///
-/// Owner/Admin and a Worker both receive read-only fleet diagnostics. Worker visibility is
-/// checked first, and a Task outside that boundary is concealed as `404`.
-pub async fn task_eligibility(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let task_id = ids::task_id(task_id)?;
-        let eligibility = if caller.is_global() {
-            Some(
-                state
-                    .store
-                    .task_eligibility_diagnostics(task_id, state.online_map(), now_ms())
-                    .await?,
-            )
-        } else {
-            let worker_id = caller.worker_scope()?;
-            state
-                .store
-                .worker_task_eligibility(worker_id, task_id, state.online_map(), now_ms())
-                .await?
-        };
-        concealed(eligibility)
-    })
-    .await
-}
-
-pub async fn get_task_tree(
-    State(state): State<HubState>,
-    headers: HeaderMap,
-    Path(task_id): Path<String>,
-    Query(query): Query<Vec<(String, String)>>,
-) -> Result<Response, ApiError> {
-    let caller = authenticate(&state, &headers).await?;
-    crate::http::read_page(&state, async {
-        let task_id = ids::task_id(task_id)?;
-        let tree = if caller.is_global() {
-            let query::TreeQuery {
-                direction,
-                max_depth,
-                limit,
-            } = query::task_tree(query)?;
-            Some(
-                state
-                    .store
-                    .get_task_tree(task_id, direction, max_depth, limit)
-                    .await?,
-            )
-        } else {
-            // Worker-scoped tree reads are always the anchor Task plus the fixed one-hop
-            // related page. Traversal bounds apply only to the global bounded walk, so reject
-            // them rather than accept parameters that have no effect.
-            query::worker_task_tree(query)?;
-            let worker_id = caller.worker_scope()?;
-            state.store.worker_task_tree(worker_id, task_id).await?
-        };
-        concealed(tree.map(|mut tree| {
-            let freshness = TaskFreshness::capture(&state);
-            for task in &mut tree.tasks {
-                freshness.apply_record(task);
-            }
-            tree
-        }))
-    })
-    .await
-}
-
-/// Map an optional Worker-scoped read to JSON, concealing an out-of-scope Task as `404`.
-fn concealed<T: Serialize>(value: Option<T>) -> Result<Response, ApiError> {
-    value
-        .map(|value| Json(value).into_response())
-        .ok_or_else(ApiError::not_found)
 }
 
 /// `PATCH /v1/tasks/{id}`: edits to an unclaimed Task the caller has authority over.
@@ -364,8 +154,7 @@ pub async fn update_task(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let (key, caller) = authorize_command(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
+    let (key, caller, task_id) = authorize_task_command(&state, &headers, task_id).await?;
     run_command(
         state.clone(),
         body,
@@ -390,8 +179,7 @@ pub async fn cancel_task(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let (key, caller) = authorize_command(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
+    let (key, caller, task_id) = authorize_task_command(&state, &headers, task_id).await?;
     run_command(
         state.clone(),
         body,
@@ -409,7 +197,7 @@ pub async fn cancel_task(
 pub(crate) async fn cancel_task_authorized(
     state: &HubState,
     key: String,
-    task_id: protocol::TaskId,
+    task_id: TaskId,
     request: CancelTaskRequest,
     caller: store::access::Coordinator,
 ) -> Result<protocol::TaskReceipt, ApiError> {
@@ -435,8 +223,7 @@ pub async fn take_ownership(
     Path(task_id): Path<String>,
     body: Body,
 ) -> Result<Response, ApiError> {
-    let (key, caller) = authorize_command(&state, &headers).await?;
-    let task_id = ids::task_id(task_id)?;
+    let (key, caller, task_id) = authorize_task_command(&state, &headers, task_id).await?;
     run_command(
         state.clone(),
         body,
