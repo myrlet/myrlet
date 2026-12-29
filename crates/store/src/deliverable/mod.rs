@@ -8,6 +8,8 @@ mod recovery;
 mod storage;
 mod upload;
 
+use std::fs::File;
+
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::TaskId;
@@ -60,7 +62,7 @@ pub struct ArtifactDownload {
     pub media_type: Option<String>,
     pub size_bytes: u64,
     pub sha256: String,
-    pub bytes: Vec<u8>,
+    pub file: File,
 }
 
 /// A confirmed Artifact's stored metadata; the file bytes are read separately.

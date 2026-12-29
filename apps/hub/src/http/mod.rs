@@ -237,8 +237,8 @@ pub(crate) async fn run_bounded<T>(
 
 /// One prepared large download's response body.
 pub(crate) enum DownloadBody {
-    /// Verified in-memory bytes (Artifact downloads and small focused tests).
-    Bytes(Vec<u8>),
+    /// One verified regular file streamed verbatim in 64 KiB chunks.
+    File { file: std::fs::File, length: u64 },
     /// One verified compressed archive file, decompressed while streaming to the client.
     Archive(store::ArchiveFile),
 }
@@ -251,10 +251,10 @@ pub(crate) struct Download {
 
 /// Run one large download under its own concurrency permit and the request timeout.
 ///
-/// Archive and Artifact responses may buffer up to the fixed 128 MiB bounds, so they use
-/// the smaller download pool instead of occupying the general command pool. The 30 s bound
-/// covers **response preparation** (the Store load plus decompression, hashing, and file
-/// reads); it does not cover streaming the prepared body, which is bounded by holding the
+/// Archive and Artifact downloads may verify up to the fixed 128 MiB bounds, so they use the
+/// smaller download pool instead of occupying the general command pool. The 30 s bound covers
+/// **response preparation** (the Store load plus decompression, hashing, and file reads); it
+/// does not cover streaming the prepared body, which is bounded by holding the
 /// permit for the body's lifetime (see [`download_response`]).
 ///
 /// The preparation future runs in its own task. If the timeout fires while a blocking
@@ -310,25 +310,40 @@ pub(crate) fn download_response(
     const CHUNK: usize = 64 * 1024;
     let Download { body, headers } = download;
     let mut response = match body {
-        DownloadBody::Bytes(bytes) => {
-            let stream = futures::stream::unfold(
-                (bytes, 0usize, permit),
-                |(bytes, offset, permit)| async move {
-                    if offset >= bytes.len() {
-                        return None;
+        DownloadBody::File { file, length } => {
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+            tokio::task::spawn_blocking(move || {
+                use std::io::{ErrorKind, Read};
+                let mut file = file;
+                let mut remaining = length;
+                let mut buffer = [0u8; CHUNK];
+                while remaining > 0 {
+                    let limit = usize::try_from(remaining.min(CHUNK as u64)).unwrap_or(CHUNK);
+                    match file.read(&mut buffer[..limit]) {
+                        Ok(0) => {
+                            let _ = tx.blocking_send(Err(std::io::Error::new(
+                                ErrorKind::UnexpectedEof,
+                                "stored file ended before its declared length",
+                            )));
+                            return;
+                        }
+                        Ok(read) => {
+                            remaining -= read as u64;
+                            if tx.blocking_send(Ok(buffer[..read].to_vec())).is_err() {
+                                return;
+                            }
+                        }
+                        Err(error) => {
+                            let _ = tx.blocking_send(Err(error));
+                            return;
+                        }
                     }
-                    let end = (offset + CHUNK).min(bytes.len());
-                    let chunk = bytes[offset..end].to_vec();
-                    Some((
-                        Ok::<_, std::convert::Infallible>(chunk),
-                        (bytes, end, permit),
-                    ))
-                },
-            );
-            Response::new(Body::from_stream(stream))
+                }
+            });
+            streamed_download(rx, permit)
         }
         DownloadBody::Archive(archive) => {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+            let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
             let raw_length = archive.raw_length;
             let file = archive.file;
             tokio::task::spawn_blocking(move || {
@@ -364,23 +379,30 @@ pub(crate) fn download_response(
                     )));
                 }
             });
-            let stream = async_stream::stream! {
-                let _permit = permit;
-                while let Some(item) = rx.recv().await {
-                    match item {
-                        Ok(chunk) => yield Ok::<Vec<u8>, std::io::Error>(chunk),
-                        Err(error) => {
-                            yield Err(error);
-                            break;
-                        }
-                    }
-                }
-            };
-            Response::new(Body::from_stream(stream))
+            streamed_download(rx, permit)
         }
     };
     *response.headers_mut() = headers;
     response
+}
+
+fn streamed_download(
+    mut rx: tokio::sync::mpsc::Receiver<Result<Vec<u8>, std::io::Error>>,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> Response {
+    let stream = async_stream::stream! {
+        let _permit = permit;
+        while let Some(item) = rx.recv().await {
+            match item {
+                Ok(chunk) => yield Ok::<Vec<u8>, std::io::Error>(chunk),
+                Err(error) => {
+                    yield Err(error);
+                    break;
+                }
+            }
+        }
+    };
+    Response::new(Body::from_stream(stream))
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! Publication of a privately staged, verified whole Artifact.
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::Path;
 use tempfile::TempPath;
 
@@ -296,7 +297,8 @@ pub fn load_confirmed_artifact_metadata(
 /// Read and re-verify one confirmed Artifact file against its metadata.
 ///
 /// `None` when the file is absent, is not private, or no longer matches the metadata; the
-/// same private-path checks and fixed size bound apply as when the upload was confirmed.
+/// same private-path checks and fixed size bound apply as when the upload was confirmed. The
+/// returned handle is rewound to the start for a second, streaming pass.
 pub fn read_artifact_file(
     root: &Path,
     task_id: &TaskId,
@@ -304,6 +306,9 @@ pub fn read_artifact_file(
     metadata: ArtifactMetadata,
 ) -> Result<Option<ArtifactDownload>, StoreError> {
     let path = final_path(root, task_id, artifact_id)?;
+    if metadata.size_bytes > MAX_ARTIFACT_BYTES {
+        return Ok(None);
+    }
     if protocol::verify_private_dir(root).is_err() {
         return Ok(None);
     }
@@ -312,29 +317,30 @@ pub fn read_artifact_file(
         Err(_) => return Ok(None),
     };
     let mut hasher = Sha256::new();
-    let mut bytes = Vec::new();
+    let mut total = 0u64;
     let mut buffer = [0u8; 64 * 1024];
     loop {
-        let read = std::io::Read::read(&mut file, &mut buffer)
+        let read = file
+            .read(&mut buffer)
             .map_err(|source| io_error(&path, source))?;
         if read == 0 {
             break;
         }
-        if bytes.len() as u64 + read as u64 > MAX_ARTIFACT_BYTES {
+        total = total.saturating_add(read as u64);
+        if total > MAX_ARTIFACT_BYTES {
             return Ok(None);
         }
         hasher.update(&buffer[..read]);
-        bytes.extend_from_slice(&buffer[..read]);
     }
-    if bytes.len() as u64 != metadata.size_bytes || hex_lower(hasher.finalize()) != metadata.sha256
-    {
+    if total != metadata.size_bytes || hex_lower(hasher.finalize()) != metadata.sha256 {
         return Ok(None);
     }
+    file.rewind().map_err(|source| io_error(&path, source))?;
     Ok(Some(ArtifactDownload {
         name: metadata.name,
         media_type: metadata.media_type,
         size_bytes: metadata.size_bytes,
         sha256: metadata.sha256,
-        bytes,
+        file,
     }))
 }
