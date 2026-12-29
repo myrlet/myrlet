@@ -48,6 +48,7 @@
   }
   .docs-rail button[data-level="H2"] { padding-left: var(--space-4); }
   .docs-rail button:not([data-level="H1"], [data-level="H2"]) { padding-left: var(--space-5); }
+  .docs-rail button[aria-current] { color: var(--accent); font-weight: 550; }
   @media (hover: hover) and (pointer: fine) {
     .docs-rail button:hover { background: var(--bg-hover); }
   }
@@ -88,7 +89,6 @@
 .docs-pane .docs-footer { border-top: 1px solid var(--border-subtle); border-bottom: 0; justify-content: end; }
 .docs-footer > span { margin-inline-end: auto; font-size: var(--type-meta); }
 .docs-footer [data-over] { color: var(--status-cancelled-fg); }
-.docs-reader .result-markdown > :is(h1,h2,h3) { scroll-margin-top: var(--space-3); }
 @container reader (max-width: 420px) {
   .docs-meta .button-ghost .control-content > span { display: none; }
 }
@@ -158,8 +158,15 @@
   & > :not(.docs-table, .docs-code, pre, :has(.result-table-scroll)) { max-width: min(72ch, 760px); }
   font-size: var(--type-body);
   line-height: 1.65;
-  & :is(h1, h2, h3, h4) { line-height: 1.35; letter-spacing: -.015em; text-wrap: balance; }
-  & :is(h1, h2, h3, h4):not(:first-child) { margin-block: var(--space-5) var(--space-2); }
+  & :is(h1, h2, h3, h4, h5, h6) {
+    font-size: inherit;
+    font-weight: 650;
+    line-height: 1.35;
+    letter-spacing: -.015em;
+    text-wrap: balance;
+    scroll-margin-top: var(--space-3);
+    &:not(:first-child) { margin-block: var(--space-5) var(--space-2); }
+  }
   & :is(p, ul, ol, blockquote) { margin-block: var(--space-2); }
   & h1 { font-size: var(--text-xl); }
   & h2 { font-size: var(--type-panel-title); padding-block-end: var(--space-2); border-bottom: 1px solid var(--border-subtle); }
