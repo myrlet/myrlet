@@ -23,6 +23,7 @@ impl HubStore {
                 "--older-than must be a positive duration".to_string(),
             ));
         }
+        let _prune = self.backup_gate.write().await;
         let archives_root = self.archives_root.clone();
         let hub_dir = self.hub_dir.clone();
         self.db

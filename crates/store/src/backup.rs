@@ -94,6 +94,8 @@ pub fn create_backup(
     // SQLite would otherwise create the destination with a umask-dependent mode.
     protocol::write_private_file_atomic(&snapshot_path, &[]).map_err(|_| BackupError::Snapshot)?;
     snapshot_database(&hub_dir.join("hub.sqlite"), &snapshot_path)?;
+    #[cfg(any(test, feature = "test-support"))]
+    test_hooks::after_snapshot();
 
     let mut entries = vec![ArchiveEntry::new("hub.sqlite".to_string(), snapshot_path)];
     let config = hub_dir.join("hub.yaml");
@@ -312,4 +314,30 @@ pub(crate) struct ManifestFile {
     pub(crate) path: String,
     pub(crate) size_bytes: u64,
     pub(crate) sha256: String,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_hooks {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    pub type Hook = Arc<dyn Fn() + Send + Sync>;
+
+    static AFTER_SNAPSHOT: Mutex<Option<Hook>> = Mutex::new(None);
+
+    /// Install a one-shot hook run after the SQLite snapshot and before Archive/Artifact capture.
+    pub fn set_after_snapshot_hook(hook: Hook) {
+        *AFTER_SNAPSHOT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(hook);
+    }
+
+    pub(super) fn after_snapshot() {
+        let hook = AFTER_SNAPSHOT
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }

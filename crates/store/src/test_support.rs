@@ -60,3 +60,8 @@ pub fn set_artifact_io_hook(hook: crate::deliverable::test_hooks::Hook) {
 pub fn set_archive_io_hook(hook: crate::archive::test_hooks::Hook) {
     crate::archive::test_hooks::set_archive_io_hook(hook);
 }
+
+/// Install a one-shot hook that runs after the backup SQLite snapshot, before file capture.
+pub fn set_backup_after_snapshot_hook(hook: crate::backup::test_hooks::Hook) {
+    crate::backup::test_hooks::set_after_snapshot_hook(hook);
+}

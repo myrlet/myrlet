@@ -144,6 +144,13 @@ pub struct HubStore {
     archives_root: PathBuf,
     /// The Hub data directory (`MYRLET_HOME/hub`) for a file-backed store; `None` in memory.
     hub_dir: Option<PathBuf>,
+    /// Serializes destructive Archive and Artifact pruning against online backup capture.
+    ///
+    /// Backups hold a read permit across the SQLite snapshot and file capture; prune and
+    /// retention sweeps hold the write permit, so they cannot delete a file after a backup
+    /// has snapshotted the row that references it. Ordinary Task reads and writes never
+    /// acquire this gate.
+    backup_gate: tokio::sync::RwLock<()>,
     /// Keeps the private temp root alive for in-memory test stores.
     _archives_temp: Option<tempfile::TempDir>,
     /// Local AES-GCM keyring encrypting MCP Events signing secrets at rest.
@@ -171,6 +178,7 @@ impl HubStore {
             db: BlockingSqlite::new(connection),
             archives_root,
             hub_dir: Some(parent.to_path_buf()),
+            backup_gate: tokio::sync::RwLock::new(()),
             _archives_temp: None,
             mcp_event_keyring,
         })
@@ -187,6 +195,7 @@ impl HubStore {
             db: BlockingSqlite::new(connection),
             archives_root,
             hub_dir: None,
+            backup_gate: tokio::sync::RwLock::new(()),
             _archives_temp: Some(temp),
             mcp_event_keyring: mcp_events_crypto::EventSecretKeyring::ephemeral(),
         })
