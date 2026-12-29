@@ -149,12 +149,28 @@ impl RoleDefinition {
                 crate::TaskValidationError::InvalidCapability.to_string(),
             ));
         }
+        if let Some(name) = &self.routing.preferred_executor_name {
+            if !crate::is_executor_name(name) {
+                return Err(RoleValidationError::TaskDefinition(
+                    crate::TaskValidationError::InvalidExecutorName.to_string(),
+                ));
+            }
+        }
         if let Some(model) = &self.execution.preferred_model {
             if model.len() > crate::task::MAX_PREFERRED_MODEL_BYTES {
                 return Err(RoleValidationError::TaskDefinition(
                     crate::TaskValidationError::PreferredModelTooLong.to_string(),
                 ));
             }
+        }
+        if self
+            .execution
+            .timeout_seconds
+            .is_some_and(|seconds| seconds > i64::MAX as u64 / 1_000)
+        {
+            return Err(RoleValidationError::TaskDefinition(
+                crate::TaskValidationError::TimeoutTooLong.to_string(),
+            ));
         }
         Ok(())
     }
@@ -339,6 +355,43 @@ mod tests {
             ..base
         };
         assert!(allowed_with_tag.validate().is_ok());
+    }
+
+    #[test]
+    fn role_validation_matches_task_routing_and_timeout_bounds() {
+        let name = RoleName::new("reviewer").unwrap();
+        let mut definition = RoleDefinition {
+            name,
+            description: String::new(),
+            prompt_key: None,
+            space_id: None,
+            priority: TaskPriority::Normal,
+            tags: Vec::new(),
+            routing: TaskRouting::default(),
+            execution: TaskExecution::default(),
+        };
+        definition.routing.preferred_executor_name = Some("codex-fast".into());
+        definition.execution.timeout_seconds = Some(i64::MAX as u64 / 1_000);
+        assert!(definition.validate().is_ok());
+
+        definition.routing.preferred_executor_name = Some("Not An Alias".into());
+        assert_eq!(
+            definition.validate(),
+            Err(RoleValidationError::TaskDefinition(
+                crate::TaskValidationError::InvalidExecutorName.to_string()
+            ))
+        );
+        definition.routing.preferred_executor_name = Some("codex-fast".into());
+
+        for seconds in [i64::MAX as u64 / 1_000 + 1, u64::MAX] {
+            definition.execution.timeout_seconds = Some(seconds);
+            assert_eq!(
+                definition.validate(),
+                Err(RoleValidationError::TaskDefinition(
+                    crate::TaskValidationError::TimeoutTooLong.to_string()
+                ))
+            );
+        }
     }
 
     #[test]

@@ -328,6 +328,62 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
 }
 
 #[tokio::test]
+async fn schedule_templates_reject_static_handles() {
+    let store = HubStore::open_in_memory().unwrap();
+    let handle = protocol::TaskHandle::new("scheduled-work").unwrap();
+
+    let mut create_request = schedule_request("handle-create", T0 + 10_000, None);
+    create_request.definition.handle = Some(handle.clone());
+    let rejected = store
+        .create_schedule(
+            "handle-create".into(),
+            create_request,
+            Coordinator::admin(),
+            T0,
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(StoreError::InvalidInput(message))
+            if message == "handle applies only to Task submission, not Schedule capture"
+    ));
+    assert!(store
+        .list_schedules(Coordinator::admin())
+        .await
+        .unwrap()
+        .schedules
+        .is_empty());
+
+    let schedule = create(&store, schedule_request("handle-update", T0 + 20_000, None)).await;
+    let mut updated_definition = schedule.definition.clone();
+    updated_definition.handle = Some(handle);
+    let rejected = store
+        .update_schedule(
+            "handle-update".into(),
+            schedule.id.clone(),
+            UpdateScheduleRequest {
+                definition: Some(updated_definition),
+                ..Default::default()
+            },
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(StoreError::InvalidInput(message))
+            if message == "handle applies only to Task submission, not Schedule capture"
+    ));
+    assert_eq!(
+        store
+            .get_schedule(schedule.id.clone(), Coordinator::admin())
+            .await
+            .unwrap(),
+        schedule
+    );
+}
+
+#[tokio::test]
 async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() {
     let store = HubStore::open_in_memory().unwrap();
     let (_, token) = enrolled(&store).await;
