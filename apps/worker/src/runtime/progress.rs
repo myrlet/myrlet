@@ -10,14 +10,18 @@
 use std::sync::Arc;
 
 use execution::{read_local_progress, LocalProgress, LocalTaskRecord, PendingProgress};
+use futures::{stream, StreamExt};
 use protocol::TaskId;
 
 use super::blocking;
 use super::intent::{
     classify, next_stamp, observe_with_retry, PendingIntent, FINAL_READ_ATTEMPTS, FINAL_READ_RETRY,
 };
-use super::RuntimeCore;
+use super::{RuntimeCore, PROGRESS_FALLBACK_POLL};
 use worker_sdk::reporting::ReportError;
+
+/// Bound concurrent fallback reconciliations across Tasks.
+const PROGRESS_FALLBACK_CONCURRENCY: usize = 4;
 
 /// The local outcome of one reconciliation, so the control socket can answer honestly.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +79,32 @@ impl ProgressOutcome {
 }
 
 impl RuntimeCore {
+    /// Reconcile fallback Progress on its own cadence so a held write never delays
+    /// Result, Activity, lifecycle, or Finish flushes for other Tasks.
+    pub(in crate::runtime) async fn run_progress_loop(self: Arc<Self>) {
+        let mut ticker = tokio::time::interval(PROGRESS_FALLBACK_POLL);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // The first interval tick is immediate; keep the fallback on its slower cadence.
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if self.session.connection_id().is_none() {
+                continue;
+            }
+            let core = &self;
+            stream::iter(self.store.work_ids())
+                .for_each_concurrent(PROGRESS_FALLBACK_CONCURRENCY, |task_id| async move {
+                    if core.store.get(&task_id).is_none_or(|record| {
+                        record.finish_acknowledged_or_owed() || record.open_round().is_none()
+                    }) {
+                        return;
+                    }
+                    core.reconcile_progress(&task_id).await.log(&task_id);
+                })
+                .await;
+        }
+    }
+
     /// One serialized reconciliation pass for a Task's Progress.
     pub(super) async fn reconcile_progress(&self, task_id: &TaskId) -> ProgressOutcome {
         let entry = self.registry.entry(task_id);

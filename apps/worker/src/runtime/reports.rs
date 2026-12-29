@@ -1,6 +1,6 @@
-//! Background reconciliation: Progress polls, Result polls, Activity uploads, and the
-//! ordered lifecycle drain that ends with Finish. Each report is independent, waits for a
-//! live connection token, and never writes a Harness-owned file.
+//! Background reconciliation: Result polls, Activity uploads, and the ordered lifecycle
+//! drain that ends with Finish. Each report is independent, waits for a live connection
+//! token, and never writes a Harness-owned file.
 //!
 //! **Ordering boundary.** The serialized driver checkpoints each lifecycle transition
 //! locally (`lifecycle.rs`) and only then acknowledges it. This module submits those
@@ -9,8 +9,9 @@
 //!
 //! The module is split by responsibility: [`finalize`] owns end-of-handling settlement and
 //! Finish, [`round_facts`] owns independent Round Result/Usage/tool-metric uploads,
-//! [`activity`] owns bounded Activity upload and checkpoints, and this module owns the report
-//! loop and per-Task reconciliation ordering.
+//! [`activity`] owns bounded Activity upload and checkpoints, and this module owns their
+//! loop and per-Task reconciliation ordering. Fallback Progress has its own loop in
+//! `progress.rs`.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use futures::{stream, StreamExt};
 use protocol::{LifecycleEvent, RoundEndReason, TaskId};
 
 use super::lifecycle::Flush;
-use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
+use super::{RuntimeCore, REPORT_POLL};
 
 mod activity;
 mod finalize;
@@ -30,38 +31,17 @@ impl RuntimeCore {
     pub(in crate::runtime) async fn run_report_loop(self: Arc<Self>) {
         let mut ticker = tokio::time::interval(REPORT_POLL);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut progress_ticker = tokio::time::interval(PROGRESS_FALLBACK_POLL);
-        progress_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // The first interval tick is immediate; keep Progress on its own slower cadence.
-        progress_ticker.tick().await;
         loop {
-            tokio::select! {
-                _ = ticker.tick() => {
-                    if self.session.connection_id().is_none() {
-                        continue;
-                    }
-                    let core = &self;
-                    stream::iter(self.store.work_ids()).for_each_concurrent(4, |id| async move {
-                        core.reconcile_task(&id).await;
-                    }).await;
-                }
-                _ = progress_ticker.tick() => {
-                    if self.session.connection_id().is_none() {
-                        continue;
-                    }
-                    // One read per live Task per tick inside reconciliation: a durable intent
-                    // replays, a changed file sends, and an unchanged one writes nothing.
-                    for task_id in self.store.work_ids() {
-                        if self.store.get(&task_id).is_none_or(|r| {
-                            r.finish_acknowledged_or_owed() || r.open_round().is_none()
-                        }) {
-                            continue;
-                        }
-                        let outcome = self.reconcile_progress(&task_id).await;
-                        outcome.log(&task_id);
-                    }
-                }
+            ticker.tick().await;
+            if self.session.connection_id().is_none() {
+                continue;
             }
+            let core = &self;
+            stream::iter(self.store.work_ids())
+                .for_each_concurrent(4, |id| async move {
+                    core.reconcile_task(&id).await;
+                })
+                .await;
         }
     }
 
@@ -74,7 +54,11 @@ impl RuntimeCore {
             return;
         }
         let entry = self.registry.entry(task_id);
-        let _guard = entry.reconcile.lock().await;
+        let Ok(_guard) = entry.reconcile.try_lock() else {
+            // An in-flight Progress request owns this Task's lock; skip it so its slow
+            // write cannot hold other Tasks in the bounded report batch behind it.
+            return;
+        };
         let Some(connection_id) = self.session.connection_id() else {
             return;
         };
