@@ -64,12 +64,7 @@ async fn call_in_scope(
     arguments: Option<Value>,
 ) -> Result<String, CallError> {
     let tool = McpTool::parse(name).ok_or_else(|| CallError::UnknownTool(name.to_owned()))?;
-    let arguments = arguments.unwrap_or_else(|| serde_json::json!({}));
-    if !arguments.is_object() {
-        return Err(CallError::Failed(
-            "tool arguments must be a JSON object".to_owned(),
-        ));
-    }
+    let arguments = argument_object(arguments)?;
     let result = match tool {
         McpTool::ListTasks => tasks::list_tasks(state, parse_arguments(arguments)).await,
         McpTool::ShowTask => tasks::show_task(state, parse_arguments(arguments)).await,
@@ -96,12 +91,26 @@ async fn call_in_scope(
     result.map_err(CallError::Failed)
 }
 
+fn argument_object(arguments: Option<Value>) -> Result<Value, CallError> {
+    let arguments = arguments.unwrap_or_else(|| serde_json::json!({}));
+    if !arguments.is_object() {
+        return Err(CallError::Failed(
+            "tool arguments must be a JSON object".to_owned(),
+        ));
+    }
+    Ok(arguments)
+}
+
 pub(super) fn api(error: ApiError) -> String {
     error.client_message().to_owned()
 }
 
 fn store<T>(result: Result<T, store::StoreError>) -> Result<T, String> {
-    result.map_err(|error| api(ApiError::from(error)))
+    result.map_err(store_error)
+}
+
+fn store_error(error: store::StoreError) -> String {
+    api(ApiError::from(error))
 }
 
 fn text<T: Serialize>(value: &T) -> Result<String, String> {
@@ -110,4 +119,19 @@ fn text<T: Serialize>(value: &T) -> Result<String, String> {
 
 pub(super) fn new_key() -> String {
     protocol::random_mcp_id("mcp_")
+}
+
+#[test]
+fn tool_arguments_default_only_when_omitted() {
+    use serde_json::json;
+
+    assert_eq!(argument_object(None).ok(), Some(json!({})));
+    let object = json!({"space": "example"});
+    assert_eq!(argument_object(Some(object.clone())).ok(), Some(object));
+    for invalid in [Value::Null, json!([]), json!(""), json!(false), json!(0)] {
+        assert!(matches!(
+            argument_object(Some(invalid)),
+            Err(CallError::Failed(message)) if message == "tool arguments must be a JSON object"
+        ));
+    }
 }
