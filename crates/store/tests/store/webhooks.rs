@@ -570,3 +570,107 @@ async fn custom_headers_are_sealed_and_support_replace_patch_and_clear() {
         .unwrap();
     assert!(loaded.headers.is_empty());
 }
+
+#[tokio::test]
+async fn invalid_header_updates_are_atomic_and_sanitized_reads_omit_material() {
+    let store = HubStore::open_in_memory().unwrap();
+    let headers = std::collections::BTreeMap::from([(
+        "X-Existing".to_owned(),
+        "header-read-secret".to_owned(),
+    )]);
+    store
+        .create_webhook(
+            NewWebhook {
+                id: "headed".to_owned(),
+                url: "https://hooks.example.test/headed".to_owned(),
+                events: vec![EventName::TaskFailed],
+                filter: EventFilter::default(),
+                enabled: true,
+                secret: Some(b"signing-read-secret".to_vec()),
+                bearer_token: Some(b"bearer-read-secret".to_vec()),
+                headers,
+            },
+            100,
+        )
+        .await
+        .unwrap();
+
+    for headers in [
+        store::HeadersUpdate::Replace(std::collections::BTreeMap::from([(
+            "Host".to_owned(),
+            "header-update-secret".to_owned(),
+        )])),
+        store::HeadersUpdate::Replace(std::collections::BTreeMap::from([
+            ("X-A".to_owned(), "a".to_owned()),
+            ("X-B".to_owned(), "b".to_owned()),
+            ("X-C".to_owned(), "c".to_owned()),
+        ])),
+        store::HeadersUpdate::Patch {
+            set: std::collections::BTreeMap::from([
+                ("X-One".to_owned(), "one".to_owned()),
+                ("X-Two".to_owned(), "two".to_owned()),
+            ]),
+            clear: Vec::new(),
+        },
+        store::HeadersUpdate::Patch {
+            set: std::collections::BTreeMap::from([(
+                "X-Bad".to_owned(),
+                "header-error-secret\n".to_owned(),
+            )]),
+            clear: Vec::new(),
+        },
+        store::HeadersUpdate::Patch {
+            set: Default::default(),
+            clear: vec!["Host".to_owned()],
+        },
+    ] {
+        let error = store
+            .update_webhook(
+                "headed".to_owned(),
+                WebhookUpdate {
+                    headers,
+                    ..WebhookUpdate::default()
+                },
+                200,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
+        for leaked in [
+            "header-update-secret",
+            "header-error-secret",
+            "signing-read-secret",
+            "bearer-read-secret",
+            "header-read-secret",
+        ] {
+            assert!(!error.to_string().contains(leaked), "{error}");
+        }
+    }
+
+    let metadata = store
+        .get_webhook("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metadata.header_names, vec!["X-Existing"]);
+    assert!(metadata.has_headers);
+    let listed = store.list_webhooks().await.unwrap();
+    let opened = store
+        .webhook_with_secrets("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    for rendered in [
+        format!("{metadata:?}"),
+        format!("{listed:?}"),
+        format!("{opened:?}"),
+    ] {
+        for leaked in [
+            "signing-read-secret",
+            "bearer-read-secret",
+            "header-read-secret",
+        ] {
+            assert!(!rendered.contains(leaked), "{leaked}: {rendered}");
+        }
+    }
+}

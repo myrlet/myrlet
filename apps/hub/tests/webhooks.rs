@@ -707,3 +707,106 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
     assert!(deliveries[1]["timestampMs"].as_i64().unwrap() > 0);
     assert_quiet(&mut seen).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn explicit_webhook_test_times_out_after_ten_seconds_without_retrying() {
+    let (base, mut seen) = start_mock(&[], Duration::from_secs(60)).await;
+    let yaml = format!(
+        "webhooks:\n\
+         \x20 - id: slow\n\
+         \x20   url: {base}/slow\n\
+         \x20   secret: slow-secret\n\
+         \x20   bearerToken: slow-bearer\n\
+         \x20   headers:\n\
+         \x20     X-Source: slow-header\n\
+         \x20   events: [task.failed]\n"
+    );
+    let config = load_yaml(&yaml).unwrap();
+    let hub = start_with_config(move |hub_config| {
+        hub_config.webhooks = config.webhooks.clone();
+    })
+    .await;
+
+    let started = tokio::time::Instant::now();
+    let (status, body) = hub.post_admin("/v1/webhooks/slow/test", None, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(started.elapsed(), Duration::from_secs(10));
+    assert!(body["statusCode"].is_null(), "{body}");
+    assert_eq!(body["error"], "timed out");
+
+    let captured = seen.recv().await.expect("timeout attempt was captured");
+    assert_eq!(captured.path, "/slow");
+    assert_eq!(captured.header("authorization"), Some("Bearer slow-bearer"));
+    assert_eq!(captured.header("x-source"), Some("slow-header"));
+    let event_id = captured.json()["eventId"].as_str().unwrap().to_owned();
+    let timestamp: i64 = captured
+        .header("webhook-timestamp")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        captured.header("webhook-signature"),
+        Some(signature_header(b"slow-secret", &event_id, timestamp, &captured.body).as_str())
+    );
+    assert_quiet(&mut seen).await;
+
+    let (status, receipts) = hub.get_admin("/v1/webhook-deliveries").await;
+    assert_eq!(status, 200, "{receipts}");
+    let deliveries = receipts["deliveries"].as_array().unwrap();
+    assert_eq!(deliveries.len(), 1, "{receipts}");
+    assert_eq!(deliveries[0]["webhookId"], "slow");
+    assert_eq!(deliveries[0]["eventType"], "webhook.test");
+    assert_eq!(deliveries[0]["attempts"], 1);
+    assert!(deliveries[0]["statusCode"].is_null(), "{receipts}");
+    assert_eq!(deliveries[0]["error"], "timed out");
+    let serialized = receipts.to_string();
+    for leaked in ["slow-secret", "slow-bearer", "slow-header", "/slow"] {
+        assert!(!serialized.contains(leaked), "{leaked}: {receipts}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn automatic_timeout_retries_stop_after_four_attempts() {
+    let (base, mut seen) = start_mock(&[], Duration::from_secs(60)).await;
+    let yaml = format!(
+        "webhooks:\n\
+         \x20 - id: retry-timeout\n\
+         \x20   url: {base}/retry-timeout\n\
+         \x20   secret: retry-secret\n\
+         \x20   events: [worker.pending_approval]\n"
+    );
+    let config = load_yaml(&yaml).unwrap();
+    let hub = start_with_config(move |hub_config| {
+        hub_config.webhooks = config.webhooks.clone();
+    })
+    .await;
+    let (_worker_id, _credential) = hub.pair().await;
+
+    let mut ids = Vec::new();
+    let mut bodies = Vec::new();
+    for _ in 0..4 {
+        let captured = tokio::time::timeout(Duration::from_secs(30), seen.recv())
+            .await
+            .expect("timed-out attempt reached the receiver")
+            .expect("capture channel stays open");
+        ids.push(captured.header("webhook-id").unwrap().to_owned());
+        bodies.push(captured.body);
+    }
+    assert!(ids.windows(2).all(|pair| pair[0] == pair[1]), "{ids:?}");
+    assert!(bodies.windows(2).all(|pair| pair[0] == pair[1]));
+    assert_quiet(&mut seen).await;
+
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    let (status, receipts) = hub.get_admin("/v1/webhook-deliveries").await;
+    assert_eq!(status, 200, "{receipts}");
+    let deliveries = receipts["deliveries"].as_array().unwrap();
+    assert_eq!(deliveries.len(), 1, "{receipts}");
+    assert_eq!(deliveries[0]["webhookId"], "retry-timeout");
+    assert_eq!(deliveries[0]["attempts"], 4);
+    assert!(deliveries[0]["statusCode"].is_null(), "{receipts}");
+    assert_eq!(deliveries[0]["error"], "timed out");
+    let serialized = receipts.to_string();
+    for leaked in ["retry-secret", "/retry-timeout"] {
+        assert!(!serialized.contains(leaked), "{leaked}: {receipts}");
+    }
+}
