@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CapabilitiesState } from "../state/useCapabilities";
@@ -55,9 +55,11 @@ describe("CapabilitiesPanel authorization", () => {
     const caps = state();
     vi.mocked(caps.remove).mockRejectedValue(new Error("Still required"));
     render(<CapabilitiesPanel open onClose={vi.fn()} capabilities={caps} canManage />);
+    await waitFor(() => expect(screen.getByLabelText("Name")).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "Remove capability xcode" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm remove capability xcode" }));
     expect(await within(screen.getByRole("listitem")).findByRole("alert")).toHaveTextContent("Still required");
+    expect(screen.getByRole("listitem")).toHaveFocus();
     expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
   });
 

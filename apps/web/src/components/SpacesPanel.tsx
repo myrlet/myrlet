@@ -69,7 +69,7 @@ export function SpacesPanel({
 
   const [spaces, setSpaces] = useState<Space[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [newId, setNewId] = useState("");
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -87,7 +87,7 @@ export function SpacesPanel({
     const read = { client, again: false };
     inFlight.current = read;
     setLoading(true);
-    setLoadError(null);
+    setCatalogError(null);
     do {
       read.again = false;
       try {
@@ -95,11 +95,11 @@ export function SpacesPanel({
         if (inFlight.current !== read) return;
         setSpaces(response.spaces);
         setLoading(false);
-        setLoadError(null);
+        setCatalogError(null);
       } catch (cause) {
         if (inFlight.current !== read) return;
         setLoading(false);
-        setLoadError(describeHubError(cause, "Spaces could not be loaded."));
+        setCatalogError(describeHubError(cause, "Spaces could not be loaded."));
       }
     } while (read.again);
     inFlight.current = null;
@@ -126,7 +126,7 @@ export function SpacesPanel({
 
   useEffect(() => {
     if (!canManage || !spaces.some(space => space.id === deletion.value)) deletion.close();
-    else deletion.cancelRef.current?.parentElement?.scrollIntoView?.({ block: "nearest" });
+    else deletion.cancelRef.current?.closest(".settings-confirm")?.scrollIntoView?.({ block: "nearest" });
   }, [canManage, spaces, deletion.value, deletion.close, deletion.cancelRef]);
 
   const renamed = editing && spaces.find(space => space.id === editing.id)?.name !== editing.name;
@@ -158,13 +158,16 @@ export function SpacesPanel({
         await client.updateSpace(id, { name });
         setEditing(null);
       } else {
+        setCatalogError(null);
         deletion.close();
         await client.deleteSpace(id);
       }
       await load();
       onMutated?.();
     } catch (cause) {
-      setFormError(describeSpaceError(cause, action));
+      const message = describeSpaceError(cause, action);
+      if (action === "delete") setCatalogError(message);
+      else setFormError(message);
     } finally {
       setBusy(null);
     }
@@ -175,12 +178,6 @@ export function SpacesPanel({
       initialFocus={canManage ? idInputRef : undefined} busy={loading} onRefresh={() => void load()}
       description="Logical Task groupings managed by the Hub. Explicit per-Worker Space grants are edited in Workers.">
       <div className="dialog-body">
-        {loadError ? (
-          <p className="settings-hint settings-hint-error" role="alert">
-            {loadError}
-          </p>
-        ) : null}
-
         {canManage ? (
           <form
             className="flex flex-col gap-4"
@@ -247,6 +244,7 @@ export function SpacesPanel({
           </p>
         ) : null}
 
+        {catalogError && <p className="settings-hint settings-hint-error" role="alert">{catalogError}</p>}
         <SpaceCatalog
           spaces={spaces}
           loading={loading}

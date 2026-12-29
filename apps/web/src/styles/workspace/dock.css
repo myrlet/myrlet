@@ -183,13 +183,15 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  min-height: var(--workbench-control-min);
+  padding-inline: var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-well);
 }
 .schedule-ruler-label { font-size: 10.5px; color: var(--text-muted); flex: none; }
 .schedule-ruler-track {
   position: relative;
+  isolation: isolate;
   flex: 1;
   height: 16px;
   border-radius: var(--radius-pill);
@@ -198,16 +200,28 @@
 .schedule-ruler-dot {
   position: absolute;
   top: 50%;
+  display: grid;
+  place-items: center;
+  width: var(--workbench-control-min);
+  height: var(--workbench-control-min);
+  margin: calc(var(--workbench-control-min) / -2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+/* Keep each visible mark above the transparent hit areas of nearby triggers. */
+.schedule-ruler-dot::before {
+  content: "";
+  z-index: 1;
   width: 9px;
   height: 9px;
-  padding: 0;
   border: 1.5px solid var(--bg-surface);
   border-radius: 50%;
   background: var(--accent);
-  transform: translate(-50%, -50%);
-  cursor: pointer;
 }
-.schedule-ruler-dot[data-selected] { transform: translate(-50%, -50%) scale(1.35); background: var(--status-idle-fg); }
+.schedule-ruler-dot[data-selected]::before { transform: scale(1.35); background: var(--status-idle-fg); }
+.schedule-ruler-dot:focus-visible { outline-offset: calc(var(--space-2) - var(--workbench-control-min) / 2); }
 .history-wave-strip {
   display: flex;
   align-items: flex-end;
