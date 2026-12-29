@@ -49,6 +49,33 @@ async fn mcp_admin() -> (HubState, HeaderMap, String) {
     (state, headers, admin.credential_id)
 }
 
+async fn mcp_worker() -> (HubState, HeaderMap, WorkerId) {
+    let mut state = state();
+    state.config.mcp.enabled = true;
+    state.config.mcp.mode = protocol::McpMode::LightActions;
+    let issued = state
+        .store
+        .create_enrollment_code(Some(600), None, false, protocol::now_ms())
+        .await
+        .unwrap();
+    let request = serde_json::from_value(serde_json::json!({
+        "enrollmentCode": issued.enrollment_code,
+        "workerId": "000000000000000A",
+    }))
+    .unwrap();
+    let (paired, _) = state
+        .store
+        .redeem_pairing_code(request, protocol::now_ms())
+        .await
+        .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "authorization",
+        format!("Bearer {}", paired.credential).parse().unwrap(),
+    );
+    (state, headers, paired.worker_id)
+}
+
 #[tokio::test]
 async fn mcp_body_obeys_command_capacity_after_authentication() {
     use axum::extract::State;
@@ -65,6 +92,73 @@ async fn mcp_body_obeys_command_capacity_after_authentication() {
         let response = mcp::post_mcp(State(state.clone()), headers, Body::empty()).await;
         assert_eq!(response.status(), expected);
     }
+}
+
+#[tokio::test]
+async fn mcp_dispatch_obeys_command_capacity_after_body_admission() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    let (mut state, headers, _) = mcp_admin().await;
+    state.command_permits = Arc::new(tokio::sync::Semaphore::new(1));
+    let (held_tx, held_rx) = oneshot::channel::<tokio::sync::OwnedSemaphorePermit>();
+    let stream_state = state.clone();
+    let body = Body::from_stream(futures::stream::once(async move {
+        let waiter_state = stream_state.clone();
+        tokio::spawn(async move {
+            let permit = waiter_state
+                .command_permits
+                .clone()
+                .acquire_owned()
+                .await
+                .unwrap();
+            let _ = held_tx.send(permit);
+        });
+        // Queue the waiter behind the body-admission permit before the body finishes.
+        tokio::task::yield_now().await;
+        Ok::<_, std::io::Error>(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+    }));
+
+    let response = mcp::post_mcp(State(state.clone()), headers, body).await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let held = held_rx
+        .await
+        .expect("the queued waiter acquired the command permit");
+    assert_eq!(state.command_permits.available_permits(), 0);
+    drop(held);
+    assert_eq!(state.command_permits.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn mcp_dispatch_times_out_after_thirty_seconds_under_paused_time() {
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    let (state, headers, worker_id) = mcp_worker().await;
+    let fence = state.fence(&worker_id).await;
+    let capacity = state.command_permits.available_permits();
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {"name": "myrlet_report_progress", "arguments": {}}
+    })
+    .to_string();
+    let mut request = Box::pin(mcp::post_mcp(
+        State(state.clone()),
+        headers,
+        Body::from(body),
+    ));
+
+    assert!(futures::poll!(&mut request).is_pending());
+    assert_eq!(state.command_permits.available_permits(), capacity - 1);
+    tokio::time::advance(Duration::from_secs(29)).await;
+    assert!(futures::poll!(&mut request).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let response = tokio::time::timeout(Duration::from_secs(1), request)
+        .await
+        .expect("MCP dispatch must honor the 30 s request timeout");
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    drop(fence);
+    assert_eq!(state.command_permits.available_permits(), capacity);
 }
 
 #[tokio::test]
@@ -346,6 +440,58 @@ async fn large_downloads_are_bounded_by_the_download_pool() {
         .unwrap();
     assert_eq!(value, ());
     drop(permit);
+}
+
+#[tokio::test]
+async fn slow_uploads_use_an_independent_pool_and_downloads_remain_available() {
+    use axum::http::StatusCode;
+    use tokio::sync::Barrier;
+
+    let state = state();
+    let barrier = Arc::new(Barrier::new(crate::state::MAX_CONCURRENT_UPLOADS + 1));
+    let mut uploads = Vec::new();
+    for _ in 0..crate::state::MAX_CONCURRENT_UPLOADS {
+        let state = state.clone();
+        let barrier = barrier.clone();
+        uploads.push(tokio::spawn(async move {
+            run_upload(state, async move {
+                barrier.wait().await;
+                Ok::<_, ApiError>(())
+            })
+            .await
+        }));
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while state.upload_permits.available_permits() != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("four uploads acquire the upload pool");
+    assert_eq!(
+        state.download_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_DOWNLOADS
+    );
+
+    let refused = run_upload(state.clone(), async { Ok::<_, ApiError>(()) }).await;
+    assert!(matches!(
+        refused,
+        Err(ref error) if error.status() == StatusCode::SERVICE_UNAVAILABLE
+    ));
+    let (_, download_permit) = run_download(state.clone(), async { Ok::<_, ApiError>(()) })
+        .await
+        .expect("slow uploads must not block downloads");
+    drop(download_permit);
+
+    barrier.wait().await;
+    for upload in uploads {
+        let (_, permit) = upload.await.unwrap().unwrap();
+        drop(permit);
+    }
+    assert_eq!(
+        state.upload_permits.available_permits(),
+        crate::state::MAX_CONCURRENT_UPLOADS
+    );
 }
 
 /// The permit lives as long as the response body, not just its preparation: a slow client

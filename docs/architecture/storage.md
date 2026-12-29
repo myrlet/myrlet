@@ -279,7 +279,8 @@ These bounds are fixed and are not configurable.
 | Space Chat ping-pong guard | 5 task-to-task mentions / 10 s per unordered Task pair | Lightweight in-memory anti-ping-pong limit; excess mentions record `rate_limited` without relaying, and a Hub restart clears the guard. |
 | Concurrent large JSON reads | 8 | Task projections, fleet, statistics, and Snapshot. A permit covers preparation (30 s timeout) through body delivery to HTTP. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
-| Concurrent transfers | 4 | Shared between privately staged binary uploads and downloads. A download may buffer up to 128 MiB. Over-limit requests return `503`. |
+| Concurrent uploads | 4 | Privately staged binary uploads (raw archive and Artifact). Over-limit requests return `503`. |
+| Concurrent downloads | 4 | Raw archive and Artifact downloads, independent of the upload pool. A download may buffer up to 128 MiB. Over-limit requests return `503`. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Idempotency-key retention | 7 d | `idempotency_keys` rows older than this are swept. |
 | Native control bound | 10 s | Maximum Adapter-side wait for a native response while answering one `append` control request. The Worker runtime gives up on the Adapter after this bound plus a 500 ms margin (10.5 s), strictly below the control reply timeout. |

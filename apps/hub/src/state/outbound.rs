@@ -10,6 +10,10 @@ pub const CONNECTION_QUEUE: usize = 256;
 /// smaller budget instead of sharing the 128-command pool.
 pub const MAX_CONCURRENT_DOWNLOADS: usize = 4;
 
+/// Concurrent binary uploads (raw archive and Artifact bytes). Uploads have their own pool so
+/// slow transfers cannot consume the download capacity.
+pub const MAX_CONCURRENT_UPLOADS: usize = 4;
+
 /// One live Worker WSS session. Its opaque `connection_id` is the current connection token
 /// every Worker HTTP write must present; a superseded session is dropped and closed.
 pub struct LiveWorker {
