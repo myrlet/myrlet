@@ -68,7 +68,7 @@ pub(crate) async fn run_with_env(
     run_with_env_map_stdin(args, &env, None).await
 }
 
-async fn run_with_env_map_stdin(
+pub(crate) async fn run_with_env_map_stdin(
     args: &[&str],
     env: &HashMap<String, String>,
     stdin: Option<&str>,

@@ -169,6 +169,90 @@ impl Drop for ReadInFlight {
     }
 }
 
+fn take_failure(failures: &Arc<Mutex<usize>>) -> bool {
+    let mut remaining = failures.lock().unwrap();
+    if *remaining > 0 {
+        *remaining -= 1;
+        true
+    } else {
+        false
+    }
+}
+
+async fn sleep_if_set(delay: Option<std::time::Duration>) {
+    if let Some(delay) = delay {
+        tokio::time::sleep(delay).await;
+    }
+}
+
+/// Answer a paginated later-page request: fail first if scripted, otherwise delay.
+async fn later_page_gate(
+    failures: &Arc<Mutex<usize>>,
+    delay: &Arc<Mutex<Option<std::time::Duration>>>,
+) -> bool {
+    if take_failure(failures) {
+        return true;
+    }
+    let delay = *delay.lock().unwrap();
+    sleep_if_set(delay).await;
+    false
+}
+
+/// Slice a cursor page of JSON records by their `createdAtMs:id` cursor.
+fn page_items(
+    items: &[Value],
+    cursor: Option<&str>,
+    request_limit: Option<usize>,
+    page_size_override: Option<usize>,
+    default_size: usize,
+) -> (Vec<Value>, Option<String>) {
+    let start = cursor
+        .and_then(|cursor| cursor.split_once(':'))
+        .and_then(|(_, id)| {
+            items
+                .iter()
+                .position(|item| item["id"].as_str() == Some(id))
+        })
+        .map_or(0, |index| index + 1);
+    let page_size = page_size_override
+        .or(request_limit)
+        .unwrap_or(default_size)
+        .max(1);
+    let end = (start + page_size).min(items.len());
+    let page = if start >= items.len() {
+        Vec::new()
+    } else {
+        items[start..end].to_vec()
+    };
+    let next_cursor = if end < items.len() {
+        page.last().map(|item| {
+            format!(
+                "{}:{}",
+                item["createdAtMs"].as_i64().unwrap_or_default(),
+                item["id"].as_str().unwrap_or_default()
+            )
+        })
+    } else {
+        None
+    };
+    (page, next_cursor)
+}
+
+fn interrupted_body(bytes: Vec<u8>, interrupted: bool) -> Body {
+    if interrupted {
+        let stream = futures::stream::once(async move { Ok::<Vec<u8>, std::io::Error>(bytes) })
+            .chain(futures::stream::once(async move {
+                Err::<Vec<u8>, std::io::Error>(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "simulated interruption",
+                ))
+            }));
+        Body::from_stream(stream)
+    } else {
+        Body::from(bytes)
+    }
+}
+
 /// A confirmed raw stdout archive the stub serves.
 #[derive(Clone)]
 pub(crate) struct ArchiveStub {
@@ -437,9 +521,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let snapshot_failures = Arc::clone(&snapshot_failures);
                 let snapshot = Arc::clone(&snapshot);
                 async move {
-                    let mut remaining = snapshot_failures.lock().unwrap();
-                    if *remaining > 0 {
-                        *remaining -= 1;
+                    if take_failure(&snapshot_failures) {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
                     if let Some(value) = snapshot.lock().unwrap().clone() {
@@ -457,12 +539,8 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let stats_failures = Arc::clone(&stats_failures);
                 async move {
                     let delay = *stats_delay.lock().unwrap();
-                    if let Some(delay) = delay {
-                        tokio::time::sleep(delay).await;
-                    }
-                    let mut failures = stats_failures.lock().unwrap();
-                    if *failures > 0 {
-                        *failures -= 1;
+                    sleep_if_set(delay).await;
+                    if take_failure(&stats_failures) {
                         return StatusCode::SERVICE_UNAVAILABLE.into_response();
                     }
                     let mut value = stats_value();
@@ -653,68 +731,24 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let chat_delay = Arc::clone(&chat_delay);
                     async move {
                         let delay = *chat_delay.lock().unwrap();
-                        if let Some(delay) = delay {
-                            tokio::time::sleep(delay).await;
-                        }
-                        if query.contains_key("before") {
-                            let failed = {
-                                let mut failures = chat_page_failures.lock().unwrap();
-                                if *failures > 0 {
-                                    *failures -= 1;
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if failed {
-                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                            }
-                            let delay = *chat_page_delay.lock().unwrap();
-                            if let Some(delay) = delay {
-                                tokio::time::sleep(delay).await;
-                            }
+                        sleep_if_set(delay).await;
+                        if query.contains_key("before")
+                            && later_page_gate(&chat_page_failures, &chat_page_delay).await
+                        {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
                         }
                         if let Some(messages) = chat_messages.lock().unwrap().clone() {
                             let filtered: Vec<Value> = messages
                                 .into_iter()
                                 .filter(|message| message["spaceId"].as_str() == Some(id.as_str()))
                                 .collect();
-                            let start = query
-                                .get("before")
-                                .and_then(|cursor| cursor.split_once(':'))
-                                .and_then(|(_, message_id)| {
-                                    filtered.iter().position(|message| {
-                                        message["id"].as_str() == Some(message_id)
-                                    })
-                                })
-                                .map_or(0, |index| index + 1);
-                            let page_size = chat_page_size
-                                .lock()
-                                .unwrap()
-                                .or_else(|| {
-                                    query
-                                        .get("limit")
-                                        .and_then(|limit| limit.parse::<usize>().ok())
-                                })
-                                .unwrap_or(50)
-                                .max(1);
-                            let end = (start + page_size).min(filtered.len());
-                            let page = if start >= filtered.len() {
-                                Vec::new()
-                            } else {
-                                filtered[start..end].to_vec()
-                            };
-                            let next_cursor = if end < filtered.len() {
-                                page.last().map(|message| {
-                                    format!(
-                                        "{}:{}",
-                                        message["createdAtMs"].as_i64().unwrap_or_default(),
-                                        message["id"].as_str().unwrap_or_default()
-                                    )
-                                })
-                            } else {
-                                None
-                            };
+                            let (page, next_cursor) = page_items(
+                                &filtered,
+                                query.get("before").map(String::as_str),
+                                query.get("limit").and_then(|limit| limit.parse::<usize>().ok()),
+                                *chat_page_size.lock().unwrap(),
+                                50,
+                            );
                             return Json(json!({
                                 "messages": page,
                                 "nextCursor": next_cursor
@@ -935,9 +969,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let round_settled_received_at_ms = Arc::clone(&round_settled_received_at_ms);
                     async move {
                         let delay = round_delays.lock().unwrap().get(&id).copied();
-                        if let Some(delay) = delay {
-                            tokio::time::sleep(delay).await;
-                        }
+                        sleep_if_set(delay).await;
                         let mut failures = round_failures.lock().unwrap();
                         if let Some(remaining) = failures.get_mut(&id) {
                             if *remaining > 0 {
@@ -989,61 +1021,19 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let inbox_page_delay = Arc::clone(&inbox_page_delay);
                     let inbox_page_failures = Arc::clone(&inbox_page_failures);
                     async move {
-                        if query.contains_key("cursor") {
-                            let failed = {
-                                let mut failures = inbox_page_failures.lock().unwrap();
-                                if *failures > 0 {
-                                    *failures -= 1;
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if failed {
-                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                            }
-                            let delay = *inbox_page_delay.lock().unwrap();
-                            if let Some(delay) = delay {
-                                tokio::time::sleep(delay).await;
-                            }
+                        if query.contains_key("cursor")
+                            && later_page_gate(&inbox_page_failures, &inbox_page_delay).await
+                        {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
                         }
                         let all = inbox_messages.lock().unwrap().clone();
-                        let start = query
-                            .get("cursor")
-                            .and_then(|cursor| cursor.split_once(':'))
-                            .and_then(|(_, id)| {
-                                all.iter().position(|message| {
-                                    message["id"].as_str() == Some(id)
-                                })
-                            })
-                            .map_or(0, |index| index + 1);
-                        let page_size = inbox_page_size
-                            .lock()
-                            .unwrap()
-                            .or_else(|| {
-                                query
-                                    .get("limit")
-                                    .and_then(|limit| limit.parse::<usize>().ok())
-                            })
-                            .unwrap_or(20)
-                            .max(1);
-                        let end = (start + page_size).min(all.len());
-                        let messages = if start >= all.len() {
-                            Vec::new()
-                        } else {
-                            all[start..end].to_vec()
-                        };
-                        let next_cursor = if end < all.len() {
-                            messages.last().map(|message| {
-                                format!(
-                                    "{}:{}",
-                                    message["createdAtMs"].as_i64().unwrap_or_default(),
-                                    message["id"].as_str().unwrap_or_default()
-                                )
-                            })
-                        } else {
-                            None
-                        };
+                        let (messages, next_cursor) = page_items(
+                            &all,
+                            query.get("cursor").map(String::as_str),
+                            query.get("limit").and_then(|limit| limit.parse::<usize>().ok()),
+                            *inbox_page_size.lock().unwrap(),
+                            20,
+                        );
                         Json(json!({ "messages": messages, "nextCursor": next_cursor })).into_response()
                     }
                 },
@@ -1145,61 +1135,21 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let fleet_page_delay = Arc::clone(&fleet_page_delay);
                     let fleet_page_failures = Arc::clone(&fleet_page_failures);
                     async move {
-                        if query.contains_key("cursor") {
-                            let failed = {
-                                let mut failures = fleet_page_failures.lock().unwrap();
-                                if *failures > 0 {
-                                    *failures -= 1;
-                                    true
-                                } else {
-                                    false
-                                }
-                            };
-                            if failed {
-                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
-                            }
-                            let delay = *fleet_page_delay.lock().unwrap();
-                            if let Some(delay) = delay {
-                                tokio::time::sleep(delay).await;
-                            }
+                        if query.contains_key("cursor")
+                            && later_page_gate(&fleet_page_failures, &fleet_page_delay).await
+                        {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
                         }
                         let Some(all) = fleet_tasks.lock().unwrap().clone() else {
                             return Json(task_list()).into_response();
                         };
-                        let start = query
-                            .get("cursor")
-                            .and_then(|cursor| cursor.split_once(':'))
-                            .and_then(|(_, id)| {
-                                all.iter().position(|task| task["id"].as_str() == Some(id))
-                            })
-                            .map_or(0, |index| index + 1);
-                        let page_size = fleet_page_size
-                            .lock()
-                            .unwrap()
-                            .or_else(|| {
-                                query
-                                    .get("limit")
-                                    .and_then(|limit| limit.parse::<usize>().ok())
-                            })
-                            .unwrap_or(500)
-                            .max(1);
-                        let end = (start + page_size).min(all.len());
-                        let tasks = if start >= all.len() {
-                            Vec::new()
-                        } else {
-                            all[start..end].to_vec()
-                        };
-                        let next_cursor = if end < all.len() {
-                            tasks.last().map(|task| {
-                                format!(
-                                    "{}:{}",
-                                    task["createdAtMs"].as_i64().unwrap_or_default(),
-                                    task["id"].as_str().unwrap_or_default()
-                                )
-                            })
-                        } else {
-                            None
-                        };
+                        let (tasks, next_cursor) = page_items(
+                            &all,
+                            query.get("cursor").map(String::as_str),
+                            query.get("limit").and_then(|limit| limit.parse::<usize>().ok()),
+                            *fleet_page_size.lock().unwrap(),
+                            500,
+                        );
                         Json(json!({
                             "tasks": tasks,
                             "totalTasks": all.len(),
@@ -1270,9 +1220,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
                     let delay = task_read_delays.lock().unwrap().get(&id).copied();
-                    if let Some(delay) = delay {
-                        tokio::time::sleep(delay).await;
-                    }
+                    sleep_if_set(delay).await;
                     if forbidden_tasks.lock().unwrap().contains(&id) {
                         return (
                             StatusCode::FORBIDDEN,
@@ -1360,21 +1308,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         if artifact.id != artifact_id {
                             return StatusCode::NOT_FOUND.into_response();
                         }
-                        let body = if artifact.interrupted {
-                            let chunk = artifact.bytes.clone();
-                            let stream = futures::stream::once(async move {
-                                Ok::<Vec<u8>, std::io::Error>(chunk)
-                            })
-                            .chain(futures::stream::once(async move {
-                                Err::<Vec<u8>, std::io::Error>(std::io::Error::new(
-                                    std::io::ErrorKind::UnexpectedEof,
-                                    "simulated interruption",
-                                ))
-                            }));
-                            Body::from_stream(stream)
-                        } else {
-                            Body::from(artifact.bytes)
-                        };
+                        let body = interrupted_body(artifact.bytes.clone(), artifact.interrupted);
                         let mut response = Response::new(body);
                         let headers = response.headers_mut();
                         headers.insert(
@@ -1418,21 +1352,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                         let Some(archive) = archive.lock().unwrap().clone() else {
                             return StatusCode::NOT_FOUND.into_response();
                         };
-                        let body = if archive.interrupted {
-                            let chunk = archive.bytes.clone();
-                            let stream = futures::stream::once(async move {
-                                Ok::<Vec<u8>, std::io::Error>(chunk)
-                            })
-                            .chain(futures::stream::once(async move {
-                                Err::<Vec<u8>, std::io::Error>(std::io::Error::new(
-                                    std::io::ErrorKind::UnexpectedEof,
-                                    "simulated interruption",
-                                ))
-                            }));
-                            Body::from_stream(stream)
-                        } else {
-                            Body::from(archive.bytes.clone())
-                        };
+                        let body = interrupted_body(archive.bytes.clone(), archive.interrupted);
                         let mut response = Response::new(body);
                         let headers = response.headers_mut();
                         headers.insert(
@@ -1957,14 +1877,7 @@ pub(crate) async fn run(
     let mut env = HashMap::new();
     env.extend(url.map(|u| ("MYRLET_HUB_URL".to_string(), u.to_string())));
     env.extend(token.map(|t| ("MYRLET_ADMIN_TOKEN".to_string(), t.to_string())));
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code = myrlet::run_with_io(&args, |k| env.get(k).cloned(), &mut stdout, &mut stderr).await;
-    (
-        code,
-        String::from_utf8(stdout).unwrap(),
-        String::from_utf8(stderr).unwrap(),
-    )
+    super::local::run_with_env_map_stdin(args, &env, None).await
 }
 
 pub(crate) async fn run_with_stdin(
@@ -1975,21 +1888,7 @@ pub(crate) async fn run_with_stdin(
     let mut env = HashMap::new();
     env.insert("MYRLET_HUB_URL".to_string(), url.to_string());
     env.insert("MYRLET_ADMIN_TOKEN".to_string(), "admin-token".to_string());
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let code = myrlet::run_with_io_with_stdin(
-        &args,
-        |k| env.get(k).cloned(),
-        stdin,
-        &mut stdout,
-        &mut stderr,
-    )
-    .await;
-    (
-        code,
-        String::from_utf8(stdout).unwrap(),
-        String::from_utf8(stderr).unwrap(),
-    )
+    super::local::run_with_env_map_stdin(args, &env, Some(stdin)).await
 }
 
 pub(crate) async fn ok(args: &[&str], url: &str) -> (String, String) {
