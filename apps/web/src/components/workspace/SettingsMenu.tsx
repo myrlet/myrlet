@@ -7,7 +7,8 @@ import {
 import type { HubClient } from "../../api/client";
 import type { SecurityTrustSettings, UpdateSecurityTrustRequest } from "../../api/types";
 import { IconButton } from "../../shared/ui/Button";
-import { DropdownMenu, MenuCheckbox, MenuItem, MenuRadio, MenuRadioGroup } from "../../shared/ui/DropdownMenu";
+import { DropdownMenu, MenuItem, MenuRadio, MenuRadioGroup } from "../../shared/ui/DropdownMenu";
+import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { THEMES, type Theme } from "../../state/useAppearance";
 
 const THEME_ICONS: Readonly<Record<Theme, typeof Monitor>> = {
@@ -86,8 +87,8 @@ interface RightIslandProps {
 }
 
 export function RightIsland(props: RightIslandProps) {
+  const openOverlay = useWorkspaceStore(s => s.openOverlay);
   const {
-    canManageSecurity = true,
     theme,
     onChangeTheme,
     onDisconnect,
@@ -102,10 +103,6 @@ export function RightIsland(props: RightIslandProps) {
     onOpenChat,
     onOpenCapabilities,
     onOpenAdminAccess,
-    settings,
-    settingsBusy,
-    settingsError,
-    onChangeSecurityTrust,
     settingsTriggerRef,
   } = props;
   return (
@@ -125,12 +122,7 @@ export function RightIsland(props: RightIslandProps) {
           </IconButton>
         }
       >
-        <div className="settings-section-label mobile-drawer-item">Workspace</div>
-        <SettingsLink mobile icon={<BookOpen size={14} aria-hidden />} label="Board & Memory" onOpen={onOpenDocuments} />
-        <SettingsLink mobile icon={<MessageSquare size={14} aria-hidden />} label="Space Chat" onOpen={onOpenChat} />
-
-        <div className="settings-divider mobile-drawer-item" role="separator" />
-        <div className="settings-section-label">Appearance</div>
+        <div className="settings-section-label">This Browser</div>
         <MenuRadioGroup className="theme-segment" aria-label="Appearance" value={theme} onValueChange={onChangeTheme}>
           {THEMES.map((option) => {
             const Icon = THEME_ICONS[option.id];
@@ -150,47 +142,6 @@ export function RightIsland(props: RightIslandProps) {
           })}
         </MenuRadioGroup>
 
-        <div className="settings-divider" role="separator" />
-
-        <div className="settings-section-label">Security &amp; trust</div>
-        <div className="settings-trust" role="group" aria-label="Security and trust">
-          <MenuCheckbox
-            className="settings-menu-item"
-            checked={settings?.requireWorkerApproval ?? false}
-            disabled={!canManageSecurity || settings === null || settingsBusy}
-            onClick={() => {
-              if (!canManageSecurity || settings === null) return;
-              void onChangeSecurityTrust({
-                requireWorkerApproval: !settings.requireWorkerApproval,
-              }).catch(() => undefined);
-            }}
-          >
-            <span className="settings-menu-item-label">Require Worker approval</span>
-            <span className="settings-switch" data-on={settings?.requireWorkerApproval ?? false} aria-hidden="true" />
-          </MenuCheckbox>
-          {settingsError ? (
-            <p className="settings-hint settings-hint-error" role="alert">
-              {settingsError}
-            </p>
-          ) : null}
-        </div>
-
-        <div className="settings-divider" role="separator" />
-
-        <SettingsLink icon={<Layers size={14} aria-hidden />} label="Manage workers" onOpen={onOpenWorkers} />
-        <SettingsLink icon={<FolderKanban size={14} strokeWidth={1.75} aria-hidden />} label="Spaces" onOpen={onOpenSpaces} />
-        <SettingsLink icon={<BookText size={14} aria-hidden />} label="Prompts" onOpen={onOpenPrompts} />
-        <SettingsLink icon={<Shield size={14} aria-hidden />} label="Roles" onOpen={onOpenRoles} />
-        <SettingsLink icon={<CalendarClock size={14} aria-hidden />} label="Schedules" onOpen={onOpenSchedules} />
-        <SettingsLink icon={<SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden />} label="Capabilities" onOpen={onOpenCapabilities} />
-        {onOpenAdminAccess && (
-          <SettingsLink icon={<KeyRound size={14} strokeWidth={1.75} aria-hidden />} label="Admin access" onOpen={onOpenAdminAccess} />
-        )}
-        {props.onOpenWebhooks && (
-          <SettingsLink icon={<Webhook size={14} aria-hidden />} label="Webhooks & deliveries" onOpen={props.onOpenWebhooks} />
-        )}
-        <div className="settings-divider" role="separator" />
-
         <MenuItem className="settings-menu-item" onClick={() => onOpenShortcuts()}>
           <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
           <span className="settings-menu-item-label">Keyboard shortcuts</span>
@@ -203,6 +154,30 @@ export function RightIsland(props: RightIslandProps) {
           <Power size={14} strokeWidth={1.75} aria-hidden="true" />
           <span className="settings-menu-item-label">Disconnect</span>
         </MenuItem>
+        <div className="settings-divider" role="separator" />
+        <div className="settings-section-label">Spaces &amp; Work</div>
+        <SettingsLink mobile icon={<BookOpen size={14} aria-hidden />} label="Board & Memory" onOpen={onOpenDocuments} />
+        <SettingsLink mobile icon={<MessageSquare size={14} aria-hidden />} label="Space Chat" onOpen={onOpenChat} />
+
+        <SettingsLink icon={<FolderKanban size={14} strokeWidth={1.75} aria-hidden />} label="Spaces" onOpen={onOpenSpaces} />
+        <SettingsLink icon={<Shield size={14} aria-hidden />} label="Roles" onOpen={onOpenRoles} />
+        <SettingsLink icon={<BookText size={14} aria-hidden />} label="Prompts" onOpen={onOpenPrompts} />
+        <SettingsLink icon={<CalendarClock size={14} aria-hidden />} label="Schedules" onOpen={onOpenSchedules} />
+        <SettingsLink icon={<Layers size={14} aria-hidden />} label="Manage workers" onOpen={onOpenWorkers} />
+
+        <div className="settings-divider" role="separator" />
+        <div className="settings-section-label">Hub Configuration</div>
+        <SettingsLink icon={<SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden />} label="Capabilities" onOpen={onOpenCapabilities} />
+        {onOpenAdminAccess && (
+          <SettingsLink icon={<KeyRound size={14} strokeWidth={1.75} aria-hidden />} label="Admin access" onOpen={onOpenAdminAccess} />
+        )}
+        {onOpenAdminAccess && (
+          <SettingsLink icon={<Shield size={14} aria-hidden />} label="Worker Approval Policy"
+            onOpen={() => openOverlay("adminAccess", { targetKey: "workerApproval" })} />
+        )}
+        {props.onOpenWebhooks && (
+          <SettingsLink icon={<Webhook size={14} aria-hidden />} label="Webhooks & deliveries" onOpen={props.onOpenWebhooks} />
+        )}
         {props.client?.remoteMcpStatus && <HubEnvironment client={props.client} />}
       </DropdownMenu>
     </div>

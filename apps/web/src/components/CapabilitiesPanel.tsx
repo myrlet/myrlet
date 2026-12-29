@@ -20,7 +20,7 @@ import { describeHubError } from "../api/errors";
 import type { Capability, WorkerRecord } from "../api/types";
 import { formatRelativeTime, formatTimestamp } from "../format";
 import type { CapabilitiesState } from "../state/useCapabilities";
-import { SettingsDialog } from "../shared/ui/SettingsDialog";
+import { useSettingsDraft, SettingsDialog } from "../shared/ui/SettingsDialog";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
 export interface CapabilitiesPanelProps {
@@ -88,6 +88,8 @@ export function CapabilitiesPanel({
     void reload();
   }, [open, reload]);
 
+  const draft = useSettingsDraft(Boolean(name || description));
+
   if (!open) {
     return null;
   }
@@ -117,7 +119,7 @@ export function CapabilitiesPanel({
       label="Capabilities"
       icon={<SlidersHorizontal size={15} aria-hidden="true" />}
       description="A capability names an environment constraint a Harness cannot remove by itself. Tasks may require a listed name; Workers report the ones they provide."
-      onClose={onClose}
+      onClose={onClose} beforeLeave={draft.beforeLeave}
       onRefresh={() => void reload()}
       busy={loading}
       initialFocus={canManage ? nameRef : undefined}
@@ -185,7 +187,7 @@ export function CapabilitiesPanel({
             <h3 className="detail-section-title">Listed capabilities</h3>
             <span className="header-spacer" />
             {onInspectWorkers && (
-              <button type="button" className="task-section-link" onClick={onInspectWorkers}>
+              <button type="button" className="task-section-link" onClick={() => draft.beforeLeave(onInspectWorkers)}>
                 Inspect Workers <ArrowUpRight size={12} aria-hidden />
               </button>
             )}
@@ -228,6 +230,7 @@ export function CapabilitiesPanel({
             </ul>
           )}
         </div>
+      {draft.confirmation}
     </SettingsDialog>
   );
 }

@@ -10,14 +10,15 @@ import { MasterDetail } from "../../shared/ui/PanelLayout";
 import { SettingsDialog, PropertyList } from "../../shared/ui/SettingsDialog";
 import { CommandBlock } from "../CommandBlock";
 
-export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onInspectPrompts }: {
+export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, onCopyText, onInspectPrompts }: {
   clientRef: RefObject<HubClient | null>;
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
   onCopyText: (label: string, text: string) => void;
-  onInspectPrompts?: () => void;
+  initialRole?: string;
+  onInspectPrompts?: (promptKey: string, roleName: string) => void;
 }) {
-  const [selection, selectRole] = useState<string>();
+  const [selection, selectRole] = useState<string>(initialRole ?? "");
   const [version, refresh] = useState(0);
   const [{ roles, loading, error }, setCatalog] = useState({ roles: [] as RoleRecord[], loading: true, error: "" });
   const client = clientRef.current;
@@ -39,7 +40,8 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onI
     });
     return () => controller.abort();
   }, [client, version]);
-  const selectedRole = roles.find(role => role.name === selection) ?? roles[0];
+  const selectedRole = selection ? roles.find(role => role.name === selection) : roles[0];
+  const promptKey = selectedRole?.promptKey;
   const cliSnippet = selectedRole ? `myrlet submit --role ${selectedRole.name} --title "..." --prompt "..."` : "";
 
   return (
@@ -78,6 +80,7 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onI
         </aside>
 
         <section className="settings-detail">
+          {selection && !selectedRole && !loading && !error && <p role="alert">Role “{selection}” no longer exists.</p>}
           {selectedRole && <>
             <header className="flex flex-col gap-1 border-b border-subtle pb-3">
               <h3 className="mono">{selectedRole.name}</h3>
@@ -86,14 +89,12 @@ export function RolesModal({ clientRef, returnFocusRef, onClose, onCopyText, onI
             <PropertyList items={[
               ["Default Space", selectedRole.spaceId ?? <span className="text-muted">Caller decides</span>],
               ["Linked Named Prompt", (
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  {selectedRole.promptKey ? <span className="mono">{selectedRole.promptKey}</span> : <span className="text-muted">None</span>}
-                  {onInspectPrompts && (
-                    <button type="button" className="task-section-link" onClick={onInspectPrompts}>
-                      Inspect Prompts <ArrowUpRight size={12} aria-hidden />
-                    </button>
-                  )}
-                </span>
+                promptKey && onInspectPrompts ? (
+                  <button type="button" className="task-section-link mono"
+                    onClick={() => onInspectPrompts(promptKey, selectedRole.name)}>
+                    {promptKey} <ArrowUpRight size={12} aria-hidden />
+                  </button>
+                ) : promptKey ?? <span className="text-muted">None</span>
               )],
               ["Tags (with auto tag)", <span className="flex flex-wrap gap-1">
                 <span className="hub-pill hub-pill-accent mono">role:{selectedRole.name}</span>

@@ -102,77 +102,63 @@ export function SpaceCatalog({
                 </div>
 
                 {!isEditing && (
-                  <>
-                    <div
-                      className="settings-row-confirm"
-                      style={isConfirmingDelete ? { display: "none" } : undefined}
-                    >
-                      {onInspectWorkers && (
+                  <div
+                    className="settings-row-confirm"
+                    style={isConfirmingDelete ? { display: "none" } : undefined}
+                  >
+                    {onInspectWorkers && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => onInspectWorkers(space.id)}
+                      >
+                        Workers <ArrowUpRight size={12} aria-hidden />
+                      </Button>
+                    )}
+                    {canManage && (
+                      <>
                         <Button
                           variant="ghost"
-                          size="sm"
-                          onClick={() => onInspectWorkers(space.id)}
+                          onClick={() => {
+                            deletion.close();
+                            onEdit({ id: space.id, name: space.name });
+                          }}
+                          disabled={busy !== null || !!editing}
                         >
-                          Workers <ArrowUpRight size={12} aria-hidden />
+                          Rename
                         </Button>
-                      )}
-                      {canManage && (
-                        <>
+                        {!isGeneral && (
                           <Button
                             variant="ghost"
-                            onClick={() => {
-                              deletion.close();
-                              onEdit({ id: space.id, name: space.name });
+                            onClick={(event) => {
+                              deletion.open(space.id, event.currentTarget);
                             }}
-                            disabled={rowBusy}
+                            disabled={busy !== null || !!editing}
                           >
-                            Rename
+                            Delete
                           </Button>
-                          {!isGeneral && (
-                            <Button
-                              variant="ghost"
-                              onClick={(event) => {
-                                onEdit(null);
-                                deletion.open(space.id, event.currentTarget);
-                              }}
-                              disabled={rowBusy}
-                            >
-                              Delete
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    {canManage && isConfirmingDelete && (
-                      <div
-                        className="settings-row-confirm"
-                        role="group"
-                        aria-label={`Confirm delete ${space.id}`}
-                        onKeyDown={deletion.onKeyDown}
-                      >
-                        <Button
-                          ref={deletion.cancelRef}
-                          size="sm"
-                          onClick={deletion.cancel}
-                          disabled={rowBusy}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          size="sm" variant="danger"
-                          onClick={() => onRemove(space.id)}
-                          disabled={rowBusy}
-                        >
-                          Confirm delete
-                        </Button>
-                      </div>
+                        )}
+                      </>
                     )}
-                  </>
+                  </div>
                 )}
               </li>
             );
           })}
         </ul>
+      )}
+      {canManage && deletion.value && spaces.some(space => space.id === deletion.value) && (
+        <div className="settings-row-confirm settings-confirm" role="group"
+          aria-label={`Confirm delete ${deletion.value}`} onKeyDown={deletion.onKeyDown}>
+          <p>Delete <strong>{deletion.value}</strong>? This permanently deletes its Space Prompt, Worker grants,
+            Board and Memory documents and their revisions, and Space messages.
+            Tasks, Schedules or a Role using this Space as its default can block deletion.</p>
+          <Button ref={deletion.cancelRef} size="sm" onClick={deletion.cancel} disabled={busy !== null}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => deletion.value && onRemove(deletion.value)}
+            disabled={busy !== null}>Confirm delete</Button>
+        </div>
       )}
     </>
   );

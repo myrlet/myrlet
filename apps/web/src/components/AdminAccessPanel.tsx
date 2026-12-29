@@ -22,7 +22,7 @@ import type {
 } from "../api/types";
 import { formatTimestamp } from "../format";
 import { useCopyFeedback } from "../shared/hooks/useCopyFeedback";
-import { SettingsDialog } from "../shared/ui/SettingsDialog";
+import { useSettingsDraft, SettingsDialog } from "../shared/ui/SettingsDialog";
 import { SettingsListSkeleton } from "../shared/ui/Skeleton";
 import { useInlineConfirmation } from "../shared/ui/useInlineConfirmation";
 
@@ -163,9 +163,9 @@ export function AdminAccessPanel({
   }, [clearLeave, closeRevokeConfirm, open, load]);
 
   useEffect(() => {
-    if (!writable) closeRevokeConfirm();
-    else if (confirmRevokeId) cancelRevokeRef.current?.parentElement?.scrollIntoView?.({ block: "nearest" });
-  }, [writable, confirmRevokeId, cancelRevokeRef, closeRevokeConfirm]);
+    if (!writable || !state.credentials.some(item => item.credentialId === confirmRevokeId)) closeRevokeConfirm();
+    else if (confirmRevokeId) cancelRevokeRef.current?.closest(".settings-confirm")?.scrollIntoView?.({ block: "nearest" });
+  }, [writable, state.credentials, confirmRevokeId, cancelRevokeRef, closeRevokeConfirm]);
 
   useEffect(() => {
     if (issued) copyButton.current?.focus();
@@ -176,6 +176,8 @@ export function AdminAccessPanel({
     if (open && lastRevision.current !== revision) void load();
     lastRevision.current = revision;
   }, [open, load, revision]);
+
+  const draft = useSettingsDraft(Boolean(label));
 
   if (!open) {
     return null;
@@ -233,7 +235,7 @@ export function AdminAccessPanel({
 
   const beforeLeave = (leave: () => void): void => {
     if (busy === "issue") return;
-    if (!issued) return leave();
+    if (!issued) return draft.beforeLeave(leave);
     const trigger = document.activeElement;
     leaveConfirmation.open({ leave }, trigger instanceof HTMLElement ? trigger : null);
   };
@@ -401,48 +403,37 @@ export function AdminAccessPanel({
                   </span>
                 </div>
                 {writable ? (
-                  <>
-                    <Button
-                      variant="ghost"
-                      aria-description={credential.credentialId}
-                      size="sm"
-                      style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
-                      onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
-                      disabled={busy !== null}
-                    >
-                      {busy === credential.credentialId ? "Revoking…" : "Revoke"}
-                    </Button>
-                    {confirmRevokeId === credential.credentialId ? (
-                      <div
-                        className="settings-row-confirm"
-                        role="group"
-                        aria-label={`Confirm revoke ${credential.credentialId}`}
-                        onKeyDown={revokeConfirmKeyDown}
-                      >
-                        <Button
-                          ref={cancelRevokeRef}
-                          size="sm"
-                          onClick={cancelRevokeConfirm}
-                          disabled={busy === credential.credentialId}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          size="sm" variant="danger"
-                          onClick={() => void revoke(credential.credentialId)}
-                          disabled={busy === credential.credentialId}
-                        >
-                          Confirm revoke
-                        </Button>
-                      </div>
-                    ) : null}
-                  </>
+                  <Button
+                    variant="ghost"
+                    aria-description={credential.credentialId}
+                    size="sm"
+                    style={confirmRevokeId === credential.credentialId ? { display: "none" } : undefined}
+                    onClick={(event) => openRevokeConfirm(credential.credentialId, event.currentTarget)}
+                    disabled={busy !== null}
+                  >
+                    {busy === credential.credentialId ? "Revoking…" : "Revoke"}
+                  </Button>
                 ) : null}
               </li>
             ))}
           </ul>
         )}
+        {writable && confirmRevokeId && state.credentials.some(item => item.credentialId === confirmRevokeId) && (
+          <div className="settings-row-confirm settings-confirm" role="group"
+            aria-label={`Confirm revoke ${confirmRevokeId}`} onKeyDown={revokeConfirmKeyDown}>
+            <p>Revoke <strong>{confirmRevokeId}</strong>? Clients using this credential will lose access immediately.</p>
+            <div className="flex gap-2">
+              <Button ref={cancelRevokeRef} size="sm" onClick={cancelRevokeConfirm} disabled={busy !== null}>
+                Cancel
+              </Button>
+              <Button size="sm" variant="danger" onClick={() => void revoke(confirmRevokeId)} disabled={busy !== null}>
+                Confirm revoke
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
+      {draft.confirmation}
     </SettingsDialog>
   );
 }

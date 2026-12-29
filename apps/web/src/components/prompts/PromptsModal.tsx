@@ -13,6 +13,7 @@ import { hubPrompt, PromptScopeTree, type PromptSelection } from "./PromptScopeT
 import { usePrompts } from "./usePrompts";
 
 export interface PromptsModalProps {
+  readonly promptKey?: string;
   readonly refreshRevision?: number;
   readonly clientRef: RefObject<HubClient | null>;
   readonly spaces: readonly TaskSpaceSummary[];
@@ -24,9 +25,11 @@ export interface PromptsModalProps {
 }
 
 export function PromptsModal({
-  refreshRevision, clientRef, spaces, workers, canManage = true, returnFocusRef, onClose, onCopyText,
+  promptKey, refreshRevision, clientRef, spaces, workers, canManage = true, returnFocusRef, onClose, onCopyText,
 }: PromptsModalProps) {
-  const [selection, select] = useState<PromptSelection>(hubPrompt);
+  const [selection, select] = useState<PromptSelection>(() => promptKey
+    ? { kind: "named", id: promptKey, label: promptKey, promptName: promptKey }
+    : hubPrompt);
   const { id, kind } = selection;
   const {
     configured, listLoading, listError, detail, revision, refresh, drafts, setDraft, write, saving, actionError, dismissError,
@@ -44,8 +47,8 @@ export function PromptsModal({
   useEffect(() => {
     if (kind === "space" && !spaces.some(space => `space:${space.id}` === id)) select(hubPrompt);
     if (kind === "worker" && !workers.some(worker => `worker:${worker.workerId}` === id)) select(hubPrompt);
-    if (kind === "named" && !listLoading && !listError && !saving && !configured.has(id)) select(hubPrompt);
-  }, [id, kind, spaces, workers, listLoading, listError, saving, configured]);
+    if (kind === "named" && id !== promptKey && !listLoading && !listError && !saving && !configured.has(id)) select(hubPrompt);
+  }, [id, promptKey, kind, spaces, workers, listLoading, listError, saving, configured]);
 
   return (
     <SettingsDialog wide label="Prompts" icon={<BookText size={15} aria-hidden />}
@@ -108,22 +111,26 @@ export function PromptsModal({
           )}
         </aside>
 
-        <PromptPreview
-          key={id}
-          client={clientRef.current}
-          revision={revision}
-          selection={selection}
-          summary={configured.get(id)}
-          {...detail}
-          saving={saving}
-          canManage={canManage}
-          unsavedDraft={drafts.get(id)}
-          onDraftChange={setDraft}
-          onCopyText={onCopyText}
-          onWrite={write}
-          actionError={actionError}
-          dismissError={dismissError}
-        />
+        {id === promptKey && !detail.loading && !detail.error && !detail.record ? (
+          <p className="prompts-empty prompts-error" role="alert">Referenced prompt not found — {id}</p>
+        ) : (
+          <PromptPreview
+            key={id}
+            client={clientRef.current}
+            revision={revision}
+            selection={selection}
+            summary={configured.get(id)}
+            {...detail}
+            saving={saving}
+            canManage={canManage}
+            unsavedDraft={drafts.get(id)}
+            onDraftChange={setDraft}
+            onCopyText={onCopyText}
+            onWrite={write}
+            actionError={actionError}
+            dismissError={dismissError}
+          />
+        )}
       </MasterDetail>
     </SettingsDialog>
   );
