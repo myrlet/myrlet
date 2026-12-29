@@ -101,6 +101,7 @@ impl Derived {
             blocked_by,
             space_id: row.space_id.clone(),
             priority: row.priority,
+            role: row.role.clone(),
             title: row.title.clone(),
             status: row.status,
             created_at_ms: row.created_at_ms,

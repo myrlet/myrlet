@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use protocol::{
-    SpaceId, TaskCursor, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection, WorkerId,
+    RoleName, SpaceId, TaskCursor, TaskId, TaskListQuery, TaskStatus, TaskTreeDirection, WorkerId,
 };
 use rusqlite::{params, Connection};
 

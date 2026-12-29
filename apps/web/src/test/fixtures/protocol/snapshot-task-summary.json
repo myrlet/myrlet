@@ -8,6 +8,7 @@
   "blockedBy": [],
   "spaceId": "general",
   "priority": "normal",
+  "role": "reviewer",
   "title": "Cross-check the Web wire fixtures",
   "status": "running",
   "createdAtMs": 1764000000000,

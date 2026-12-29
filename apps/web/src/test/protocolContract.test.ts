@@ -404,6 +404,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "id",
       "parentTaskId",
       "priority",
+      "role",
       "rootTaskId",
       "rounds",
       "slotId",
@@ -416,6 +417,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "workerOnline",
     ]);
     expect(snapshotTaskSummary).not.toHaveProperty("terminalAtMs");
+    expect(snapshotTaskSummary.role).toBe("reviewer");
     // Progress is derived per Round; there is no Task-level progress summary.
     expect(snapshotTaskSummary).not.toHaveProperty("progressSummary");
     expect(keysOf(snapshotTaskSummary.rounds)).toEqual(keysOf(taskRecord.rounds));
@@ -477,6 +479,7 @@ describe("protocol fixtures match the Web wire interfaces", () => {
       "slots",
     ]);
     expect(keysOf(snapshot.tasks[0])).toEqual(keysOf(snapshotTaskSummary));
+    expect(snapshot.tasks.map(task => task.role)).toEqual([null, "reviewer", null, null]);
   });
 
   it("TaskReadResponse models the full Task read without executionState", () => {

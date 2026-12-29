@@ -387,3 +387,56 @@ async fn role_bounds_hold() {
         64
     );
 }
+
+#[tokio::test]
+async fn snapshot_and_task_list_expose_optional_role() {
+    let hub = start().await;
+    assert_eq!(
+        put(&hub, "/v1/roles/reviewer", common::ADMIN, "{}").await.0,
+        200
+    );
+    let with_role = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("summary-role"),
+            Some(r#"{"title":"With role","prompt":"body","role":"reviewer"}"#),
+        )
+        .await;
+    assert_eq!(with_role.0, 201, "{}", with_role.1);
+    let with_role_id = with_role.1["task"]["id"].as_str().unwrap().to_string();
+    let plain = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("summary-plain"),
+            Some(r#"{"title":"Plain","prompt":"body"}"#),
+        )
+        .await;
+    assert_eq!(plain.0, 201, "{}", plain.1);
+    let plain_id = plain.1["task"]["id"].as_str().unwrap().to_string();
+
+    let snapshot = hub.get_admin("/v1/snapshot").await;
+    assert_eq!(snapshot.0, 200, "{}", snapshot.1);
+    let snapshot_task = |id: &str| {
+        snapshot.1["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["id"] == id)
+            .unwrap()
+    };
+    assert_eq!(snapshot_task(&with_role_id)["role"], "reviewer");
+    assert!(snapshot_task(&plain_id)["role"].is_null());
+
+    let listed = hub.get_admin("/v1/tasks?limit=10").await;
+    assert_eq!(listed.0, 200, "{}", listed.1);
+    let listed_task = |id: &str| {
+        listed.1["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["id"] == id)
+            .unwrap()
+    };
+    assert_eq!(listed_task(&with_role_id)["role"], "reviewer");
+    assert!(listed_task(&plain_id)["role"].is_null());
+}

@@ -10,10 +10,11 @@ use std::path::PathBuf;
 use protocol::{
     ActivityItem, ActivityPage, CancelState, CapabilityListResponse, ErrorResponse, ExecutorKind,
     GlobalSnapshot, HubEventEnvelope, InboxCursor, InboxPage, PermissionTier, Prompt,
-    PromptListResponse, RoundDetail, RoundEndReason, RoundPage, RoundSummary, RunEndOutcome,
-    SecurityTrustSettings, SnapshotTaskSummary, SpaceAccessLevel, SpaceGrantListResponse,
-    SpaceListResponse, TaskCursor, TaskEligibility, TaskListResponse, TaskReadResponse, TaskRecord,
-    TaskStatus, WorkerApprovalStatus, WorkerDetailView, WorkerInventory,
+    PromptListResponse, RoleName, RoundDetail, RoundEndReason, RoundPage, RoundSummary,
+    RunEndOutcome, SecurityTrustSettings, SnapshotTaskSummary, SpaceAccessLevel,
+    SpaceGrantListResponse, SpaceListResponse, TaskCursor, TaskEligibility, TaskListResponse,
+    TaskReadResponse, TaskRecord, TaskStatus, WorkerApprovalStatus, WorkerDetailView,
+    WorkerInventory,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -78,6 +79,8 @@ fn task_record_fixture_matches_the_rust_wire_shape() {
 #[test]
 fn snapshot_fixtures_match_the_rust_wire_shape() {
     let summary: SnapshotTaskSummary = assert_round_trip("snapshot-task-summary.json");
+    let reviewer = RoleName::new("reviewer").unwrap();
+    assert_eq!(summary.role.as_ref(), Some(&reviewer));
     assert_eq!(summary.status, TaskStatus::Running);
     assert_eq!(summary.cancel_state, Some(CancelState::Uncertain));
     assert_eq!(summary.rounds.current, Some(2));
@@ -90,6 +93,23 @@ fn snapshot_fixtures_match_the_rust_wire_shape() {
     let snapshot: GlobalSnapshot = assert_round_trip("snapshot.json");
     assert_eq!(snapshot.tasks.len(), 4);
     assert_eq!(snapshot.tasks.len() as u64, snapshot.total_tasks);
+    assert_eq!(
+        snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.role.as_ref() == Some(&reviewer))
+            .map(|task| task.id.as_str())
+            .collect::<Vec<_>>(),
+        ["ABCDEFGHJKMNPQ02"]
+    );
+    assert_eq!(
+        snapshot
+            .tasks
+            .iter()
+            .filter(|task| task.role.is_none())
+            .count(),
+        3
+    );
     let parent = snapshot
         .tasks
         .iter()
@@ -173,6 +193,11 @@ fn hub_event_fixture_round_trips_and_is_unique() {
 fn task_list_continues_from_the_last_summary() {
     let list: TaskListResponse = assert_round_trip("task-list.json");
     assert!(list.truncated);
+    assert_eq!(list.tasks[0].role, None);
+    assert_eq!(
+        list.tasks[1].role.as_ref().map(RoleName::as_str),
+        Some("reviewer")
+    );
     let last = list.tasks.last().expect("a listed task");
     let next = list.next_cursor.as_deref().expect("a next cursor");
     let cursor = TaskCursor::decode(next).expect("the cursor decodes");
