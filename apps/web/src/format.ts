@@ -168,10 +168,7 @@ export const ACTIVITY_STATUS_LABELS: Readonly<Record<ActivityStatus, string>> = 
  * states `—`, never zero. Settled Rounds do not imply every step is done.
  */
 export function formatRoundStepCounts(rounds: RoundStats | null | undefined): string {
-  if (rounds == null || rounds.knownSteps <= 0) {
-    return "—";
-  }
-  return `${formatCount(rounds.completedSteps)}/${formatCount(rounds.knownSteps)}`;
+  return rounds == null ? "—" : formatRoundCounts(rounds.knownSteps, rounds.completedSteps);
 }
 
 /** `completed/known` counts for one Round's own latest report. */
@@ -213,6 +210,15 @@ export function formatRelativeTime(
   return wrap(`${Math.floor(magnitude / 86_400_000)}d`);
 }
 
+function monthDay(date: Date): string {
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function localTime(date: Date, precision: "minute" | "second"): string {
+  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  return precision === "second" ? `${time}:${pad2(date.getSeconds())}` : time;
+}
+
 /** Local `YYYY-MM-DD HH:mm:ss` timestamp; `—` when unknown. */
 export function formatTimestamp(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms)) {
@@ -222,10 +228,7 @@ export function formatTimestamp(ms: number | null | undefined): string {
   if (Number.isNaN(date.getTime())) {
     return "—";
   }
-  return (
-    `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}` +
-    ` ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`
-  );
+  return `${date.getFullYear()}-${monthDay(date)} ${localTime(date, "second")}`;
 }
 
 /**
@@ -238,18 +241,11 @@ export function formatCompactDateTime(ms: number, precision: "minute" | "second"
   if (Number.isNaN(date.getTime())) {
     return "Unknown time";
   }
-  const time = `${pad2(date.getHours())}:${pad2(date.getMinutes())}${precision === "second" ? `:${pad2(date.getSeconds())}` : ""}`;
-  if (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  ) {
-    return time;
-  }
-  const day = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${time}`;
-  return date.getFullYear() === now.getFullYear()
-    ? day
-    : `${date.getFullYear()}-${day}`;
+  const time = localTime(date, precision);
+  const sameYear = date.getFullYear() === now.getFullYear();
+  if (sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()) return time;
+  const day = `${monthDay(date)} ${time}`;
+  return sameYear ? day : `${date.getFullYear()}-${day}`;
 }
 
 /** Slot display label for a Task's raw Slot id (`slot-2` → `Slot 2`). */
@@ -258,12 +254,14 @@ export function slotLabel(slotId: string | null): string | null {
   return `Slot ${slotId.replace(/^slot-/, "")}`;
 }
 
+const countFormatter = new Intl.NumberFormat("en-US");
+
 /** Grouped integer for counts (`1,248`). */
 export function formatCount(value: number): string {
   if (!Number.isFinite(value)) {
     return "—";
   }
-  return new Intl.NumberFormat("en-US").format(value);
+  return countFormatter.format(value);
 }
 
 /**
@@ -277,9 +275,13 @@ export function formatDurationMs(durationMs: number | null | undefined): string 
   if (totalSeconds < 60) {
     return `${totalSeconds < 10 ? totalSeconds.toFixed(1) : Math.round(totalSeconds)}s`;
   }
+  return formatMinutes(totalSeconds);
+}
+
+function formatMinutes(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
-  const seconds = Math.round(totalSeconds % 60);
   if (minutes < 60) {
+    const seconds = Math.round(totalSeconds % 60);
     return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
   }
   const hours = Math.floor(minutes / 60);
@@ -307,14 +309,7 @@ export function formatDuration(
   if (totalSeconds < 60) {
     return `${totalSeconds}s`;
   }
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) {
-    return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
-  }
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return remainder === 0 ? `${hours}h` : `${hours}h ${remainder}m`;
+  return formatMinutes(totalSeconds);
 }
 
 /**

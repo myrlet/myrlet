@@ -36,37 +36,33 @@ export async function send(
 }
 
 /** JSON and downloads share one failure path. A cancelled body is not an HTTP error. */
-async function checked(
-  baseUrl: string, method: Method, path: string, options: RequestOptions, accept?: string,
-): Promise<Response> {
-  const response = await send(baseUrl, method, path, options, accept);
-  if (response.ok) return response;
+async function readJson(response: Response, signal?: AbortSignal): Promise<unknown> {
   let body: unknown;
   try {
     body = parseJson(await response.text());
   } catch (error) {
-    if (isAbortError(error)) throw error;
+    if (response.ok || isAbortError(error)) throw error;
     // Unreadable failure bodies still have a useful HTTP status.
   }
-  options.signal?.throwIfAborted();
-  throw errorFromBody(response.status, body);
+  signal?.throwIfAborted();
+  if (!response.ok) throw errorFromBody(response.status, body);
+  if (body === undefined) {
+    throw new HubApiError(response.status, "InvalidResponse", "The Hub returned a response that could not be read.");
+  }
+  return body;
 }
 
 export async function json<T>(
   baseUrl: string, method: Method, path: string, options: RequestOptions = {},
 ): Promise<T> {
-  const response = await checked(baseUrl, method, path, options);
+  const response = await send(baseUrl, method, path, options);
   if (response.status === 204) return undefined as T;
-  const parsed = parseJson(await response.text());
-  options.signal?.throwIfAborted();
-  if (parsed === undefined) {
-    throw new HubApiError(response.status, "InvalidResponse", "The Hub returned a response that could not be read.");
-  }
-  return parsed as T;
+  return await readJson(response, options.signal) as T;
 }
 
 export async function downloadBlob(baseUrl: string, path: string, signal?: AbortSignal): Promise<Blob> {
-  const response = await checked(baseUrl, "GET", path, { signal }, "application/octet-stream, application/json");
+  const response = await send(baseUrl, "GET", path, { signal }, "application/octet-stream, application/json");
+  if (!response.ok) await readJson(response, signal);
   const blob = await response.blob();
   signal?.throwIfAborted();
   return blob;

@@ -2,7 +2,7 @@
 
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  formatCompactDateTime, formatDuration, formatDurationMs, formatRelativeTime, formatTimestamp,
+  formatCompactDateTime, formatDuration, formatDurationMs, formatRelativeTime, formatRoundCounts, formatRoundStepCounts, formatTimestamp,
 } from "./format";
 
 afterEach(() => vi.useRealTimers());
@@ -48,6 +48,14 @@ it("keeps invalid reported durations distinct from clamped run intervals", () =>
   expect(formatDurationMs(0)).toBe("0ms");
   expect(formatDurationMs(1_000)).toBe("1.0s");
   expect(formatDuration(0, 59_500)).toBe("1m");
+  expect(formatDurationMs(119_500)).toBe("1m 60s");
+  expect(formatDuration(0, 119_500)).toBe("2m");
   expect(formatDurationMs(90_060_000)).toBe("25h 1m");
   expect(formatDuration(0, 90_060_000)).toBe("25h 1m");
+});
+
+it("formats grouped step counts and distinguishes missing reports", () => {
+  expect(formatRoundStepCounts(null)).toBe("—");
+  expect(formatRoundCounts(0, 0)).toBe("—");
+  expect(formatRoundCounts(2_000, 1_200)).toBe("1,200/2,000");
 });

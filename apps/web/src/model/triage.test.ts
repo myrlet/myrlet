@@ -144,3 +144,22 @@ it("keeps GitLab subgroups in related MR and issue titles and repository labels"
     expect(linkRepoLabel(link)).toBe(repo);
   }
 });
+
+it("collapses whitespace before truncating card text and keeps full link titles", () => {
+  const text = "a".repeat(318) + " \n  bc";
+  const task = makeTaskRecord("preview");
+  const facts = cardFacts({ ...task, task: { ...task.task, prompt: text }, cancelReason: text });
+  expect(facts.promptExcerpt).toBe("a".repeat(318) + " b");
+  expect(facts.cancelReason).toBe(facts.promptExcerpt);
+  const link = classifyLink({ id: "doc", title: text, url: "https://example.com/file.pdf" });
+  expect(link?.shortLabel).toBe("a".repeat(318) + " bc");
+});
+
+it("distinguishes missing token counts from zero and excludes reasoning tokens", () => {
+  const usage = {
+    inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, reasoningTokens: 10,
+  };
+  expect(tokenCount(usage)).toBeNull();
+  expect(tokenCount({ ...usage, outputTokens: 0 })).toBe(0);
+  expect(tokenCount({ ...usage, inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 })).toBe(10);
+});
