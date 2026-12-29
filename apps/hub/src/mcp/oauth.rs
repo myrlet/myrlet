@@ -26,7 +26,7 @@ struct CachedJwks {
 /// Verifies OAuth JWT bearer tokens against the configured issuer and allowlist.
 pub struct OAuthVerifier {
     config: McpOAuthConfig,
-    client: reqwest::Client,
+    client: Result<reqwest::Client, http_transport::TlsConfigError>,
     cache: Mutex<Option<CachedJwks>>,
     refresh: Mutex<()>,
     invalid_refresh: Mutex<Option<Instant>>,
@@ -36,8 +36,7 @@ impl OAuthVerifier {
     pub fn new(config: McpOAuthConfig) -> Self {
         // Shared transport policy: verified TLS roots, no environment proxy, and redirects
         // are never followed, so a discovery/JWKS answer cannot bounce the Hub elsewhere.
-        let client = http_transport::build_http_client(None, Some(FETCH_TIMEOUT))
-            .expect("the shared HTTP transport client policy builds");
+        let client = http_transport::build_http_client(None, Some(FETCH_TIMEOUT));
         // Omitting audience is the documented contract. Log it once; do not reject tokens
         // that lack `aud` unless an audience is configured.
         if config.audience.is_none() {
@@ -253,7 +252,10 @@ impl OAuthVerifier {
         if !allows_jwks_fetch_ip(scheme, host, ip) {
             return Err(format!("{label} address is not public"));
         }
-        Ok(self.client.clone())
+        self.client
+            .as_ref()
+            .cloned()
+            .map_err(|_| "OIDC HTTP client could not be built".to_owned())
     }
 }
 

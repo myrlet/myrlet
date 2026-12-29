@@ -38,7 +38,11 @@ pub(in crate::mcp::tools) async fn owner_brief(
         let page = store(
             state
                 .store
-                .inbox_list(super::super::coordinator(), MAX_INBOX_LIMIT, inbox_cursor)
+                .inbox_list(
+                    super::super::scoped_coordinator()?,
+                    MAX_INBOX_LIMIT,
+                    inbox_cursor,
+                )
                 .await,
         )?;
         let next_cursor_text = page.next_cursor;
@@ -76,7 +80,7 @@ pub(in crate::mcp::tools) async fn owner_brief(
             documents.push(store(
                 state
                     .store
-                    .get_document(slot.id(), super::super::coordinator())
+                    .get_document(slot.id(), super::super::scoped_coordinator()?)
                     .await,
             )?);
         }
@@ -84,7 +88,7 @@ pub(in crate::mcp::tools) async fn owner_brief(
             state
                 .store
                 .space_message_list(
-                    super::super::coordinator(),
+                    super::super::scoped_coordinator()?,
                     space.id.clone(),
                     MAX_SPACE_MESSAGE_LIMIT,
                     None,

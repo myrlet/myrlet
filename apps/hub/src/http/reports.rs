@@ -305,7 +305,7 @@ pub async fn delete_artifact(
         let artifact_id = ids::artifact_id(artifact_id)?;
         if uploads
             .lock()
-            .expect("active uploads")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&(task_id.clone(), artifact_id.clone()))
         {
             // A foreign Worker must not be able to probe another Task's uploads.

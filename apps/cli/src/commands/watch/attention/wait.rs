@@ -88,14 +88,13 @@ pub(crate) async fn wait_attention(
             return Ok(decision);
         }
         let poll_watermark = watermark.is_none() && Instant::now() >= next_watermark_at;
-        let poll_tasks = watermark.is_some();
         let (inbox_step, chat_step, worker_step, task_step, watermark_step) = tokio::join!(
             inbox.next_step(client, deadline),
             chats.poll(client, deadline),
             workers.poll(client, deadline),
             async {
-                if poll_tasks {
-                    Some(task_scan.next_step(client, deadline).await)
+                if let Some(cursor) = watermark {
+                    Some((cursor, task_scan.next_step(client, deadline).await))
                 } else {
                     None
                 }
@@ -184,10 +183,9 @@ pub(crate) async fn wait_attention(
         }
 
         let mut failed_tasks: Vec<WatchTerminal> = Vec::new();
-        if let Some(task_step) = task_step {
+        if let Some((watermark, task_step)) = task_step {
             match task_step {
                 Ok(TaskStep::Page(page)) => {
-                    let watermark = watermark.expect("task scan follows watermark acquisition");
                     failed_tasks = failed_watch
                         .observe(client, &page.tasks, watermark, deadline)
                         .await?;
@@ -198,7 +196,6 @@ pub(crate) async fn wait_attention(
                     }
                 }
                 Ok(TaskStep::Retry) => {
-                    let watermark = watermark.expect("task scan follows watermark acquisition");
                     failed_tasks = failed_watch
                         .observe(client, &[], watermark, deadline)
                         .await?;

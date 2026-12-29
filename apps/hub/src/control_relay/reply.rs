@@ -170,12 +170,12 @@ impl ControlRelay {
         let Some(gate) = worker.gates.get_mut(task_id) else {
             return Abandoned::Absent;
         };
-        if let Some(position) = gate
+        if let Some(removed) = gate
             .waiting
             .iter()
             .position(|pending| pending.message_id == message_id)
+            .and_then(|position| gate.waiting.remove(position))
         {
-            let removed = gate.waiting.remove(position).expect("position exists");
             if let Some(seq) = removed.interrupt_seq {
                 gate.fail_barrier(seq);
             }

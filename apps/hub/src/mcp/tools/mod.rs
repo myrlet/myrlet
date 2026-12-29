@@ -28,20 +28,20 @@ tokio::task_local! {
     static ADMIN_IDEMPOTENCY_SCOPE: String;
 }
 
+fn scoped_coordinator() -> Result<Coordinator, String> {
+    match ADMIN_IDEMPOTENCY_SCOPE.try_with(|scope| Coordinator::admin_scope(scope.clone())) {
+        Ok(caller) => Ok(caller),
+        // Unit tests also invoke helpers directly, outside the scoped tool dispatcher.
+        #[cfg(test)]
+        Err(_) => Ok(coordinator()),
+        #[cfg(not(test))]
+        Err(_) => Err("MCP admin tool call is missing its idempotency scope".to_owned()),
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn coordinator() -> Coordinator {
-    let scope = ADMIN_IDEMPOTENCY_SCOPE
-        .try_with(|scope| scope.clone())
-        .unwrap_or_else(|_| {
-            // Unit tests call Admin helpers outside `call`. Production tool execution always
-            // enters through `call`, which sets the credential or OAuth scope. Falling back
-            // here in a release build would reopen one shared admin namespace.
-            if cfg!(test) {
-                store::access::IN_PROCESS_ADMIN_SCOPE.to_owned()
-            } else {
-                panic!("MCP admin tool call is missing its idempotency scope");
-            }
-        });
-    Coordinator::admin_scope(scope)
+    Coordinator::admin_scope(store::access::IN_PROCESS_ADMIN_SCOPE.to_owned())
 }
 
 /// Execute one named tool with its JSON arguments under `scope`.

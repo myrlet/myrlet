@@ -305,7 +305,9 @@ impl Scheduler {
         worker_heads: &HashMap<WorkerId, TaskId>,
         space_workers: &mut HashMap<protocol::SpaceId, HashSet<WorkerId>>,
     ) {
-        if !space_workers.contains_key(&definition.space_id) {
+        let allowed = if let Some(allowed) = space_workers.get(&definition.space_id) {
+            allowed
+        } else {
             match state
                 .store
                 .workers_with_space_access(
@@ -314,16 +316,15 @@ impl Scheduler {
                 )
                 .await
             {
-                Ok(allowed) => {
-                    space_workers.insert(definition.space_id.clone(), allowed);
-                }
+                Ok(allowed) => space_workers
+                    .entry(definition.space_id.clone())
+                    .or_insert(allowed),
                 Err(error) => {
                     tracing::warn!(%error, "could not read Space grants");
                     return;
                 }
             }
-        }
-        let allowed = &space_workers[&definition.space_id];
+        };
         let hints = self.tasks.entry(task_id.clone()).or_default();
         let candidates = workers.iter().filter(|worker| {
             worker_heads.get(&worker.worker_id) == Some(task_id)

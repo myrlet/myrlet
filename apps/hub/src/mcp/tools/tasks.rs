@@ -9,7 +9,7 @@ use protocol::{
     DEFAULT_TASK_LIST_LIMIT,
 };
 
-use super::{api, coordinator, new_key, store, text};
+use super::{api, new_key, scoped_coordinator, store, text};
 
 pub(super) async fn list_tasks(
     state: &HubState,
@@ -48,7 +48,7 @@ pub(super) async fn submit_task(
     let (record, events, _) = store(
         state
             .store
-            .create_task(key, definition, coordinator(), now_ms())
+            .create_task(key, definition, scoped_coordinator()?, now_ms())
             .await,
     )?;
     state.publish_events(events);
@@ -65,7 +65,7 @@ pub(super) async fn append_task(
     args: Result<AppendTaskArgs, String>,
 ) -> Result<String, String> {
     let (task_id, request) = args?.into_request()?;
-    let reply = crate::http::control::control_task(state, coordinator(), task_id, request)
+    let reply = crate::http::control::control_task(state, scoped_coordinator()?, task_id, request)
         .await
         .map_err(api)?;
     control_outcome(reply)
@@ -76,7 +76,7 @@ pub(super) async fn close_task(
     args: Result<CloseTaskArgs, String>,
 ) -> Result<String, String> {
     let (task_id, request) = args?.into_request()?;
-    let reply = crate::http::control::control_task(state, coordinator(), task_id, request)
+    let reply = crate::http::control::control_task(state, scoped_coordinator()?, task_id, request)
         .await
         .map_err(api)?;
     control_outcome(reply)
@@ -97,10 +97,15 @@ pub(super) async fn cancel_task(
 ) -> Result<String, String> {
     let (task_id, request, key) = args?.into_parts();
     let key = key.unwrap_or_else(new_key);
-    let receipt =
-        crate::http::tasks::cancel_task_authorized(state, key, task_id, request, coordinator())
-            .await
-            .map_err(api)?;
+    let receipt = crate::http::tasks::cancel_task_authorized(
+        state,
+        key,
+        task_id,
+        request,
+        scoped_coordinator()?,
+    )
+    .await
+    .map_err(api)?;
     text(&receipt)
 }
 
@@ -116,7 +121,7 @@ pub(super) async fn retry_task(
     let (receipt, events, _) = store(
         state
             .store
-            .create_task(key, definition, coordinator(), now_ms())
+            .create_task(key, definition, scoped_coordinator()?, now_ms())
             .await,
     )?;
     state.publish_events(events);

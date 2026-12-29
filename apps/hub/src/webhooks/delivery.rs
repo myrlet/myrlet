@@ -89,7 +89,10 @@ impl Webhooks {
         timestamp_secs: i64,
         timeout: Duration,
     ) -> AttemptOutcome {
-        let (url, client) = match transport::client_for(&webhook.url, &self.local_client) {
+        let Ok(local_client) = &self.local_client else {
+            return AttemptOutcome::terminal_transport();
+        };
+        let (url, client) = match transport::client_for(&webhook.url, local_client) {
             Ok(found) => found,
             Err(error) => return destination_error_outcome(error),
         };

@@ -76,7 +76,9 @@ pub(crate) async fn resume_attention_step(
                 continue;
             }
             "inbox.changed" | "inbox.attention_required" => {
-                if state.inbox_scan.is_none() {
+                let scan = if let Some(scan) = &mut state.inbox_scan {
+                    scan
+                } else {
                     if state
                         .completed_scan
                         .as_ref()
@@ -92,18 +94,13 @@ pub(crate) async fn resume_attention_step(
                         chats.resume_from_ms(event.created_at_ms);
                         state.arm_chat();
                     }
-                    state.inbox_scan = Some(ActiveInboxScan::new(
+                    state.inbox_scan.insert(ActiveInboxScan::new(
                         event.created_at_ms,
                         None,
                         resume.received_position(),
-                    ));
-                }
-                let step = state
-                    .inbox_scan
-                    .as_mut()
-                    .expect("inbox scan was just created")
-                    .next_step(client, deadline)
-                    .await?;
+                    ))
+                };
+                let step = scan.next_step(client, deadline).await?;
                 match step {
                     InboxScanStep::Progress => continue,
                     InboxScanStep::Retry => {

@@ -12,7 +12,7 @@ use protocol::{
     WatchTerminal, WatchWorkerTracker, MAX_INBOX_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
 };
 
-use super::super::{coordinator, store};
+use super::super::{scoped_coordinator, store};
 use crate::state::HubState;
 
 pub(super) enum AttentionStep {
@@ -55,7 +55,7 @@ pub(super) struct AttentionWatcher {
 
 impl AttentionWatcher {
     pub(super) async fn baseline(state: &HubState, space: Option<SpaceId>) -> Result<Self, String> {
-        let inbox = store(state.store.inbox_list(coordinator(), 1, None).await)?;
+        let inbox = store(state.store.inbox_list(scoped_coordinator()?, 1, None).await)?;
         let inbox_baseline = inbox
             .messages
             .first()
@@ -185,7 +185,7 @@ impl Scan {
         let page = store(
             state
                 .store
-                .inbox_list(coordinator(), MAX_INBOX_LIMIT, decoded)
+                .inbox_list(scoped_coordinator()?, MAX_INBOX_LIMIT, decoded)
                 .await,
         )?;
         if self.inbox_newest.is_none() {
@@ -218,7 +218,7 @@ impl Scan {
             state
                 .store
                 .space_message_list(
-                    coordinator(),
+                    scoped_coordinator()?,
                     space.clone(),
                     MAX_SPACE_MESSAGE_LIMIT,
                     self.before.clone(),
@@ -294,7 +294,7 @@ async fn newest_space_message(
     let page = store(
         state
             .store
-            .space_message_list(coordinator(), space.clone(), 1, None)
+            .space_message_list(scoped_coordinator()?, space.clone(), 1, None)
             .await,
     )?;
     Ok(page

@@ -94,7 +94,11 @@ pub(crate) async fn wait_for_append(
                     reason: Some(reason.reason().to_string()),
                 });
             }
-            Ok(Observation::Baseline(_)) => unreachable!("append correlation has no baseline"),
+            Ok(Observation::Baseline(_)) => {
+                return Err(CliError::Runtime(
+                    "unexpected baseline during append wait".to_owned(),
+                ))
+            }
             // The deadline can elapse during a poll; report it as a timeout outcome.
             Err(CliError::Timeout) => {
                 return Ok(AppendWaitResult {

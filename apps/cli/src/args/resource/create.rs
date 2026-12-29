@@ -240,7 +240,7 @@ impl CreateArgs {
                     }
                     Some(InboxDecision { choices })
                 }
-                _ => unreachable!("clap validates --intent"),
+                _ => return Err(usage("--intent must be notice or decision")),
             };
             return Ok(CreateCommand::Message {
                 request: protocol::CreateMessageRequest {

@@ -6,7 +6,7 @@ use protocol::{
     UpdateDocArgs,
 };
 
-use super::{api, coordinator, new_key, store, text};
+use super::{api, new_key, scoped_coordinator, store, text};
 
 pub(super) async fn chat_post(
     state: &HubState,
@@ -14,10 +14,16 @@ pub(super) async fn chat_post(
 ) -> Result<String, String> {
     let (space_id, request, key) = args?.into_request()?;
     let key = key.unwrap_or_else(new_key);
-    let message =
-        crate::http::chat::create_space_message(state, coordinator(), key, space_id, request, None)
-            .await
-            .map_err(api)?;
+    let message = crate::http::chat::create_space_message(
+        state,
+        scoped_coordinator()?,
+        key,
+        space_id,
+        request,
+        None,
+    )
+    .await
+    .map_err(api)?;
     text(&message)
 }
 
@@ -32,7 +38,7 @@ pub(super) async fn chat_list(
     let page = store(
         state
             .store
-            .space_message_list(coordinator(), space_id, limit, before)
+            .space_message_list(scoped_coordinator()?, space_id, limit, before)
             .await,
     )?;
     text(&page)
@@ -46,7 +52,12 @@ pub(super) async fn list_messages(
     let limit = limit
         .map(usize::from)
         .unwrap_or(protocol::DEFAULT_INBOX_LIMIT);
-    let page = store(state.store.inbox_list(coordinator(), limit, cursor).await)?;
+    let page = store(
+        state
+            .store
+            .inbox_list(scoped_coordinator()?, limit, cursor)
+            .await,
+    )?;
     text(&page)
 }
 
@@ -58,7 +69,7 @@ pub(super) async fn answer_message(
     let key = key.unwrap_or_else(new_key);
     let message = crate::http::inbox::answer_message_in_process(
         state,
-        coordinator(),
+        scoped_coordinator()?,
         key,
         message_id,
         request,
@@ -75,7 +86,12 @@ pub(super) async fn show_doc(
 ) -> Result<String, String> {
     let args = args?;
     validate_doc_id(&args.doc_id)?;
-    let document = store(state.store.get_document(args.doc_id, coordinator()).await)?;
+    let document = store(
+        state
+            .store
+            .get_document(args.doc_id, scoped_coordinator()?)
+            .await,
+    )?;
     text(&document)
 }
 
@@ -87,7 +103,7 @@ pub(super) async fn update_doc(
     let document = store(
         state
             .store
-            .put_document(doc_id, request, coordinator(), now_ms())
+            .put_document(doc_id, request, scoped_coordinator()?, now_ms())
             .await,
     )?;
     text(&document)

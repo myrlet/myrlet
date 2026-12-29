@@ -19,14 +19,13 @@ use std::time::Instant;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use hmac::{Hmac, Mac};
 use protocol::{
     EventOccurrence, WebhookDeliveryListResponse, WebhookDeliveryReceipt, WebhookRecord,
     WebhookSource, WebhookTestResponse, WEBHOOK_TEST_EVENT,
 };
+use ring::hmac;
 use serde::Serialize;
 use serde_json::Value;
-use sha2::Sha256;
 use store::{HubStore, StoredWebhook, StoredWebhookWithSecrets};
 use tokio::sync::{mpsc, watch, Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
@@ -85,7 +84,7 @@ pub struct Webhooks {
     rx: Mutex<Option<mpsc::Receiver<Arc<EventOccurrence>>>>,
     pending: Arc<Semaphore>,
     in_flight: Arc<Semaphore>,
-    local_client: reqwest::Client,
+    local_client: Result<reqwest::Client, http_transport::TlsConfigError>,
     pub(crate) callback: CallbackSender,
     pub(crate) timing: Timing,
     pub(crate) receipts: ReceiptLog,
@@ -126,8 +125,7 @@ impl Webhooks {
         // followed. Validated absolute `https://` URLs, including private and internal
         // receivers, use this client with no public-IP DNS pinning. Pinning stays on
         // dynamic `remote_mcp` callbacks only (`transport`).
-        let local_client = http_transport::build_http_client(None, None)
-            .expect("the shared HTTP transport client policy builds");
+        let local_client = http_transport::build_http_client(None, None);
         Self {
             webhooks: Arc::new(webhooks),
             store,
@@ -469,14 +467,14 @@ pub fn signature_header(
     timestamp_secs: i64,
     body: &[u8],
 ) -> String {
-    let mut mac =
-        Hmac::<Sha256>::new_from_slice(secret).expect("HMAC-SHA256 accepts a key of any length");
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret);
+    let mut mac = hmac::Context::with_key(&key);
     mac.update(webhook_id.as_bytes());
     mac.update(b".");
     mac.update(timestamp_secs.to_string().as_bytes());
     mac.update(b".");
     mac.update(body);
-    format!("v1,{}", STANDARD.encode(mac.finalize().into_bytes()))
+    format!("v1,{}", STANDARD.encode(mac.sign().as_ref()))
 }
 
 /// One delivery attempt's coarse outcome. Never carries response body, URL, or secret.
