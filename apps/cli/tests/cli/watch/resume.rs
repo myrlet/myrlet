@@ -343,6 +343,7 @@ async fn attention_watch_resumes_a_failed_task_once_and_ignores_its_later_finish
     let decision = resume_decision(&url, "9", "attention", "5").await;
     assert_eq!(decision["outcome"], "attention");
     assert_eq!(decision["eventSeq"], 10);
+    assert_eq!(decision["epochId"], "epoch-failed");
 
     let (code, out, err) = run(
         &[
@@ -363,6 +364,7 @@ async fn attention_watch_resumes_a_failed_task_once_and_ignores_its_later_finish
     assert_eq!(err, "");
     let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "timeout");
+    assert_eq!(decision["epochId"], "epoch-failed");
     assert_eq!(
         decision["eventSeq"], 11,
         "the later Finish is classified and acknowledged without waking attention"
