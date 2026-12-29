@@ -217,7 +217,7 @@ pub(crate) async fn handle_message(
                 }
             }
         };
-        if let Some(response) = handle_single(state, caller, effective, entry).await {
+        if let Some(response) = handle_single(state, headers, caller, effective, entry).await {
             responses.push(response);
         }
     }
@@ -226,6 +226,7 @@ pub(crate) async fn handle_message(
 
 async fn handle_single(
     state: &HubState,
+    headers: &HeaderMap,
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
@@ -278,7 +279,7 @@ async fn handle_single(
         )),
         "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
         "events/list" | "events/subscribe" | "events/unsubscribe" => {
-            Some(events::handle(state, caller, id, method, params).await)
+            Some(events::handle(state, headers, caller, mode, id, method, params).await)
         }
         _ => Some(error_response(id, -32601, "Method not found")),
     }

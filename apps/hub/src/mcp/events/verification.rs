@@ -4,10 +4,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use protocol::{
-    sha256_hex, verification_challenge, verification_webhook_id, EventPrincipalKind,
-    WebhookSigningKey,
-};
+use protocol::{sha256_hex, verification_challenge, verification_webhook_id, WebhookSigningKey};
 use serde_json::{json, Value};
 use subtle::ConstantTimeEq;
 
@@ -62,24 +59,16 @@ impl VerificationCache {
     }
 }
 
-/// Bounded verification cache identity: authenticated principal, callback URL, and
+/// Bounded verification cache identity: the exact deterministic subscription identity plus
 /// signing key material. A refreshed or rotated secret therefore never reuses a prior
-/// verification, while a repeated subscription to the same verified callback and key does
-/// not trigger another challenge.
+/// verification, while a refresh of the same active subscription and key does not trigger
+/// another challenge.
 pub(super) fn verification_cache_key(
-    principal_kind: EventPrincipalKind,
-    principal_id: &str,
-    callback_url: &str,
+    subscription_id: &str,
     signing_key: &WebhookSigningKey,
 ) -> String {
     let secret_digest = sha256_hex(signing_key.bytes());
-    format!(
-        "{}\0{}\0{}\0{}",
-        principal_kind.as_str(),
-        principal_id,
-        callback_url,
-        secret_digest
-    )
+    format!("{subscription_id}\0{secret_digest}")
 }
 
 pub(super) fn signing_timestamp_secs() -> i64 {

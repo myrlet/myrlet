@@ -303,6 +303,13 @@ mod tests {
     }
 
     #[test]
+    fn validated_callback_url_is_normalized_for_subscription_identity() {
+        let normalized =
+            validate_callback_url_syntax("HTTPS://Example.Test:443/hook", false).unwrap();
+        assert_eq!(normalized.as_str(), "https://example.test/hook");
+    }
+
+    #[test]
     fn non_public_ipv4_ranges_are_blocked() {
         for address in [
             "0.0.0.0",
