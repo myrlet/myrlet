@@ -31,19 +31,22 @@ async fn finish_retires_the_cancel_handle_but_only_reports_a_proven_exit() {
             exit_success: None,
             task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
             execution_ref: execution_ref.clone(),
+            group_gone: ended,
         };
 
-        runner.finish(phase, ended, on_exit, event).await;
+        runner.finish(phase, on_exit, event).await;
 
         assert_eq!(*observed.borrow(), expected);
         assert_eq!(
             cancel.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Closed)
         );
-        assert_eq!(
-            events.recv().await.map(|e| e.execution_ref),
-            ended.then(|| execution_ref.clone())
-        );
+        let outcome = events
+            .recv()
+            .await
+            .expect("the watcher outcome is delivered");
+        assert_eq!(outcome.execution_ref, execution_ref);
+        assert_eq!(outcome.group_gone, ended);
     }
 }
 
@@ -321,10 +324,10 @@ async fn shim_natural_exit_with_live_group_stays_unresolved_without_handling_end
         super::ExecutionPhase::Unresolved,
         "a live process group must not report Ended"
     );
-    assert!(
-        rx.try_recv().is_err(),
-        "a live process group must not report HandlingEnded"
-    );
+    let outcome = rx
+        .try_recv()
+        .expect("the unresolved watcher hands ownership back");
+    assert!(!outcome.group_gone);
     // SAFETY: negative pid targets only the isolated process group this test spawned.
     unsafe {
         libc::kill(-identity.pgid, libc::SIGKILL);

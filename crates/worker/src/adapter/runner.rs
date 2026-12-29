@@ -23,6 +23,8 @@ mod adopted;
 mod direct;
 mod shim;
 
+pub(super) use adopted::wait_for_adopted_group;
+
 /// How often a leader-exited group is re-checked for surviving descendants.
 const GROUP_POLL: Duration = Duration::from_millis(25);
 
@@ -60,7 +62,8 @@ pub enum ExecutionPhase {
     Stopping,
     /// The whole original group was observed gone; `HandlingEnded` follows.
     Ended,
-    /// The group could not be shown gone; no `HandlingEnded` is reported.
+    /// The group could not be shown gone; the watcher reports `group_gone = false` so the
+    /// Slot probe resumes ownership.
     Unresolved,
 }
 
@@ -97,7 +100,7 @@ impl ProcessRunner {
         }
     }
 
-    /// Spawn the command in `spec` and report end of handling through `on_exit`.
+    /// Spawn the command in `spec` and report the watcher outcome through `on_exit`.
     pub async fn spawn(
         &self,
         executor: &str,
@@ -148,22 +151,21 @@ impl ProcessRunner {
     }
 
     /// Never report a Finish for an unresolved group. Remove the cancel handle before
-    /// publishing the final phase, then await capacity rather than dropping a proven exit.
+    /// publishing the final phase, then hand ownership back to the Slot probe.
     async fn finish(
         &self,
         phase: watch::Sender<ExecutionPhase>,
-        ended: bool,
         on_exit: Sender<HandlingEnded>,
         event: HandlingEnded,
     ) {
         self.active_handles().remove(&event.execution_ref);
-        if !ended {
+        if !event.group_gone {
             phase.send_replace(ExecutionPhase::Unresolved);
-            return;
+        } else {
+            phase.send_replace(ExecutionPhase::Ended);
         }
-        phase.send_replace(ExecutionPhase::Ended);
         if on_exit.send(event).await.is_err() {
-            tracing::warn!("end-of-handling channel closed; end event was not delivered");
+            tracing::warn!("watcher outcome channel closed; outcome was not delivered");
         }
     }
 

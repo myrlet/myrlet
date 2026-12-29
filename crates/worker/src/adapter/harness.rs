@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload, TaskId};
 use tokio::sync::mpsc::{Receiver, Sender};
 
-use super::runner::ProcessRunner;
+use super::runner::{wait_for_adopted_group, ProcessRunner};
 use super::{
     AdapterError, ExecutorAdapter, HandlingEnded, RecoverRequest, RecoveryOutcome, SpawnSpec,
     StdinMode, SubmitRequest,
@@ -25,7 +25,7 @@ use super::{
 use crate::harness::control::{NativeLaunch, NativeResume, Opened, Registry};
 use crate::harness::driver::replay_dead;
 use crate::harness::{self, recover::recover_surface, HarnessKind};
-use crate::process_group::{probe_identity, Probe, ProcessIdentity};
+use crate::process_group::{probe_identity, Probe, ProcessIdentity, GROUP_SETTLE};
 use crate::shim::{ControlInput, ShimClient, ShimProgram};
 use crate::task_store::TaskPaths;
 
@@ -99,15 +99,11 @@ impl HarnessCliAdapter {
 
 /// Whether an unopened execution may be reported as an `AdapterError::Start`.
 ///
-/// `terminated` is proof from `ProcessRunner::cancel`; an observed `HandlingEnded` means the
-/// watcher also proved the group gone. Otherwise the execution must remain tracked through
-/// `on_exit` so the Slot stays occupied until termination is confirmed.
-fn should_report_start_failure(
-    terminated: bool,
-    start_failure: bool,
-    ended_received: bool,
-) -> bool {
-    ended_received || (terminated && start_failure)
+/// `terminated` is proof from `ProcessRunner::cancel`; `group_gone` means the watcher also
+/// proved the group gone. Otherwise the execution must remain tracked through `on_exit` so
+/// the Slot stays occupied until termination is confirmed.
+fn should_report_start_failure(terminated: bool, start_failure: bool, group_gone: bool) -> bool {
+    group_gone || (terminated && start_failure)
 }
 
 async fn forward_exit(mut exit_rx: Receiver<HandlingEnded>, on_exit: Sender<HandlingEnded>) {
@@ -210,15 +206,32 @@ impl ExecutorAdapter for HarnessCliAdapter {
                     .await
                     .unwrap_or_default();
                 let _ = driver.await;
-                if should_report_start_failure(terminated, start_failure, ended.is_some()) {
-                    let (reason, success, failed) = match ended {
-                        Some(exit) => (exit.reason, exit.exit_success, start_failure),
-                        None => (protocol::RoundEndReason::Cancelled, None, true),
-                    };
-                    return Err(self.start_error(diagnostic, reason, success, failed));
+                match ended {
+                    Some(ended) => {
+                        if should_report_start_failure(terminated, start_failure, ended.group_gone)
+                        {
+                            return Err(self.start_error(
+                                diagnostic,
+                                ended.reason,
+                                ended.exit_success,
+                                start_failure,
+                            ));
+                        }
+                        let _ = on_exit.send(ended).await;
+                    }
+                    None if should_report_start_failure(terminated, start_failure, false) => {
+                        return Err(self.start_error(
+                            diagnostic,
+                            protocol::RoundEndReason::Cancelled,
+                            None,
+                            true,
+                        ));
+                    }
+                    None => {
+                        // An unconfirmed cancellation must keep the Slot until the watcher ends.
+                        tokio::spawn(forward_exit(exit_rx, on_exit));
+                    }
                 }
-                // An unconfirmed cancellation must keep the Slot until the watcher proves exit.
-                tokio::spawn(forward_exit(exit_rx, on_exit));
             }
             Err(_) => {
                 if self.runner.cancel(&execution_ref).await == CancelState::Confirmed {
@@ -311,6 +324,13 @@ impl ExecutorAdapter for HarnessCliAdapter {
                     );
                     return RecoveryOutcome::Mismatched;
                 }
+            }
+            if !response.alive && !wait_for_adopted_group(identity.as_ref(), GROUP_SETTLE).await {
+                tracing::warn!(
+                    task = %record.task_id,
+                    "recovered shim reported exit while its process group is still alive"
+                );
+                return RecoveryOutcome::Unresolved;
             }
             response.alive
         } else {
@@ -426,7 +446,9 @@ impl ExecutorAdapter for HarnessCliAdapter {
 
 #[cfg(test)]
 mod tests {
-    use super::should_report_start_failure;
+    use super::*;
+    use crate::task_store::LocalTaskRecord;
+    use protocol::{ExecutorKind, SlotId};
 
     #[test]
     fn rejected_open_with_unconfirmed_cancel_stays_tracked_instead_of_start_failure() {
@@ -439,5 +461,104 @@ mod tests {
         assert!(should_report_start_failure(true, true, false));
         assert!(should_report_start_failure(false, true, true));
         assert!(should_report_start_failure(true, false, true));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn exited_recovered_shim_waits_for_the_process_group_before_ending() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::sync::mpsc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ready = dir.path().join("ready");
+        let mut leader = tokio::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                "sleep 30 & touch \"$1\"; while :; do sleep 1; done",
+                "sh",
+            ])
+            .arg(&ready)
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = leader.id().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !ready.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let identity = ProcessIdentity::capture(pid).unwrap();
+        leader.kill().await.unwrap();
+        assert_ne!(probe_identity(&identity), Probe::Gone);
+        assert!(crate::process_group::group_alive(Some(
+            identity.pgid as u32
+        )));
+
+        let socket = dir.path().join("shim.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let execution_ref = ExecutionRef::new(identity.encode());
+        let reported_ref = execution_ref.clone();
+        let reported_pgid = identity.pgid;
+        let responder = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            BufReader::new(&mut stream)
+                .read_line(&mut String::new())
+                .await
+                .unwrap();
+            let reply = serde_json::json!({"ok": true, "status": {
+                "alive": false,
+                "pgid": reported_pgid,
+                "executionRef": reported_ref.as_str(),
+                "exitCode": 0
+            }});
+            stream
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+        });
+
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let mut record = LocalTaskRecord::new(
+            task_id,
+            SlotId::new("slot-1"),
+            ExecutorKind::Claude,
+            dir.path().to_path_buf(),
+        );
+        record.execution_ref = Some(execution_ref);
+        record.shim_pid = Some(std::process::id());
+        record.shim_socket = Some(socket);
+        let (lifecycle, _lifecycle_rx) = mpsc::unbounded_channel();
+        let (on_exit, mut exited) = mpsc::channel(1);
+        let adapter = HarnessCliAdapter::new(HarnessKind::Claude, Some(PathBuf::from("/bin/true")));
+
+        let outcome = adapter
+            .recover(
+                RecoverRequest {
+                    record,
+                    lifecycle,
+                    activity_boundaries: None,
+                },
+                on_exit,
+            )
+            .await;
+        responder.await.unwrap();
+
+        assert_eq!(outcome, RecoveryOutcome::Unresolved);
+        assert!(
+            exited.try_recv().is_err(),
+            "an unresolved recovered group reports no end of handling"
+        );
+        assert_ne!(probe_identity(&identity), Probe::Gone);
+        assert!(crate::process_group::group_alive(Some(
+            identity.pgid as u32
+        )));
+
+        // SAFETY: negative pid targets only the isolated process group this test spawned.
+        unsafe {
+            libc::kill(-identity.pgid, libc::SIGKILL);
+        }
     }
 }

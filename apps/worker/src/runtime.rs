@@ -104,7 +104,7 @@ pub(super) struct RuntimeCore {
     pub(super) shutting_down: AtomicBool,
     /// Per-Task Activity, and reconciliation lock.
     pub(super) registry: ActiveTaskRegistry,
-    /// Bounded: end-of-handling is never dropped under backpressure.
+    /// Bounded: watcher outcomes are never dropped under backpressure.
     pub(super) on_exit: mpsc::Sender<HandlingEnded>,
     pub(super) on_exit_rx: Mutex<Option<mpsc::Receiver<HandlingEnded>>>,
     /// Registered Tasks whose launch is still running off the session loop.

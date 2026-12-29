@@ -70,13 +70,13 @@ impl ProcessRunner {
             runner
                 .finish(
                     phase_tx,
-                    ended,
                     on_exit,
                     HandlingEnded {
                         reason,
                         exit_success,
                         task_id: watched_task,
                         execution_ref: watched,
+                        group_gone: ended,
                     },
                 )
                 .await;
@@ -181,7 +181,10 @@ pub(super) async fn cancel_adopted_shim(
     cancel_foreign_execution(execution_ref).await == CancelState::Confirmed
 }
 
-async fn wait_for_adopted_group(identity: Option<&ProcessIdentity>, budget: Duration) -> bool {
+pub(in crate::adapter) async fn wait_for_adopted_group(
+    identity: Option<&ProcessIdentity>,
+    budget: Duration,
+) -> bool {
     let Some(identity) = identity else {
         return false;
     };
@@ -238,7 +241,11 @@ async fn exited_adopted_shim_with_live_group_stays_unresolved() {
         .unwrap()
         .unwrap();
     assert_eq!(*phase.borrow(), ExecutionPhase::Unresolved);
-    assert!(rx.recv().await.is_none());
+    let outcome = rx
+        .recv()
+        .await
+        .expect("the unresolved watcher hands ownership back");
+    assert!(!outcome.group_gone);
     child.kill().await.unwrap();
 }
 

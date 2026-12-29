@@ -36,7 +36,7 @@ pub mod harness;
 pub mod process;
 pub mod runner;
 
-/// Capacity of the bounded end-of-handling channel.
+/// Capacity of the bounded watcher-outcome channel.
 ///
 /// Derivation: the runtime holds at most one adapter execution per Slot, and a Worker is
 /// capped at `MAX_SLOTS` (256) Slots. Recovery may re-adopt one execution per retained Task
@@ -152,6 +152,8 @@ pub enum RecoveryOutcome {
     Mismatched,
     /// The shim reported the Harness exited (optionally with its exit code).
     Exited { exit_code: Option<i32> },
+    /// The shim reported exit, but its recorded process group is not proven gone.
+    Unresolved,
     /// The shim is monitored and cancellable. Only a rebuilt driver advertises control.
     Live,
 }
@@ -159,10 +161,11 @@ pub enum RecoveryOutcome {
 /// The generic Harness Adapter surface: submit one Task, cancel one execution.
 #[async_trait]
 pub trait ExecutorAdapter: Send + Sync {
-    /// Start handling one Task. `on_exit` fires once when handling ends locally.
+    /// Start handling one Task. `on_exit` fires once when the managed watcher ends;
+    /// [`HandlingEnded::group_gone`] distinguishes proven termination from ownership handback.
     ///
     /// The channel is bounded: a producer that cannot get capacity must wait for it, never
-    /// drop an end-of-handling event.
+    /// drop a watcher outcome.
     async fn submit(
         &self,
         req: SubmitRequest,
@@ -208,8 +211,8 @@ pub trait ExecutorAdapter: Send + Sync {
     }
 }
 
-/// Sent when the Adapter observes end of handling, so the Worker can settle the open Round
-/// and report Finish.
+/// Sent when the Adapter's managed watcher ends. A proven group exit settles the open Round
+/// and reports Finish; an unresolved outcome hands Slot ownership back to the probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandlingEnded {
     pub reason: protocol::RoundEndReason,
@@ -218,6 +221,8 @@ pub struct HandlingEnded {
     pub exit_success: Option<bool>,
     pub task_id: TaskId,
     pub execution_ref: ExecutionRef,
+    /// False when the watcher stopped without proving the whole original process group gone.
+    pub group_gone: bool,
 }
 
 /// What the child's stdin is connected to.

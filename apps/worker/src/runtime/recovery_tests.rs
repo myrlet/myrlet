@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::Duration;
 
-use execution::{LocalRound, LocalTaskRecord};
+use execution::{LocalRound, LocalTaskRecord, Probe, ProcessIdentity};
 use protocol::{
     ensure_private_dir, ExecutionRef, ExecutorKind, LifecycleEvent, MyrletHome, RoundEndReason,
     SlotId, TaskId, WorkerId,
@@ -13,6 +13,89 @@ use crate::runtime::{WorkerConfig, WorkerCredentials, WorkerRuntime, REPORT_POLL
 enum Fault {
     Read,
     SettleSave,
+}
+
+#[tokio::test]
+async fn unresolved_managed_watcher_hands_the_slot_back_to_the_probe() {
+    let directory = tempfile::tempdir().unwrap();
+    let home = MyrletHome::resolve(Some(directory.path())).unwrap();
+    ensure_private_dir(&home.worker_dir()).unwrap();
+    protocol::write_private_file_atomic(
+        &home.worker_config(),
+        b"hub: http://127.0.0.1:1\nslots: 1\nexecutors:\n  - kind: process\n",
+    )
+    .unwrap();
+    let config = WorkerConfig::load(&home.worker_config()).unwrap();
+    let credentials = WorkerCredentials {
+        worker_id: WorkerId::new("0000000000000000").unwrap(),
+        credential: "test-worker-credential".to_owned(),
+    };
+    let runtime = WorkerRuntime::new(home.clone(), config, credentials).unwrap();
+    let core = runtime.core;
+    let id = TaskId::new("0000000000000001").unwrap();
+    let dir = home.worker_tasks_dir().join(id.as_str());
+    ensure_private_dir(&dir).unwrap();
+
+    let mut child = tokio::process::Command::new("sleep")
+        .arg("30")
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let identity = ProcessIdentity::capture(child.id().unwrap()).unwrap();
+    let execution_ref = ExecutionRef::new(identity.encode());
+    let mut record = LocalTaskRecord::new(
+        id.clone(),
+        SlotId::new("slot-1"),
+        ExecutorKind::Process,
+        dir,
+    );
+    record.execution_ref = Some(execution_ref.clone());
+    core.store.register_if_absent(record).unwrap();
+    core.registry.entry(&id).set_runner_managed();
+
+    let exit_handler = tokio::spawn(core.clone().run_exit_handler());
+    let probe = tokio::spawn(core.clone().run_slot_probe());
+    core.on_exit
+        .send(execution::HandlingEnded {
+            reason: RoundEndReason::Terminated,
+            exit_success: None,
+            task_id: id.clone(),
+            execution_ref,
+            group_gone: false,
+        })
+        .await
+        .unwrap();
+
+    timeout(Duration::from_secs(2), async {
+        while core.registry.entry(&id).runner_managed() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the unresolved watcher releases managed ownership");
+    assert_eq!(execution::probe_identity(&identity), Probe::Alive);
+    let pending = core.store.get(&id).unwrap();
+    assert!(!pending.group_observed_gone);
+    assert!(!pending.finish_pending());
+    assert!(core.store.pending_group_probe(&id).is_some());
+
+    child.kill().await.unwrap();
+    let finished = timeout(Duration::from_secs(3), async {
+        loop {
+            let record = core.store.get(&id).unwrap();
+            if record.group_observed_gone && record.finish_pending() {
+                break record;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the Slot probe reconciles the group after it disappears");
+    assert!(finished.lifecycle_is_finishing());
+
+    probe.abort();
+    exit_handler.abort();
 }
 
 #[tokio::test]

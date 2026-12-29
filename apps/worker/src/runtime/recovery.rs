@@ -142,6 +142,12 @@ impl RuntimeCore {
                             core.observed_gone(&record, exit_code.map(|code| code == 0))
                                 .await;
                         }
+                        RecoveryOutcome::Unresolved => {
+                            tracing::warn!(
+                                task = %record.task_id,
+                                "recovered shim exited without proof that its process group is gone; handing the Slot to the probe"
+                            );
+                        }
                         RecoveryOutcome::Unsupported
                         | RecoveryOutcome::Unreachable
                         | RecoveryOutcome::Mismatched => {
