@@ -96,8 +96,8 @@ impl ProcessRunner {
                 return Err(spawn_error(std::io::Error::other(message)));
             }
             _ => {
-                // Reaping the shim says nothing about the separate Harness process group.
-                let _ = child.kill().await;
+                // Dropping the reader lets a late ready write fail. Killing the shim
+                // could interrupt its group cleanup or strand a successful launch.
                 return Err(uncertain());
             }
         };

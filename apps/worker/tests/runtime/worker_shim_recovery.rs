@@ -7,6 +7,7 @@ use std::time::Duration;
 use crate::support::{self, control_reply, turns_received, write_fake_claude, Report};
 use execution::{Probe, ProcessIdentity, WorkerConfig};
 use protocol::ExecutorKind;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::watch;
 use worker_sdk::credentials::save_credentials;
 
@@ -140,10 +141,18 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
         support::process_alive(record.shim_pid.expect("shim pid") as i32),
         "the shim survives Worker shutdown"
     );
-    assert!(
-        shim_socket.exists(),
-        "the shim socket survives Worker shutdown"
-    );
+    let status = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut stream = tokio::net::UnixStream::connect(&shim_socket).await.unwrap();
+        stream.write_all(b"{\"op\":\"status\"}\n").await.unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    })
+    .await
+    .expect("shim still serves the adopted group after shutdown");
+    assert_eq!(status["status"]["alive"], true);
+    assert_eq!(status["status"]["pgid"], identity.pgid);
+    assert_eq!(status["status"]["executionRef"], execution_ref.as_str());
     assert!(!hub.saw_finish(), "shutdown fabricates no Finish");
 
     assert!(!support::process_alive(pid as i32));

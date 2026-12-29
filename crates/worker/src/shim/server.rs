@@ -96,7 +96,9 @@ pub fn run_cli(args: &[String]) -> Result<ExitCode, String> {
     let code = runtime.block_on(run(config)).inspect_err(|message| {
         // `run` returns Err only before a Harness exists. After spawn, never send a
         // negative ready reply: the Worker relies on it as proof of definite no-launch.
-        write_ready(&ShimResponse::error(message));
+        if let Err(error) = write_ready(&ShimResponse::error(message)) {
+            eprintln!("failed to report shim refusal: {error}");
+        }
     })?;
     Ok(ExitCode::from(
         u8::try_from(code.clamp(0, 255)).unwrap_or(1),
@@ -152,12 +154,23 @@ async fn run(config: Config) -> Result<i32, String> {
         return Ok(1);
     };
     let mut stdin = Some(stdin);
-    write_ready(&ShimResponse::status(ShimStatus {
+    let ready = ShimResponse::status(ShimStatus {
         alive: true,
         pgid,
         execution_ref: execution_ref.clone(),
         exit_code: None,
-    }));
+    });
+    if let Err(error) = write_ready(&ready) {
+        // The unreaped child still pins this group. Returning Err here would send a
+        // pre-launch refusal even though the Harness ran.
+        let termination = terminate_process_group(&mut child, Some(pgid), CANCEL_GRACE).await;
+        let _ = std::fs::remove_file(&config.socket);
+        eprintln!(
+            "shim ready handoff failed for pgid {pgid}: {error} (group clear: {})",
+            termination.group_clear
+        );
+        return Ok(1);
+    }
 
     let exit_code = loop {
         tokio::select! {
@@ -205,12 +218,11 @@ fn prepare_socket_path(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
-fn write_ready(response: &ShimResponse) {
+fn write_ready(response: &ShimResponse) -> std::io::Result<()> {
     let mut stdout = std::io::stdout().lock();
-    if serde_json::to_writer(&mut stdout, response).is_ok() {
-        let _ = stdout.write_all(b"\n");
-        let _ = stdout.flush();
-    }
+    serde_json::to_writer(&mut stdout, response).map_err(std::io::Error::other)?;
+    stdout.write_all(b"\n")?;
+    stdout.flush()
 }
 
 /// Handle one newline-JSON request on a fresh client connection. Returns an exit code only
