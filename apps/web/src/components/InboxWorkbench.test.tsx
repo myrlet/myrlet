@@ -243,12 +243,17 @@ it("scopes choice shortcuts to an actionable decision and keeps the custom draft
   expect(answerMessage).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Go back" }));
   fireEvent.click(document.activeElement!);
+  expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Beta" }));
   expect((screen.getByRole("radio", { name: "Beta" }) as HTMLInputElement).checked).toBe(true);
   fireEvent.click(screen.getByText("Write a custom reply"));
   const text = screen.getByRole("textbox");
   fireEvent.change(text, { target: { value: "Draft" } });
   fireEvent.keyDown(text, { key: "1" });
   expect(a.checked).toBe(false);
+  act(() => text.focus());
+  fireEvent.keyDown(text, { key: "Enter", ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
   fireEvent.click(screen.getByRole("radio", { name: "Alpha" }));
   fireEvent.click(screen.getByText("Resume custom reply"));
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Draft");
@@ -425,9 +430,11 @@ it("ages only loaded pending decisions and keeps the submitted receipt when anot
   fireEvent.click(request.getByRole("radio", { name: "Main" }));
   fireEvent.click(request.getByRole("button", { name: "Review" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Review answer" }));
   update([other, { ...older, answer: { choiceId: "private-id", answeredAtMs: now, answeredBy: { kind: "admin" },
     appendResult: { outcome: "accepted", taskId: first.taskId, requestId: "reply-a", operation: "append", startsRound: true, roundNumber: 4 } } }]);
   const receipt = within(screen.getByRole("region", { name: "Recorded answer" }));
+  expect(document.activeElement).toBe(screen.getByRole("region", { name: "Recorded answer" }));
   expect(receipt.getByText("Append accepted")).toBeTruthy();
   expect(receipt.getByText("Starts round").nextElementSibling?.textContent).toBe("Yes");
   expect(receipt.getByText("Round").nextElementSibling?.textContent).toBe("4");

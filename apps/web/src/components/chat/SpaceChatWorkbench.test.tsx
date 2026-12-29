@@ -6,7 +6,7 @@ import { useSpaceFeed } from "../../state/useSpaceFeed";
 import { makeSnapshot } from "../../test/fixtures";
 import { SpaceChatWorkbench } from "./SpaceChatWorkbench";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("keeps Hub receipts separate from author tags and resumes mobile search after locating a Task", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
@@ -83,4 +83,48 @@ it("pairs simultaneous deliveries with each recipient independently of folding a
   expect(inbox).toHaveBeenCalledWith("b");
   fireEvent.click(within(mixed).getByRole("button", { name: "Locate recipient @dev" }));
   expect(locate).toHaveBeenCalledWith("dev");
+});
+
+it("seeks the matching line in a tall message and keeps both reading anchors across a prepend", async () => {
+  const base = { spaceId: "team", senderKind: "admin", visibility: "space", mentions: [], deliveries: [], inInbox: false };
+  const client = { listSpaceMessages: vi.fn()
+    .mockResolvedValueOnce({ messages: [
+      { ...base, id: "start", createdAtMs: 2, markdown: "Start" },
+      { ...base, id: "long", createdAtMs: 3, markdown: "Report\n\nFinal Evidence" },
+    ], nextCursor: "older" })
+    .mockResolvedValueOnce({ messages: [{ ...base, id: "old", createdAtMs: 1, markdown: "Older" }], nextCursor: null }),
+  } as unknown as HubClient;
+  function Chat() {
+    const feed = useSpaceFeed(client, "team", true, 0, true);
+    return <DispatchProvider tasks={[]} client={null} connected={false} byWorker={false} feed={feed} inspect={vi.fn()}>
+      <SpaceChatWorkbench clientRef={{ current: client }} spaceId="team" feed={feed} canPost={false} workers={[]}
+        onCopyText={vi.fn()} fallbackRef={{ current: null }} onOpenTask={vi.fn()} onClose={vi.fn()} />
+    </DispatchProvider>;
+  }
+  const view = render(<Chat />);
+  const log = view.getByRole("log");
+  const [start, tall] = await view.findAllByRole("article");
+  await view.findByText("Final Evidence");
+  Object.defineProperty(log, "clientHeight", { value: 200 });
+  Object.defineProperty(tall, "offsetHeight", { value: 800 });
+  const added = () => log.querySelector('[data-message="old"]') ? 400 : 0;
+  start.getBoundingClientRect = () => new DOMRect(0, added() + 50 - log.scrollTop, 300, 50);
+  tall.getBoundingClientRect = () => new DOMRect(0, added() + 100 - log.scrollTop, 300, 800);
+  const range = Object.assign(document.createRange(), { getBoundingClientRect: () => new DOMRect(0, 650, 80, 20) });
+  vi.spyOn(document, "createRange").mockReturnValue(range);
+
+  log.scrollTop = 120;
+  fireEvent.click(view.getByLabelText("Search loaded messages"));
+  const input = view.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "evidence" } });
+  expect(range.toString()).toBe("Evidence");
+  expect(log.scrollTop).toBe(670);
+  expect(document.activeElement).toBe(input);
+  log.scrollTop = 0;
+  fireEvent.click(view.getByText("Load older messages"));
+  await view.findByText("Older");
+  expect(log.scrollTop).toBe(400);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(log.scrollTop).toBe(520);
+  expect(document.activeElement).toBe(view.getByLabelText("Search loaded messages"));
 });
