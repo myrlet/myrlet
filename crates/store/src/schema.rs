@@ -61,6 +61,16 @@ const PARTIAL_QUERY_INDEXES: &str = "
         ON messages(task_id)
         WHERE in_inbox = 1;";
 
+// Worker bearer authentication looks up a unique credential verifier, and enrollment
+// redemption and retention pruning seek a pairing code's primary key, expiry, or consumption.
+const AUTH_INDEXES: &str = "
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_workers_token_sha256 ON workers(token_sha256);
+    CREATE INDEX IF NOT EXISTS idx_enrollment_codes_expires_at
+        ON enrollment_codes(expires_at_ms);
+    CREATE INDEX IF NOT EXISTS idx_enrollment_codes_consumed_at
+        ON enrollment_codes(consumed_at_ms)
+        WHERE consumed_at_ms IS NOT NULL;";
+
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
@@ -114,6 +124,7 @@ fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Resu
     tx.execute_batch(REFERENCE_INDEXES)?;
     tx.execute_batch(ROUND_USAGE_INDEXES)?;
     tx.execute_batch(PARTIAL_QUERY_INDEXES)?;
+    tx.execute_batch(AUTH_INDEXES)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.

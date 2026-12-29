@@ -155,6 +155,105 @@ async fn pairing_rotation_and_revocation_fence_credentials() {
 }
 
 #[tokio::test]
+async fn worker_credentials_are_unique_and_authenticated_by_their_hashed_verifier() {
+    let store = HubStore::open_in_memory().unwrap();
+    let first = WorkerId::new("2222222222220010").unwrap();
+    let second = WorkerId::new("2222222222220011").unwrap();
+    store
+        .pair_with_credential(first.clone(), "shared-token".into(), T0)
+        .await
+        .unwrap();
+
+    let authenticated = store
+        .authenticate_worker("shared-token".into())
+        .await
+        .unwrap();
+    assert_eq!(authenticated.worker_id, first);
+
+    // A bearer token is hashed before lookup; the stored verifier is not itself a credential.
+    let stored_verifier = protocol::sha256_hex(b"shared-token");
+    assert!(matches!(
+        store.authenticate_worker(stored_verifier).await,
+        Err(StoreError::Unauthorized)
+    ));
+    assert!(matches!(
+        store.authenticate_worker("unknown-token".into()).await,
+        Err(StoreError::Unauthorized)
+    ));
+    assert!(matches!(
+        store.authenticate_worker(String::new()).await,
+        Err(StoreError::Unauthorized)
+    ));
+
+    let duplicate = store
+        .pair_with_credential(second, "shared-token".into(), T0 + 1)
+        .await;
+    assert!(
+        duplicate.is_err(),
+        "the unique verifier index must reject two Workers sharing one credential"
+    );
+}
+
+#[tokio::test]
+async fn pairing_codes_are_redeemed_by_exact_key_and_consumed_once() {
+    let store = HubStore::open_in_memory().unwrap();
+    let first_worker = WorkerId::new("2222222222220020").unwrap();
+    let second_worker = WorkerId::new("2222222222220021").unwrap();
+    let first = store
+        .create_enrollment_code(Some(600), Some(first_worker.clone()), false, T0)
+        .await
+        .unwrap();
+    let second = store
+        .create_enrollment_code(Some(600), Some(second_worker.clone()), false, T0)
+        .await
+        .unwrap();
+
+    let wrong = store
+        .redeem_pairing_code(
+            pair_request_for("not-a-real-code".into(), first_worker.as_str()),
+            T0,
+        )
+        .await;
+    assert!(matches!(wrong, Err(StoreError::Unauthorized)));
+
+    let first_request = pair_request_for(first.enrollment_code, first_worker.as_str());
+    let (paired, _) = store
+        .redeem_pairing_code(first_request.clone(), T0)
+        .await
+        .unwrap();
+    assert_eq!(paired.worker_id, first_worker);
+    assert!(matches!(
+        store.redeem_pairing_code(first_request, T0).await,
+        Err(StoreError::Unauthorized)
+    ));
+
+    // The other code remains addressable by its own primary key after the first is consumed.
+    let (other, _) = store
+        .redeem_pairing_code(
+            pair_request_for(second.enrollment_code, second_worker.as_str()),
+            T0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(other.worker_id, second_worker);
+
+    let expired = store
+        .create_enrollment_code(Some(1), None, false, T0 + 10_000)
+        .await
+        .unwrap();
+    let denied = store
+        .redeem_pairing_code(
+            pair_request_for(expired.enrollment_code, "3333333333330000"),
+            T0 + 11_000,
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::Unauthorized)),
+        "an expired code must not redeem: {denied:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_worker_reads_only_a_result_for_a_task_it_claimed() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;

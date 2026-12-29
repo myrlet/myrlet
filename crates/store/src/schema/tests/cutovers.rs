@@ -420,6 +420,9 @@ fn a_late_index_failure_rolls_back_the_entire_cutover_then_retries_once() {
         "idx_task_rounds_usage",
         "idx_task_archives_unpruned_confirmed",
         "idx_messages_inbox_task",
+        "idx_workers_token_sha256",
+        "idx_enrollment_codes_expires_at",
+        "idx_enrollment_codes_consumed_at",
     ] {
         let sql = |db: &Connection| {
             db.query_row(

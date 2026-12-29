@@ -44,6 +44,34 @@ fn seed_receiving_artifacts(conn: &Connection, count: usize) {
     }
 }
 
+fn seed_auth_rows(conn: &Connection, count: usize) {
+    let tx = conn.unchecked_transaction().unwrap();
+    for index in 0..count {
+        tx.execute(
+            "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, \
+             created_at_ms) VALUES (?1, ?2, 0, 'approved', 'worker', ?3)",
+            params![
+                format!("worker_{index:06}"),
+                format!("token_{index:06}"),
+                T0 + index as i64
+            ],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO enrollment_codes (code_sha256, suggested_worker_id, auto_approve, \
+             expires_at_ms, consumed_at_ms, created_at_ms) VALUES (?1, NULL, 0, ?2, ?3, ?4)",
+            params![
+                format!("code_{index:06}"),
+                T0 + index as i64,
+                (index % 2 == 0).then_some(T0 + index as i64 - 10),
+                T0,
+            ],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
 fn plan_text(plan: Vec<String>) -> String {
     plan.join("\n")
 }
@@ -137,6 +165,40 @@ fn the_inbox_summary_searches_the_partial_task_index_without_full_scans() {
     assert_index_search_without_scan(
         &plan,
         "SEARCH a USING COVERING INDEX sqlite_autoindex_inbox_answers_1",
+    );
+}
+
+#[test]
+fn worker_bearer_auth_seeks_the_unique_token_index_without_a_scan() {
+    let conn = in_memory_connection().unwrap();
+    seed_auth_rows(&conn, 200);
+    let plan = plan_text(store::enrollment::explain_authenticate_worker(&conn).unwrap());
+    assert_index_search_without_scan(&plan, "SEARCH workers USING INDEX idx_workers_token_sha256");
+}
+
+#[test]
+fn pairing_code_redemption_seeks_the_primary_key_without_a_scan() {
+    let conn = in_memory_connection().unwrap();
+    seed_auth_rows(&conn, 200);
+    let plan = plan_text(store::enrollment::explain_redeem_pairing_code(&conn).unwrap());
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH enrollment_codes USING INDEX sqlite_autoindex_enrollment_codes_1",
+    );
+}
+
+#[test]
+fn enrollment_retention_prune_seeks_both_indexes_without_a_scan() {
+    let conn = in_memory_connection().unwrap();
+    seed_auth_rows(&conn, 200);
+    let plan = plan_text(store::enrollment::explain_prune_enrollment_codes(&conn).unwrap());
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH enrollment_codes USING INDEX idx_enrollment_codes_expires_at",
+    );
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH enrollment_codes USING INDEX idx_enrollment_codes_consumed_at",
     );
 }
 
