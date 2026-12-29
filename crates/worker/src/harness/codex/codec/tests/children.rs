@@ -134,3 +134,136 @@ fn terminal_child_is_not_revived_by_stale_running_agents_states() {
         vec![Native::ChildAgentsChanged { active: 1 }]
     );
 }
+
+fn sync_children(codec: &mut Codec, ids: &[String], status: &str) -> Vec<Native> {
+    let states = ids
+        .iter()
+        .map(|id| (id.clone(), json!({"status": status, "message": null})))
+        .collect::<serde_json::Map<_, _>>();
+    codec
+        .decode(&json!({
+            "method": "item/completed",
+            "params": {
+                "threadId": "th1",
+                "turnId": "tu1",
+                "item": {
+                    "id": "collab",
+                    "type": "collabAgentToolCall",
+                    "tool": "spawnAgent",
+                    "status": "completed",
+                    "senderThreadId": "th1",
+                    "receiverThreadIds": ids,
+                    "agentsStates": states,
+                }
+            }
+        }))
+        .events
+}
+
+fn complete_child(codec: &mut Codec, id: &str) -> Vec<Native> {
+    codec
+        .decode(&json!({
+            "method": "turn/completed",
+            "params": {
+                "threadId": id,
+                "turn": {"id": "ct1", "status": "completed"}
+            }
+        }))
+        .events
+}
+
+#[test]
+fn child_budget_pins_pending_children_and_fails_closed_when_over_budget() {
+    let mut codec = opened();
+    let pending = (0..MAX_MANAGED_CHILDREN)
+        .map(|index| format!("child-{index:03}"))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        sync_children(&mut codec, &pending, "running").last(),
+        Some(&Native::ChildAgentsChanged {
+            active: MAX_MANAGED_CHILDREN
+        })
+    );
+    assert_eq!(codec.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert_eq!(codec.pending_children.len(), MAX_MANAGED_CHILDREN);
+
+    // The over-budget child is not retained while every slot is pinned by a pending child,
+    // but the Round gate stays closed instead of forgetting that child.
+    let over_budget = "overflow-child".to_owned();
+    assert_eq!(
+        sync_children(&mut codec, std::slice::from_ref(&over_budget), "running"),
+        vec![Native::ChildAgentsChanged {
+            active: MAX_MANAGED_CHILDREN
+        }]
+    );
+    assert!(!codec.managed_children.contains(&over_budget));
+    assert!(codec.children_overflowed);
+    assert_eq!(codec.managed_children.len(), MAX_MANAGED_CHILDREN);
+
+    for child in &pending {
+        complete_child(&mut codec, child);
+    }
+    assert!(codec.pending_children.is_empty());
+    assert_eq!(
+        codec.pending_child_count(),
+        1,
+        "an over-budget child keeps the current Round gated"
+    );
+
+    // Once pending children drain, a fresh child can evict a non-pending entry.
+    let fresh = "fresh-child".to_owned();
+    assert_eq!(
+        sync_children(&mut codec, std::slice::from_ref(&fresh), "running"),
+        vec![Native::ChildAgentsChanged { active: 1 }]
+    );
+    assert!(codec.managed_children.contains(&fresh));
+    assert_eq!(codec.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert_eq!(codec.terminal_children.len(), MAX_MANAGED_CHILDREN - 1);
+
+    codec.begin_round();
+    assert!(codec.pending_children.is_empty());
+    assert!(!codec.children_overflowed);
+}
+
+#[test]
+fn oversized_child_ids_are_refused_and_fail_the_round_gate_closed() {
+    let mut codec = opened();
+    let oversized = "x".repeat(MAX_CHILD_ID_BYTES + 1);
+    assert_eq!(
+        sync_children(&mut codec, std::slice::from_ref(&oversized), "running"),
+        vec![Native::ChildAgentsChanged { active: 1 }]
+    );
+    assert!(codec.managed_children.is_empty());
+    assert!(codec.children_overflowed);
+
+    codec.begin_round();
+    let at_limit = "y".repeat(MAX_CHILD_ID_BYTES);
+    assert!(
+        sync_children(&mut codec, std::slice::from_ref(&at_limit), "running")
+            .contains(&Native::ChildAgentsChanged { active: 1 })
+    );
+    assert!(codec.managed_children.contains(&at_limit));
+    assert!(!codec.children_overflowed);
+}
+
+#[test]
+fn recovery_state_preserves_the_bounded_child_sets_and_overflow_gate() {
+    let mut codec = opened();
+    let pending = (0..MAX_MANAGED_CHILDREN)
+        .map(|index| format!("child-{index:03}"))
+        .collect::<Vec<_>>();
+    sync_children(&mut codec, &pending, "running");
+    sync_children(&mut codec, &["overflow".to_owned()], "running");
+
+    let state = codec.recovery_state();
+    assert_eq!(state.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert_eq!(state.pending_children.len(), MAX_MANAGED_CHILDREN);
+    assert!(state.children_overflowed);
+
+    let restored = Codec::from_recovery(state);
+    assert_eq!(restored.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert_eq!(restored.pending_children.len(), MAX_MANAGED_CHILDREN);
+    assert!(restored.children_overflowed);
+    assert_eq!(restored.pending_child_count(), MAX_MANAGED_CHILDREN);
+}

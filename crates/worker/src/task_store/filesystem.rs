@@ -14,6 +14,16 @@ pub(super) const TASK_RECORD: &str = "task.json";
 /// Maximum serialized `task.json` size accepted on restart.
 pub(super) const MAX_TASK_RECORD_BYTES: usize = 4 * 1024 * 1024;
 
+fn record_too_large(path: &Path) -> StoreError {
+    StoreError::Io {
+        path: path.to_path_buf(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("task record exceeds {MAX_TASK_RECORD_BYTES} bytes"),
+        ),
+    }
+}
+
 /// Name of the private directory that holds Task directories renamed for deferred deletion.
 pub(super) const TRASH_DIR: &str = ".trash";
 
@@ -103,13 +113,7 @@ pub(super) fn load_record(
             source,
         })?;
     if bytes.len() > MAX_TASK_RECORD_BYTES {
-        return Err(StoreError::Io {
-            path: record_path,
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("task record exceeds {MAX_TASK_RECORD_BYTES} bytes"),
-            ),
-        });
+        return Err(record_too_large(&record_path));
     }
     let mut value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
@@ -224,6 +228,9 @@ pub(super) fn write_record(tasks_dir: &Path, record: &LocalTaskRecord) -> Result
         path: path.clone(),
         source,
     })?;
+    if bytes.len() > MAX_TASK_RECORD_BYTES {
+        return Err(record_too_large(&path));
+    }
     protocol::write_private_file_atomic(&path, &bytes)?;
     Ok(())
 }

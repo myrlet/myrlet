@@ -22,6 +22,35 @@ const SANDBOX: &str = "danger-full-access";
 /// compared, so a small bounded window is enough. Delayed *responses* are fenced by a lifetime
 /// monotone request sequence instead, so no window size can resurrect a settled turn.
 const SETTLED_TURNS: usize = 32;
+/// Fixed budget for distinct managed child thread IDs retained for one execution.
+const MAX_MANAGED_CHILDREN: usize = 64;
+/// Maximum UTF-8 bytes in one managed child thread ID.
+const MAX_CHILD_ID_BYTES: usize = 128;
+
+fn valid_child_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_CHILD_ID_BYTES
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+fn bounded_child_ids(ids: BTreeSet<String>) -> (HashSet<String>, bool) {
+    let mut bounded = HashSet::new();
+    let mut overflowed = false;
+    for id in ids {
+        if !valid_child_id(&id) {
+            overflowed = true;
+            continue;
+        }
+        if bounded.len() >= MAX_MANAGED_CHILDREN {
+            overflowed = true;
+            break;
+        }
+        bounded.insert(id);
+    }
+    (bounded, overflowed)
+}
 
 #[derive(Debug, Default)]
 pub struct Codec {
@@ -49,6 +78,9 @@ pub struct Codec {
     pending_children: HashSet<String>,
     /// Managed child threads observed terminal; terminal state is monotonic.
     terminal_children: HashSet<String>,
+    /// An over-budget or oversized new child was refused for the current Round. The Round
+    /// stays gated until a new Round or explicit settlement path clears it.
+    children_overflowed: bool,
 }
 
 /// The expected result shape belongs to the request. Only a prompt may establish
@@ -82,6 +114,8 @@ pub(in crate::harness) struct RecoveryState {
     pending_children: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     terminal_children: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    children_overflowed: bool,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -117,10 +151,26 @@ impl Codec {
             managed_children: self.managed_children.iter().cloned().collect(),
             pending_children: self.pending_children.iter().cloned().collect(),
             terminal_children: self.terminal_children.iter().cloned().collect(),
+            children_overflowed: self.children_overflowed,
         }
     }
 
     pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        let (managed_children, managed_overflow) = bounded_child_ids(state.managed_children);
+        let (pending, pending_overflow) = bounded_child_ids(state.pending_children);
+        let pending_children: HashSet<String> = pending
+            .into_iter()
+            .filter(|id| managed_children.contains(id))
+            .collect();
+        let terminal_children: HashSet<String> = state
+            .terminal_children
+            .into_iter()
+            .filter(|id| {
+                valid_child_id(id)
+                    && managed_children.contains(id)
+                    && !pending_children.contains(id)
+            })
+            .collect();
         Self {
             next_id: state.next_id,
             thread_id: state.thread_id,
@@ -129,9 +179,10 @@ impl Codec {
             adopted_seq: state.adopted_seq,
             last_settled_seq: state.last_settled_seq,
             settled: state.settled,
-            managed_children: state.managed_children.into_iter().collect(),
-            pending_children: state.pending_children.into_iter().collect(),
-            terminal_children: state.terminal_children.into_iter().collect(),
+            managed_children,
+            pending_children,
+            terminal_children,
+            children_overflowed: state.children_overflowed || managed_overflow || pending_overflow,
             ..Self::default()
         }
     }
@@ -176,6 +227,7 @@ impl Codec {
     /// Replaying a new Round crosses the same child boundary as writing its prompt.
     pub fn begin_round(&mut self) {
         self.pending_children.clear();
+        self.children_overflowed = false;
     }
 
     /// Reconstruct a turn start from a replayed `turn/start` response whose original request

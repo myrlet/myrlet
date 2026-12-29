@@ -800,3 +800,32 @@ fn open_rejects_an_oversized_task_json() {
     assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
     assert!(source.to_string().contains("exceeds"), "{source}");
 }
+
+#[test]
+fn write_rejects_an_oversized_task_record_without_replacing_the_previous_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    let before = std::fs::read(&record_path).unwrap();
+
+    let error = store
+        .update(&task_id, |record| {
+            record.submit_error = Some("x".repeat(super::filesystem::MAX_TASK_RECORD_BYTES));
+        })
+        .expect_err("an over-cap record must not replace task.json");
+    let StoreError::Io { source, .. } = error else {
+        panic!("unexpected error: {error}");
+    };
+    assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+    assert!(source.to_string().contains("exceeds"), "{source}");
+    assert_eq!(
+        std::fs::read(&record_path).unwrap(),
+        before,
+        "the previous task.json remains intact"
+    );
+    assert_eq!(
+        store.get(&task_id).unwrap().submit_error,
+        None,
+        "the in-memory record remains unchanged"
+    );
+}
