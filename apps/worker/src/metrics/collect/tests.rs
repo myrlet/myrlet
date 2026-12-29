@@ -220,6 +220,21 @@ fn a_sample_with_no_measurement_is_not_produced() {
 }
 
 #[test]
+fn an_omitted_sample_still_establishes_the_counter_baseline() {
+    let directory = fixture(&[
+        (".dockerenv", ""),
+        ("proc/self/cgroup", "0::/docker/abc\n"),
+        ("sys/fs/cgroup/docker/abc/cpu.stat", "usage_usec 5000\n"),
+    ]);
+    let mut collector =
+        MetricsCollector::new(directory.path().join("missing-home"), directory.path());
+    assert!(collector.collect(1, 1_000).is_none());
+    let second = collector.collect(2, 2_000).expect("measured zero");
+    assert_eq!(second.cpu.usage_cores, Some(0.0));
+    assert_eq!(second.disk.read_bytes_per_second, None);
+}
+
+#[test]
 fn a_counter_reset_reports_unknown_for_that_interval() {
     let directory = fixture(&[
         (".dockerenv", ""),

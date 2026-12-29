@@ -33,9 +33,8 @@ pub struct MetricsCollector {
     home: PathBuf,
     root: PathBuf,
     scope: MetricScope,
-    previous: Option<Counters>,
-    started_at: Instant,
-    last_collect_at: Option<Instant>,
+    previous: Counters,
+    last_collect_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,14 +51,13 @@ impl MetricsCollector {
     /// Build a collector for `home` at the execution boundary rooted at `root`.
     pub fn new(home: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
         let root = root.into();
-        let started_at = Instant::now();
+        let last_collect_at = Instant::now();
         Self {
             home: home.into(),
             scope: detect_scope(&root),
             root,
-            previous: None,
-            started_at,
-            last_collect_at: None,
+            previous: Counters::default(),
+            last_collect_at,
         }
     }
 
@@ -72,35 +70,27 @@ impl MetricsCollector {
     /// back to the process's available parallelism on every platform.
     pub fn collect(&mut self, sample_seq: u64, sampled_at_ms: i64) -> Option<WorkerMetricSample> {
         let now = Instant::now();
-        let previous = self.last_collect_at.unwrap_or(self.started_at);
-        let interval_ms = now.duration_since(previous).as_millis() as u64;
-        let interval_ms = interval_ms.max(1);
-        self.last_collect_at = Some(now);
+        let interval_ms = now.duration_since(self.last_collect_at).as_millis().max(1) as u64;
+        self.last_collect_at = now;
 
         // One membership read per collection: the process may migrate between collections,
         // so every boundary source in this sample must agree on the same cgroup.
         let membership = membership(&self.root);
         let counters = read_counters(&self.root, self.scope, &membership);
-        let (usage_cores, read_bytes_per_second, write_bytes_per_second) = match self.previous {
-            Some(previous) => (
-                delta_rate(counters.cpu_ns, previous.cpu_ns, 1e-6, interval_ms),
-                delta_rate(
-                    counters.read_bytes,
-                    previous.read_bytes,
-                    1_000.0,
-                    interval_ms,
-                ),
-                delta_rate(
-                    counters.write_bytes,
-                    previous.write_bytes,
-                    1_000.0,
-                    interval_ms,
-                ),
-            ),
-            None => (None, None, None),
-        };
-        // A reset is a new baseline, not a fabricated zero: the next interval can rate again.
-        self.previous = Some(counters);
+        let previous = std::mem::replace(&mut self.previous, counters);
+        let usage_cores = delta_rate(counters.cpu_ns, previous.cpu_ns, 1e-6, interval_ms);
+        let read_bytes_per_second = delta_rate(
+            counters.read_bytes,
+            previous.read_bytes,
+            1_000.0,
+            interval_ms,
+        );
+        let write_bytes_per_second = delta_rate(
+            counters.write_bytes,
+            previous.write_bytes,
+            1_000.0,
+            interval_ms,
+        );
 
         let (memory_used, memory_capacity) = read_memory(&self.root, self.scope, &membership);
         let (disk_total, disk_available) = disk_capacity(&self.home);
