@@ -40,18 +40,7 @@ pub fn claim_lifecycle_state(
     let task = load_task(conn, task_id)?;
     let claim = task.claim.as_ref().ok_or(StoreError::InvalidTransition)?;
     let open_round = crate::rounds::open_round(conn, task_id)?.map(|round| round.number);
-    let latest_round: Option<(Option<String>, Option<i64>)> = conn
-        .query_row(
-            "SELECT reason, ended_at_ms FROM task_rounds WHERE task_id = ?1 \
-             ORDER BY number DESC LIMIT 1",
-            params![task_id.as_str()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (latest_round_reason, latest_round_ended_at_ms) = match latest_round {
-        Some((reason, ended)) => (reason.as_deref().and_then(RoundEndReason::parse), ended),
-        None => (None, None),
-    };
+    let (latest_round_reason, latest_round_ended_at_ms) = latest_round_end(conn, task_id)?;
     Ok(ClaimLifecycleState {
         seq: claim.lifecycle_seq,
         active: claim.is_active(),
@@ -63,13 +52,6 @@ pub fn claim_lifecycle_state(
     })
 }
 
-/// Record one ordered lifecycle report for a Task this Worker claimed.
-///
-/// An exact retry of the last accepted report — including a `Finish` whose ACK was lost — is
-/// acknowledged as a duplicate before any active-claim check, so a released claim cannot make
-/// a lost acknowledgement loop forever or leak the Slot's fate. A cancelled Task still drains
-/// previously sequenced reports (including an earlier `Begin`) so its accepted work settles,
-/// but cancellation is never overwritten.
 /// One lifecycle commit: receipt, invalidations, and post-commit notification occurrences.
 pub struct LifecycleMutation {
     pub receipt: LifecycleReceipt,
@@ -77,6 +59,13 @@ pub struct LifecycleMutation {
     pub notifications: Vec<protocol::EventOccurrence>,
 }
 
+/// Record one ordered lifecycle report for a Task this Worker claimed.
+///
+/// An exact retry of the last accepted report — including a `Finish` whose ACK was lost — is
+/// acknowledged as a duplicate before any active-claim check, so a released claim cannot make
+/// a lost acknowledgement loop forever or leak the Slot's fate. A cancelled Task still drains
+/// previously sequenced reports (including an earlier `Begin`) so its accepted work settles,
+/// but cancellation is never overwritten.
 pub fn record_lifecycle(
     conn: &mut Connection,
     worker_id: &WorkerId,
@@ -116,10 +105,34 @@ pub fn record_lifecycle(
         return Err(StoreError::LifecycleGap);
     }
     let mut events = Vec::new();
-    let mut task = task;
-    let status_before = task.status;
-    apply(&tx, &mut task, report, &mut events, now_ms)?;
-    let entered_failed = task.status == TaskStatus::Failed && status_before != TaskStatus::Failed;
+    let status = apply(&tx, &task, report, &mut events, now_ms)?;
+    let entered_failed = status == TaskStatus::Failed && task.status != status;
+    let finished = matches!(report.event, LifecycleEvent::Finish) && status == TaskStatus::Finished;
+    if finished {
+        events.push(invalidation(
+            EVENT_TASK_FINISHED,
+            serde_json::json!({
+                "taskId": task.id.as_str(),
+                "status": TaskStatus::Finished.as_str(),
+            }),
+            now_ms,
+        ));
+        let reloaded = load_task(&tx, &task.id)?;
+        events.extend(crate::commands::promote_siblings(&tx, &reloaded, now_ms)?);
+    } else {
+        // Finish after failure or cancellation still invalidates lifecycle state.
+        events.push(invalidation(
+            EVENT_TASK_LIFECYCLE,
+            serde_json::json!({
+                "taskId": task_id.as_str(),
+                "seq": report.seq,
+                "kind": event_kind(&report.event),
+                "status": status,
+                "enteredFailed": entered_failed,
+            }),
+            now_ms,
+        ));
+    }
     let mut notifications = Vec::new();
     if entered_failed {
         notifications.push(protocol::EventOccurrence::task_failed(
@@ -127,11 +140,7 @@ pub fn record_lifecycle(
             task.id.clone(),
             now_ms,
         ));
-    }
-    if matches!(&report.event, LifecycleEvent::Finish)
-        && task.status == TaskStatus::Finished
-        && status_before != TaskStatus::Finished
-    {
+    } else if finished && task.status != status {
         notifications.push(protocol::EventOccurrence::task_finished(
             task.space_id.clone(),
             task.id.clone(),
@@ -146,22 +155,6 @@ pub fn record_lifecycle(
             task_id.as_str()
         ],
     )?;
-    // `task.finished` already publishes the completion transition; a failed or cancelled
-    // Finish emits no such event and still needs a lifecycle invalidation. Every other
-    // transition publishes exactly one `task.lifecycle`.
-    if !events.iter().any(|event| event.kind == EVENT_TASK_FINISHED) {
-        events.push(invalidation(
-            EVENT_TASK_LIFECYCLE,
-            serde_json::json!({
-                "taskId": task_id.as_str(),
-                "seq": report.seq,
-                "kind": event_kind(&report.event),
-                "status": task.status,
-                "enteredFailed": entered_failed,
-            }),
-            now_ms,
-        ));
-    }
     tx.commit()?;
     Ok(LifecycleMutation {
         receipt: LifecycleReceipt {
@@ -174,8 +167,26 @@ pub fn record_lifecycle(
     })
 }
 
-/// The reason of the Task's latest Round, if it has one.
-fn latest_round_reason(
+fn latest_round_end(
+    conn: &Connection,
+    task_id: &TaskId,
+) -> Result<(Option<RoundEndReason>, Option<i64>), StoreError> {
+    let latest_round: Option<(Option<String>, Option<i64>)> = conn
+        .query_row(
+            "SELECT reason, ended_at_ms FROM task_rounds WHERE task_id = ?1 \
+             ORDER BY number DESC LIMIT 1",
+            params![task_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(match latest_round {
+        Some((reason, ended)) => (reason.as_deref().and_then(RoundEndReason::parse), ended),
+        None => (None, None),
+    })
+}
+
+/// Finish consults the last recorded reason even on older rows missing a reason.
+fn last_recorded_reason(
     tx: &Transaction<'_>,
     task_id: &TaskId,
 ) -> Result<Option<RoundEndReason>, StoreError> {
@@ -201,113 +212,124 @@ fn event_kind(event: &LifecycleEvent) -> &'static str {
     }
 }
 
-fn cancelled(task: &TaskRow) -> bool {
-    task.status == TaskStatus::Cancelled
+fn manual(task: &TaskRow) -> Result<bool, StoreError> {
+    Ok(task.definition()?.execution.completion_policy == protocol::CompletionPolicy::Manual)
 }
 
-/// Apply one transition to the stored Task inside the serialized transaction.
-///
-/// Round start and end use the Worker-observed `observedAtMs`, never the Hub ingest time, so
-/// a reconnecting Worker's report keeps the real boundary. An accepted Append is not a
-/// lifecycle event: the Task stays `idle` until `Begin`.
+fn completion_status(task: &TaskRow) -> Result<TaskStatus, StoreError> {
+    Ok(if manual(task)? {
+        TaskStatus::Idle
+    } else {
+        TaskStatus::Closing
+    })
+}
+
+fn begin_round(
+    tx: &Transaction<'_>,
+    task: &TaskRow,
+    number: u32,
+    request_id: Option<&str>,
+    observed: i64,
+) -> Result<TaskStatus, StoreError> {
+    if crate::rounds::open_round(tx, &task.id)?.is_some() {
+        return Err(StoreError::InvalidTransition);
+    }
+    // A queued Begin may drain after Close or Cancel. Only the first Round
+    // can be startup work without an accepted input.
+    let next = match task.status {
+        TaskStatus::Starting if number == 1 && request_id.is_none() => TaskStatus::Running,
+        TaskStatus::Idle if request_id.is_some() => {
+            // Automatic Tasks can resume only after a session-preserving interrupt.
+            if number > 1
+                && !manual(task)?
+                && latest_round_end(tx, &task.id)?.0 != Some(RoundEndReason::Interrupted)
+            {
+                return Err(StoreError::InvalidTransition);
+            }
+            TaskStatus::Running
+        }
+        TaskStatus::Closing | TaskStatus::Cancelled if number == 1 || request_id.is_some() => {
+            task.status
+        }
+        _ => return Err(StoreError::InvalidTransition),
+    };
+    // insert_open_round enforces contiguous numbering.
+    crate::rounds::insert_open_round(tx, &task.id, number, request_id, observed)?;
+    Ok(next)
+}
+
+fn settle_round(
+    tx: &Transaction<'_>,
+    task: &TaskRow,
+    number: u32,
+    reason: RoundEndReason,
+    observed: i64,
+    now_ms: i64,
+    events: &mut Vec<HubEventEnvelope>,
+) -> Result<TaskStatus, StoreError> {
+    // A late Idle report drains the Round without satisfying dependencies after cancellation.
+    let effective = match (task.status, reason) {
+        (TaskStatus::Cancelled, RoundEndReason::Idle) => RoundEndReason::Cancelled,
+        (TaskStatus::Closing, RoundEndReason::Idle) => return Err(StoreError::InvalidTransition),
+        _ => reason,
+    };
+    crate::rounds::require_open_round(tx, &task.id, number)?;
+    crate::rounds::close_round(tx, &task.id, number, effective, observed, now_ms)?;
+    if effective == RoundEndReason::Idle {
+        events.extend(crate::commands::promote_siblings(tx, task, now_ms)?);
+    }
+    match (task.status, effective) {
+        (TaskStatus::Cancelled, _) => Ok(TaskStatus::Cancelled),
+        (TaskStatus::Running | TaskStatus::Closing, RoundEndReason::Terminated) => {
+            Ok(TaskStatus::Failed)
+        }
+        (TaskStatus::Closing, _) => Ok(TaskStatus::Closing),
+        (TaskStatus::Running, RoundEndReason::Idle) => completion_status(task),
+        (TaskStatus::Running, RoundEndReason::Interrupted) => Ok(TaskStatus::Idle),
+        (
+            TaskStatus::Running,
+            RoundEndReason::Closed | RoundEndReason::Cancelled | RoundEndReason::Timeout,
+        ) => Ok(TaskStatus::Closing),
+        _ => Err(StoreError::InvalidTransition),
+    }
+}
+
+fn finish_status(tx: &Transaction<'_>, task: &TaskRow) -> Result<TaskStatus, StoreError> {
+    if crate::rounds::open_round(tx, &task.id)?.is_some() {
+        return Err(StoreError::InvalidTransition);
+    }
+    match task.status {
+        status if status.is_terminal() => Ok(status),
+        // Older databases may have settled a terminated Round into Closing.
+        TaskStatus::Closing
+            if last_recorded_reason(tx, &task.id)? == Some(RoundEndReason::Terminated) =>
+        {
+            Ok(TaskStatus::Failed)
+        }
+        TaskStatus::Starting | TaskStatus::Idle | TaskStatus::Closing => Ok(TaskStatus::Finished),
+        _ => Err(StoreError::InvalidTransition),
+    }
+}
+
+/// Keep the original row for detecting status changes. Round boundaries use
+/// Worker observation time, while the Task and events use Hub receipt time.
 fn apply(
     tx: &Transaction<'_>,
-    task: &mut TaskRow,
+    task: &TaskRow,
     report: &LifecycleReport,
     events: &mut Vec<HubEventEnvelope>,
     now_ms: i64,
-) -> Result<(), StoreError> {
+) -> Result<TaskStatus, StoreError> {
     let observed = report.observed_at_ms;
-    let manual = || {
-        task.definition()
-            .map(|def| def.execution.completion_policy == protocol::CompletionPolicy::Manual)
-    };
-    match &report.event {
+    let next = match &report.event {
         LifecycleEvent::Begin {
             round_number,
             request_id,
-        } => {
-            if task.claim.is_none() {
-                return Err(StoreError::InvalidTransition);
-            }
-            let latest = crate::rounds::latest_number(tx, &task.id)?;
-            if latest.checked_add(1) != Some(*round_number) {
-                return Err(StoreError::InvalidTransition);
-            }
-            if crate::rounds::open_round(tx, &task.id)?.is_some() {
-                return Err(StoreError::InvalidTransition);
-            }
-            let first = *round_number == 1;
-            if first {
-                match task.status {
-                    TaskStatus::Idle => {
-                        // A zero-Round Idle Task starts Round 1 only through accepted idle input.
-                        if request_id.is_none() {
-                            return Err(StoreError::InvalidTransition);
-                        }
-                    }
-                    TaskStatus::Starting => {
-                        if request_id.is_some() {
-                            return Err(StoreError::InvalidTransition);
-                        }
-                    }
-                    TaskStatus::Closing | TaskStatus::Cancelled => {
-                        // Already-draining Tasks may receive an initial Begin that was queued
-                        // before Close or Cancel committed, with or without an idle request ID.
-                    }
-                    _ => return Err(StoreError::InvalidTransition),
-                }
-            } else {
-                // A normal automatic Task moves to Closing when its Round settles and never
-                // starts another Round. Interrupted is the exception: a session-preserving
-                // Interrupt leaves an Auto Task live idle, and a later Append may resume it.
-                // Manual Tasks and Closing/Cancelled Tasks resume through their own rules.
-                let auto_resume_after_interrupt = if manual()? {
-                    false
-                } else {
-                    let previous_reason: Option<String> = tx
-                        .query_row(
-                            "SELECT reason FROM task_rounds WHERE task_id = ?1 AND number = ?2",
-                            params![task.id.as_str(), latest],
-                            |row| row.get(0),
-                        )
-                        .optional()?
-                        .flatten();
-                    task.status == TaskStatus::Idle
-                        && previous_reason.as_deref().and_then(|raw| match raw {
-                            "interrupted" => Some(RoundEndReason::Interrupted),
-                            _ => None,
-                        }) == Some(RoundEndReason::Interrupted)
-                };
-                if request_id.is_none()
-                    || (!auto_resume_after_interrupt
-                        && !manual()?
-                        && task.status != TaskStatus::Closing
-                        && !cancelled(task))
-                {
-                    return Err(StoreError::InvalidTransition);
-                }
-                match task.status {
-                    TaskStatus::Idle | TaskStatus::Closing | TaskStatus::Cancelled => {}
-                    _ => return Err(StoreError::InvalidTransition),
-                }
-            }
-            crate::rounds::insert_open_round(
-                tx,
-                &task.id,
-                *round_number,
-                request_id.as_deref(),
-                observed,
-            )?;
-            if !cancelled(task) && matches!(task.status, TaskStatus::Starting | TaskStatus::Idle) {
-                transition_task(tx, task, TaskStatus::Running, now_ms)?;
-                task.status = TaskStatus::Running;
-            }
-        }
+        } => begin_round(tx, task, *round_number, request_id.as_deref(), observed)?,
         LifecycleEvent::Rejected { request_id } => {
             let startup = task.status == TaskStatus::Starting && request_id.is_none();
             let idle_input = task.status == TaskStatus::Idle && request_id.is_some();
-            if !startup && !idle_input && !cancelled(task) {
+            if !startup && !idle_input && task.status != TaskStatus::Cancelled {
                 return Err(StoreError::InvalidTransition);
             }
             tx.execute(
@@ -315,148 +337,41 @@ fn apply(
                  last_rejected_request_id = ?1 WHERE task_id = ?2",
                 params![request_id, task.id.as_str()],
             )?;
-            if startup && !cancelled(task) {
-                let next = if manual()? {
-                    TaskStatus::Idle
-                } else {
-                    TaskStatus::Closing
-                };
-                transition_task(tx, task, next, now_ms)?;
-                task.status = next;
+            if startup {
+                completion_status(task)?
+            } else {
+                task.status
             }
         }
-        LifecycleEvent::Closing => {
-            if cancelled(task) {
-                return Ok(());
-            }
-            if task.status != TaskStatus::Closing {
-                transition_task(tx, task, TaskStatus::Closing, now_ms)?;
-                task.status = TaskStatus::Closing;
-            }
-        }
-        LifecycleEvent::Terminated { diagnostic } => {
+        LifecycleEvent::Closing if task.status == TaskStatus::Cancelled => TaskStatus::Cancelled,
+        LifecycleEvent::Closing => TaskStatus::Closing,
+        LifecycleEvent::Terminated { .. } => {
             if crate::rounds::latest_number(tx, &task.id)? != 0 {
                 return Err(StoreError::InvalidTransition);
             }
-            if cancelled(task) {
-                return Ok(());
+            match task.status {
+                TaskStatus::Cancelled => TaskStatus::Cancelled,
+                TaskStatus::Starting | TaskStatus::Idle | TaskStatus::Closing => TaskStatus::Failed,
+                _ => return Err(StoreError::InvalidTransition),
             }
-            if task.status != TaskStatus::Starting
-                && task.status != TaskStatus::Idle
-                && task.status != TaskStatus::Closing
-            {
-                return Err(StoreError::InvalidTransition);
-            }
-            transition_task(tx, task, TaskStatus::Failed, now_ms)?;
-            tx.execute(
-                "UPDATE tasks SET failure_diagnostic = ?1 WHERE id = ?2",
-                params![diagnostic, task.id.as_str()],
-            )?;
-            task.status = TaskStatus::Failed;
-            task.failure_diagnostic = Some(diagnostic.clone());
         }
         LifecycleEvent::Settle {
             round_number,
             reason,
-        } => {
-            // A Task already cancelled cannot gain new idle satisfaction from a late
-            // report: cancellation was durable before this settlement. The report still
-            // drains the open Round, recorded as `cancelled`, and never promotes
-            // dependents. An idle Round settled before cancellation keeps its own row and
-            // stays monotonically satisfied.
-            let effective = if *reason == RoundEndReason::Idle && cancelled(task) {
-                RoundEndReason::Cancelled
-            } else {
-                *reason
-            };
-            if effective == RoundEndReason::Idle && task.status == TaskStatus::Closing {
-                return Err(StoreError::InvalidTransition);
-            }
-            let round = crate::rounds::require_open_round(tx, &task.id, *round_number)?;
-            crate::rounds::close_round(tx, &task.id, *round_number, effective, observed, now_ms)?;
-            debug_assert_eq!(round.number, *round_number);
-            if effective == RoundEndReason::Idle {
-                // A durable Round settlement is the only evidence that satisfies an
-                // `idle` dependency. Promotion is monotonic: later Rounds or cancellation
-                // never remove the settled Round, so dependents stay eligible.
-                events.extend(crate::commands::promote_siblings(tx, task, now_ms)?);
-            }
-            if cancelled(task) {
-                return Ok(());
-            }
-            if effective == RoundEndReason::Terminated {
-                // A terminated settlement is the Worker/Hub fact that handling ended
-                // abnormally. It moves the Task straight to the terminal `failed` state;
-                // cancellation was handled above and is never overwritten.
-                if !matches!(task.status, TaskStatus::Running | TaskStatus::Closing) {
-                    return Err(StoreError::InvalidTransition);
-                }
-                transition_task(tx, task, TaskStatus::Failed, now_ms)?;
-                task.status = TaskStatus::Failed;
-                return Ok(());
-            }
-            if task.status == TaskStatus::Closing {
-                return Ok(());
-            }
-            if task.status != TaskStatus::Running {
-                return Err(StoreError::InvalidTransition);
-            }
-            let next = match effective {
-                RoundEndReason::Idle => {
-                    // Ordinary Round completion is a durable idle settlement under both
-                    // policies. Auto enters Closing without exposing an intermediate Idle
-                    // status; Manual exposes actionable Idle.
-                    if manual()? {
-                        TaskStatus::Idle
-                    } else {
-                        TaskStatus::Closing
-                    }
-                }
-                RoundEndReason::Interrupted => TaskStatus::Idle,
-                RoundEndReason::Closed | RoundEndReason::Cancelled | RoundEndReason::Timeout => {
-                    TaskStatus::Closing
-                }
-                RoundEndReason::Terminated => unreachable!("terminated handled above"),
-            };
-            transition_task(tx, task, next, now_ms)?;
-            task.status = next;
-        }
-        LifecycleEvent::Finish => {
-            if crate::rounds::open_round(tx, &task.id)?.is_some() {
-                return Err(StoreError::InvalidTransition);
-            }
-            if !task.status.is_terminal() {
-                let next = match task.status {
-                    TaskStatus::Starting | TaskStatus::Idle => TaskStatus::Finished,
-                    TaskStatus::Closing => {
-                        // A database from before `failed` existed may still hold a Task that
-                        // already settled its latest Round as `terminated` under `closing`.
-                        // Finishing it now must record `failed`, never `finished`.
-                        if latest_round_reason(tx, &task.id)? == Some(RoundEndReason::Terminated) {
-                            TaskStatus::Failed
-                        } else {
-                            TaskStatus::Finished
-                        }
-                    }
-                    _ => return Err(StoreError::InvalidTransition),
-                };
-                transition_task(tx, task, next, now_ms)?;
-                task.status = next;
-            }
-            release_claim(tx, &task.id, now_ms)?;
-            if task.status == TaskStatus::Finished {
-                events.push(invalidation(
-                    EVENT_TASK_FINISHED,
-                    serde_json::json!({
-                        "taskId": task.id.as_str(),
-                        "status": TaskStatus::Finished.as_str(),
-                    }),
-                    now_ms,
-                ));
-                let reloaded = load_task(tx, &task.id)?;
-                events.extend(crate::commands::promote_siblings(tx, &reloaded, now_ms)?);
-            }
+        } => settle_round(tx, task, *round_number, *reason, observed, now_ms, events)?,
+        LifecycleEvent::Finish => finish_status(tx, task)?,
+    };
+    if next != task.status {
+        transition_task(tx, task, next, now_ms)?;
+        if let LifecycleEvent::Terminated { diagnostic } = &report.event {
+            tx.execute(
+                "UPDATE tasks SET failure_diagnostic = ?1 WHERE id = ?2",
+                params![diagnostic, task.id.as_str()],
+            )?;
         }
     }
-    Ok(())
+    if matches!(report.event, LifecycleEvent::Finish) {
+        release_claim(tx, &task.id, now_ms)?;
+    }
+    Ok(next)
 }

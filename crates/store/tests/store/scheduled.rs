@@ -91,6 +91,24 @@ async fn a_due_schedule_transactionally_creates_one_normal_task_with_occurrence_
 }
 
 #[tokio::test]
+async fn repeat_overflow_rolls_back_task_occurrence_and_trigger() {
+    let store = HubStore::open_in_memory().unwrap();
+    let schedule = create(&store, schedule_request("overflow", T0, Some(60))).await;
+    let id = schedule.id;
+    let result = store.fire_schedule(id.clone(), i64::MAX).await;
+    assert!(
+        matches!(result, Err(StoreError::InvalidInput(message)) if message == "repeat instant overflow")
+    );
+    assert_eq!(
+        store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
+        0
+    );
+    assert_eq!(store.occurrence_task(id.clone(), T0).await.unwrap(), None);
+    let stored = store.get_schedule(id, Coordinator::admin()).await.unwrap();
+    assert_eq!(stored.next_trigger_at_ms, Some(T0));
+}
+
+#[tokio::test]
 async fn duplicate_trigger_recovery_never_creates_a_second_task_for_one_occurrence() {
     let store = HubStore::open_in_memory().unwrap();
     let occurrence = T0 + 5_000;
