@@ -54,6 +54,23 @@ mod tests {
     }
 
     #[test]
+    fn prometheus_rounds_query_uses_the_covering_usage_index_without_a_table_scan() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+
+        let plan = crate::stats::explain_prometheus_rounds(&conn)
+            .unwrap()
+            .join("\n");
+        assert_indexed_hot_path(&plan, "USING COVERING INDEX idx_task_rounds_usage");
+        assert!(
+            !plan
+                .lines()
+                .any(|line| line.trim_end().ends_with("SCAN task_rounds")),
+            "the Prometheus aggregate must not read the full task_rounds table: {plan}"
+        );
+    }
+
+    #[test]
     fn hot_read_queries_use_indexes_without_unintended_scans_or_sorts() {
         let conn = Connection::open_in_memory().unwrap();
         crate::schema::initialize(&conn, false).unwrap();
