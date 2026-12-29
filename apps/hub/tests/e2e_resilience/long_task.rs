@@ -33,7 +33,7 @@ async fn a_silent_long_task_without_progress_finishes_with_its_own_result() {
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     write_worker_yaml(
         &home,
-        &silent_long_yaml(&hub_url, &launches, &cli_bin, &home),
+        &silent_long_yaml(&hub_url, &launches, &cli_bin, &home, "sleep 2"),
     );
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
@@ -100,7 +100,7 @@ async fn a_task_configured_for_more_than_two_hours_is_not_timed_out_early() {
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     write_worker_yaml(
         &home,
-        &silent_long_yaml(&hub_url, &launches, &cli_bin, &home),
+        &silent_long_yaml(&hub_url, &launches, &cli_bin, &home, "sleep 2"),
     );
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
@@ -167,8 +167,13 @@ async fn a_real_duration_long_task_runs_and_finishes_once() {
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
     // The YAML sleep is the real duration; the Task timeout stays comfortably above it.
-    let yaml = silent_long_yaml(&hub_url, &launches, &cli_bin, &home)
-        .replace("sleep 2", &format!("sleep {seconds}"));
+    let yaml = silent_long_yaml(
+        &hub_url,
+        &launches,
+        &cli_bin,
+        &home,
+        &format!("sleep {seconds}"),
+    );
     write_worker_yaml(&home, &yaml);
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
@@ -215,10 +220,16 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     register_capability(&cli, "shell");
 
     enroll_and_pair(&cli, &worker_bin, &home, &hub_url);
-    write_worker_yaml(
+    let hold = home.join("hold");
+    std::fs::write(&hold, b"").expect("hold the harness until the Hub stops");
+    let yaml = silent_long_yaml(
+        &hub_url,
+        &launches,
+        &cli_bin,
         &home,
-        &silent_long_yaml(&hub_url, &launches, &cli_bin, &home),
+        "while [ -f 'HOME_PATH/hold' ]; do sleep 0.05; done",
     );
+    write_worker_yaml(&home, &yaml);
     let mut worker_guard = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
     poll("worker online", Duration::from_secs(10), || online(&cli));
     clear_trust_gates(&cli);
@@ -235,7 +246,12 @@ async fn transport_disconnect_across_process_exit_replays_result_and_finish_once
     // Harness' own exit so the Finish and Result can only arrive after a reconnect.
     hub_guard.0.kill().expect("stop the hub");
     hub_guard.0.wait().expect("wait for the stopped hub");
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    std::fs::remove_file(hold).expect("release the harness");
+    let local = home.join("worker/tasks").join(&task).join("task.json");
+    poll("offline Finish pending", Duration::from_secs(15), || {
+        let state: serde_json::Value = serde_json::from_slice(&std::fs::read(&local).ok()?).ok()?;
+        (state["finish"] == "pending").then_some(())
+    });
     assert_eq!(
         line_count(&launches),
         1,

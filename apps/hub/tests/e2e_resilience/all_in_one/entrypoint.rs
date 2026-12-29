@@ -164,6 +164,8 @@ impl Entrypoint {
         let child = command
             .env("MYRLET_HOME", home)
             .env("MYRLET_ADMIN_HOME", &admin_home)
+            .env_remove("MYRLET_CREDENTIAL_MODE")
+            .env_remove("MYRLET_HUB_URL")
             .env("MYRLET_HUB_BIN", hub)
             .env("MYRLET_WORKER_BIN", worker)
             .env("MYRLET_CLI_BIN", cli)
