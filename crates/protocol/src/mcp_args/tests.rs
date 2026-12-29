@@ -1,5 +1,5 @@
 use super::*;
-use crate::{InboxChoice, InboxDecision, MAX_TASK_LIST_LIMIT};
+use crate::{InboxChoice, InboxDecision, TaskCursor, TaskId, MAX_TASK_LIST_LIMIT};
 
 #[test]
 fn list_task_limit_uses_the_shared_http_bound() {
@@ -40,6 +40,36 @@ fn list_task_limit_uses_the_shared_http_bound() {
             .limit,
         Some(crate::DEFAULT_TASK_LIST_LIMIT)
     );
+}
+
+#[test]
+fn list_task_cursor_is_validated_and_preserved() {
+    let cursor = TaskCursor {
+        created_at_ms: 1_700_000_000_123,
+        id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+    }
+    .encode();
+    let args: ListTasksArgs =
+        serde_json::from_value(serde_json::json!({"cursor": cursor})).unwrap();
+    assert_eq!(
+        args.into_query(None).unwrap().cursor.as_deref(),
+        Some(cursor.as_str())
+    );
+
+    for malformed in [
+        "nope",
+        "01:ABCDEFGHJKMNPQRS",
+        "+1:ABCDEFGHJKMNPQRS",
+        "-0:ABCDEFGHJKMNPQRS",
+    ] {
+        let args: ListTasksArgs =
+            serde_json::from_value(serde_json::json!({"cursor": malformed})).unwrap();
+        assert_eq!(
+            args.into_query(None).unwrap_err(),
+            "cursor is not a cursor this Hub issued",
+            "{malformed:?}"
+        );
+    }
 }
 
 #[test]
