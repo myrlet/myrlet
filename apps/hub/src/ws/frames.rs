@@ -270,16 +270,19 @@ async fn heartbeat(
     }
     let inventory_present = inventory.is_some();
     let persist = liveness.persist_due(now);
-    let worker = worker_id.clone();
     let recorded = state
         .fenced(worker_id, connection_id, || async move {
-            if persist {
-                state.store.touch_worker_seen(worker.clone(), now).await?;
-            }
-            // A hot-reloaded inventory is latest-only like `worker.hello`: replace it under
-            // the same fence, never from a superseded connection.
+            let store = &state.store;
             let event = match inventory {
-                Some(inventory) => state.store.record_inventory(worker, inventory, now).await?,
+                Some(inventory) => {
+                    store
+                        .record_inventory(worker_id.clone(), inventory, now)
+                        .await?
+                }
+                None if persist => {
+                    store.touch_worker_seen(worker_id.clone(), now).await?;
+                    None
+                }
                 None => None,
             };
             let current =
@@ -341,14 +344,12 @@ async fn cancelled(
         tracing::warn!(%worker_id, "task.cancelled payload is invalid");
         return Dispatched::ProtocolError("task.cancelled payload is invalid");
     };
-    let worker = worker_id.clone();
-    let report = cancelled.clone();
+    let task_id = cancelled.task_id.clone();
     let record = state
-        .fenced(worker_id, connection_id, || async move {
+        .fenced(worker_id, connection_id, || {
             state
                 .store
-                .record_cancellation_report(worker, report, now)
-                .await
+                .record_cancellation_report(worker_id.clone(), cancelled, now)
         })
         .await;
     let Some(record) = record else {
@@ -370,10 +371,7 @@ async fn cancelled(
     state.publish_event(event);
     Dispatched::Reply {
         kind: WorkerWireKind::TaskCancelledAck,
-        payload: to_value(TaskCancelledAckPayload {
-            task_id: cancelled.task_id,
-            recorded,
-        }),
+        payload: to_value(TaskCancelledAckPayload { task_id, recorded }),
     }
 }
 

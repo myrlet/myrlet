@@ -489,14 +489,17 @@ async fn a_current_session_heartbeat_can_refresh_inventory() {
         }
     });
 
+    let admitted = last_seen(&state, &worker_id).await.unwrap();
+    let mut liveness = Liveness::new(admitted);
+    let due = admitted + LAST_SEEN_PERSIST_INTERVAL_MS;
     let outcome = dispatch(
         &state,
         &worker_id,
         "conn_live",
         WorkerWireKind::WorkerHeartbeat,
         payload,
-        i64::MAX,
-        &mut Liveness::new(0),
+        due,
+        &mut liveness,
     )
     .await;
     assert!(matches!(
@@ -512,6 +515,12 @@ async fn a_current_session_heartbeat_can_refresh_inventory() {
         .await
         .unwrap();
     assert_eq!(stored.inventory, Some(next));
+    assert_eq!(last_seen(&state, &worker_id).await, Some(due));
+    assert!(matches!(
+        beat(&state, &worker_id, due + 1, &mut liveness).await,
+        Dispatched::Reply { .. }
+    ));
+    assert_eq!(last_seen(&state, &worker_id).await, Some(due));
 }
 
 /// A superseded session cannot refresh inventory; the current connection keeps its latest
