@@ -1,12 +1,10 @@
 # 运维
 
-读完本指南，你将能够检查 Hub 与 Worker 是否健康、观察集群、找到日志与数据、安全地 drain 或停止 Worker，并诊断最常见的故障。底层状态模型由[架构契约](../../architecture/README.md)定义；完整命令由 [CLI 参考](../../../skills/myrlet/references/cli.md)定义。
+检查 Hub 和 Worker 的健康状况，排查任务等待的原因，或了解 [Web 工作区](#web-工作区)的用法。底层状态模型见[架构契约](../../architecture/README.md)，命令语法见 [CLI 参考](../../../skills/myrlet/references/cli.md)。
 
 ## 健康与就绪
 
 `GET /v1/health` 是未认证的存活探针。它在 Hub 开始提供服务后应答，返回 `{ status, version?, revision? }`：`status` 为 `"ok"`，`version` 是 Hub 包版本，`revision` 是从 Git checkout 构建时嵌入的 Git 修订号。
-
-Web UI 的 **Settings** 菜单在 **Hub Configuration** 底部显示运行中的 Hub 版本与可用的短 Git revision，以及 Remote MCP 状态；`/v1/health` 返回相同的版本与 revision。
 
 常驻 Worker 要检查 WSS 连接、批准状态、drain、空闲 Slot 与领取条件。获批的 Pull Worker 可在**没有**实时 WSS 连接时直接领取，仍须满足授权、清单和 Slot 条件。查看集群：
 
@@ -58,13 +56,27 @@ myrlet --json rounds '<task-id>'
 myrlet --json watch
 ```
 
+`stats` 报告在线/离线/待批准的 Worker 数量、各状态的任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。`idle` 任务仍占用其 Slot：不要把它算作空闲容量。
+
+`stats --usage` 报告任务终态数量（`finished`、`failed`、`cancelled`）、总 Round 数、Token 汇总与缓存命中率、已结算 Round 耗时分位数（`median`、`p90`、`max`）、观测到的工具耗时/调用/错误汇总及工具耗时占比与错误率，以及按 Worker 维度的任务数与 Token 汇总。`--space <id>` 和 `--since <duration|rfc3339>`（例如 `--since 24h` 或 RFC3339 时间戳）按 `createdAtMs` 筛选任务队列；两者都必须搭配 `--usage`。未观测的 Token 保持未知而不是零；空库或空时间窗返回零计数以及 `null` 分位数、工具指标和缓存命中率。`--json` 输出完整的结构化响应。
+
+Prometheus 抓取 `GET /metrics` 时，通过受保护的 `bearer_token_file` 使用 `readonly` API 凭据。此全局读者也能读取任务内容。指标只公开汇总数据，不含任务或 Worker 标识。
+
+用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。事件带有 `eventSeq` 与 `epochId`；CLI 重连会从最后序列续传，`--after-event <seq>` 可重放仍保留的遗漏事件，而 `resyncRequired` 表示缺口超出内存环形缓冲或 Hub 已重启。行动前仍应通过 HTTP 重新读取当前状态。
+
+Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作重读任务和 `rounds` 的信号；它不是持久事件日志，不携带可重放的负载，漏掉一次提示也不会改变已存储的事实。
+
+## Web 工作区
+
 在 Web 界面中，**Overview** 显示已上报的进度、交付物和任务要求。没有交付物时，如果最近一次结算的轮次有输出，页面会单独标明其来源。打开 **Activity** 可以查看完整时间线，也可以选中一轮查看计划、输出和归属该轮的活动。选择 **All rounds** 返回完整时间线。
 
 对于 `held` 任务，**Overview** 会列出每个上游任务需要满足的条件。对于 `queued` 任务，这里会显示符合条件的在线 Worker 数量。这些 Worker 的槽位可能仍被占满。选择 **Inspect workers**，在 **Runtime & access** 下检查任务所在空间的授权。在此切换空间会保留画布的筛选条件。
 
 ### Topology 画布
 
-无论视口宽窄，**Topology** 都保留自由平移与缩放的画布；**Canvas/List** 控件可按需打开阅读列表，但不会替换投影。拖动空白处平移、拖动任务卡调整其位置；滚动可平移，`Ctrl`/`⌘`+滚轮或双指捏合会连续缩放。按钮缩放使用固定档位；`0` 重置到 100%，`F` 适配已加载图。卡片位置和相机状态只属于视图，绝不修改任务。
+用 **Topology** 追踪依赖，切换到 **By Worker** 查看槽位占用。两种布局在手机上也能自由平移和缩放。打开 **Search**（`⌘K` 或 `Ctrl+K`），用方向键选中任务。按 `Enter` 打开详情；如果任务在画布上，按 `Shift+Enter` 即可定位。已结束且不再显示在画布上的任务可以在 **History** 中找到。
+
+拖动空白处或滚动可平移画布，拖动任务卡可调整位置。用双指捏合，或按住 `Ctrl`/`⌘` 滚动即可缩放。按 `0` 恢复到 100%，按 `F` 查看已加载的整张图。移动卡片不会改变任务或依赖关系。
 
 缩放会调整信息密度，而不会把文字压到无法阅读：
 
@@ -76,31 +88,45 @@ myrlet --json watch
 
 可选的 **Minimap** 只表达图的边界、当前视口与选中项，不编码任务状态；仅当图超出大型画布时自动打开。通过 **Minimap** 控件切换，点击或拖动可平移，方向键移动视口，Enter 居中，折叠按钮或 Escape 将其隐藏。节点达到 120 个或更多时，还可按标题、ID 或 `@handle` 搜索。
 
-**History** 是画布下方可调整大小的 flex 区域，而不是覆盖层。拖动顶部隔条或使用上/下方向键调整大小，Home/End 折叠或展开到极限，Enter 或双击切换；Escape 关闭 History 或取消正在进行的调整。画布会随其尺寸重新排布并保留相机，History 在响应式宽度下也保持可用。
+拖动画布下方 **History** 的上边缘，或聚焦分隔条后按 `↑`、`↓` 调整高度。`Home` 和 `End` 分别设为最小和最大高度。按 `Enter` 或双击可展开或收起，按 `Escape` 可取消调整或关闭 History。
 
 ### Metrics 工作台
 
-选择一个 Space 后，右上角的 **Metrics** 会打开居中、按需加载的对话框，并保留其后的画布；如果当前是全局画布，它会提示先选择 Space，且不会发起读取。Escape 关闭后焦点返回 **Metrics**。工作台只观察工作区，不提交或控制任务。
+选择一个 Space，打开右上角的 **Metrics**。如果当前是全局视图，页面会提示先选择 Space。按 `Escape` 返回工作区。
 
 每次打开或点击 **Refresh metrics** 都会捕获一份冻结样本，不会后台轮询。样本以所选 Space 中最新 200 个已加载任务为上限，并读取 Space 用量汇总与最新 50 条 Space Chat 消息；工作台会标明部分采样或读取，并在 Hub 断开时将快照标为过期：
 
 - **Wall time** 将有效的已完成任务总耗时拆成队列时间（从创建到 claim，含此前 held 时间）、Round 活跃时间与 claim 后等待（启动、Round 间隔和 closing）。进度条表示累计占比；列中的数字是各自独立的 P50，不能相加。
 - **Rounds** 按任务中存储的 Role 汇总已结算的 R1、R2、R3、R4+，分别给出活跃耗时、未缓存输入加输出与缓存读取的中位数；R4+ 合并后续所有 Round，进行中会话的已结算 Round 也包含在内。
-- **Rework & handoffs** 只把已完成的 `dev` 与 `dev-codex` 任务视为开发队列：1–2 个 Round 为干净完成，3 个及以上为整任务返工，R3+ 为增量口径。Round 数只是代理指标，不是缺陷判定；其他 Role（包括常驻审查）不进入该队列。失败、取消结果与 Space Chat 交接回执单列，进入 Inbox 的交接不算失败。
+- **Rework** 只把已完成的 `dev` 与 `dev-codex` 任务视为开发队列：1–2 个 Round 为干净完成，3 个及以上为整任务返工，R3+ 为增量口径。Round 数只是代理指标，不是缺陷判定；其他 Role（包括常驻审查）不进入该队列。失败、取消结果与 Space Chat 交接回执单列，进入 Inbox 的交接不算失败。
 - **Efficiency** 按声明 Role 汇总已完成任务的活跃耗时与 Round P50、具备完整用量的任务平均未缓存输入加输出，以及缓存命中率。`finished` 只表示已关闭，不表示已被接受。
 - **Capacity** 汇总全局 Worker 容量与所选 Space 的排队任务数，并区分 running、idle、其他占用与空闲 Slot；idle 仍占 Slot，空闲 Slot 也未必匹配排队工作。只有在线、允许领取且已对账的容量会计入合计；离线、draining、容量未知或占用冲突的 Worker 不会被算成空闲。
 
 统计只使用任务中存储的 `role`；未声明 Role 显示为 **Unspecified**，绝不从 Worker 身份或标签推断。未知或不完整的观测保持未知，不会当成零；Hub 断开时的快照不能说明当前 Worker 容量。
 
-`stats` 报告在线/离线/待批准的 Worker 数量、各状态的任务数量，以及 queued 积压（`count`、`oldestQueuedForMs`、`dependencyReady`）。`dependencyReady` 只表示依赖条件；它忽略连接性、批准、Slot 和 capability，因此不是可领取性判定。`idle` 任务仍占用其 Slot：不要把它算作空闲容量。
+### Board 看板
 
-`stats --usage` 报告任务终态数量（`finished`、`failed`、`cancelled`）、总 Round 数、Token 汇总与缓存命中率、已结算 Round 耗时分位数（`median`、`p90`、`max`）、观测到的工具耗时/调用/错误汇总及工具耗时占比与错误率，以及按 Worker 维度的任务数与 Token 汇总。`--space <id>` 和 `--since <duration|rfc3339>`（例如 `--since 24h` 或 RFC3339 时间戳）按 `createdAtMs` 筛选任务队列；两者都必须搭配 `--usage`。未观测的 Token 保持未知而不是零；空库或空时间窗返回零计数以及 `null` 分位数、工具指标和缓存命中率。`--json` 输出完整的结构化响应。
+选择一个 Space，打开 **Board & Memory**（手机上在 **Settings → Spaces & Work** 下）。用 **Board** 记录当前工作、阻塞项和下一步，用 **Memory** 保存长期决策。未选择 Space 时只有 **Hub memory** 可用。
 
-Prometheus 抓取 `GET /metrics` 时，通过受保护的 `bearer_token_file` 使用 `readonly` API 凭据。此全局读者也能读取任务内容。指标只公开汇总数据，不含任务或 Worker 标识。
+编辑前可在 **Revisions** 查看历史版本。如果有人先保存了修改，请对照差异，复制自己的草稿后再重新加载。交接示例见 [Space 看板模板](agent-integration.md#维护-space-看板)。
 
-用 `myrlet --json watch` 订阅更新。首次连接和重连后都要刷新 Snapshot 和正在查看的任务。事件带有 `eventSeq` 与 `epochId`；CLI 重连会从最后序列续传，`--after-event <seq>` 可重放仍保留的遗漏事件，而 `resyncRequired` 表示缺口超出内存环形缓冲或 Hub 已重启。行动前仍应通过 HTTP 重新读取当前状态。
+### Space Chat 空间聊天
 
-Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作重读任务和 `rounds` 的信号；它不是持久事件日志，不携带可重放的负载，漏掉一次提示也不会改变已存储的事实。
+选择一个 Space，打开 **Space Chat**（手机上在 **Settings → Spaces & Work** 下）。展开 **Recent handoffs** 查看近期交接，也可以搜索已加载的消息。逐一核对每位接收方的 Hub 回执，消息正文中的标签不能证明投递成功。
+
+普通消息不会唤醒任务。显式提及 `@task:<id>`、`@role:<name>` 或 `@<handle>` 时，Hub 可通过 `append` 将消息转发给活动任务。如果任务处于 `idle`，消息可能开启新一轮执行，但不会创建任务。
+
+### Inbox 收件箱
+
+所有 Space 共用一个 **Inbox**。在 **Pending Decisions** 中打开请求，核对来源任务。选择现有选项或填写回复，先点 **Review** 复核，再点 **Confirm** 确认。每个请求只能回答一次。提交后查看 **Delivery** 中的投递结果。即使回复已被接受，也不代表任务已按回复执行。
+
+打开消息不会自动标为已读。**Mark read for all** 和 **Mark unread for all** 会更新所有操作员看到的 **Shared Unread** 列表，不影响决策状态。
+
+### Settings 设置
+
+在 **This Browser** 中切换外观或查看键盘快捷键。在 **Spaces & Work** 中管理 Space、Role、Prompt 和 Worker，或查看 Schedule。提交任务和编写 Schedule 请使用 CLI。
+
+在 **Hub Configuration** 中管理能力、Admin 访问权限、Worker 审批策略和 Webhook。菜单底部显示 Remote MCP 状态，以及运行中 Hub 的版本和短提交号（如有），可与 `/v1/health` 返回的版本信息核对。
 
 ## 出站 Webhook
 

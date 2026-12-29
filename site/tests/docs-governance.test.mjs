@@ -323,13 +323,14 @@ test('Chinese outline headings get focusable Unicode anchors with repetition suf
     {
       'docs/guides/getting-started.md': '# Start\n',
       'docs/guides/zh/getting-started.md':
-        '# 开始\n\n## 安装\n\n[一](#安装)\n\n## 安装\n\n[二](#安装-1)\n',
+        '# 开始\n\n## 安装\n\n[一](#安装)\n\n## 安装\n\n[二](#安装-1)\n\n### 配置\n\n#### 选项\n',
     }
   );
   build(root);
   const html = await readFile(path.join(root, 'site/docs/zh/index.html'), 'utf8');
   assert.match(html, /<h2 id="安装" tabindex="-1">/);
   assert.match(html, /<h2 id="安装-1" tabindex="-1">/);
+  assert.match(html, /<h4 id="选项" tabindex="-1">/);
   assert.match(html, /href="#安装-1"/);
 });
 

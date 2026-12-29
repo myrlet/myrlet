@@ -88,15 +88,15 @@ sudo env MYRLET_HOME="$HUB_HOME" \
   "$REPO/target/release/myrlet" create webtoken --local
 ```
 
-登录 `http://127.0.0.1:4140`，在 **Admin access** 中选择 **Issue credential** 并使用 `admin` 层级，或在终端 3 运行 `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local`。在终端 2 的交互提示中粘贴完整的 `<credentialId>.<secret>`。CLI 会推断 ID、验证凭据并记住 Hub 来源。未显式指定操作者目录时，login 会以 `0700` 创建 `$XDG_CONFIG_HOME/myrlet` 或 `$HOME/.config/myrlet`：
+登录 `http://127.0.0.1:4140`，在 [Settings](operations.md#settings-设置) → **Hub Configuration → Admin access** 中选择 **Issue credential** 并使用 `admin` 层级，或在终端 3 运行 `sudo env MYRLET_HOME="$HUB_HOME" "$REPO/target/release/myrlet" create credential --local`。在终端 2 的交互提示中粘贴完整的 `<credentialId>.<secret>`。CLI 会推断 ID、验证凭据并记住 Hub 来源。未显式指定操作者目录时，login 会以 `0700` 创建 `$XDG_CONFIG_HOME/myrlet` 或 `$HOME/.config/myrlet`：
 
 ```bash
 "$REPO/target/release/myrlet" login --hub-url "$MYRLET_HUB_URL"
 ```
 
-每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务与 Schedule 监控器加操作者控制台。**Settings** 菜单分为 **This Browser**（外观和键盘快捷键）、**Spaces & Work**（Board & Memory、Space Chat、Spaces、Roles、Prompts、Schedules 和 Manage workers）以及 **Hub Configuration**（Capabilities、Admin access、Worker Approval Policy、Webhooks & deliveries）；**Disconnect** 位于配置分组下方，页脚显示可用时运行中 Hub 的版本与短 revision，以及 Remote MCP 状态。**Board & Memory** 在完整工作区阅读器中打开，提供 Board、Memory 和 Hub memory 槽位、大纲、修订历史与 Markdown 编辑；**Inbox** 是带筛选、内联决定回答和共享已读状态的紧凑信息流；**Space Chat** 是按时间排列的交接台账，显示发送方/接收方、标签、Hub 投递结果以及最近交接视图。Task 提交、工作流编排、独立 Schedule 编排以及直接实时 Harness 控制仍在 `myrlet` 中完成；Space Chat 可以把 Admin 对 `@task`、`@role` 或 `@handle` 的显式提及经由普通 Task `append` 路径路由，以唤醒活动任务。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
+每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。
 
-工作区的 **Topology** 画布在所有宽度下都保持自由平移与缩放，提供分级密度、谱系高亮、可选的低干扰 **Minimap** 和可调整大小的 **History** 停靠区。右上角的 **Metrics** 打开所选 Space 的耗时、Round、返工、角色效率和容量视图。协作方面，Space Chat 用有向交接与逐接收方 Hub 回执展示流转，Inbox 则用明确复核步骤呈现紧凑的平铺决定。画布与 Metrics 的解读和限制见[运维](operations.md)，协作界面见 [Owner Agent 指南](agent-integration.md)。
+Web 界面使用独立的 HttpOnly 会话 Cookie，不保存登录凭据。
 
 ## 4. 配对并启动 Worker（终端 2 和 4）
 
@@ -170,6 +170,13 @@ export MYRLET_HUB_URL='http://127.0.0.1:4140'
 提交即授权执行。没有前置依赖时，任务变为 `queued`，Hub 唤醒一个符合条件的 Worker，该 Worker 为一个空闲 Slot 领取它：claim 使任务进入 `starting`，实际执行打开第 1 个 Round 并进入 `running`，Round 结算后任务可能进入 `idle`，或关闭为 `finished`。`draft` 是例外：`myrlet create task --title …` 捕获它但不授权执行，使用 `myrlet trigger <task-id>` 手动释放，或由独立的 [Schedule](tasks.md#使用独立-schedule-安排工作) 在到期时创建普通任务。生命周期和就绪规则由 [任务模型](../../architecture/task-model.md#lifecycle)定义。`finished` 表示处理已结束，并不是成功或失败的判定。
 
 Harness 可以把每轮的执行步骤发布到任务目录中的 `rounds/<number>/progress.json`，把 Task 级 Markdown 报告发布到 `result.md`。Worker 会把两者同步到 Hub，即使 Worker 之后断开连接，`myrlet show <task-id>`、`myrlet rounds <task-id>` 和 `myrlet show <task-id> --round <number>` 也会显示各 Round、Round Result 和 Task Result。具体文件规则由 [Harness 集成 — Progress 与 Result 文件](../../architecture/harness-integration.md#progress-and-result-files)定义。
+
+### 在 Web 界面中查找任务
+
+打开 **Search**（`⌘K` 或 `Ctrl+K`），输入任务 ID，按 `Enter`。在 **Overview** 查看交付物，或在 **Activity** 按轮次查看活动记录。
+
+- 在 [Topology 画布](operations.md#topology-画布)上追踪依赖，或选择一个 Space，在 [Metrics](operations.md#metrics-工作台) 查看等待时间和可用容量。
+- 在 [Board 看板](operations.md#board-看板)查看当前阻塞项，在 [Space Chat](operations.md#space-chat-空间聊天) 跟进交接，在共享 [Inbox 收件箱](operations.md#inbox-收件箱)答复决策请求。
 
 ## 后续步骤
 

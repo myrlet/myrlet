@@ -140,8 +140,8 @@ function renderBlocks(lines, state) {
           text: rawText.replace(/`([^`]+)`/g, '$1').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1'),
         });
       }
-      // Native fragment navigation moves focus out of the collapsed outline.
-      html.push(`<h${level} id="${id}"${inOutline ? ' tabindex="-1"' : ''}>${rendered}</h${level}>`);
+      // Cross-guide links can also target h4s that aren't in the outline.
+      html.push(`<h${level} id="${id}"${level > 1 ? ' tabindex="-1"' : ''}>${rendered}</h${level}>`);
       i += 1;
       continue;
     }

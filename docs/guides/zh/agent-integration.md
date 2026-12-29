@@ -42,7 +42,7 @@ myrlet --json answer 'message:<消息 ID>' --choice-id publish --idempotency-key
 
 在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
 
-全局读者（`readonly`、`owner`、`admin`）可读共享 Inbox；普通 Worker 层级凭据返回 `403`。Admin 会话可在 Web 界面打开 **Inbox** 紧凑信息流，并使用 **All**、**Pending Decisions**、**Notices**、**History** 和 **Shared Unread** 筛选。消息会就地展开且选中行保持锚定，关联 Task 与 Space Chat 消息可直接打开，**Mark read for all** / **Mark unread for all** 会为所有操作员更改共享标记。待决定事项把选项显示为一组平铺、可直接选择的列表；自定义回复仅在需要时展开，所有回答都要经过 **Review** 与 **Confirm** 后，才会一次性转发那一条永久回复。按待决定筛选时会继续向更早页面寻找所请求的决定，不会把尚未加载的页当成空集合；空状态会明确当前范围（共享 Inbox、某个 Task 或仅已加载消息）并提供恢复操作。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需自行编写轮询循环：
+全局读者（`readonly`、`owner`、`admin`）可读[共享 Inbox](operations.md#inbox-收件箱)；普通 Worker 层级凭据会收到 `403`。Hub 重启后消息仍在。可用 CLI 查看消息或等待新消息，无需自行编写轮询循环：
 
 ```bash
 myrlet --json list messages --limit 20
@@ -253,7 +253,7 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅按需检查单个活动状态（例如 `myrlet --json list tasks --status running`、`--status idle`，或对活跃任务定向 `myrlet --json show <task-id>`），不要反复拉取几十条历史 `finished` 任务。
 - **要求 `auto` 任务对部分完成/环境受阻显式上报**：`finished` 只表示执行结束，不代表外部验收全部通过。在任务或 Space Prompt 中约定：只要遇到环境或登录阻断导致核心验收未完成，即使 `completionPolicy` 为 `auto`，也必须发 `[blocked]` 或 `[partial]` 到 Inbox，方便 Owner 及时介入。
 - **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
-- **Space 协作已实现**：可复用的静态 **Role**（岗位模板）与可读 Task `@handle`、**Space Chat**（任务发出的决策请求或提及 `@owner`、`@admin` 的消息也进入共享 Inbox；显式 `@task`/`@role`/`@handle` 提及通过 Task `append` 唤醒活动任务），以及协调层专属的 **`Hub Memory` / `Space Memory` / `Space Board`**，其契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。Web UI 将 Space Chat 显示为按时间排列的交接台账，并使用有向连接线：单一接收方画单个箭头，多接收方分叉，没有任何投递时显示停止线，被拒绝的目标另带拒绝标记。每个接收方都与自己的 Hub 投递回执成对显示，不把结果折进消息正文，作者标签也保持独立。**Recent handoffs** 最多汇总最近三条成功的活动任务交接，以“来源 → 目标”显示（已知时附 PR）；台账还支持 **All**、**Handoffs**、**Selected task**、参与者筛选，以及在已加载消息中搜索。**Board & Memory** 在完整工作区阅读器中打开协调文档，提供 Board、Memory 和 Hub memory 槽位、大纲、修订历史与编辑/预览。
+- **核对交接**：在 [Space Chat](operations.md#space-chat-空间聊天) 中逐一查看接收方的投递回执。任务发出的决策请求或提及 `@owner`、`@admin` 的消息也会进入 [Inbox](operations.md#inbox-收件箱)。把当前阻塞项记在 [Space 看板](operations.md#board-看板)上。路由与权限见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
 
 ## MCP 客户端
 

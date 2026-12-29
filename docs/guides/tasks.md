@@ -2,7 +2,7 @@
 
 This guide follows one Task from creation to a recorded outcome. You will create a draft, release it, let a Worker claim it, follow its Rounds, read each Round Result and the Task Result, and decide whether to accept the work, send a further instruction that starts another Round, or retry. Later sections cover bundles, edits, cancellation, live control, and how to read status.
 
-Myrlet is CLI-first: these commands are usually run by your own coding Harness acting as the Owner Agent, while the Web UI is a read-only Task monitor. The normative Task and Round model is owned by the [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
+Myrlet is CLI-first: these commands are usually run by your own coding Harness acting as the Owner Agent, while the Web UI’s Task workspace is read-only. The normative Task and Round model is owned by the [Task model](../architecture/task-model.md); exact CLI syntax by the [CLI reference](../../skills/myrlet/references/cli.md).
 
 **Task is the unit of work; Round is the unit of interaction; Idle separates Rounds.** A Task keeps its ID, ownership, dependencies, claim, Slot, and live native execution across Rounds. A Round is one contiguous interval of actual work, numbered from 1. Two successive Rounds are separated by a real Worker-observed Idle boundary; running Steers without an intervening Idle stay in the same Round. A rejected input creates no Round.
 
@@ -275,7 +275,7 @@ myrlet --json retry '<task-id>'
 
 **Goal:** guide the work that is already executing, or start the next Round after an idle boundary.
 
-A `claude`, `codex`, `pi`, or `acp` execution on a `running` or `idle` Task accepts live control over the CLI through its claiming Worker. `acp` has no Steer, so a running `append` is `unsupported`; `pause` (`session/cancel`) and idle `append` work. A `process` Executor has no interactive control. The Web UI exposes no live control surface; appended messages appear passively in the Activity timeline.
+A `claude`, `codex`, `pi`, or `acp` execution on a `running` or `idle` Task accepts live control over the CLI through its claiming Worker. `acp` has no Steer, so a running `append` is `unsupported`; `pause` (`session/cancel`) and idle `append` work. A `process` Executor has no interactive control. The Task workspace shows appended messages in **Activity** but offers no direct Harness controls. An explicit mention in [Space Chat](operations.md#space-chat) can also reach a live Task through `append`.
 
 ```bash
 # Steer the active turn (or start the next Round from idle)
