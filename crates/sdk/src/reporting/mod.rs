@@ -440,6 +440,7 @@ mod tests {
         for body in [
             br#"{"error":"StaleObservation","message":"older stamp"}"#.as_slice(),
             br#"{"error":"InvalidTransition","message":"conflict"}"#.as_slice(),
+            br#"{"error":"ArtifactConflict","message":"conflict"}"#.as_slice(),
             b"invalid response".as_slice(),
         ] {
             assert!(matches!(

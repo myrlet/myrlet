@@ -118,6 +118,18 @@ pub enum DeliverableMode {
     Reject,
 }
 
+/// The one-shot response for an Artifact PUT held while a replacement connection becomes
+/// current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelayedArtifactReply {
+    /// `409 {"error":"StaleWrite"}`.
+    StaleWrite,
+    /// `409 {"error":"ArtifactConflict"}`.
+    Conflict,
+    /// `409` whose body is not JSON.
+    Malformed,
+}
+
 #[derive(Clone)]
 pub(super) struct HubState {
     pub(super) reports: UnboundedSender<Report>,
@@ -193,13 +205,22 @@ pub(super) struct HubState {
     /// Hold an Artifact PUT response after the upload is observed.
     pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
     pub(super) artifact_gate_used: Arc<AtomicBool>,
+    /// Hold the first Artifact PUT response until `gate` is notified, then answer it with
+    /// `reply`. Later Artifact PUTs use the ordinary success path.
+    pub(super) delayed_artifact_reply: Option<(Arc<tokio::sync::Notify>, DelayedArtifactReply)>,
+    /// The one-shot delayed Artifact response has already been consumed.
+    pub(super) delayed_artifact_used: Arc<AtomicBool>,
     /// Number of Artifact PUT requests observed.
     pub(super) artifact_attempts: Arc<AtomicUsize>,
+    /// Connection token presented by each Artifact PUT, in arrival order.
+    pub(super) artifact_connections: Arc<std::sync::Mutex<Vec<Option<String>>>>,
     /// Every verified Artifact upload attempt, including an idempotent replay.
     pub(super) artifact_uploads: Arc<std::sync::Mutex<Vec<ArtifactUpload>>>,
     /// The one committed Artifact for each `(taskId, artifactId)` key.
     pub(super) committed_artifacts:
         Arc<std::sync::Mutex<HashMap<(String, String), ArtifactUpload>>>,
+    /// Number of WSS upgrades the stub accepted, so a test can prove no extra reconnect.
+    pub(super) ws_connections: Arc<AtomicUsize>,
     /// Tear the current Worker socket down without stopping the stub Hub.
     pub(super) disconnect: tokio::sync::broadcast::Sender<()>,
 }
@@ -219,6 +240,8 @@ pub struct StubHub {
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
     artifact_attempts: Arc<AtomicUsize>,
+    artifact_connections: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    ws_connections: Arc<AtomicUsize>,
     activity_rows: Arc<std::sync::Mutex<BTreeMap<(String, u64), ActivityItem>>>,
     activity_commits: Arc<std::sync::Mutex<Vec<ActivityCommit>>>,
     artifact_uploads: Arc<std::sync::Mutex<Vec<ArtifactUpload>>>,
@@ -402,6 +425,16 @@ impl StubHub {
         artifacts
     }
 
+    /// The connection token each Artifact PUT presented, in arrival order.
+    pub fn artifact_connections(&self) -> Vec<Option<String>> {
+        self.artifact_connections.lock().unwrap().clone()
+    }
+
+    /// Number of WSS upgrades the stub has accepted.
+    pub fn connection_count(&self) -> usize {
+        self.ws_connections.load(Ordering::SeqCst)
+    }
+
     /// Make the stub report this Task as Archived at `archived_at_ms`.
     pub fn set_archived_at_ms(&self, task_id: &str, archived_at_ms: i64) {
         self.archived_at_ms
@@ -495,6 +528,8 @@ pub(super) struct Options {
     pub(super) deliverable_mode: DeliverableMode,
     /// Hold Artifact PUT responses until released.
     pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
+    /// Hold the first Artifact PUT and answer it with the configured 409 classification.
+    pub(super) delayed_artifact_reply: Option<(Arc<tokio::sync::Notify>, DelayedArtifactReply)>,
 }
 
 pub(super) async fn launch(options: Options) -> StubHub {
@@ -517,6 +552,9 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let artifact_attempts = Arc::new(AtomicUsize::new(0));
+    let artifact_connections = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let ws_connections = Arc::new(AtomicUsize::new(0));
+    let delayed_artifact_used = Arc::new(AtomicBool::new(false));
     let activity_rows = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
     let activity_commits = Arc::new(std::sync::Mutex::new(Vec::new()));
     let artifact_uploads = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -569,9 +607,13 @@ pub(super) async fn launch(options: Options) -> StubHub {
         deliverable_mode: options.deliverable_mode,
         artifact_gate: options.artifact_gate.clone(),
         artifact_gate_used: Arc::new(AtomicBool::new(false)),
+        delayed_artifact_reply: options.delayed_artifact_reply,
+        delayed_artifact_used,
         artifact_attempts: Arc::clone(&artifact_attempts),
+        artifact_connections: Arc::clone(&artifact_connections),
         artifact_uploads: Arc::clone(&artifact_uploads),
         committed_artifacts: Arc::clone(&committed_artifacts),
+        ws_connections: Arc::clone(&ws_connections),
     };
     let router = Router::new()
         .route("/v1/worker/connect", get(ws_handler))
@@ -619,6 +661,8 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_fails,
         archive_attempts,
         artifact_attempts,
+        artifact_connections,
+        ws_connections,
         activity_rows,
         activity_commits,
         artifact_uploads,
