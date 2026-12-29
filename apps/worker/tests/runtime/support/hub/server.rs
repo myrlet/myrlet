@@ -215,6 +215,12 @@ pub(super) struct HubState {
     pub(super) archive_fails: Arc<AtomicBool>,
     /// Number of archive chunk requests observed, so a test can wait for an attempt.
     pub(super) archive_attempts: Arc<AtomicUsize>,
+    /// Every archive PUT attempt with the virtual or wall-clock observation time.
+    pub(super) archive_attempt_events: UnboundedSender<(String, tokio::time::Instant)>,
+    /// Hold the first archive PUT for one Task until the test releases it.
+    pub(super) archive_gate: Option<(String, Arc<tokio::sync::Notify>)>,
+    /// The one-shot archive gate has already been consumed.
+    pub(super) archive_gate_used: Arc<AtomicBool>,
     /// Hub-authoritative archive stamps returned by `GET /v1/tasks/{id}`.
     pub(super) archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// How Deliverable Artifact/Link writes are answered.
@@ -267,6 +273,7 @@ pub struct StubHub {
     occupied_slots: Arc<std::sync::Mutex<HashSet<String>>>,
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
+    archive_attempt_events: UnboundedReceiver<(String, tokio::time::Instant)>,
     artifact_attempts: Arc<AtomicUsize>,
     artifact_peak: Arc<AtomicUsize>,
     artifact_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
@@ -415,6 +422,14 @@ impl StubHub {
     /// Number of archive chunk requests the stub has observed.
     pub fn archive_attempts(&self) -> usize {
         self.archive_attempts.load(Ordering::SeqCst)
+    }
+
+    /// Wait for the next archive PUT attempt and return its Task and observation time.
+    pub async fn next_archive_attempt(&mut self) -> (String, tokio::time::Instant) {
+        tokio::time::timeout(Duration::from_secs(120), self.archive_attempt_events.recv())
+            .await
+            .expect("worker never attempted an archive upload")
+            .expect("archive attempt channel closed")
     }
 
     /// Number of Artifact PUT requests the stub has observed.
@@ -584,6 +599,8 @@ pub(super) struct Options {
     pub(super) malformed_result_reply: bool,
     /// Refuse archive PUT requests.
     pub(super) archive_fails: bool,
+    /// Hold the first archive PUT for this Task until its gate is notified.
+    pub(super) archive_gate: Option<(String, Arc<tokio::sync::Notify>)>,
     /// An archive the Hub has already confirmed, with the facts it was confirmed under.
     pub(super) initial_archive: Option<ConfirmedArchive>,
     /// How Deliverable Artifact/Link writes are answered.
@@ -617,6 +634,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
     ));
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
+    let (archive_attempt_events_tx, archive_attempt_events) = mpsc::unbounded_channel();
     let artifact_attempts = Arc::new(AtomicUsize::new(0));
     let artifact_active = Arc::new(AtomicUsize::new(0));
     let artifact_peak = Arc::new(AtomicUsize::new(0));
@@ -680,6 +698,9 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_fails: Arc::clone(&archive_fails),
         disconnect: disconnect_tx.clone(),
         archive_attempts: Arc::clone(&archive_attempts),
+        archive_attempt_events: archive_attempt_events_tx,
+        archive_gate: options.archive_gate.clone(),
+        archive_gate_used: Arc::new(AtomicBool::new(false)),
         archived_at_ms: Arc::clone(&archived_at_ms),
         deliverable_mode: options.deliverable_mode,
         artifact_gate: options.artifact_gate.clone(),
@@ -744,6 +765,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         occupied_slots,
         archive_fails,
         archive_attempts,
+        archive_attempt_events,
         artifact_attempts,
         artifact_peak,
         artifact_hold,
