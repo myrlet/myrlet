@@ -21,7 +21,6 @@ use std::time::Instant;
 
 use protocol::{ClaimTaskRequest, HubWakeupPayload, SlotId, TaskId};
 
-use super::blocking;
 use super::session_coordinator::PendingClaim;
 use super::{RuntimeCore, RuntimeError};
 
@@ -196,7 +195,11 @@ impl RuntimeCore {
                 .unwrap_or_else(|| bounded_head(&message, protocol::MAX_FAILURE_DIAGNOSTIC_BYTES))
         });
         let now = crate::now_ms();
-        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+        let entry = self.registry.entry(task_id);
+        let update = move |record: &mut execution::LocalTaskRecord| {
+            if record.finish_acknowledged_or_owed() {
+                return;
+            }
             record.submit_error = Some(message);
             record.mark_finish_pending_at(now);
             record.group_observed_gone = true;
@@ -208,17 +211,12 @@ impl RuntimeCore {
             record
                 .lifecycle
                 .enqueue(protocol::LifecycleEvent::Finish, now);
+        };
+        self.save_closing(task_id, true, update, move |_| {
+            entry.drop_activity();
+            entry.clear_runner_managed();
         })
-        .await
-        {
-            Ok(_) => {}
-            Err(store_error) => tracing::warn!(
-                task = %task_id,
-                %store_error,
-                "start-failure observation was not saved"
-            ),
-        }
-        self.registry.entry(task_id).drop_activity();
+        .await;
     }
 
     /// A Hub-committed claim is not locally admitted yet. Drop the live token so the session

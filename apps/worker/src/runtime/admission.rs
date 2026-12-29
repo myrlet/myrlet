@@ -189,7 +189,6 @@ impl RuntimeCore {
                     AdapterError::Uncertain { .. } => {
                         // Registration already checkpointed this exact state: no proven
                         // identity, no definite start failure, and no Finish. Retain the Slot.
-                        return;
                     }
                     AdapterError::Spawn { .. } => {
                         self.record_start_failure(&task_id, message).await;
@@ -210,9 +209,6 @@ impl RuntimeCore {
                         .await;
                     }
                 }
-                // No managed Runner exit callback was handed off on this failure path; release
-                // probe deferral so an observed-gone group is still reconciled.
-                entry.clear_runner_managed();
             }
         }
     }

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use execution::{LocalTaskRecord, Probe};
-use protocol::{LifecycleEvent, RoundEndReason, TaskId};
+use protocol::{ExecutionRef, LifecycleEvent, RoundEndReason, TaskId};
 
 use super::super::blocking;
 use super::super::RuntimeCore;
@@ -27,28 +27,14 @@ impl RuntimeCore {
         };
         while let Some(ended) = receiver.recv().await {
             let entry = self.registry.entry(&ended.task_id);
-            let admission = entry.admission.lock().await;
-            if let Err(error) =
-                blocking::update_record(Arc::clone(&self.store), ended.task_id.clone(), {
-                    let execution_ref = ended.execution_ref.clone();
-                    move |record| {
-                        record.execution_ref = Some(execution_ref);
-                        record.group_observed_gone = true;
-                    }
-                })
-                .await
-            {
-                tracing::warn!(task = %ended.task_id, %error, "end of handling was not saved");
-            }
-            drop(admission);
-            // The process group is proven gone: settle any Round the driver never settled,
-            // then Finish. Both are durable before a single byte leaves the Worker.
-            // `conclude_handling` is the one finalization boundary: it waits (bounded) for
-            // the active driver's last checkpoint, then records the pending Finish, so this
-            // path never closes the door on an observation the driver has not persisted.
-            self.conclude_handling(&ended.task_id, ended.reason, ended.exit_success)
-                .await;
-            // Network and file reconciliation run on the existing bounded report loop.
+            drop(entry.admission.lock().await);
+            self.finalize_exit(
+                &ended.task_id,
+                ended.reason,
+                ended.exit_success,
+                Some(ended.execution_ref),
+            )
+            .await;
         }
     }
 
@@ -99,6 +85,17 @@ impl RuntimeCore {
         reason: RoundEndReason,
         exit_success: Option<bool>,
     ) {
+        self.finalize_exit(task_id, reason, exit_success, None)
+            .await;
+    }
+
+    async fn finalize_exit(
+        &self,
+        task_id: &TaskId,
+        reason: RoundEndReason,
+        exit_success: Option<bool>,
+        execution_ref: Option<ExecutionRef>,
+    ) {
         // A driver may still be checkpointing its final authoritative observation. Wait for
         // it (bounded) so finalization never overtakes it; no driver means immediate.
         if let Some(entry) = self.registry.get(task_id) {
@@ -122,10 +119,15 @@ impl RuntimeCore {
         let diagnostic =
             abnormal_zero_round.then(|| super::super::claims::failure_diagnostic(&record, None));
         let now = crate::now_ms();
-        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+        let entry = self.registry.entry(task_id);
+        let one_shot = execution_ref.is_some();
+        let update = move |record: &mut LocalTaskRecord| {
             // The driver has now had its bounded chance to checkpoint. Record the proven
             // end of handling here, at the single finalization boundary, so no caller can
             // mark it before the driver's last observation is durable.
+            if let Some(identity) = execution_ref {
+                record.execution_ref = Some(identity);
+            }
             record.group_observed_gone = true;
             let zero_round = reason == RoundEndReason::Terminated
                 && exit_success == Some(false)
@@ -181,31 +183,57 @@ impl RuntimeCore {
             if !record.lifecycle_is_finishing() {
                 record.lifecycle.enqueue(LifecycleEvent::Finish, now);
             }
-        })
-        .await
-        {
-            Ok(Some(record)) => {
-                if let Some(entry) = self.registry.get(task_id) {
-                    let boundaries = entry.activity_boundaries();
-                    for round in &record.rounds {
-                        if let Some(start_offset) = round.start_offset {
-                            boundaries.begin(task_id.clone(), round.number, start_offset);
-                            if let Some(end_offset) = round.end_offset {
-                                boundaries.settle(task_id, round.number, end_offset);
-                            }
-                        }
+        };
+        self.save_closing(task_id, one_shot, update, move |record| {
+            let task_id = &record.task_id;
+            let boundaries = entry.activity_boundaries();
+            for round in &record.rounds {
+                if let Some(start_offset) = round.start_offset {
+                    boundaries.begin(task_id.clone(), round.number, start_offset);
+                    if let Some(end_offset) = round.end_offset {
+                        boundaries.settle(task_id, round.number, end_offset);
                     }
                 }
-                if reason == RoundEndReason::Terminated
-                    && exit_success == Some(false)
-                    && record.rounds.is_empty()
-                {
-                    self.registry.entry(task_id).drop_activity();
-                }
             }
-            Ok(None) => {}
+            if reason == RoundEndReason::Terminated
+                && exit_success == Some(false)
+                && record.rounds.is_empty()
+            {
+                entry.drop_activity();
+            }
+        })
+        .await;
+    }
+
+    pub(in crate::runtime) async fn save_closing(
+        &self,
+        task_id: &TaskId,
+        one_shot: bool,
+        update: impl FnOnce(&mut LocalTaskRecord) + Clone + Send + 'static,
+        saved: impl FnOnce(LocalTaskRecord) + Send + 'static,
+    ) {
+        let store = Arc::clone(&self.store);
+        let id = task_id.clone();
+        let attempt =
+            move || blocking::update_record(Arc::clone(&store), id.clone(), update.clone());
+        match attempt().await {
+            Ok(Some(record)) => saved(record),
+            Ok(None) => (),
             Err(error) => {
                 tracing::warn!(task = %task_id, %error, "closing lifecycle reports were not saved");
+                if !one_shot {
+                    return;
+                }
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(super::super::REPORT_POLL).await;
+                        match attempt().await {
+                            Ok(Some(record)) => return saved(record),
+                            Ok(None) => return,
+                            Err(_) => continue,
+                        }
+                    }
+                });
             }
         }
     }
