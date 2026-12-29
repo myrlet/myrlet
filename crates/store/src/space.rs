@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
     CreateSpaceRequest, DeleteSpaceResponse, HubEventEnvelope, Space, SpaceChangedPayload, SpaceId,
-    SpaceListResponse, SpaceValidationError, TaskDefinition, UpdateSpaceRequest,
+    SpaceListResponse, SpaceValidationError, TaskDefinition, UpdateSpaceRequest, WorkerId,
 };
 
 use crate::error::StoreError;
@@ -35,6 +35,24 @@ pub fn get_space(conn: &Connection, id: &SpaceId) -> Result<Space, StoreError> {
     )
     .optional()?
     .ok_or(StoreError::NotFound)
+}
+
+/// The Space catalog visible to one Worker, id-ordered.
+pub fn list_spaces_for_worker(
+    conn: &Connection,
+    worker_id: &WorkerId,
+) -> Result<SpaceListResponse, StoreError> {
+    let approved = crate::grants::is_approved(conn, worker_id)?;
+    let sql = format!(
+        "SELECT id, name, created_at_ms, updated_at_ms FROM spaces s \
+         WHERE {} ORDER BY s.id ASC",
+        crate::grants::readable_clause("s.id")
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let spaces = stmt
+        .query_map(params![approved, worker_id.as_str()], space_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(SpaceListResponse { spaces })
 }
 
 fn space_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Space> {
@@ -246,5 +264,45 @@ mod tests {
         .unwrap();
         let error = space_in_use(&conn, &SpaceId::new("unused")).unwrap_err();
         assert!(error.to_string().contains("malformed JSON"), "{error}");
+    }
+
+    #[test]
+    fn worker_space_discovery_is_one_catalog_query_regardless_of_space_count() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let worker_id = WorkerId::new("0000000000000001").unwrap();
+        conn.execute(
+            "INSERT INTO workers \
+             (worker_id, token_sha256, revoked, approval, permission_tier, created_at_ms) \
+             VALUES (?1, 'hash', 0, 'approved', 'worker', 1)",
+            [worker_id.as_str()],
+        )
+        .unwrap();
+        for index in 0..20 {
+            let id = format!("space_{index:02}");
+            conn.execute(
+                "INSERT INTO spaces (id, name, created_at_ms, updated_at_ms) \
+                 VALUES (?1, ?1, 1, 1)",
+                [&id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO space_worker_grants \
+                 (space_id, worker_id, access_level, created_at_ms, updated_at_ms) \
+                 VALUES (?1, ?2, 'read', 1, 1)",
+                rusqlite::params![id, worker_id.as_str()],
+            )
+            .unwrap();
+        }
+
+        let (listed, statements) = crate::test_support::count_statements(&conn, |conn| {
+            list_spaces_for_worker(conn, &worker_id)
+        })
+        .unwrap();
+        assert_eq!(statements, 2);
+        assert_eq!(listed.spaces.len(), 21);
+        assert_eq!(listed.spaces[0].id.as_str(), "general");
+        assert_eq!(listed.spaces[1].id.as_str(), "space_00");
+        assert_eq!(listed.spaces[20].id.as_str(), "space_19");
     }
 }

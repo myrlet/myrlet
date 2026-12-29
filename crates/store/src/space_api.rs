@@ -52,16 +52,7 @@ impl crate::HubStore {
         worker_id: WorkerId,
     ) -> Result<SpaceListResponse, crate::StoreError> {
         self.db
-            .call(move |conn| {
-                let ids = grants::list_spaces_for_worker(conn, &worker_id)?;
-                let mut spaces = Vec::with_capacity(ids.len());
-                for id in ids {
-                    if let Ok(space) = space::get_space(conn, &id) {
-                        spaces.push(space);
-                    }
-                }
-                Ok(SpaceListResponse { spaces })
-            })
+            .call(move |conn| space::list_spaces_for_worker(conn, &worker_id))
             .await
     }
 
