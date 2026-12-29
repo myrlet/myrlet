@@ -88,11 +88,9 @@ fn load_role(conn: &Connection, name: &RoleName) -> Result<Option<RoleRecord>, S
 /// All Roles, name-ordered.
 pub fn list_roles(conn: &Connection) -> Result<RoleListResponse, StoreError> {
     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM roles ORDER BY name ASC"))?;
-    let rows = stmt.query_map([], parse_role_row)?;
-    let mut roles = Vec::new();
-    for row in rows {
-        roles.push(row?);
-    }
+    let roles = stmt
+        .query_map([], parse_role_row)?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(RoleListResponse { roles })
 }
 
@@ -143,7 +141,7 @@ pub fn put_role(
             now_ms,
         ],
     )?;
-    let record = load_role(&tx, name)?.ok_or(StoreError::NotFound)?;
+    let record = get_role(&tx, name)?;
     tx.commit()?;
     Ok(record)
 }
@@ -183,19 +181,7 @@ fn validate_role_targets(conn: &Connection, definition: &RoleDefinition) -> Resu
         }
     }
     if let Some(space_id) = &definition.space_id {
-        let exists: Option<i64> = conn
-            .query_row(
-                "SELECT 1 FROM spaces WHERE id = ?1",
-                params![space_id.as_str()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if exists.is_none() {
-            return Err(StoreError::invalid(format!(
-                "spaceId {:?} does not reference an existing Space",
-                space_id.as_str()
-            )));
-        }
+        crate::space::require_space_id(conn, space_id)?;
     }
     Ok(())
 }
