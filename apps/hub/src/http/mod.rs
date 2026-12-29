@@ -8,13 +8,13 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use futures::StreamExt;
 use protocol::{WorkerId, CONNECTION_ID_HEADER};
-use serde::de::DeserializeOwned;
 
 use crate::config::REQUEST_TIMEOUT_MS;
-use crate::error::{truncate_message, ApiError};
+use crate::error::ApiError;
 use crate::state::HubState;
 
 pub mod auth;
+mod body;
 pub mod capabilities;
 pub mod chat;
 pub mod context;
@@ -47,6 +47,9 @@ pub mod workers;
 const MAX_IDEMPOTENCY_KEY_BYTES: usize = 200;
 const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 
+pub(crate) use body::{
+    decode_json, read_bounded, read_bounded_json, read_optional_bounded_json, run_command,
+};
 pub use routes::build_router;
 
 /// Authenticate a Task command and read its required `Idempotency-Key`.
@@ -113,51 +116,39 @@ fn caller_proof(
 }
 
 fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
-    let value = bounded_write_header(headers, "idempotency-key", IDEMPOTENCY_KEY_HEADER)?;
-    if value.is_empty() {
-        return Err(ApiError::bad_request(
-            "a non-empty Idempotency-Key header is required",
-        ));
-    }
-    Ok(value.to_owned())
+    bounded_write_header(headers, IDEMPOTENCY_KEY_HEADER, || {
+        ApiError::bad_request("a non-empty Idempotency-Key header is required")
+    })
 }
 
 /// Read the `Myrlet-Connection-Id` header a Worker HTTP write must carry.
 pub(crate) fn connection_id(headers: &HeaderMap) -> Result<String, ApiError> {
-    let value = bounded_write_header(headers, CONNECTION_ID_HEADER, CONNECTION_ID_HEADER)?;
-    if value.is_empty() {
-        return Err(ApiError::missing_connection_id());
-    }
-    Ok(value.to_owned())
+    bounded_write_header(
+        headers,
+        CONNECTION_ID_HEADER,
+        ApiError::missing_connection_id,
+    )
 }
 
-/// Read one Worker write header under the shared length bound.
-fn bounded_write_header<'a>(
-    headers: &'a HeaderMap,
+fn bounded_write_header(
+    headers: &HeaderMap,
     name: &str,
-    display_name: &str,
-) -> Result<&'a str, ApiError> {
-    let value = header_text(headers, name);
-    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
-        return Err(header_too_long(display_name));
-    }
-    Ok(value)
-}
-
-/// One bounded header value, naming the header and its byte limit.
-fn header_too_long(name: &str) -> ApiError {
-    ApiError::bad_request(format!(
-        "{name} must be at most {MAX_IDEMPOTENCY_KEY_BYTES} bytes"
-    ))
-}
-
-/// Read one trim-oriented text header; absent or non-UTF-8 values read as empty.
-fn header_text<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
-    headers
+    missing: impl FnOnce() -> ApiError,
+) -> Result<String, ApiError> {
+    let value = headers
         .get(name)
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
-        .trim()
+        .trim();
+    if value.is_empty() {
+        return Err(missing());
+    }
+    if value.len() > MAX_IDEMPOTENCY_KEY_BYTES {
+        return Err(ApiError::bad_request(format!(
+            "{name} must be at most {MAX_IDEMPOTENCY_KEY_BYTES} bytes"
+        )));
+    }
+    Ok(value.to_owned())
 }
 
 /// Run one Worker HTTP write's Store mutation under the per-Worker connection fence.
@@ -195,92 +186,6 @@ where
             result
         }
     }
-}
-
-/// Buffer one bounded body without decoding it or taking a command permit.
-///
-/// Unauthenticated routes that must not occupy the global command pool during a slow
-/// read (pairing) call this directly, then [`decode_json`] and [`run_bounded`] only for
-/// the store write.
-pub(crate) async fn read_bounded(body: Body, max_bytes: usize) -> Result<Vec<u8>, ApiError> {
-    let mut stream = body.into_data_stream();
-    let mut buffer = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let chunk =
-            chunk.map_err(|_| ApiError::bad_request("the request body could not be read"))?;
-        if buffer.len() + chunk.len() > max_bytes {
-            return Err(ApiError::payload_too_large());
-        }
-        buffer.extend_from_slice(&chunk);
-    }
-    Ok(buffer)
-}
-
-/// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
-pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
-    body: Body,
-    max_bytes: usize,
-) -> Result<T, ApiError> {
-    let buffer = read_bounded(body, max_bytes).await?;
-    decode_json(&buffer)
-}
-
-/// Buffer and decode one bounded JSON body that may be absent or empty.
-pub(crate) async fn read_optional_bounded_json<T: DeserializeOwned + Default>(
-    body: Body,
-    max_bytes: usize,
-) -> Result<T, ApiError> {
-    let buffer = read_bounded(body, max_bytes).await?;
-    if buffer.iter().all(u8::is_ascii_whitespace) {
-        return Ok(T::default());
-    }
-    decode_json(&buffer)
-}
-
-/// Decode one already-bounded JSON request body.
-pub(crate) fn decode_json<T: DeserializeOwned>(buffer: &[u8]) -> Result<T, ApiError> {
-    match serde_json::from_slice(buffer) {
-        Ok(value) => Ok(value),
-        Err(error) => {
-            let raw = error.to_string();
-            let message = format!(
-                "the request body is not valid JSON: {}",
-                truncate_message(&raw)
-            );
-            if let Some(field) = invalid_id_field(&raw) {
-                return Err(ApiError::invalid_field(
-                    field,
-                    message,
-                    "correct the named field to the documented identifier format",
-                ));
-            }
-            let mut api = ApiError::bad_request(message);
-            if let Some(field) = serde_field_name(&raw) {
-                api = api.with_field(field);
-            }
-            Err(api)
-        }
-    }
-}
-
-/// The field named by a validated-newtype decode error (``invalid `field` ``).
-fn invalid_id_field(message: &str) -> Option<String> {
-    let rest = message.strip_prefix("invalid `")?;
-    let (field, _) = rest.split_once('`')?;
-    Some(field.to_string())
-}
-
-/// The body field serde names in an `unknown field` or `missing field` message.
-fn serde_field_name(message: &str) -> Option<String> {
-    for marker in ["unknown field `", "missing field `"] {
-        let Some(rest) = message.split(marker).nth(1) else {
-            continue;
-        };
-        if let Some((name, _)) = rest.split_once('`') {
-            return Some(name.to_string());
-        }
-    }
-    None
 }
 
 /// Take one ingress permit unless the Hub is shutting down.
@@ -478,28 +383,22 @@ pub(crate) fn download_response(
     response
 }
 
-/// Read one bounded JSON body and run it as a command under [`run_bounded`].
-///
-/// The caller must authenticate **before** calling this, so an unauthenticated request
-/// never reaches the body reader; keeping both steps together makes that ordering the only
-/// shape the handlers can write.
-pub(crate) async fn run_command<Req, Out, F, Fut>(
-    state: HubState,
-    body: Body,
-    max_bytes: usize,
-    command: F,
-) -> Result<Out, ApiError>
-where
-    Req: DeserializeOwned,
-    F: FnOnce(Req) -> Fut,
-    Fut: Future<Output = Result<Out, ApiError>>,
-{
-    run_bounded(state, async move {
-        let request: Req = read_bounded_json(body, max_bytes).await?;
-        command(request).await
-    })
-    .await
-}
-
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn write_headers_check_the_trimmed_value_and_keep_distinct_empty_errors() {
+    let mut headers = HeaderMap::new();
+    for name in [IDEMPOTENCY_KEY_HEADER, CONNECTION_ID_HEADER] {
+        headers.insert(name, "  ".parse().unwrap());
+    }
+    assert_eq!(idempotency_key(&headers).unwrap_err().code(), "BadRequest");
+    assert_eq!(connection_id(&headers).unwrap_err().code(), "StaleWrite");
+
+    let value = "x".repeat(MAX_IDEMPOTENCY_KEY_BYTES);
+    for name in [IDEMPOTENCY_KEY_HEADER, CONNECTION_ID_HEADER] {
+        headers.insert(name, format!(" {value} ").parse().unwrap());
+    }
+    assert_eq!(idempotency_key(&headers).unwrap(), value);
+    assert_eq!(connection_id(&headers).unwrap(), value);
+}
