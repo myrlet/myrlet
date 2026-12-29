@@ -441,3 +441,43 @@ async fn snapshot_and_task_list_expose_optional_role() {
     assert_eq!(listed_task(&with_role_id)["role"], "reviewer");
     assert!(listed_task(&plain_id)["role"].is_null());
 }
+
+#[tokio::test]
+async fn role_validation_rejects_invalid_executor_alias_and_timeout() {
+    let hub = start().await;
+
+    let invalid_alias = put(
+        &hub,
+        "/v1/roles/bad-alias",
+        common::ADMIN,
+        r#"{"routing":{"preferredExecutorName":"Not An Alias"}}"#,
+    )
+    .await;
+    assert_eq!(invalid_alias.0, 400, "{}", invalid_alias.1);
+    assert_eq!(invalid_alias.1["error"], "InvalidInput");
+    assert!(invalid_alias.1["message"]
+        .as_str()
+        .unwrap()
+        .contains("preferredExecutorName"));
+    assert_eq!(hub.get_admin("/v1/roles/bad-alias").await.0, 404);
+
+    let invalid_timeout = put(
+        &hub,
+        "/v1/roles/bad-timeout",
+        common::ADMIN,
+        &json!({
+            "execution": {
+                "timeoutSeconds": i64::MAX as u64 / 1_000 + 1
+            }
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(invalid_timeout.0, 400, "{}", invalid_timeout.1);
+    assert_eq!(invalid_timeout.1["error"], "InvalidInput");
+    assert!(invalid_timeout.1["message"]
+        .as_str()
+        .unwrap()
+        .contains("timeoutSeconds"));
+    assert_eq!(hub.get_admin("/v1/roles/bad-timeout").await.0, 404);
+}
