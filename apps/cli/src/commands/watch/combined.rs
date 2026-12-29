@@ -353,7 +353,8 @@ async fn wait_any<W: Write>(
                 (Some(poll), false)
             }
             Ok(InboxStep::TimedOut) => (Some(inbox.take_deadline_poll()), true),
-            Ok(InboxStep::Retry) | Err(CliError::Timeout) => (None, false),
+            Ok(InboxStep::Retry) => (None, false),
+            Err(CliError::Timeout) => (None, true),
             Err(error) => return Err(error),
         };
 
