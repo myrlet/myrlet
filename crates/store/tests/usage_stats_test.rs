@@ -307,3 +307,54 @@ fn space_and_since_filters_select_one_task_cohort() {
     assert_eq!(combined.tasks.cancelled, 1);
     assert_eq!(combined.rounds.total, 1);
 }
+
+#[test]
+fn tied_creation_times_keep_claims_distinct_and_unsigned_totals_saturate() {
+    let conn = in_memory_connection().unwrap();
+    seed(&conn);
+    conn.execute("UPDATE tasks SET created_at_ms = ?1", [T0])
+        .unwrap();
+    insert_round(
+        &conn,
+        "T000000000000001",
+        3,
+        T0 + 17_000,
+        Some(T0 + 18_000),
+        Some([Some(u64::MAX), None, None, None, Some(0)]),
+    );
+    let stats = store::usage_stats::usage_stats(&conn, &UsageStatsQuery::default(), T0).unwrap();
+    let metrics = store::stats::prometheus_counts(&conn).unwrap();
+    assert_eq!(stats.tasks.total, 5);
+    assert_eq!(stats.rounds.total, 6);
+    assert_eq!(metrics.rounds, stats.rounds.total);
+    assert_eq!(metrics.tokens.input_tokens, Some(u64::MAX));
+    assert_eq!(stats.tokens.input_tokens, metrics.tokens.input_tokens);
+    assert_eq!(stats.workers[0].tasks, 2);
+    assert_eq!(stats.workers[0].tokens.input_tokens, Some(u64::MAX));
+    assert_eq!(stats.workers[1].tasks, 2);
+    assert_eq!(stats.workers[1].tokens.input_tokens, Some(0));
+}
+
+#[test]
+fn oldest_queued_time_includes_blocked_tasks_and_pending_excludes_revoked() {
+    let conn = in_memory_connection().unwrap();
+    seed(&conn);
+    conn.execute(
+        "UPDATE workers SET approval = 'pending', revoked = (worker_id = ?1)",
+        [WORKER_A],
+    )
+    .unwrap();
+    insert_task(&conn, "T000000000000006", "ops", Some("queued"), T0);
+    conn.execute(
+        "INSERT INTO task_dependencies (task_id, depends_on_task_id, condition)
+         VALUES ('T000000000000006', 'T000000000000004', 'finished')",
+        [],
+    )
+    .unwrap();
+    let stats = store::stats::stats(&conn, &Default::default(), T0 + 4000).unwrap();
+    assert_eq!(stats.workers.pending_approval, 1);
+    assert_eq!(stats.workers.offline, 2);
+    assert_eq!(stats.queued.count, 2);
+    assert_eq!(stats.queued.dependency_ready, 1);
+    assert_eq!(stats.queued.oldest_queued_for_ms, Some(4000));
+}

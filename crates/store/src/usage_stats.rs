@@ -7,8 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use rusqlite::types::Value;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params, Connection, Row, ToSql};
 
 use protocol::{
     RoundDurationPercentiles, TaskStatus, TokenTotals, Usage, UsageRoundAggregate, UsageStatsQuery,
@@ -23,9 +22,76 @@ pub fn usage_stats(
     query: &UsageStatsQuery,
     now_ms: i64,
 ) -> Result<UsageStatsResponse, StoreError> {
-    let filter = filter(query);
-    let tasks = task_counts(conn, &filter)?;
-    let (rounds, durations, usage, tool) = round_aggregates(conn, &filter)?;
+    let space = query.space_id.as_ref().map(|id| id.as_str());
+    let (filter, values): (&str, &[&dyn ToSql]) = match (space, query.since_ms) {
+        (None, None) => ("1", params![]),
+        (Some(_), None) => ("t.space_id = ?", params![space]),
+        (None, Some(_)) => ("t.created_at_ms >= ?", params![query.since_ms]),
+        (Some(_), Some(_)) => (
+            "t.space_id = ? AND t.created_at_ms >= ?",
+            params![space, query.since_ms],
+        ),
+    };
+    // One claim per Task. Keep its Rounds adjacent in creation-index order so that
+    // even a claim with no Rounds contributes exactly once to the Worker count.
+    let sql = format!(
+        "SELECT r.usage_input_tokens, r.usage_output_tokens, r.usage_cache_read_tokens, \
+         r.usage_cache_write_tokens, r.usage_reasoning_tokens, t.rowid, t.status, c.worker_id, \
+         r.started_at_ms, r.ended_at_ms, r.tool_duration_ms, r.tool_call_count, r.tool_error_count \
+         FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id \
+         LEFT JOIN task_rounds r ON r.task_id = t.id WHERE {filter} \
+         ORDER BY t.created_at_ms, t.id"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(values)?;
+    let mut tasks = UsageTaskCounts::default();
+    let mut rounds = 0;
+    let mut durations = Vec::new();
+    let mut tool = RoundToolAggregate::default();
+    let mut usage = Usage::default();
+    let mut per_worker: BTreeMap<WorkerId, (u64, Usage)> = BTreeMap::new();
+    let mut last_task = None;
+    let mut worker_usage = None;
+    while let Some(row) = rows.next()? {
+        let task = row.get::<_, i64>(5)?;
+        if last_task != Some(task) {
+            last_task = Some(task);
+            count_task(&mut tasks, &row.get::<_, String>(6)?)?;
+            worker_usage = match row.get::<_, Option<String>>(7)? {
+                Some(raw) => {
+                    let id = crate::error::stored_id("task_claims.worker_id", raw)?;
+                    let (count, tokens) = per_worker.entry(id).or_default();
+                    *count += 1;
+                    Some(tokens)
+                }
+                None => None,
+            };
+        }
+        let Some(start) = row.get::<_, Option<i64>>(8)? else {
+            continue;
+        };
+        rounds += 1;
+        let tokens = read_tokens(row)?;
+        usage.accumulate(&tokens);
+        if let Some(worker) = worker_usage.as_deref_mut() {
+            worker.accumulate(&tokens);
+        }
+        if let Some(end) = row.get::<_, Option<i64>>(9)? {
+            let duration = u64::try_from(end.saturating_sub(start)).unwrap_or(0);
+            durations.push(duration);
+            if let (Some(ms), Some(calls), Some(errors)) = (
+                row.get::<_, Option<i64>>(10)?,
+                row.get::<_, Option<i64>>(11)?,
+                row.get::<_, Option<i64>>(12)?,
+            ) {
+                accumulate_counter(&mut tool.duration_ms, ms as u64);
+                accumulate_counter(&mut tool.call_count, calls as u64);
+                accumulate_counter(&mut tool.error_count, errors as u64);
+                tool.reported_round_duration_ms =
+                    tool.reported_round_duration_ms.saturating_add(duration);
+            }
+        }
+    }
     Ok(UsageStatsResponse {
         generated_at_ms: now_ms,
         since_ms: query.since_ms,
@@ -41,7 +107,14 @@ pub fn usage_stats(
             tool_error_rate: tool.error_rate(),
         },
         tokens: TokenTotals::from_usage(usage),
-        workers: worker_breakdown(conn, &filter)?,
+        workers: per_worker
+            .into_iter()
+            .map(|(worker_id, (tasks, usage))| WorkerUsage {
+                worker_id,
+                tasks,
+                tokens: TokenTotals::from_usage(usage),
+            })
+            .collect(),
     })
 }
 
@@ -71,134 +144,36 @@ fn accumulate_counter(target: &mut Option<u64>, value: u64) {
     *target = Some(target.unwrap_or(0).saturating_add(value));
 }
 
-/// One mutable SQL filter over the aliased `tasks t` relation.
-struct Filter {
-    clause: String,
-    values: Vec<Value>,
-}
-
-/// Tasks matching the cohort.
-fn filter(query: &UsageStatsQuery) -> Filter {
-    let mut clauses = Vec::new();
-    let mut values = Vec::new();
-    if let Some(space_id) = &query.space_id {
-        clauses.push("t.space_id = ?".to_string());
-        values.push(Value::Text(space_id.as_str().to_string()));
-    }
-    if let Some(since_ms) = query.since_ms {
-        clauses.push("t.created_at_ms >= ?".to_string());
-        values.push(Value::Integer(since_ms));
-    }
-    Filter {
-        clause: if clauses.is_empty() {
-            "1".to_string()
-        } else {
-            clauses.join(" AND ")
-        },
-        values,
-    }
-}
-
-fn task_counts(conn: &Connection, filter: &Filter) -> Result<UsageTaskCounts, StoreError> {
-    let mut counts = UsageTaskCounts::default();
-    let sql = format!(
-        "SELECT status, COUNT(*) FROM tasks t WHERE {} GROUP BY status",
-        filter.clause
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(filter.values.iter()), |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-    })?;
-    for row in rows {
-        let (status, count) = row?;
-        let count = u64::try_from(count).unwrap_or(0);
-        match TaskStatus::parse(&status) {
-            Some(TaskStatus::Finished) => counts.finished = count,
-            Some(TaskStatus::Failed) => counts.failed = count,
-            Some(TaskStatus::Cancelled) => counts.cancelled = count,
-            Some(_) => {}
-            None => {
-                return Err(StoreError::corrupt(format!(
-                    "unknown stored task status {status}"
-                )))
-            }
-        }
-        counts.total = counts.total.saturating_add(count);
-    }
-    Ok(counts)
-}
-
-fn round_aggregates(
-    conn: &Connection,
-    filter: &Filter,
-) -> Result<(u64, Vec<u64>, Usage, RoundToolAggregate), StoreError> {
-    let sql = format!(
-        "SELECT r.started_at_ms, r.ended_at_ms, r.usage_input_tokens, \
-         r.usage_output_tokens, r.usage_cache_read_tokens, r.usage_cache_write_tokens, \
-         r.usage_reasoning_tokens, r.tool_duration_ms, r.tool_call_count, r.tool_error_count \
-         FROM task_rounds r JOIN tasks t ON t.id = r.task_id WHERE {}",
-        filter.clause
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(filter.values.iter()), |row| {
-        Ok((
-            row.get::<_, i64>(0)?,
-            row.get::<_, Option<i64>>(1)?,
-            [
-                row.get::<_, Option<i64>>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, Option<i64>>(4)?,
-                row.get::<_, Option<i64>>(5)?,
-                row.get::<_, Option<i64>>(6)?,
-            ],
-            [
-                row.get::<_, Option<i64>>(7)?,
-                row.get::<_, Option<i64>>(8)?,
-                row.get::<_, Option<i64>>(9)?,
-            ],
-        ))
-    })?;
-    let mut total = 0_u64;
-    let mut durations = Vec::new();
-    let mut usage = Usage::default();
-    let mut tools = RoundToolAggregate::default();
-    for row in rows {
-        let (started_at_ms, ended_at_ms, columns, tool_columns) = row?;
-        total = total.saturating_add(1);
-        if let Some(ended_at_ms) = ended_at_ms {
-            let duration = u64::try_from(ended_at_ms.saturating_sub(started_at_ms)).unwrap_or(0);
-            durations.push(duration);
-            if let [Some(tool_duration), Some(tool_calls), Some(tool_errors)] = tool_columns {
-                accumulate_counter(&mut tools.duration_ms, tool_duration as u64);
-                accumulate_counter(&mut tools.call_count, tool_calls as u64);
-                accumulate_counter(&mut tools.error_count, tool_errors as u64);
-                tools.reported_round_duration_ms =
-                    tools.reported_round_duration_ms.saturating_add(duration);
-            }
-        }
-        accumulate_usage(&mut usage, columns);
-    }
-    Ok((total, durations, usage, tools))
-}
-
-/// Add one stored five-counter row to a running [`Usage`] total.
-///
-/// Counter columns keep the exact unsigned `u64` bit pattern in SQLite's signed INTEGER;
-/// absent columns stay unknown rather than becoming zero.
-pub(crate) fn accumulate_usage(usage: &mut Usage, columns: [Option<i64>; 5]) {
-    let targets = [
-        &mut usage.input_tokens,
-        &mut usage.output_tokens,
-        &mut usage.cache_read_tokens,
-        &mut usage.cache_write_tokens,
-        &mut usage.reasoning_tokens,
-    ];
-    for (target, raw) in targets.into_iter().zip(columns) {
-        if let Some(raw) = raw {
-            let amount = raw as u64;
-            *target = Some(target.unwrap_or(0).saturating_add(amount));
+fn count_task(counts: &mut UsageTaskCounts, status: &str) -> Result<(), StoreError> {
+    match TaskStatus::parse(status) {
+        Some(TaskStatus::Finished) => counts.finished += 1,
+        Some(TaskStatus::Failed) => counts.failed += 1,
+        Some(TaskStatus::Cancelled) => counts.cancelled += 1,
+        Some(_) => {}
+        None => {
+            return Err(StoreError::corrupt(format!(
+                "unknown stored task status {status}"
+            )))
         }
     }
+    counts.total += 1;
+    Ok(())
+}
+
+/// Both statistics queries project the five counters first. SQLite stores their
+/// unsigned bit patterns as signed integers.
+pub(crate) fn read_tokens(row: &Row<'_>) -> rusqlite::Result<Usage> {
+    let counter = |index: usize| {
+        row.get::<_, Option<i64>>(index)
+            .map(|raw| raw.map(|n| n as u64))
+    };
+    Ok(Usage {
+        input_tokens: counter(0)?,
+        output_tokens: counter(1)?,
+        cache_read_tokens: counter(2)?,
+        cache_write_tokens: counter(3)?,
+        reasoning_tokens: counter(4)?,
+    })
 }
 
 /// Nearest-rank percentiles over settled Round durations.
@@ -218,54 +193,4 @@ fn nearest_rank(sorted: &[u64], percent: u128) -> u64 {
     let count = sorted.len() as u128;
     let rank = (percent * count).div_ceil(100).clamp(1, count) as usize;
     sorted[rank - 1]
-}
-
-fn worker_breakdown(conn: &Connection, filter: &Filter) -> Result<Vec<WorkerUsage>, StoreError> {
-    let sql = format!(
-        "SELECT c.worker_id, t.id, r.usage_input_tokens, r.usage_output_tokens, \
-         r.usage_cache_read_tokens, r.usage_cache_write_tokens, r.usage_reasoning_tokens \
-         FROM tasks t \
-         JOIN task_claims c ON c.task_id = t.id \
-         LEFT JOIN task_rounds r ON r.task_id = t.id \
-         WHERE {} \
-         ORDER BY c.worker_id, t.id, r.number",
-        filter.clause
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params_from_iter(filter.values.iter()), |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            [
-                row.get::<_, Option<i64>>(2)?,
-                row.get::<_, Option<i64>>(3)?,
-                row.get::<_, Option<i64>>(4)?,
-                row.get::<_, Option<i64>>(5)?,
-                row.get::<_, Option<i64>>(6)?,
-            ],
-        ))
-    })?;
-    let mut per_worker: BTreeMap<WorkerId, (u64, Usage)> = BTreeMap::new();
-    let mut last_task: Option<(String, String)> = None;
-    for row in rows {
-        let (worker_raw, task_id, columns) = row?;
-        let worker_id = crate::error::stored_id("task_claims.worker_id", worker_raw.clone())?;
-        let entry = per_worker
-            .entry(worker_id)
-            .or_insert_with(|| (0, Usage::default()));
-        let task_key = (worker_raw, task_id);
-        if last_task.as_ref() != Some(&task_key) {
-            entry.0 = entry.0.saturating_add(1);
-            last_task = Some(task_key);
-        }
-        accumulate_usage(&mut entry.1, columns);
-    }
-    Ok(per_worker
-        .into_iter()
-        .map(|(worker_id, (tasks, usage))| WorkerUsage {
-            worker_id,
-            tasks,
-            tokens: TokenTotals::from_usage(usage),
-        })
-        .collect())
 }
