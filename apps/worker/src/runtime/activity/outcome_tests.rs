@@ -8,7 +8,7 @@ fn tracker_with(kind: HarnessKind, events: &str) -> ActivityTracker {
     std::fs::write(&path, events).expect("events");
     let mut tracker =
         ActivityTracker::new(ActivityTailer::new(kind, ActivityCheckpoint::fresh()), path);
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     tracker
 }
 
@@ -42,7 +42,7 @@ fn an_unread_final_suffix_cannot_publish_an_earlier_turn_as_final() {
         ActivityTailer::new(HarnessKind::Codex, ActivityCheckpoint::fresh()),
         path.clone(),
     );
-    tracker.refresh(false);
+    let _ = tracker.refresh(false);
     assert_eq!(tracker.facts().end_outcome, Some(RunEndOutcome::Failed));
     let batch = tracker
         .take_batch(None, protocol::MAX_REQUEST_BODY_BYTES)
@@ -54,11 +54,11 @@ fn an_unread_final_suffix_cannot_publish_an_earlier_turn_as_final() {
         false,
     );
     std::fs::remove_file(&path).unwrap();
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     assert!(tracker.run_record(&record(true)).end_outcome.is_none());
     assert!(!tracker.is_drained());
     std::fs::write(&path, CODEX_FAILED).unwrap();
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     assert_eq!(
         tracker.run_record(&record(true)).end_outcome,
         Some(RunEndOutcome::Failed)

@@ -344,7 +344,7 @@ mod tests {
             ),
             path,
         );
-        tracker.refresh(false);
+        let _ = tracker.refresh(false);
         entry.seed_activity(tracker);
         assert!(!entry.activity_drained());
     }

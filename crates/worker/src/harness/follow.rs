@@ -15,8 +15,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc;
 
-/// How often an idle file is re-read.
-const POLL: Duration = Duration::from_millis(20);
+/// Initial and maximum idle re-read delays.
+const POLL_MIN: Duration = Duration::from_millis(20);
+const POLL_MAX: Duration = Duration::from_secs(1);
 /// Records longer than this are skipped (no control record approaches it).
 pub const MAX_RECORD_BYTES: usize = 32 * 1024 * 1024;
 /// Records buffered between the follower and the driver.
@@ -51,30 +52,67 @@ pub fn follow(
     rx
 }
 
+#[derive(Debug)]
+struct IdlePoll(Duration);
+
+impl IdlePoll {
+    fn new() -> Self {
+        Self(POLL_MIN)
+    }
+
+    fn current(&self) -> Duration {
+        self.0
+    }
+
+    fn advance(&mut self) {
+        self.0 = self.0.saturating_mul(2).min(POLL_MAX);
+    }
+
+    fn reset(&mut self) {
+        self.0 = POLL_MIN;
+    }
+}
+
+fn phase_ended(
+    phase: &tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
+) -> bool {
+    matches!(
+        *phase.borrow(),
+        crate::adapter::runner::ExecutionPhase::Ended
+            | crate::adapter::runner::ExecutionPhase::Unresolved
+    )
+}
+
 async fn run(
     path: &PathBuf,
     offset: u64,
     tx: &mpsc::Sender<Record>,
-    phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
+    mut phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
 ) -> std::io::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     file.seek(std::io::SeekFrom::Start(offset)).await?;
     let mut framer = Framer::new(offset);
     let mut chunk = vec![0_u8; 64 * 1024];
     let mut window = 0;
+    let mut idle_poll = IdlePoll::new();
     while !tx.is_closed() {
         let read = file.read(&mut chunk).await?;
         if read == 0 {
-            if matches!(
-                *phase.borrow(),
-                crate::adapter::runner::ExecutionPhase::Ended
-                    | crate::adapter::runner::ExecutionPhase::Unresolved
-            ) {
+            if phase_ended(&phase) {
                 return Ok(());
             }
-            tokio::time::sleep(POLL).await;
+            tokio::select! {
+                () = tokio::time::sleep(idle_poll.current()) => idle_poll.advance(),
+                () = tx.closed() => return Ok(()),
+                changed = phase.changed() => {
+                    if changed.is_err() || phase_ended(&phase) {
+                        return Ok(());
+                    }
+                }
+            }
             continue;
         }
+        idle_poll.reset();
         for mut record in framer.push(&chunk[..read]) {
             if tx.capacity() == CHANNEL {
                 window = 0;
@@ -192,6 +230,68 @@ impl Framer {
 #[cfg(test)]
 mod tests {
     use super::{Framer, Record};
+
+    #[test]
+    fn idle_poll_backoff_is_bounded_and_resets_after_activity() {
+        let mut poll = super::IdlePoll::new();
+        for milliseconds in [20, 40, 80, 160, 320, 640, 1_000, 1_000] {
+            assert_eq!(
+                poll.current(),
+                std::time::Duration::from_millis(milliseconds)
+            );
+            poll.advance();
+        }
+        poll.reset();
+        assert_eq!(poll.current(), super::POLL_MIN);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn open_descriptors_for(path: &std::path::Path) -> usize {
+        let expected = std::fs::canonicalize(path).expect("canonical events path");
+        std::fs::read_dir("/proc/self/fd")
+            .expect("read process descriptors")
+            .filter_map(Result::ok)
+            .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+            .filter(|target| {
+                std::fs::canonicalize(target)
+                    .ok()
+                    .is_some_and(|resolved| resolved == expected)
+            })
+            .count()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn dropping_receiver_releases_the_follower_file_descriptor() {
+        use crate::adapter::runner::ExecutionPhase;
+        use std::time::{Duration, Instant};
+        use tokio::sync::watch;
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let path = directory.path().join("events.jsonl");
+        std::fs::write(&path, b"").expect("events file");
+        let (_phase, phase) = watch::channel(ExecutionPhase::Running);
+        let receiver = super::follow(path.clone(), 0, phase);
+
+        let opened = Instant::now() + Duration::from_secs(2);
+        while open_descriptors_for(&path) == 0 {
+            assert!(
+                Instant::now() < opened,
+                "the follower never opened its input file"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        drop(receiver);
+        let released = Instant::now() + Duration::from_secs(2);
+        while open_descriptors_for(&path) != 0 {
+            assert!(
+                Instant::now() < released,
+                "the stopped follower retained its input file descriptor"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 
     #[tokio::test]
     async fn stalled_driver_bounds_queue_then_drains_in_order_and_releases_follower() {

@@ -210,7 +210,8 @@ impl WorkerRuntime {
         self.core.begin_drain();
         self.core.shutting_down.store(true, Ordering::SeqCst);
         self.core.session.clear_connection();
-        self.core.drain().await;
+        let shutdown_summary = self.core.drain().await;
+        tracing::info!("{shutdown_summary}");
         drain_signal.abort();
         reload_signal.abort();
         if !control_finished {
