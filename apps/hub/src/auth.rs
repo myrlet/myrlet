@@ -8,7 +8,9 @@
 //! ever authenticate as Admin and never as a Worker.
 
 use axum::http::{header::AUTHORIZATION, HeaderMap};
-use protocol::{ApiCredentialTier, PermissionTier, WorkerId, WEB_ADMIN_COOKIE};
+use protocol::{
+    ApiCredentialTier, PermissionTier, WorkerApprovalStatus, WorkerId, WEB_ADMIN_COOKIE,
+};
 use store::{AuthenticatedAdmin, AuthenticatedWorker};
 
 use crate::error::ApiError;
@@ -35,6 +37,7 @@ pub enum Caller {
     Worker {
         worker_id: WorkerId,
         tier: PermissionTier,
+        approval: WorkerApprovalStatus,
     },
 }
 
@@ -99,7 +102,9 @@ impl Caller {
     pub fn is_global(&self) -> bool {
         match self {
             Self::Api(api) => api.tier.is_global_reader(),
-            Self::Worker { tier, .. } => tier.is_global(),
+            Self::Worker { tier, approval, .. } => {
+                *approval == WorkerApprovalStatus::Approved && tier.is_global()
+            }
         }
     }
 
@@ -122,7 +127,9 @@ impl Caller {
     pub fn can_write_global(&self) -> bool {
         match self {
             Self::Api(api) => api.tier.may_write(),
-            Self::Worker { tier, .. } => tier.is_global(),
+            Self::Worker { tier, approval, .. } => {
+                *approval == WorkerApprovalStatus::Approved && tier.is_global()
+            }
         }
     }
 
@@ -287,6 +294,7 @@ async fn authenticate_request(
     Ok(Caller::Worker {
         worker_id: worker.worker_id,
         tier: worker.permission_tier,
+        approval: worker.approval,
     })
 }
 

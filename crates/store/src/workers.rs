@@ -85,7 +85,7 @@ const SELECT_WORKERS: &str =
     "SELECT worker_id, revoked, approval, permission_tier, draining, name, \
      inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms FROM workers";
 
-fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
+pub(crate) fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
     match raw {
         "pending" => Ok(WorkerApprovalStatus::Pending),
         "approved" => Ok(WorkerApprovalStatus::Approved),

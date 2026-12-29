@@ -33,9 +33,13 @@ fn load_message(conn: &Connection, id: &str) -> Result<InboxMessage, StoreError>
 /// return the durable responder attribution for this authorized operation.
 fn shared_responder(conn: &Connection, caller: &Coordinator) -> Result<InboxResponder, StoreError> {
     match caller.verified_worker(conn)? {
-        Some((worker_id, tier)) if tier.is_global() => Ok(InboxResponder::Worker {
-            worker_id: worker_id.clone(),
-        }),
+        Some((worker_id, tier, approval))
+            if approval == protocol::WorkerApprovalStatus::Approved && tier.is_global() =>
+        {
+            Ok(InboxResponder::Worker {
+                worker_id: worker_id.clone(),
+            })
+        }
         Some(_) => Err(StoreError::OwnerTierRequired),
         None => Ok(InboxResponder::Admin),
     }
@@ -209,7 +213,7 @@ pub(crate) fn create_message(
         .map_err(|e| StoreError::invalid(e.to_string()))?;
     let digest = digest_request(request)?;
     let tx = conn.transaction()?;
-    let (sender, _tier) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
+    let (sender, _tier, _approval) = caller.verified_worker(&tx)?.ok_or(StoreError::Forbidden)?;
     let worker = crate::access::require_active_worker(&tx, sender)?;
     if !crate::access::approved_claimant(&tx, &worker, &request.task_id)? {
         return Err(StoreError::NotFound);
@@ -319,15 +323,20 @@ pub(crate) fn update_message(
             Ok((message, changed.then(|| changed_event(now_ms)), false))
         }
         UpdateMessageRequest::Withdraw(_) => {
-            let Some((worker_id, tier)) = caller.verified_worker(&tx)? else {
+            let Some((worker_id, tier, approval)) = caller.verified_worker(&tx)? else {
                 return Err(StoreError::Forbidden);
             };
             if message.sender_worker_id != *worker_id {
-                return Err(if tier.is_global() {
+                let is_global =
+                    approval == protocol::WorkerApprovalStatus::Approved && tier.is_global();
+                return Err(if is_global {
                     StoreError::Forbidden
                 } else {
                     StoreError::NotFound
                 });
+            }
+            if approval != protocol::WorkerApprovalStatus::Approved {
+                return Err(StoreError::Forbidden);
             }
             let scope = IdempotencyScope::new("inbox.update", caller.idempotency_caller(), key);
             if let Some(hit) = check_idempotency(&tx, scope.clone(), &digest)? {

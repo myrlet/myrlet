@@ -103,6 +103,7 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
     let hub = start().await;
     // A Worker that already had (and lost) owner authority can never open a global stream.
     let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     hub.set_tier(&worker_id, "worker").await;
     let denied = hub.get_as("/v1/events", &credential).await;
@@ -132,6 +133,7 @@ async fn another_workers_owner_stream_is_unaffected() {
     let hub = start().await;
     // A separate Worker that will be demoted, so neither Owner's own identity changes.
     let (demoted, demoted_credential) = hub.pair().await;
+    hub.approve(&demoted).await;
     hub.set_tier(&demoted, "owner").await;
     let mut demoted_stream = open_events(&hub, &demoted_credential).await;
     let (_owner, _owner_credential, mut owner_stream) = owner_stream(&hub).await;
@@ -301,6 +303,7 @@ async fn publish_task(hub: &common::Hub, key: &str) -> String {
 ///
 async fn owner_stream(hub: &common::Hub) -> (String, String, SseStream) {
     let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     let mut stream = open_events(hub, &credential).await;
     let task_id = publish_task(hub, "stream-open").await;

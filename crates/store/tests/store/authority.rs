@@ -52,6 +52,51 @@ async fn takeover_idempotency_never_leaks_a_cross_caller_success() {
 }
 
 #[tokio::test]
+async fn a_pending_owner_cannot_use_task_management_authority() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (_, token) = pair_as(&store, WORKER).await;
+    store
+        .update_worker_attributes(
+            worker(),
+            protocol::WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Owner),
+                ..Default::default()
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+    let task = submit(&store, "pending-owner", definition("pending-owner")).await;
+    let caller = Coordinator::worker(worker(), &token);
+
+    let denied = store
+        .cancel_task(
+            "pending-owner-cancel".into(),
+            task.id.clone(),
+            cancel_request(),
+            caller.clone(),
+            T0 + 1,
+        )
+        .await;
+    assert!(
+        matches!(denied, Err(StoreError::OwnerTierRequired)),
+        "{denied:?}"
+    );
+
+    store.approve_worker(worker(), T0 + 2).await.unwrap();
+    store
+        .cancel_task(
+            "approved-owner-cancel".into(),
+            task.id,
+            cancel_request(),
+            caller,
+            T0 + 3,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn pairing_rotation_and_revocation_fence_credentials() {
     let store = HubStore::open_in_memory().unwrap();
     let issued = store

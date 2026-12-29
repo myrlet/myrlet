@@ -48,7 +48,8 @@ async fn documents_are_coordinator_only_without_existence_oracles() {
         assert_eq!(worker.1["currentTier"], "worker");
     }
 
-    // An Owner-tier Worker may read and write; ordinary Workers stay denied.
+    // An approved Owner-tier Worker may read and write; ordinary Workers stay denied.
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     let read = hub.get_as("/v1/documents/hub:memory", &credential).await;
     assert_eq!(read.0, 200, "{}", read.1);

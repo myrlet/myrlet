@@ -66,7 +66,7 @@ fn authorize_sender(
 ) -> Result<SpaceMessageSender, StoreError> {
     let verified = caller.verified_worker(conn)?;
     if let Some(task_id) = &request.from_task_id {
-        let Some((worker_id, _tier)) = verified else {
+        let Some((worker_id, _tier, _approval)) = verified else {
             return Err(StoreError::Forbidden);
         };
         let row = crate::task_row::load_task(conn, task_id)?;
@@ -107,8 +107,8 @@ fn authorize_sender(
                 handle: None,
             })
         }
-        Some((worker_id, tier)) => {
-            if !tier.is_global() {
+        Some((worker_id, tier, approval)) => {
+            if approval != protocol::WorkerApprovalStatus::Approved || !tier.is_global() {
                 return Err(StoreError::Forbidden);
             }
             crate::space::get_space(conn, space_id)?;
@@ -400,8 +400,8 @@ pub(crate) fn list_space_messages(
     if !(1..=MAX_SPACE_MESSAGE_LIMIT).contains(&limit) {
         return Err(StoreError::invalid("invalid Space message page size"));
     }
-    if let Some((worker_id, tier)) = caller.verified_worker(conn)? {
-        if !tier.is_global()
+    if let Some((worker_id, tier, approval)) = caller.verified_worker(conn)? {
+        if (approval != protocol::WorkerApprovalStatus::Approved || !tier.is_global())
             && !crate::grants::has_access(conn, worker_id, space_id, SpaceAccessLevel::Read)?
         {
             return Err(StoreError::NotFound);
