@@ -8,7 +8,7 @@
 //! clears the next trigger in the same transaction. Restart or concurrent due scans
 //! therefore cannot create duplicate Tasks for one occurrence.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use protocol::{
     CreateScheduleRequest, DeleteScheduleResponse, HubEventEnvelope, Schedule,
@@ -109,10 +109,7 @@ pub fn list_schedules(
     caller.authenticate(conn)?;
     let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM schedules ORDER BY id ASC"))?;
     let rows = stmt.query_map([], parse_schedule)?;
-    let mut schedules = Vec::new();
-    for row in rows {
-        schedules.push(row?);
-    }
+    let schedules = rows.collect::<rusqlite::Result<_>>()?;
     Ok(ScheduleListResponse { schedules })
 }
 
@@ -124,6 +121,31 @@ pub fn get_schedule(
 ) -> Result<Schedule, StoreError> {
     caller.authenticate(conn)?;
     load_schedule(conn, id)
+}
+
+fn mutate<T: serde::Serialize + serde::de::DeserializeOwned>(
+    conn: &mut Connection,
+    caller: &Coordinator,
+    scope: IdempotencyScope<'_>,
+    digest: &str,
+    now_ms: i64,
+    write: impl FnOnce(&Transaction<'_>) -> Result<(T, HubEventEnvelope), StoreError>,
+) -> Result<(T, Option<HubEventEnvelope>), StoreError> {
+    let tx = conn.transaction()?;
+    caller.authenticate(&tx)?;
+    if let Some(hit) = check_idempotency(&tx, scope.clone(), digest)? {
+        return Ok((serde_json::from_str(&hit.response_json)?, None));
+    }
+    let (response, event) = write(&tx)?;
+    record_idempotency(
+        &tx,
+        scope,
+        digest,
+        &serde_json::to_string(&response)?,
+        now_ms,
+    )?;
+    tx.commit()?;
+    Ok((response, Some(event)))
 }
 
 /// Create one Schedule. Only the Admin principal or an owner-tier Worker may write.
@@ -138,36 +160,21 @@ pub fn create_schedule(
         .validate()
         .map_err(|error| StoreError::invalid(error.to_string()))?;
     let digest = digest_request(request)?;
-    let tx = conn.transaction()?;
-    caller.authenticate(&tx)?;
-    if let Some(hit) = check_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_CREATE, caller.idempotency_caller(), idempotency_key),
-        &digest,
-    )? {
-        let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
-        return Ok((schedule, None));
-    }
-    if request.definition.role.is_some() {
-        return Err(StoreError::invalid(
-            "role applies only to Task submission, not Schedule capture",
-        ));
-    }
-    require_space_and_capabilities(&tx, &request.definition)?;
-    validate_schedule_template(&request.definition)?;
-    crate::tasks::validate_source_task(&tx, &request.definition)?;
-    crate::tasks::place_new_task(&tx, &request.definition, &protocol::TaskId::generate())?;
-    let schedule = insert_schedule(&tx, request, caller.owner(), now_ms)?;
-    record_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_CREATE, caller.idempotency_caller(), idempotency_key),
-        &digest,
-        &serde_json::to_string(&schedule)?,
-        now_ms,
-    )?;
-    let event = changed_event(&schedule.id, false, now_ms);
-    tx.commit()?;
-    Ok((schedule, Some(event)))
+    let scope = IdempotencyScope::new(OP_CREATE, caller.idempotency_caller(), idempotency_key);
+    mutate(conn, caller, scope, &digest, now_ms, |tx| {
+        if request.definition.role.is_some() {
+            return Err(StoreError::invalid(
+                "role applies only to Task submission, not Schedule capture",
+            ));
+        }
+        require_space_and_capabilities(tx, &request.definition)?;
+        validate_schedule_template(&request.definition)?;
+        validate_source_task(tx, &request.definition)?;
+        place_new_task(tx, &request.definition, &TaskId::generate())?;
+        let schedule = insert_schedule(tx, request, caller.owner(), now_ms)?;
+        let event = changed_event(&schedule.id, false, now_ms);
+        Ok((schedule, event))
+    })
 }
 
 fn insert_schedule(
@@ -222,98 +229,44 @@ pub fn update_schedule(
         "scheduleId": id.as_str(),
         "request": request,
     }))?;
-    let tx = conn.transaction()?;
-    caller.authenticate(&tx)?;
-    if let Some(hit) = check_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_UPDATE, caller.idempotency_caller(), idempotency_key),
-        &digest,
-    )? {
-        let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
-        return Ok((schedule, None));
-    }
-    let current = load_schedule(&tx, id)?;
-    let name = request.name.clone().unwrap_or(current.name.clone());
-    let definition = request
-        .definition
-        .clone()
-        .unwrap_or(current.definition.clone());
-    if request.definition.is_some() {
-        if definition.role.is_some() {
-            return Err(StoreError::invalid(
-                "role applies only to Task submission, not Schedule capture",
-            ));
+    let scope = IdempotencyScope::new(OP_UPDATE, caller.idempotency_caller(), idempotency_key);
+    mutate(conn, caller, scope, &digest, now_ms, |tx| {
+        let current = load_schedule(tx, id)?;
+        if let Some(definition) = &request.definition {
+            if definition.role.is_some() {
+                return Err(StoreError::invalid(
+                    "role applies only to Task submission, not Schedule capture",
+                ));
+            }
+            validate_schedule_template(definition)?;
+            require_space_and_capabilities(tx, definition)?;
+            validate_source_task(tx, definition)?;
+            place_new_task(tx, definition, &TaskId::generate())?;
         }
-        validate_schedule_template(&definition)?;
-        require_space_and_capabilities(&tx, &definition)?;
-        crate::tasks::validate_source_task(&tx, &definition)?;
-        crate::tasks::place_new_task(&tx, &definition, &protocol::TaskId::generate())?;
-    }
-    let next_trigger_at_ms = match request.next_trigger_at_ms {
-        Some(value) => value,
-        None => current.next_trigger_at_ms,
-    };
-    let repeat_every_seconds = match request.repeat_every_seconds {
-        Some(value) => value,
-        None => current.repeat_every_seconds,
-    };
-    if let (Some(at), Some(seconds)) = (next_trigger_at_ms, repeat_every_seconds) {
-        if at.checked_add(seconds.saturating_mul(1_000)).is_none() {
-            return Err(StoreError::invalid(
-                "the next trigger plus the repeat interval overflows",
-            ));
+        let updated = timing::apply_update(current, request, now_ms)?;
+        if let Some(Some(at)) = request.next_trigger_at_ms {
+            if occurrence_recorded(tx, id, at)? {
+                return Err(StoreError::invalid(
+                    "nextTriggerAtMs already has a recorded occurrence for this Schedule",
+                ));
+            }
         }
-    }
-    if let Some(Some(at)) = request.next_trigger_at_ms {
-        // Retiming to an already recorded occurrence would be skipped forever by the
-        // occurrence dedup and silently wedge the Schedule; reject it as invalid input.
-        let recorded: i64 = tx.query_row(
-            "SELECT COUNT(*) FROM schedule_occurrences \
-             WHERE schedule_id = ?1 AND occurrence_at_ms = ?2",
-            params![id.as_str(), at],
-            |row| row.get(0),
-        )?;
-        if recorded > 0 {
-            return Err(StoreError::invalid(
-                "nextTriggerAtMs already has a recorded occurrence for this Schedule",
-            ));
-        }
-    }
-    let enabled = request.enabled.unwrap_or(current.enabled);
-    tx.execute(
-        "UPDATE schedules SET name = ?1, definition_json = ?2, next_trigger_at_ms = ?3, \
+        tx.execute(
+            "UPDATE schedules SET name = ?1, definition_json = ?2, next_trigger_at_ms = ?3, \
          repeat_every_seconds = ?4, enabled = ?5, updated_at_ms = ?6 WHERE id = ?7",
-        params![
-            name,
-            serde_json::to_string(&definition)?,
-            next_trigger_at_ms,
-            repeat_every_seconds,
-            i64::from(enabled),
-            now_ms,
-            id.as_str()
-        ],
-    )?;
-    let updated = Schedule {
-        id: id.clone(),
-        name,
-        definition,
-        next_trigger_at_ms,
-        repeat_every_seconds,
-        enabled,
-        created_by_worker_id: current.created_by_worker_id,
-        created_at_ms: current.created_at_ms,
-        updated_at_ms: now_ms,
-    };
-    record_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_UPDATE, caller.idempotency_caller(), idempotency_key),
-        &digest,
-        &serde_json::to_string(&updated)?,
-        now_ms,
-    )?;
-    let event = changed_event(id, false, now_ms);
-    tx.commit()?;
-    Ok((updated, Some(event)))
+            params![
+                updated.name,
+                serde_json::to_string(&updated.definition)?,
+                updated.next_trigger_at_ms,
+                updated.repeat_every_seconds,
+                i64::from(updated.enabled),
+                now_ms,
+                id.as_str()
+            ],
+        )?;
+        let event = changed_event(id, false, now_ms);
+        Ok((updated, event))
+    })
 }
 
 /// Delete one Schedule and its occurrence records (cascade).
@@ -325,34 +278,19 @@ pub fn delete_schedule(
     now_ms: i64,
 ) -> Result<(DeleteScheduleResponse, Option<HubEventEnvelope>), StoreError> {
     let digest = digest_request(&serde_json::json!({ "scheduleId": id.as_str() }))?;
-    let tx = conn.transaction()?;
-    caller.authenticate(&tx)?;
-    if let Some(hit) = check_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_DELETE, caller.idempotency_caller(), idempotency_key),
-        &digest,
-    )? {
-        let response: DeleteScheduleResponse = serde_json::from_str(&hit.response_json)?;
-        return Ok((response, None));
-    }
-    let removed = tx.execute("DELETE FROM schedules WHERE id = ?1", params![id.as_str()])?;
-    if removed == 0 {
-        return Err(StoreError::NotFound);
-    }
-    let response = DeleteScheduleResponse {
-        id: id.clone(),
-        removed: true,
-    };
-    record_idempotency(
-        &tx,
-        IdempotencyScope::new(OP_DELETE, caller.idempotency_caller(), idempotency_key),
-        &digest,
-        &serde_json::to_string(&response)?,
-        now_ms,
-    )?;
-    let event = changed_event(id, true, now_ms);
-    tx.commit()?;
-    Ok((response, Some(event)))
+    let scope = IdempotencyScope::new(OP_DELETE, caller.idempotency_caller(), idempotency_key);
+    mutate(conn, caller, scope, &digest, now_ms, |tx| {
+        let removed = tx.execute("DELETE FROM schedules WHERE id = ?1", params![id.as_str()])?;
+        if removed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        let response = DeleteScheduleResponse {
+            id: id.clone(),
+            removed: true,
+        };
+        let event = changed_event(id, true, now_ms);
+        Ok((response, event))
+    })
 }
 
 /// One due Schedule ID in `(next_trigger_at_ms, id)` order.
@@ -406,44 +344,46 @@ pub fn due_schedule_ids(
     Ok(page)
 }
 
-/// The next trigger after an occurrence: a one-shot clears it, while a repeat interval
-/// advances from the scheduled occurrence instant to the first whole UTC interval strictly
-/// after `now_ms`, coalescing downtime into one release.
-///
-/// The grid is Unix milliseconds, not civil time, so a daylight-saving transition does not
-/// move an interval. Arithmetic is checked: a corrupt occurrence near the `i64` bounds must
-/// fail the firing transaction instead of panicking the maintenance task (which would stop
-/// the Hub) or wrapping to a trigger in the past.
-fn next_trigger_after(
+fn occurrence_recorded(conn: &Connection, id: &ScheduleId, at: i64) -> Result<bool, StoreError> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schedule_occurrences \
+         WHERE schedule_id = ?1 AND occurrence_at_ms = ?2)",
+        params![id.as_str(), at],
+        |row| row.get(0),
+    )?)
+}
+
+fn insert_occurrence(
+    tx: &Transaction<'_>,
     schedule: &Schedule,
     occurrence: i64,
     now_ms: i64,
-) -> Result<Option<i64>, StoreError> {
-    let Some(seconds) = schedule.repeat_every_seconds else {
-        return Ok(None);
-    };
-    let period = seconds.saturating_mul(1_000);
-    if period <= 0 {
-        return Ok(None);
-    }
-    // `max` is panic-free; the subtraction is not when `occurrence` is negative and `now_ms`
-    // is near `i64::MAX`.
-    let floor = now_ms.max(occurrence);
-    let Some(elapsed) = floor.checked_sub(occurrence) else {
-        return Err(StoreError::invalid("repeat instant overflow"));
-    };
-    let remainder = elapsed % period;
-    // A zero remainder means `floor` itself is on the grid. The next occurrence is one whole
-    // period later, strictly after the firing time, including an on-time fire (`elapsed == 0`).
-    let delta = if remainder == 0 {
-        period
-    } else {
-        period - remainder
-    };
-    floor
-        .checked_add(delta)
-        .map(Some)
-        .ok_or_else(|| StoreError::invalid("repeat instant overflow"))
+) -> Result<TaskId, StoreError> {
+    let definition = &schedule.definition;
+    validate_schedule_template(definition)?;
+    require_space_and_capabilities(tx, definition)?;
+    validate_source_task(tx, definition)?;
+    let id = allocate_task_id(tx, &mut std::collections::HashSet::new())?;
+    let (root_task_id, depth) = place_new_task(tx, definition, &id)?;
+    insert_task_with_status(
+        tx,
+        &NewTask {
+            id: &id,
+            root_task_id: &root_task_id,
+            depth,
+            owner_worker_id: None,
+            created_by_worker_id: schedule.created_by_worker_id.as_ref(),
+        },
+        definition,
+        TaskStatus::Held,
+        now_ms,
+    )?;
+    tx.execute(
+        "INSERT INTO schedule_occurrences (schedule_id, occurrence_at_ms, task_id, created_at_ms) \
+         VALUES (?1, ?2, ?3, ?4)",
+        params![schedule.id.as_str(), occurrence, id.as_str(), now_ms],
+    )?;
+    Ok(id)
 }
 
 /// Fire one Schedule if it is still enabled and due, creating one normal Task.
@@ -464,68 +404,29 @@ pub fn fire_schedule(
         Err(StoreError::NotFound) => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    let Some(occurrence) = schedule.next_trigger_at_ms else {
+    let Some(occurrence) = timing::due_occurrence(&schedule, now_ms) else {
         return Ok(Vec::new());
     };
-    if !schedule.enabled || occurrence > now_ms {
-        return Ok(Vec::new());
-    }
-    // The occurrence identity is unique; an already-recorded occurrence is never repeated.
-    let already: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM schedule_occurrences \
-         WHERE schedule_id = ?1 AND occurrence_at_ms = ?2",
-        params![schedule_id.as_str(), occurrence],
-        |row| row.get(0),
-    )?;
-    if already > 0 {
-        // Stale or replayed due state for an already recorded occurrence: create nothing,
-        // but still advance or clear the next trigger so the due scan cannot spin forever
-        // on the same recorded occurrence.
-        let next = next_trigger_after(&schedule, occurrence, now_ms)?;
-        tx.execute(
-            "UPDATE schedules SET next_trigger_at_ms = ?1, updated_at_ms = ?2 WHERE id = ?3",
-            params![next, now_ms, schedule_id.as_str()],
-        )?;
-        tx.commit()?;
-        return Ok(Vec::new());
-    }
-    let definition = &schedule.definition;
-    validate_schedule_template(definition)?;
-    crate::capability::validate_required_capabilities(&tx, definition)?;
-    crate::space::require_space(&tx, definition)?;
-    validate_source_task(&tx, definition)?;
-    let id = allocate_task_id(&tx, &mut std::collections::HashSet::new())?;
-    let (root_task_id, depth) = place_new_task(&tx, definition, &id)?;
-    let created_by_worker_id = schedule.created_by_worker_id.clone();
-    insert_task_with_status(
-        &tx,
-        &NewTask {
-            id: &id,
-            root_task_id: &root_task_id,
-            depth,
-            owner_worker_id: None,
-            created_by_worker_id: created_by_worker_id.as_ref(),
-        },
-        definition,
-        TaskStatus::Held,
-        now_ms,
-    )?;
-    tx.execute(
-        "INSERT INTO schedule_occurrences (schedule_id, occurrence_at_ms, task_id, created_at_ms) \
-         VALUES (?1, ?2, ?3, ?4)",
-        params![schedule_id.as_str(), occurrence, id.as_str(), now_ms],
-    )?;
-    let next = next_trigger_after(&schedule, occurrence, now_ms)?;
+    // A replay still consumes the stale trigger, but publishes no events.
+    let created = if occurrence_recorded(&tx, schedule_id, occurrence)? {
+        None
+    } else {
+        Some(insert_occurrence(&tx, &schedule, occurrence, now_ms)?)
+    };
+    let next = timing::next_trigger_after(&schedule, occurrence, now_ms)?;
     tx.execute(
         "UPDATE schedules SET next_trigger_at_ms = ?1, updated_at_ms = ?2 WHERE id = ?3",
         params![next, now_ms, schedule_id.as_str()],
     )?;
-    let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
-    let mut events = vec![crate::commands::created_event(&row, now_ms)];
-    if row.status == TaskStatus::Queued {
-        events.push(crate::commands::queue_event(&id, now_ms));
+    let mut events = Vec::new();
+    if let Some(id) = created {
+        let row = recompute_readiness(&tx, &load_task(&tx, &id)?, now_ms)?;
+        events.push(crate::commands::created_event(&row, now_ms));
+        if row.status == TaskStatus::Queued {
+            events.push(crate::commands::queue_event(&id, now_ms));
+        }
+        events.push(changed_event(schedule_id, false, now_ms));
     }
-    events.push(changed_event(schedule_id, false, now_ms));
     tx.commit()?;
     Ok(events)
 }
@@ -548,8 +449,84 @@ pub fn occurrence_task(
         .transpose()?)
 }
 
+mod timing {
+    use super::{Schedule, StoreError, UpdateScheduleRequest};
+
+    pub(super) fn due_occurrence(schedule: &Schedule, now_ms: i64) -> Option<i64> {
+        schedule
+            .next_trigger_at_ms
+            .filter(|at| schedule.enabled && *at <= now_ms)
+    }
+
+    pub(super) fn apply_update(
+        current: Schedule,
+        request: &UpdateScheduleRequest,
+        now_ms: i64,
+    ) -> Result<Schedule, StoreError> {
+        let next_trigger_at_ms = request
+            .next_trigger_at_ms
+            .unwrap_or(current.next_trigger_at_ms);
+        let repeat_every_seconds = request
+            .repeat_every_seconds
+            .unwrap_or(current.repeat_every_seconds);
+        if let (Some(at), Some(seconds)) = (next_trigger_at_ms, repeat_every_seconds) {
+            if at.checked_add(seconds.saturating_mul(1_000)).is_none() {
+                return Err(StoreError::invalid(
+                    "the next trigger plus the repeat interval overflows",
+                ));
+            }
+        }
+        Ok(Schedule {
+            name: request.name.clone().unwrap_or(current.name),
+            definition: request.definition.clone().unwrap_or(current.definition),
+            next_trigger_at_ms,
+            repeat_every_seconds,
+            enabled: request.enabled.unwrap_or(current.enabled),
+            updated_at_ms: now_ms,
+            ..current
+        })
+    }
+
+    /// The next trigger after an occurrence: a one-shot clears it, while a repeat interval
+    /// advances from the scheduled occurrence instant to the first whole UTC interval strictly
+    /// after `now_ms`, coalescing downtime into one release.
+    ///
+    /// The grid is Unix milliseconds, not civil time, so a daylight-saving transition does not
+    /// move an interval. Arithmetic is checked: a corrupt occurrence near the `i64` bounds must
+    /// fail the firing transaction instead of panicking the maintenance task (which would stop
+    /// the Hub) or wrapping to a trigger in the past.
+    pub(super) fn next_trigger_after(
+        schedule: &Schedule,
+        occurrence: i64,
+        now_ms: i64,
+    ) -> Result<Option<i64>, StoreError> {
+        let Some(seconds) = schedule.repeat_every_seconds else {
+            return Ok(None);
+        };
+        let period = seconds.saturating_mul(1_000);
+        if period <= 0 {
+            return Ok(None);
+        }
+        // `max` is panic-free; the subtraction is not when `occurrence` is negative and `now_ms`
+        // is near `i64::MAX`.
+        let floor = now_ms.max(occurrence);
+        let Some(elapsed) = floor.checked_sub(occurrence) else {
+            return Err(StoreError::invalid("repeat instant overflow"));
+        };
+        let remainder = elapsed % period;
+        // A zero remainder means `floor` itself is on the grid. The next occurrence is one whole
+        // period later, strictly after the firing time, including an on-time fire (`elapsed == 0`).
+        let delta = period - remainder;
+        floor
+            .checked_add(delta)
+            .map(Some)
+            .ok_or_else(|| StoreError::invalid("repeat instant overflow"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::timing::next_trigger_after;
     use super::*;
     use crate::error::StoreError;
     use protocol::{Schedule, ScheduleId};
