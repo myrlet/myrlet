@@ -218,6 +218,20 @@ impl Machine {
         self.open_round
     }
 
+    /// Whether the next native record can open a Round and therefore needs a pre-decode
+    /// recovery checkpoint at its byte boundary.
+    pub(crate) fn expects_round_evidence(&self) -> bool {
+        self.open_round.is_none()
+            && !self.ended
+            && (self.turn_active || self.native_queued > 0)
+            && (self.next_round == 1 || self.pending_idle_request.is_some())
+    }
+
+    pub(crate) fn recovery_capabilities(&self) -> Option<(bool, bool)> {
+        self.runtime_capabilities
+            .map(|capabilities| (capabilities.steer, capabilities.interrupt))
+    }
+
     /// Rebuild the serialized machine for a recovered live native execution.
     ///
     /// The durable record is authoritative for the already-observed Round boundary; the

@@ -63,6 +63,10 @@ pub struct LocalTaskRecord {
     /// Task-local Rounds the Worker observed, ordered by number.
     #[serde(default)]
     pub rounds: Vec<LocalRound>,
+    /// Compact native-codec state captured at the most recent Round boundary. Legacy records
+    /// omit it and take the byte-zero recovery scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_checkpoint: Option<crate::RecoveryCheckpoint>,
     /// Whether the Hub verified and confirmed the exact Harness stdout archive. The local
     /// directory is retained until this becomes true.
     pub archive_confirmed: bool,
@@ -116,6 +120,7 @@ impl LocalTaskRecord {
             round_progress: Vec::new(),
             cancel: None,
             rounds: Vec::new(),
+            recovery_checkpoint: None,
             archive_confirmed: false,
             deliverable_artifacts: Vec::new(),
             deliverable_links: Vec::new(),

@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::codec::{line, text, Decoded};
@@ -28,7 +29,27 @@ pub struct Codec {
     clear_queues: HashMap<String, Op>,
 }
 
+/// History-derived Pi protocol state persisted at a Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::harness) struct RecoveryState {
+    steering_len: usize,
+}
+
 impl Codec {
+    pub(in crate::harness) fn recovery_state(&self) -> RecoveryState {
+        RecoveryState {
+            steering_len: self.steering_len,
+        }
+    }
+
+    pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        Self {
+            steering_len: state.steering_len,
+            ..Self::default()
+        }
+    }
+
     /// The `get_state` query sent once before the first prompt: its reply names the native
     /// Session and model for the run record (`harness-integration.md`, run facts).
     pub fn get_state() -> Vec<u8> {
