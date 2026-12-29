@@ -51,14 +51,8 @@
 
 .atlas-minimap-node { position: absolute; border-radius: 2px; background: var(--border-strong); }
 
-.atlas-minimap-node[data-tone="held"] { background: var(--atlas-held-ink); opacity: 0.7; }
-.atlas-minimap-node[data-tone="queued"] { background: var(--status-queued-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="starting"] { background: var(--status-starting-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="running"] { background: var(--status-running-fg); opacity: 0.85; }
-.atlas-minimap-node[data-tone="idle"] { background: var(--status-idle-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="closing"] { background: var(--status-closing-fg); opacity: 0.8; }
-.atlas-minimap-node[data-tone="finished"] { background: var(--status-finished-fg); opacity: 0.7; }
-.atlas-minimap-node[data-tone="cancelled"] { background: var(--status-cancelled-fg); opacity: 0.7; }
+/* The map shows extent and selection. Status belongs to the actual cards. */
+.atlas-minimap-node[data-current] { background: var(--accent); }
 
 .atlas-minimap-viewport {
   position: absolute;

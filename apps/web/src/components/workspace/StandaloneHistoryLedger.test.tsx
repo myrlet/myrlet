@@ -111,3 +111,23 @@ it("reads an archived result on expansion only and keeps opening the task separa
   fireEvent.click(screen.getByText("Task b"));
   expect(onSelect).toHaveBeenCalledWith("b", ["a", "b"]);
 });
+
+it("resizes by keyboard, restores the chosen height and returns Escape to the dock toggle", () => {
+  render(<StandaloneHistoryLedger finished={[makeSnapshot("done", { status: "finished" })]}
+    cancelled={[]} selectedTaskId={null} onSelectTask={vi.fn()} />);
+  const handle = screen.getByRole("separator", { name: "Resize History" });
+  const toggle = screen.getByRole("button", { name: /^History/ });
+  const height = () => Number(handle.getAttribute("aria-valuenow"));
+  fireEvent.keyDown(handle, { key: "End" });
+  expect(height()).toBe(Number(handle.getAttribute("aria-valuemax")));
+  const max = height();
+  fireEvent.keyDown(handle, { key: "ArrowDown" });
+  expect(height()).toBe(max - 36);
+  fireEvent.keyDown(handle, { key: "Home" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.keyDown(handle, { key: "Enter" });
+  expect(height()).toBe(max - 36);
+  fireEvent.keyDown(handle, { key: "Escape" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(toggle);
+});

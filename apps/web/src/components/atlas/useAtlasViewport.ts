@@ -19,6 +19,7 @@ import type {
 import {
   INITIAL_ATLAS_VIEW,
   MAX_SCALE,
+  NARROW_STAGE_WIDTH,
   centerOnWorldPoint,
   clampViewToBounds,
   fitWholeAtlas as fitBounds,
@@ -236,9 +237,26 @@ export function useAtlasViewport({
       const size = stageSize(stageRef.current);
       if (!size) return;
       const anchor = safeAreaCenter(size);
-      setView(previous => scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale)), true);
+      setView(previous => {
+        const next = scaleAroundPoint(previous, anchor.x, anchor.y, resolve(previous.scale));
+        if (size.width > NARROW_STAGE_WIDTH || metrics.widths || (next.scale < previous.scale && next.scale !== 1)) return next;
+        // Zooming into a gutter can leave a phone showing two card edges.
+        // Prefer the selection; otherwise anchor to the closest visible card.
+        let target = selectedTaskId ? positions.get(selectedTaskId) : undefined;
+        if (!target) {
+          let nearest = Infinity;
+          for (const pos of positions.values()) {
+            const x = (pos.x + metrics.width / 2) * previous.scale + previous.panX;
+            const y = (pos.y + metrics.standardHeight / 2) * previous.scale + previous.panY;
+            const distance = Math.hypot(x - anchor.x, y - anchor.y);
+            if (distance < nearest) { nearest = distance; target = pos; }
+          }
+        }
+        return target ? centerOnWorldPoint(next, target.x + metrics.width / 2, target.y + metrics.standardHeight / 2,
+          size.width, size.height) : next;
+      }, true);
     },
-    [setView, stageRef],
+    [metrics, positions, selectedTaskId, setView, stageRef],
   );
 
   const resetZoom = useCallback(() => zoomTo(() => 1), [zoomTo]);
@@ -310,9 +328,20 @@ export function useAtlasViewport({
     const last = camera?.current;
     if (!previous && last?.scope === scopeKey && last.width === width && last.height === height) {
       setCamera({ view: clampViewToBounds(last.view, bounds, viewport), framing: "manual" });
-    } else if (previous && framing === "manual") {
+    } else if (previous && (framing === "manual" ||
+      (framing === "initial" && previous.width === width && !metrics.widths))) {
+      // Resizing History changes the available height, not the reading zoom.
+      // Only move a visible selection if the new lower edge would cut it off.
       setCamera(current => {
-        const adjusted = clampViewToBounds(current.view, bounds, viewport);
+        let adjusted = clampViewToBounds(current.view, bounds, viewport);
+        const selected = selectedTaskId && positions.get(selectedTaskId);
+        if (selected && previous.height > height) {
+          const top = adjusted.panY + selected.y * adjusted.scale;
+          if (top >= 0 && top < previous.height) {
+            const shift = Math.min(top - (width <= 640 ? 104 : 56), top + metrics.standardHeight * adjusted.scale + 64 - height);
+            if (shift > 0) adjusted = panBy(adjusted, 0, -shift);
+          }
+        }
         return adjusted === current.view ? current : { ...current, view: adjusted };
       });
     } else if (previous && framing === "fit") {
@@ -320,7 +349,7 @@ export function useAtlasViewport({
     } else {
       setCamera({ view: initialAtlasView(width, height, bounds, anchors, positions, focusPosition), framing: "initial" });
     }
-  }, [anchors, bounds, camera, cancelCameraAnimation, focusPosition, framing, layoutReady, metrics, positions, scopeKey, viewport]);
+  }, [anchors, bounds, camera, cancelCameraAnimation, focusPosition, framing, layoutReady, metrics, positions, scopeKey, selectedTaskId, viewport]);
 
   // Keep just the previous Topology camera, never the tasks or a browser preference.
   useLayoutEffect(() => {

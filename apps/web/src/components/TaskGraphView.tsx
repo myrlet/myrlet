@@ -279,9 +279,9 @@ export function TaskGraphView(props: TaskGraphViewProps) {
     });
   }, []);
 
-  const { model, narrow, large, compactTasks, onSelectTask, viewWorld } = useAtlasWindow(layout, {
+  const { model, compact, setCompact, showListLabel, large, compactTasks, onSelectTask, viewWorld } = useAtlasWindow(layout, {
     view, viewport, tiled, enlargedText, selectedTaskId, keyboardTask, zoomedId,
-    nodeDragId: pointer.nodeDragId, relationTaskIds: isolateSubgraph?.nodeIds ?? relatedIds, selectTask,
+    nodeDragId: pointer.nodeDragId, relationTaskIds: tiled ? relatedIds : activeSubgraph?.nodeIds ?? relatedIds, selectTask,
   });
   const empty = layoutTasks.length === 0;
   const hasManualPositions = useMemo(() => layoutTasks.some(task => !!offsets[task.id]), [layoutTasks, offsets]);
@@ -339,7 +339,7 @@ export function TaskGraphView(props: TaskGraphViewProps) {
           />
         }
         compactContent={
-          narrow && !empty ? (
+          compact && !empty ? (
             <AtlasCompactList
               tasks={compactTasks}
               selectedTaskId={selectedTaskId}
@@ -352,8 +352,15 @@ export function TaskGraphView(props: TaskGraphViewProps) {
       >
         <span ref={textProbeRef} className="atlas-text-probe" aria-hidden="true" />
       </AtlasCanvas>
-      {empty || narrow ? null : (
+      {empty ? null : (
         <AtlasToolbar
+          compact={compact}
+          showListLabel={showListLabel}
+          onToggleList={() => {
+            setHoveredTaskId(null);
+            setKeyboardTask(null);
+            setCompact(!compact);
+          }}
           tiles={spatial.metrics}
           onToggleTiles={toggleTiles}
           nodes={spatial.nodes}

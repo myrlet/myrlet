@@ -20,7 +20,17 @@ export function useAtlasFocus(
   useEffect(() => {
     if (!pending) return;
     const timer = window.setTimeout(() => setHoveredTaskIdState(pending), 80);
-    return () => window.clearTimeout(timer);
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPending(null);
+        setHoveredTaskIdState(null);
+      }
+    };
+    document.addEventListener("keydown", cancel);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("keydown", cancel);
+    };
   }, [pending]);
   const inspected = keyboardTask ?? hoveredTaskId;
   const focused = inspected ?? selectedTaskId;

@@ -59,7 +59,7 @@ await flow('relations', 'graph edge isolated', async check => {
 
 await flow('density', 'base reading expanded middle reduced dense', async check => {
   await load('cards');
-  // Below the spatial cutoff the compact list replaces zoom. Exercise six
+  // In the opt-in narrow reading mode, exercise six
   // distinct cards instead: offline, steps, live, blocked, ended and long title.
   const seen = new Set();
   for (const [scene, delta, id] of [
@@ -85,7 +85,7 @@ await flow('map', 'locate', async check => {
     await click(card('sample-239'));
     await check('locate', { panel: stage, hit: `${card('sample-239')}[aria-pressed=true]`, cards: 240 });
   } else {
-    await btn('Minimap');
+    await ready('.atlas-minimap');
     await ready('.map-find input');
     await click('.map-find input');
     await page.keyboard.insertText('Batch 001');

@@ -31,7 +31,12 @@ async function load(sample = 'desk') {
   }
   await page.snapshot();
   const surfaces = { cold: '.session-restoring', empty: '.atlas-empty', trace: '.span-directory', workers: '.fleet-fold' };
-  await ready(surfaces[sample] ?? (compact ? '.atlas-compact-row' : '.atlas-node'));
+  await ready(surfaces[sample] ?? '.atlas-node');
+  // Narrow scenes exercise the optional reading path, never an automatic fallback.
+  if (compact && !surfaces[sample]) {
+    await btn('Compact list');
+    await ready('.atlas-compact-row');
+  }
   await settle();
 }
 
@@ -65,6 +70,8 @@ async function chooseSpace(name) {
   await ready('.space-picker-option');
   await click(`.space-picker-option:has-text("${name}")`);
   await gone('.space-picker-menu');
+  // A Space switch remounts the canvas and resets local reading mode.
+  if (compact && await page.evaluate(() => !!document.querySelector('.atlas-world'))) await btn('Compact list');
   await settle();
 }
 async function compare() {
