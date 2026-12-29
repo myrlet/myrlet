@@ -284,7 +284,8 @@ async fn a_restart_keeps_activity_sequences_pairing_and_run_facts() {
         r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"a"}}]},"parent_tool_use_id":null}"#,
         "\n",
     );
-    std::fs::write(events_dir.join("events.jsonl"), accepted).expect("events prefix");
+    protocol::write_private_file_atomic(&events_dir.join("events.jsonl"), accepted.as_bytes())
+        .expect("events prefix");
     let mut record = LocalTaskRecord::new(
         TaskId::new("EBG07C41Z7BN7X9J").unwrap(),
         SlotId::new("slot-1"),
@@ -471,7 +472,8 @@ async fn recovery_closes_the_activity_collector_and_reports_round_tool_metrics()
     ]
     .join("\n")
         + "\n";
-    std::fs::write(task_dir.join("events.jsonl"), &events).expect("events");
+    protocol::write_private_file_atomic(&task_dir.join("events.jsonl"), events.as_bytes())
+        .expect("events");
 
     let mut record = LocalTaskRecord::new(
         TaskId::new(TASK).unwrap(),
@@ -612,7 +614,7 @@ async fn restart_recovery_does_not_upload_activity_for_a_failed_submission() {
     let task_dir = home.worker_tasks_dir().join("JQTHCSNE7YRFEMTX");
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     ensure_private_dir(&task_dir).expect("task dir");
-    std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
+    protocol::write_private_file_atomic(&task_dir.join("events.jsonl"), b"").expect("events file");
 
     let mut record = LocalTaskRecord::new(
         TaskId::new("JQTHCSNE7YRFEMTX").unwrap(),
@@ -658,7 +660,7 @@ async fn restart_recovery_does_not_upload_activity_for_an_unproven_execution() {
     let task_dir = home.worker_tasks_dir().join("366TKB6QJPTHZN8C");
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     ensure_private_dir(&task_dir).expect("task dir");
-    std::fs::write(task_dir.join("events.jsonl"), "").expect("events file");
+    protocol::write_private_file_atomic(&task_dir.join("events.jsonl"), b"").expect("events file");
 
     let record = LocalTaskRecord::new(
         TaskId::new("366TKB6QJPTHZN8C").unwrap(),

@@ -29,7 +29,7 @@ fn seed(home: &MyrletHome) -> TaskId {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
     let dir = home.worker_tasks_dir().join("0SEMD2FFR0CXJFQF");
     ensure_private_dir(&dir).expect("task dir");
-    std::fs::write(dir.join("events.jsonl"), RAW).expect("events");
+    protocol::write_private_file_atomic(&dir.join("events.jsonl"), RAW).expect("events");
     let task_id = TaskId::new("0SEMD2FFR0CXJFQF").unwrap();
     let mut record = LocalTaskRecord::new(
         task_id.clone(),

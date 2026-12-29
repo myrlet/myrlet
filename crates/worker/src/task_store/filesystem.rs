@@ -5,10 +5,14 @@ use super::LocalTaskRecord;
 use protocol::TaskId;
 use protocol::{ensure_private_dir, verify_private_dir, verify_private_file, MyrletHome};
 use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Name of the Worker-private record inside each Task directory.
 pub(super) const TASK_RECORD: &str = "task.json";
+
+/// Maximum serialized `task.json` size accepted on restart.
+pub(super) const MAX_TASK_RECORD_BYTES: usize = 4 * 1024 * 1024;
 
 /// Name of the private directory that holds Task directories renamed for deferred deletion.
 pub(super) const TRASH_DIR: &str = ".trash";
@@ -81,9 +85,8 @@ pub(super) fn load_record(
         });
     }
     let record_path = dir.join(TASK_RECORD);
-    verify_private_file(&record_path)?;
-    let bytes = match std::fs::read(&record_path) {
-        Ok(bytes) => bytes,
+    let file = match crate::private_file::open_private_readonly(&record_path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(source) => {
             return Err(StoreError::Io {
@@ -92,6 +95,22 @@ pub(super) fn load_record(
             })
         }
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_TASK_RECORD_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| StoreError::Io {
+            path: record_path.clone(),
+            source,
+        })?;
+    if bytes.len() > MAX_TASK_RECORD_BYTES {
+        return Err(StoreError::Io {
+            path: record_path,
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("task record exceeds {MAX_TASK_RECORD_BYTES} bytes"),
+            ),
+        });
+    }
     let mut value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|source| StoreError::Record {
             path: record_path.clone(),

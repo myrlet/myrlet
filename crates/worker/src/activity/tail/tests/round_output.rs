@@ -6,7 +6,7 @@ const CLAUDE_CAPTURE: &str = include_str!("../../../../tests/fixtures/activity/c
 #[test]
 fn a_real_capture_with_multiple_native_turns_keeps_its_complete_round_output() {
     let (_temp, events) = event_path();
-    std::fs::write(&events, CLAUDE_CAPTURE).unwrap();
+    write_events(&events, CLAUDE_CAPTURE);
     let mut tailer = fresh_tailer(HarnessKind::Claude);
     let batch = drain(&mut tailer, &events);
 

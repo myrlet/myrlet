@@ -62,8 +62,8 @@ pub(crate) async fn recover_surface_with_checkpoint(
     lifecycle: &LifecycleQueue,
     checkpoint: Option<&RecoveryCheckpoint>,
 ) -> io::Result<RecoveredSurface> {
-    let file = match tokio::fs::File::open(events_path).await {
-        Ok(file) => Some(file),
+    let file = match crate::private_file::open_private_readonly(events_path) {
+        Ok(file) => Some(tokio::fs::File::from_std(file)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
@@ -249,6 +249,18 @@ mod tests {
     use std::task::{Context, Poll};
     use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
+    fn write_events(path: &Path, bytes: impl AsRef<[u8]>) {
+        protocol::write_private_file_atomic(path, bytes.as_ref()).unwrap();
+    }
+
+    fn private_tempdir() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        directory
+    }
+
     struct CountingReader<R> {
         inner: R,
         bytes_read: Arc<AtomicUsize>,
@@ -298,7 +310,7 @@ mod tests {
     async fn checkpoint_recovery_reads_only_open_round_tail_and_matches_legacy_scan() {
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let kind = HarnessKind::Claude;
         let closed_record = json!({"type": "assistant"});
         let mut prefix = Vec::new();
@@ -414,7 +426,7 @@ mod tests {
         use crate::harness::state::Command;
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let kind = HarnessKind::Codex;
         let (init_id, _) = {
             let mut live = (kind.harness().codec)();
@@ -546,7 +558,7 @@ mod tests {
     async fn interrupted_control_stays_uncertain_after_recovery() {
         use protocol::{ControlOperation, ControlOutcome, ControlReason, TaskControlPayload};
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let mut request = TaskControlPayload {
             task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
             request_id: "delivery".into(),
@@ -585,21 +597,20 @@ mod tests {
     #[tokio::test]
     async fn acp_startup_follows_the_first_update_after_replay_without_resending() {
         use serde_json::json;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let records = [
             json!({"id":1,"result":{"protocolVersion":1}}),
             json!({"id":2,"result":{"sessionId":"s"}}),
             json!({"id":3,"result":{}}),
         ];
-        std::fs::write(
+        write_events(
             &path,
             records
                 .iter()
                 .flat_map(super::super::codec::line)
                 .collect::<Vec<_>>(),
-        )
-        .unwrap();
+        );
         let update = |session, kind| {
             json!({"method":"session/update", "params":{
             "sessionId":session, "update":{"sessionUpdate":kind}}})
@@ -683,7 +694,7 @@ mod tests {
         use serde_json::json;
 
         for completed in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = private_tempdir();
             let path = dir.path().join("events.jsonl");
             let first = [
                 json!({"type": "system", "subtype": "init"}),
@@ -711,7 +722,7 @@ mod tests {
                 );
             }
             bytes.extend(second.iter().flat_map(super::super::codec::line));
-            std::fs::write(&path, &bytes).unwrap();
+            write_events(&path, &bytes);
 
             let mut queue = LifecycleQueue::default();
             let request = protocol::TaskControlPayload {
@@ -836,14 +847,14 @@ mod tests {
     async fn recovery_keeps_an_unchanged_idle_execution_idle() {
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let first = [
             json!({"type": "system", "subtype": "init"}),
             json!({"type": "result", "subtype": "success", "is_error": false, "result": "one"}),
         ];
         let bytes: Vec<u8> = first.iter().flat_map(super::super::codec::line).collect();
-        std::fs::write(&path, &bytes).unwrap();
+        write_events(&path, &bytes);
         let mut round = LocalRound::new(1, 1);
         round.start_offset = Some(0);
         round.ended_at_ms = Some(2);
@@ -871,7 +882,7 @@ mod tests {
         use serde_json::json;
 
         for completed in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = private_tempdir();
             let path = dir.path().join("events.jsonl");
             let mut bytes = super::super::codec::line(&json!({
                 "id": "myrlet-1",
@@ -886,7 +897,7 @@ mod tests {
                     &json!({"type": "agent_settled", "aborted": false}),
                 ));
             }
-            std::fs::write(&path, &bytes).unwrap();
+            write_events(&path, &bytes);
 
             let mut queue = LifecycleQueue::default();
             queue.enqueue(LifecycleEvent::Rejected { request_id: None }, 1);
@@ -963,7 +974,7 @@ mod tests {
     async fn recovery_scopes_codex_children_to_a_new_turn_after_durable_idle() {
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let history = [
             json!({"id":1,"result":{}}),
@@ -980,7 +991,7 @@ mod tests {
             json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"two","status":"completed"}}}),
         ];
         bytes.extend(new_turn.iter().flat_map(super::super::codec::line));
-        std::fs::write(&path, &bytes).unwrap();
+        write_events(&path, &bytes);
 
         let mut round = LocalRound::new(1, 1);
         round.start_offset = Some(0);
@@ -1066,7 +1077,7 @@ mod tests {
     #[tokio::test]
     async fn recovered_acp_startup_reconciles_silence_and_replays_a_real_rejection() {
         use serde_json::json;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let mut bytes = super::super::codec::line(&json!({"id":1,"result":{"protocolVersion":1}}));
         bytes.extend(super::super::codec::line(
@@ -1078,7 +1089,7 @@ mod tests {
                     &json!({"id":3,"error":{"message":"declined"}}),
                 ));
             }
-            std::fs::write(&path, &bytes).unwrap();
+            write_events(&path, &bytes);
             let surface = recover_surface(
                 HarnessKind::Acp,
                 dir.path(),
@@ -1134,7 +1145,7 @@ mod tests {
 
     #[tokio::test]
     async fn child_agents_in_the_replay_window_do_not_seed_the_initial_machine() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let records = [
             serde_json::json!({"type": "assistant"}),
@@ -1143,14 +1154,13 @@ mod tests {
                 "task_type": "local_agent", "is_backgrounded": true,
             }),
         ];
-        std::fs::write(
+        write_events(
             &path,
             records
                 .iter()
                 .flat_map(super::super::codec::line)
                 .collect::<Vec<_>>(),
-        )
-        .unwrap();
+        );
         let mut surface = recover_surface(
             HarnessKind::Claude,
             dir.path(),
@@ -1175,7 +1185,7 @@ mod tests {
     #[tokio::test]
     async fn an_interrupted_round_cannot_seed_children_into_idle_or_a_later_round() {
         use serde_json::json;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let history = [
             json!({"id":1,"result":{}}),
@@ -1199,7 +1209,7 @@ mod tests {
                     &json!({"id":4,"result":{"turn":{"id":"two"}}}),
                 ));
             }
-            std::fs::write(&path, &bytes).unwrap();
+            write_events(&path, &bytes);
             let surface = recover_surface(
                 HarnessKind::Codex,
                 dir.path(),
@@ -1225,7 +1235,7 @@ mod tests {
     async fn recovery_resets_codex_children_when_the_new_turn_has_no_record_yet() {
         use serde_json::json;
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");
         let history = [
             json!({"id":1,"result":{}}),
@@ -1236,7 +1246,7 @@ mod tests {
             json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"one","status":"interrupted"}}}),
         ];
         let bytes: Vec<u8> = history.iter().flat_map(super::super::codec::line).collect();
-        std::fs::write(&path, &bytes).unwrap();
+        write_events(&path, &bytes);
 
         let mut round = LocalRound::new(1, 1);
         round.start_offset = Some(0);
@@ -1312,7 +1322,7 @@ mod tests {
             // An unconfirmed startup might still have work to drain.
             (Manual, vec![Closing], false),
         ] {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = private_tempdir();
             let mut record = LocalTaskRecord::new(
                 TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
                 SlotId::new("slot-1"),
@@ -1376,5 +1386,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn symlinked_events_cannot_seed_recovery_from_a_sibling() {
+        use std::os::unix::fs::symlink;
+
+        let dir = private_tempdir();
+        let sibling = dir.path().join("sibling.jsonl");
+        let path = dir.path().join("events.jsonl");
+        write_events(&sibling, b"");
+        symlink(&sibling, &path).unwrap();
+
+        assert!(recover_surface(
+            HarnessKind::Pi,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[],
+            &LifecycleQueue::default(),
+        )
+        .await
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn fifo_events_do_not_wedge_recovery() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::time::Duration;
+
+        let dir = private_tempdir();
+        let path = dir.path().join("events.jsonl");
+        let path_c = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+        assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+
+        let recovered = tokio::time::timeout(
+            Duration::from_secs(2),
+            recover_surface(
+                HarnessKind::Pi,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &[],
+                &LifecycleQueue::default(),
+            ),
+        )
+        .await
+        .expect("recovery must reject a FIFO without blocking");
+        assert!(recovered.is_err());
     }
 }

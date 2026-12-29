@@ -257,7 +257,7 @@ async fn recover_after(fault: Fault) {
         br#"{"type":"assistant","message":{"content":[{"type":"text","text":"native answer"}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"native answer"}
 "#;
-    fs::write(&events, native).unwrap();
+    protocol::write_private_file_atomic(&events, native).unwrap();
     core.store.register_if_absent(record).unwrap();
 
     // Keep the open Round in the store. Only its Settle needs a write during replay.

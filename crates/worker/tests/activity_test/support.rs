@@ -44,6 +44,14 @@ pub(crate) fn outcome(
     parse(kind, &stream(records)).1.end_outcome
 }
 
+pub(crate) fn private_tempdir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    temp
+}
+
 /// A minimal Pi assistant `message_end` with `stopReason` and native failure text.
 pub(crate) fn pi_message(stop: &str, error: Option<&str>) -> serde_json::Value {
     let mut message = json!({"role":"assistant","content":[{"type":"text","text":"x"}],"stopReason":stop,"usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}});

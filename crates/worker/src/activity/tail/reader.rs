@@ -30,7 +30,7 @@ pub(super) fn read_new_lines(
     oversized_scan: &mut Option<u64>,
     end: u64,
 ) -> std::io::Result<ReadChunk> {
-    let mut file = match std::fs::File::open(path) {
+    let mut file = match crate::private_file::open_private_readonly(path) {
         Ok(file) => file,
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
