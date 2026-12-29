@@ -320,6 +320,17 @@ async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_dupl
     let mut target = definition("Target");
     target.space_id = space("ops");
     target.handle = Some(TaskHandle::new("review-a").unwrap());
+    let prior_id = submit(&store, "ops-prior", target.clone()).await;
+    store
+        .cancel_task(
+            "cancel-prior".into(),
+            prior_id,
+            CancelTaskRequest::default(),
+            Coordinator::admin(),
+            T0,
+        )
+        .await
+        .unwrap();
     let target_id = submit(&store, "ops-target", target).await;
     store
         .claim_task(worker_id.clone(), claim_slot(&target_id, "slot-2"), T0)
@@ -398,21 +409,27 @@ async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_dupl
         ]
     );
 
-    // An unknown live handle resolves to rejected.
+    // A reused handle selects the active task even alongside a missing handle.
     let plan = ready(
         &store,
         "unknown",
         caller.clone(),
         &space("ops"),
-        &request("@missing-handle", Some(source_id)),
+        &request("@review-a @missing-handle", Some(source_id)),
     )
     .await;
     assert_eq!(
         plan.resolutions,
-        vec![MentionResolution::Immediate {
-            target: "missing-handle".into(),
-            outcome: MessageDeliveryOutcome::Rejected,
-        }]
+        vec![
+            MentionResolution::LiveTask {
+                target: "review-a".into(),
+                task_id: target_id,
+            },
+            MentionResolution::Immediate {
+                target: "missing-handle".into(),
+                outcome: MessageDeliveryOutcome::Rejected,
+            },
+        ]
     );
 }
 
