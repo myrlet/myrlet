@@ -93,7 +93,6 @@
   --usage-output: #696edc;
 
   /* Local controls and sticky headers do not follow global overlays. */
-  --shadow-switch: 0 1px 1px rgba(0, 0, 0, 0.2);
   --z-local: 1;
   --z-canvas: 1;
   --z-chrome: 20;
@@ -125,7 +124,7 @@
 
   /* Surfaces: neutral luminous canvas lifts crisp white surfaces without color cast. */
   --bench-raised: #ffffff; --card-line: rgba(15, 23, 42, 0.09); --bg-canvas: #f4f5f7; --bg-surface: #ffffff; --task-surface: #ffffff; --bg-well: #f2f3f5; --bg-hover: #eceef1;
-  --bg-active: #e4e7ec; --bg-selected: #eef4ff; --bg-overlay: rgba(15, 17, 21, 0.32); --bg-raised: #ffffff; --selection-ring: #2563eb;
+  --bg-active: #e4e7ec; --bg-selected: #eef4ff; --bg-raised: #ffffff; --selection-ring: #2563eb;
 
   /* Borders: translucent hairlines keep surfaces crisp without wireframe noise. */
   --border-subtle: rgba(15, 23, 42, 0.06); --border-default: rgba(15, 23, 42, 0.11); --border-strong: rgba(15, 23, 42, 0.20);
@@ -156,8 +155,6 @@
   --model-claude-fg: #b35630;
 
   /* Atlas */
-  --atlas-held-ink: color-mix(in srgb, var(--atlas-queued-amber) 80%, var(--status-held-fg));
-
   --atlas-queued-amber: #b45309;
   --atlas-queued-amber-border: rgba(217, 119, 6, 0.36);
 
@@ -165,7 +162,7 @@
   --status-draft-fg: #5b4b9e;
 
   /* Task status: held */
-  --status-held-fg: #4b5563; --status-held-bg: #f2f4f7;
+  --status-held-fg: #4b5563;
 
   /* Task status: queued */
   --status-queued-fg: #7a5a13; --status-queued-bg: #fff7e6; --status-queued-border: #edd9a8;
@@ -175,7 +172,6 @@
 
   /* Task status: running */
   --status-running-fg: #285da8;
-  --status-running-border: #c9ddf2;
 
   /* Task status: idle — availability between Rounds, not completion. */
   --status-idle-fg: #3d6a62; --status-idle-bg: #e9f4f1;
@@ -194,8 +190,8 @@
   --status-cancelled-border: #f0cfc6;
 
   /* Worker connectivity */
-  --status-online-fg: #2f6b57; --status-online-bg: #e8f4ee; --status-online-border: #c4e0d2;
-  --status-offline-fg: #626c7a; --status-offline-bg: #f2f4f7; --status-offline-border: #dde2e9;
+  --status-online-fg: #2f6b57;
+  --status-offline-fg: #626c7a;
   --status-revoked-fg: #9a3f2e; --status-revoked-bg: #fcede9; --status-revoked-border: #f0cfc6;
   --status-pending-fg: #7a5a12; --status-pending-bg: #fbf3de; --status-pending-border: #eeddb0;
 }
@@ -206,7 +202,7 @@
   color-scheme: dark;
 
   --bench-raised: #1a1c22; --card-line: rgba(255, 255, 255, 0.10); --bg-canvas: #0b0c0e; --bg-surface: #121316; --task-surface: #16181d; --bg-well: #1c1f26; --bg-hover: #232730;
-  --bg-active: #2a2f3a; --bg-selected: rgba(96, 165, 250, 0.14); --bg-overlay: rgba(0, 0, 0, 0.56); --bg-raised: #1c1f26; --selection-ring: #60a5fa;
+  --bg-active: #2a2f3a; --bg-selected: rgba(96, 165, 250, 0.14); --bg-raised: #1c1f26; --selection-ring: #60a5fa;
 
   --border-subtle: rgba(255, 255, 255, 0.06); --border-default: rgba(255, 255, 255, 0.11); --border-strong: rgba(255, 255, 255, 0.20);
 
@@ -237,12 +233,12 @@
 
   --status-draft-fg: #b7a9f0;
 
-  --status-held-fg: #aeb8c6; --status-held-bg: #171b23;
+  --status-held-fg: #aeb8c6;
 
   --status-queued-fg: #e4b85e; --status-queued-bg: #2a2313; --status-queued-border: #4a3e1f;
 
   --status-starting-fg: #93a9d6;
-  --status-running-fg: #89b2ed; --status-running-border: #24425f;
+  --status-running-fg: #89b2ed;
   --status-idle-fg: #7fbfae; --status-idle-bg: #11201d;
   --status-closing-fg: #e4b85e;
   --status-dispatched-fg: var(--status-running-fg);
@@ -252,8 +248,8 @@
   --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
   --status-cancelled-border: #4e2b24;
 
-  --status-online-fg: #6fd3b5; --status-online-bg: #0f2420; --status-online-border: #1e4a3e;
-  --status-offline-fg: #98a2b3; --status-offline-bg: #171b23; --status-offline-border: #2b3342;
+  --status-online-fg: #6fd3b5;
+  --status-offline-fg: #98a2b3;
   --status-revoked-fg: #f0907e; --status-revoked-bg: #2a1815; --status-revoked-border: #4e2b24;
   --status-pending-fg: #e8c069; --status-pending-bg: #2a2314; --status-pending-border: #4e412a;
 }

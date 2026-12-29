@@ -287,13 +287,6 @@
 
 .hub-pill-accent { border-color: var(--border-default); background: var(--bg-surface); color: var(--text-primary); font-weight: 500; }
 
-.hub-pill[data-chosen="true"] {
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 550;
-}
-
 .chat-link, .chat-mention, .retry-link { border: 0; padding: 0; background: transparent; font: inherit; color: var(--accent); }
 .chat-link, .retry-link { font-weight: 550; cursor: pointer; }
 

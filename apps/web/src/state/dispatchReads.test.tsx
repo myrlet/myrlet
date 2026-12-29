@@ -1,9 +1,10 @@
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { HubClient } from "../api/client";
 import type { SpaceMessage, SpaceMessagesPage, TaskActivityResponse } from "../api/types";
 import { HubApiError } from "../api/http";
 import { deferred, emptyRoundStats, makeSnapshot } from "../test/fixtures";
+import { DispatchProvider, useDispatchFacts } from "./DispatchContext";
 import { useReviewHistory } from "./useVisit";
 import { useSpaceFeed } from "./useSpaceFeed";
 import { useObservations } from "./useObservations";
@@ -75,6 +76,30 @@ it("aborts disconnected observations and ignores their late response after recov
 
 const posted: SpaceMessage = { id: "sent", spaceId: "a", senderKind: "admin", markdown: "sent",
   createdAtMs: 10, mentions: [], deliveries: [], inInbox: false, visibility: "space" };
+
+it("publishes a passive arrival once and still clears a previous delivery pulse", () => {
+  const { result } = renderHook(() => useSpaceFeed(null, "a", true, 0, false));
+  const tasks = [makeSnapshot("run", { spaceId: "a" })];
+  const inspect = vi.fn();
+  const updates: string[][] = [];
+  function Reader() {
+    updates.push([...useDispatchFacts().pulses]);
+    return null;
+  }
+  const reader = <Reader />;
+  const desk = (arrivals: SpaceMessage[]) => (
+    <DispatchProvider client={null} connected tasks={tasks} inspect={inspect} byWorker={false}
+      feed={{ ...result.current, messages: arrivals, arrivals }}>{reader}</DispatchProvider>
+  );
+  const view = render(desk([]));
+  updates.length = 0;
+  view.rerender(desk([posted]));
+  expect(updates).toEqual([[]]);
+  view.rerender(desk([{ ...posted, deliveries: [{ target: "task:run", outcome: "appended", requestId: "chat_sent_run" }] }]));
+  expect(updates.at(-1)).toEqual(["run"]);
+  view.rerender(desk([posted]));
+  expect(updates.at(-1)).toEqual([]);
+});
 
 it("rejects the first visit's Chat callbacks on an A-B-A round trip", async () => {
   const listSpaceMessages = vi.fn().mockResolvedValue({ messages: [], nextCursor: null });

@@ -78,43 +78,10 @@
 
 .status-badge[data-tone="pending"] { color: var(--status-pending-fg); background: var(--status-pending-bg); border-color: var(--status-pending-border); }
 
-.connection-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: none;
-  height: 22px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-well);
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  line-height: 1;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
 .connection-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 
 .connection-dot[data-state="online"] { color: var(--status-online-fg); }
 .connection-dot[data-state="offline"] { color: var(--status-offline-fg); }
-
-.connection-pill[data-state="connected"] { border: 0; background: transparent; padding: 0; color: var(--text-secondary); }
-.connection-pill[data-state="connected"] .connection-dot { color: var(--status-online-fg); }
-
-.connection-pill[data-state="connecting"], .connection-pill[data-state="reconnecting"] {
-  color: var(--status-queued-fg);
-  background: var(--status-queued-bg);
-  border-color: var(--status-queued-border);
-}
-
-.connection-pill[data-state="offline"], .connection-pill[data-state="disconnected"] {
-  color: var(--status-offline-fg);
-  background: var(--status-offline-bg);
-  border-color: var(--status-offline-border);
-}
 
 /* Keep the status and its name together even when the Worker name truncates. */
 .task-card-status { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); font-weight: 600; line-height: 1; white-space: nowrap; }
@@ -221,7 +188,6 @@
 }
 .inbox-unread-pill svg { width: 1em; height: 1em; }
 .inbox-decision-pill[data-state="pending"] { background: var(--accent-soft); color: var(--accent); }
-.inbox-decision-pill[data-state="answered"] { color: var(--status-online-fg); }
 .triage-handle { color: var(--text-primary); font-weight: 550; }
 
 /* ---------------- TaskCard Clickable Inbox Pills ----------------------- */

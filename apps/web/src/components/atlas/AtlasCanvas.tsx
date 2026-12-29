@@ -7,7 +7,7 @@
  * by the concern it belongs to.
  */
 
-import { useEffect } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
@@ -95,9 +95,13 @@ export function AtlasCanvas({
   const summaryOnly = view.scale < SUMMARY_THRESHOLD;
   const suspendHover = focus.overlayOpen || panning || !!interaction.draggingTaskId;
   const { onHover } = focus;
-  useEffect(() => {
+  // Pointer capture changes hover handling, not the props of every card.
+  const hover = useRef(onHover);
+  useLayoutEffect(() => {
+    hover.current = suspendHover ? ignoreHover : onHover;
     if (suspendHover) onHover(null);
   }, [suspendHover, onHover]);
+  const handleHover = useCallback((id: string | null) => hover.current(id), []);
   const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds } = model;
   const tileHeight = (cardMetrics?.standardHeight ?? NODE_HEIGHT) * view.scale;
   const tileSize = !cardMetrics || density !== "expanded" ? undefined : tileHeight >= 300 ? "large" : "medium";
@@ -185,7 +189,7 @@ export function AtlasCanvas({
             tileSize={tileSize}
             zoomedId={focus.zoomedId} onFit={focus.onFit}
             onZoom={focus.onZoom}
-            onHover={suspendHover ? ignoreHover : onHover}
+            onHover={handleHover}
             onSelectTask={focus.onSelectTask}
           />
         </div>

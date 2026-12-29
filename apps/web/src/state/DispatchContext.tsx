@@ -59,7 +59,8 @@ export function DispatchProvider({ client, connected, tasks, feed, inspect, chil
       const target = targetTask(m, d.target, targets.current);
       if (target) ids.add(target.id);
     }
-    pulse(ids);
+    // Don't invalidate every card again when a passive message has no pulse to clear.
+    pulse(previous => !ids.size && !previous.size ? previous : ids);
     if (!ids.size) return;
     const timer = window.setTimeout(() => pulse(new Set()), 1500);
     return () => window.clearTimeout(timer);

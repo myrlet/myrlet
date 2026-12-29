@@ -106,7 +106,6 @@
 }
 .signal-strip { flex: none; overflow-x: auto; white-space: nowrap; }
 .signal-strip > * { flex: none; }
-.signal-strip.attention button[data-decision="true"] { color: var(--accent); font-weight: 550; }
 
 .digest { top: auto; bottom: var(--dock-foot); z-index: var(--z-chrome); }
 .digest .signal-strip { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space-1); overflow: visible; border: none; }
@@ -140,11 +139,6 @@
 
 /* ---- Host-driven Workspace State Rules (replaces body:has / root:has) */
 .workspace-root[data-overlay-open="true"] .workspace-view-layer * { animation-play-state: paused; }
-
-.workspace-root[data-hub-offline="true"] .atlas-edge[data-live="true"],
-.workspace-root[data-hub-offline="true"] .overview-plan-running {
-  animation: none !important;
-}
 
 .workspace-root[data-modal-open="true"] :is(.atlas-cluster-left, .topology-column .history-ledger:not([data-open="true"]), .signal-strip.attention),
 .workspace-root[data-drawer-open="true"] .topology-column .history-ledger:not([data-open="true"]) {
