@@ -1,4 +1,4 @@
-//! Confirmed Artifact download and interrupted-publication recovery.
+//! Confirmed Artifact delete and download, and interrupted-publication recovery.
 
 use protocol::{ArtifactUploadReceipt, HubEventEnvelope, TaskId, WorkerId};
 
@@ -6,6 +6,32 @@ use crate::deliverable::{self, ArtifactDownload, VerifiedArtifact};
 use crate::{HubStore, StoreError};
 
 impl HubStore {
+    /// Delete one confirmed Artifact under the backup gate, so an online backup can never
+    /// snapshot its metadata row after the file has been unlinked.
+    pub async fn delete_artifact(
+        &self,
+        root: std::path::PathBuf,
+        worker_id: WorkerId,
+        task_id: TaskId,
+        artifact_id: String,
+        now_ms: i64,
+    ) -> Result<Vec<HubEventEnvelope>, StoreError> {
+        let _backup = self.backup_gate.write().await;
+        self.db
+            .call(move |conn| {
+                deliverable::delete_artifact(
+                    conn,
+                    &root,
+                    &worker_id,
+                    &task_id,
+                    &artifact_id,
+                    now_ms,
+                )
+                .map(|event| event.into_iter().collect())
+            })
+            .await
+    }
+
     /// Publish one verified Artifact without holding the SQLite writer permit during file I/O.
     pub async fn publish_artifact(
         &self,
