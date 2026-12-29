@@ -41,6 +41,12 @@ pub(crate) enum CancelReply {
     InvalidInput,
 }
 
+#[derive(Clone)]
+struct ScriptedHttpError {
+    status: u16,
+    body: Value,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Hub {
     pub(crate) log: Arc<Mutex<Vec<Recorded>>>,
@@ -146,6 +152,8 @@ pub(crate) struct Hub {
     pub(crate) scripted_server_errors: Arc<Mutex<HashMap<String, usize>>>,
     /// Remaining scripted retryable `503` replies keyed by `METHOD /path`.
     pub(crate) scripted_retryable_errors: Arc<Mutex<HashMap<String, usize>>>,
+    /// One-shot structured HTTP errors keyed by `METHOD /path`.
+    scripted_http_errors: Arc<Mutex<HashMap<String, ScriptedHttpError>>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -294,6 +302,13 @@ impl Hub {
         }
     }
 
+    pub(crate) fn script_http_error(&self, method: &str, path: &str, status: u16, body: Value) {
+        self.scripted_http_errors.lock().unwrap().insert(
+            format!("{method} {path}"),
+            ScriptedHttpError { status, body },
+        );
+    }
+
     pub(crate) fn with_artifact(artifact: ArtifactStub) -> Self {
         Self {
             artifact: Arc::new(Mutex::new(Some(artifact))),
@@ -367,6 +382,15 @@ pub(crate) async fn capture(
         last_event_id,
     });
     let failure_key = format!("{method} {request_path}");
+    if let Some(error) = hub
+        .scripted_http_errors
+        .lock()
+        .unwrap()
+        .remove(&failure_key)
+    {
+        let status = StatusCode::from_u16(error.status).expect("valid scripted HTTP status");
+        return (status, Json(error.body)).into_response();
+    }
     if let Some(remaining) = hub
         .scripted_server_errors
         .lock()

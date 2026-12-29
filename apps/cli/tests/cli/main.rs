@@ -11,6 +11,7 @@ mod credentials;
 mod doctor;
 mod documents;
 mod download;
+mod error_contracts;
 mod export;
 mod grammar;
 mod inbox;
