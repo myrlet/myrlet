@@ -102,12 +102,12 @@ async fn resume_any_step(
                     resume.received_position(),
                 ));
             }
-            let step = state
-                .inbox_scan
-                .as_mut()
-                .expect("inbox scan was just created")
-                .next_step(client, deadline)
-                .await?;
+            let Some(scan) = state.inbox_scan.as_mut() else {
+                return Err(CliError::Runtime(
+                    "internal error: inbox scan was not created".into(),
+                ));
+            };
+            let step = scan.next_step(client, deadline).await?;
             match step {
                 InboxScanStep::Progress => continue,
                 InboxScanStep::Retry => return Ok(None),
@@ -234,8 +234,8 @@ async fn wait_any<W: Write>(
     let mut task_scan = TaskScan::new();
     let mut inbox = InboxWatch::new(after);
     let mut watermark: Option<i64> = None;
-    let mut settled_baseline: HashMap<String, u32> = HashMap::new();
-    let mut pending_baseline: HashMap<String, u32> = HashMap::new();
+    let mut settled_baseline: HashMap<TaskId, u32> = HashMap::new();
+    let mut pending_baseline: HashMap<TaskId, u32> = HashMap::new();
     let mut settled_armed = false;
     let mut next_task_poll = Instant::now();
     let mut resume_state = CombinedResumeState::default();
@@ -345,12 +345,16 @@ async fn wait_any<W: Write>(
         let mut matched_rounds = Vec::new();
         let mut baseline_timed_out = false;
         if let Some(page) = task_page {
+            let Some(wait_watermark) = watermark else {
+                return Err(CliError::Runtime(
+                    "internal error: task scan observed before watermark acquisition".into(),
+                ));
+            };
             if !settled_armed {
-                let watermark = watermark.expect("a task scan follows watermark acquisition");
                 match arm_settled_baseline(
                     client,
                     &page.tasks,
-                    watermark,
+                    wait_watermark,
                     &mut settled_baseline,
                     &mut pending_baseline,
                     deadline,
@@ -362,11 +366,10 @@ async fn wait_any<W: Write>(
                     Err(error) => return Err(error),
                 }
             } else {
-                let watermark = watermark.expect("a task scan follows watermark acquisition");
                 match verify_pending_baseline(
                     client,
                     &page.tasks,
-                    watermark,
+                    wait_watermark,
                     &mut pending_baseline,
                     deadline,
                 )
@@ -378,10 +381,8 @@ async fn wait_any<W: Write>(
                 }
                 if !baseline_timed_out {
                     let candidates = settled_candidates(&page.tasks, &mut settled_baseline);
-                    matched_rounds.extend(
-                        observe_fleet_settled(client, candidates, &settled_baseline, deadline)
-                            .await?,
-                    );
+                    matched_rounds
+                        .extend(observe_fleet_settled(client, candidates, deadline).await?);
                 }
             }
             if task_complete {
