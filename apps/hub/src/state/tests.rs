@@ -1,6 +1,7 @@
 use super::*;
 use protocol::{ControlOperation, MyrletHome, TaskId};
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::Duration;
 
 fn state() -> (tempfile::TempDir, HubState) {
     let home = tempfile::tempdir().unwrap();
@@ -375,4 +376,37 @@ fn queue_control_without_a_connection_answers_worker_offline() {
     assert_eq!(answer.outcome, ControlOutcome::Unavailable);
     assert_eq!(answer.reason, Some(ControlReason::WorkerOffline));
     assert_eq!(state.control.pending_for(&worker_id), 0);
+}
+
+#[tokio::test]
+async fn per_worker_fences_are_weak_and_pruned_after_use() {
+    let (_home, state) = state();
+    let first = WorkerId::new("0000000000000000").unwrap();
+    let second = WorkerId::new("0000000000000001").unwrap();
+
+    let held = state.fence(&first).await;
+    let mut waiter = tokio::spawn({
+        let state = state.clone();
+        let first = first.clone();
+        async move {
+            let _guard = state.fence(&first).await;
+        }
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), &mut waiter)
+            .await
+            .is_err(),
+        "a second caller must contend on the same held fence"
+    );
+    drop(held);
+    tokio::time::timeout(Duration::from_secs(1), waiter)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let _second = state.fence(&second).await;
+    let fences = state.fences.lock().unwrap();
+    assert_eq!(fences.len(), 1, "dead weak fence entries are pruned");
+    assert!(!fences.contains_key(&first));
+    assert!(fences.contains_key(&second));
 }

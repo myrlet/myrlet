@@ -57,13 +57,17 @@ impl HubState {
     /// current-connection re-check and the Hub mutation it guards; a long unrelated await
     /// must never be held under it.
     pub(crate) async fn fence(&self, worker_id: &WorkerId) -> tokio::sync::OwnedMutexGuard<()> {
-        let fence = self
-            .fences
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(worker_id.clone())
-            .or_default()
-            .clone();
+        let fence = {
+            let mut fences = self.fences.lock().unwrap_or_else(PoisonError::into_inner);
+            fences.retain(|_, fence| fence.strong_count() > 0);
+            if let Some(fence) = fences.get(worker_id).and_then(Weak::upgrade) {
+                fence
+            } else {
+                let fence = Arc::new(AsyncMutex::new(()));
+                fences.insert(worker_id.clone(), Arc::downgrade(&fence));
+                fence
+            }
+        };
         fence.lock_owned().await
     }
 }
