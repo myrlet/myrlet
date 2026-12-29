@@ -387,7 +387,7 @@ impl HubReporter {
             }
             return serde_json::from_value(value)
                 .map(Some)
-                .map_err(|error| ReportError::Decode(format!("invalid claim reply: {error}")));
+                .map_err(|error| decode_error("claim reply", error));
         }
         Err(ReportError::from_hub_response(
             "claim-next",
@@ -406,8 +406,16 @@ impl HubReporter {
 }
 
 fn decode_json<T: serde::de::DeserializeOwned>(body: &[u8], what: &str) -> Result<T, ReportError> {
-    serde_json::from_slice(body)
-        .map_err(|error| ReportError::Decode(format!("invalid {what}: {error}")))
+    serde_json::from_slice(body).map_err(|error| decode_error(what, error))
+}
+
+fn decode_error(what: &str, error: serde_json::Error) -> ReportError {
+    ReportError::Decode(format!(
+        "invalid {what}: {:?} at line {}, column {}",
+        error.classify(),
+        error.line(),
+        error.column()
+    ))
 }
 
 async fn receive(
@@ -425,7 +433,18 @@ fn map_transport(error: http_transport::Error) -> ReportError {
 
 #[cfg(test)]
 mod tests {
-    use super::ReportError;
+    use super::{decode_json, ReportError};
+
+    #[test]
+    fn decode_errors_keep_context_and_location_without_echoing_response_text() {
+        let error = decode_json::<u8>(br#""private-marker""#, "receipt")
+            .expect_err("the response value has the wrong type");
+        for rendered in [error.to_string(), format!("{error:?}")] {
+            assert!(!rendered.contains("private-marker"), "{rendered}");
+            assert!(rendered.contains("receipt"), "{rendered}");
+            assert!(rendered.contains("Data at line 1, column"), "{rendered}");
+        }
+    }
 
     #[test]
     fn only_a_superseded_connection_requests_reconnection() {

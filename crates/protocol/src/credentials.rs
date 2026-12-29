@@ -73,10 +73,7 @@ pub enum CredentialsError {
 
 /// Load the stored binding, verifying the private parent and the opened `0600` file handle
 /// first. Never generates one.
-pub fn load_worker_credentials(
-    path: &Path,
-    hub: &str,
-) -> Result<WorkerCredentials, CredentialsError> {
+pub fn load_worker_binding(path: &Path, hub: &str) -> Result<WorkerBinding, CredentialsError> {
     let mut file = match open_private_read(path) {
         Ok(file) => file,
         Err(PathError::Io { source, .. }) if source.kind() == ErrorKind::NotFound => {
@@ -103,5 +100,17 @@ pub fn load_worker_credentials(
     if !credentials.is_complete() {
         return Err(CredentialsError::Incomplete(path.to_path_buf()));
     }
-    Ok(credentials)
+    Ok(WorkerBinding {
+        hub_origin,
+        credentials,
+    })
+}
+
+/// Load the stored credentials after verifying the private parent, opened `0600` file handle,
+/// and origin binding. Never generates a credential.
+pub fn load_worker_credentials(
+    path: &Path,
+    hub: &str,
+) -> Result<WorkerCredentials, CredentialsError> {
+    Ok(load_worker_binding(path, hub)?.credentials)
 }
