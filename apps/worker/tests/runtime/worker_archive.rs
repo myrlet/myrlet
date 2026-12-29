@@ -25,12 +25,15 @@ const RAW: &[u8] = concat!(
 )
 .as_bytes();
 
-fn seed(home: &MyrletHome) -> TaskId {
+const FIRST_TASK: &str = "0SEMD2FFR0CXJFQF";
+const SECOND_TASK: &str = "1111111111111111";
+
+fn seed_task(home: &MyrletHome, task_id: &str, raw: &[u8]) -> TaskId {
     ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
-    let dir = home.worker_tasks_dir().join("0SEMD2FFR0CXJFQF");
+    let dir = home.worker_tasks_dir().join(task_id);
     ensure_private_dir(&dir).expect("task dir");
-    protocol::write_private_file_atomic(&dir.join("events.jsonl"), RAW).expect("events");
-    let task_id = TaskId::new("0SEMD2FFR0CXJFQF").unwrap();
+    protocol::write_private_file_atomic(&dir.join("events.jsonl"), raw).expect("events");
+    let task_id = TaskId::new(task_id).unwrap();
     let mut record = LocalTaskRecord::new(
         task_id.clone(),
         SlotId::new("slot-1"),
@@ -45,6 +48,10 @@ fn seed(home: &MyrletHome) -> TaskId {
         .register_if_absent(record)
         .expect("seed record");
     task_id
+}
+
+fn seed(home: &MyrletHome) -> TaskId {
+    seed_task(home, FIRST_TASK, RAW)
 }
 
 fn decompress(compressed: &[u8]) -> Vec<u8> {
@@ -106,6 +113,73 @@ async fn the_worker_uploads_the_exact_stdout_archive_and_confirms_it() {
         "the Worker persists Hub confirmation and may now prune after retention"
     );
 
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// One stalled upload holds only its own concurrency slot; another Task confirms meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_archive_put_does_not_block_another_task() {
+    let mut hub = support::start_with_archive_gate(FIRST_TASK).await;
+    let (_directory, home) = support::temp_home();
+    seed_task(&home, FIRST_TASK, RAW);
+    let second = seed_task(&home, SECOND_TASK, b"second task stdout\n");
+    support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let (worker, shutdown) = support::spawn_configured(&home);
+    hub.complete_handshake().await;
+
+    let overlapped = support::eventually(
+        || {
+            hub.archive_attempts() >= 2
+                && support::stored_record(&home, second.as_str())
+                    .is_some_and(|record| record.archive_confirmed)
+        },
+        Duration::from_secs(10),
+    )
+    .await;
+    assert!(
+        overlapped,
+        "the second Task confirms while the first Task's archive PUT is still held"
+    );
+    assert!(
+        !support::stored_record(&home, FIRST_TASK)
+            .expect("first record")
+            .archive_confirmed,
+        "the held Task remains unconfirmed until its PUT is released"
+    );
+
+    // The runtime must also abandon the stalled in-flight upload cleanly on shutdown.
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Retryable archive failures retry after 3 s, 6 s, 12 s, and 24 s under paused time.
+#[tokio::test(start_paused = true)]
+async fn retryable_archive_failures_back_off_exponentially() {
+    let mut hub = support::start_with_archive_failure().await;
+    let (_directory, home) = support::temp_home();
+    seed(&home);
+    support::write_config(&home, &support::claude_yaml(&hub.url, 1, "/bin/true"));
+    let (worker, shutdown) = support::spawn_configured(&home);
+    hub.complete_handshake().await;
+
+    let mut attempts = Vec::new();
+    while attempts.len() < 5 {
+        let (_, at) = hub.next_archive_attempt().await;
+        attempts.push(at);
+    }
+    let gaps = attempts
+        .windows(2)
+        .map(|pair| pair[1].duration_since(pair[0]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        gaps,
+        vec![
+            Duration::from_secs(3),
+            Duration::from_secs(6),
+            Duration::from_secs(12),
+            Duration::from_secs(24),
+        ],
+        "each retryable 503 doubles that Task's retry delay"
+    );
     support::stop_worker(worker, shutdown).await;
 }
 
