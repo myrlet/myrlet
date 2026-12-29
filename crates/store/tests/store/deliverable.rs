@@ -1,5 +1,7 @@
 //! Deliverable parts, Artifact upload/retry/integrity, restart recovery, retention, and Links.
 
+use std::io::Read;
+
 use crate::support::*;
 use protocol::{
     ArtifactRegistrationRequest, LinkRegistrationRequest, MAX_ARTIFACTS_PER_TASK,
@@ -13,6 +15,13 @@ fn root(dir: &tempfile::TempDir) -> std::path::PathBuf {
 
 fn payload() -> Vec<u8> {
     b"the exact artifact bytes\n".repeat(64)
+}
+
+fn download_bytes(artifact: store::ArtifactDownload) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut file = artifact.file;
+    file.read_to_end(&mut bytes).unwrap();
+    bytes
 }
 
 fn registration(name: &str, bytes: &[u8]) -> ArtifactRegistrationRequest {
@@ -190,15 +199,12 @@ async fn publication_is_idempotent_and_rejects_conflicts_and_nonclaimants() {
         )
         .await
         .unwrap();
-    assert_eq!(
-        store
-            .read_artifact(root, record.id, "art_one".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .bytes,
-        b"one"
-    );
+    let artifact = store
+        .read_artifact(root, record.id, "art_one".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), b"one");
 }
 
 #[tokio::test]
@@ -223,15 +229,12 @@ async fn incomplete_publication_recovers_but_confirmed_missing_or_corrupt_bytes_
         .reconcile_artifacts(root.clone(), T0 + 1)
         .await
         .unwrap();
-    assert_eq!(
-        store
-            .read_artifact(root.clone(), record.id.clone(), "art_one".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .bytes,
-        bytes
-    );
+    let artifact = store
+        .read_artifact(root.clone(), record.id.clone(), "art_one".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), bytes);
     for missing in [false, true] {
         if missing {
             std::fs::remove_file(&path).unwrap();
@@ -589,15 +592,12 @@ async fn orphan_cleanup_after_failed_delete_allows_reusing_the_artifact_id() {
         .unwrap();
     assert!(receipt.confirmed);
     assert!(event.is_some(), "reusing the ID publishes afresh");
-    assert_eq!(
-        store
-            .read_artifact(root, record.id, "art_reuse".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .bytes,
-        bytes
-    );
+    let artifact = store
+        .read_artifact(root, record.id, "art_reuse".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), bytes);
 }
 
 #[tokio::test]
@@ -630,15 +630,12 @@ async fn periodic_retention_reconciles_a_resident_interrupted_publication() {
         "the matching interrupted publication is confirmed before prune"
     );
     assert!(published.exists());
-    assert_eq!(
-        store
-            .read_artifact(root, record.id.clone(), "art_resident".into())
-            .await
-            .unwrap()
-            .unwrap()
-            .bytes,
-        bytes
-    );
+    let artifact = store
+        .read_artifact(root, record.id.clone(), "art_resident".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(download_bytes(artifact), bytes);
 
     let other = rusqlite::Connection::open(&db).unwrap();
     let confirmed_at: Option<i64> = other
