@@ -177,9 +177,8 @@
 }
 .activity-context-button:is(:hover, :focus-visible) { text-decoration: underline; }
 .activity-safe-link { color: var(--accent); font-size: var(--type-meta); cursor: pointer; }
-.tool-batch { font-variant-numeric: tabular-nums; }
 .log-stream .tool-batch .log-summary { display: flex; align-items: baseline; gap: var(--space-3); max-width: none; font-family: var(--font-sans); }
-.batch-count { flex: none; font-weight: 500; }
+.batch-count { flex: none; font-weight: 500; font-variant-numeric: tabular-nums; }
 @container reader (min-width: 501px) { .batch-count { min-width: 16ch; } }
 .batch-preview { overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); color: var(--text-primary); }
 .log-stream [data-status="running"]:not([data-error]) > .log-line {
@@ -189,7 +188,8 @@
 .log-stream [data-kind="output"] > .log-line { color: var(--text-primary); font-weight: 550; }
 @container reader (max-width: 500px) {
   .log-stream .tool-batch .log-summary:has(.batch-preview) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .tool-batch .batch-count { font-size: var(--type-meta); }
+  .tool-batch .batch-count { font-size: var(--type-meta); white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+  .tool-batch .activity-duration-track { display: none; }
 }
 .activity-disclosure summary { list-style: none; }
 .activity-disclosure summary::-webkit-details-marker { display: none; }

@@ -31,6 +31,7 @@
   background: var(--status-cancelled-bg);
   color: var(--status-cancelled-fg);
   font: 500 var(--type-meta)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition: var(--transition-colors);
 }
@@ -46,6 +47,7 @@
   background: transparent;
   color: var(--text-secondary);
   font: 500 var(--type-meta)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   outline: none;
   transition: var(--transition-colors);
@@ -90,6 +92,8 @@
 }
 @container reader (max-width: 410px) {
   .log-controls { gap: var(--space-1); }
+  .log-controls .activity-toolbar-utilities { display: contents; }
+  .log-controls-left { margin-inline-end: auto; }
 }
 
 .activity-search {
