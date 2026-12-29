@@ -293,7 +293,13 @@ executors:
         .replace("SLEEP_SCRIPT", &sleep_script.display().to_string())
 }
 
-pub(crate) fn silent_long_yaml(hub_url: &str, launches: &Path, cli: &Path, home: &Path) -> String {
+pub(crate) fn silent_long_yaml(
+    hub_url: &str,
+    launches: &Path,
+    cli: &Path,
+    home: &Path,
+    wait: &str,
+) -> String {
     let document = r#"hub: 'HUB_URL'
 slots: 1
 capabilities: [shell]
@@ -312,12 +318,13 @@ executors:
         done
         context="$(MYRLET_HOME='HOME_PATH' 'CLI_PATH' context "$task")"
         result="$(printf '%s\n' "$context" | sed -n 's/^Result file: //p' | head -n 1)"
-        sleep 2
+        WAIT_FOR_EXIT
         umask 077
         printf '# Long task result\n\nNo progress was ever written.\n' > "$result"
 "#;
     document
         .replace("HUB_URL", hub_url)
+        .replace("WAIT_FOR_EXIT", wait)
         .replace("LAUNCH_COUNTER", &shell_quote(launches))
         .replace("CLI_PATH", &shell_quote(cli))
         .replace("HOME_PATH", &shell_quote(home))

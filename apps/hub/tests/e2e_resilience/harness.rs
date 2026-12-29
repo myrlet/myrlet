@@ -208,25 +208,6 @@ pub(crate) fn spawn_daemon(bin: &Path, envs: &[(&str, &str)]) -> ChildGuard {
     ChildGuard(command.spawn().expect("spawn daemon"))
 }
 
-/// Poll `/v1/health` until it answers `200 OK`.
-pub(crate) async fn wait_healthy(url: &str) {
-    let health = format!("{url}/v1/health");
-    let client = reqwest::Client::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
-        if client
-            .get(&health)
-            .send()
-            .await
-            .is_ok_and(|response| response.status().is_success())
-        {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("the hub never became healthy at {health}");
-}
-
 /// Start a real hub on an ephemeral port and wait until it is healthy.
 pub(crate) async fn start_hub(hub: &Path, home: &Path) -> (ChildGuard, String) {
     let (guard, port) = start_hub_retrying(hub, home).await;
@@ -245,11 +226,24 @@ pub(crate) fn hub_url(port: u16) -> String {
 /// a Hub failure. Retrying on a new port keeps the scenario honest; the returned port is
 /// the one the Hub actually holds, so a restart can reuse it.
 pub(crate) async fn start_hub_retrying(hub: &Path, home: &Path) -> (ChildGuard, u16) {
+    start_hub_with_config(hub, home, "").await
+}
+
+/// Start a fresh Hub with optional scenario-specific YAML, retrying port collisions.
+pub(crate) async fn start_hub_with_config(
+    hub: &Path,
+    home: &Path,
+    extra: &str,
+) -> (ChildGuard, u16) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let port = free_port();
-        match try_start_hub_on_port(hub, home, port, Duration::from_secs(10)).await {
-            Some(guard) => return (guard, port),
+        match try_start_hub_on_port(hub, home, port, extra, deadline).await {
+            Some(guard) => {
+                // Scope the CLI credential to the port the Hub actually bound.
+                write_admin_credentials_file(home, &hub_url(port));
+                return (guard, port);
+            }
             None if Instant::now() < deadline => continue,
             None => panic!("the hub never bound a loopback port within 30s"),
         }
@@ -261,9 +255,15 @@ pub(crate) async fn start_hub_retrying(hub: &Path, home: &Path) -> (ChildGuard, 
 /// This is for a restart of a Hub this same test already started; a first start uses
 /// [`start_hub_retrying`] so a lost port race is retried instead of failing.
 pub(crate) async fn start_hub_on_port(hub: &Path, home: &Path, port: u16) -> ChildGuard {
-    try_start_hub_on_port(hub, home, port, Duration::from_secs(10))
-        .await
-        .unwrap_or_else(|| panic!("hub never healthy at {}/v1/health", hub_url(port)))
+    try_start_hub_on_port(
+        hub,
+        home,
+        port,
+        "",
+        Instant::now() + Duration::from_secs(10),
+    )
+    .await
+    .unwrap_or_else(|| panic!("hub never healthy at {}/v1/health", hub_url(port)))
 }
 
 /// Spawn one Hub and wait for health; `None` when it exited or never answered in time.
@@ -274,33 +274,35 @@ async fn try_start_hub_on_port(
     hub: &Path,
     home: &Path,
     port: u16,
-    limit: Duration,
+    extra: &str,
+    deadline: Instant,
 ) -> Option<ChildGuard> {
     let url = format!("http://127.0.0.1:{port}");
     let env_home = home.to_str().expect("utf-8 home");
     // The bind address comes from `hub/hub.yaml` alone; environment variables never
     // override it.
-    write_hub_yaml(home, port);
+    write_hub_yaml_with(home, port, extra);
     // Seed before the Hub opens the database so its single writer never races a second
     // connection. The seed is an ordinary revocable Admin credential.
     if !home.join("hub").join("hub.sqlite").exists() {
         seed_admin_credential(home);
-        write_admin_credentials_file(home, &url);
     }
     let mut guard = spawn_daemon(hub, &[("MYRLET_HOME", env_home)]);
     let health = format!("{url}/v1/health");
     let client = reqwest::Client::new();
-    let deadline = Instant::now() + limit;
+    let deadline = deadline.min(Instant::now() + Duration::from_secs(10));
     while Instant::now() < deadline {
         // A Hub that already exited (busy port, unreadable home) can never get healthy.
-        if guard.0.try_wait().ok().flatten().is_some() {
+        if guard.0.try_wait().expect("check Hub exit").is_some() {
             return None;
         }
         if client
             .get(&health)
+            .timeout(deadline.saturating_duration_since(Instant::now()))
             .send()
             .await
             .is_ok_and(|r| r.status().is_success())
+            && guard.0.try_wait().expect("check Hub exit").is_none()
         {
             return Some(guard);
         }
@@ -366,19 +368,15 @@ pub(crate) fn bootstrap_operator_credential(operator_home: &Path, hub_home: &Pat
     let credential = receipt["adminCredential"]["credential"]
         .as_str()
         .expect("credential");
-    let mut child = Command::new(&cli)
-        .args(["login", "--credential-id", credential_id])
-        .env("MYRLET_HOME", operator_home)
-        .env("MYRLET_HUB_URL", hub_url)
-        .env_remove("MYRLET_CREDENTIAL_MODE")
-        .env_remove("MYRLET_ADMIN_TOKEN")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("start auth login");
-    writeln!(child.stdin.take().expect("login stdin"), "{credential}").expect("write secret");
-    let output = child.wait_with_output().expect("login exit");
+    let output = run_with_secret(
+        Command::new(&cli)
+            .args(["login", "--credential-id", credential_id])
+            .env("MYRLET_HOME", operator_home)
+            .env("MYRLET_HUB_URL", hub_url)
+            .env_remove("MYRLET_CREDENTIAL_MODE")
+            .env_remove("MYRLET_ADMIN_TOKEN"),
+        credential,
+    );
     assert!(
         output.status.success(),
         "auth login did not complete: {}",
@@ -423,7 +421,7 @@ pub(crate) fn write_hub_yaml(home: &Path, port: u16) {
 }
 
 /// Write `hub/hub.yaml` with extra top-level settings such as a shorter shutdown bound.
-pub(crate) fn write_hub_yaml_with(home: &Path, port: u16, extra: &str) {
+fn write_hub_yaml_with(home: &Path, port: u16, extra: &str) {
     let hub_dir = home.join("hub");
     std::fs::create_dir_all(&hub_dir).expect("create hub dir");
     #[cfg(unix)]
@@ -480,22 +478,31 @@ pub(crate) fn register_capability(cli: &Cli<'_>, name: &str) {
     );
 }
 
-/// Enroll a fresh Worker and pair the real binary with its one-shot code.
-pub(crate) fn enroll_and_pair(cli: &Cli<'_>, _worker: &Path, home: &Path, hub_url: &str) {
-    let enrolled = cli.run(&["--json", "enroll"]);
-    let code = enrolled["enrollmentCode"].as_str().expect("code");
-    let mut child = Command::new(cli.bin)
-        .args(["pair", "--hub-url", hub_url])
-        .env("MYRLET_HOME", home)
-        .env_remove("MYRLET_CREDENTIAL_MODE")
-        .env_remove("MYRLET_ADMIN_TOKEN")
+fn run_with_secret(command: &mut Command, secret: &str) -> std::process::Output {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("run myrlet pair");
-    writeln!(child.stdin.take().expect("pair stdin"), "{code}").expect("write pairing code");
-    let output = child.wait_with_output().expect("wait for myrlet pair");
+        .expect("spawn CLI");
+    let written = writeln!(child.stdin.take().expect("CLI stdin"), "{secret}");
+    let output = child.wait_with_output().expect("wait for CLI");
+    written.expect("write CLI input");
+    output
+}
+
+/// Enroll a fresh Worker and pair the real binary with its one-shot code.
+pub(crate) fn enroll_and_pair(cli: &Cli<'_>, _worker: &Path, home: &Path, hub_url: &str) {
+    let enrolled = cli.run(&["--json", "enroll"]);
+    let code = enrolled["enrollmentCode"].as_str().expect("code");
+    let output = run_with_secret(
+        Command::new(cli.bin)
+            .args(["pair", "--hub-url", hub_url])
+            .env("MYRLET_HOME", home)
+            .env_remove("MYRLET_CREDENTIAL_MODE")
+            .env_remove("MYRLET_ADMIN_TOKEN"),
+        code,
+    );
     assert!(
         output.status.success(),
         "myrlet pair failed: {}",

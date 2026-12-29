@@ -10,8 +10,7 @@ use serde_json::json;
 
 use super::hub_common::{self, SseOutcome, SseStream};
 use crate::harness::{
-    binaries, free_port, hub_url, spawn_daemon, terminate, wait_clean_exit, wait_healthy,
-    write_hub_yaml_with, ADMIN_TOKEN,
+    binaries, hub_url, start_hub_with_config, terminate, wait_clean_exit, ADMIN_TOKEN,
 };
 
 /// Drain bound the spawned Hub is configured with.
@@ -73,20 +72,13 @@ async fn shutdown_ends_an_open_sse_stream() {
     let directory = tempfile::tempdir().expect("temporary home");
     let home = directory.path().join("home");
     protocol::ensure_private_dir(&home).expect("create home");
-    let port = free_port();
-    write_hub_yaml_with(
-        &home,
-        port,
-        &format!("shutdownTimeoutMs: {SHUTDOWN_TIMEOUT_MS}\n"),
-    );
-    // Provision one ordinary Admin CLI credential before the Hub opens its database.
-    crate::harness::prepare_seeded_home(&home, &hub_url(port));
-    let mut hub = spawn_daemon(
+    let (mut hub, port) = start_hub_with_config(
         &hub_bin,
-        &[("MYRLET_HOME", home.to_str().expect("utf-8 home"))],
-    );
+        &home,
+        &format!("shutdownTimeoutMs: {SHUTDOWN_TIMEOUT_MS}\n"),
+    )
+    .await;
     let base = hub_url(port);
-    wait_healthy(&base).await;
 
     let mut stream = open_stream(&base).await;
     let task_id = submit_task(&base).await;
@@ -104,11 +96,7 @@ async fn a_stalled_request_body_cannot_extend_the_server_drain_deadline() {
     let directory = tempfile::tempdir().unwrap();
     let home = directory.path().join("home");
     protocol::ensure_private_dir(&home).unwrap();
-    let port = free_port();
-    write_hub_yaml_with(&home, port, "shutdownTimeoutMs: 250\n");
-    crate::harness::prepare_seeded_home(&home, &hub_url(port));
-    let mut hub = spawn_daemon(&hub_bin, &[("MYRLET_HOME", home.to_str().unwrap())]);
-    wait_healthy(&hub_url(port)).await;
+    let (mut hub, port) = start_hub_with_config(&hub_bin, &home, "shutdownTimeoutMs: 250\n").await;
     let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port))
         .await
         .unwrap();

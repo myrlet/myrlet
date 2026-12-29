@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use crate::fixtures::write_worker_yaml;
 use crate::harness::{
-    binaries, cli, enroll_and_pair, free_port, hub_url, run_cli_once, spawn_daemon,
-    start_hub_on_port, ADMIN_TOKEN, SHARED_BOUNDARY,
+    binaries, cli, enroll_and_pair, run_cli_once, spawn_daemon, start_hub, ADMIN_TOKEN,
+    SHARED_BOUNDARY,
 };
 
 /// Run a command that must exit on its own within [`BOUND`], so a regression fails
@@ -82,8 +82,7 @@ async fn a_second_hub_fails_fast_and_a_new_one_starts_after_sigkill() {
     let home = directory.path().join("home");
     protocol::ensure_private_dir(&home).expect("create home");
     let home_env = home.to_str().expect("utf-8 home");
-    let first_port = free_port();
-    let mut first = start_hub_on_port(&hub_bin, &home, first_port).await;
+    let (mut first, _) = start_hub(&hub_bin, &home).await;
     let holder = first.0.id();
 
     // A second Hub on the same home must fail closed on the lock, whatever it would bind.
@@ -101,9 +100,8 @@ async fn a_second_hub_fails_fast_and_a_new_one_starts_after_sigkill() {
     // SAFETY: kill takes a process ID and a signal; it does not dereference pointers.
     let killed = unsafe { libc::kill(holder as i32, libc::SIGKILL) };
     assert_eq!(killed, 0, "SIGKILL the first hub");
-    let _ = first.0.wait();
-    let third_port = free_port();
-    let mut third = start_hub_on_port(&hub_bin, &home, third_port).await;
+    first.0.wait().expect("reap killed hub");
+    let (mut third, _) = start_hub(&hub_bin, &home).await;
     wait_exit(&mut third.0);
 }
 
@@ -114,9 +112,7 @@ async fn a_second_worker_and_worker_pair_fail_closed_while_a_worker_runs() {
     let home = directory.path().join("home");
     protocol::ensure_private_dir(&home).expect("create home");
     let home_env = home.to_str().expect("utf-8 home");
-    let port = free_port();
-    let url = hub_url(port);
-    let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
+    let (mut hub, url) = start_hub(&hub_bin, &home).await;
     let admin = cli(&cli_bin, &home, &url);
     enroll_and_pair(&admin, &worker_bin, &home, &url);
     write_worker_yaml(&home, &worker_yaml(&url));

@@ -9,7 +9,7 @@ use protocol::ensure_private_dir;
 use super::entrypoint::{enroll_extra_worker, submit_shell_task, wait_worker_approved, Fixture};
 use crate::fixtures::write_worker_yaml;
 use crate::harness::{
-    binaries, cli, enroll_and_pair, free_port, shutdown, start_hub_on_port, ChildGuard,
+    binaries, cli, enroll_and_pair, free_port, shutdown, start_hub_retrying, ChildGuard,
 };
 
 #[tokio::test]
@@ -92,13 +92,12 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
     let fixture = Fixture::new();
     let home = fixture.home();
-    let port = free_port();
+    let (mut hub, port) = start_hub_retrying(&hub_bin, &home).await;
     let bind = format!("127.0.0.1:{port}");
 
     // Pair a local Worker into the directory the entrypoint will use, then stop the Hub so
     // the entrypoint binds the same port and opens the same database.
     let worker_id = {
-        let mut hub = start_hub_on_port(&hub_bin, &home, port).await;
         let hub_url = format!("http://127.0.0.1:{port}");
         let admin = cli(&cli_bin, &home, &hub_url);
         enroll_and_pair(&admin, &worker_bin, &home, &hub_url);
