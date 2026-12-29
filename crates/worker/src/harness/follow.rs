@@ -401,6 +401,46 @@ mod tests {
         assert_in_flight_record_survives(ScriptedTransition::SenderDropped).await;
     }
 
+    #[tokio::test]
+    async fn abrupt_eof_preserves_complete_bytes_and_drops_an_unframed_tail() {
+        use crate::adapter::runner::ExecutionPhase;
+        use tokio::sync::{mpsc, watch};
+
+        let complete = br#"{"id":1,"result":null}"#;
+        let malformed = b"{\"value\":\"\xff\"}";
+        let partial = br#"{"id":2"#;
+        let mut stream = complete.to_vec();
+        stream.push(b'\n');
+        stream.extend_from_slice(malformed);
+        stream.push(b'\n');
+        stream.extend_from_slice(partial);
+
+        let (_, phase) = watch::channel(ExecutionPhase::Ended);
+        let (tx, mut records) = mpsc::channel(super::CHANNEL);
+        let mut reader: &[u8] = &stream;
+        super::follow_reader(&mut reader, 0, &tx, phase)
+            .await
+            .expect("scripted follower");
+        drop(tx);
+
+        let first = records.recv().await.expect("complete JSON record");
+        assert_eq!(first.bytes.as_deref(), Some(complete.as_slice()));
+        assert_eq!((first.start, first.end), (0, complete.len() as u64 + 1));
+        let second = records.recv().await.expect("malformed UTF-8 record");
+        assert_eq!(second.bytes.as_deref(), Some(malformed.as_slice()));
+        assert_eq!(
+            (second.start, second.end),
+            (
+                complete.len() as u64 + 1,
+                complete.len() as u64 + malformed.len() as u64 + 2,
+            )
+        );
+        assert!(
+            records.recv().await.is_none(),
+            "a final line without LF is unframed and must not be delivered"
+        );
+    }
+
     #[cfg(target_os = "linux")]
     fn open_descriptors_for(path: &std::path::Path) -> usize {
         let expected = std::fs::canonicalize(path).expect("canonical events path");

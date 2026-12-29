@@ -7,6 +7,8 @@ use crate::harness::state::Native;
 use crate::harness::HarnessKind;
 use protocol::Usage;
 
+mod edge_cases;
+
 #[test]
 fn replay_requires_an_open_session_and_resumes_after_seen_rpc_ids() {
     for kind in [HarnessKind::Acp, HarnessKind::Codex] {

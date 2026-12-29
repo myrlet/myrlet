@@ -1567,16 +1567,20 @@ fn a_lost_control_channel_closes_an_idle_manual_execution_without_settling_a_rou
 /// process group is proven gone.
 #[test]
 fn a_round_stays_open_through_an_uncertain_exit() {
-    let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
-    machine.native(Native::TurnStarted);
-    assert_eq!(machine.open_round(), Some(1));
-    let actions = machine.exited();
-    assert!(
-        lifecycle_events(&actions).is_empty(),
-        "the runtime settles the open Round only once the group is proven gone"
-    );
-    assert_eq!(machine.open_round(), Some(1));
-    assert!(!machine.control_available());
+    for kind in [HarnessKind::Claude, HarnessKind::Codex, HarnessKind::Pi] {
+        let mut machine = started_policy(kind, CompletionPolicy::Manual);
+        if machine.open_round().is_none() {
+            machine.native(Native::TurnStarted);
+        }
+        assert_eq!(machine.open_round(), Some(1), "{kind:?}");
+        let actions = machine.exited();
+        assert!(
+            lifecycle_events(&actions).is_empty(),
+            "{kind:?}: the runtime settles the open Round only once the group is proven gone"
+        );
+        assert_eq!(machine.open_round(), Some(1), "{kind:?}");
+        assert!(!machine.control_available(), "{kind:?}");
+    }
 }
 
 /// A handled idle input (a slash or extension command) starts no run, so it is a no-start.
