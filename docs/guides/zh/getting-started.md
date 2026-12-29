@@ -96,6 +96,8 @@ sudo env MYRLET_HOME="$HUB_HOME" \
 
 每台 CLI 设备都以同样方式获得可独立吊销的凭据；secret 始终从标准输入读取，绝不作为命令参数。`myrlet login` 会写入 `$MYRLET_HOME/credentials.json`（`0600`）；如果 `sudo` 无法执行仓库路径，请把二进制复制到 root 可读的目录并使用该路径。Web UI 是任务与 Schedule 监控器加操作者控制台。**Settings** 菜单分为 **This Browser**（主题、快捷键、断开连接）、**Spaces & Work**（Board & Memory、Space Chat、Spaces、Roles、Prompts、Schedules 和 Manage workers）以及 **Hub Configuration**（Capabilities、Admin access、Worker Approval Policy、Webhooks & deliveries，以及可用时显示的运行中 Hub 版本和短 revision 与 Remote MCP 状态）。**Board & Memory** 在完整工作区阅读器中打开，提供 Board、Memory 和 Hub memory 槽位、大纲、修订历史与 Markdown 编辑；**Inbox** 是带筛选、内联决定回答和共享已读状态的紧凑信息流；**Space Chat** 是按时间排列的交接台账，显示发送方/接收方、标签、Hub 投递结果以及最近交接视图。Task 提交、工作流编排、独立 Schedule 编排以及直接实时 Harness 控制仍在 `myrlet` 中完成；Space Chat 可以把 Admin 对 `@task`、`@role` 或 `@handle` 的显式提及经由普通 Task `append` 路径路由，以唤醒活动任务。Hub 只保留独立的 HttpOnly 浏览器会话 cookie；凭据绝不由浏览器存储。
 
+工作区的 **Topology** 画布在所有宽度下都保持自由平移与缩放，提供分级密度、谱系高亮、可选的低干扰 **Minimap** 和可调整大小的 **History** 停靠区。右上角的 **Metrics** 打开所选 Space 的耗时、Round、返工、角色效率和容量视图。协作方面，Space Chat 用有向交接与逐接收方 Hub 回执展示流转，Inbox 则用明确复核步骤呈现紧凑的平铺决定。画布与 Metrics 的解读和限制见[运维](operations.md)，协作界面见 [Owner Agent 指南](agent-integration.md)。
+
 ## 4. 配对并启动 Worker（终端 2 和 4）
 
 **目标：** Worker 已批准、已连接，可以领取工作。

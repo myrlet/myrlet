@@ -62,6 +62,36 @@ In the Web UI, **Overview** shows reported progress, deliverables and instructio
 
 For a held Task, check **Overview** for the condition each upstream Task must meet. For a queued Task, the same view shows how many online Workers qualify. They may still have all Slots occupied. Choose **Inspect workers** to check the Task’s Space under **Runtime & access**. Changing the Space there leaves the canvas filter in place.
 
+### Topology canvas
+
+**Topology** remains a free-form pan-and-zoom canvas at every viewport width, including narrow layouts; the **Canvas/List** control optionally opens a reading list without replacing the projection. Drag empty canvas to pan, drag a card to reposition it, scroll to pan, and use `Ctrl`/`⌘`+wheel or a two-finger pinch to zoom continuously. Button zoom uses fixed stops; `0` resets to 100%, and `F` fits the loaded graph. Card positions and camera state are view-only and never change Tasks.
+
+Zoom adjusts information density without making text unreadable:
+
+- below 55%, cards are **compact**;
+- from 55% through 115%, cards are **regular**;
+- above 115%, cards are **expanded**.
+
+Below 75%, the status and title remain visible. Hovering, focusing, or selecting a Task dims unrelated cards and edges while keeping its connected dependency lineage at full contrast; **More → Related nodes** isolates that lineage until cleared.
+
+The optional **Minimap** encodes graph extent, the current viewport, and selection rather than Task status, and opens automatically only when the graph extends beyond a large stage. The **Minimap** control toggles it; clicking or dragging pans the canvas, arrow keys move the viewport, Enter recenters, and the collapse control or Escape hides it. At 120 or more nodes it also searches by title, ID, or `@handle`.
+
+**History** is a resizable flex sibling below the canvas, not an overlay. Drag its top separator or use Up/Down to resize, Home/End to collapse or expand to the limits, and Enter or double-click to toggle; Escape closes History or cancels an in-progress resize. The canvas reflows and keeps its camera, and History remains usable at responsive widths.
+
+### Metrics workbench
+
+With a Space selected, **Metrics** in the top-right workspace actions opens a centered, lazily loaded dialog while the canvas stays mounted behind it; on the global canvas it asks you to select a Space and starts no reads. Escape closes it and returns focus to **Metrics**. The workbench observes the workspace and does not submit or control Tasks.
+
+Opening the workbench or choosing **Refresh metrics** captures one frozen sample; it does not poll. The sample is bounded to the newest 200 loaded Tasks in the selected Space, plus the Space usage aggregate and the latest 50 Space Chat messages for handoff receipts. The workbench labels partial sampling or reads and marks a detached Hub snapshot as stale:
+
+- **Wall time** decomposes valid finished-Task wall time into queue time (creation to claim, including any earlier held time), active Round time, and post-claim wait (startup, gaps between Rounds, and closing). Bars show cumulative shares; columns are independent P50 values and are not additive.
+- **Rounds** groups settled Rounds by the Task’s stored Role and shows R1, R2, R3, and R4+ medians for active duration, uncached input plus output, and cache reads. R4+ pools later Rounds, and an ongoing session’s settled Rounds are included.
+- **Rework & handoffs** limits the development cohort to finished `dev` and `dev-codex` Tasks: 1–2 Rounds is clean, 3+ is whole-Task rework, and R3+ shows incremental rework. Round count is a proxy, not a defect verdict; other Roles, including standing reviewers, are excluded. Failed and cancelled outcomes and Space Chat handoff receipts appear separately, and an Inbox handoff is not a failure.
+- **Efficiency** groups finished Tasks by declared Role with active-time and Round P50, mean uncached input plus output per Task with complete usage, and cache hit rate. **Finished** means closed, not accepted.
+- **Capacity** summarizes global Worker inventory and the selected Space’s queued count. It separates running, idle, other held, and free Slots; idle still occupies a Slot, and free Slots may not match queued work. Only online, claim-admitting, reconciled inventory contributes to totals; offline, draining, unknown, or conflicting inventory is not counted as free.
+
+Metrics use only the stored `role`; a missing Role appears as **Unspecified** and is never inferred from Worker identity or tags. Unknown or incomplete observations remain unknown rather than zero, and a disconnected snapshot cannot establish current Worker capacity.
+
 `stats` reports online/offline/pending Worker counts, Task counts per status, and the queued backlog (`count`, `oldestQueuedForMs`, `dependencyReady`). `dependencyReady` is only the dependency condition; it ignores connectivity, approval, Slots, and capabilities, so it is not a claimability verdict. An `idle` Task still occupies its Slot: do not count it as free capacity.
 
 `stats --usage` reports Task terminal-state counts (`finished`, `failed`, `cancelled`), total Rounds, token totals with cache hit rate, settled-Round duration percentiles (`median`, `p90`, `max`), summed observed tool duration/calls/errors with tool latency share and tool error rate, and a per-Worker task/token breakdown. `--space <id>` and `--since <duration|rfc3339>` (for example `--since 24h` or an RFC3339 timestamp) filter the Task cohort by `createdAtMs`; both require `--usage`. Unknown token observations stay unknown rather than zero, and an empty store or window reports zero counts with `null` percentiles, tool fields, and cache hit rate. `--json` prints the complete structured response.
