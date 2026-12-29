@@ -40,6 +40,18 @@ const REFERENCE_INDEXES: &str = "
     CREATE INDEX IF NOT EXISTS idx_schedules_definition_space_id
         ON schedules(json_extract(definition_json, '$.spaceId'));";
 
+// The Prometheus metrics query aggregates only Round usage counters. This covering index
+// keeps it off the wide task_rounds rows while preserving exact row-level accumulation.
+const ROUND_USAGE_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_task_rounds_usage
+        ON task_rounds(
+            usage_input_tokens,
+            usage_output_tokens,
+            usage_cache_read_tokens,
+            usage_cache_write_tokens,
+            usage_reasoning_tokens
+        );";
+
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
@@ -91,6 +103,7 @@ fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Resu
     tx.execute_batch(MESSAGING)?;
     tx.execute_batch(PAGE_INDEXES)?;
     tx.execute_batch(REFERENCE_INDEXES)?;
+    tx.execute_batch(ROUND_USAGE_INDEXES)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.
