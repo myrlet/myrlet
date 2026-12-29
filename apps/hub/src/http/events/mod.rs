@@ -19,7 +19,7 @@ use axum::{
 };
 use futures::Stream;
 use protocol::{HubStreamEvent, WorkerId};
-use std::{convert::Infallible, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
 /// `GET /v1/snapshot`: consistent bounded read model of the whole Hub.
@@ -96,7 +96,7 @@ pub async fn events(
 }
 
 enum StreamStart {
-    Live(broadcast::Receiver<HubStreamEvent>),
+    Live(broadcast::Receiver<Arc<HubStreamEvent>>),
     Resume(EventSubscription),
 }
 
@@ -253,7 +253,7 @@ async fn frame_for(
     event: &HubStreamEvent,
     gate: &mut RevalidationGate,
 ) -> Option<Event> {
-    if *state.shutdown_signal().borrow() {
+    if state.is_shutting_down() {
         return None;
     }
     if !gate.checkpoint(state, auth).await {
@@ -262,7 +262,7 @@ async fn frame_for(
     if affects_authority(auth, &event.kind, &event.payload) && !reauthorize(state, auth).await {
         return None;
     }
-    if *state.shutdown_signal().borrow() {
+    if state.is_shutting_down() {
         return None;
     }
     Event::default().event(&event.kind).json_data(event).ok()
