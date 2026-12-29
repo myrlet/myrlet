@@ -54,7 +54,11 @@ pub(super) async fn owner_brief(
     env: &Env<'_>,
     args: Result<OwnerBriefArgs, String>,
 ) -> Result<String, String> {
-    let cursor = args?.into_cursor()?.map(|cursor| cursor.encode());
+    let (inbox_cursor, mentions_cursor) = args?.into_cursors()?;
+    let inbox_cursor = inbox_cursor.map(|cursor| cursor.encode());
+    let mentions_cursor = mentions_cursor.map(|cursor| cursor.encode());
     let client = connect(env).await?;
-    text(&hub(client.owner_brief(cursor.as_deref()).await)?)
+    text(&hub(client
+        .owner_brief_with_cursors(inbox_cursor.as_deref(), mentions_cursor.as_deref())
+        .await)?)
 }

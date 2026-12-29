@@ -29,7 +29,9 @@ pub(super) trait ExportSink {
         since_ms: Option<i64>,
         exported_at_ms: i64,
     ) -> Result<(), CliError>;
-    fn task(&mut self, task: &TaskRecord, rounds: &[RoundSummary]) -> Result<(), CliError>;
+    fn task(&mut self, task: &TaskRecord) -> Result<(), CliError>;
+    fn rounds(&mut self, task_id: &TaskId, rounds: &[RoundSummary]) -> Result<(), CliError>;
+    fn task_done(&mut self, task: &TaskRecord) -> Result<(), CliError>;
     fn tasks_done(&mut self) -> Result<(), CliError> {
         Ok(())
     }
@@ -69,12 +71,26 @@ pub(super) async fn stream<S: ExportSink>(
             }
             let TaskReadResponse::Full { task, .. } =
                 client.get_task(&summary.id).await.map_err(runtime)?;
-            let rounds = task_rounds(client, &task.id, since_ms).await?;
             included.insert(task.id.clone());
             counts.tasks += 1;
-            counts.rounds += rounds.len();
             counts.links += task.deliverable.links.len();
-            sink.task(&task, &rounds)?;
+            sink.task(&task)?;
+            let mut after = None;
+            loop {
+                let page = client
+                    .rounds_since(&task.id, after, Some(100), since_ms)
+                    .await
+                    .map_err(runtime)?;
+                if !page.rounds.is_empty() {
+                    counts.rounds += page.rounds.len();
+                    sink.rounds(&task.id, &page.rounds)?;
+                }
+                match page.next_after {
+                    Some(next) => after = Some(next),
+                    None => break,
+                }
+            }
+            sink.task_done(&task)?;
         }
         match page.next_cursor {
             Some(next) => cursor = Some(next),
@@ -111,7 +127,7 @@ pub(super) async fn stream<S: ExportSink>(
     let mut cursor = None;
     loop {
         let page = client
-            .list_inbox_summary(Some(100), cursor.as_deref())
+            .list_inbox_summary_for_space(space_id, Some(100), cursor.as_deref())
             .await
             .map_err(runtime)?;
         for row in page.tasks {
@@ -128,29 +144,4 @@ pub(super) async fn stream<S: ExportSink>(
     }
     sink.finish(&counts)?;
     Ok(counts)
-}
-
-async fn task_rounds(
-    client: &Client,
-    task_id: &TaskId,
-    since_ms: Option<i64>,
-) -> Result<Vec<RoundSummary>, CliError> {
-    let mut rounds = Vec::new();
-    let mut after = None;
-    loop {
-        let page = client
-            .rounds(task_id, after, Some(100))
-            .await
-            .map_err(runtime)?;
-        for round in page.rounds {
-            if since_ms.is_some_and(|since| round.started_at_ms < since) {
-                continue;
-            }
-            rounds.push(round);
-        }
-        match page.next_after {
-            Some(next) => after = Some(next),
-            None => return Ok(rounds),
-        }
-    }
 }

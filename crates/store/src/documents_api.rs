@@ -1,6 +1,6 @@
 //! Async `HubStore` facade for coordinator Documents.
 
-use protocol::{Document, DocumentRevisionListResponse, PutDocumentRequest};
+use protocol::{Document, DocumentMetadata, DocumentRevisionListResponse, PutDocumentRequest};
 
 use crate::access::Coordinator;
 use crate::documents;
@@ -9,6 +9,9 @@ store_facade! {
     conn,
     get_document(id: String, caller: Coordinator) -> Document {
         documents::get_document(conn, &caller, &id)
+    }
+    get_document_metadata(id: String, caller: Coordinator) -> DocumentMetadata {
+        documents::get_document_metadata(conn, &caller, &id)
     }
     put_document(id: String, request: PutDocumentRequest, caller: Coordinator, now_ms: i64)
         -> Document

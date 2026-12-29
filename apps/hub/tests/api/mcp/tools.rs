@@ -419,3 +419,91 @@ async fn owner_brief_tool_bounds_inbox_pending_decisions_and_continues_with_curs
         .unwrap()
         .contains("inbox_cursor"));
 }
+
+#[tokio::test]
+async fn owner_brief_tool_bounds_space_mentions_and_continues_with_cursor() {
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
+    for index in 0..11 {
+        let space = format!("s{index:02}");
+        let created = hub
+            .post_admin(
+                "/v1/spaces",
+                None,
+                Some(&json!({"id": space, "name": space}).to_string()),
+            )
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+        let posted = hub
+            .request(
+                "POST",
+                &format!("/v1/spaces/{space}/messages"),
+                Some(ADMIN),
+                Some(&format!("mention-{space}")),
+                Some(
+                    &json!({
+                        "markdown": "@owner bounded"
+                    })
+                    .to_string(),
+                ),
+            )
+            .await;
+        assert_eq!(posted.0, 201, "{}", posted.1);
+    }
+    let general = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(ADMIN),
+            Some("mention-general"),
+            Some(&json!({"markdown": "@owner general"}).to_string()),
+        )
+        .await;
+    assert_eq!(general.0, 201, "{}", general.1);
+
+    let first = post_rpc(
+        &hub,
+        ADMIN,
+        1,
+        "tools/call",
+        Some(json!({"name": "myrlet_owner_brief", "arguments": {}})),
+    )
+    .await;
+    first.assert_status(200);
+    let brief: Value = serde_json::from_str(
+        first.body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("brief JSON text"),
+    )
+    .unwrap();
+    assert_eq!(brief["recentOwnerMentions"].as_array().unwrap().len(), 10);
+    assert_eq!(brief["recentOwnerMentionsTruncated"], true);
+    let cursor = brief["recentOwnerMentionsNextCursor"]
+        .as_str()
+        .expect("mention continuation cursor")
+        .to_owned();
+    let decoded = protocol::OwnerBriefMentionCursor::decode(&cursor).unwrap();
+    assert_eq!(decoded.space_id.as_str(), "s09");
+    assert!(decoded.before.is_none());
+
+    let second = post_rpc(
+        &hub,
+        ADMIN,
+        2,
+        "tools/call",
+        Some(json!({
+            "name": "myrlet_owner_brief",
+            "arguments": {"mentions_cursor": cursor}
+        })),
+    )
+    .await;
+    second.assert_status(200);
+    let rest: Value = serde_json::from_str(
+        second.body["result"]["content"][0]["text"]
+            .as_str()
+            .expect("continued brief JSON text"),
+    )
+    .unwrap();
+    assert_eq!(rest["recentOwnerMentions"].as_array().unwrap().len(), 2);
+    assert_eq!(rest["recentOwnerMentionsTruncated"], false);
+    assert!(rest["recentOwnerMentionsNextCursor"].is_null());
+}

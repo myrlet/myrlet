@@ -140,11 +140,13 @@ async fn resume_any_step(
                         event.created_at_ms,
                         after.cloned(),
                         resume.received_position(),
+                        false,
                     ))
                 }
             };
             match scan.next_step(client, deadline).await? {
                 InboxScanStep::Progress => continue,
+                InboxScanStep::Paused => return Ok(None),
                 InboxScanStep::Retry => return Ok(None),
                 InboxScanStep::TimedOut => {
                     let partial = scan.messages().to_vec();
@@ -154,6 +156,16 @@ async fn resume_any_step(
                     return Ok(Some(matched_any(
                         Vec::new(),
                         partial,
+                        after.map(InboxCursor::encode),
+                    )));
+                }
+                InboxScanStep::BudgetReached(scanned) => {
+                    if scanned.is_empty() {
+                        return Ok(None);
+                    }
+                    return Ok(Some(matched_any(
+                        Vec::new(),
+                        scanned,
                         after.map(InboxCursor::encode),
                     )));
                 }

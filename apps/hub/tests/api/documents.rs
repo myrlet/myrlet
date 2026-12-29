@@ -131,6 +131,35 @@ async fn document_reads_and_writes_handle_initialized_missing_and_invalid_slots(
     assert_eq!(created.1["updatedBy"]["kind"], "admin");
     assert!(created.1["updatedAtMs"].as_i64().unwrap() > 0);
 
+    let metadata = hub
+        .get_admin("/v1/documents/space:general:board?metadataOnly=true")
+        .await;
+    assert_eq!(metadata.0, 200, "{}", metadata.1);
+    assert_eq!(metadata.1["id"], "space:general:board");
+    assert_eq!(metadata.1["spaceId"], "general");
+    assert_eq!(metadata.1["revision"], 1);
+    assert_eq!(metadata.1["updatedBy"]["kind"], "admin");
+    assert!(
+        metadata.1.get("markdown").is_none(),
+        "metadata projection must omit the body: {}",
+        metadata.1
+    );
+    let full = hub
+        .get_admin("/v1/documents/space:general:board?metadataOnly=false")
+        .await;
+    assert_eq!(full.1["markdown"], "Board v1");
+    for query in [
+        "?metadataOnly=yes",
+        "?metadataOnly=true&metadataOnly=false",
+        "?metadataOnly=true&other=1",
+    ] {
+        let bad = hub
+            .get_admin(&format!("/v1/documents/space:general:board{query}"))
+            .await;
+        assert_eq!(bad.0, 400, "{query}: {}", bad.1);
+        assert_eq!(bad.1["error"], "InvalidInput", "{query}: {}", bad.1);
+    }
+
     let oversized = put(
         &hub,
         "space:general:board",

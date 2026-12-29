@@ -440,6 +440,89 @@ async fn attention_resume_bounds_a_paginated_inbox_burst_and_keeps_signal_order(
 }
 
 #[tokio::test]
+async fn attention_resume_pauses_at_the_inbox_page_budget_without_losing_older_matches() {
+    let hub = Hub::default();
+    let mention = "msg_0000000000000000000000000000b101";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_messages(&hub, Vec::new());
+    let mut messages: Vec<Value> = (0..10)
+        .map(|index| {
+            let mut message = inbox_message(
+                &format!("msg_{:032x}", 1000 + index),
+                110 - index,
+                "peer chatter",
+            );
+            message["readAtMs"] = json!(111);
+            message
+        })
+        .collect();
+    messages.push(inbox_message(mention, 60, "attention"));
+    set_inbox_messages(&hub, messages);
+    *hub.inbox_page_size.lock().unwrap() = Some(1);
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 50,
+            "payload": {},
+            "eventSeq": 6,
+            "epochId": "epoch-inbox-budget",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let decision = resume_decision(&url, "5", "attention", "5").await;
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["messages"][0]["id"], mention);
+    assert_eq!(decision["eventSeq"], 6);
+    assert!(
+        inbox_reads(&hub) >= 11,
+        "the bounded scan must pause and continue through the last page"
+    );
+}
+
+#[tokio::test]
+async fn attention_resume_pauses_at_the_chat_page_budget_without_retaining_peer_chatter() {
+    let hub = Hub::default();
+    let mention = "msg_0000000000000000000000000000b201";
+    set_spaces(&hub, vec![space_value("myrlet", "Myrlet")]);
+    set_chat_page_size(&hub, 1);
+    let mut messages: Vec<Value> = (0..10)
+        .map(|index| {
+            chat_message(
+                &format!("msg_{:032x}", 2000 + index),
+                "myrlet",
+                110 - index,
+                &["dev"],
+            )
+        })
+        .collect();
+    messages.push(chat_message(mention, "myrlet", 60, &["owner"]));
+    set_chat_messages(&hub, messages);
+    set_inbox_messages(&hub, Vec::new());
+    set_event_frames(
+        &hub,
+        vec![json!({
+            "kind": "inbox.changed",
+            "createdAtMs": 50,
+            "payload": {},
+            "eventSeq": 6,
+            "epochId": "epoch-chat-budget",
+        })],
+    );
+    let url = start(hub.clone()).await;
+
+    let decision = resume_decision(&url, "5", "attention", "5").await;
+    assert_eq!(decision["outcome"], "attention");
+    assert_eq!(decision["chatMentions"][0]["id"], mention);
+    assert_eq!(decision["eventSeq"], 6);
+    assert!(
+        chat_reads(&hub, "myrlet") >= 11,
+        "the bounded scan must pause and continue through the last page"
+    );
+}
+
+#[tokio::test]
 async fn resumed_watch_surfaces_a_permanent_stream_failure_and_keeps_polling() {
     let hub = Hub::default();
     hub.scripted_server_errors

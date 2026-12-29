@@ -1,10 +1,10 @@
 //! Persistent messages for the shared operator Inbox.
 use protocol::{
-    AnswerMessageRequest, CreateMessageRequest, InboxMessage, InboxPage, InboxSummaryPage,
+    AnswerMessageRequest, CreateMessageRequest, InboxMessage, InboxPage, InboxSummaryPage, SpaceId,
     UpdateMessageRequest,
 };
 
-use crate::ops::{invalid_id, message_page_path, Client};
+use crate::ops::{invalid_id, message_page_path, query_path, Client};
 use crate::ClientError;
 
 fn message_path(id: &str) -> Result<String, ClientError> {
@@ -31,6 +31,29 @@ impl Client {
         cursor: Option<&str>,
     ) -> Result<InboxSummaryPage, ClientError> {
         let path = message_page_path(String::from("/v1/inbox/summary"), limit, "cursor", cursor);
+        self.get_json(&path).await
+    }
+
+    /// Space-filtered per-Task pending-decision and unread-notice summary
+    /// (`GET /v1/inbox/summary?spaceId=...`).
+    pub async fn list_inbox_summary_for_space(
+        &self,
+        space_id: &SpaceId,
+        limit: Option<u8>,
+        cursor: Option<&str>,
+    ) -> Result<InboxSummaryPage, ClientError> {
+        if !space_id.is_canonical() {
+            return Err(invalid_id());
+        }
+        let path = query_path("/v1/inbox/summary".to_owned(), |query| {
+            query.append_pair("spaceId", space_id.as_str());
+            if let Some(limit) = limit {
+                query.append_pair("limit", &limit.to_string());
+            }
+            if let Some(cursor) = cursor {
+                query.append_pair("cursor", cursor);
+            }
+        });
         self.get_json(&path).await
     }
 

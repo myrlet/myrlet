@@ -490,6 +490,7 @@ Save the whole snapshot with the Board revision you read as `--expected-revision
 - Answer each pending decision from the brief with `myrlet answer message:<id> --choice-id <id>` or `--text <text>`, then inspect `appendResult`; a recorded answer never proves the Task acted on it.
 - Use `myrlet --json watch --until attention --space <space-id> --timeout 300` to block on high-signal Owner events without waking for routine peer handoffs.
 - Pending Inbox scanning is bounded; if `pendingInboxDecisionsTruncated` is true, continue older rows with `myrlet owner brief --inbox-cursor <pendingInboxDecisionsNextCursor>` or MCP `inbox_cursor` instead of assuming the list is complete.
+- Recent Space Chat mention scanning is independently bounded; if `recentOwnerMentionsTruncated` is true, continue older rows with `myrlet owner brief --mentions-cursor <recentOwnerMentionsNextCursor>` or MCP `mentions_cursor` instead of assuming the list is complete.
 - For broader context, read the [Owner Agent Guide](agent-integration.md) and exact command syntax in the [CLI reference](../../skills/myrlet/references/cli.md).
 
 ### Verify

@@ -342,11 +342,12 @@ const TOOLS_JSON: &str = r#"[
   },
   {
     "name": "myrlet_owner_brief",
-    "description": "Return one bounded compact cross-Space operational brief for an Owner or Admin: online/offline Workers with slot usage, operational Tasks grouped by Space, bounded pending unanswered Inbox decisions with truncation/continuation cursor, recent @owner/@admin Space Chat messages, and doc:space:<id>:memory and doc:space:<id>:board pointers.",
+    "description": "Return one bounded compact cross-Space operational brief for an Owner or Admin: online/offline Workers with slot usage, operational Tasks grouped by Space, bounded pending unanswered Inbox decisions and recent @owner/@admin Space Chat mentions with independent truncation/continuation cursors, and metadata-only doc:space:<id>:memory and doc:space:<id>:board pointers.",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "inbox_cursor": {"type": "string", "description": "Optional pendingInboxDecisionsNextCursor from a preceding brief to continue scanning older Inbox decisions."}
+        "inbox_cursor": {"type": "string", "description": "Optional pendingInboxDecisionsNextCursor from a preceding brief to continue scanning older Inbox decisions."},
+        "mentions_cursor": {"type": "string", "description": "Optional recentOwnerMentionsNextCursor from a preceding brief to continue scanning older Space Chat messages."}
       },
       "additionalProperties": false
     },

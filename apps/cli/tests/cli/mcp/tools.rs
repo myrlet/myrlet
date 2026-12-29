@@ -278,7 +278,7 @@ async fn mcp_tools_call_the_hub_client_with_existing_auth_and_core_surfaces() {
     assert!(hub
         .all()
         .iter()
-        .any(|request| request.path == "/v1/documents/space:general:memory"));
+        .any(|request| { request.path == "/v1/documents/space:general:memory?metadataOnly=true" }));
 
     let rejected_control = mcp
         .call(

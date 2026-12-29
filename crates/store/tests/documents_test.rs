@@ -169,6 +169,45 @@ async fn uninitialized_and_missing_spaces_have_distinct_results() {
 }
 
 #[tokio::test]
+async fn metadata_reads_preserve_revision_fields_without_loading_markdown() {
+    let store = HubStore::open_in_memory().unwrap();
+    let admin = Coordinator::admin();
+    create_space(&store, "ops").await;
+    store
+        .put_document(
+            "space:ops:board".into(),
+            request("# Private board body", 0),
+            admin.clone(),
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let metadata = store
+        .get_document_metadata("space:ops:board".into(), admin.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        metadata,
+        protocol::DocumentMetadata {
+            id: "space:ops:board".into(),
+            space_id: Some(SpaceId::new("ops")),
+            revision: 1,
+            updated_by: Some(DocumentAuthor::Admin),
+            updated_at_ms: Some(T0),
+        }
+    );
+    assert_eq!(
+        store
+            .get_document("space:ops:board".into(), admin)
+            .await
+            .unwrap()
+            .markdown,
+        "# Private board body"
+    );
+}
+
+#[tokio::test]
 async fn optimistic_locking_rejects_stale_writes_and_archives_prior_revisions() {
     let store = HubStore::open_in_memory().unwrap();
     let admin = Coordinator::admin();

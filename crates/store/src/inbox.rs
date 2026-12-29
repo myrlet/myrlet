@@ -5,8 +5,8 @@
 use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, CreateMessageRequest,
     HubEventEnvelope, InboxAnswer, InboxCursor, InboxMessage, InboxPage, InboxResponder,
-    InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, TaskControlReply, UpdateMessageRequest,
-    MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
+    InboxSummaryCursor, InboxSummaryPage, InboxTaskSummary, SpaceId, TaskControlReply,
+    UpdateMessageRequest, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT,
 };
 use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
 
@@ -148,6 +148,26 @@ const INBOX_SUMMARY_SQL: &str = "SELECT m.task_id, \
          HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
          ORDER BY m.task_id ASC LIMIT ?2";
 
+fn inbox_summary_sql(space_filter: bool) -> &'static str {
+    const SPACE_FILTERED: &str = "SELECT m.task_id, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NOT NULL \
+                                 AND a.message_id IS NULL \
+                                 AND m.withdrawn_at_ms IS NULL) AS pending_decision_count, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NULL \
+                                 AND m.read_at_ms IS NULL) AS unread_notice_count \
+         FROM messages m \
+         LEFT JOIN inbox_answers a ON a.message_id = m.id \
+         WHERE m.in_inbox = 1 AND m.task_id > COALESCE(?1, '') AND m.space_id = ?2 \
+         GROUP BY m.task_id \
+         HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
+         ORDER BY m.task_id ASC LIMIT ?3";
+    if space_filter {
+        SPACE_FILTERED
+    } else {
+        INBOX_SUMMARY_SQL
+    }
+}
+
 /// `EXPLAIN QUERY PLAN` for the per-Task Inbox summary.
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_inbox_summary(conn: &Connection) -> Result<Vec<String>, StoreError> {
@@ -161,14 +181,38 @@ pub(crate) fn summary(
     limit: usize,
     cursor: Option<InboxSummaryCursor>,
 ) -> Result<InboxSummaryPage, StoreError> {
+    summary_filtered(conn, caller, limit, cursor, None)
+}
+
+/// Space-filtered per-Task Inbox aggregation.
+pub(crate) fn summary_for_space(
+    conn: &Connection,
+    caller: &Coordinator,
+    limit: usize,
+    cursor: Option<InboxSummaryCursor>,
+    space_id: &SpaceId,
+) -> Result<InboxSummaryPage, StoreError> {
+    summary_filtered(conn, caller, limit, cursor, Some(space_id))
+}
+
+fn summary_filtered(
+    conn: &Connection,
+    caller: &Coordinator,
+    limit: usize,
+    cursor: Option<InboxSummaryCursor>,
+    space_id: Option<&SpaceId>,
+) -> Result<InboxSummaryPage, StoreError> {
     require_shared_reader(conn, caller)?;
     if !(1..=MAX_INBOX_SUMMARY_LIMIT).contains(&limit) {
         return Err(StoreError::invalid("invalid Inbox summary page size"));
     }
-    let mut stmt = conn.prepare(INBOX_SUMMARY_SQL)?;
+    let mut stmt = conn.prepare(inbox_summary_sql(space_id.is_some()))?;
     let after = cursor.map(|cursor| cursor.task_id.to_string());
     let mut tasks = Vec::new();
-    let mut rows = stmt.query(params![after, (limit + 1) as i64])?;
+    let mut rows = match space_id {
+        Some(space_id) => stmt.query(params![after, space_id.as_str(), (limit + 1) as i64])?,
+        None => stmt.query(params![after, (limit + 1) as i64])?,
+    };
     while let Some(row) = rows.next()? {
         let task_id: String = row.get(0)?;
         tasks.push(InboxTaskSummary {

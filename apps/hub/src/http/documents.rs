@@ -31,11 +31,17 @@ pub async fn get_document(
     State(state): State<HubState>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = document_reader(&state, &headers).await?;
     let id = ids::document_id(id)?;
+    let metadata_only = query::document_metadata_only(query)?;
     run_command_response(&state, async {
-        Ok(Json(state.store.get_document(id, caller).await?).into_response())
+        if metadata_only {
+            Ok(Json(state.store.get_document_metadata(id, caller).await?).into_response())
+        } else {
+            Ok(Json(state.store.get_document(id, caller).await?).into_response())
+        }
     })
     .await
 }

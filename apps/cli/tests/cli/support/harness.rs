@@ -93,6 +93,10 @@ pub(crate) struct Hub {
     pub(crate) task_links: Arc<Mutex<Option<Vec<Value>>>>,
     /// Usage injected into each Round returned by `GET /v1/tasks/:id/rounds` when set.
     pub(crate) round_usage: Arc<Mutex<Option<Value>>>,
+    /// Explicit Round rows returned by `GET /v1/tasks/:id/rounds` when set.
+    pub(crate) round_items: Arc<Mutex<Option<Vec<Value>>>>,
+    /// Override page size for `GET /v1/tasks/:id/rounds` when `round_items` is set.
+    pub(crate) round_page_size: Arc<Mutex<Option<usize>>>,
     /// Upcoming retryable `503` replies for `GET /v1/inbox` cursor (later-page) reads.
     pub(crate) inbox_page_failures: Arc<Mutex<usize>>,
 
@@ -460,6 +464,8 @@ pub(crate) fn router(hub: Hub) -> Router {
     let inbox_summary = Arc::clone(&hub.inbox_summary);
     let task_links = Arc::clone(&hub.task_links);
     let round_usage = Arc::clone(&hub.round_usage);
+    let round_items = Arc::clone(&hub.round_items);
+    let round_page_size = Arc::clone(&hub.round_page_size);
     let inbox_page_failures = Arc::clone(&hub.inbox_page_failures);
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
@@ -668,7 +674,10 @@ pub(crate) fn router(hub: Hub) -> Router {
         )
         .route(
             "/v1/documents/:id",
-            get(|axum::extract::Path(id): axum::extract::Path<String>| async move {
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>,
+                 axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>|
+                 async move {
                 let markdown = if id == "hub:memory" {
                     "# Hub memory\n"
                 } else {
@@ -677,11 +686,16 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let space_id = id
                     .strip_prefix("space:")
                     .and_then(|rest| rest.strip_suffix(":board").or_else(|| rest.strip_suffix(":memory")));
-                Json(json!({
-                    "id": id, "spaceId": space_id, "markdown": markdown,
-                    "revision": 2, "updatedBy": {"kind": "admin"}, "updatedAtMs": 20
-                }))
-            })
+                    let mut value = json!({
+                        "id": id, "spaceId": space_id, "markdown": markdown,
+                        "revision": 2, "updatedBy": {"kind": "admin"}, "updatedAtMs": 20
+                    });
+                    if query.get("metadataOnly").is_some_and(|value| value == "true") {
+                        value.as_object_mut().unwrap().remove("markdown");
+                    }
+                    Json(value)
+                },
+            )
             .put(
                 |axum::extract::Path(id): axum::extract::Path<String>,
                  Json(body): Json<Value>| async move {
@@ -969,10 +983,50 @@ pub(crate) fn router(hub: Hub) -> Router {
             "/v1/tasks/:id/rounds",
             get({
                 let round_usage = Arc::clone(&round_usage);
+                let round_items = Arc::clone(&round_items);
+                let round_page_size = Arc::clone(&round_page_size);
                 move |axum::extract::Path(id): axum::extract::Path<String>,
                       axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>| {
                     let round_usage = Arc::clone(&round_usage);
+                    let round_items = Arc::clone(&round_items);
+                    let round_page_size = Arc::clone(&round_page_size);
                     async move {
+                        if let Some(items) = round_items.lock().unwrap().clone() {
+                            let after = query
+                                .get("after")
+                                .and_then(|value| value.parse::<u64>().ok())
+                                .unwrap_or(0);
+                            let since = query
+                                .get("sinceMs")
+                                .and_then(|value| value.parse::<i64>().ok());
+                            let rounds: Vec<Value> = items
+                                .into_iter()
+                                .filter(|round| {
+                                    round["number"].as_u64().unwrap_or(0) > after
+                                        && since.is_none_or(|since| {
+                                            round["startedAtMs"].as_i64().unwrap_or_default() >= since
+                                        })
+                                })
+                                .collect();
+                            let size = round_page_size
+                                .lock()
+                                .unwrap()
+                                .or_else(|| {
+                                    query
+                                        .get("limit")
+                                        .and_then(|value| value.parse::<usize>().ok())
+                                })
+                                .unwrap_or(rounds.len().max(1));
+                            let end = size.max(1).min(rounds.len());
+                            let page = rounds[..end].to_vec();
+                            let next_after = (end < rounds.len())
+                                .then(|| page.last().map(|round| round["number"].clone()))
+                                .flatten();
+                            return Json(json!({
+                                "rounds": page,
+                                "nextAfter": next_after,
+                            }));
+                        }
                         let mut page = round_page();
                         page["rounds"][0]["taskId"] = json!(id);
                         page["rounds"][1]["taskId"] = json!(id);

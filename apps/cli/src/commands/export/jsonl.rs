@@ -128,16 +128,8 @@ impl ExportSink for JsonlSink<'_> {
         })
     }
 
-    fn task(&mut self, task: &TaskRecord, rounds: &[RoundSummary]) -> Result<(), CliError> {
+    fn task(&mut self, task: &TaskRecord) -> Result<(), CliError> {
         self.write_line(&TaskLine { kind: "task", task })?;
-        for round in rounds {
-            let line = encode_line(&RoundLine {
-                kind: "round",
-                task_id: &task.id,
-                round,
-            })?;
-            push_record(&mut self.rounds, self.output, &line)?;
-        }
         for link in &task.deliverable.links {
             let line = encode_line(&LinkLine {
                 kind: "link",
@@ -146,6 +138,22 @@ impl ExportSink for JsonlSink<'_> {
             })?;
             push_record(&mut self.links, self.output, &line)?;
         }
+        Ok(())
+    }
+
+    fn rounds(&mut self, task_id: &TaskId, rounds: &[RoundSummary]) -> Result<(), CliError> {
+        for round in rounds {
+            let line = encode_line(&RoundLine {
+                kind: "round",
+                task_id,
+                round,
+            })?;
+            push_record(&mut self.rounds, self.output, &line)?;
+        }
+        Ok(())
+    }
+
+    fn task_done(&mut self, _task: &TaskRecord) -> Result<(), CliError> {
         Ok(())
     }
 

@@ -6,6 +6,8 @@ mod documents;
 mod downloads;
 #[path = "client_test/events.rs"]
 mod events;
+#[path = "client_test/inbox.rs"]
+mod inbox;
 #[path = "client_test/tasks.rs"]
 mod tasks;
 #[path = "client_test/transport.rs"]

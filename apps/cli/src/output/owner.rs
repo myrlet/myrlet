@@ -175,12 +175,28 @@ pub fn owner_brief<W: Write>(out: &mut W, brief: &OwnerBrief) -> io::Result<()> 
         }
     }
     if brief.recent_owner_mentions.is_empty() {
-        writeln!(out, "RecentOwnerMentions: none")?;
+        if brief.recent_owner_mentions_truncated {
+            writeln!(
+                out,
+                "RecentOwnerMentions: none (truncated; nextCursor={})",
+                optional(brief.recent_owner_mentions_next_cursor.as_ref())
+            )?;
+        } else {
+            writeln!(out, "RecentOwnerMentions: none")?;
+        }
     } else {
+        let truncation = if brief.recent_owner_mentions_truncated {
+            format!(
+                " (truncated; nextCursor={})",
+                optional(brief.recent_owner_mentions_next_cursor.as_ref())
+            )
+        } else {
+            String::new()
+        };
         writeln!(
             out,
-            "RecentOwnerMentions: {}",
-            brief.recent_owner_mentions.len()
+            "RecentOwnerMentions: {}{truncation}",
+            brief.recent_owner_mentions.len(),
         )?;
         for mention in &brief.recent_owner_mentions {
             mention_line(out, mention)?;

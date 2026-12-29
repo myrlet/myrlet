@@ -170,7 +170,14 @@ async fn owner_brief_composes_existing_read_routes_in_json_and_human_modes() {
     );
     assert!(requests
         .iter()
-        .any(|request| request.path == "/v1/documents/space:ops:board"));
+        .any(|request| { request.path == "/v1/documents/space:ops:board?metadataOnly=true" }));
+    assert!(
+        requests
+            .iter()
+            .filter(|request| request.path.starts_with("/v1/documents/"))
+            .all(|request| request.path.contains("metadataOnly=true")),
+        "{requests:?}"
+    );
     assert!(requests
         .iter()
         .any(|request| request.path == "/v1/spaces/general/messages?limit=50"));
@@ -258,6 +265,72 @@ async fn owner_brief_bounds_multipage_inbox_history_and_continues_with_cursor() 
 }
 
 #[tokio::test]
+async fn owner_brief_bounds_multipage_mentions_and_continues_with_cursor() {
+    let hub = Hub::default();
+    *hub.chat_page_size.lock().unwrap() = Some(2);
+    *hub.chat_messages.lock().unwrap() = Some(
+        (0..25)
+            .map(|index| {
+                space_message(
+                    &format!("msg_{:032x}", 1000 + index),
+                    "general",
+                    &["owner"],
+                    1000 - index as i64,
+                    "@owner bounded mention",
+                )
+            })
+            .collect(),
+    );
+    let url = start(hub.clone()).await;
+
+    let (out, err) = ok(&["--json", "owner", "brief"], &url).await;
+    assert_eq!(err, "");
+    let first: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(first["recentOwnerMentions"].as_array().unwrap().len(), 20);
+    assert_eq!(first["recentOwnerMentionsTruncated"], true);
+    let cursor = first["recentOwnerMentionsNextCursor"]
+        .as_str()
+        .expect("mention continuation cursor")
+        .to_owned();
+    assert_eq!(
+        protocol::OwnerBriefMentionCursor::decode(&cursor)
+            .unwrap()
+            .before
+            .unwrap()
+            .id,
+        format!("msg_{:032x}", 1019)
+    );
+    assert!(
+        hub.all()
+            .iter()
+            .filter(|request| request.path.starts_with("/v1/documents/"))
+            .all(|request| request.path.ends_with("?metadataOnly=true")),
+        "the owner brief must not fetch document bodies"
+    );
+
+    let (out, err) = ok(
+        &[
+            "--json",
+            "owner",
+            "brief",
+            "--mentions-cursor",
+            cursor.as_str(),
+        ],
+        &url,
+    )
+    .await;
+    assert_eq!(err, "");
+    let rest: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(rest["recentOwnerMentions"].as_array().unwrap().len(), 5);
+    assert_eq!(rest["recentOwnerMentionsTruncated"], false);
+    assert!(rest["recentOwnerMentionsNextCursor"].is_null());
+    assert_eq!(
+        rest["recentOwnerMentions"][0]["id"],
+        format!("msg_{:032x}", 1020)
+    );
+}
+
+#[tokio::test]
 async fn owner_brief_grammar_rejects_missing_or_extra_words() {
     let hub = Hub::default();
     let url = start(hub).await;
@@ -266,6 +339,7 @@ async fn owner_brief_grammar_rejects_missing_or_extra_words() {
         vec!["owner", "brief", "extra"],
         vec!["owner", "unknown"],
         vec!["owner", "brief", "--inbox-cursor", "not-a-cursor"],
+        vec!["owner", "brief", "--mentions-cursor", "not-a-cursor"],
     ] {
         let (code, out, err) = ok_err(&argv, &url).await;
         assert_eq!(code, ExitCode::from(2u8), "{argv:?}: {err}");

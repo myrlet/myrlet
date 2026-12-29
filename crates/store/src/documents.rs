@@ -6,8 +6,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use protocol::{
-    Document, DocumentAuthor, DocumentRevision, DocumentRevisionListResponse, DocumentSlot,
-    PutDocumentRequest, SpaceId, WorkerId, DOCUMENT_ID_RULE, MAX_DOCUMENT_REVISIONS,
+    Document, DocumentAuthor, DocumentMetadata, DocumentRevision, DocumentRevisionListResponse,
+    DocumentSlot, PutDocumentRequest, SpaceId, WorkerId, DOCUMENT_ID_RULE, MAX_DOCUMENT_REVISIONS,
 };
 
 use crate::access::Coordinator;
@@ -32,6 +32,48 @@ pub fn get_document(
             updated_at_ms: None,
         }),
     }
+}
+
+/// Read revision metadata without loading the Document's Markdown body.
+pub fn get_document_metadata(
+    conn: &Connection,
+    caller: &Coordinator,
+    id: &str,
+) -> Result<DocumentMetadata, StoreError> {
+    caller.authenticate(conn)?;
+    let slot = parse_slot(id)?;
+    require_slot_target(conn, &slot)?;
+    let row = conn
+        .query_row(
+            "SELECT revision, updated_by_kind, updated_by_worker_id, updated_at_ms \
+             FROM documents WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((revision, kind, worker_id, updated_at_ms)) = row else {
+        return Ok(DocumentMetadata {
+            id: slot.id(),
+            space_id: slot.space_id().cloned(),
+            revision: 0,
+            updated_by: None,
+            updated_at_ms: None,
+        });
+    };
+    Ok(DocumentMetadata {
+        id: slot.id(),
+        space_id: slot.space_id().cloned(),
+        revision: revision_from_i64(revision)?,
+        updated_by: Some(author_from_columns(kind, worker_id)?),
+        updated_at_ms: Some(updated_at_ms),
+    })
 }
 
 pub fn put_document(

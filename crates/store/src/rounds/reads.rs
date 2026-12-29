@@ -72,13 +72,27 @@ pub(super) fn numbered_round_sql(extra_columns: &str) -> String {
     )
 }
 
+fn page_sql_with_since(since_filter: bool) -> String {
+    if since_filter {
+        format!(
+            "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
+             NULL AS progress_observed_at_ms, NULL AS result_text \
+             FROM task_rounds WHERE task_id = ?1 AND number > ?2 AND started_at_ms >= ?3 \
+             ORDER BY number ASC LIMIT ?4"
+        )
+    } else {
+        format!(
+            "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
+             NULL AS progress_observed_at_ms, NULL AS result_text \
+             FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
+             ORDER BY number ASC LIMIT ?3"
+        )
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn page_sql() -> String {
-    format!(
-        "SELECT {ROUND_SUMMARY_COLUMNS}, NULL AS progress_json, \
-         NULL AS progress_observed_at_ms, NULL AS result_text \
-         FROM task_rounds WHERE task_id = ?1 AND number > ?2 \
-         ORDER BY number ASC LIMIT ?3"
-    )
+    page_sql_with_since(false)
 }
 
 /// One ascending Round page after `after`, bounded by `limit` (1..=100).
@@ -88,17 +102,34 @@ pub fn read_rounds(
     after: Option<u32>,
     limit: usize,
 ) -> Result<RoundPage, StoreError> {
+    read_rounds_since(conn, task_id, after, limit, None)
+}
+
+/// One ascending Round page with an optional inclusive `startedAtMs` lower bound.
+pub fn read_rounds_since(
+    conn: &Connection,
+    task_id: &TaskId,
+    after: Option<u32>,
+    limit: usize,
+    since_ms: Option<i64>,
+) -> Result<RoundPage, StoreError> {
     let limit = limit.clamp(1, protocol::MAX_ROUNDS_LIMIT);
     let after = after.unwrap_or(0);
     let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
-    let mut stmt = conn.prepare(&page_sql())?;
-    let rows = stmt.query_map(
-        params![task_id.as_str(), i64::from(after), fetch],
-        round_row,
-    )?;
+    let mut stmt = conn.prepare(&page_sql_with_since(since_ms.is_some()))?;
+    let mut rows = match since_ms {
+        Some(since_ms) => stmt.query_map(
+            params![task_id.as_str(), i64::from(after), since_ms, fetch],
+            round_row,
+        )?,
+        None => stmt.query_map(
+            params![task_id.as_str(), i64::from(after), fetch],
+            round_row,
+        )?,
+    };
     let mut rounds = Vec::new();
     let mut more = false;
-    for row in rows {
+    for row in rows.by_ref() {
         if rounds.len() == limit {
             more = true;
             break;
@@ -197,16 +228,17 @@ mod tests {
     fn round_pages_and_report_lookups_seek_the_task_local_primary_key() {
         let conn = Connection::open_in_memory().unwrap();
         crate::schema::initialize(&conn, false).unwrap();
-        for (sql, bound) in [
-            (page_sql(), "number>?"),
-            (numbered_round_sql(""), "number=?"),
+        assert!(page_sql_with_since(true).contains("started_at_ms >= ?3"));
+        for (sql, predicate) in [
+            (page_sql(), "task_id=? AND number>?"),
+            (page_sql_with_since(true), "task_id=? AND number>?"),
+            (numbered_round_sql(""), "task_id=? AND number=?"),
         ] {
             let plan = crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {sql}"))
                 .unwrap()
                 .join("\n");
             assert!(
-                plan.contains("SEARCH task_rounds USING INDEX")
-                    && plan.contains(&format!("task_id=? AND {bound}")),
+                plan.contains("SEARCH task_rounds USING INDEX") && plan.contains(predicate),
                 "{plan}"
             );
             assert!(!plan.contains("TEMP B-TREE"), "{plan}");

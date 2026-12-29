@@ -30,6 +30,7 @@ struct MarkdownSink<'a> {
     exported_at_ms: i64,
     body: Spool,
     messages: Spool,
+    rounds_started: bool,
     inbox_started: bool,
 }
 
@@ -45,6 +46,7 @@ impl<'a> MarkdownSink<'a> {
             exported_at_ms: 0,
             body,
             messages,
+            rounds_started: false,
             inbox_started: false,
         })
     }
@@ -70,9 +72,46 @@ impl ExportSink for MarkdownSink<'_> {
         Ok(())
     }
 
-    fn task(&mut self, task: &TaskRecord, rounds: &[RoundSummary]) -> Result<(), CliError> {
+    fn task(&mut self, task: &TaskRecord) -> Result<(), CliError> {
         let mut out = String::new();
-        render_task(&mut out, task, rounds);
+        render_task_header(&mut out, task);
+        self.rounds_started = false;
+        self.push_body(out.as_bytes())
+    }
+
+    fn rounds(
+        &mut self,
+        _task_id: &protocol::TaskId,
+        rounds: &[RoundSummary],
+    ) -> Result<(), CliError> {
+        if rounds.is_empty() {
+            return Ok(());
+        }
+        let mut out = String::new();
+        if !self.rounds_started {
+            out.push_str("\n| Round | Started (ms) | Ended (ms) | Reason | Usage |\n");
+            out.push_str("| --- | --- | --- | --- | --- |\n");
+            self.rounds_started = true;
+        }
+        for round in rounds {
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} | {} |",
+                round.number,
+                round.started_at_ms,
+                round
+                    .ended_at_ms
+                    .map_or_else(|| "open".to_string(), |ended| ended.to_string()),
+                round.reason.map_or("open", |reason| reason.as_str()),
+                format_usage(round.usage.as_ref())
+            );
+        }
+        self.push_body(out.as_bytes())
+    }
+
+    fn task_done(&mut self, task: &TaskRecord) -> Result<(), CliError> {
+        let mut out = String::new();
+        render_task_tail(&mut out, task);
         self.push_body(out.as_bytes())
     }
 
@@ -158,7 +197,7 @@ impl ExportSink for MarkdownSink<'_> {
     }
 }
 
-fn render_task(out: &mut String, task: &TaskRecord, rounds: &[RoundSummary]) {
+fn render_task_header(out: &mut String, task: &TaskRecord) {
     let title = &task.task.title;
     let _ = writeln!(out, "\n### `{}` — {title}", task.id.as_str());
     let _ = writeln!(out, "- Status: `{}`", task.status.as_str());
@@ -173,37 +212,14 @@ fn render_task(out: &mut String, task: &TaskRecord, rounds: &[RoundSummary]) {
         task.rounds.observed, task.rounds.settled
     );
     let _ = writeln!(out, "- Usage: {}", format_usage(task.rounds.usage.as_ref()));
+}
 
-    render_rounds(out, rounds);
+fn render_task_tail(out: &mut String, task: &TaskRecord) {
     render_links(out, &task.deliverable.links);
 
     if let Some(result) = &task.deliverable.result {
         let _ = writeln!(out, "\nResult (SHA-256 `{}`):\n", result.sha256);
         let _ = writeln!(out, "{}", result.markdown);
-    }
-}
-
-fn render_rounds(out: &mut String, rounds: &[RoundSummary]) {
-    if rounds.is_empty() {
-        return;
-    }
-    let _ = writeln!(
-        out,
-        "\n| Round | Started (ms) | Ended (ms) | Reason | Usage |"
-    );
-    let _ = writeln!(out, "| --- | --- | --- | --- | --- |");
-    for round in rounds {
-        let _ = writeln!(
-            out,
-            "| {} | {} | {} | {} | {} |",
-            round.number,
-            round.started_at_ms,
-            round
-                .ended_at_ms
-                .map_or_else(|| "open".to_string(), |ended| ended.to_string()),
-            round.reason.map_or("open", |reason| reason.as_str()),
-            format_usage(round.usage.as_ref())
-        );
     }
 }
 
