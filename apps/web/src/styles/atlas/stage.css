@@ -55,7 +55,7 @@
   top: 0;
   left: 0;
   transform-origin: 0 0;
-  will-change: transform;
+  --edge-scale: max(.25, var(--atlas-zoom));
 }
 
 .atlas-world[data-animating="true"] { transition: transform var(--duration-base) var(--ease-settle); }
@@ -65,11 +65,11 @@
 .atlas-edge {
   fill: none;
   stroke-linecap: round;
-  opacity: 0.9;
-  transition: stroke var(--duration-fast) var(--ease-out), stroke-width var(--duration-fast) var(--ease-out),
-    opacity var(--duration-base) var(--ease-settle);
+  transition: stroke var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
 }
 
+.atlas-edge-label { pointer-events: none; }
+.atlas-stage[data-low-zoom] .atlas-edge-label { display: none; }
 .atlas-edge-label text {
   fill: var(--text-secondary);
   font-family: var(--font-mono);

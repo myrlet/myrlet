@@ -131,7 +131,7 @@ it("tracks off-center map grabs and canvas release without a second jump on clic
   const { stage, camera, getByRole, container } = board(Array.from({ length: 24 }, (_, i) => makeSnapshot(`node-${i}`)));
   fireEvent.click(container.querySelector(".atlas-scale")!);
   settleCamera();
-  fireEvent.click(getByRole("button", { name: "Minimap" }));
+  expect(getByRole("button", { name: "Minimap" }).getAttribute("aria-pressed")).toBe("true");
   const map = getByRole("button", { name: "Dependency graph map" });
   map.setPointerCapture = stage.setPointerCapture = vi.fn();
   stage.hasPointerCapture = () => false;
@@ -160,7 +160,7 @@ it("tracks off-center map grabs and canvas release without a second jump on clic
 
 it("does not snap a clipped viewport back to the board on the first map drag sample", () => {
   const { stage, camera, getByRole, container } = board();
-  wheel(stage, { deltaX: 410 });
+  wheel(stage, { deltaX: 510 });
   const start = camera();
   fireEvent.click(getByRole("button", { name: "Minimap" }));
   const map = getByRole("button", { name: "Dependency graph map" });
@@ -180,4 +180,74 @@ it("does not snap a clipped viewport back to the board on the first map drag sam
   fireEvent.keyDown(map, { key: "ArrowDown" });
   expect(camera().panX).toBeCloseTo(moved.panX);
   expect(camera().panY).toBeLessThan(moved.panY);
+});
+
+it("hands a pending card drag to two-finger zoom and resumes pan with the remaining finger", () => {
+  const { stage, camera } = board();
+  stage.setPointerCapture = vi.fn();
+  stage.hasPointerCapture = () => false;
+  const card = stage.querySelector<HTMLElement>(".atlas-node")!;
+  const before = card.style.transform;
+  const touch = (target: HTMLElement, type: string, pointerId: number, clientX: number) => {
+    const event = new MouseEvent(type, { clientX, clientY: 300, bubbles: true });
+    fireEvent(target, Object.assign(event, { pointerType: "touch", pointerId, isPrimary: pointerId === 1 }));
+  };
+  touch(card, "pointerdown", 1, 400);
+  touch(stage, "pointermove", 1, 420);
+  touch(stage, "pointerdown", 2, 620);
+  touch(stage, "pointermove", 2, 720);
+  expect(camera().scale).toBeCloseTo(1.5);
+  const zoomed = camera();
+  touch(stage, "pointerup", 1, 420);
+  touch(stage, "pointermove", 2, 745);
+  touch(stage, "pointerup", 2, 745);
+  expect(camera().panX).toBeCloseTo(zoomed.panX + 25);
+  expect(card.style.transform).toBe(before);
+});
+
+it("keeps both live and finished summaries legible without footers at overview zoom", () => {
+  const { stage } = board([makeSnapshot("first", { status: "finished" }), makeSnapshot("last", { status: "running",
+    dependencies: [{ taskId: "first", condition: "finished" }] })]);
+  let previous = 1;
+  for (const [scale, density] of [[.45, "compact"], [.6, "regular"], [1, "regular"], [1.3, "expanded"]] as const) {
+    wheel(stage, { ctrlKey: true, deltaY: -100 * Math.log(scale / previous) / Math.log(1.12) });
+    previous = scale;
+    expect(stage.querySelectorAll(`.atlas-node[data-density="${density}"]`)).toHaveLength(2);
+    expect(stage.querySelectorAll(".atlas-node .status-icon[viewBox='0 0 16 16']")).toHaveLength(2);
+    expect(stage.querySelectorAll(".atlas-node .triage-title")).toHaveLength(2);
+    expect(stage.querySelectorAll(".triage-footer")).toHaveLength(scale < .75 ? 0 : 2);
+  }
+});
+
+it("uses the same directed lineage for cards and edges, cancelling pending hover on Escape", () => {
+  const task = (id: string, from: string) => makeSnapshot(id, { dependencies: [{ taskId: from, condition: "finished" }] });
+  const { stage } = board([makeSnapshot("root"), task("a", "root"), task("b", "a"), task("c", "b"), task("peer", "root")]);
+  const source = stage.querySelector('[data-task-id="a"]')!;
+  fireEvent.pointerEnter(source);
+  fireEvent.keyDown(document, { key: "Escape" });
+  act(() => vi.advanceTimersByTime(80));
+  expect(stage.querySelector("[data-dimmed]")).toBeNull();
+  fireEvent.pointerEnter(source);
+  act(() => vi.advanceTimersByTime(80));
+  expect(stage.querySelectorAll(".atlas-edge[data-highlighted]")).toHaveLength(3);
+  expect(stage.querySelectorAll(".atlas-node[data-related]")).toHaveLength(3);
+  expect(stage.querySelector(".atlas-node[data-dimmed]")?.getAttribute("data-task-id")).toBe("peer");
+});
+
+it("reaches the reading stops using the camera bar, including a fully framed phone card", () => {
+  const { stage, camera, getByRole, container } = board();
+  Object.defineProperty(stage, "clientWidth", { configurable: true, value: 390 });
+  fireEvent.resize(window);
+  const zoomOut = getByRole("button", { name: "Zoom out" });
+  for (let i = 0; i < 6; i++) fireEvent.click(zoomOut);
+  expect(camera().scale).toBe(.45);
+  fireEvent.click(container.querySelector(".atlas-scale")!);
+  const zoomIn = getByRole("button", { name: "Zoom in" });
+  fireEvent.click(zoomIn);
+  fireEvent.click(zoomIn);
+  expect(camera().scale).toBe(1.3);
+  const node = stage.querySelector<HTMLElement>(".atlas-node")!;
+  expect(parseFloat(node.style.width) * camera().scale).toBeCloseTo(366);
+  const x = parseFloat(node.style.transform.split("(")[1]);
+  expect(x * camera().scale + camera().panX).toBeCloseTo(12);
 });

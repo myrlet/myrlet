@@ -9,30 +9,6 @@
   75% { transform: skewY(-4deg) translateX(-1.6px); }
 }
 
-/* A brief walk towards the existing arrowhead when inspecting a relation.
-   The arrow is always present and remains the source of direction. */
-.atlas-trail { display: none; }
-@media (prefers-reduced-motion: no-preference) {
-  @supports (offset-path: path("M0 0 L1 1")) {
-    .atlas-trail {
-      display: block;
-      color: var(--atlas-running-blue);
-      pointer-events: none;
-      offset-anchor: 0 0;
-      offset-rotate: auto;
-      animation: follow-edge calc(5 * var(--duration-base)) cubic-bezier(.35, 0, .3, 1) both;
-    }
-    .atlas-trail .ant-tripod { animation-iteration-count: 7; }
-    .workspace-view-layer[inert] .atlas-trail,
-    .workspace-root[data-hub-offline] .atlas-trail { display: none; }
-  }
-}
-@keyframes follow-edge {
-  from { offset-distance: max(12px, calc(100% - 98px)); opacity: 0; }
-  14%, 75% { opacity: 1; }
-  to { offset-distance: calc(100% - 14px); opacity: 0; }
-}
-
 /* The illustration only occupies spare space. Recovery stays immediately accessible. */
 .search-trail { display: none; color: var(--text-secondary); }
 @media (min-height: 520px) {

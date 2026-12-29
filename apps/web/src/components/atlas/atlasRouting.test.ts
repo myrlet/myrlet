@@ -47,3 +47,14 @@ it("checks tall obstacles above the gap and excludes cards touching either bound
   positions.set("upper", { x: 0, y: -27 });
   expect(computeAtlasEdges(tasks, positions)[0].sourceY).toBe(80);
 });
+
+it("splits incoming arrows in source order on the same side of a card", () => {
+  const target = makeSnapshot("gate", { dependencies: ["bottom", "top"].map(taskId => ({ taskId, condition: "finished" })) });
+  const tasks = [makeSnapshot("top"), makeSnapshot("bottom"), target];
+  const positions = new Map([["top", { x: 0, y: 0 }], ["bottom", { x: 0, y: 214 }], ["gate", { x: 384, y: 107 }]]);
+  const [bottom, top] = computeAtlasEdges(tasks, positions);
+  expect(bottom.targetX).toBe(top.targetX);
+  expect(bottom.targetY - top.targetY).toBe(32);
+  expect((bottom.targetY + top.targetY) / 2).toBe(107 + nodeHeightFor(target.status) / 2);
+  expect(bottom.path.endsWith(`${bottom.targetX} ${bottom.targetY}`)).toBe(true);
+});

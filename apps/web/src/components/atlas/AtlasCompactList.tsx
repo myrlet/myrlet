@@ -1,12 +1,5 @@
-/**
- * Narrow-stage Topology list.
- *
- * A stage too narrow for the spatial canvas (phones and split panes below
- * `NARROW_STAGE_WIDTH`) renders the same loaded Tasks as a compact, scrollable
- * list instead of shrinking the board to an unreadable sliver. Every row keeps
- * the card's selection and keyboard contract, and offers the relation entry the
- * canvas provides: it emphasizes the Task's directly connected rows in place.
- */
+/** Optional scrollable reading mode. Rows share selection and keyboard
+ * navigation with the canvas and can highlight direct relations in place. */
 
 import { WorkerMark } from "../workers/WorkerMark";
 import { GitFork, X } from "lucide-react";

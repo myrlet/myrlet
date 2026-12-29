@@ -6,7 +6,7 @@ import { memo, useMemo } from "react";
 import { ZoomIn, ZoomOut } from "lucide-react";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { CardPullRequests } from "../CardOutputs";
-import { TaskStatusIcon } from "../StatusBadge";
+import { TaskCardStatus, TaskStatusIcon } from "../StatusBadge";
 import { CardCopy, PriorityMark, TaskCard, taskCardAriaParts } from "../TaskCard";
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
 import { formatCount, slotLabel } from "../../format";
@@ -94,6 +94,7 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
   const finished = task.status === "finished";
   const facts = factsById.get(task.id);
   const failed = facts?.failed && facts.updatedAtMs >= task.updatedAtMs;
+  const outcomeLabel = failed ? "Failed" : "Finished";
   const outcome = failed ? "failed" : presentation.signal.tone === "blocked" ? "blocked" : finished ? "done" : undefined;
   const Zoom = props.onFit ? ZoomOut : ZoomIn;
   const zoom = props.onFit ?? (props.onZoom ? () => props.onZoom?.(task.id, x + resolvedWidth / 2, y + cardHeight / 2) : undefined);
@@ -144,11 +145,20 @@ function AtlasTaskNodeView(props: AtlasTaskNodeProps) {
 
   return (
     <div {...commonProps} ref={observe} inert={filteredOut || undefined}>
-      {finished ? <>
+      {props.summaryOnly && cardHeightProp === undefined ? <>
+        {open}
+        <div className="atlas-summary">
+          <TaskCardStatus state={finished && failed ? "failed" : task.status} stale={presentation.signal.tone === "stale"} />
+          <span className="triage-title" title={presentation.title}>{presentation.title}</span>
+        </div>
+      </> : finished ? <>
         <Tooltip label={<span className="atlas-outcome-tip">{accessibleParts.join(" · ")}</span>}>{open}</Tooltip>
         <div className="atlas-outcome-title">
-          <TaskStatusIcon status={failed ? "failed" : "finished"} size={15} label={failed ? "Failed" : "Finished"} />
-          <span className="triage-title"><PriorityMark priority={presentation.priority} />{failed && <strong>Failed · </strong>}{presentation.title}</span>
+          <span className="task-card-status" data-status={failed ? "failed" : "finished"}>
+            <TaskStatusIcon status={failed ? "failed" : "finished"} size={16} label={outcomeLabel} />
+            <span aria-hidden="true">{outcomeLabel}</span>
+          </span>
+          <span className="triage-title"><PriorityMark priority={presentation.priority} />{presentation.title}</span>
         </div>
         <div className="triage-footer atlas-outcome-footer">
           <CardCopy id={task.id} handle={presentation.handle} />

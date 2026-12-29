@@ -115,25 +115,26 @@ function routeEdge(
   sourceHeight: number,
   targetHeight: number,
   gutterLane: number | null,
-  cardWidth: number = NODE_WIDTH,
+  cardWidth: number,
+  port: number,
 ): RoutedEdge {
   if (Math.abs(source.x - target.x) < 40) {
     if (target.y > source.y && gutterLane === null) {
       const start = { x: source.x + cardWidth / 2, y: source.y + sourceHeight + 5 };
-      const end = { x: target.x + cardWidth / 2, y: target.y - 5 };
+      const end = { x: target.x + cardWidth / 2 + port, y: target.y - 5 };
       const lift = Math.max(24, (end.y - start.y) / 2);
       return cubicRoute(start, { x: start.x, y: start.y + lift }, { x: end.x, y: end.y - lift }, end);
     }
     const lane = gutterLane ?? 0;
     const start = { x: source.x + cardWidth + 5, y: source.y + sourceHeight / 2 };
-    const end = { x: target.x + cardWidth + 5, y: target.y + targetHeight / 2 };
+    const end = { x: target.x + cardWidth + 5, y: target.y + targetHeight / 2 + port };
     const bulge = Math.max(36, Math.min(92, 34 + lane * 14 + Math.abs(end.y - start.y) * 0.08));
     return cubicRoute(start, { x: start.x + bulge, y: start.y }, { x: end.x + bulge, y: end.y }, end);
   }
 
   const forward = target.x > source.x;
   const start = { x: forward ? source.x + cardWidth + 5 : source.x - 5, y: source.y + sourceHeight / 2 };
-  const end = { x: forward ? target.x - 5 : target.x + cardWidth + 5, y: target.y + targetHeight / 2 };
+  const end = { x: forward ? target.x - 5 : target.x + cardWidth + 5, y: target.y + targetHeight / 2 + port };
   const reach = Math.max(48, Math.abs(end.x - start.x) * 0.45);
   return cubicRoute(
     start,
@@ -219,7 +220,7 @@ export function computeAtlasEdges(
 
   // Cross-column dependencies between adjacent rows can follow their shared
   // gutter, including when another card in the upper row is taller.
-  function rowGutter(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number): RoutedEdge | null {
+  function rowGutter(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number, port: number): RoutedEdge | null {
     if (Math.abs(source.x - target.x) < cardWidth) return null;
     const down = source.y < target.y;
     const upper = down ? source : target;
@@ -228,7 +229,7 @@ export function computeAtlasEdges(
     if (upperBottom >= lower.y) return null;
 
     const sourceX = source.x + cardWidth / 2;
-    const targetX = target.x + cardWidth / 2;
+    const targetX = target.x + cardWidth / 2 + port;
     const left = Math.min(sourceX, targetX);
     const right = Math.max(sourceX, targetX);
     let ceiling = upperBottom;
@@ -256,12 +257,12 @@ export function computeAtlasEdges(
 
   // A link that skips a lane needs a clear horizontal corridor between
   // cards. Use the nearest open row gap, then turn in the two side gutters.
-  function crossLane(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number): RoutedEdge | null {
+  function crossLane(source: AtlasPosition, target: AtlasPosition, sourceHeight: number, targetHeight: number, port: number): RoutedEdge | null {
     if (target.x - source.x < 2 * cardWidth) return null;
     const sourceX = source.x + cardWidth + 5;
     const targetX = target.x - 5;
     const sourceY = source.y + sourceHeight / 2;
-    const targetY = target.y + targetHeight / 2;
+    const targetY = target.y + targetHeight / 2 + port;
     const cards = cardsByTop();
     const crosses = (x: number) => x < targetX && x + cardWidth > sourceX;
     let found = false;
@@ -291,6 +292,7 @@ export function computeAtlasEdges(
   }
 
   let gutterCount = 0;
+  const ports = new Map<string, { edge: AtlasEdge; route: (port: number) => RoutedEdge }[]>();
 
   const add = (kind: AtlasEdgeKind, sourceId: string, targetId: string): void => {
     if (sourceId === targetId) {
@@ -311,23 +313,22 @@ export function computeAtlasEdges(
       Math.abs(source.x - target.x) < 40 &&
       (target.y <= source.y || hasInterveningCard(sourceId, targetId, source, sourceHeight, target));
     const gutterLane = needsGutter ? gutterCount++ : null;
-    edges.push({
-      key,
-      kind,
-      sourceId,
-      targetId,
-      sourceStatus,
-      targetStatus,
-      ...((kind === "dependency" ? rowGutter(source, target, sourceHeight, targetHeight) : null)
-        ?? crossLane(source, target, sourceHeight, targetHeight)
-        ?? routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth)),
-    });
+    const route = (port: number) =>
+      (kind === "dependency" ? rowGutter(source, target, sourceHeight, targetHeight, port) : null)
+      ?? crossLane(source, target, sourceHeight, targetHeight, port)
+      ?? routeEdge(source, target, sourceHeight, targetHeight, gutterLane, cardWidth, port);
+    const edge = { key, kind, sourceId, targetId, sourceStatus, targetStatus, ...route(0) };
+    edges.push(edge);
+    const endpoint = `${edge.targetX},${edge.targetY}`;
+    const group = ports.get(endpoint) ?? [];
+    group.push({ edge, route });
+    ports.set(endpoint, group);
   };
 
   for (const task of tasks) {
-    if (!positions.has(task.id)) {
-      continue;
-    }
+    const position = positions.get(task.id);
+    if (!position) continue;
+    ports.clear();
     if (task.parentTaskId !== null) {
       add("parent", task.parentTaskId, task.id);
     }
@@ -336,6 +337,19 @@ export function computeAtlasEdges(
     }
     for (const dependency of task.dependencies) {
       add("dependency", dependency.taskId, task.id);
+    }
+    // Split coincident approaches symmetrically, ordered by the source on
+    // that axis. Crowded sides keep the shared, emphasis-aware arrowhead.
+    for (const group of ports.values()) {
+      if (group.length < 2) continue;
+      const first = group[0].edge;
+      const vertical = Math.abs(first.targetX - position.x - cardWidth / 2) < 1;
+      const span = vertical ? cardWidth : heightFor(task.status);
+      const step = Math.min(32, (span - 40) / (group.length - 1));
+      if (step < 24) continue;
+      const axis = vertical ? "sourceX" : "sourceY";
+      group.sort((a, b) => a.edge[axis] - b.edge[axis]);
+      group.forEach(({ edge, route }, i) => Object.assign(edge, route((i - (group.length - 1) / 2) * step)));
     }
   }
 

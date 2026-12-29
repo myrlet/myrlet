@@ -7,16 +7,18 @@
  * by the concern it belongs to.
  */
 
-import { useLayoutEffect, useState } from "react";
+import { useEffect } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 
 import { AtlasCardLayer } from "./AtlasCardLayer";
-import { AtlasEdgeLayer } from "./AtlasEdges";
+import { AtlasEdgeLayer, AtlasEdgeMarkers } from "./AtlasEdges";
 import type { AtlasCardMetrics } from "./atlasProjection";
 import { SUMMARY_THRESHOLD, type AtlasDensity } from "./atlasViewport";
 import { NODE_HEIGHT } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
+
+const ignoreHover = () => {};
 
 /** What the camera currently shows. */
 interface AtlasFrame {
@@ -28,6 +30,7 @@ interface AtlasFrame {
 /** Everything computed from Tasks, Workers, and persisted offsets. */
 interface AtlasModelView {
   readonly layout: AtlasLayout;
+  readonly width: number;
   readonly positions: ReadonlyMap<string, AtlasPosition>;
   readonly edges: readonly AtlasEdge[];
   readonly workerById: ReadonlyMap<string, WorkerRecord>;
@@ -35,9 +38,8 @@ interface AtlasModelView {
   readonly cardMetrics?: AtlasCardMetrics;
   /** Cards that match no active filter, muted in place (`dim` mode). */
   readonly filteredOutIds: ReadonlySet<string> | null;
-  /** The selected Task and its one-hop relations stay at full contrast. */
+  /** The selected Task and its lineage stay at full contrast. */
   readonly relationTaskIds: ReadonlySet<string>;
-  readonly selectedTaskId: string | null;
 }
 
 /** Hover, selection, and the highlighted relationship path. */
@@ -73,10 +75,7 @@ interface AtlasCanvasProps {
   /** World-space decoration drawn under the cards (group frames). */
   readonly overlays?: ReactNode;
   readonly children?: ReactNode;
-  /**
-   * A stage too narrow for the world renders this scrollable stand-in instead,
-   * keeping the measured host node (and its ResizeObserver) in place.
-   */
+  /** Optional reading mode shares the same measured host and camera. */
   readonly compactContent?: ReactNode;
 }
 
@@ -94,15 +93,14 @@ export function AtlasCanvas({
   const { view, panning, animating = false } = frame;
   const compact = compactContent !== undefined;
   const summaryOnly = view.scale < SUMMARY_THRESHOLD;
-  // Restoring focus after a modal should restore emphasis without replaying
-  // the trail. Only a fresh pointer or keyboard inspection starts a new walk.
-  const [traceEnabled, setTraceEnabled] = useState(true);
-  useLayoutEffect(() => {
-    if (focus.overlayOpen) setTraceEnabled(false);
-  }, [focus.overlayOpen]);
-  const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds, selectedTaskId } = model;
+  const suspendHover = focus.overlayOpen || panning || !!interaction.draggingTaskId;
+  const { onHover } = focus;
+  useEffect(() => {
+    if (suspendHover) onHover(null);
+  }, [suspendHover, onHover]);
+  const { layout, positions, edges, workerById, density, cardMetrics, filteredOutIds, relationTaskIds } = model;
   const tileHeight = (cardMetrics?.standardHeight ?? NODE_HEIGHT) * view.scale;
-  const tileSize = density !== "expanded" ? undefined : tileHeight >= 300 ? "large" : cardMetrics ? "medium" : undefined;
+  const tileSize = !cardMetrics || density !== "expanded" ? undefined : tileHeight >= 300 ? "large" : "medium";
   return (
     <section
       ref={stageRef}
@@ -113,6 +111,7 @@ export function AtlasCanvas({
       data-tiled={!!cardMetrics || undefined}
       data-low-zoom={summaryOnly || undefined}
       data-dense={view.scale < 0.62 || undefined}
+      data-overview={view.scale < .25 ? "fit" : view.scale < .4 ? "small" : undefined}
       onFocus={compact ? undefined : event => {
         const control = event.target;
         if (!control.matches(":focus-visible") || !event.currentTarget.contains(control)) return;
@@ -131,13 +130,7 @@ export function AtlasCanvas({
         if (Math.abs(dx) > 1 || Math.abs(dy) > 1) focus.onReveal(dx, dy);
       }}
       onBlur={() => focus.onKeyboardTask(null)}
-      onPointerMoveCapture={event => {
-        if (event.pointerType !== "touch") setTraceEnabled(true);
-        focus.onKeyboardTask(null);
-      }}
-      onKeyDownCapture={event => {
-        if (event.key === "Tab") setTraceEnabled(true);
-      }}
+      onPointerMoveCapture={() => focus.onKeyboardTask(null)}
       onPointerDown={compact ? undefined : interaction.onPointerDown}
       onPointerMove={compact ? undefined : interaction.onPointerMove}
       onPointerUp={compact ? undefined : (event) => interaction.onPointerUp(event, true)}
@@ -173,10 +166,10 @@ export function AtlasCanvas({
           }
         >
           {overlays}
-          <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph}
-            traceFrom={!traceEnabled || focus.overlayOpen || summaryOnly || panning || interaction.draggingTaskId
-              ? null : focus.hoveredTaskId ?? selectedTaskId} />
+          {edges.length > 0 && <AtlasEdgeMarkers scale={view.scale} />}
+          <AtlasEdgeLayer width={layout.width} height={layout.height} edges={edges} subgraph={focus.subgraph} />
           <AtlasCardLayer
+            width={model.width}
             summaryOnly={summaryOnly}
             nodes={layout.nodes}
             positions={positions}
@@ -186,13 +179,13 @@ export function AtlasCanvas({
             filteredOutIds={filteredOutIds}
             workerByWorkerId={workerById}
             relationTaskIds={relationTaskIds}
-            focusedTaskId={focus.hoveredTaskId ?? selectedTaskId}
+            focusedTaskId={focus.hoveredTaskId ?? focus.selectedTaskId}
             density={density}
             cardMetrics={cardMetrics}
             tileSize={tileSize}
             zoomedId={focus.zoomedId} onFit={focus.onFit}
             onZoom={focus.onZoom}
-            onHover={focus.onHover}
+            onHover={suspendHover ? ignoreHover : onHover}
             onSelectTask={focus.onSelectTask}
           />
         </div>

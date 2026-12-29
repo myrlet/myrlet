@@ -17,7 +17,6 @@ import {
   minimapScaleFor,
   worldPointFromMinimap,
 } from "./atlasViewport";
-import { taskStateMeta } from "../../format";
 import { NODE_WIDTH, nodeHeightFor } from "../workAtlasLayout";
 import type { AtlasFramingBounds, AtlasLayout, AtlasPosition } from "../workAtlasLayout";
 import { cardWidthFor, projectedCardHeight, type AtlasCardMetrics } from "./atlasProjection";
@@ -205,7 +204,6 @@ const MapMarkers = memo(function MapMarkers({ nodes, positions, bounds, minimapS
         className="atlas-minimap-node"
         data-filtered={filteredOutIds?.has(node.task.id) || undefined}
         data-current={node.task.id === selected || undefined}
-        data-tone={taskStateMeta(node.task.status).tone}
         aria-hidden="true"
         style={{
           position: "absolute",

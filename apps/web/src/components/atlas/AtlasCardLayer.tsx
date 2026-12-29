@@ -11,6 +11,7 @@ import type { AtlasDensity } from "./atlasViewport";
 import type { AtlasNode, AtlasPosition } from "../workAtlasLayout";
 
 interface AtlasCardLayerProps {
+  readonly width: number;
   readonly tileSize?: TileSize;
   readonly summaryOnly: boolean;
   readonly nodes: readonly AtlasNode[];
@@ -21,7 +22,7 @@ interface AtlasCardLayerProps {
   /** Dim-mode filter: cards outside it stay in place, muted. Null in hide mode. */
   readonly filteredOutIds: ReadonlySet<string> | null;
   readonly workerByWorkerId: ReadonlyMap<string, WorkerRecord>;
-  /** The selected Task's one-hop related ids from the global Snapshot. */
+  /** The same lineage used to paint the edges. */
   readonly relationTaskIds: ReadonlySet<string>;
   readonly focusedTaskId: string | null;
   readonly density: AtlasDensity;
@@ -34,7 +35,7 @@ interface AtlasCardLayerProps {
 }
 
 function AtlasCardLayerView({
-  nodes,
+  nodes, width,
   tileSize,
   summaryOnly,
   positions,
@@ -63,7 +64,7 @@ function AtlasCardLayerView({
             tileSize={tileSize}
             summaryOnly={summaryOnly}
             key={task.id} task={task} x={position.x} y={position.y}
-            cardWidth={cardMetrics && cardWidthFor(cardMetrics, task.id)}
+            cardWidth={cardMetrics ? cardWidthFor(cardMetrics, task.id) : width}
             cardHeight={cardMetrics ? projectedCardHeight(task.status, cardMetrics) : undefined}
             selected={task.id === selectedTaskId} hovered={task.id === hoveredTaskId}
             dragging={task.id === draggingTaskId} density={density}
@@ -71,7 +72,7 @@ function AtlasCardLayerView({
                the selection-focus dimming. */
             dimmed={
               (!cardMetrics || relationTaskIds.size > 1 || selectedTaskId !== null) &&
-              filteredOutIds === null &&
+              !filteredOutIds?.has(task.id) &&
               zoomedId !== task.id &&
               focusedTaskId !== null &&
               !relationTaskIds.has(task.id)

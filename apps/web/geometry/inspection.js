@@ -139,7 +139,7 @@ await flow('scope', 'location edgeCursor workerReset chatReset', async check => 
 
 await flow('filtered', 'mapFilter mapDrag', async check => {
   await load('board');
-  if (!compact) await btn('Minimap');
+  if (!compact) await ready('.atlas-minimap');
   await btn('Filter Tasks');
   await ready('.workspace-filter-popover');
   await click('.workspace-filter-popover button:has-text("Running")');

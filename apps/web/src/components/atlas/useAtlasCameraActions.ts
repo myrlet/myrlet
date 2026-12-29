@@ -1,7 +1,7 @@
 import { useCallback, useState, type RefObject } from "react";
 import type { AtlasView } from "../workAtlasLayout";
 import { cardWidthFor, type AtlasCardMetrics } from "./atlasProjection";
-import { MAX_SCALE, ZOOM_FACTOR, centerOnWorldPoint, type AtlasViewportSize } from "./atlasViewport";
+import { MAX_SCALE, stepZoom, centerOnWorldPoint, type AtlasViewportSize } from "./atlasViewport";
 import type { useAtlasViewport } from "./useAtlasViewport";
 
 export function useAtlasCameraActions(
@@ -24,8 +24,8 @@ export function useAtlasCameraActions(
     flyTo(x, y, scale);
   }, [flyTo, metrics, stageRef]);
 
-  const zoomIn = useCallback(() => zoomTo((scale) => scale * ZOOM_FACTOR), [zoomTo]);
-  const zoomOut = useCallback(() => zoomTo((scale) => scale / ZOOM_FACTOR), [zoomTo]);
+  const zoomIn = useCallback(() => zoomTo((scale) => stepZoom(scale, 1)), [zoomTo]);
+  const zoomOut = useCallback(() => zoomTo((scale) => stepZoom(scale, -1)), [zoomTo]);
 
   const panToWorldPoint = useCallback(
     (point: { x: number; y: number }) => {

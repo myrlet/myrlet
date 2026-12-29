@@ -8,6 +8,7 @@ import {
   MINIMAP_HEIGHT,
   MINIMAP_PADDING,
   MINIMAP_WIDTH,
+  extendsBeyondView,
   fitWholeAtlas,
   initialAtlasView,
   minimapPointFor,
@@ -139,4 +140,13 @@ describe("minimap math at high zoom", () => {
     expect(rect.left + rect.width).toBeLessThanOrEqual(MINIMAP_WIDTH - MINIMAP_PADDING);
     expect(rect.top + rect.height).toBeLessThanOrEqual(MINIMAP_HEIGHT - MINIMAP_PADDING);
   });
+});
+
+it("offers the map only when the full graph exceeds a visible edge", () => {
+  const bounds = { minX: -120, minY: 20, width: 720, height: 320 };
+  const view = { x: -120, y: 20, width: 720, height: 320 };
+  expect(extendsBeyondView(bounds, view)).toBe(false);
+  for (const delta of [{ x: -119 }, { y: 21 }, { width: 719 }, { height: 319 }]) {
+    expect(extendsBeyondView(bounds, { ...view, ...delta })).toBe(true);
+  }
 });

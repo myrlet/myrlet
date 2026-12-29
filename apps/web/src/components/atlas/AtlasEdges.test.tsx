@@ -7,7 +7,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AtlasEdge } from "../workAtlasLayout";
-import { AtlasEdgeLayer } from "./AtlasEdges";
+import { AtlasEdgeLayer, AtlasEdgeMarkers } from "./AtlasEdges";
 
 afterEach(cleanup);
 
@@ -54,7 +54,13 @@ describe("AtlasEdgeLayer emphasis", () => {
     expect(container.querySelectorAll(".atlas-port-dot")).toHaveLength(1);
     expect(container.querySelectorAll("[marker-end]")).toHaveLength(1);
     expect(container.querySelector("[marker-end]")?.parentElement).toBe(edgePaths(container)[1].parentElement);
-    expect(container.querySelector("marker")?.getAttribute("markerUnits")).toBe("userSpaceOnUse");
+  });
+
+  it.each([.45, 1, 1.3])("keeps the arrow box at ten screen pixels at scale %s", scale => {
+    const { container } = render(<AtlasEdgeMarkers scale={scale} />);
+    const marker = container.querySelector("marker")!;
+    expect(marker.getAttribute("markerUnits")).toBe("userSpaceOnUse");
+    expect(Number(marker.getAttribute("markerWidth")) * scale).toBeCloseTo(10);
   });
 
   it("emphasizes the selected lineage and recedes unrelated edges", () => {
