@@ -330,3 +330,63 @@ async fn a_long_replay_revalidates_authority_between_frames() {
         "the replay safety tick must stop a revoked reader between frames"
     );
 }
+
+/// A downgrade that lands while a resumable stream is replaying must end the
+/// stream before its next privileged frame, rather than redrawing stale state.
+#[tokio::test]
+async fn a_downgrade_during_resume_stops_before_the_next_privileged_frame() {
+    let (state, worker_id) = test_state();
+    let auth = owner(&state, &worker_id).await;
+
+    state.publish_event(Some(protocol::HubEventEnvelope {
+        kind: "task.updated".into(),
+        created_at_ms: 1,
+        payload: serde_json::json!({}),
+    }));
+    state.publish_event(Some(protocol::HubEventEnvelope {
+        kind: "worker.updated".into(),
+        created_at_ms: 2,
+        payload: serde_json::json!({ "workerId": worker_id }),
+    }));
+    state.publish_event(Some(protocol::HubEventEnvelope {
+        kind: "task.updated".into(),
+        created_at_ms: 3,
+        payload: serde_json::json!({}),
+    }));
+
+    let stream = event_stream(
+        state.clone(),
+        auth,
+        Duration::from_secs(60),
+        StreamStart::Resume(state.events.resume(0, None)),
+    );
+    tokio::pin!(stream);
+    let first = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("the initial replay yields promptly");
+    assert!(first.is_some(), "the authorized prefix is delivered");
+
+    // Demote after the first replayed frame but before the trust signal in the
+    // same batch. The trust signal forces reauthorization before the later
+    // privileged frame can be emitted.
+    state
+        .store
+        .update_worker_attributes(
+            worker_id,
+            WorkerUpdateRequest {
+                permission_tier: Some(PermissionTier::Worker),
+                ..Default::default()
+            },
+            4,
+        )
+        .await
+        .unwrap();
+
+    let ended = tokio::time::timeout(Duration::from_secs(2), stream.next())
+        .await
+        .expect("the replay stops promptly after the downgrade");
+    assert!(
+        ended.is_none(),
+        "a downgraded replay must not redraw the remaining privileged frames"
+    );
+}

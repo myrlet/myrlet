@@ -491,6 +491,74 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(control.snapshot.mock.calls.length).toBe(reads);
   });
 
+  it("clears the privileged snapshot when revocation is discovered during resync", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    expect(result.current.snapshot?.generatedAtMs).toBe(1);
+    expect(result.current.adminAuthorization).toBe("confirmed");
+    const streamSignal = control.openEvents.mock.calls[0][1] as AbortSignal;
+
+    control.snapshot.mockClear().mockRejectedValueOnce(
+      new HubApiError(401, "Unauthorized", "the session was revoked"),
+    );
+    control.settings.mockClear();
+
+    await act(async () => {
+      streamHandlers?.onEvent({
+        ...envelope(13, "resyncRequired"),
+        payload: { resyncRequired: true, reason: "evicted" },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The resync read is rejected before any replacement Snapshot can be
+    // applied, and the now-unauthorized stream is not kept active.
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).not.toHaveBeenCalled();
+    expect(streamSignal.aborted).toBe(true);
+    expect(result.current.session).toBeNull();
+    expect(result.current.snapshot).toBeNull();
+    expect(result.current.tasks).toEqual([]);
+    expect(result.current.workers).toEqual([]);
+    expect(result.current.adminAuthorization).toBe("unknown");
+    expect(result.current.connection).toBe("disconnected");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("removes Admin-only authority when resync discovers a downgraded session", async () => {
+    const { result } = renderHook(() => useHub());
+    await connect(result);
+    expect(result.current.adminAuthorization).toBe("confirmed");
+    expect(result.current.settings).not.toBeNull();
+
+    control.snapshot.mockClear().mockResolvedValueOnce(snapshot(2));
+    control.settings.mockClear().mockRejectedValueOnce(
+      new HubApiError(403, "Forbidden", "Admin authority is required"),
+    );
+
+    await act(async () => {
+      streamHandlers?.onEvent({
+        ...envelope(14, "resyncRequired"),
+        payload: { resyncRequired: true, reason: "epochMismatch" },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(control.snapshot).toHaveBeenCalledTimes(1);
+    expect(control.settings).toHaveBeenCalledTimes(1);
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
+    expect(result.current.adminAuthorization).toBe("denied");
+    expect(result.current.settings).toBeNull();
+  });
+
   it("backs off instead of looping when the retry also fails", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
