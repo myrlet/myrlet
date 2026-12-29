@@ -14,7 +14,7 @@
 //!
 //! Neither shares a mutex with the other or with unrelated Task state.
 //!
-//! Local configuration is immutable for the lifetime of the process.
+//! Reload swaps settings for new claims while live Tasks retain their adapters.
 //!
 //! `RuntimeCore` methods live beside their concern under `runtime/`: session, claims,
 //! reports, progress, results, recovery, maintenance, cancel, control, shutdown, local,
@@ -75,9 +75,6 @@ const REPORT_POLL: Duration = Duration::from_millis(500);
 const PROGRESS_FALLBACK_POLL: Duration = Duration::from_secs(2);
 
 /// Owns one Worker's configuration, credentials, adapters, and reporting tasks.
-///
-/// The handle is cloneable so an observer (tests, or a future local status surface) can
-/// inspect the same runtime the run loop owns without a second copy.
 pub struct WorkerRuntime {
     core: Arc<RuntimeCore>,
 }
@@ -185,10 +182,7 @@ impl WorkerRuntime {
         critical.spawn(self.core.clone().run_maintenance());
         critical.spawn(self.core.clone().run_archives());
         // Resource metrics have their own task and never join the Task report loop.
-        let metric_task = tokio::spawn({
-            let core = Arc::clone(&self.core);
-            async move { core.run_metrics().await }
-        });
+        let metric_task = tokio::spawn(self.core.clone().run_metrics());
         let socket_path = self.core.home.worker_control_socket();
         // The control socket is part of the Worker's fail-closed surface: a bind or chmod
         // failure must stop the Worker rather than leave it running without its private
@@ -198,14 +192,8 @@ impl WorkerRuntime {
             let core = Arc::clone(&self.core);
             async move { local::serve(core, &control_socket).await }
         });
-        let drain_signal = tokio::spawn({
-            let core = Arc::clone(&self.core);
-            async move { core.watch_drain_signal().await }
-        });
-        let reload_signal = tokio::spawn({
-            let core = Arc::clone(&self.core);
-            async move { core.watch_reload_signal().await }
-        });
+        let drain_signal = tokio::spawn(self.core.clone().watch_drain_signal());
+        let reload_signal = tokio::spawn(self.core.clone().watch_reload_signal());
         Arc::clone(&self.core).recover().await;
         let mut control_finished = false;
         let result = tokio::select! {
@@ -214,10 +202,7 @@ impl WorkerRuntime {
             served = &mut control => {
                 // The control task already completed; polling its handle again panics.
                 control_finished = true;
-                match served {
-                    Ok(result) => result,
-                    Err(error) => Err(RuntimeError::CriticalTask(error.to_string())),
-                }
+                served.unwrap_or_else(|error| Err(RuntimeError::CriticalTask(error.to_string())))
             }
         };
         self.core.begin_drain();
@@ -239,22 +224,7 @@ impl WorkerRuntime {
         if !control_finished {
             let _ = control.await;
         }
-        // Detach every live driver and its lifecycle pump without signalling the preserved
-        // shim/Harness processes, so no task keeps this runtime's `Arc`/instance lock alive.
-        self.core.registry.abort_live_drivers();
-        let pumps: Vec<_> = self
-            .core
-            .lifecycle_tasks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .drain(..)
-            .collect();
-        for pump in &pumps {
-            pump.abort();
-        }
-        for pump in pumps {
-            let _ = pump.await;
-        }
+        self.core.detach_drivers().await;
         // The local control surface is closed with the process; remove its socket so a
         // stopped Worker is not left advertising a dead local channel.
         let _ = protocol::remove_stale_socket(&socket_path);
@@ -265,13 +235,7 @@ impl WorkerRuntime {
     /// Supply an adapter before starting the runtime.
     #[doc(hidden)]
     pub fn install_adapter(&mut self, kind: ExecutorKind, adapter: Arc<dyn ExecutorAdapter>) {
-        Arc::get_mut(&mut self.core)
-            .expect("adapter installation precedes run")
-            .settings
-            .get_mut()
-            .unwrap_or_else(|error| error.into_inner())
-            .adapters
-            .insert(ExecutorKey { kind, name: None }, adapter);
+        self.install_named_adapter(kind, None, adapter);
     }
 
     /// Supply an adapter for one named ACP Executor instance before starting the runtime.
@@ -304,40 +268,47 @@ impl WorkerRuntime {
 /// pending so the process keeps running until an operator intervenes.
 pub async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
-    {
+    let result = {
         use tokio::signal::unix::{signal, SignalKind};
         match (
             signal(SignalKind::terminate()),
             signal(SignalKind::interrupt()),
         ) {
-            (Ok(mut terminate), Ok(mut interrupt)) => {
-                tokio::select! {
-                    _ = terminate.recv() => {}
-                    _ = interrupt.recv() => {}
-                }
-            }
-            (Err(error), _) | (_, Err(error)) => {
-                tracing::error!(
-                    %error,
-                    "shutdown signal registration failed; the Worker keeps running"
-                );
-                std::future::pending::<()>().await;
-            }
+            (Ok(mut terminate), Ok(mut interrupt)) => tokio::select! {
+                _ = terminate.recv() => Ok(()),
+                _ = interrupt.recv() => Ok(()),
+            },
+            (Err(error), _) | (_, Err(error)) => Err(error),
         }
-    }
+    };
     #[cfg(not(unix))]
-    {
-        if let Err(error) = tokio::signal::ctrl_c().await {
-            tracing::error!(
-                %error,
-                "shutdown signal registration failed; the Worker keeps running"
-            );
-            std::future::pending::<()>().await;
-        }
+    let result = tokio::signal::ctrl_c().await;
+
+    if let Err(error) = result {
+        tracing::error!(%error, "shutdown signal registration failed; the Worker keeps running");
+        std::future::pending::<()>().await;
     }
 }
 
 impl RuntimeCore {
+    async fn detach_drivers(&self) {
+        // Detach every live driver and its lifecycle pump without signalling the preserved
+        // shim/Harness processes, so no task keeps this runtime's `Arc`/instance lock alive.
+        self.registry.abort_live_drivers();
+        let pumps: Vec<_> = self
+            .lifecycle_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+            .collect();
+        for pump in &pumps {
+            pump.abort();
+        }
+        for pump in pumps {
+            let _ = pump.await;
+        }
+    }
+
     fn read_settings(&self) -> std::sync::RwLockReadGuard<'_, RuntimeSettings> {
         self.settings
             .read()
@@ -432,10 +403,7 @@ impl RuntimeCore {
         shutdown: &mut watch::Receiver<bool>,
     ) -> Result<(), RuntimeError> {
         let mut backoff = Backoff::new();
-        loop {
-            if *shutdown.borrow() {
-                return Ok(());
-            }
+        while !*shutdown.borrow() {
             match self.session(shutdown).await {
                 Ok(session::Outcome::Shutdown) => return Ok(()),
                 Ok(session::Outcome::Lost) => backoff.reset(),
@@ -448,14 +416,16 @@ impl RuntimeCore {
                 Err(error) => tracing::warn!(%error, "worker session ended with an error"),
             }
             self.session.clear_connection();
-            let closed = tokio::select! {
-                () = tokio::time::sleep(backoff.next_delay()) => false,
-                changed = shutdown.changed() => changed.is_err(),
-            };
-            if closed || *shutdown.borrow() {
-                return Ok(());
+            tokio::select! {
+                () = tokio::time::sleep(backoff.next_delay()) => {}
+                changed = shutdown.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                }
             }
         }
+        Ok(())
     }
 }
 

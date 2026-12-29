@@ -1,11 +1,11 @@
 //! The in-memory Task index and its write-through operations.
 
-use super::filesystem::{canonical_task_dir, load_record, verify_staging_paths, TASK_RECORD};
+use super::filesystem;
 use super::LocalTaskRecord;
-use protocol::{ensure_private_dir, verify_private_dir, write_private_file_atomic, PathError};
+use protocol::{ensure_private_dir, verify_private_dir, PathError};
 use protocol::{ExecutionRef, SlotId, TaskId};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError, RwLock};
 
 /// Both indexes change only after the durable write succeeds.
@@ -16,6 +16,10 @@ struct Index {
     archives: BTreeSet<TaskId>,
 }
 impl Index {
+    fn work_records(&self) -> impl Iterator<Item = &LocalTaskRecord> {
+        self.work.iter().filter_map(|id| self.records.get(id))
+    }
+
     fn insert(&mut self, record: LocalTaskRecord) {
         if record.settled() {
             self.work.remove(&record.task_id);
@@ -66,17 +70,13 @@ impl TaskStore {
     pub fn open(tasks_dir: PathBuf) -> Result<Self, StoreError> {
         ensure_private_dir(&tasks_dir)?;
         let mut index = Index::default();
-        for entry in std::fs::read_dir(&tasks_dir).map_err(|source| StoreError::Io {
+        let io_error = |source| StoreError::Io {
             path: tasks_dir.clone(),
             source,
-        })? {
-            let dir = entry
-                .map_err(|source| StoreError::Io {
-                    path: tasks_dir.clone(),
-                    source,
-                })?
-                .path();
-            if let Some(record) = load_record(&tasks_dir, &dir)? {
+        };
+        for entry in std::fs::read_dir(&tasks_dir).map_err(io_error)? {
+            let dir = entry.map_err(io_error)?.path();
+            if let Some(record) = filesystem::load_record(&tasks_dir, &dir)? {
                 index.insert(record);
             }
         }
@@ -174,8 +174,7 @@ impl TaskStore {
         if self.read().records.contains_key(&record.task_id) {
             return Ok(false);
         }
-        self.write(&record)?;
-        self.write_guard().insert(record);
+        self.commit(record)?;
         Ok(true)
     }
 
@@ -211,18 +210,14 @@ impl TaskStore {
             ensure_private_dir(&paths.rounds_dir())?;
             ensure_private_dir(&paths.round_dir(round.number))?;
         }
-        self.write(&next)?;
-        self.write_guard().insert(next.clone());
+        self.commit(next.clone())?;
         Ok(Some(next))
     }
 
     /// Slots still occupied by local handling.
     pub fn occupied_slots(&self) -> Vec<SlotId> {
-        let index = self.read();
-        index
-            .work
-            .iter()
-            .filter_map(|id| index.records.get(id))
+        self.read()
+            .work_records()
             .filter(|record| record.occupies_slot())
             .map(|record| record.slot_id.clone())
             .collect()
@@ -230,11 +225,8 @@ impl TaskStore {
 
     /// Task IDs still bound to this Worker (no acknowledged Finish), for `worker.hello`.
     pub fn retained_task_ids(&self) -> Vec<TaskId> {
-        let index = self.read();
-        index
-            .work
-            .iter()
-            .filter_map(|id| index.records.get(id))
+        self.read()
+            .work_records()
             .filter(|record| !record.finish_acked())
             .map(|record| record.task_id.clone())
             .collect()
@@ -253,38 +245,8 @@ impl TaskStore {
         // are Hub-owned, and the local `artifacts/` staging area is already proven empty.
         let _serial = self.write_serial();
         let dir = self.tasks_dir.join(task_id.as_str());
-        // Re-verify the exact canonical entry immediately before removal: a symlinked,
-        // non-directory, or over-permissive path is never traversed or `remove_dir_all`-ed.
-        match std::fs::symlink_metadata(&dir) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(StoreError::UnsafeTaskDir {
-                    path: dir,
-                    reason: "refusing to prune a symlinked Task directory".to_string(),
-                });
-            }
-            Ok(metadata) if !metadata.is_dir() => {
-                return Err(StoreError::UnsafeTaskDir {
-                    path: dir,
-                    reason: "refusing to prune a non-directory Task entry".to_string(),
-                });
-            }
-            Ok(_) => verify_private_dir(&dir).map_err(|error| StoreError::UnsafeTaskDir {
-                path: dir.clone(),
-                reason: error.to_string(),
-            })?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(StoreError::Io { path: dir, source }),
-        }
-        // Staged Artifact bytes live under `<task_dir>/artifacts/` until the Hub confirms
-        // them. Removing the directory would discard a pending upload, so defer cleanup
-        // (without dropping the record) while any staged entry remains.
-        if !artifact_staging_is_empty(&dir)? {
+        if !filesystem::remove_task_dir(dir)? {
             return Ok(false);
-        }
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(StoreError::Io { path: dir, source }),
         }
         let mut index = self.write_guard();
         index.work.remove(task_id);
@@ -294,72 +256,10 @@ impl TaskStore {
 
     /// Reconcile local Artifact staging after a restart.
     ///
-    /// A confirmed Artifact's staged copy is released; it is no longer owed. Every other
-    /// staging entry is left in place: an unreferenced file or a pending intent whose copy
-    /// is missing is handled conservatively, and a non-empty `artifacts/` directory defers
-    /// Task-directory cleanup. The Hub sync decides whether a pending intent is confirmed.
+    /// Validate referenced copies before releasing confirmed and abandoned staging files.
     pub fn reconcile_deliverables(&self) -> Result<(), StoreError> {
         for record in self.load_all() {
-            let dir = super::TaskPaths::new(&record.task_dir).artifacts_dir();
-            match std::fs::symlink_metadata(&dir) {
-                Ok(metadata) if metadata.file_type().is_symlink() => {
-                    return Err(StoreError::UnsafeTaskDir {
-                        path: dir,
-                        reason: "refusing to use a symlinked Artifact staging directory"
-                            .to_string(),
-                    });
-                }
-                Ok(metadata) if !metadata.is_dir() => {
-                    return Err(StoreError::UnsafeTaskDir {
-                        path: dir,
-                        reason: "Artifact staging entry is not a directory".to_string(),
-                    });
-                }
-                Ok(_) => verify_private_dir(&dir)?,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(source) => return Err(StoreError::Io { path: dir, source }),
-            }
-
-            // Check every referenced entry before removing anything in this directory.
-            // A missing copy is still reconciled with the Hub, never treated as confirmed.
-            for artifact in &record.deliverable_artifacts {
-                protocol::verify_private_file(&artifact.staged_path)?;
-            }
-
-            // A completed task.json write is the sole publication boundary. Only
-            // exclusively created staging names can be reaped after interruption.
-            for item in std::fs::read_dir(&dir)
-                .map_err(|source| StoreError::Io {
-                    path: dir.clone(),
-                    source,
-                })?
-                .flatten()
-            {
-                let name = item.file_name();
-                let owned = name
-                    .to_str()
-                    .and_then(|s| s.strip_prefix(".staging-art_"))
-                    .is_some_and(|s| {
-                        s.len() == 32
-                            && s.bytes()
-                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-                    });
-                if owned
-                    && !record
-                        .deliverable_artifacts
-                        .iter()
-                        .any(|a| a.staged_path == item.path())
-                    && protocol::verify_private_file(&item.path()).is_ok()
-                {
-                    let _ = std::fs::remove_file(item.path());
-                }
-            }
-            for artifact in &record.deliverable_artifacts {
-                if artifact.confirmed {
-                    // The Hub already holds verified bytes; the staged copy is releasable.
-                    let _ = std::fs::remove_file(&artifact.staged_path);
-                }
-            }
+            filesystem::reconcile_staging(&record)?;
         }
         Ok(())
     }
@@ -384,72 +284,11 @@ impl TaskStore {
         self.writes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Persist one record atomically under its Task directory (`0600` file, `0700` dir).
-    fn write(&self, record: &LocalTaskRecord) -> Result<(), StoreError> {
-        // A record may never carry a `taskDir` that differs from its canonical private
-        // directory; a recovered record is re-validated before it can be written back.
-        let expected = canonical_task_dir(&self.tasks_dir, &record.task_id)?;
-        if record.task_dir != expected {
-            return Err(StoreError::TaskDirMismatch {
-                task_id: record.task_id.clone(),
-                found: record.task_dir.clone(),
-                expected,
-            });
-        }
-        // Re-verify the exact directory entry before writing, so a swapped symlink or a
-        // widened mode fails closed rather than receiving a write.
-        verify_private_dir(&record.task_dir)?;
-        verify_staging_paths(record)?;
-        let path = record.task_dir.join(TASK_RECORD);
-        let bytes = serde_json::to_vec(record).map_err(|source| StoreError::Record {
-            path: path.clone(),
-            source,
-        })?;
-        write_private_file_atomic(&path, &bytes)?;
+    /// Call under the writer mutex. Publish only after the atomic write and sync succeed.
+    fn commit(&self, record: LocalTaskRecord) -> Result<(), StoreError> {
+        filesystem::write_record(&self.tasks_dir, &record)?;
+        self.write_guard().insert(record);
         Ok(())
-    }
-}
-
-/// Whether the Task's Artifact staging directory is absent or empty.
-///
-/// Staged bytes stay under the Task directory until the Hub confirms them, so a non-empty
-/// staging directory means a pending upload and cleanup must be deferred. The staging entry
-/// is validated like any other private directory: a symlink, a non-directory, or a widened
-/// mode fails closed instead of being traversed.
-fn artifact_staging_is_empty(task_dir: &Path) -> Result<bool, StoreError> {
-    let staging = task_dir.join("artifacts");
-    match std::fs::symlink_metadata(&staging) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err(StoreError::UnsafeTaskDir {
-            path: staging,
-            reason: "refusing to traverse a symlinked Artifact staging directory".to_string(),
-        }),
-        Ok(metadata) if !metadata.is_dir() => Err(StoreError::UnsafeTaskDir {
-            path: staging,
-            reason: "Artifact staging path is not a directory".to_string(),
-        }),
-        Ok(_) => {
-            verify_private_dir(&staging).map_err(|error| StoreError::UnsafeTaskDir {
-                path: staging.clone(),
-                reason: error.to_string(),
-            })?;
-            let mut entries = std::fs::read_dir(&staging).map_err(|source| StoreError::Io {
-                path: staging.clone(),
-                source,
-            })?;
-            match entries.next() {
-                None => Ok(true),
-                Some(Ok(_)) => Ok(false),
-                Some(Err(source)) => Err(StoreError::Io {
-                    path: staging,
-                    source,
-                }),
-            }
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
-        Err(source) => Err(StoreError::Io {
-            path: staging,
-            source,
-        }),
     }
 }
 
@@ -495,6 +334,7 @@ pub enum StoreError {
 
 #[cfg(test)]
 mod tests {
+    use super::filesystem::TASK_RECORD;
     use super::*;
     use crate::task_store::LocalTaskRecord;
     use protocol::{ClaimContextSnapshot, ExecutorKind, SpaceId, WorkerId};

@@ -43,6 +43,29 @@ fn record_with_kind(task: &str, kind: ExecutorKind) -> LocalTaskRecord {
 }
 
 #[test]
+fn failed_write_keeps_work_and_recovery_at_the_last_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, id, dir) = store(&temp);
+    let before = store.get(&id).unwrap();
+    let path = dir.join("task.json");
+    let saved = dir.join("saved");
+    std::fs::rename(&path, &saved).unwrap();
+    std::fs::create_dir(&path).unwrap();
+
+    assert!(store
+        .update(&id, |record| record.mark_finish_acked())
+        .is_err());
+    assert_eq!(store.get(&id).unwrap(), before);
+    assert_eq!(store.work_ids(), std::slice::from_ref(&id));
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(saved, path).unwrap();
+    let reopened = TaskStore::open(dir.parent().unwrap().to_owned()).unwrap();
+    assert_eq!(reopened.get(&id).unwrap(), before);
+    assert_eq!(reopened.work_ids(), [id]);
+}
+
+#[test]
 fn prune_waits_for_an_in_flight_update_to_finish_before_removing() {
     let temp = tempfile::tempdir().unwrap();
     let (store, task_id, dir) = store(&temp);
