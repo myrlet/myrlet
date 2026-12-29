@@ -129,4 +129,27 @@ mod tests {
         assert_eq!(state.pairs.len(), 1);
         assert!(state.pairs.contains_key(&(sender, task_id(1))));
     }
+
+    #[test]
+    fn unordered_pair_shares_five_hits_until_the_exact_window_boundary() {
+        let limiter = ChatRateLimiter::default();
+        let first = task_id(1);
+        let second = task_id(2);
+        let now_ms = 100_000;
+
+        for index in 0..MAX_CHAT_MENTIONS_PER_PAIR_WINDOW {
+            let (sender, target) = if index % 2 == 0 {
+                (&first, &second)
+            } else {
+                (&second, &first)
+            };
+            assert!(
+                limiter.allow_task_mention(sender, target, now_ms),
+                "hit {index} should be allowed"
+            );
+        }
+
+        assert!(!limiter.allow_task_mention(&second, &first, now_ms + CHAT_MENTION_WINDOW_MS - 1));
+        assert!(limiter.allow_task_mention(&first, &second, now_ms + CHAT_MENTION_WINDOW_MS));
+    }
 }

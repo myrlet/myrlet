@@ -722,6 +722,156 @@ async fn role_mentions_route_live_rotations_and_ignore_code_spans() {
 }
 
 #[tokio::test]
+async fn mixed_mentions_record_every_target_kind_and_delivery_outcome_in_one_message() {
+    let hub = start().await;
+    let put_role = hub
+        .request(
+            "PUT",
+            "/v1/roles/pr-reviewer",
+            Some(ADMIN),
+            None,
+            Some(r#"{"execution":{"completionPolicy":"manual"}}"#),
+        )
+        .await;
+    assert_eq!(put_role.0, 200, "{}", put_role.1);
+
+    let (_sender_worker, sender_credential, mut sender_socket, sender_connection) =
+        hub.enrolled().await;
+    let (role_worker, role_credential, mut role_socket, role_connection) = hub.enrolled().await;
+    let (handle_worker, handle_credential, mut handle_socket, handle_connection) =
+        hub.enrolled().await;
+
+    let source_task = claimed_task(
+        &hub,
+        &sender_credential,
+        &sender_connection,
+        "mixed-source",
+        json!({"title": "Source", "prompt": "p"}),
+    )
+    .await;
+    let role_task = claimed_task(
+        &hub,
+        &role_credential,
+        &role_connection,
+        "mixed-role",
+        json!({"title": "Role reviewer", "prompt": "p", "role": "pr-reviewer"}),
+    )
+    .await;
+    hub.set_task_status(&role_task, "running").await;
+    let handle_task = claimed_task(
+        &hub,
+        &handle_credential,
+        &handle_connection,
+        "mixed-handle",
+        json!({"title": "Handle reviewer", "prompt": "p", "handle": "review-a"}),
+    )
+    .await;
+
+    let finished = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("mixed-finished"),
+            Some(&json!({"title": "Finished", "prompt": "p"}).to_string()),
+        )
+        .await;
+    assert_eq!(finished.0, 201, "{}", finished.1);
+    let finished_id = finished.1["task"]["id"].as_str().unwrap().to_owned();
+    let cancelled = hub
+        .post_admin(
+            &format!("/v1/tasks/{finished_id}/cancel"),
+            Some("mixed-cancel"),
+            Some(r#"{}"#),
+        )
+        .await;
+    assert_eq!(cancelled.0, 200, "{}", cancelled.1);
+
+    let queued = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("mixed-queued"),
+            Some(&json!({"title": "Queued", "prompt": "p"}).to_string()),
+        )
+        .await;
+    assert_eq!(queued.0, 201, "{}", queued.1);
+    let queued_id = queued.1["task"]["id"].as_str().unwrap().to_owned();
+
+    let body = json!({
+        "markdown": format!(
+            "@task:{queued_id} @role:pr-reviewer @review-a @task:{finished_id} @owner"
+        ),
+        "fromTaskId": source_task,
+    })
+    .to_string();
+    let request = spawn_chat_post(
+        &hub,
+        "general",
+        sender_credential.clone(),
+        "mixed-outcomes".into(),
+        body,
+    );
+
+    let role_frame = next_control(&mut role_socket).await;
+    assert_eq!(role_frame["payload"]["taskId"], role_task);
+    let role_request_id = role_frame["payload"]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply_control(&mut role_socket, &role_worker, &role_frame, "accepted").await;
+
+    let handle_frame = next_control(&mut handle_socket).await;
+    assert_eq!(handle_frame["payload"]["taskId"], handle_task);
+    let handle_request_id = handle_frame["payload"]["requestId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    reply_control(
+        &mut handle_socket,
+        &handle_worker,
+        &handle_frame,
+        "accepted",
+    )
+    .await;
+
+    let (status, message) = request.await.unwrap();
+    assert_eq!(status, 201, "{}", message);
+    assert_eq!(
+        message["mentions"],
+        json!([
+            format!("task:{queued_id}"),
+            "role:pr-reviewer",
+            "review-a",
+            format!("task:{finished_id}"),
+            "owner"
+        ])
+    );
+    assert_eq!(message["inInbox"], true);
+    assert_eq!(
+        message["deliveries"],
+        json!([
+            {"target": format!("task:{queued_id}"), "outcome": "rejected"},
+            {
+                "target": "role:pr-reviewer",
+                "outcome": "appended",
+                "requestId": role_request_id,
+            },
+            {
+                "target": "review-a",
+                "outcome": "appended",
+                "requestId": handle_request_id,
+            },
+            {"target": format!("task:{finished_id}"), "outcome": "skipped_finished"},
+            {"target": "owner", "outcome": "inbox"},
+        ])
+    );
+
+    let inbox = hub.get_admin("/v1/inbox").await;
+    assert_eq!(inbox.0, 200, "{}", inbox.1);
+    assert_eq!(inbox.1["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(inbox.1["messages"][0]["id"], message["id"]);
+    assert_no_control_frame(&mut sender_socket).await;
+}
+
+#[tokio::test]
 async fn chat_decision_answer_via_inbox_round_trips_into_the_space_timeline() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
@@ -786,7 +936,7 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     let ops = json!({"id": "ops", "name": "Ops"}).to_string();
     assert_eq!(hub.post_admin("/v1/spaces", None, Some(&ops)).await.0, 201);
 
-    let (sender_worker, sender_credential, _sender_socket, sender_connection) =
+    let (sender_worker, sender_credential, mut sender_socket, sender_connection) =
         hub.enrolled().await;
     let (target_worker, target_credential, mut target_socket, target_connection) =
         hub.enrolled().await;
@@ -906,4 +1056,24 @@ async fn space_chat_authorization_and_rate_guard_hold() {
     assert_eq!(limited.1["deliveries"][0]["outcome"], "rate_limited");
     assert!(limited.1["deliveries"][0].get("requestId").is_none());
     assert_no_control_frame(&mut target_socket).await;
+
+    let reverse = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&target_credential),
+            Some("rate-reverse"),
+            Some(
+                &json!({
+                    "markdown": format!("pong @task:{sender_task}"),
+                    "fromTaskId": target_task,
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(reverse.0, 201, "{}", reverse.1);
+    assert_eq!(reverse.1["deliveries"][0]["outcome"], "rate_limited");
+    assert!(reverse.1["deliveries"][0].get("requestId").is_none());
+    assert_no_control_frame(&mut sender_socket).await;
 }
