@@ -38,22 +38,17 @@ impl ShimBinary {
     }
 }
 
-async fn spawn_shim_with(binary: ShimBinary, script: &str) -> Shim {
-    let temp = tempfile::tempdir().expect("temp dir");
-    let dir = temp.path().join("task");
-    std::fs::create_dir(&dir).expect("task dir");
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
-    let socket = dir.join("shim.sock");
+fn shim_command(binary: ShimBinary, dir: &Path, script: &str) -> tokio::process::Command {
     let mut command = binary.command();
     command
         .arg("--socket")
-        .arg(&socket)
+        .arg(dir.join("shim.sock"))
         .arg("--stdout")
         .arg(dir.join("events.jsonl"))
         .arg("--stderr")
         .arg(dir.join("stderr.log"))
         .arg("--cwd")
-        .arg(&dir)
+        .arg(dir)
         .arg("--")
         .arg("/bin/sh")
         .arg("-c")
@@ -61,7 +56,52 @@ async fn spawn_shim_with(binary: ShimBinary, script: &str) -> Shim {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut child = command.spawn().expect("spawn shim");
+    command
+}
+
+#[tokio::test]
+async fn closed_ready_pipe_terminates_unhanded_group() {
+    let temp = tempfile::tempdir().unwrap();
+    // Close before spawn so the shim cannot win a race with the reader.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let child = shim_command(ShimBinary::Standalone, temp.path(), "exec sleep 30")
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(12), child.wait_with_output())
+        .await
+        .expect("shim did not clean up the failed launch")
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    let (pgid, _) = diagnostic
+        .strip_prefix("shim ready handoff failed for pgid ")
+        .unwrap_or_else(|| panic!("{diagnostic}"))
+        .split_once(':')
+        .unwrap();
+    let pgid: i32 = pgid.parse().unwrap();
+    assert!(pgid > 0);
+    // SAFETY: signal zero only probes the group reported by this shim.
+    assert_eq!(unsafe { libc::kill(-pgid, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+    assert!(!temp.path().join("shim.sock").exists());
+}
+
+async fn spawn_shim_with(binary: ShimBinary, script: &str) -> Shim {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path().join("task");
+    std::fs::create_dir(&dir).expect("task dir");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+    let socket = dir.join("shim.sock");
+    let mut child = shim_command(binary, &dir, script)
+        .spawn()
+        .expect("spawn shim");
     let stdout = child.stdout.take().expect("shim stdout");
     let mut line = String::new();
     tokio::time::timeout(
