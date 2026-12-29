@@ -1,5 +1,24 @@
 use serde_json::Value;
 
+fn notification_frame(data: Value) -> Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/message",
+        "params": { "level": "info", "logger": "myrlet", "data": data },
+    })
+}
+
+/// Independent `notifications/message` frame for a live MCP stream gap.
+pub fn mcp_resync_frame(created_at_ms: i64) -> Value {
+    notification_frame(serde_json::json!({
+        "eventId": Value::Null,
+        "name": crate::EVENT_RESYNC_REQUIRED,
+        "timestamp": crate::format_rfc3339_utc(created_at_ms),
+        "data": { "resyncRequired": true },
+        "resyncRequired": true,
+    }))
+}
+
 /// Both transports forward only complete catalog occurrences, never same-name cache
 /// invalidations. An explicit Hub resync has its own envelope rather than an occurrence.
 pub fn mcp_notification_frame(event: &crate::HubStreamEvent, gap: bool) -> Option<Value> {
@@ -29,9 +48,5 @@ pub fn mcp_notification_frame(event: &crate::HubStreamEvent, gap: bool) -> Optio
     if gap {
         data["resyncRequired"] = Value::Bool(true);
     }
-    Some(serde_json::json!({
-        "jsonrpc": "2.0",
-        "method": "notifications/message",
-        "params": { "level": "info", "logger": "myrlet", "data": data },
-    }))
+    Some(notification_frame(data))
 }
