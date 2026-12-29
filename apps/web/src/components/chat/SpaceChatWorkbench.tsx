@@ -50,16 +50,18 @@ interface Props {
 }
 
 const draftBySpace = new Map<string, string>();
-interface ReadingPosition {
+interface LogPosition {
+  top: number;
+  anchor?: string;
+  offset: number;
+}
+interface ReadingPosition extends LogPosition {
   spaceId?: string;
   query: string | null;
   activeHit?: string;
   filter: ChatFilter;
   participant: string | null;
-  top: number;
-  beforeSearch: number | null;
-  anchor?: string;
-  offset: number;
+  beforeSearch?: LogPosition;
 }
 const positions = new WeakMap<Props["clientRef"], ReadingPosition>();
 const FILTERS: readonly ChatFilter[] = ["All", "Handoffs", "Selected task"];
@@ -105,36 +107,42 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const match = useRef<HTMLElement>(null);
   const [located, setLocated] = useState(!focusMessageId);
   const pages = useRef(new Set<string>());
-  const { pending, resetPending, savedScroll } = useChatAutoScroll(log, searching, visible, filter, participant ?? "", follow);
+  const { pending, resetPending } = useChatAutoScroll(log, searching, visible, filter, participant ?? "", follow);
   useEffect(() => {
     pages.current.clear();
     follow.current = !focusMessageId && !initial;
     setLocated(!focusMessageId);
   }, [focusMessageId]);
-  const restore = useRef(initial);
+  const restore = useRef<LogPosition | undefined>(initial);
+  const beforeSearch = useRef(initial?.beforeSearch);
   useLayoutEffect(() => {
     const node = log.current;
-    const saved = restore.current;
-    if (!node || !saved || !feed.ready) return;
+    if (!node || !feed.ready || feed.busy) return;
+    // Paging can prepend history while search is open. Restore by message, not absolute pixels.
+    const saved = (!searching && !follow.current && beforeSearch.current) || restore.current;
+    if (!searching) beforeSearch.current = undefined;
+    if (!saved) return;
     const row = Array.from(node.querySelectorAll<HTMLElement>("[data-message]")).find(item => item.dataset.message === saved.anchor);
     node.scrollTop = row ? node.scrollTop + row.getBoundingClientRect().top - node.getBoundingClientRect().top - saved.offset : saved.top;
-    savedScroll.current = saved.beforeSearch;
     restore.current = undefined;
     positions.delete(clientRef);
-  }, [feed.ready, aside, visible]);
+  }, [feed.ready, feed.busy, aside, visible, searching]);
   function remember() {
     const node = log.current!;
-    follow.current = false;
     const top = node.getBoundingClientRect().top;
     const row = Array.from(node.querySelectorAll<HTMLElement>("[data-message]")).find(item => item.getBoundingClientRect().bottom > top);
-    return { spaceId, filter, participant, query, activeHit, top: node.scrollTop, beforeSearch: savedScroll.current,
-      anchor: row?.dataset.message, offset: row ? row.getBoundingClientRect().top - top : 0 };
+    return { top: node.scrollTop, anchor: row?.dataset.message, offset: row ? row.getBoundingClientRect().top - top : 0 };
+  }
+  function holdPosition() {
+    follow.current = false;
+    restore.current = remember();
   }
   function onOpenTask(id: string) {
-    const saved = remember();
-    if (window.matchMedia?.("(max-width: 760px)").matches) positions.set(clientRef, saved);
-    else if (!aside) {
-      restore.current = saved;
+    follow.current = false;
+    if (window.matchMedia?.("(max-width: 760px)").matches) {
+      positions.set(clientRef, { ...remember(), spaceId, filter, participant, query, activeHit, beforeSearch: beforeSearch.current });
+    } else if (!aside) {
+      restore.current = remember();
       setAside(true);
     }
     locate(id);
@@ -209,12 +217,12 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   return <WorkspaceDrawer className={aside ? "chat-aside" : "chat-ledger"} label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
     actions={<>
-      {aside && <Button size="sm" onClick={() => { restore.current = remember(); setAside(false); }}>Full ledger</Button>}
+      {aside && <Button size="sm" onClick={() => { holdPosition(); setAside(false); }}>Full ledger</Button>}
       <IconButton ref={searchButton} label="Search loaded messages" aria-expanded={searching}
         onClick={() => {
           if (searching) closeSearch();
           else {
-            savedScroll.current = log.current?.scrollTop ?? 0;
+            beforeSearch.current = remember();
             openSearch();
           }
         }}><Search size={14} /></IconButton>
@@ -286,6 +294,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     </div>
     <div className="chat-feed" role="log" aria-label={`Messages in ${spaceId ?? "Space"}`} ref={log}
       onScroll={e => {
+        if (feed.busy && restore.current) restore.current = remember();
         if (searching) return;
         const n = e.currentTarget;
         const atEnd = n.scrollHeight - n.scrollTop - n.clientHeight < 48;
@@ -293,7 +302,10 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         if (atEnd) resetPending();
       }}>
       <div>
-        {feed.cursor && <Button size="sm" disabled={!feed.connected || feed.busy} onClick={() => { follow.current = false; void feed.load(feed.cursor); }}>Load older messages</Button>}
+        {feed.cursor && <Button size="sm" disabled={!feed.connected || feed.busy} onClick={() => {
+          holdPosition();
+          void feed.load(feed.cursor);
+        }}>Load older messages</Button>}
         {!feed.error && !feed.messages.length && feed.connected && <EmptyState>{!spaceId ? "Choose a Space." : !feed.ready || feed.busy ? "Loading Space Chat…" : "No messages in this Space yet."}</EmptyState>}
         <FilterResults ref={switchMotion} scroll={log} empty={!visible.length}
           ready={feed.ready && feed.connected && !feed.busy && !feed.error && !searching}>
