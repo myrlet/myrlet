@@ -14,7 +14,7 @@ use protocol::{ControlAnswer, ExecutionRef, TaskId};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
-use super::codec::Codec;
+use super::codec::{Codec, RecoveryCheckpoint};
 use super::follow::Record;
 use super::state::{Action, Call, Machine, Span, Timer, Written, RESPONSE_BOUND};
 use super::{follow, open, RoundSignal};
@@ -74,6 +74,8 @@ pub(crate) struct Driver {
     persistence_lost: bool,
     /// Native facts to attach to the next Settle signal.
     pending_facts: Option<crate::harness::RoundFacts>,
+    /// Pre-decode codec state for a Begin emitted while processing the current record.
+    pub(super) opening_checkpoint: Option<RecoveryCheckpoint>,
 }
 
 pub(crate) async fn run(
@@ -145,6 +147,7 @@ impl Driver {
             activity_boundaries: launch.activity_boundaries,
             persistence_lost: false,
             pending_facts: None,
+            opening_checkpoint: None,
         }
     }
 }
@@ -262,6 +265,16 @@ impl Driver {
             // the offset without opening or settling a Round.
             return;
         };
+        // A Round begins before the native record that proves work. Capture the codec state
+        // at that exact boundary before decoding the record; it is retained only if a Begin
+        // action is actually emitted.
+        self.opening_checkpoint = self.machine.expects_round_evidence().then(|| {
+            RecoveryCheckpoint::capture(
+                record.start,
+                self.machine.recovery_capabilities(),
+                &self.codec,
+            )
+        });
         self.machine.observe(Span {
             start: record.start,
             end: record.end,
@@ -287,6 +300,7 @@ impl Driver {
             let actions = self.machine.native(event);
             self.perform(actions).await;
         }
+        self.opening_checkpoint = None;
     }
 
     async fn fire_timers(&mut self) {

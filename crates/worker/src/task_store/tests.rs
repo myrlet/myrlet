@@ -529,6 +529,48 @@ fn record_layout_stays_version_three_with_optional_executor_name() {
 }
 
 #[test]
+fn recovery_checkpoint_is_optional_for_legacy_records_and_persists_on_the_round() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, task_id, dir) = store(&temp);
+    let codec = (crate::HarnessKind::Pi.harness().codec)();
+    let checkpoint = crate::RecoveryCheckpoint::capture(321, Some((true, false)), &codec);
+
+    store
+        .update(&task_id, |record| {
+            record.rounds.push(LocalRound {
+                start_offset: Some(200),
+                end_offset: Some(321),
+                ..LocalRound::new(1, 100)
+            });
+            record.recovery_checkpoint = Some(checkpoint.clone());
+        })
+        .unwrap();
+    drop(store);
+
+    let path = dir.join("task.json");
+    let mut persisted: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(persisted["recoveryCheckpoint"]["offset"], 321);
+    assert_eq!(persisted["rounds"][0]["endOffset"], 321);
+
+    // A version-3 record written before checkpoints existed still loads and falls
+    // back to the byte-zero recovery scan.
+    persisted
+        .as_object_mut()
+        .unwrap()
+        .remove("recoveryCheckpoint");
+    assert_eq!(persisted["version"], 3);
+    let legacy: LocalTaskRecord =
+        serde_json::from_value(persisted).expect("legacy version-3 record");
+    assert_eq!(legacy.recovery_checkpoint, None);
+
+    let reopened = TaskStore::open(dir.parent().unwrap().to_owned()).unwrap();
+    let loaded = reopened.get(&task_id).unwrap();
+    assert_eq!(loaded.recovery_checkpoint, Some(checkpoint));
+    assert_eq!(loaded.rounds[0].end_offset, Some(321));
+}
+
+#[test]
 fn legacy_task_definition_kind_is_ignored_when_loading_local_record() {
     let temp = tempfile::tempdir().unwrap();
     let (store, task_id, dir) = store(&temp);

@@ -2,9 +2,10 @@
 //! the 0.172.0 generated schema's: `initialize`/`initialized`, `thread/start`,
 //! `turn/start`, `turn/interrupt`, and the `turn/started`/`turn/completed` notifications.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::codec::{line, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc};
@@ -59,7 +60,82 @@ enum Pending {
     Interrupt(Op),
 }
 
+/// History-derived Codex protocol state persisted at a Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::harness) struct RecoveryState {
+    next_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    turn_id: Option<String>,
+    next_turn_seq: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adopted_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    last_settled_seq: u64,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    settled: VecDeque<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    managed_children: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pending_children: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    terminal_children: BTreeSet<String>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
 impl Codec {
+    pub(in crate::harness) fn recovery_state(&self) -> RecoveryState {
+        let unobserved_starts: Vec<u64> = self
+            .pending
+            .values()
+            .filter_map(|pending| match pending {
+                Pending::Start { seq, .. } => Some(*seq),
+                Pending::Steer(_) | Pending::Interrupt(_) => None,
+            })
+            .collect();
+        let history_seq = |seq: u64| {
+            seq.saturating_sub(
+                unobserved_starts
+                    .iter()
+                    .filter(|start| **start <= seq)
+                    .count() as u64,
+            )
+        };
+        RecoveryState {
+            next_id: self.next_id,
+            thread_id: self.thread_id.clone(),
+            turn_id: self.turn_id.clone(),
+            next_turn_seq: history_seq(self.next_turn_seq),
+            adopted_seq: self.adopted_seq.map(history_seq),
+            last_settled_seq: history_seq(self.last_settled_seq),
+            settled: self.settled.clone(),
+            managed_children: self.managed_children.iter().cloned().collect(),
+            pending_children: self.pending_children.iter().cloned().collect(),
+            terminal_children: self.terminal_children.iter().cloned().collect(),
+        }
+    }
+
+    pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        Self {
+            next_id: state.next_id,
+            thread_id: state.thread_id,
+            turn_id: state.turn_id,
+            next_turn_seq: state.next_turn_seq,
+            adopted_seq: state.adopted_seq,
+            last_settled_seq: state.last_settled_seq,
+            settled: state.settled,
+            managed_children: state.managed_children.into_iter().collect(),
+            pending_children: state.pending_children.into_iter().collect(),
+            terminal_children: state.terminal_children.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     /// A JSON-RPC request not owned by an [`Op`]; its answer arrives in [`Decoded::rpc`].
     pub fn request(&mut self, method: &str, params: Value) -> (i64, Vec<u8>) {
         rpc_request(&mut self.next_id, method, params)

@@ -24,7 +24,7 @@ use super::{
 };
 use crate::harness::control::{NativeLaunch, NativeResume, Opened, Registry};
 use crate::harness::driver::replay_dead;
-use crate::harness::{self, recover::recover_surface, HarnessKind};
+use crate::harness::{self, recover::recover_surface_with_checkpoint, HarnessKind};
 use crate::process_group::{probe_identity, Probe, ProcessIdentity, GROUP_SETTLE};
 use crate::shim::{ControlInput, ShimClient, ShimProgram};
 use crate::task_store::TaskPaths;
@@ -344,7 +344,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             .unwrap_or(protocol::CompletionPolicy::Auto);
         let mut retry_delay = Duration::from_millis(500);
         let recovered = loop {
-            match recover_surface(
+            match recover_surface_with_checkpoint(
                 self.kind,
                 &record.task_dir,
                 &record.events_path(),
@@ -352,6 +352,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
                 completion_policy,
                 &record.rounds,
                 &record.lifecycle,
+                record.recovery_checkpoint.as_ref(),
             )
             .await
             {

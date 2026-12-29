@@ -8,6 +8,7 @@ use tokio::time::Instant;
 
 use super::{publish, Action, Driver, PERSIST_BOUND};
 use crate::activity::tail::RoundBoundaryStore;
+use crate::harness::codec::RecoveryCheckpoint;
 use crate::harness::state::Written;
 use crate::harness::{RoundFacts, RoundSignal};
 
@@ -84,6 +85,15 @@ impl Driver {
     /// A lost confirmation is unsafe: the durable state is unknown, so the driver stops
     /// accepting native work and converges through the ordinary close path.
     async fn emit_lifecycle(&mut self, event: LifecycleEvent, end_offset: u64) {
+        let checkpoint_state = match &event {
+            LifecycleEvent::Begin { .. } => self.opening_checkpoint.take(),
+            LifecycleEvent::Settle { .. } => Some(RecoveryCheckpoint::capture(
+                end_offset,
+                self.machine.recovery_capabilities(),
+                &self.codec,
+            )),
+            _ => None,
+        };
         if !checkpoint(
             &self.task_id,
             self.activity_boundaries.as_deref(),
@@ -91,6 +101,7 @@ impl Driver {
             &mut self.pending_facts,
             event,
             end_offset,
+            checkpoint_state,
         )
         .await
         {
@@ -108,6 +119,7 @@ pub(super) async fn checkpoint(
     pending_facts: &mut Option<RoundFacts>,
     event: LifecycleEvent,
     end_offset: u64,
+    checkpoint: Option<RecoveryCheckpoint>,
 ) -> bool {
     if let Some(boundaries) = boundaries {
         match &event {
@@ -133,6 +145,7 @@ pub(super) async fn checkpoint(
         event,
         observed_at_ms: protocol::now_ms(),
         end_offset,
+        checkpoint,
         facts,
         persisted,
     };

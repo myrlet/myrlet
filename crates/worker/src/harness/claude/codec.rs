@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -40,6 +41,18 @@ struct ChildAgents {
     active: BTreeSet<String>,
     /// Local-agent task ids observed as foreground; their events never gate settlement.
     foreground: HashSet<String>,
+}
+
+/// History-derived Claude protocol state persisted at a Round boundary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(in crate::harness) struct RecoveryState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    snapshot: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    active: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    foreground: BTreeSet<String>,
 }
 
 impl ChildAgents {
@@ -129,6 +142,25 @@ impl ChildAgents {
 }
 
 impl Codec {
+    pub(in crate::harness) fn recovery_state(&self) -> RecoveryState {
+        RecoveryState {
+            snapshot: self.children.snapshot.clone(),
+            active: self.children.active.clone(),
+            foreground: self.children.foreground.iter().cloned().collect(),
+        }
+    }
+
+    pub(in crate::harness) fn from_recovery(state: RecoveryState) -> Self {
+        Self {
+            children: ChildAgents {
+                snapshot: state.snapshot,
+                active: state.active,
+                foreground: state.foreground.into_iter().collect(),
+            },
+            ..Self::default()
+        }
+    }
+
     /// Frame a protocol-neutral command. Running steers are ordinary stream-json user
     /// messages with an explicit `priority: "next"` and a UUID for consumption/lifecycle
     /// correlation; interrupts are native control requests with `cancel_queued: true`.

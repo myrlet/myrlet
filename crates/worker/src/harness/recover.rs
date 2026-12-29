@@ -8,7 +8,7 @@ use protocol::CompletionPolicy;
 
 use crate::task_store::{LifecycleQueue, LocalRound};
 
-use super::codec::{Codec, RecoveryCodec};
+use super::codec::{Codec, RecoveryCheckpoint, RecoveryCodec};
 use super::follow::Framer;
 use super::state::{Machine, Native, Span};
 use super::HarnessKind;
@@ -26,6 +26,7 @@ pub(crate) struct RecoveredSurface {
 
 /// Scan the existing `events.jsonl`, rebuild the native codec/protocol state, and prepare
 /// the state machine for the durable Round boundary.
+#[cfg(test)]
 pub(crate) async fn recover_surface(
     kind: HarnessKind,
     task_dir: &Path,
@@ -35,7 +36,65 @@ pub(crate) async fn recover_surface(
     rounds: &[LocalRound],
     lifecycle: &LifecycleQueue,
 ) -> io::Result<RecoveredSurface> {
-    use tokio::io::AsyncReadExt;
+    recover_surface_with_checkpoint(
+        kind,
+        task_dir,
+        events_path,
+        model,
+        completion_policy,
+        rounds,
+        lifecycle,
+        None,
+    )
+    .await
+}
+
+/// Recover using the durable boundary checkpoint when present; legacy records without one
+/// retain the full byte-zero scan.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn recover_surface_with_checkpoint(
+    kind: HarnessKind,
+    task_dir: &Path,
+    events_path: &Path,
+    model: Option<&str>,
+    completion_policy: CompletionPolicy,
+    rounds: &[LocalRound],
+    lifecycle: &LifecycleQueue,
+    checkpoint: Option<&RecoveryCheckpoint>,
+) -> io::Result<RecoveredSurface> {
+    let file = match tokio::fs::File::open(events_path).await {
+        Ok(file) => Some(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    recover_surface_reader(
+        kind,
+        task_dir,
+        file,
+        model,
+        completion_policy,
+        rounds,
+        lifecycle,
+        checkpoint,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn recover_surface_reader<R>(
+    kind: HarnessKind,
+    task_dir: &Path,
+    mut file: Option<R>,
+    model: Option<&str>,
+    completion_policy: CompletionPolicy,
+    rounds: &[LocalRound],
+    lifecycle: &LifecycleQueue,
+    checkpoint: Option<&RecoveryCheckpoint>,
+) -> io::Result<RecoveredSurface>
+where
+    R: tokio::io::AsyncRead + tokio::io::AsyncSeek + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
     let open_round = rounds
         .iter()
@@ -57,24 +116,50 @@ pub(crate) async fn recover_surface(
     // Zero Rounds alone cannot distinguish a prompt awaiting evidence from a
     // definitive rejection. Only the latter is already safe to drain on Close.
     let startup_active = rounds.is_empty() && !lifecycle.startup_rejected;
-    let mut file = match tokio::fs::File::open(events_path).await {
-        Ok(file) => Some(file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    let mut framer = Framer::new(0);
     let next_op = super::codec::recovered_id_base(0) as u64;
     let startup = (matches!(kind, HarnessKind::Acp) && startup_active).then_some(next_op);
-    let mut recovery = RecoveryCodec::new(kind, task_dir, model, startup);
+    let boundary = match open_round {
+        Some(round) => round.start_offset,
+        None if rounds.is_empty() => Some(0),
+        None => rounds.last().and_then(|round| round.end_offset),
+    };
+    let (mut recovery, scan_from, mut capabilities) = if let Some(checkpoint) = checkpoint {
+        if checkpoint.kind() != kind {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "recovery checkpoint Harness kind does not match the Task",
+            ));
+        }
+        let target = boundary.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "recovery checkpoint has no durable Round boundary to anchor it",
+            )
+        })?;
+        if checkpoint.offset() > target {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "recovery checkpoint is ahead of the durable Round boundary",
+            ));
+        }
+        (
+            checkpoint.clone().into_recovery(),
+            checkpoint.offset(),
+            checkpoint.capabilities(),
+        )
+    } else {
+        (RecoveryCodec::new(kind, task_dir, model, startup), 0, None)
+    };
+    let mut framer = Framer::new(scan_from);
     let mut replay = Vec::new();
-    let mut follow_offset = 0;
-    let mut capabilities = None;
+    let mut follow_offset = if file.is_some() { scan_from } else { 0 };
     let mut opening_boundary = match open_round {
         Some(round) => round.start_offset,
         None => replay_from,
     };
 
     if let Some(file) = file.as_mut() {
+        file.seek(std::io::SeekFrom::Start(scan_from)).await?;
         let mut chunk = vec![0_u8; 64 * 1024];
         loop {
             let read = file.read(&mut chunk).await?;
@@ -157,6 +242,305 @@ mod tests {
     use crate::harness::state::{Action, Timer};
     use crate::LocalTaskRecord;
     use protocol::{ExecutorKind, LifecycleEvent, RoundEndReason, SlotId, TaskId};
+    use std::io::{Cursor, SeekFrom};
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
+
+    struct CountingReader<R> {
+        inner: R,
+        bytes_read: Arc<AtomicUsize>,
+    }
+
+    impl<R> CountingReader<R> {
+        fn new(inner: R) -> (Self, Arc<AtomicUsize>) {
+            let bytes_read = Arc::new(AtomicUsize::new(0));
+            (
+                Self {
+                    inner,
+                    bytes_read: Arc::clone(&bytes_read),
+                },
+                bytes_read,
+            )
+        }
+    }
+
+    impl<R: AsyncRead + Unpin> AsyncRead for CountingReader<R> {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let before = buf.filled().len();
+            let this = self.get_mut();
+            let result = Pin::new(&mut this.inner).poll_read(cx, buf);
+            if matches!(result, Poll::Ready(Ok(()))) {
+                this.bytes_read
+                    .fetch_add(buf.filled().len() - before, Ordering::Relaxed);
+            }
+            result
+        }
+    }
+
+    impl<R: AsyncSeek + Unpin> AsyncSeek for CountingReader<R> {
+        fn start_seek(self: Pin<&mut Self>, position: SeekFrom) -> io::Result<()> {
+            Pin::new(&mut self.get_mut().inner).start_seek(position)
+        }
+
+        fn poll_complete(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<u64>> {
+            Pin::new(&mut self.get_mut().inner).poll_complete(cx)
+        }
+    }
+
+    #[tokio::test]
+    async fn checkpoint_recovery_reads_only_open_round_tail_and_matches_legacy_scan() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kind = HarnessKind::Claude;
+        let closed_record = json!({"type": "assistant"});
+        let mut prefix = Vec::new();
+        for _ in 0..10_000 {
+            prefix.extend(super::super::codec::line(&closed_record));
+        }
+        let history_child = json!({
+            "type": "system",
+            "subtype": "background_tasks_changed",
+            "tasks": [{"task_type": "local_agent", "task_id": "agent-1"}],
+        });
+        prefix.extend(super::super::codec::line(&history_child));
+        let boundary = prefix.len() as u64;
+
+        let mut live_codec = (kind.harness().codec)();
+        live_codec.decode_value(&history_child);
+        let checkpoint = RecoveryCheckpoint::capture(boundary, None, &live_codec);
+
+        let tail = [
+            json!({"type": "assistant"}),
+            json!({
+                "type": "system",
+                "subtype": "background_tasks_changed",
+                "tasks": [
+                    {"task_type": "local_agent", "task_id": "agent-1"},
+                    {"task_type": "local_agent", "task_id": "agent-2"},
+                ],
+            }),
+        ]
+        .iter()
+        .flat_map(super::super::codec::line)
+        .collect::<Vec<_>>();
+        let tail_len = tail.len();
+        let mut events = prefix;
+        events.extend(&tail);
+
+        let mut first = LocalRound::new(1, 1);
+        first.ended_at_ms = Some(2);
+        first.start_offset = Some(0);
+        first.end_offset = Some(boundary);
+        let mut second = LocalRound::new(2, 3);
+        second.start_offset = Some(boundary);
+        let rounds = [first, second];
+        let lifecycle = LifecycleQueue::default();
+
+        let (reader, fast_read) = CountingReader::new(Cursor::new(events.clone()));
+        let fast = recover_surface_reader(
+            kind,
+            dir.path(),
+            Some(reader),
+            None,
+            CompletionPolicy::Manual,
+            &rounds,
+            &lifecycle,
+            Some(&checkpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fast_read.load(Ordering::Relaxed),
+            tail_len,
+            "checkpoint recovery must read only the open-Round tail"
+        );
+
+        let (reader, legacy_read) = CountingReader::new(Cursor::new(events.clone()));
+        let oracle = recover_surface_reader(
+            kind,
+            dir.path(),
+            Some(reader),
+            None,
+            CompletionPolicy::Manual,
+            &rounds,
+            &lifecycle,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            legacy_read.load(Ordering::Relaxed),
+            events.len(),
+            "the legacy oracle scans from byte zero"
+        );
+        assert!(events.len() > 100_000);
+
+        assert_eq!(fast.follow_offset, oracle.follow_offset);
+        assert_eq!(fast.replay, oracle.replay);
+        assert_eq!(fast.machine.open_round(), oracle.machine.open_round());
+        assert_eq!(
+            fast.machine.control_available(),
+            oracle.machine.control_available()
+        );
+
+        let probe = json!({
+            "type": "system",
+            "subtype": "background_tasks_changed",
+            "tasks": [{"task_type": "local_agent", "task_id": "agent-1"}],
+        });
+        let mut fast_codec = fast
+            .codec
+            .expect("checkpoint restores Claude Session state");
+        let mut oracle_codec = oracle
+            .codec
+            .expect("legacy scan restores Claude Session state");
+        assert_eq!(
+            fast_codec.decode_value(&probe).events,
+            oracle_codec.decode_value(&probe).events
+        );
+    }
+
+    #[tokio::test]
+    async fn codex_checkpoint_resumes_the_previous_round_protocol_state() {
+        use crate::harness::codex::codec::Codec as CodexCodec;
+        use crate::harness::state::Command;
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let kind = HarnessKind::Codex;
+        let (init_id, _) = {
+            let mut live = (kind.harness().codec)();
+            live.request("initialize", CodexCodec::initialize_params())
+                .unwrap()
+        };
+        assert_eq!(init_id, 1);
+
+        let mut live = (kind.harness().codec)();
+        live.request("initialize", CodexCodec::initialize_params())
+            .unwrap();
+        let (method, params) = CodexCodec::open_params(dir.path(), None);
+        let (thread_id, _) = live.request(method, params).unwrap();
+        assert_eq!(thread_id, 2);
+
+        let init_response = json!({"id": 1, "result": {}});
+        let thread_response = json!({"id": 2, "result": {"thread": {"id": "t"}}});
+        assert_eq!(live.decode_value(&init_response).rpc.len(), 1);
+        assert_eq!(live.decode_value(&thread_response).rpc.len(), 1);
+        let Codec::Codex(codec) = &mut live else {
+            panic!("Codex codec")
+        };
+        assert_eq!(codec.opened(&thread_response["result"]), Some("t"));
+
+        let prompt_one = live.encode(1, &Command::Prompt("one".into())).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&prompt_one.bytes).unwrap()["id"],
+            3
+        );
+        let turn_one = json!({"id": 3, "result": {"turn": {"id": "one"}}});
+        assert!(live
+            .decode_value(&turn_one)
+            .events
+            .contains(&Native::TurnStarted));
+        let harness_done = super::super::codec::line(&json!({
+            "method": "turn/completed",
+            "params": {"threadId": "t", "turn": {"id": "one", "status": "completed"}},
+        }));
+        assert!(live
+            .decode_value(
+                &serde_json::from_slice(&harness_done).expect("the turn completion is valid JSON")
+            )
+            .events
+            .contains(&Native::Settled { interrupted: false }));
+
+        let mut prefix = Vec::new();
+        prefix.extend(super::super::codec::line(&init_response));
+        prefix.extend(super::super::codec::line(&thread_response));
+        prefix.extend(super::super::codec::line(&turn_one));
+        let unrelated = json!({"method": "server/status", "params": {}});
+        for _ in 0..10_000 {
+            prefix.extend(super::super::codec::line(&unrelated));
+        }
+        prefix.extend(harness_done);
+        let boundary = prefix.len() as u64;
+
+        let prompt_two = live.encode(2, &Command::Prompt("two".into())).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&prompt_two.bytes).unwrap()["id"],
+            4
+        );
+        let checkpoint = RecoveryCheckpoint::capture(boundary, None, &live);
+
+        let turn_two = json!({"id": 4, "result": {"turn": {"id": "two"}}});
+        let harness_done_two = json!({
+            "method": "turn/completed",
+            "params": {"threadId": "t", "turn": {"id": "two", "status": "completed"}},
+        });
+        let tail = super::super::codec::line(&turn_two)
+            .into_iter()
+            .chain(super::super::codec::line(&harness_done_two))
+            .collect::<Vec<_>>();
+        let tail_len = tail.len();
+        prefix.extend(tail);
+        let events = prefix;
+
+        let mut first = LocalRound::new(1, 1);
+        first.ended_at_ms = Some(2);
+        first.start_offset = Some(0);
+        first.end_offset = Some(boundary);
+        let mut second = LocalRound::new(2, 3);
+        second.start_offset = Some(boundary);
+        let rounds = [first, second];
+
+        let (reader, fast_read) = CountingReader::new(Cursor::new(events.clone()));
+        let fast = recover_surface_reader(
+            kind,
+            dir.path(),
+            Some(reader),
+            None,
+            CompletionPolicy::Manual,
+            &rounds,
+            &LifecycleQueue::default(),
+            Some(&checkpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(fast_read.load(Ordering::Relaxed), tail_len);
+
+        let oracle = recover_surface_reader(
+            kind,
+            dir.path(),
+            Some(Cursor::new(events)),
+            None,
+            CompletionPolicy::Manual,
+            &rounds,
+            &LifecycleQueue::default(),
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(fast.follow_offset, oracle.follow_offset);
+        assert_eq!(fast.replay, oracle.replay);
+        assert_eq!(fast.machine.open_round(), oracle.machine.open_round());
+
+        let probe = json!({
+            "method": "turn/started",
+            "params": {"threadId": "t", "turn": {"id": "probe"}},
+        });
+        let mut fast_codec = fast.codec.expect("checkpoint restores Codex state");
+        let mut oracle_codec = oracle.codec.expect("legacy scan restores Codex state");
+        assert_eq!(
+            fast_codec.decode_value(&probe).events,
+            oracle_codec.decode_value(&probe).events
+        );
+    }
 
     #[tokio::test]
     async fn interrupted_control_stays_uncertain_after_recovery() {
