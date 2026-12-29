@@ -2,25 +2,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Transaction};
 
 use super::catalog::column_exists;
 use super::PAGE_INDEXES;
 
-/// No earlier cutover may commit if a later one fails. Journal mode changes only
-/// after commit, never inside a SQLite transaction.
-pub(super) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
+pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(LEGACY_SEARCH_DROP)?;
-    cutover_legacy_coordination_rows(&tx)?;
-    ensure_extension_columns(&tx)?;
+    cutover_legacy_coordination_rows(tx)?;
+    ensure_extension_columns(tx)?;
     tx.execute_batch(PAGE_INDEXES)?;
     // Both old indexes are strict prefixes of the replacements.
     tx.execute_batch(
         "DROP INDEX IF EXISTS idx_tasks_space;
          DROP INDEX IF EXISTS idx_tasks_status_created;",
-    )?;
-    tx.commit()
+    )
 }
 
 /// Drop obsolete full-text search tables and synchronization triggers from a recognized
@@ -48,7 +44,7 @@ DROP TABLE IF EXISTS search_state;
 /// Coordination Groups had no execution state, claim, Round, dependency, or deliverable, so
 /// deleting the shell rows and recomputing the surviving children's tree position is enough
 /// to keep the Task Tree consistent under the unified ten-status model.
-fn cutover_legacy_coordination_rows(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+fn cutover_legacy_coordination_rows(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     let has_legacy: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE status IS NULL)",
         [],
@@ -146,7 +142,7 @@ fn cutover_legacy_coordination_rows(tx: &Transaction<'_>) -> Result<(), rusqlite
 
 /// Add columns introduced after a pre-release database was created. Existing rows keep
 /// their data, and a current database is left unchanged.
-fn ensure_extension_columns(tx: &Transaction<'_>) -> Result<(), rusqlite::Error> {
+fn ensure_extension_columns(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     if !column_exists(tx, "admin_credentials", "tier")? {
         tx.execute_batch(
             "ALTER TABLE admin_credentials ADD COLUMN tier TEXT NOT NULL DEFAULT 'admin' \

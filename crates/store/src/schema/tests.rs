@@ -26,6 +26,22 @@ fn table_columns(conn: &Connection, table: &str) -> Vec<String> {
 }
 
 #[test]
+fn a_failed_prompt_seed_rolls_back_the_fresh_catalog() -> rusqlite::Result<()> {
+    let conn = Connection::open_in_memory()?;
+    // Shadow the seed target without populating the main database fingerprint.
+    conn.execute_batch("CREATE TEMP TABLE prompts (wrong_column TEXT)")?;
+    let error = initialize(&conn, true).unwrap_err();
+    assert!(error.to_string().contains("prompts"), "{error}");
+    assert!(conn.is_autocommit());
+    assert!(table_names(&conn).is_empty());
+
+    conn.execute_batch("DROP TABLE temp.prompts")?;
+    initialize(&conn, true)?;
+    assert!(is_myrlet_database(&conn)?);
+    Ok(())
+}
+
+#[test]
 fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
     let conn = Connection::open_in_memory().unwrap();
     initialize(&conn, true).unwrap();
