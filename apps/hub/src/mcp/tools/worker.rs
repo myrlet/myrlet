@@ -9,15 +9,18 @@ use protocol::{
 };
 use serde_json::{json, Value};
 use store::access::WorkerProof;
-use store::StoreError;
 
-use super::{api, text, CallError};
-use crate::error::ApiError;
-use crate::http::reports::{report_lifecycle_op, without_notifications};
+use super::{api, argument_object, store_error, text, CallError};
+
+use crate::http::reports::report_lifecycle_op;
 use crate::state::{now_ms, HubState};
 
-fn store_error(error: StoreError) -> String {
-    api(ApiError::from(error))
+fn publish_receipt<T: serde::Serialize>(
+    state: &HubState,
+    (receipt, events): (T, impl IntoIterator<Item = protocol::HubEventEnvelope>),
+) -> Result<String, String> {
+    state.publish_events(events);
+    text(&receipt)
 }
 
 fn publish(
@@ -38,12 +41,7 @@ pub(crate) async fn call(
     name: &str,
     arguments: Option<Value>,
 ) -> Result<String, CallError> {
-    let arguments = arguments.unwrap_or_else(|| json!({}));
-    if !arguments.is_object() {
-        return Err(CallError::Failed(
-            "tool arguments must be a JSON object".to_owned(),
-        ));
-    }
+    let arguments = argument_object(arguments)?;
     let tool = McpTool::parse(name).ok_or_else(|| CallError::UnknownTool(name.to_owned()))?;
     if !tool.worker_only() {
         return Err(CallError::UnknownTool(name.to_owned()));
@@ -84,31 +82,20 @@ async fn claim_task(
 ) -> Result<String, String> {
     let request = args?.into_request()?;
     let now = now_ms();
-    let claimed: Option<ClaimTaskResponse> = match request.explicit() {
-        Some(claim) => {
-            let (response, event) =
-                crate::http::workers::claim_explicit(state, worker_id.clone(), claim, now)
-                    .await
-                    .map_err(api)?;
-            publish(state, event.into_iter().collect(), Vec::new());
-            Some(response)
-        }
-        None => {
-            match crate::http::workers::claim_next(state, worker_id.clone(), request.next(), now)
+    let claimed = match request.explicit() {
+        Some(claim) => Some(
+            crate::http::workers::claim_explicit(state, worker_id.clone(), claim, now)
                 .await
-                .map_err(api)?
-            {
-                Some((response, event)) => {
-                    publish(state, event.into_iter().collect(), Vec::new());
-                    Some(response)
-                }
-                None => None,
-            }
-        }
+                .map_err(api)?,
+        ),
+        None => crate::http::workers::claim_next(state, worker_id.clone(), request.next(), now)
+            .await
+            .map_err(api)?,
     };
-    let Some(response) = claimed else {
+    let Some((response, event)) = claimed else {
         return text(&Option::<ClaimTaskResponse>::None);
     };
+    state.publish_events(event);
     // Only a fresh claim opens Round 1. A replayed claim that already advanced through
     // Begin must return the committed response without submitting a duplicate report.
     let lifecycle = state
@@ -180,14 +167,12 @@ async fn report_progress(
         report: document,
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, events, notifications) = state
+    let commit = state
         .store
         .record_progress(worker_id.clone(), args.task_id, request, now)
         .await
-        .map(without_notifications)
         .map_err(store_error)?;
-    publish(state, events, notifications);
-    text(&receipt)
+    publish_receipt(state, commit)
 }
 
 async fn report_result(
@@ -206,14 +191,12 @@ async fn report_result(
             tool_call_count: None,
             tool_error_count: None,
         };
-        let (receipt, events, notifications) = state
+        let commit = state
             .store
             .record_round_result(worker_id.clone(), args.task_id, round, report, now)
             .await
-            .map(without_notifications)
             .map_err(store_error)?;
-        publish(state, events, notifications);
-        return text(&receipt);
+        return publish_receipt(state, commit);
     }
     let text_value = if args.clear {
         None
@@ -228,14 +211,12 @@ async fn report_result(
         text: Some(text_value),
     };
     request.validate().map_err(|error| error.to_string())?;
-    let (receipt, events, notifications) = state
+    let commit = state
         .store
         .record_result(worker_id.clone(), args.task_id, request, now)
         .await
-        .map(without_notifications)
         .map_err(store_error)?;
-    publish(state, events, notifications);
-    text(&receipt)
+    publish_receipt(state, commit)
 }
 
 async fn register_link(
@@ -253,14 +234,12 @@ async fn register_link(
     request.validate().map_err(|error| error.to_string())?;
     let now = now_ms();
     let link_id = generate_link_id();
-    let (receipt, events, notifications) = state
+    let commit = state
         .store
         .register_link(worker_id.clone(), args.task_id, link_id, request, now)
         .await
-        .map(without_notifications)
         .map_err(store_error)?;
-    publish(state, events, notifications);
-    text(&receipt)
+    publish_receipt(state, commit)
 }
 
 async fn settle_task(
@@ -274,18 +253,16 @@ async fn settle_task(
         .claim_lifecycle_state(worker_id.clone(), args.task_id.clone())
         .await
         .map_err(store_error)?;
-    let duplicate_receipts = |seqs: Vec<u64>| -> Vec<LifecycleReceipt> {
-        seqs.into_iter()
-            .map(|seq| LifecycleReceipt {
-                task_id: args.task_id.clone(),
-                seq,
-                duplicate: true,
-            })
-            .collect()
+    let response = |receipts: Vec<LifecycleReceipt>| {
+        text(&json!({
+            "taskId": args.task_id,
+            "outcome": args.outcome,
+            "receipts": receipts,
+        }))
     };
     // A retry after a lost ACK must recover the already-settled state without applying the
     // lifecycle events a second time.
-    match args.outcome.as_str() {
+    let duplicate_start = match args.outcome.as_str() {
         "idle"
             if lifecycle.open_round.is_none()
                 && lifecycle.seq > 0
@@ -295,12 +272,7 @@ async fn settle_task(
                     protocol::TaskStatus::Idle | protocol::TaskStatus::Closing
                 ) =>
         {
-            let receipts = duplicate_receipts(vec![lifecycle.seq]);
-            return text(&json!({
-                "taskId": args.task_id,
-                "outcome": args.outcome,
-                "receipts": receipts,
-            }));
+            Some(lifecycle.seq)
         }
         "finished"
             if !lifecycle.active
@@ -310,27 +282,26 @@ async fn settle_task(
             let settled_with_round = lifecycle.latest_round_ended_at_ms.is_some()
                 && lifecycle.latest_round_ended_at_ms == lifecycle.released_at_ms;
             let count = if settled_with_round { 2 } else { 1 };
-            let start = lifecycle.seq.saturating_sub(count - 1);
-            let receipts = duplicate_receipts((start..=lifecycle.seq).collect());
-            return text(&json!({
-                "taskId": args.task_id,
-                "outcome": args.outcome,
-                "receipts": receipts,
-            }));
+            Some(lifecycle.seq.saturating_sub(count - 1))
         }
         "failed"
             if !lifecycle.active
                 && lifecycle.seq >= 2
                 && lifecycle.task_status == protocol::TaskStatus::Failed =>
         {
-            let receipts = duplicate_receipts(vec![lifecycle.seq - 1, lifecycle.seq]);
-            return text(&json!({
-                "taskId": args.task_id,
-                "outcome": args.outcome,
-                "receipts": receipts,
-            }));
+            Some(lifecycle.seq - 1)
         }
-        _ => {}
+        _ => None,
+    };
+    if let Some(start) = duplicate_start {
+        let receipts = (start..=lifecycle.seq)
+            .map(|seq| LifecycleReceipt {
+                task_id: args.task_id.clone(),
+                seq,
+                duplicate: true,
+            })
+            .collect();
+        return response(receipts);
     }
     if !lifecycle.active {
         return Err("the claim is not active".to_owned());
@@ -368,9 +339,5 @@ async fn settle_task(
         receipts.push(receipt);
     }
     crate::wakeup::request_wakeup(state);
-    text(&json!({
-        "taskId": args.task_id,
-        "outcome": args.outcome,
-        "receipts": receipts,
-    }))
+    response(receipts)
 }
