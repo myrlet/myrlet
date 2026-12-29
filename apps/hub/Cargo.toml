@@ -40,6 +40,7 @@ tower.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 store = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 
 [lints]

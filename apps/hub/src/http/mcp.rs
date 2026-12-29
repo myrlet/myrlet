@@ -78,8 +78,9 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
     };
     tracing::debug!(caller = %caller.label(), "remote MCP request");
     match crate::mcp::handle_message(&state, &headers, &caller, mode, message).await {
-        None => StatusCode::ACCEPTED.into_response(),
-        Some(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
+        Err(error) => unauthorized(&state, error),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Ok(Some(bytes)) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
     }
 }
 

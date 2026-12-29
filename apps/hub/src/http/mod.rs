@@ -282,11 +282,38 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    let permit = acquire_ingress_permit(&state, &state.download_permits)?;
+    let permits = state.download_permits.clone();
+    run_transfer_with_limit(state, permits, timeout, download).await
+}
+
+/// Run one binary upload under its dedicated concurrency permit and the upload timeout.
+pub(crate) async fn run_upload<T, F>(
+    state: HubState,
+    upload: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    let permits = state.upload_permits.clone();
+    run_transfer_with_limit(state, permits, protocol::UPLOAD_TIMEOUT, upload).await
+}
+
+async fn run_transfer_with_limit<T, F>(
+    state: HubState,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    timeout: Duration,
+    transfer: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    let permit = acquire_ingress_permit(&state, &permits)?;
     // The task owns the permit. Dropping the JoinHandle on timeout does not stop the task,
     // so a still-running blocking read continues to hold capacity until it exits.
     let task = tokio::spawn(async move {
-        let result = download.await;
+        let result = transfer.await;
         (result, permit)
     });
     match tokio::time::timeout(timeout, task).await {

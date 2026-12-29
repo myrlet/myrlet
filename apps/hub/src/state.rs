@@ -33,6 +33,7 @@ mod tests;
 
 pub use outbound::{
     ConnectionPresence, LiveWorker, Outbound, CONNECTION_QUEUE, MAX_CONCURRENT_DOWNLOADS,
+    MAX_CONCURRENT_UPLOADS,
 };
 /// SSE invalidation hint emitted when a Worker's presence (online/offline) changes. A
 /// replacement connection keeps the Worker online, so it emits no hint.
@@ -70,6 +71,8 @@ pub struct HubState {
     pub(crate) read_permits: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
     pub download_permits: Arc<Semaphore>,
+    /// Bounds how many binary uploads can stage or verify at once, independently of downloads.
+    pub upload_permits: Arc<Semaphore>,
     /// Bounds concurrent costed passphrase verifications during Web login.
     pub web_login_permits: Arc<Semaphore>,
     /// `false` while serving, `true` once a shutdown drain has begun.
@@ -123,6 +126,7 @@ impl HubState {
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             read_permits: Arc::new(Semaphore::new(8)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
+            upload_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)),
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
             config,
