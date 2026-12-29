@@ -18,66 +18,43 @@ use crate::output::doctor::{
 };
 
 pub(crate) fn local_checks(env: &Env<'_>) -> (DoctorCheck, DoctorCheck, DoctorCheck) {
-    let Some(raw_home) = env.home else {
-        return (
-            DoctorCheck::home_permissions(
-                CheckStatus::Skipped,
-                "MYRLET_HOME is not set",
-                HomePermissionsCheck {
-                    path: None,
-                    entries: Vec::new(),
-                },
-            ),
-            DoctorCheck::worker_config(
-                CheckStatus::Skipped,
-                "MYRLET_HOME is not set",
-                WorkerConfigCheck {
-                    present: false,
-                    path: None,
-                    executors: Vec::new(),
-                },
-            ),
-            DoctorCheck::local_data(
-                CheckStatus::Skipped,
-                "MYRLET_HOME is not set",
-                LocalDataCheck::default(),
-            ),
-        );
-    };
-    let home = match resolve_home(raw_home) {
-        Ok(home) => home,
+    let (status, detail, skip_reason) = match env.home.map(resolve_home).transpose() {
+        Ok(Some(home)) => {
+            return (
+                inspect_home(&home),
+                inspect_worker_config(&home),
+                inspect_local_data(&home),
+            )
+        }
+        Ok(None) => {
+            let message = "MYRLET_HOME is not set";
+            (CheckStatus::Skipped, message.to_owned(), message.to_owned())
+        }
         Err(error) => {
             let message = cli_message(error);
-            return (
-                DoctorCheck::home_permissions(
-                    CheckStatus::Fail,
-                    message.clone(),
-                    HomePermissionsCheck {
-                        path: Some(raw_home.to_string()),
-                        entries: Vec::new(),
-                    },
-                ),
-                DoctorCheck::worker_config(
-                    CheckStatus::Skipped,
-                    format!("MYRLET_HOME is invalid: {message}"),
-                    WorkerConfigCheck {
-                        present: false,
-                        path: None,
-                        executors: Vec::new(),
-                    },
-                ),
-                DoctorCheck::local_data(
-                    CheckStatus::Skipped,
-                    format!("MYRLET_HOME is invalid: {message}"),
-                    LocalDataCheck::default(),
-                ),
-            );
+            let reason = format!("MYRLET_HOME is invalid: {message}");
+            (CheckStatus::Fail, message, reason)
         }
     };
     (
-        inspect_home(&home),
-        inspect_worker_config(&home),
-        inspect_local_data(&home),
+        DoctorCheck::home_permissions(
+            status,
+            detail,
+            HomePermissionsCheck {
+                path: env.home.map(str::to_owned),
+                entries: Vec::new(),
+            },
+        ),
+        DoctorCheck::worker_config(
+            CheckStatus::Skipped,
+            &skip_reason,
+            WorkerConfigCheck {
+                present: false,
+                path: None,
+                executors: Vec::new(),
+            },
+        ),
+        DoctorCheck::local_data(CheckStatus::Skipped, skip_reason, LocalDataCheck::default()),
     )
 }
 

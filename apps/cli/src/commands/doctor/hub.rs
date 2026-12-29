@@ -17,26 +17,19 @@ const CLOCK_SKEW_TOLERANCE_MS: i64 = 60_000;
 /// One unauthenticated Hub health probe plus the clock comparison derived from its `Date`
 /// header.
 pub(crate) async fn hub_checks(env: &Env<'_>) -> (Option<String>, DoctorCheck, DoctorCheck) {
+    let not_run = "Hub health probe did not run";
     let origin = match super::super::credential::configured_origin(env.hub_url) {
         Ok(origin) => origin,
-        Err(error) => {
-            let message = cli_message(error);
-            return (
-                None,
-                DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
-                skipped_clock("Hub health probe did not run"),
-            );
-        }
+        Err(error) => return failed_probe(None, cli_message(error), not_run),
     };
     let client = match Client::new_with_ca(&origin, "", env.hub_ca_file.map(Path::new)) {
         Ok(client) => client,
         Err(error) => {
-            let message = super::super::client_error_message(&error);
-            return (
+            return failed_probe(
                 Some(origin),
-                DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
-                skipped_clock("Hub health probe did not run"),
-            );
+                super::super::client_error_message(&error),
+                not_run,
+            )
         }
     };
     let local_before_ms = protocol::now_ms();
@@ -70,25 +63,30 @@ pub(crate) async fn hub_checks(env: &Env<'_>) -> (Option<String>, DoctorCheck, D
                 clock_check(probe.server_time_ms, local_before_ms, local_after_ms),
             )
         }
-        Err(error) => {
-            let message = super::super::client_error_message(&error);
-            (
-                Some(origin),
-                DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
-                skipped_clock("Hub health probe failed"),
-            )
-        }
+        Err(error) => failed_probe(
+            Some(origin),
+            super::super::client_error_message(&error),
+            "Hub health probe failed",
+        ),
     }
 }
 
-fn skipped_clock(detail: &str) -> DoctorCheck {
-    DoctorCheck::clock(
-        CheckStatus::Skipped,
-        detail,
-        ClockCheck {
-            skew_ms: None,
-            tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
-        },
+fn failed_probe(
+    origin: Option<String>,
+    message: String,
+    clock_reason: &str,
+) -> (Option<String>, DoctorCheck, DoctorCheck) {
+    (
+        origin,
+        DoctorCheck::hub(CheckStatus::Fail, message, HubCheck { latency_ms: None }),
+        DoctorCheck::clock(
+            CheckStatus::Skipped,
+            clock_reason,
+            ClockCheck {
+                skew_ms: None,
+                tolerance_ms: Some(CLOCK_SKEW_TOLERANCE_MS),
+            },
+        ),
     )
 }
 

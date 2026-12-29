@@ -1,5 +1,9 @@
 //! Unit tests for doctor diagnostic helpers.
 
+use super::super::Env;
+use super::local::local_checks;
+use crate::output::doctor::CheckStatus;
+
 use super::paths::owner_matches;
 use super::remote_mcp::{authorization_server, oidc_jwks_uri};
 use super::storage::{
@@ -129,41 +133,56 @@ fn oidc_discovery_requires_a_matching_issuer_and_valid_jwks_uri() {
 }
 
 #[test]
-fn directory_size_sums_nested_files_without_following_symlinks() {
-    let directory = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(directory.path().join("nested")).unwrap();
-    std::fs::write(directory.path().join("one.bin"), [1, 2, 3]).unwrap();
-    std::fs::write(directory.path().join("nested/two.bin"), [4, 5]).unwrap();
-    assert_eq!(directory_size(directory.path()).unwrap(), Some(5));
+fn directory_size_sums_nested_files_without_following_symlinks(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    std::fs::create_dir_all(directory.path().join("nested"))?;
+    std::fs::write(directory.path().join("one.bin"), [1, 2, 3])?;
+    std::fs::write(directory.path().join("nested/two.bin"), [4, 5])?;
+    assert_eq!(directory_size(directory.path())?, Some(5));
 
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(
             directory.path().join("one.bin"),
             directory.path().join("link.bin"),
-        )
-        .unwrap();
+        )?;
         assert!(directory_size(directory.path()).is_err());
+    }
+    Ok(())
+}
+
+fn env_with_home(home: &str) -> Env<'_> {
+    Env {
+        hub_url: "http://127.0.0.1:4140",
+        hub_ca_file: None,
+        admin_token: None,
+        home: Some(home),
+        credential_mode: None,
     }
 }
 
 #[test]
-fn missing_home_root_reports_a_missing_path_detail() {
-    use super::super::Env;
-    use super::local::local_checks;
-    use crate::output::doctor::CheckStatus;
-
-    let directory = tempfile::tempdir().unwrap();
+fn missing_home_root_reports_a_missing_path_detail() -> std::io::Result<()> {
+    let directory = tempfile::tempdir()?;
     let missing = directory.path().join("missing-home");
     let missing_text = missing.display().to_string();
-    let env = Env {
-        hub_url: "http://127.0.0.1:4140",
-        hub_ca_file: None,
-        admin_token: None,
-        home: Some(&missing_text),
-        credential_mode: None,
-    };
-    let (home, _, _) = local_checks(&env);
+    let (home, _, _) = local_checks(&env_with_home(&missing_text));
     assert_eq!(home.status, CheckStatus::Warn);
     assert!(home.detail.contains("missing"), "{}", home.detail);
+    Ok(())
+}
+
+#[test]
+fn invalid_home_fails_permissions_and_skips_dependent_checks() {
+    let (home, worker, data) = local_checks(&env_with_home("relative"));
+    assert_eq!(home.status, CheckStatus::Fail);
+    assert_eq!(home.detail, "path must be absolute");
+    for check in [worker, data] {
+        assert_eq!(check.status, CheckStatus::Skipped);
+        assert_eq!(
+            check.detail,
+            format!("MYRLET_HOME is invalid: {}", home.detail)
+        );
+    }
 }
