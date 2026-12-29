@@ -85,7 +85,10 @@ These rules make Quiet Precision actionable across the Canvas, List, workbench, 
 - Keep the overview concise: identity, state, and one or two decision-relevant signals belong in the primary surface. Put secondary metadata, full Activity, raw JSON, and long Results in the appropriate workbench or reader view.
 - Do not repeat the same fact in the Canvas, List, workbench, and status bar without a clear difference in aggregation or interaction. Each surface should add a distinct level of detail.
 - Use aligned columns for repeated records; follow the typography rules below.
-- Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Avoid nested decorative cards.
+- Prefer readable rows, section headings, and subtle dividers for operational data. Use a card when it represents a meaningful object or independently grouped surface, not as a wrapper around every field. Never nest decorative cards.
+- Do not repeat a text prefix in every row when the column header already names it; reserve row prefixes for values that vary by record. Use distinct semantic SVG glyphs, not generic colored dots, to carry status.
+- Keep empty collections quiet and scope-honest. Never use celebratory "all caught up" copy, and never present loading, error, stale, or filtered-out data as an empty collection; follow the component state contract below.
+- Never fabricate a visual fact: do not tween a displayed metric from zero, invent completion percentages, render unknown as zero, or flatten multiple target delivery outcomes into one success indicator. Preserve each target's outcome, or an honest aggregate that keeps failure visible.
 - Preserve the compact sizes defined in Tokens and Shared Controls. Density must come from hierarchy and alignment, not unreadably small text or undersized hit targets.
 
 #### Typography and visual craft
@@ -99,15 +102,25 @@ These rules make Quiet Precision actionable across the Canvas, List, workbench, 
 #### Iconography
 
 - Reuse the existing icon vocabulary and semantic status glyphs. A familiar action must retain the same icon across surfaces; do not introduce a competing glyph or icon family for novelty.
-- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Give each Task status a distinct 16px icon with an accessible English name and visible English label in the workbench and status filters; compact icons must not imply compact hit targets.
+- Match size, stroke weight, optical weight, and alignment to adjacent text and neighboring controls. Give each Task status a distinct `16×16` semantic glyph with an accessible English name and visible English label in the workbench and status filters; compact icons must not imply compact hit targets.
 - Do not communicate destructive intent solely through a decorative symbol.
+
+#### SVG visual grammar
+
+- **One shape, one semantic fact.** Give status, direction, occupancy, and comparison distinct silhouettes that remain distinguishable in grayscale; color reinforces a shape, never substitutes for one.
+- Semantic status glyphs use `16×16` geometry, `1.5–1.6px` strokes, round caps and joins, and `currentColor`. Pair each glyph with a visible label or accessible name, and align its optical ink weight to adjacent text baselines and control edges without shrinking accessible hit targets.
+- Handoff connectors encode direction explicitly: a single arrow for one target, a fork for multiple targets, a stop-bar when nothing is delivered, and an explicit rejection marker for each rejected target. Keep authored handoff tags distinct from Hub delivery receipts so a sender's claim never reads as delivery confirmation.
+- Compact Worker capacity micro-grids use one cell per known Slot: solid for an active claim, a distinct double-bar for `idle` while it still occupies its Slot, a light track for known free capacity, and neutral with a visible `Stale` label for offline or stale inventory. Fall back to the aggregate `used/total` count when capacity exceeds `12` Slots, is unknown, or conflicts with reported claims.
+- Proportional comparison bars scale independently within each column only when that column is positive and differs across rows; `0` stays zero width, and missing data stays `—` rather than drawing a bar.
+- Empty states use quiet monochrome line art marked `aria-hidden`, one semantic cue, scope-honest copy, and a recovery action when one applies. Show this treatment only for a known-empty state, never for loading or error.
+- Telemetry and observability charts use native SVG with tabular axes, muted gridlines, and keyboard- and hover-readable values. Do not add a heavy chart library for routine product views.
 
 #### Surfaces, color, and shape
 
 - Use semantic CSS custom properties from `apps/web/src/styles/tokens.css`. Do not add raw colors, one-off spacing, arbitrary radii, or local theme overrides when an existing token expresses the same role.
 - Use the accent for interactive emphasis such as primary actions, focus, and selection. Do not use the accent as a substitute for Task, Worker, or connection-state semantics.
 - Every meaningful status must remain understandable without color: pair its semantic color with the shared icon and visible label.
-- Use restrained solid surfaces; avoid decorative gradients, glows, glass effects, and excessive status colors. Reserve shadows for overlays or an explicitly selected/elevated object; do not use shadow as the default separator between every content block.
+- Use restrained solid surfaces. Decorative gradients, glassmorphism, glowing or pulsing status rings, and excessive status colors are prohibited. Reserve shadows for overlays or an explicitly selected/elevated object; do not use shadow as the default separator between every content block.
 - Use the shared radius scale consistently. Pills are for compact statuses, filters, and segmented choices; they are not a default shape for large content containers.
 
 #### Component state contract
@@ -137,9 +150,11 @@ Design and review every interactive or data-bearing component across the states 
 
 #### Micro-interactions
 
-- Give buttons and icon buttons immediate hover, focus, and pressed feedback using the shared control styles. A pressed appearance acknowledges input, not successful execution. Avoid feedback that shifts surrounding layout or moves the hit target.
+- Give buttons and icon buttons immediate hover, focus, and pressed feedback using the shared control styles. A pressed appearance acknowledges input, not successful execution. On `:active`, apply `scale(0.97)` to an inner content layer rather than the hit-target box; surrounding layout and the clickable area stay stationary.
+- Gate pointer-hover affordances with `@media (hover: hover) and (pointer: fine)`; keep the same action reachable by keyboard focus and touch.
 - For an accepted asynchronous operator action, show its scoped pending state and prevent accidental duplicate submission where necessary. Report success or failure only after the corresponding result is known. A copy action may briefly change its label or icon after confirmed clipboard success; failure must not appear as success.
-- Apply the component state contract to tabs, segmented controls, and filters. A moving indicator is optional when it clarifies selection; selected content and keyboard navigation must update without waiting for its animation.
+- Apply the component state contract to tabs, segmented controls, and filters. On pointer-driven sibling switches, move the shared `SelectionLine` with `translate` and `scaleX`; content changes and keyboard navigation (`J` / `K`, arrows, and `Escape`) update state, focus, and selection immediately rather than waiting for the indicator.
+- Keep filter-to-empty transitions scoped to the affected list: mark exiting layers `inert`, cancel stale exit motion immediately when the filter reverses, and preserve focus and readable state through the change.
 - Anchor popovers and menus to their trigger. Keep entry and exit consistent with the existing overlay/focus contract; expanding a section should preserve its heading and surrounding context.
 - Prefer local inline feedback for routine actions. Use existing notifications for outcomes needing attention, and explicit confirmation for consequential operations where the existing product contract requires it. Avoid repeated toasts for passive telemetry.
 
@@ -151,12 +166,12 @@ Design and review every interactive or data-bearing component across the states 
 
 #### Motion
 
-- No ambient animation or decorative looping effects. Do not animate unreported progress or execution activity. Prefer existing CSS; do not add an animation dependency or change backend/protocol behavior for decorative effects.
-- Use the existing durations, easing curves, and composite transitions in `apps/web/src/styles/tokens.css` (`--duration-fast`, `--duration-base`, `--ease-out`, `--ease-drawer`, `--transition-colors`, `--transition-control`, `--transition-surface`). Prefer the fast transition for ordinary control feedback and the base transition for meaningful surface changes. Do not create per-component timing scales or add spring physics by default.
-- For entry/exit or expansion, keep the visual origin tied to the initiating control or existing surface. Prefer explicit property transitions (opacity, transform, colors) over `transition: all`; use layout animation only where the relationship is important and measurement cost is justified. Avoid animating size changes on high-frequency telemetry.
+- No ambient animation or decorative looping effects, including infinite pulse rings and looping plan spinners. Do not animate unreported progress or execution activity. Prefer existing CSS; do not add an animation dependency or change backend/protocol behavior for decorative effects.
+- Anchor every transition to the existing tokens in `apps/web/src/styles/tokens.css`: `--duration-fast` (`120ms`), `--duration-base` (`180ms`), `--ease-out`, `--ease-settle`, and `--ease-drawer`, plus the existing composite color and control transitions. Prefer fast for direct control feedback and base for meaningful surface changes. Do not create per-component timing scales.
+- Restrict movement and emphasis animation to compositor-friendly `transform` and `opacity`; use the existing color transitions only for color feedback. Never use `transition: all`, bouncy springs, or staggered refresh waterfalls. For entry, exit, or expansion, tie the visual origin to the initiating control or existing surface; use layout animation only where the relationship is important and measurement cost is justified, and never animate high-frequency telemetry.
 - Motion must be interruptible: a second click, new state, Escape, or direct manipulation takes precedence over an unfinished transition. Retarget or cancel stale motion instead of queuing animations. Do not defer focus, action availability, or state correctness until a transition ends.
-- Limit simultaneous motion to the elements whose meaning changed. Do not stagger routine live updates, replay entry effects on re-render, or animate every numeric tick. Prefer immediate static changes when movement provides no benefit.
-- Respect `prefers-reduced-motion`; reduce or remove non-essential movement without removing the underlying state change or information.
+- Limit simultaneous motion to the elements whose meaning changed. Do not replay entry effects on re-render or animate every numeric tick. Prefer immediate static changes when movement provides no benefit.
+- Under `prefers-reduced-motion: reduce`, remove non-essential movement and filter-to-empty transitions while preserving the underlying state change, focus, and static selection indicators.
 
 #### Real-time presentation and spatial continuity
 
@@ -176,7 +191,9 @@ Design and review every interactive or data-bearing component across the states 
 - Adapt information hierarchy rather than simply scaling the desktop layout down. Preserve Task identity, status, and the primary navigation path before secondary metadata.
 - Collapse labels or secondary columns only when the same action and information remain accessible through an explicit accessible name, workbench, or supported compact control.
 - Use the existing surface-width and stage-width behavior documented below. Add a new breakpoint only when a real layout transition requires it, and document the behavior it controls.
-- Verify narrow layouts for overflow, clipped controls, inaccessible hover actions, focus traps, and content that silently disappears.
+- Generalize every UI change across real Snapshot shapes, not only the happy path: `0`, `1`, and `50+` Tasks; more than `12` Worker Slots; offline, draining, and unknown Workers; missing telemetry; `0`, `1`, and `N` Rounds; and long CJK and ASCII titles and handles.
+- Verify those shapes across `1440`, `768`, and `390` widths in both `Light` and `Dark`, checking overflow, clipped controls, inaccessible hover actions, focus traps, and content that silently disappears.
+- Preserve the free-form draggable and zoomable Workspace Canvas in both `Topology` and `By Worker`. Never flatten either layout into a static card list, and preserve viewport, selection, and direct manipulation across live updates.
 
 #### Use of external design references
 
@@ -216,6 +233,9 @@ Messages use role-aware text presentation. Adjacent reasoning blocks start colla
 Before shipping a UI change:
 1. Run the checks in [Development verification](verification.md#local-checks); the
    Web build is required because `hub` embeds `apps/web/dist`. For affected layouts, see the separate [geometry check](web-tests.md#geometry-check).
-2. Inspect the running Web UI in both resolved appearances (light and dark, including System following the OS) at desktop and constrained/narrow widths, checking keyboard focus, truncation, overflow, clipped controls, accessible actions, and reduced motion.
-3. Exercise the relevant state transitions, rapid repeated interactions, and live updates while reading or manipulating the view. Check typography, optical alignment, numerical stability, focus retention, and unintended layout shifts in the affected surfaces.
-4. Report automated tests and visual checks honestly as separate evidence.
+2. Inspect the running Web UI at `1440`, `768`, and `390` widths in both `Light` and `Dark`, including System following the OS. Check keyboard focus, truncation, overflow, clipped controls, accessible actions, static indicators, and reduced motion.
+3. Exercise representative real Snapshot shapes: `0`, `1`, and `50+` Tasks; more than `12` Worker Slots; offline, draining, and unknown Workers; missing telemetry; `0`, `1`, and `N` Rounds; and long CJK and ASCII titles and handles.
+4. Exercise the relevant state transitions, rapid repeated interactions, and live updates while reading or manipulating the view. Check typography, optical ink weight, numerical stability, focus retention, and unintended layout shifts in the affected surfaces.
+5. Verify the free-form Workspace Canvas remains draggable and zoomable in both `Topology` and `By Worker`; it must never be flattened into a static card list.
+6. Verify filter-to-empty transitions are scoped and interruptible, exiting layers become `inert`, reversal cancels stale motion, and `prefers-reduced-motion: reduce` preserves state, focus, and static indicators.
+7. Report automated tests, visual and state checks, and any checks not run honestly as separate evidence.
