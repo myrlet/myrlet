@@ -113,6 +113,13 @@ pub(crate) async fn recover_surface(
         }
     }
 
+    // A Round can open from an idle Append before the Harness writes its first
+    // native record. Reset at the boundary even when replay found no record at it,
+    // so the previous Round's child bookkeeping cannot survive into the new Round.
+    if opening_boundary.is_some() {
+        recovery.begin_round();
+    }
+
     let pending_idle_request = (open_round.is_none() && !startup_active)
         .then(|| lifecycle.pending_round_start(next_round))
         .flatten();
@@ -828,6 +835,70 @@ mod tests {
                 assert_eq!(events, [Native::ChildAgentsChanged { active: 1 }]);
             }
         }
+    }
+
+    #[tokio::test]
+    async fn recovery_resets_codex_children_when_the_new_turn_has_no_record_yet() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let history = [
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"thread":{"id":"t"}}}),
+            json!({"id":3,"result":{"turn":{"id":"one"}}}),
+            json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["old"]}}}),
+            json!({"method":"turn/completed","params":{"threadId":"t","turn":{"id":"one","status":"interrupted"}}}),
+        ];
+        let bytes: Vec<u8> = history.iter().flat_map(super::super::codec::line).collect();
+        std::fs::write(&path, &bytes).unwrap();
+
+        let mut round = LocalRound::new(1, 1);
+        round.start_offset = Some(0);
+        round.ended_at_ms = Some(2);
+        round.end_offset = Some(bytes.len() as u64);
+
+        let mut queue = LifecycleQueue::default();
+        let request = protocol::TaskControlPayload {
+            task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+            request_id: "codex-round-two".into(),
+            operation: protocol::ControlOperation::Append,
+            message: Some("continue".into()),
+            after_round: Some(1),
+        };
+        assert!(queue.recent.reserve(&request, None, 2).is_none());
+        queue.recent.record(
+            &request.request_id,
+            protocol::ControlAnswer {
+                outcome: protocol::ControlOutcome::Accepted,
+                reason: None,
+                round_number: Some(2),
+                starts_round: true,
+            },
+        );
+
+        let surface = recover_surface(
+            HarnessKind::Codex,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[round],
+            &queue,
+        )
+        .await
+        .unwrap();
+        assert!(surface.replay.is_empty());
+
+        let mut codec = surface.codec.unwrap();
+        let events = codec
+            .decode_value(
+                &json!({"method":"item/completed","params":{"threadId":"t","item":{
+                "type":"collabAgentToolCall","senderThreadId":"t","receiverThreadIds":["new"]}}}),
+            )
+            .events;
+        assert_eq!(events, [Native::ChildAgentsChanged { active: 1 }]);
     }
 
     #[tokio::test]
