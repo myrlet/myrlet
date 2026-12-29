@@ -9,7 +9,7 @@ mod catalog;
 mod frames;
 
 pub use catalog::*;
-pub use frames::mcp_notification_frame;
+pub use frames::{mcp_notification_frame, mcp_resync_frame};
 
 /// Latest MCP protocol revision supported by both stdio and Remote MCP.
 pub const MCP_LATEST_PROTOCOL_VERSION: &str = "2025-06-18";

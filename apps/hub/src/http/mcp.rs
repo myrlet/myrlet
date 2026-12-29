@@ -12,7 +12,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use futures::Stream;
-use protocol::mcp_notification_frame;
+use protocol::{mcp_notification_frame, mcp_resync_frame};
 use serde_json::json;
 use tokio::sync::broadcast;
 
@@ -220,11 +220,16 @@ fn mcp_event_stream(
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => {
                     // The skipped interval may contain a credential revocation that cannot
-                    // be inspected, so revalidate before continuing and flag the next hint.
+                    // be inspected, so revalidate before delivering the resync hint.
                     if !reauthorize(&state, &auth).await || *shutdown.borrow() {
                         break;
                     }
                     resync_required = true;
+                    let frame = mcp_resync_frame(protocol::now_ms());
+                    if let Ok(frame) = Event::default().event("message").json_data(&frame) {
+                        resync_required = false;
+                        yield Ok(frame);
+                    }
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
@@ -300,8 +305,10 @@ fn unauthorized(state: &HubState, error: ApiError) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use protocol::{HubEventEnvelope, HubStreamEvent};
+    use futures::StreamExt;
+    use protocol::{HubEventEnvelope, HubStreamEvent, MyrletHome};
     use serde_json::Value;
+    use store::HubStore;
 
     fn stream_event(kind: &str, payload: Value) -> HubStreamEvent {
         HubStreamEvent::new(
@@ -353,5 +360,69 @@ mod tests {
     fn non_catalog_invalidations_do_not_become_notifications() {
         let event = stream_event("task.updated", json!({ "taskId": "T" }));
         assert!(mcp_notification_frame(&event, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn lagged_receiver_immediately_emits_resync_frame() {
+        let home = tempfile::tempdir().unwrap();
+        let config = crate::HubConfig {
+            bind_addr: "127.0.0.1:0".parse().unwrap(),
+            home: MyrletHome::resolve(Some(home.path())).unwrap(),
+            shutdown_timeout_ms: 1_000,
+            ui_enabled: false,
+            archive_retention_days: None,
+            webhooks: Vec::new(),
+            mcp: crate::McpConfig {
+                enabled: true,
+                allow_admin_token: true,
+                ..Default::default()
+            },
+        };
+        let store = Arc::new(HubStore::open_in_memory().unwrap());
+        store
+            .seed_admin_credential(
+                "stream-test-admin".to_owned(),
+                "stream-test-token".to_owned(),
+                0,
+            )
+            .await
+            .unwrap();
+        let state = HubState::new(config, store);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer stream-test-token"),
+        );
+        let response = get_mcp(State(state.clone()), headers).await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        for index in 0..=crate::LIVE_CAPACITY {
+            state.events.publish(HubEventEnvelope {
+                kind: "task.updated".to_owned(),
+                created_at_ms: index as i64,
+                payload: json!({ "taskId": "T" }),
+            });
+        }
+
+        let mut chunks = response.into_body().into_data_stream();
+        let chunk = tokio::time::timeout(Duration::from_secs(5), chunks.next())
+            .await
+            .expect("resync frame must arrive without a later catalog event")
+            .expect("the MCP stream must stay open")
+            .expect("body chunk");
+        let text = std::str::from_utf8(&chunk).unwrap();
+        let frame: Value = text
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .map(|data| serde_json::from_str(data).expect("valid JSON frame"))
+            .expect("SSE data line");
+
+        assert_eq!(frame["jsonrpc"], "2.0");
+        assert_eq!(frame["method"], "notifications/message");
+        assert_eq!(frame["params"]["data"]["name"], "resyncRequired");
+        assert_eq!(frame["params"]["data"]["resyncRequired"], true);
+        assert_eq!(frame["params"]["data"]["data"]["resyncRequired"], true);
+        assert!(frame["params"]["data"]["eventId"].is_null());
     }
 }
