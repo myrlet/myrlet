@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::activity::u64_field;
 use crate::harness::codec::{line, round_note, text, Decoded};
-use crate::harness::state::{Command, Native, NativeReply, Op};
+use crate::harness::state::{is_recent_steer_correlation, Command, Native, NativeReply, Op};
 
 use super::activity::is_empty_task_notification_result;
 
@@ -165,34 +165,41 @@ impl Codec {
     /// messages with an explicit `priority: "next"` and a UUID for consumption/lifecycle
     /// correlation; interrupts are native control requests with `cancel_queued: true`.
     pub fn encode(&mut self, op: Op, command: &Command) -> Option<Vec<u8>> {
-        match command {
-            Command::Prompt(message) => Some(line(&json!({
+        let bytes = match command {
+            Command::Prompt(message) => line(&json!({
                 "type": "user",
                 "message": {"role": "user", "content": message},
                 "parent_tool_use_id": null,
-            }))),
+            })),
             Command::Steer(message) => {
                 let uuid = Uuid::new_v4().to_string();
                 self.steers.insert(uuid.clone(), op);
-                Some(line(&json!({
+                line(&json!({
                     "type": "user",
                     "uuid": uuid,
                     "priority": "next",
                     "message": {"role": "user", "content": message},
                     "parent_tool_use_id": null,
-                })))
+                }))
             }
             Command::Interrupt => {
                 let request_id = format!("myrlet-interrupt-{op}");
                 self.pending_interrupts.insert(request_id.clone(), op);
-                Some(line(&json!({
+                line(&json!({
                     "type": "control_request",
                     "request_id": request_id,
                     "request": {"subtype": "interrupt", "cancel_queued": true},
-                })))
+                }))
             }
-            Command::ClearQueue => None,
-        }
+            Command::ClearQueue => return None,
+        };
+        self.steers
+            .retain(|_, steer_op| is_recent_steer_correlation(*steer_op, op));
+        Some(bytes)
+    }
+
+    pub(in crate::harness) fn round_settled(&mut self) {
+        self.steers.clear();
     }
 
     pub fn decode(&mut self, record: &Value) -> Decoded {

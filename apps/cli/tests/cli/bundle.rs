@@ -292,3 +292,55 @@ async fn dry_run_is_offline_and_prints_the_expanded_topological_plan() {
     assert!(human.contains("deps: @build (finished)"), "{human}");
     assert!(hub.all().is_empty(), "dry-run sends zero Hub requests");
 }
+
+#[tokio::test]
+async fn import_and_dry_run_enforce_the_bundle_read_cap_before_utf8_decoding() {
+    const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
+
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let body = r#"{"tasks":[{"title":"Limit","prompt":"P"}]}"#;
+    let exact = temp_json(
+        "bundle-at-limit",
+        &format!("{body}{}", " ".repeat(MAX_BUNDLE_BYTES - body.len())),
+    );
+    let (output, _) = ok(
+        &[
+            "--json",
+            "import",
+            "--file",
+            exact.path().to_str().unwrap(),
+            "--dry-run",
+        ],
+        &url,
+    )
+    .await;
+    let output: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(output["valid"], true);
+    assert_eq!(output["taskCount"], 1);
+
+    let oversized = tempfile::Builder::new()
+        .prefix("myrlet-bundle-oversized-")
+        .suffix(".json")
+        .tempfile()
+        .unwrap();
+    std::fs::write(oversized.path(), vec![0xff; MAX_BUNDLE_BYTES + 1]).unwrap();
+    let path = oversized.path().to_str().unwrap();
+    for args in [
+        vec!["import", "--file", path],
+        vec!["--json", "import", "--file", path, "--dry-run"],
+    ] {
+        let (code, _, error) = ok_err(&args, &url).await;
+        assert_eq!(code, ExitCode::from(1u8), "{error}");
+        assert!(error.contains("exceeds the 1048576-byte limit"), "{error}");
+        assert!(
+            !error.to_ascii_lowercase().contains("utf-8"),
+            "the cap must be checked before UTF-8 conversion: {error}"
+        );
+        assert!(
+            !error.contains("failed to decode"),
+            "the cap must be checked before JSON parsing: {error}"
+        );
+        assert!(hub.all().is_empty(), "an oversized bundle reaches no Hub");
+    }
+}

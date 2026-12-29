@@ -1032,6 +1032,48 @@ fn steer_rejection_and_timeout_are_explicit_and_never_replayed() {
 }
 
 #[test]
+fn timed_out_steer_correlations_are_bounded_and_dropped_at_settlement() {
+    let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
+    let window = STEER_CORRELATION_WINDOW as usize;
+    let mut first_op = None;
+    for index in 0..=window {
+        let call = index as Call + 1;
+        let actions = drive!(
+            machine,
+            machine.control(
+                call,
+                &follow(&format!("timed-out-{index}"), "still timed out")
+            )
+        );
+        let (op, _) = commands(&actions)[0].clone();
+        first_op.get_or_insert(op);
+        let timed_out = machine.timer(Timer::Response(op));
+        assert_eq!(reply(&timed_out, call).outcome, ControlOutcome::Uncertain);
+    }
+    let retained = |machine: &Machine| {
+        machine
+            .inflight
+            .iter()
+            .filter(|(_, flight)| {
+                flight.timed_out && matches!(flight.purpose, Purpose::Steer { .. })
+            })
+            .count()
+    };
+    assert_eq!(retained(&machine), window);
+    assert!(
+        !machine.inflight.contains_key(&first_op.unwrap()),
+        "the oldest expired Steer correlation is evicted"
+    );
+
+    machine.native(Native::Settled { interrupted: false });
+    assert_eq!(
+        retained(&machine),
+        0,
+        "settlement drops all timed-out Steers"
+    );
+}
+
+#[test]
 fn a_pi_follow_up_is_answered_from_the_harness_response() {
     let mut machine = started(HarnessKind::Pi);
     let actions = drive!(machine, machine.control(1, &follow("f", "turn left")));

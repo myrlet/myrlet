@@ -27,6 +27,20 @@ fn user_messages_are_framed_and_unsupported_commands_are_declined() {
 }
 
 #[test]
+fn expired_steer_correlations_are_bounded_and_cleared_on_settlement() {
+    let window = crate::harness::state::STEER_CORRELATION_WINDOW;
+    let mut codec = Codec::default();
+    for op in 1..=window + 1 {
+        codec.encode(op, &Command::Steer("late".into())).unwrap();
+    }
+    assert_eq!(codec.steers.len(), window as usize);
+    assert!(!codec.steers.values().any(|op| *op == 1));
+
+    codec.round_settled();
+    assert!(codec.steers.is_empty());
+}
+
+#[test]
 fn init_reports_capabilities_and_turns_start() {
     let mut codec = Codec::default();
     assert_eq!(

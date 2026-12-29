@@ -4,7 +4,9 @@ use protocol::{
     ControlAnswer, ControlOperation, ControlOutcome, ControlReason, TaskControlPayload,
 };
 
-use super::{Action, Call, Command, Correlation, InFlight, Machine, Purpose};
+use super::{
+    is_recent_steer_correlation, Action, Call, Command, Correlation, InFlight, Machine, Purpose,
+};
 
 impl Machine {
     /// Apply one control request. Its answer is an [`Action::Reply`] for `call`, now or once
@@ -81,6 +83,25 @@ impl Machine {
                 staged: false,
             },
         );
+        self.prune_timed_out_steers();
         self.out.push(Action::Native { op, command });
+    }
+
+    /// Retain only the recent timed-out Steer correlations. A late response for an older
+    /// operation is discarded by both this state machine and its codec.
+    pub(super) fn prune_timed_out_steers(&mut self) {
+        let newest = self.next_op;
+        self.inflight.retain(|op, flight| {
+            !(flight.timed_out
+                && matches!(flight.purpose, Purpose::Steer { .. })
+                && !is_recent_steer_correlation(*op, newest))
+        });
+    }
+
+    /// Drop every expired Steer correlation once its Round has settled.
+    pub(super) fn discard_timed_out_steers(&mut self) {
+        self.inflight.retain(|_, flight| {
+            !(flight.timed_out && matches!(flight.purpose, Purpose::Steer { .. }))
+        });
     }
 }

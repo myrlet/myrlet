@@ -70,6 +70,7 @@ impl Machine {
         let Some(number) = self.open_round.take() else {
             return;
         };
+        self.discard_timed_out_steers();
         self.pending_idle_request = None;
         self.active_children = 0;
         let text = self.captured_text.take();

@@ -61,7 +61,11 @@ impl Driver {
                     self.pending_facts = Some(crate::harness::RoundFacts { text, usage });
                 }
                 Action::Lifecycle { event, end_offset } => {
+                    let settled = matches!(event, LifecycleEvent::Settle { .. });
                     self.emit_lifecycle(event, end_offset).await;
+                    if settled {
+                        self.codec.round_settled();
+                    }
                     if self.persistence_lost {
                         self.replies.clear();
                         self.published.send_replace(None);

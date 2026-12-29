@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::codec::{line, rpc, rpc_error, rpc_request, rpc_result, text, Decoded, Rpc};
-use crate::harness::state::{Command, Native, NativeReply, Op};
+use crate::harness::state::{is_recent_steer_correlation, Command, Native, NativeReply, Op};
 
 mod children;
 mod turns;
@@ -245,7 +245,23 @@ impl Codec {
         };
         let (id, bytes) = self.request(method, params);
         self.pending.insert(id, pending);
+        self.prune_steer_correlations(op);
         Some(bytes)
+    }
+
+    pub(in crate::harness) fn round_settled(&mut self) {
+        self.steer_ids.clear();
+        self.pending
+            .retain(|_, pending| !matches!(pending, Pending::Steer(_)));
+    }
+
+    fn prune_steer_correlations(&mut self, newest: Op) {
+        self.steer_ids
+            .retain(|_, op| is_recent_steer_correlation(*op, newest));
+        self.pending.retain(|_, pending| match pending {
+            Pending::Steer(op) => is_recent_steer_correlation(*op, newest),
+            _ => true,
+        });
     }
 
     pub fn decode(&mut self, record: &Value) -> Decoded {
