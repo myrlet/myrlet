@@ -9,7 +9,7 @@
 
 use axum::http::{header::AUTHORIZATION, HeaderMap};
 use protocol::{ApiCredentialTier, PermissionTier, WorkerId, WEB_ADMIN_COOKIE};
-use store::{AuthenticatedAdmin, AuthenticatedWorker, StoreError};
+use store::{AuthenticatedAdmin, AuthenticatedWorker};
 
 use crate::error::ApiError;
 use crate::state::HubState;
@@ -150,12 +150,7 @@ impl Caller {
 
 /// Read one `Authorization: Bearer <token>` header; empty tokens never authenticate.
 pub fn extract_bearer(headers: &HeaderMap) -> Option<&str> {
-    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
-    let token = value.strip_prefix(BEARER_PREFIX)?;
-    if token.is_empty() || token.contains(char::is_whitespace) {
-        return None;
-    }
-    Some(token)
+    bearer_token(headers).ok()
 }
 
 /// Read the bearer token, distinguishing a missing header, a malformed scheme, and an
@@ -252,11 +247,11 @@ async fn authenticate_worker(
     state: &HubState,
     token: &str,
 ) -> Result<AuthenticatedWorker, ApiError> {
-    match state.store.authenticate_worker(token.to_string()).await {
-        Ok(worker) => Ok(worker),
-        Err(StoreError::Unauthorized) => Err(ApiError::unauthorized()),
-        Err(error) => Err(ApiError::from(error)),
-    }
+    state
+        .store
+        .authenticate_worker(token.to_owned())
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Resolve either principal. Authentication always runs before any body is read.
@@ -266,26 +261,33 @@ async fn authenticate_worker(
 /// an Admin CLI credential does. The cookie is accepted here and in [`require_admin`];
 /// [`require_admin_cli`] is the one route family that refuses it.
 pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    match bearer_token(headers) {
-        Ok(token) => {
-            if let Some(credential) = cli_admin(state, token).await? {
-                return Ok(Caller::Api(credential));
-            }
-            let worker = authenticate_worker(state, token).await?;
-            Ok(Caller::Worker {
-                worker_id: worker.worker_id,
-                tier: worker.permission_tier,
-            })
+    authenticate_request(state, headers, bearer_token(headers)).await
+}
+
+async fn authenticate_request(
+    state: &HubState,
+    headers: &HeaderMap,
+    bearer: Result<&str, ApiError>,
+) -> Result<Caller, ApiError> {
+    let token = match bearer {
+        Ok(token) => token,
+        Err(error) => {
+            // Only an absent or malformed bearer permits cookie fallback.
+            let session = web_cookie_token(headers).ok_or(error)?;
+            return web_admin(state, session)
+                .await?
+                .map(Caller::Api)
+                .ok_or_else(ApiError::unauthorized);
         }
-        // A missing or malformed bearer may still be a browser session.
-        Err(bearer_error) => match web_cookie_token(headers) {
-            Some(token) => match web_admin(state, token).await? {
-                Some(credential) => Ok(Caller::Api(credential)),
-                None => Err(ApiError::unauthorized()),
-            },
-            None => Err(bearer_error),
-        },
+    };
+    if let Some(credential) = cli_admin(state, token).await? {
+        return Ok(Caller::Api(credential));
     }
+    let worker = authenticate_worker(state, token).await?;
+    Ok(Caller::Worker {
+        worker_id: worker.worker_id,
+        tier: worker.permission_tier,
+    })
 }
 
 /// Require the Admin principal (CLI bearer or Web cookie) for system administration.
@@ -293,41 +295,17 @@ pub async fn authenticate(state: &HubState, headers: &HeaderMap) -> Result<Calle
 /// The Web cookie is accepted only for same-origin browser requests; its `SameSite=Strict`
 /// attribute plus the state-changing `Origin` check enforce that on the transport.
 pub async fn require_admin(state: &HubState, headers: &HeaderMap) -> Result<Caller, ApiError> {
-    if let Some(token) = extract_bearer(headers) {
-        if let Some(credential) = cli_admin(state, token).await? {
-            if credential.tier.is_admin() {
-                return Ok(Caller::Api(credential));
-            }
-            return Err(ApiError::forbidden(
-                "the admin tier is required",
-                credential.tier.as_str(),
-                "admin",
-            ));
-        }
-        // A bearer that is not an API credential falls through to the Worker check so a
-        // valid Worker credential receives `403`, not `401`.
-        return worker_or_forbidden(state, token).await;
+    // Admin routes report a malformed bearer like a missing one when there is no cookie.
+    let bearer = extract_bearer(headers).ok_or_else(ApiError::missing_authorization);
+    let caller = authenticate_request(state, headers, bearer).await?;
+    if caller.is_admin() {
+        return Ok(caller);
     }
-    if let Some(token) = web_cookie_token(headers) {
-        if let Some(credential) = web_admin(state, token).await? {
-            return Ok(Caller::Api(credential));
-        }
-        return Err(ApiError::unauthorized());
-    }
-    Err(ApiError::missing_authorization())
-}
-
-/// Map a non-Admin bearer to its tier denial, or `401` when it authenticates nothing.
-async fn worker_or_forbidden(state: &HubState, token: &str) -> Result<Caller, ApiError> {
-    match state.store.authenticate_worker(token.to_string()).await {
-        Ok(worker) => Err(ApiError::forbidden(
-            "the admin tier is required",
-            worker.permission_tier.as_str(),
-            "admin",
-        )),
-        Err(StoreError::Unauthorized) => Err(ApiError::unauthorized()),
-        Err(error) => Err(ApiError::from(error)),
-    }
+    Err(ApiError::forbidden(
+        "the admin tier is required",
+        caller.tier_label(),
+        "admin",
+    ))
 }
 
 /// Require the Admin principal authenticated by a CLI bearer only.
@@ -403,8 +381,34 @@ pub async fn revalidate_admin(
 
 #[cfg(test)]
 mod cookie_tests {
-    use super::{web_cookie_token, AdminCredential, ApiCaller, Caller};
+    use super::{
+        bearer_token, extract_bearer, web_cookie_token, AdminCredential, ApiCaller, Caller,
+    };
     use axum::http::{HeaderMap, HeaderValue};
+
+    #[test]
+    fn bearer_readers_reject_invalid_headers_without_trimming() {
+        let mut headers = HeaderMap::new();
+        for value in [
+            "Basic abc",
+            "Bearer ",
+            "Bearer  abc",
+            "Bearer abc ",
+            "Bearer a\tb",
+        ] {
+            headers.insert(
+                axum::http::header::AUTHORIZATION,
+                HeaderValue::from_static(value),
+            );
+            assert!(bearer_token(&headers).is_err());
+            assert_eq!(extract_bearer(&headers), None);
+        }
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer abc"),
+        );
+        assert_eq!(extract_bearer(&headers), Some("abc"));
+    }
 
     #[test]
     fn caller_debug_omits_bearer_and_session() {
