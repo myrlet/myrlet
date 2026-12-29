@@ -111,50 +111,73 @@ impl RuntimeCore {
                 }
                 continue;
             };
-            if record.shim_socket.is_some() && record.shim_pid.is_some() {
-                if let Some(adapter) = entry.adapter() {
-                    let lifecycle = self.open_lifecycle(&entry);
-                    let outcome = adapter
-                        .recover(
-                            RecoverRequest {
-                                record: record.clone(),
-                                lifecycle,
-                                activity_boundaries: Some(entry.activity_boundaries()),
-                            },
-                            self.on_exit.clone(),
-                        )
-                        .await;
-                    match outcome {
+            if let Some(adapter) = entry
+                .adapter()
+                .filter(|_| record.shim_socket.is_some() && record.shim_pid.is_some())
+            {
+                let request = RecoverRequest {
+                    record: record.clone(),
+                    lifecycle: self.open_lifecycle(&entry),
+                    activity_boundaries: Some(entry.activity_boundaries()),
+                };
+                // The Slot probe must defer to this Task's recovery while replay retries.
+                entry.set_runner_managed();
+                // Allow a potentially live shim its full status handshake before
+                // connecting to the Hub. Gone groups only need a short replay window.
+                let startup_wait = match probe(execution_ref.as_str()) {
+                    Probe::Gone => super::REPORT_POLL,
+                    _ => execution::CANCEL_ACK_BOUND + super::REPORT_POLL,
+                };
+                let core = Arc::clone(&self);
+                let mut recovery = Box::pin(async move {
+                    match adapter.recover(request, core.on_exit.clone()).await {
                         RecoveryOutcome::Live => {
-                            entry.set_runner_managed();
                             tracing::info!(
                                 task = %record.task_id,
                                 "reconnected the surviving per-Task shim after restart"
                             );
-                            continue;
+                            return;
                         }
                         RecoveryOutcome::Exited { exit_code } => {
-                            self.observed_gone(&record, exit_code.map(|code| code == 0))
+                            core.observed_gone(&record, exit_code.map(|code| code == 0))
                                 .await;
-                            continue;
                         }
                         RecoveryOutcome::Unsupported
                         | RecoveryOutcome::Unreachable
-                        | RecoveryOutcome::Mismatched => {}
+                        | RecoveryOutcome::Mismatched => {
+                            core.recover_group(record, execution_ref).await;
+                        }
                     }
+                    entry.clear_runner_managed();
+                });
+                // Keep fast recovery synchronous. A slow Task continues under the same
+                // shutdown supervision as its checkpoint pump, without restarting replay.
+                if tokio::time::timeout(startup_wait, &mut recovery)
+                    .await
+                    .is_err()
+                {
+                    self.lifecycle_tasks
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(tokio::spawn(recovery));
                 }
+            } else {
+                self.recover_group(record, execution_ref).await;
             }
-            match probe(execution_ref.as_str()) {
-                Probe::Gone => self.observed_gone(&record, None).await,
-                Probe::Alive => self.readopt(record, execution_ref),
-                Probe::Unprovable => {
-                    // Identity cannot be proven, so nothing is signalled; the Slot stays held
-                    // until a later probe observes the group gone (an operator may end it).
-                    tracing::warn!(
-                        task = %record.task_id,
-                        "recorded execution identity is unprovable; leaving it uncertain"
-                    );
-                }
+        }
+    }
+
+    async fn recover_group(self: &Arc<Self>, record: LocalTaskRecord, execution_ref: ExecutionRef) {
+        match probe(execution_ref.as_str()) {
+            Probe::Gone => self.observed_gone(&record, None).await,
+            Probe::Alive => self.readopt(record, execution_ref),
+            Probe::Unprovable => {
+                // Identity cannot be proven, so nothing is signalled; the Slot stays held
+                // until a later probe observes the group gone (an operator may end it).
+                tracing::warn!(
+                    task = %record.task_id,
+                    "recorded execution identity is unprovable; leaving it uncertain"
+                );
             }
         }
     }
@@ -296,3 +319,7 @@ mod tests {
         assert!(record.cancel.is_none());
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "recovery_tests.rs"]
+mod replay_tests;
