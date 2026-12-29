@@ -6,12 +6,12 @@ import { searchChatHits, type ChatRow } from "./chatModel";
  * Loaded-message search state for Space Chat: matching, the active hit,
  * cycling, focus and keeping the reading position still while results arrive.
  */
-export function useChatSearch(visible: readonly ChatRow[]) {
-  const [query, setQuery] = useState<string | null>(null);
+export function useChatSearch(visible: readonly ChatRow[], initial?: { query: string | null; activeHit?: string }) {
+  const [query, setQuery] = useState<string | null>(initial?.query ?? null);
   const searching = query !== null;
   const term = query?.trim().toLowerCase();
   const hits = useMemo(() => searchChatHits(visible, term), [visible, term]);
-  const [hitId, setHitId] = useState<string>();
+  const [hitId, setHitId] = useState(initial?.activeHit);
   const hitIndex = Math.max(0, hits.findIndex(({ msg }) => msg.id === hitId));
   const activeHit = hits[hitIndex]?.msg.id;
   const hit = useRef<HTMLElement>(null);

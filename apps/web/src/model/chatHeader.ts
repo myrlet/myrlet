@@ -1,4 +1,5 @@
 const labels = {
+  "ready-for-review": "Ready for Review",
   "review-requested": "Review Requested",
   "changes-requested": "Changes Requested",
   approved: "Approved",

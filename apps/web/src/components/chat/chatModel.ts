@@ -5,7 +5,7 @@
 
 import type { SnapshotTaskSummary, SpaceMessage, WorkerRecord } from "../../api/types";
 import { chatHeader } from "../../model/chatHeader";
-import { chatTarget, chatTaskName, mentions } from "../../model/chatTargets";
+import { chatTarget, chatTaskName, draftMentions } from "../../model/chatTargets";
 import { isTaskTerminal } from "../../model/taskState";
 import { workerLabel } from "../../model/workerPresence";
 
@@ -130,12 +130,6 @@ export function searchChatHits(visible: readonly ChatRow[], term: string | undef
   return visible.filter(({ msg }) => pr ? pr.test(msg.markdown) : msg.markdown.toLowerCase().includes(term));
 }
 
-/** The trailing `@mention` token being typed, or `null`. */
-export function mentionQueryOf(draft: string): string | null {
-  const match = /(?:^|\s)@([a-zA-Z0-9._:-]*)$/.exec(draft);
-  return match ? match[1] : null;
-}
-
 /** Live Task targets with handles matching the mention query, bounded to six. */
 export function mentionCandidatesOf(
   targets: readonly SnapshotTaskSummary[],
@@ -163,21 +157,14 @@ export function applyMentionToDraft(draft: string, handle: string): string {
   return draft.replace(/(^|\s)@[a-zA-Z0-9._:-]*$/, `$1@${handle} `);
 }
 
-/** Append a handle mention to the current draft and keep a separating space. */
-export function appendMentionToDraft(draft: string, handle: string): string {
-  return `${draft.trimEnd()}${draft.trim() ? " " : ""}@${handle} `;
-}
-
 /** Composer mention guard: `@all`, then the five-target bound. */
-export function mentionGuard(draft: string): string {
-  const names = new Set(draft.match(mentions));
-  return names.has("@all") ? "@all is disabled. Mention specific Tasks." : names.size > 5 ? "Mention at most 5 targets." : "";
-}
-
-/** Sender and recipient names for the composer's mention count line. */
-export function mentionCountText(draft: string): string {
-  const count = new Set(draft.match(mentions)).size;
-  return count ? `${count}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter";
+export function mentionPreview(draft: string) {
+  const { names, query } = draftMentions(draft);
+  const broadcast = names.delete("@all");
+  const count = names.size;
+  const guard = broadcast ? "@all is disabled. Mention specific Tasks." : count > 5 ? "Mention at most 5 targets." : "";
+  const hint = count ? `${count}/5 mentions · May wake Tasks` : "Admin · ⌘/Ctrl Enter";
+  return { query, guard, hint };
 }
 
 /** Decision status wording for an Inbox-linked message. */
@@ -202,18 +189,6 @@ export function messageProse(
 /** The single delivery addressed to the only recipient, if exactly one exists. */
 export function soleRecipient(deliveries: readonly ChatDeliveryView[]): ChatDeliveryView | undefined {
   return deliveries.length === 1 ? deliveries[0] : undefined;
-}
-
-/** Deliveries still worth listing on a message row (excludes the Inbox marker and inline handoff). */
-export function visibleDeliveries(
-  deliveries: readonly ChatDeliveryView[],
-  msgInInbox: boolean,
-  destination: SnapshotTaskSummary | undefined,
-  recipient: ChatDeliveryView | undefined,
-): ChatDeliveryView[] {
-  return deliveries.filter((delivery) =>
-    (delivery.outcome !== "inbox" || !msgInInbox) &&
-    (!destination || delivery !== recipient || delivery.outcome !== "appended"));
 }
 
 /** Local calendar day key for grouping adjacent messages under day separators. */

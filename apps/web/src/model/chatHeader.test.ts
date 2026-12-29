@@ -3,6 +3,11 @@
 import { expect, it } from "vitest";
 import { chatHeader } from "./chatHeader";
 
+it("recognizes a ready-for-review prefix, not a quoted tag", () => {
+  expect(chatHeader("@review [ready-for-review] #12 note")).toMatchObject({ label: "Ready for Review", pr: "12" });
+  expect(chatHeader("see [ready-for-review]").status).toBeUndefined();
+});
+
 it("lifts only a leading review envelope, retaining recipients, review links and prose", () => {
   const sha = "abcde123".repeat(5);
   const href = "https://github.com/example/app/pull/433";

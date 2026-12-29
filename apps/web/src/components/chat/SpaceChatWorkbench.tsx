@@ -16,7 +16,6 @@ import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { Kbd } from "../Kbd";
 import { ChatBody } from "./ChatBody";
 import {
-  appendMentionToDraft,
   applyMentionToDraft,
   buildChatRows,
   chatParticipants,
@@ -24,15 +23,12 @@ import {
   dayDividerLabel,
   filterChatRows,
   mentionCandidatesOf,
-  mentionCountText,
-  mentionGuard,
-  mentionQueryOf,
+  mentionPreview,
   mentionableTargets,
   messageDayKey,
   messageProse,
   recentChatRoutes,
   soleRecipient,
-  visibleDeliveries,
   type ChatFilter,
 } from "./chatModel";
 import { useChatAutoScroll, useChatDraft, useChatSearch } from "./useChatSearch";
@@ -52,15 +48,32 @@ interface Props {
 }
 
 const draftBySpace = new Map<string, string>();
+interface ReadingPosition {
+  spaceId?: string;
+  query: string | null;
+  activeHit?: string;
+  filter: ChatFilter;
+  participant: string | null;
+  top: number;
+  beforeSearch: number | null;
+  anchor?: string;
+  offset: number;
+}
+const positions = new WeakMap<Props["clientRef"], ReadingPosition>();
 const FILTERS: readonly ChatFilter[] = ["All", "Handoffs", "Selected task"];
 
-export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask, onOpenInbox, onClose }: Props) {
+export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask: locate, onOpenInbox, onClose }: Props) {
   const { tasks } = useDispatchFacts();
   const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
   const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
   const selected = useWorkspaceStore(state => state.locatedTaskId);
-  const [filter, setFilter] = useState<ChatFilter>("All");
-  const [participant, setParticipant] = useState<string | null>(null);
+  const [initial] = useState(() => {
+    const saved = positions.get(clientRef);
+    return saved && saved.spaceId === spaceId && !focusMessageId ? saved : undefined;
+  });
+  const [aside, setAside] = useState(false);
+  const [filter, setFilter] = useState<ChatFilter>(initial?.filter ?? "All");
+  const [participant, setParticipant] = useState<string | null>(initial?.participant ?? null);
   const messages = useMemo(
     () => buildChatRows(feed.messages, taskById, tasks, workerById),
     [feed.messages, taskById, tasks, workerById],
@@ -74,7 +87,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const {
     query, searching, term, hits, hitIndex, activeHit, hit,
     searchButton, searchInput, openSearch, closeSearch, moveHit, changeQuery,
-  } = useChatSearch(visible);
+  } = useChatSearch(visible, initial);
   const [draft, setDraft] = useChatDraft(spaceId, draftBySpace);
   const suggestionsId = useId();
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -84,16 +97,44 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   const [routesExpanded, setRoutesExpanded] = useState(false);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const follow = useRef(!focusMessageId);
+  const follow = useRef(!focusMessageId && !initial);
   const match = useRef<HTMLElement>(null);
   const [located, setLocated] = useState(!focusMessageId);
   const pages = useRef(new Set<string>());
   const { pending, resetPending, savedScroll } = useChatAutoScroll(log, searching, visible, filter, participant ?? "", follow);
   useEffect(() => {
     pages.current.clear();
-    follow.current = !focusMessageId;
+    follow.current = !focusMessageId && !initial;
     setLocated(!focusMessageId);
   }, [focusMessageId]);
+  const restore = useRef(initial);
+  useLayoutEffect(() => {
+    const node = log.current;
+    const saved = restore.current;
+    if (!node || !saved || !feed.ready) return;
+    const row = Array.from(node.querySelectorAll<HTMLElement>("[data-message]")).find(item => item.dataset.message === saved.anchor);
+    node.scrollTop = row ? node.scrollTop + row.getBoundingClientRect().top - node.getBoundingClientRect().top - saved.offset : saved.top;
+    savedScroll.current = saved.beforeSearch;
+    restore.current = undefined;
+    positions.delete(clientRef);
+  }, [feed.ready, aside, visible]);
+  function remember() {
+    const node = log.current!;
+    follow.current = false;
+    const top = node.getBoundingClientRect().top;
+    const row = Array.from(node.querySelectorAll<HTMLElement>("[data-message]")).find(item => item.getBoundingClientRect().bottom > top);
+    return { spaceId, filter, participant, query, activeHit, top: node.scrollTop, beforeSearch: savedScroll.current,
+      anchor: row?.dataset.message, offset: row ? row.getBoundingClientRect().top - top : 0 };
+  }
+  function onOpenTask(id: string) {
+    const saved = remember();
+    if (window.matchMedia?.("(max-width: 760px)").matches) positions.set(clientRef, saved);
+    else if (!aside) {
+      restore.current = saved;
+      setAside(true);
+    }
+    locate(id);
+  }
   useLayoutEffect(() => {
     if (searching || located || !feed.ready || feed.error || !feed.connected) return;
     if (match.current) {
@@ -113,7 +154,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   }, [searching, located, feed.ready, feed.connected, feed.busy, feed.messages, feed.cursor, feed.error, feed.load]);
   const sendingKey = useRef<{ text: string; key: string } | null>(null);
   const targets = useMemo(() => mentionableTargets(tasks, spaceId), [spaceId, tasks]);
-  const mentionQuery = useMemo(() => mentionQueryOf(draft), [draft]);
+  const { query: mentionQuery, guard, hint } = useMemo(() => mentionPreview(draft), [draft]);
   const mentionCandidates = useMemo(
     () => mentionCandidatesOf(targets, mentionQuery, mentionDismissed),
     [targets, mentionQuery, mentionDismissed],
@@ -129,7 +170,6 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
     setMentionDismissed(false);
     composer.current?.focus();
   }
-  const guard = mentionGuard(draft);
   async function send() {
     const client = clientRef.current;
     const text = draft.trim();
@@ -162,9 +202,10 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
         : <span key={i} className="chat-mention">{label}</span>;
     });
   }
-  return <WorkspaceDrawer label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
+  return <WorkspaceDrawer className={aside ? "chat-aside" : "chat-ledger"} label="Space Chat" fallbackRef={fallbackRef} onClose={onClose}
     header={<h2><MessageSquare size={16} />Space Chat <small className="truncate">{spaceId}</small></h2>}
     actions={<>
+      {aside && <Button size="sm" onClick={() => { restore.current = remember(); setAside(false); }}>Full ledger</Button>}
       <IconButton ref={searchButton} label="Search loaded messages" aria-expanded={searching}
         onClick={() => {
           if (searching) closeSearch();
@@ -228,6 +269,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
       <IconButton label="Next match" disabled={hits.length < 2} onClick={() => moveHit(1)}><ChevronDown size={14} /></IconButton>
       <IconButton label="Close search" onClick={closeSearch}><X size={14} /></IconButton>
     </div>}
+    <div className="chat-columns" aria-hidden="true"><span>Time</span><span>From → To</span><span>Author tag / Hub outcome</span><span>Message summary</span></div>
     <div className="chat-feed" role="log" aria-label={`Messages in ${spaceId ?? "Space"}`} ref={log}
       onScroll={e => {
         if (searching) return;
@@ -248,33 +290,40 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           const prose = messageProse(body, recipient, destination);
           const timestamp = formatCompactDateTime(msg.createdAtMs);
           const showDayDivider = index > 0 && messageDayKey(msg.createdAtMs) !== messageDayKey(visible[index - 1].msg.createdAtMs);
-          const receipts = visibleDeliveries(deliveries, msg.inInbox, destination, recipient);
           return <div key={msg.id}>
             {showDayDivider && (
               <div className="chat-day-divider" role="separator">
                 <span>{dayDividerLabel(msg.createdAtMs)}</span>
               </div>
             )}
-            <article className="chat-message" data-status={status ?? undefined}
+            <article className="chat-message" data-message={msg.id} data-status={status ?? undefined}
               aria-current={msg.id === activeHit || undefined}
               ref={msg.id === activeHit ? hit : msg.id === focusMessageId ? match : undefined} tabIndex={msg.id === focusMessageId ? -1 : undefined}>
+              <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
               <header className="chat-msg-header">
                 {task
                   ? <button className="chat-link chat-sender truncate" title={`${senderLabel} · ${task.title}`} onClick={() => onOpenTask(task.id)}>{senderLabel}</button>
                   : <strong className="chat-sender truncate" title={senderLabel}>{senderLabel}</strong>}
-                {destination && recipient && <> → <button className="chat-link truncate" title={destination.title} aria-label={`Locate recipient ${recipient.label}`} onClick={() => onOpenTask(destination.id)}>{recipient.label}</button></>}
-                <time title={timestamp} dateTime={new Date(msg.createdAtMs).toISOString()}>{timestamp.slice(-5)}</time>
+                {deliveries.map(({ target, task: to, label: name }) => <span key={target}>→ {to
+                  ? <button className="chat-link" title={to.title} aria-label={`Locate recipient ${name}`} onClick={() => onOpenTask(to.id)}>{name}</button>
+                  : name}</span>)}
               </header>
-              {label && <div className="chat-verdict">
-                <span className="chat-status" data-status={status}>{label}</span>
-                {href ? <a className="chat-pr" href={href} title={href} rel="noopener noreferrer" target="_blank">PR #{pr}</a>
-                  : pr && <span className="chat-pr">PR #{pr}</span>}
-                {sha && commitChip(sha)}
-              </div>}
-              {prose && <ChatBody markdown={prose} renderText={text => renderText(text, msg)} onToggle={() => { follow.current = false; }} />}
-              {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
-              {receipts.map(d =>
-                <span className="chat-receipt" key={d.target} data-outcome={d.outcome} title={d.task?.title}>{d.label} <span>{d.outcome.replaceAll("_", " ")}</span></span>)}
+              <div className="chat-outcomes">
+                {label && <div>Tag · <span className="chat-status" data-status={status}>{label}</span></div>}
+                {deliveries.map(delivery => <div className="chat-receipt" key={delivery.target} data-outcome={delivery.outcome}>
+                  Hub · {deliveries.length > 1 && `${delivery.label} `}<span>{delivery.outcome.replaceAll("_", " ")}</span>
+                </div>)}
+                {!deliveries.length && <span>Hub · No delivery</span>}
+              </div>
+              <div className="chat-summary">
+                {(pr || sha) && <div className="chat-verdict">
+                  {href ? <a className="chat-pr" href={href} title={href} rel="noopener noreferrer" target="_blank">PR #{pr}</a>
+                    : pr && <span className="chat-pr">PR #{pr}</span>}
+                  {sha && commitChip(sha)}
+                </div>}
+                {prose && <ChatBody markdown={prose} renderText={text => renderText(text, msg)} onToggle={() => { follow.current = false; }} />}
+                {msg.inInbox && (onOpenInbox ? <button className="chat-link" onClick={() => onOpenInbox(msg.id)}>{decision} ↗</button> : <span>{decision}</span>)}
+              </div>
             </article>
           </div>;
         })}
@@ -307,10 +356,6 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           ))}
         </div>
       )}
-      {mentionCandidates.length === 0 && (
-        <div className="chat-targets">{targets.filter(t => t.handle).map(t => <button type="button" key={t.id} className="chat-link" disabled={sending}
-          title={`Mention ${t.title}`} onClick={() => { setDraft(d => appendMentionToDraft(d, t.handle!)); composer.current?.focus(); }}>@{t.handle}</button>)}</div>
-      )}
       <textarea ref={composer} aria-label={`Message ${spaceId}`} rows={2} placeholder="Message this Space…" disabled={sending} value={draft}
         aria-autocomplete="list" aria-controls={suggestion ? suggestionsId : undefined} aria-activedescendant={activeOption}
         aria-keyshortcuts="Meta+Enter Control+Enter"
@@ -337,7 +382,7 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
           }
         }} />
       {(guard || error) && <p role="alert">{guard || error}</p>}
-      <div className="drawer-tools"><span>{mentionCountText(draft)}</span>
+      <div className="drawer-tools"><span>{hint}</span>
         <Button size="sm" type="submit" disabled={!!guard || sending || !draft.trim()}><Send size={13} />Send</Button></div>
     </form> : !feed.connected ? (
       <div className="drawer-tools" role="status">Waiting for the Hub to reconnect. Chat updates are paused.</div>
