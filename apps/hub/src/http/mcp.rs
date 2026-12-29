@@ -2,6 +2,7 @@
 //! `GET /mcp` SSE notifications, `DELETE /mcp`, and RFC 9728 protected-resource metadata.
 
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -173,7 +174,7 @@ fn mcp_event_stream(
     state: HubState,
     auth: McpStreamAuth,
     interval: Duration,
-    mut receiver: broadcast::Receiver<HubStreamEvent>,
+    mut receiver: broadcast::Receiver<Arc<HubStreamEvent>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     let mut shutdown = state.shutdown_signal();
     async_stream::stream! {
