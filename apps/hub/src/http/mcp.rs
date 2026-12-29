@@ -20,7 +20,7 @@ use crate::auth::{extract_bearer, AdminCredential};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::event_stream::PublishedEvent;
-use crate::http::{read_bounded_json, run_bounded, run_command_response};
+use crate::http::{read_bounded_json, run_bounded};
 use crate::state::HubState;
 
 /// Authorization revalidation cadence shared by live streams.
@@ -133,25 +133,18 @@ pub async fn delete_mcp(State(state): State<HubState>) -> Response {
 
 /// `GET /.well-known/oauth-protected-resource`: RFC 9728 resource metadata.
 pub async fn protected_resource(State(state): State<HubState>) -> Response {
-    match run_command_response(&state, async {
-        if !state.config.mcp.enabled {
-            return Ok(ApiError::not_found().into_response());
-        }
-        let Some(oauth) = state.config.mcp.oauth.as_ref() else {
-            return Ok(ApiError::not_found().into_response());
-        };
-        Ok(Json(json!({
-            "resource": oauth.public_resource_url,
-            "authorization_servers": [oauth.issuer],
-            "bearer_methods_supported": ["header"],
-        }))
-        .into_response())
-    })
-    .await
-    {
-        Ok(response) => response,
-        Err(error) => error.into_response(),
+    if !state.config.mcp.enabled {
+        return ApiError::not_found().into_response();
     }
+    let Some(oauth) = state.config.mcp.oauth.as_ref() else {
+        return ApiError::not_found().into_response();
+    };
+    Json(json!({
+        "resource": oauth.public_resource_url,
+        "authorization_servers": [oauth.issuer],
+        "bearer_methods_supported": ["header"],
+    }))
+    .into_response()
 }
 
 /// Retained Remote MCP stream credential, used only to revalidate authority.

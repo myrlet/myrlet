@@ -158,6 +158,19 @@ async fn ordinary_get_commands_share_the_command_permit_pool() {
         .unwrap();
     assert_eq!(health.status(), StatusCode::OK);
 
+    let metadata = build_router(state.clone())
+        .oneshot(get_request(
+            "/.well-known/oauth-protected-resource",
+            &HeaderMap::new(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        metadata.status(),
+        StatusCode::NOT_FOUND,
+        "unauthenticated OAuth metadata must not take a command permit"
+    );
+
     let mut sse_headers = admin.clone();
     sse_headers.insert("accept", "text/event-stream".parse().unwrap());
     let events = build_router(state.clone())
@@ -886,24 +899,21 @@ async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
 }
 
 #[tokio::test]
-async fn command_responses_hold_capacity_until_their_body_is_dropped() {
-    let state = state();
-    let mut responses = Vec::new();
-    for _ in 0..state.command_permits.available_permits() {
-        responses.push(
-            run_command_response(&state, async { Ok(Response::new(Body::from("data"))) })
-                .await
-                .unwrap(),
-        );
-    }
-    let rejected = run_command_response(&state, async {
-        panic!("overload must not run the command")
-    })
-    .await;
+async fn prepared_get_releases_command_capacity_before_its_body_is_consumed() {
+    use axum::http::StatusCode;
+    use tower::ServiceExt;
+
+    let (state, admin, _) = command_state().await;
+    let capacity = state.command_permits.available_permits();
+    let response = build_router(state.clone())
+        .oneshot(get_request("/v1/spaces", &admin))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
-        rejected.unwrap_err().status(),
-        axum::http::StatusCode::SERVICE_UNAVAILABLE
+        state.command_permits.available_permits(),
+        capacity,
+        "a prepared GET must not retain shared command capacity while its body is unread"
     );
-    responses.pop();
-    assert_eq!(state.command_permits.available_permits(), 1);
+    drop(response);
 }
