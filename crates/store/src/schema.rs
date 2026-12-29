@@ -7,7 +7,7 @@ mod migrate;
 mod tests;
 
 use protocol::DEFAULT_HUB_PROMPT;
-use rusqlite::Connection;
+use rusqlite::{Connection, Transaction};
 
 use catalog::is_myrlet_database;
 pub(crate) use catalog::REQUIRED_TABLES;
@@ -33,7 +33,7 @@ const PAGE_INDEXES: &str = "
 /// switches to WAL journal mode. Any other non-empty database is left untouched, including its
 /// journal mode; a foreign or incompatible pre-release database fails at first use and must be
 /// exported and recreated by the operator.
-pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqlite::Error> {
+pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> rusqlite::Result<()> {
     let empty: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)",
         [],
@@ -46,15 +46,27 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
     ] {
         apply(conn, pragma)?;
     }
-    if !empty {
-        if is_myrlet_database(conn)? {
-            migrate::migrate(conn)?;
-            apply(conn, "PRAGMA journal_mode = WAL")?;
-        }
-        return Ok(());
+    if empty {
+        apply(conn, "PRAGMA journal_mode = WAL")?;
+        in_transaction(conn, |tx| create_catalog(tx, seed_hub_prompt))?;
+    } else if is_myrlet_database(conn)? {
+        in_transaction(conn, migrate::migrate)?;
+        apply(conn, "PRAGMA journal_mode = WAL")?;
     }
-    apply(conn, "PRAGMA journal_mode = WAL")?;
+    Ok(())
+}
+
+/// Keep all catalog changes atomic. Journal mode must change outside the transaction.
+fn in_transaction(
+    conn: &Connection,
+    change: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
+    change(&tx)?;
+    tx.commit()
+}
+
+fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Result<()> {
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(MESSAGING)?;
     tx.execute_batch(PAGE_INDEXES)?;
@@ -68,7 +80,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> Result<(), rusqli
             rusqlite::params![DEFAULT_HUB_PROMPT, now_ms],
         )?;
     }
-    tx.commit()
+    Ok(())
 }
 
 /// The wall-clock stamp for a row created by this initialization.
@@ -82,7 +94,7 @@ fn initialization_timestamp_ms() -> i64 {
 }
 
 /// Execute one statement and drain any result rows, since pragmas differ in what they report.
-fn apply(conn: &Connection, sql: &str) -> Result<(), rusqlite::Error> {
+fn apply(conn: &Connection, sql: &str) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare(sql)?;
     let mut rows = stmt.query([])?;
     while rows.next()?.is_some() {}
