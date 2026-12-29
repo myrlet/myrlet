@@ -18,7 +18,6 @@ use std::sync::Arc;
 use futures::{stream, StreamExt};
 use protocol::{LifecycleEvent, RoundEndReason, TaskId};
 
-use super::blocking;
 use super::lifecycle::Flush;
 use super::{RuntimeCore, PROGRESS_FALLBACK_POLL, REPORT_POLL};
 
@@ -82,6 +81,9 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return;
         };
+        if record.finish_acked() {
+            entry.drop_activity();
+        }
         if record.settled() {
             return;
         }
@@ -151,14 +153,7 @@ impl RuntimeCore {
         let ((), acknowledged, (), ()) = tokio::join!(lifecycle_head, lifecycle, activity, files);
         round_facts.await;
         if acknowledged {
-            if let Err(error) =
-                blocking::update_record(self.store.clone(), task_id.clone(), |record| {
-                    record.terminal_at_ms.get_or_insert_with(crate::now_ms);
-                })
-                .await
-            {
-                tracing::warn!(%task_id,%error,"terminal stamp was not saved");
-            }
+            entry.drop_activity();
         }
     }
 
@@ -189,7 +184,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return false;
         };
-        record.settled()
+        record.finish_acked()
     }
 
     /// Post the current Round's Progress before the queued Settle.
@@ -209,5 +204,172 @@ impl RuntimeCore {
         self.reconcile_round_progress(task_id, round, false)
             .await
             .log(task_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
+    use axum::{extract::Path, http::StatusCode, routing::post, Json, Router};
+    use execution::{LocalTaskRecord, WorkerConfig};
+    use protocol::{
+        ensure_private_dir, write_private_file_atomic, ExecutorKind, LifecycleEvent, MyrletHome,
+        SlotId, WorkerId,
+    };
+    use serde_json::{json, Value};
+    use worker_sdk::credentials::WorkerCredentials;
+
+    use crate::runtime::WorkerRuntime;
+
+    async fn lifecycle_receipt(
+        Path(task_id): Path<String>,
+        Json(report): Json<Value>,
+    ) -> Json<Value> {
+        Json(json!({
+            "taskId": task_id,
+            "seq": report["seq"],
+            "duplicate": false,
+        }))
+    }
+
+    async fn activity_receipt(Path(task_id): Path<String>) -> Json<Value> {
+        Json(json!({
+            "taskId": task_id,
+            "stored": 1,
+            "changed": true,
+        }))
+    }
+
+    async fn unavailable_round_fact() -> StatusCode {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn finish_acknowledgement_releases_an_undrained_activity_tracker() {
+        let app = Router::new()
+            .route(
+                "/v1/worker/tasks/:task_id/lifecycle",
+                post(lifecycle_receipt),
+            )
+            .route("/v1/worker/tasks/:task_id/activity", post(activity_receipt))
+            .route(
+                "/v1/worker/tasks/:task_id/rounds/:number/result",
+                post(unavailable_round_fact),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind stub Hub");
+        let hub_url = format!("http://{}", listener.local_addr().expect("stub address"));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve stub Hub");
+        });
+
+        let directory = tempfile::tempdir().expect("temp dir");
+        let home = MyrletHome::resolve(Some(directory.path())).expect("MYRLET_HOME");
+        ensure_private_dir(&home.worker_dir()).expect("worker dir");
+        let yaml = format!(
+            "hub: {hub_url}\nslots: 1\nexecutors:\n  - kind: claude\n    path: /bin/true\n"
+        );
+        write_private_file_atomic(&home.worker_config(), yaml.as_bytes()).expect("config");
+        let config = WorkerConfig::load(&home.worker_config()).expect("load config");
+        let credentials = WorkerCredentials {
+            worker_id: WorkerId::new("0000000000000000").unwrap(),
+            credential: "credential".to_owned(),
+        };
+        let runtime = WorkerRuntime::new(home.clone(), config, credentials).expect("runtime");
+        let core = Arc::clone(&runtime.core);
+
+        let task_id = TaskId::new("0000000000000001").unwrap();
+        let task_dir = home.worker_tasks_dir().join(task_id.as_str());
+        ensure_private_dir(&home.worker_tasks_dir()).expect("tasks dir");
+        ensure_private_dir(&task_dir).expect("task dir");
+        let event =
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"one item"}]}}"#;
+        write_private_file_atomic(
+            &task_dir.join("events.jsonl"),
+            format!("{event}\n").as_bytes(),
+        )
+        .expect("events");
+        // Recovery reads this checkpoint through a symlink, while the atomic save rejects the
+        // same symlink. The tracker therefore cannot persist its accepted final upload.
+        let checkpoint = home.worker_dir().join("checkpoint.json");
+        execution::save_activity_checkpoint(&checkpoint, &execution::ActivityCheckpoint::fresh())
+            .expect("checkpoint");
+        symlink(&checkpoint, task_dir.join("activity.json")).expect("checkpoint symlink");
+
+        let mut record = LocalTaskRecord::new(
+            task_id.clone(),
+            SlotId::new("slot-1"),
+            ExecutorKind::Claude,
+            task_dir,
+        );
+        record.mark_finish_pending_at(1);
+        let mut round = execution::LocalRound::new(1, 1);
+        round.ended_at_ms = Some(1);
+        round.result_text = Some("final result".to_owned());
+        round.result_pending = true;
+        record.rounds.push(round);
+        record.group_observed_gone = true;
+        record.archive_confirmed = true;
+        record.archived_at_ms = Some(1);
+        record.lifecycle.enqueue(LifecycleEvent::Finish, 1);
+        core.store
+            .register_if_absent(record)
+            .expect("register task");
+
+        core.clone().recover().await;
+        let entry = core.registry.get(&task_id).expect("recovered Task entry");
+        assert!(
+            !entry.activity_drained(),
+            "the recovered tracker still owes its final Activity upload"
+        );
+
+        core.session.set_connection("connection".to_owned());
+        core.reconcile_task(&task_id).await;
+
+        let stored = core.store.get(&task_id).expect("stored Task");
+        assert!(stored.finish_acked(), "Finish was acknowledged");
+        assert!(
+            stored.terminal_at_ms.is_some(),
+            "the lifecycle acknowledgement records the terminal stamp"
+        );
+        assert!(
+            stored.rounds.iter().any(|round| round.result_pending),
+            "the final Round fact remains owed during this pass"
+        );
+        assert!(
+            !stored.settled(),
+            "the Task stays unsettled while the Round fact remains pending"
+        );
+        assert!(
+            entry.activity_drained(),
+            "Finish acknowledgement releases the undrained tracker even when another fact remains pending"
+        );
+        assert!(
+            stored.cleanup_due(crate::now_ms()),
+            "the archived Task is already past the cleanup window"
+        );
+        core.store
+            .update(&task_id, |record| {
+                for round in &mut record.rounds {
+                    round.result_pending = false;
+                }
+            })
+            .expect("clear pending Round fact");
+        let stored = core.store.get(&task_id).expect("stored Task");
+        assert!(
+            stored.settled() && stored.archive_settled() && stored.cleanup_due(crate::now_ms()),
+            "once the Round fact clears, every non-Activity cleanup gate is satisfied"
+        );
+        assert!(
+            entry.activity_drained(),
+            "the maintenance sweep is no longer pinned by Activity"
+        );
+
+        server.abort();
     }
 }
