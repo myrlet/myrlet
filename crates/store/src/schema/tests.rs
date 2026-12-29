@@ -225,6 +225,22 @@ fn a_fresh_database_gets_the_catalog_and_seed_in_one_commit() {
         )
         .unwrap();
     assert!(queued_index.contains("priority DESC"), "{queued_index}");
+    for (name, predicate) in [
+        (
+            "idx_task_archives_unpruned_confirmed",
+            "WHERE pruned_at_ms IS NULL",
+        ),
+        ("idx_messages_inbox_task", "WHERE in_inbox = 1"),
+    ] {
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(sql.contains(predicate), "{name}: {sql}");
+    }
     assert!(is_myrlet_database(&conn).unwrap());
 }
 

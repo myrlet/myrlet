@@ -159,8 +159,8 @@
 }
 .slot-harness-glyph,
 .slot-model-glyph {
-  min-width: var(--control-compact);
-  min-height: var(--control-compact);
+  min-width: var(--workbench-control-min);
+  min-height: var(--workbench-control-min);
   position: relative;
   z-index: var(--z-local);
   display: inline-grid;

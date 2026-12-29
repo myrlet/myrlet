@@ -2,6 +2,8 @@
 //! Owner-tier shared reads, the Admin-only read marker, explicit decisions, one durable
 //! answer, withdrawal, replay, bounded discovery, invalidations, and persistence.
 
+use std::sync::Arc;
+
 use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, ControlOutcome,
     CreateMessageRequest, InboxChoice, InboxDecision, InboxResponder, PermissionTier,
@@ -789,6 +791,109 @@ async fn withdrawal_retires_only_the_senders_unanswered_request() {
             .await,
         Err(StoreError::InboxAlreadyAnswered)
     ));
+}
+
+/// The answer path deliberately separates preflight from durable recording so the Hub can
+/// relay an Append between them. A withdrawal can race that recording boundary, but the
+/// single writer accepts exactly one terminal lifecycle field: answer or withdrawal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_answer_record_and_withdraw_keep_one_terminal_state() {
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id, &sender_credential);
+    let message = store
+        .inbox_create(
+            "answer-withdraw".into(),
+            sender.clone(),
+            decide("Choose one", task_id.clone(), &[("accept", "Accept")]),
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+    let request = choice("accept");
+    let AnswerPreparation::Ready(ready) = store
+        .inbox_answer_preflight(
+            "answer-race".into(),
+            Coordinator::admin(),
+            message.id.clone(),
+            request.clone(),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("a pending decision must reach answer preflight");
+    };
+    let reply = append_reply(task_id, &message.id, ControlOutcome::Accepted);
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+
+    let answer_store = Arc::clone(&store);
+    let answer_barrier = Arc::clone(&barrier);
+    let answer_message_id = message.id.clone();
+    let answer_job = tokio::spawn(async move {
+        answer_barrier.wait().await;
+        answer_store
+            .inbox_answer_record(
+                "answer-race".into(),
+                store::inbox::AnswerCommit {
+                    caller_scope: Coordinator::admin().idempotency_caller().to_owned(),
+                    responder: ready.responder,
+                },
+                answer_message_id,
+                request,
+                reply,
+                T0 + 10,
+            )
+            .await
+    });
+
+    let withdraw_store = Arc::clone(&store);
+    let withdraw_message_id = message.id.clone();
+    let withdraw_job = tokio::spawn(async move {
+        barrier.wait().await;
+        withdraw_store
+            .inbox_update(
+                "withdraw-race".into(),
+                sender,
+                withdraw_message_id,
+                UpdateMessageRequest::Withdraw(true),
+                T0 + 11,
+            )
+            .await
+    });
+
+    let answered = answer_job.await.unwrap();
+    let withdrawn = withdraw_job.await.unwrap();
+    let answer_won = answered.is_ok();
+    assert_ne!(
+        answer_won,
+        withdrawn.is_ok(),
+        "answer and withdrawal cannot both commit: answer={answered:?}, withdraw={withdrawn:?}"
+    );
+    if answer_won {
+        let (message, event, replay) = answered.unwrap();
+        assert!(!replay);
+        assert!(event.is_some());
+        assert!(message.answer.is_some());
+        assert_eq!(message.withdrawn_at_ms, None);
+        assert!(matches!(withdrawn, Err(StoreError::InboxAlreadyAnswered)));
+    } else {
+        let (message, event, replay) = withdrawn.unwrap();
+        assert!(!replay);
+        assert!(event.is_some());
+        assert!(message.answer.is_none());
+        assert!(message.withdrawn_at_ms.is_some());
+        assert!(matches!(answered, Err(StoreError::InboxWithdrawn)));
+    }
+
+    let stored = store
+        .inbox_get(Coordinator::admin(), message.id)
+        .await
+        .unwrap();
+    assert_eq!(stored.answer.is_some(), answer_won);
+    assert_eq!(stored.withdrawn_at_ms.is_some(), !answer_won);
+    assert!(!stored.is_decision_pending());
 }
 
 #[tokio::test]

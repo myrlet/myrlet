@@ -81,7 +81,10 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph }: AtlasEdgeLayerPr
 
         const ink = highlighted ? "running" : tone;
         const strokeColor = colors[ink];
-        const portOpacity = dimmed ? 0.18 : highlighted ? 1 : tone === "terminal" ? 0.68 : 0.8;
+        // Keep neutral routes readable against the canvas; only unrelated
+        // routes recede while the operator is inspecting a lineage.
+        const baseOpacity = dimmed ? 0.14 : highlighted ? 1 : 0.8;
+        const portOpacity = dimmed ? 0.18 : baseOpacity;
         const dashArray =
           tone === "running"
             ? "7 5"
@@ -90,19 +93,6 @@ function AtlasEdgeLayerView({ width, height, edges, subgraph }: AtlasEdgeLayerPr
               : edge.kind === "source"
                 ? "2 4"
                 : undefined;
-
-        const baseOpacity =
-          dimmed
-            ? 0.14
-            : highlighted
-              ? 1
-              : tone === "running"
-                ? 0.6
-                : tone === "blocked"
-                  ? 0.55
-                  : tone === "terminal"
-                    ? 0.26
-                    : 0.35;
 
         return (
           <g key={edge.key} data-edge-tone={tone}>

@@ -99,6 +99,7 @@
 .output-links .output-link { padding: var(--space-1) 0; border: 0; color: var(--text-primary); background: none; font-size: var(--type-body); }
 .output-links .output-link:hover { color: var(--accent); }
 .bench-file {
+  min-height: var(--workbench-control-min);
   cursor: pointer;
   background: var(--bg-well);
   padding: var(--space-2) var(--space-3);
@@ -185,7 +186,7 @@
 .task-sheet .detail-section, .task-sheet .context-section { border: 0; border-top: 1px solid var(--border-subtle); border-radius: 0; background: transparent; padding-block: var(--space-4); }
 
 .round-compare-panel { font-size: var(--type-fact); color: var(--text-secondary); }
-.round-compare-panel summary { cursor: pointer; line-height: var(--control-default); color: var(--text-primary); }
+.round-compare-panel summary { cursor: pointer; line-height: var(--workbench-control-min); color: var(--text-primary); }
 .round-compare-panel summary span { margin-inline-start: var(--space-2); color: var(--text-muted); }
 .round-matrix { max-height: min(35dvh, 300px); overflow: auto; scroll-padding-top: var(--control-default); }
 .round-matrix > * {
@@ -200,7 +201,7 @@
 }
 .round-matrix > div { position: sticky; top: 0; z-index: var(--z-local); background: var(--bg-surface); }
 .round-matrix > * > :first-child { text-align: start; }
-.round-matrix button { color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
+.round-matrix button { min-height: var(--workbench-row-min); color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) {
   .round-matrix button:hover { background: var(--bg-hover); }
 }

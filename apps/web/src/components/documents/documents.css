@@ -67,7 +67,7 @@
 @container reader (max-width: 600px) {
   .docs-space, .docs-back .control-content > span { display: none; }
   .docs-pane .bench-bar { gap: var(--space-2); padding-inline: var(--space-2); }
-  .docs-pane .bench-bar .docs-back { padding-inline: var(--space-1); }
+  .docs-pane .bench-bar .docs-back { min-width: var(--workbench-control-min); padding-inline: var(--space-1); }
   .docs-pane .bench-bar .drawer-tools[role="group"] { column-gap: var(--space-2); }
 }
 @container reader (max-width: 380px) {

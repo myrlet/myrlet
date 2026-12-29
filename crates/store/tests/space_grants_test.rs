@@ -1,8 +1,11 @@
 //! Space-scoped Worker grants, claim admission, and revocation safety.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+
 use protocol::{
     Dependency, LifecycleEvent, PendingTaskUpdate, PutSpaceGrantRequest, SpaceAccessLevel, SpaceId,
-    TaskBundleImportRequest, TaskId, TaskStatus, WorkerId,
+    TaskBundleImportRequest, TaskId, TaskListQuery, TaskReadResponse, TaskStatus, WorkerId,
 };
 use store::{HubStore, StoreError};
 
@@ -703,6 +706,142 @@ async fn space_read_predicate_agrees_across_list_spaces_list_tasks_and_related_r
             .total_tasks,
         0
     );
+}
+
+/// A read that linearizes before revocation may return the granted Task; a read that
+/// linearizes after it must conceal that Task consistently across all Worker-scoped read
+/// surfaces. No scheduling order may produce a partial or stale post-revocation view.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoking_a_grant_during_active_reads_keeps_one_visibility_boundary() {
+    let store = Arc::new(HubStore::open_in_memory().unwrap());
+    let (worker, _credential) = pair_as(&store, OTHER).await;
+    create_space(&store, "ops").await;
+    let ops = SpaceId::new("ops");
+    store
+        .put_space_grant(
+            ops.clone(),
+            worker.clone(),
+            grant(SpaceAccessLevel::Read),
+            T0,
+        )
+        .await
+        .unwrap();
+    let mut restricted = definition("restricted");
+    restricted.space_id = ops.clone();
+    let task_id = submit(&store, "restricted-read", restricted).await;
+    let online: HashSet<WorkerId> = [worker.clone()].into_iter().collect();
+
+    assert!(store
+        .worker_task_read(worker.clone(), task_id.clone())
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        store
+            .list_tasks_for_worker(worker.clone(), TaskListQuery::default())
+            .await
+            .unwrap()
+            .total_tasks,
+        1
+    );
+
+    let barrier = Arc::new(tokio::sync::Barrier::new(4));
+
+    let read_store = Arc::clone(&store);
+    let read_barrier = Arc::clone(&barrier);
+    let read_worker = worker.clone();
+    let read_task = task_id.clone();
+    let read_job = tokio::spawn(async move {
+        read_barrier.wait().await;
+        read_store.worker_task_read(read_worker, read_task).await
+    });
+
+    let tree_store = Arc::clone(&store);
+    let tree_barrier = Arc::clone(&barrier);
+    let tree_worker = worker.clone();
+    let tree_task = task_id.clone();
+    let tree_job = tokio::spawn(async move {
+        tree_barrier.wait().await;
+        tree_store.worker_task_tree(tree_worker, tree_task).await
+    });
+
+    let list_store = Arc::clone(&store);
+    let list_barrier = Arc::clone(&barrier);
+    let list_worker = worker.clone();
+    let list_job = tokio::spawn(async move {
+        list_barrier.wait().await;
+        list_store
+            .list_tasks_for_worker(list_worker, TaskListQuery::default())
+            .await
+    });
+
+    let revoke_store = Arc::clone(&store);
+    let revoke_ops = ops.clone();
+    let revoke_worker = worker.clone();
+    let revoke_job = tokio::spawn(async move {
+        barrier.wait().await;
+        revoke_store
+            .delete_space_grant(revoke_ops, revoke_worker, T0 + 1)
+            .await
+    });
+
+    match read_job.await.unwrap().unwrap() {
+        None => {}
+        Some(TaskReadResponse::Full { task, .. }) => assert_eq!(task.id, task_id),
+    }
+    if let Some(tree) = tree_job.await.unwrap().unwrap() {
+        assert_eq!(tree.root_task_id, task_id);
+    }
+    let listed = list_job.await.unwrap().unwrap();
+    assert!(listed.total_tasks <= 1);
+    if listed.total_tasks == 1 {
+        assert_eq!(listed.tasks[0].id, task_id);
+    }
+    let (removed, event) = revoke_job.await.unwrap().unwrap();
+    assert!(removed.removed);
+    assert_eq!(event.kind, "space.changed");
+    assert_eq!(event.payload["id"], "ops");
+
+    assert!(store
+        .worker_task_read(worker.clone(), task_id.clone())
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .worker_task_tree(worker.clone(), task_id.clone())
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .worker_task_activity(worker.clone(), task_id.clone(), None, 50)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .worker_task_rounds(worker.clone(), task_id.clone(), None, 50)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .worker_task_eligibility(worker.clone(), task_id, online, T0 + 2)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store
+            .list_tasks_for_worker(worker.clone(), TaskListQuery::default())
+            .await
+            .unwrap()
+            .total_tasks,
+        0
+    );
+    assert!(store
+        .list_spaces_for_worker(worker.clone())
+        .await
+        .unwrap()
+        .spaces
+        .is_empty());
+    assert!(store.worker_get_space(worker, ops).await.unwrap().is_none());
 }
 
 #[tokio::test]

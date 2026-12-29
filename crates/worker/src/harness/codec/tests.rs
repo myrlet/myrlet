@@ -1,7 +1,10 @@
+use std::path::Path;
+
 use serde_json::json;
 
 use super::*;
 use crate::harness::state::Native;
+use crate::harness::HarnessKind;
 use protocol::Usage;
 
 #[test]

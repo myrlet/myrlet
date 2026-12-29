@@ -54,6 +54,7 @@ pub(crate) async fn run_recovered(
         activity_boundaries,
         persistence_lost: false,
         pending_facts: None,
+        opening_checkpoint: None,
     };
     for (span, events) in replay {
         driver.machine.observe(span);
@@ -94,6 +95,7 @@ pub(crate) async fn replay_dead(
                             &mut pending_facts,
                             event,
                             end_offset,
+                            None,
                         )
                         .await
                         {

@@ -322,6 +322,15 @@ pub(crate) fn open_verified(
     }))
 }
 
+const PRUNE_ARCHIVES_SQL: &str = "SELECT task_id, storage_path FROM task_archives \
+     WHERE pruned_at_ms IS NULL AND confirmed_at_ms <= ?1";
+
+/// `EXPLAIN QUERY PLAN` for the archive retention sweep.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_prune_archives(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {PRUNE_ARCHIVES_SQL}"))
+}
+
 /// Delete expired confirmed archive files and stamp their metadata, retaining the row.
 pub(crate) fn prune_archives(
     conn: &Connection,
@@ -334,10 +343,7 @@ pub(crate) fn prune_archives(
     };
     let cutoff = now_ms.saturating_sub(retention_ms);
     let rows: Vec<(String, String)> = {
-        let mut stmt = conn.prepare(
-            "SELECT task_id, storage_path FROM task_archives \
-             WHERE pruned_at_ms IS NULL AND confirmed_at_ms <= ?1",
-        )?;
+        let mut stmt = conn.prepare(PRUNE_ARCHIVES_SQL)?;
         let mapped = stmt.query_map(params![cutoff], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;

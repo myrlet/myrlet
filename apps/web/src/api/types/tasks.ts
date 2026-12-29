@@ -171,8 +171,6 @@ export interface SnapshotTaskSummaryFields {
   /** Dependencies that are not `finished`, so `held` has a visible reason. */
   blockedBy: BlockingDependency[];
   spaceId: SpaceId;
-  /** Only an explicit Task role; not a Worker or executor label. */
-  role?: string | null;
   /** Optional readable per-Space handle, unique across non-terminal Tasks. */
   handle?: string | null;
   /** Claim ordering priority; older Hubs may omit it. */
