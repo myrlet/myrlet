@@ -42,7 +42,9 @@ fn worker_label(worker_id: &WorkerId, name: Option<&str>) -> String {
     let name = name.map(str::trim).unwrap_or_default();
     if name.is_empty() {
         let id = worker_id.as_str();
-        id[id.len().saturating_sub(5)..].to_owned()
+        id.get(id.len().saturating_sub(5)..)
+            .unwrap_or(id)
+            .to_owned()
     } else {
         name.to_owned()
     }

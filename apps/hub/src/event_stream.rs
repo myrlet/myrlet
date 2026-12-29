@@ -76,10 +76,11 @@ impl EventBroadcaster {
     pub fn publish(&self, event: HubEventEnvelope) {
         let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
         let event_seq = ring.next_seq;
-        ring.next_seq = ring
-            .next_seq
-            .checked_add(1)
-            .expect("Hub event sequence exhausted");
+        let Some(next_seq) = event_seq.checked_add(1) else {
+            tracing::error!("Hub event sequence exhausted");
+            return;
+        };
+        ring.next_seq = next_seq;
         let stream_event = HubStreamEvent::new(event, event_seq, self.epoch_id.clone());
         ring.events.push_back(stream_event.clone());
         while ring.events.len() > REPLAY_CAPACITY {

@@ -216,8 +216,13 @@ fn sort_tasks(request: &mut TaskBundleImportRequest) -> Result<(), String> {
         .collect();
     request.tasks = order
         .into_iter()
-        .map(|index| slots[index].take().expect("each Task ordered once"))
-        .collect();
+        .map(|index| {
+            slots
+                .get_mut(index)
+                .and_then(Option::take)
+                .ok_or_else(|| "invalid bundle task order".to_owned())
+        })
+        .collect::<Result<_, _>>()?;
     Ok(())
 }
 
@@ -235,8 +240,8 @@ fn resolve_reference(
         let candidates = handles
             .get(handle)
             .ok_or_else(|| format!("unknown bundle handle reference {local:?}"))?;
-        if candidates.len() == 1 {
-            return Ok(Some(candidates[0]));
+        if let [only] = candidates.as_slice() {
+            return Ok(Some(*only));
         }
         if let Some(space) = known_space(&tasks[source_index]) {
             let matches: Vec<usize> = candidates
@@ -244,8 +249,8 @@ fn resolve_reference(
                 .copied()
                 .filter(|&index| known_space(&tasks[index]) == Some(space))
                 .collect();
-            if matches.len() == 1 {
-                return Ok(Some(matches[0]));
+            if let [only] = matches.as_slice() {
+                return Ok(Some(*only));
             }
             if matches.len() > 1 {
                 return Err(format!(

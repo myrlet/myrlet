@@ -11,7 +11,7 @@ use super::{truncate_message, ApiError, INTERNAL, UNAUTHORIZED};
 
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
-        let error = match error {
+        let (status, code, message) = match error {
             StoreError::InvalidInput(message) => {
                 return Self::new(
                     StatusCode::BAD_REQUEST,
@@ -19,9 +19,6 @@ impl From<StoreError> for ApiError {
                     truncate_message(&message),
                 );
             }
-            other => other,
-        };
-        let (status, code, message) = match error {
             StoreError::NotFound => return Self::not_found(),
             StoreError::IdempotencyConflict => (
                 StatusCode::CONFLICT,
@@ -186,9 +183,6 @@ impl From<StoreError> for ApiError {
                     "the source Round does not belong to this Task",
                 )
                 .with_field("sourceRoundNumber");
-            }
-            StoreError::InvalidInput(_) => {
-                unreachable!("handled before the fixed-message match")
             }
             StoreError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", UNAUTHORIZED),
             StoreError::Forbidden => (

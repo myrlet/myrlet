@@ -56,38 +56,22 @@ pub(crate) fn expand_value(
 }
 
 fn expand_string(input: &str, variables: &BTreeMap<String, String>) -> Result<String, String> {
-    let bytes = input.as_bytes();
     let mut output = String::with_capacity(input.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'{' {
-            if bytes.get(index + 1) == Some(&b'{') {
-                if let Some(offset) = input[index + 2..].find("}}") {
-                    let key = &input[index + 2..index + 2 + offset];
-                    if valid_key(key) {
-                        let value = variables.get(key).ok_or_else(|| missing(key))?;
-                        output.push_str(value);
-                        index += 2 + offset + 2;
-                        continue;
-                    }
-                }
-            }
-            if let Some(offset) = input[index + 1..].find('}') {
-                let key = &input[index + 1..index + 1 + offset];
-                if valid_key(key) {
-                    let value = variables.get(key).ok_or_else(|| missing(key))?;
-                    output.push_str(value);
-                    index += 1 + offset + 1;
-                    continue;
-                }
+    let mut characters = input.chars();
+    while let Some(character) = characters.next() {
+        if character == '{' {
+            let rest = characters.as_str();
+            let placeholder = rest
+                .strip_prefix('{')
+                .and_then(|tail| tail.split_once("}}"))
+                .or_else(|| rest.split_once('}'));
+            if let Some((key, tail)) = placeholder.filter(|(key, _)| valid_key(key)) {
+                output.push_str(variables.get(key).ok_or_else(|| missing(key))?);
+                characters = tail.chars();
+                continue;
             }
         }
-        let character = input[index..]
-            .chars()
-            .next()
-            .expect("index is at a UTF-8 boundary");
         output.push(character);
-        index += character.len_utf8();
     }
     Ok(output)
 }

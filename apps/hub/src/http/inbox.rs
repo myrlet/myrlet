@@ -167,7 +167,7 @@ fn answer_append_text(
     message: &InboxMessage,
     request: &AnswerMessageRequest,
     responder: &InboxResponder,
-) -> String {
+) -> Result<String, ApiError> {
     let responder = match responder {
         InboxResponder::Admin => "Admin".to_owned(),
         InboxResponder::Worker { worker_id } => format!("Worker {worker_id}"),
@@ -186,10 +186,10 @@ fn answer_append_text(
                 })
                 .map(|choice| choice.label.as_str())
                 .unwrap_or_default();
-            format!("{prefix}choice {choice_id} ({label})")
+            Ok(format!("{prefix}choice {choice_id} ({label})"))
         }
-        (None, Some(text)) => format!("{prefix}{text}"),
-        _ => unreachable!("answer shape is validated before forwarding"),
+        (None, Some(text)) => Ok(format!("{prefix}{text}")),
+        _ => Err(ApiError::internal()),
     }
 }
 
@@ -286,7 +286,7 @@ pub(crate) async fn answer_message_in_process(
         let _permit = permit;
         let _key_gate = key_gate;
         let _gate = gate;
-        let append_text = answer_append_text(&ready.message, &task_request, &ready.responder);
+        let append_text = answer_append_text(&ready.message, &task_request, &ready.responder)?;
         let originating_task = ready.message.task_id.clone();
         let request_id = protocol::inbox_answer_request_id(&task_id);
         let append_result = crate::http::control::append_for_inbox(

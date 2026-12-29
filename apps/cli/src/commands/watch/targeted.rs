@@ -137,7 +137,7 @@ async fn observe(
     let task_id = crate::commands::parse_task_id(id)?;
     match target {
         Target::Terminal | Target::Idle => match client.get_task(&task_id).await {
-            Ok(read) => Ok(state_observation(&read, target)),
+            Ok(read) => state_observation(&read, target),
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
@@ -184,7 +184,7 @@ async fn observe(
             Err(error) => Err(runtime(error)),
         },
         Target::Inbox | Target::Any | Target::Attention => {
-            unreachable!("targeted waits do not use Inbox/Any/Attention")
+            Err(CliError::Runtime("expected a task watch target".to_owned()))
         }
     }
 }
@@ -223,8 +223,8 @@ async fn impossible_if_terminal(
     }
 }
 
-fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
-    match target {
+fn state_observation(read: &TaskReadResponse, target: Target) -> Result<Observation, CliError> {
+    Ok(match target {
         Target::Terminal => {
             let state = read_state(read);
             if state.is_terminal() {
@@ -254,9 +254,11 @@ fn state_observation(read: &TaskReadResponse, target: Target) -> Observation {
             _ => Observation::Pending,
         },
         Target::Settled | Target::Round(_) | Target::Inbox | Target::Any | Target::Attention => {
-            unreachable!("state_observation is only for terminal and idle targets")
+            return Err(CliError::Runtime(
+                "expected a terminal or idle watch target".to_owned(),
+            ))
         }
-    }
+    })
 }
 
 fn read_id(read: &TaskReadResponse) -> String {

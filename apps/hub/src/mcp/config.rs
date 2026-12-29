@@ -165,7 +165,7 @@ fn parse_oauth(raw: RawMcpOAuth) -> Result<McpOAuthConfig, ConfigError> {
     })
 }
 
-fn validate_url(field: &str, raw: &str) -> Result<(), ConfigError> {
+fn validate_url(field: &str, raw: &str) -> Result<Url, ConfigError> {
     let parsed = Url::parse(raw)
         .map_err(|_| ConfigError::InvalidMcp(format!("{field} is not a valid URL")))?;
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
@@ -173,21 +173,17 @@ fn validate_url(field: &str, raw: &str) -> Result<(), ConfigError> {
             "{field} must be an absolute http(s) URL with a host"
         )));
     }
-    Ok(())
+    Ok(parsed)
 }
 
 /// Absolute http(s) URL whose IP literal, when present, is safe to fetch.
 fn validate_fetch_url(field: &str, raw: &str) -> Result<(), ConfigError> {
-    validate_url(field, raw)?;
-    let parsed = Url::parse(raw).expect("validate_url accepted this URL");
-    let ip = match parsed.host() {
-        Some(url::Host::Ipv4(ip)) => std::net::IpAddr::V4(ip),
-        Some(url::Host::Ipv6(ip)) => std::net::IpAddr::V6(ip),
+    let parsed = validate_url(field, raw)?;
+    let (host, ip) = match parsed.host() {
+        Some(host @ url::Host::Ipv4(ip)) => (host, std::net::IpAddr::V4(ip)),
+        Some(host @ url::Host::Ipv6(ip)) => (host, std::net::IpAddr::V6(ip)),
         _ => return Ok(()),
     };
-    let host = parsed
-        .host()
-        .expect("validate_url requires an absolute URL with a host");
     if allows_jwks_fetch_ip(parsed.scheme(), &host, ip) {
         return Ok(());
     }

@@ -32,7 +32,7 @@ impl Drop for Publication {
         self.state
             .uploads
             .lock()
-            .expect("active uploads")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&self.key);
     }
 }
@@ -110,7 +110,7 @@ async fn receive(
         if !state
             .uploads
             .lock()
-            .expect("active uploads")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(key.clone())
         {
             return Err(ApiError::service_unavailable());

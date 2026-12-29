@@ -46,27 +46,20 @@ pub async fn list_messages(
     .await
 }
 
-fn provenance_header(sender: &SpaceMessageSender) -> String {
+fn provenance_header(sender: &SpaceMessageSender) -> Result<String, ApiError> {
     match sender.kind {
-        MessageSenderKind::Task => match &sender.handle {
-            Some(handle) => format!(
-                "[from task:{} (@{})]",
-                sender.task_id.as_ref().expect("task sender has a task id"),
-                handle
-            ),
-            None => format!(
-                "[from task:{}]",
-                sender.task_id.as_ref().expect("task sender has a task id")
-            ),
-        },
-        MessageSenderKind::Owner => format!(
-            "[from owner worker:{}]",
-            sender
-                .worker_id
-                .as_ref()
-                .expect("owner sender has a worker id")
-        ),
-        MessageSenderKind::Admin => "[from admin]".to_owned(),
+        MessageSenderKind::Task => {
+            let id = sender.task_id.as_ref().ok_or_else(ApiError::internal)?;
+            Ok(match &sender.handle {
+                Some(handle) => format!("[from task:{id} (@{handle})]"),
+                None => format!("[from task:{id}]"),
+            })
+        }
+        MessageSenderKind::Owner => {
+            let id = sender.worker_id.as_ref().ok_or_else(ApiError::internal)?;
+            Ok(format!("[from owner worker:{id}]"))
+        }
+        MessageSenderKind::Admin => Ok("[from admin]".to_owned()),
     }
 }
 
@@ -98,12 +91,9 @@ async fn deliver_mention(
                     request_id: None,
                 };
             }
-            if plan.sender.kind == MessageSenderKind::Task {
-                let sender_task = plan
-                    .sender
-                    .task_id
-                    .as_ref()
-                    .expect("task sender has a task id");
+            if let (MessageSenderKind::Task, Some(sender_task)) =
+                (&plan.sender.kind, &plan.sender.task_id)
+            {
                 if !state
                     .chat_rate
                     .allow_task_mention(sender_task, task_id, now_ms())
@@ -211,7 +201,7 @@ pub(crate) async fn create_space_message(
     let task = tokio::spawn(async move {
         let _permit = permit;
         let _key_gate = key_gate;
-        let provenance = provenance_header(&plan.sender);
+        let provenance = provenance_header(&plan.sender)?;
         let mut deliveries = Vec::with_capacity(plan.resolutions.len());
         for resolution in &plan.resolutions {
             deliveries.push(
