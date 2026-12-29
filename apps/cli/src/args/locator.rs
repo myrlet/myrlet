@@ -98,12 +98,7 @@ pub(super) fn create_target(raw: &str) -> Result<Target, String> {
 /// A bare Task ID for a Task-scoped argument; any other locator is refused.
 pub(super) fn task_target(raw: &str) -> Result<String, String> {
     match Target::parse(raw)? {
-        Target::Task(id) => {
-            protocol::TaskId::new(&id).map_err(|_| {
-                format!("a Task ID must be 16 Crockford Base32 characters, got {id:?}")
-            })?;
-            Ok(id)
-        }
+        Target::Task(id) => Ok(id),
         other => Err(format!(
             "expected a bare <task-id>, got a {} target",
             other.label()
@@ -113,16 +108,12 @@ pub(super) fn task_target(raw: &str) -> Result<String, String> {
 
 /// A canonical Task ID (16 Crockford Base32 characters).
 pub(super) fn task_id(raw: &str) -> Result<String, String> {
-    protocol::TaskId::new(raw)
-        .map(|_| raw.to_string())
-        .map_err(|_| format!("a Task ID must be 16 Crockford Base32 characters, got {raw:?}"))
+    canonical_task(raw).map(|_| raw.to_owned())
 }
 
 /// A canonical Worker ID (16 Crockford Base32 characters).
 pub(super) fn worker_id(raw: &str) -> Result<String, String> {
-    protocol::WorkerId::new(raw)
-        .map(|_| raw.to_string())
-        .map_err(|_| format!("a Worker ID must be 16 Crockford Base32 characters, got {raw:?}"))
+    canonical_worker(raw).map(|_| raw.to_owned())
 }
 
 fn space_id(raw: &str) -> Result<String, String> {
@@ -177,9 +168,7 @@ fn document_id(raw: &str) -> Result<String, String> {
 
 /// A canonical Role name.
 pub(super) fn role_name(raw: &str) -> Result<String, String> {
-    protocol::RoleName::new(raw)
-        .map(|name| name.as_str().to_owned())
-        .map_err(|error| format!("{error}, got {raw:?}"))
+    canonical_role(raw).map(|name| name.as_str().to_owned())
 }
 
 /// An Executor instance alias with the protocol rule.
@@ -245,4 +234,23 @@ pub(super) fn tokens<T: Clone + Send + Sync + 'static>(
 ) -> impl TypedValueParser<Value = T> {
     PossibleValuesParser::new(values.iter().copied())
         .try_map(move |raw| parse(&raw).ok_or_else(|| format!("unsupported value {raw:?}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_targets_distinguish_invalid_ids_from_other_resources() {
+        let id = "0123456789ABCDEF";
+        assert_eq!(task_target(id).unwrap(), id);
+        assert_eq!(
+            task_target("task").unwrap_err(),
+            "a Task ID must be 16 Crockford Base32 characters, got \"task\""
+        );
+        assert_eq!(
+            task_target(&format!("worker:{id}")).unwrap_err(),
+            "expected a bare <task-id>, got a Worker target"
+        );
+    }
 }
