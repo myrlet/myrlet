@@ -124,6 +124,26 @@ fn task_list_cursor_breaks_equal_timestamp_ties_by_id_without_skipping_or_repeat
 }
 
 #[test]
+fn task_list_rejects_a_present_malformed_cursor() {
+    let conn = initialized_connection();
+    for malformed in ["nope", "01:ABCDEFGHJKMNPQRS", "+1:ABCDEFGHJKMNPQRS"] {
+        let query = TaskListQuery {
+            cursor: Some(malformed.to_owned()),
+            ..Default::default()
+        };
+        let error = list_tasks(&conn, &query).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                StoreError::InvalidInput(ref message)
+                    if message == "cursor is not a cursor this Hub issued"
+            ),
+            "{malformed:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
 fn worker_task_list_uses_its_read_boundary_and_looks_up_its_worker_once() {
     let conn = initialized_connection();
     conn.execute_batch(

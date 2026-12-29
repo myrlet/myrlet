@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::control::TaskControlReply;
+use crate::cursor::decode_canonical_decimal;
 use crate::id::{TaskId, WorkerId};
 
 /// Maximum content size of one immutable message, in UTF-8 bytes.
@@ -336,12 +337,7 @@ impl InboxCursor {
         if !is_message_id(id) {
             return None;
         }
-        // Only the canonical decimal form produced by `encode` is accepted, so a
-        // padded or signed-zero cursor cannot alias a different page boundary.
-        let created_at_ms = created.parse::<i64>().ok()?;
-        if created_at_ms.to_string() != created {
-            return None;
-        }
+        let created_at_ms = decode_canonical_decimal(created)?;
         Some(Self {
             created_at_ms,
             id: id.to_owned(),
