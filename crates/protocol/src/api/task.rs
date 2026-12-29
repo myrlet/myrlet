@@ -189,6 +189,9 @@ impl TaskCursor {
     pub fn decode(raw: &str) -> Option<Self> {
         let (created, id) = raw.split_once(':')?;
         let created_at_ms = created.parse::<i64>().ok()?;
+        if created_at_ms.to_string() != created {
+            return None;
+        }
         let id = TaskId::new(id).ok()?;
         Some(Self { created_at_ms, id })
     }

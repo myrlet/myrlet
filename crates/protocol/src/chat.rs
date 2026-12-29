@@ -230,8 +230,12 @@ impl SpaceMessageCursor {
         if !crate::inbox::is_message_id(id) {
             return None;
         }
+        let created_at_ms = created.parse::<i64>().ok()?;
+        if created_at_ms.to_string() != created {
+            return None;
+        }
         Some(Self {
-            created_at_ms: created.parse::<i64>().ok()?,
+            created_at_ms,
             id: id.to_owned(),
         })
     }
