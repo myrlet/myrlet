@@ -99,6 +99,74 @@ async fn credential_rotation_preserves_the_tier_and_repairing_resets_it() {
 }
 
 #[tokio::test]
+async fn rotated_revoked_and_repaired_worker_tokens_are_rejected_on_task_reads() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "worker-token-read")
+        .await;
+    assert_eq!(
+        hub.get_as(&format!("/v1/tasks/{task_id}"), &credential)
+            .await
+            .0,
+        200
+    );
+
+    // Rotation kills the old Worker token at the Task-read boundary immediately.
+    let rotated = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+    let rotated_credential = rotated.1["credential"].as_str().unwrap().to_string();
+    for path in [
+        format!("/v1/tasks/{task_id}"),
+        format!("/v1/tasks/{task_id}/tree"),
+        "/v1/tasks".to_string(),
+    ] {
+        let (status, body) = hub.get_as(&path, &credential).await;
+        assert_eq!(status, 401, "rotated GET {path}: {body}");
+        assert_eq!(body["error"], "Unauthorized", "{path}: {body}");
+    }
+    let (status, body) = hub
+        .get_as(&format!("/v1/tasks/{task_id}"), &rotated_credential)
+        .await;
+    assert_eq!(status, 200, "rotated credential read: {body}");
+
+    // Revocation kills the rotated token on reads, including the Task it claimed.
+    assert_eq!(
+        hub.post_admin(&format!("/v1/workers/{worker_id}/revoke"), None, None)
+            .await
+            .0,
+        204
+    );
+    for path in [
+        format!("/v1/tasks/{task_id}"),
+        format!("/v1/tasks/{task_id}/activity"),
+        "/v1/tasks".to_string(),
+    ] {
+        let (status, body) = hub.get_as(&path, &rotated_credential).await;
+        assert_eq!(status, 401, "revoked GET {path}: {body}");
+        assert_eq!(body["error"], "Unauthorized", "{path}: {body}");
+    }
+
+    // Re-pairing starts a fresh credential; neither prior credential revives, and the
+    // pending replacement cannot read the old claimed Task until approval.
+    let (repaired, new_credential) = hub.pair_as(Some(&worker_id)).await;
+    assert_eq!(repaired, worker_id);
+    for stale in [&credential, &rotated_credential] {
+        assert_eq!(
+            hub.get_as(&format!("/v1/tasks/{task_id}"), stale).await.0,
+            401
+        );
+    }
+    let pending_read = hub
+        .get_as(&format!("/v1/tasks/{task_id}"), &new_credential)
+        .await;
+    assert_eq!(pending_read.0, 404, "{}", pending_read.1);
+    assert_eq!(hub.get_as("/v1/spaces", &new_credential).await.0, 200);
+}
+
+#[tokio::test]
 async fn worker_eligibility_reports_real_fleet_diagnostics() {
     let hub = start().await;
     let (worker_id, credential, mut socket, connection) = hub.enrolled().await;

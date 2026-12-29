@@ -463,6 +463,190 @@ async fn a_cookie_authenticated_write_requires_a_matching_origin() {
 }
 
 #[tokio::test]
+async fn cookie_writes_require_exact_same_origin_across_methods_and_routes() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let cookie = login(&hub, &token).await;
+    let (worker_id, _) = hub.pair().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let cases = [
+        (
+            "POST",
+            "/v1/spaces".to_string(),
+            Some(r#"{"id":"web-created","name":"Web Created"}"#),
+            201,
+        ),
+        (
+            "PATCH",
+            "/v1/spaces/ops".to_string(),
+            Some(r#"{"name":"Changed"}"#),
+            200,
+        ),
+        (
+            "PUT",
+            format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(r#"{"level":"read"}"#),
+            200,
+        ),
+        ("DELETE", "/v1/spaces/ops".to_string(), None, 200),
+        (
+            "POST",
+            "/v1/capabilities".to_string(),
+            Some(r#"{"name":"docker","description":"host feature"}"#),
+            201,
+        ),
+    ];
+    let wrong_scheme = hub.base.replacen("http://", "https://", 1);
+    for (method, path, body, _) in &cases {
+        for origin in [
+            None,
+            Some("https://evil.example"),
+            Some("null"),
+            Some(wrong_scheme.as_str()),
+        ] {
+            let (status, response) =
+                cookie_request(&hub, method, path, &cookie, origin, *body).await;
+            assert_eq!(status, 403, "{method} {path} origin={origin:?}: {response}");
+            assert_eq!(response["error"], "Forbidden", "{method} {path}");
+        }
+    }
+
+    // None of the refused writes changed Hub state.
+    assert_eq!(
+        hub.get_admin("/v1/spaces/ops").await.1["name"],
+        "Operations"
+    );
+    assert_eq!(hub.get_admin("/v1/spaces/web-created").await.0, 404);
+    assert_eq!(
+        hub.get_admin("/v1/spaces/ops/grants").await.1["grants"],
+        json!([])
+    );
+    assert!(hub.get_admin("/v1/capabilities").await.1["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|capability| capability["name"] != "docker"));
+
+    // Reads with a cross-origin Origin are not state-changing and stay allowed.
+    let (status, _) = cookie_request(
+        &hub,
+        "GET",
+        "/v1/snapshot",
+        &cookie,
+        Some("https://evil.example"),
+        None,
+    )
+    .await;
+    assert_eq!(
+        status, 200,
+        "safe reads do not require a same-origin Origin"
+    );
+
+    // The same writes succeed with the Hub's own Origin.
+    for (method, path, body, expected) in &cases {
+        let (status, response) =
+            cookie_request(&hub, method, path, &cookie, Some(&hub.base), *body).await;
+        assert_eq!(status, *expected, "{method} {path}: {response}");
+    }
+}
+
+#[tokio::test]
+async fn https_web_login_and_logout_keep_httponly_samesite_secure_and_clearing_flags() {
+    let hub = start().await;
+    let token = create_web_token(&hub).await;
+    let authority = hub.base.strip_prefix("http://").unwrap();
+    let origin = format!("https://{authority}");
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+
+    // Behind a TLS-terminating proxy the effective scheme is HTTPS, so the browser cookie
+    // carries Secure in addition to the fixed HttpOnly, SameSite, Path, and Max-Age flags.
+    let response = http
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header(ORIGIN, &origin)
+        .header("X-Forwarded-Proto", "https")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("password={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 303);
+    let set_cookie = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("myrlet_admin="))
+        .expect("a login Set-Cookie");
+    for attribute in [
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Max-Age=31536000",
+        "Secure",
+    ] {
+        assert!(set_cookie.contains(attribute), "{attribute}: {set_cookie}");
+    }
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+
+    // The effective scheme participates in the Origin check: plain http does not match.
+    let wrong_scheme = http
+        .post(format!("{}/v1/auth/web/login", hub.base))
+        .header(ORIGIN, &hub.base)
+        .header("X-Forwarded-Proto", "https")
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(format!("password={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_scheme.status().as_u16(), 403);
+
+    // Clearing the cookie keeps the same protective attributes and expires it.
+    let response = http
+        .post(format!("{}/v1/auth/web/logout", hub.base))
+        .header(ORIGIN, &origin)
+        .header("X-Forwarded-Proto", "https")
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    let cleared = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("myrlet_admin="))
+        .expect("a clearing Set-Cookie");
+    for attribute in [
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Max-Age=0",
+        "Secure",
+    ] {
+        assert!(cleared.contains(attribute), "{attribute}: {cleared}");
+    }
+    assert_eq!(
+        hub.request_with_cookie("GET", "/v1/snapshot", &cookie)
+            .await
+            .0,
+        401,
+        "logout also invalidates the session server-side"
+    );
+}
+
+#[tokio::test]
 async fn an_admin_credential_revocation_closes_only_its_own_stream() {
     let hub = start().await;
     let (revoked_id, revoked_token) = issue_device_credential(&hub).await;
@@ -688,6 +872,32 @@ async fn issue_device_credential(hub: &Hub) -> (String, String) {
         approved["credentialId"].as_str().unwrap().to_string(),
         approved["credential"].as_str().unwrap().to_string(),
     )
+}
+
+/// Send one Web-cookie request with an explicit `Origin` and optional JSON body.
+async fn cookie_request(
+    hub: &Hub,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    origin: Option<&str>,
+    body: Option<&str>,
+) -> (u16, Value) {
+    let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+    let mut request = reqwest::Client::new()
+        .request(method, format!("{}{path}", hub.base))
+        .header(COOKIE, cookie);
+    if let Some(origin) = origin {
+        request = request.header(ORIGIN, origin);
+    }
+    if let Some(body) = body {
+        request = request
+            .header("Content-Type", "application/json")
+            .body(body.to_owned());
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status().as_u16();
+    (status, response.json().await.unwrap_or(Value::Null))
 }
 
 #[tokio::test]

@@ -343,3 +343,45 @@ async fn owner_api_credential_coordinates_but_cannot_administer_or_act_as_a_work
         "an owner API credential cannot open Worker WSS"
     );
 }
+
+#[tokio::test]
+async fn revoking_owner_and_readonly_credentials_rejects_stale_tokens() {
+    let hub = start().await;
+    let (owner_id, owner_token, _) = issue_credential(&hub, "owner", Some("owner")).await;
+    let (readonly_id, readonly_token, _) =
+        issue_credential(&hub, "readonly", Some("readonly")).await;
+    let (_admin_id, admin_token, _) = issue_credential(&hub, "admin", Some("independent")).await;
+
+    for token in [&owner_token, &readonly_token, &admin_token] {
+        let (status, body) = hub.get_as("/v1/snapshot", token).await;
+        assert_eq!(status, 200, "{body}");
+    }
+
+    for id in [&owner_id, &readonly_id] {
+        let revoked = hub
+            .delete_admin(&format!("/v1/admin/credentials/{id}"))
+            .await;
+        assert_eq!(revoked.0, 204, "{}", revoked.1);
+    }
+    for token in [&owner_token, &readonly_token] {
+        for path in ["/v1/snapshot", "/v1/tasks", "/v1/events"] {
+            let (status, body) = hub.get_as(path, token).await;
+            assert_eq!(status, 401, "revoked GET {path}: {body}");
+            assert_eq!(body["error"], "Unauthorized", "{path}: {body}");
+        }
+        let write = hub
+            .request(
+                "POST",
+                "/v1/capabilities",
+                Some(token),
+                None,
+                Some(r#"{"name":"stale","description":"d"}"#),
+            )
+            .await;
+        assert_eq!(write.0, 401, "revoked write: {}", write.1);
+    }
+
+    // Revoking one credential never invalidates an independent issued credential.
+    assert_eq!(hub.get_as("/v1/snapshot", &admin_token).await.0, 200);
+    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
+}
