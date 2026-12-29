@@ -1,19 +1,55 @@
 @layer components {
-/* Documents default to a right-side drawer; fullscreen promotes to .workspace-page. */
 .workspace-stage > .workspace-split[inert] { visibility: hidden; }
-.workspace-stage > .workspace-drawer.docs-pane { flex-basis: clamp(460px, 46vw, 680px); }
-.workspace-stage > .workspace-page { position: absolute; inset: var(--dock-clear) 0 0 0; min-width: 0; overflow: hidden; container: reader / inline-size; }
-.docs-pane { --doc-inset: max(var(--surface-inline-inset), (100% - 1320px) / 2); }
-.docs-pane .bench-bar { height: auto; min-height: var(--workbench-row-min); padding-inline: var(--doc-inset); }
-.docs-pane .bench-bar h2 { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin: 0; font-size: var(--type-body); font-weight: 600; overflow-wrap: anywhere; }
-.docs-pane .bench-bar h2 svg { flex: none; }
-.docs-pane .bench-bar small { font-size: var(--type-fact); color: var(--text-muted); font-weight: 400; }
-.docs-pane .bench-bar .drawer-tools { align-self: stretch; border: none; }
+.docs-pane { --doc-inset: max(var(--surface-inline-inset), (100% - 1000px) / 2); }
+.docs-pane .bench-bar {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  padding-inline: var(--surface-inline-inset);
+}
+.docs-pane .bench-bar .drawer-tools {
+  align-self: stretch;
+  flex-wrap: nowrap;
+  padding: 0;
+  border: none;
+}
 .docs-pane .bench-bar .drawer-tools[role="group"] button { height: auto; align-self: stretch; }
-.docs-pane .bench-actions { justify-self: end; }
+.docs-pane .bench-bar .drawer-tools button:last-child:not([aria-pressed="true"]) { color: var(--text-muted); font-weight: 400; }
+.docs-space { max-width: 25vw; color: var(--text-secondary); font-size: var(--type-fact); }
 .docs-pane > .drawer-tools { padding-inline: var(--doc-inset); }
-.docs-pane .docs-reader { padding: var(--space-5) var(--doc-inset) var(--space-6); scrollbar-gutter: stable; }
-.workspace-stage > .docs-pane { overflow-y: auto; }
+.docs-stage { display: flex; flex: 1; min-height: 0; }
+.docs-pane .docs-reader { min-width: 0; padding: var(--space-5) var(--doc-inset) var(--space-6); scrollbar-gutter: stable both-edges; }
+.docs-rail, .docs-pane .docs-rail-toggle { display: none; }
+@media (min-width: 1280px) {
+  .docs-pane .docs-rail-toggle { display: inline-flex; }
+  .docs-menu { display: none; }
+  .docs-rail {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 208px;
+    margin-inline-start: max(var(--space-4), (100% - 1240px) / 2);
+    padding: var(--space-5) var(--space-3) var(--space-5) 0;
+    border-inline-end: 1px solid var(--border-subtle);
+    overflow: auto;
+    font-size: var(--type-fact);
+  }
+  .docs-rail + .docs-reader {
+    padding-inline: var(--space-5);
+    max-width: calc(1000px + 2 * var(--space-5));
+  }
+  .docs-rail strong { padding: var(--space-2); }
+  .docs-rail button {
+    text-align: start;
+    padding: var(--space-2);
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+  .docs-rail button[data-level="H2"] { padding-left: var(--space-4); }
+  .docs-rail button:not([data-level="H1"], [data-level="H2"]) { padding-left: var(--space-5); }
+  .docs-rail button:hover { background: var(--bg-hover); }
+}
+.docs-pane .docs-compare { justify-content: space-between; background: var(--bg-well); }
 .docs-pane .docs-editor { margin-inline: var(--doc-inset); min-height: 5em; }
 .docs-pane .docs-diff { padding-inline: var(--doc-inset); }
 .docs-pane > .hub-empty-hint {
@@ -25,14 +61,14 @@
 .docs-pane .hub-empty-hint .docs-diff { flex: none; padding: 0; overflow: visible; }
 .docs-pane .hub-empty-hint > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .docs-pane .docs-reader:focus-visible { outline-offset: -2px; }
-@container reader (width > 760px) {
-  .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+@container reader (max-width: 600px) {
+  .docs-space, .docs-back span { display: none; }
+  .docs-pane .bench-bar { gap: var(--space-2); padding-inline: var(--space-2); }
+  .docs-pane .bench-bar .docs-back { padding-inline: var(--space-1); }
+  .docs-pane .bench-bar .drawer-tools[role="group"] { column-gap: var(--space-2); }
 }
-@container reader (max-width: 760px) {
-  .docs-pane .bench-bar { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); row-gap: 0; padding-bottom: 0; }
-  .docs-pane .bench-actions { grid-area: 1 / 2; }
-  .docs-pane .bench-bar h2 small { display: none; }
-  .docs-pane .bench-bar .drawer-tools { grid-column: 1 / -1; justify-content: center; padding-inline: 0; }
+@container reader (max-width: 380px) {
+  .docs-pane .bench-actions .bench-close { display: none; }
 }
 .docs-pane .drawer-tools { padding-block: 0; border-bottom: 1px solid var(--border-subtle); }
 .docs-pane .drawer-tools button { height: auto; min-height: var(--workbench-row-min); min-width: var(--workbench-control-min); }
@@ -114,7 +150,7 @@
 
 /* Let tables use the full document width while prose stays readable. */
 .docs-reader .result-markdown {
-  & > :not(.result-table-scroll, .result-code, pre, :has(.result-table-scroll)) { max-width: 80ch; }
+  & > :not(.docs-table, .docs-code, pre, :has(.result-table-scroll)) { max-width: min(72ch, 760px); }
   font-size: var(--type-body);
   line-height: 1.65;
   & :is(h1, h2, h3, h4) { line-height: 1.35; letter-spacing: -.015em; text-wrap: balance; }
@@ -132,7 +168,24 @@
   & :is(th, td[data-short], td code[data-short]) { white-space: nowrap; }
   & td:not([data-short]) > span { display: block; min-width: 14ch; max-width: 42ch; overflow-wrap: break-word; }
   & td code[data-short] { max-width: none; }
-  & table { width: max-content; min-width: 100%; max-width: none; }
+  & table { width: 100%; }
+  @container reader (max-width: 480px) {
+    & .docs-table:not([data-grid]) .result-wide-table {
+      & tr td[data-column] {
+        display: grid;
+        grid-template-columns: 32% minmax(0, 1fr);
+        gap: var(--space-2);
+        border: none;
+        text-align: start !important;
+      }
+      & tr td[data-column], & tr td[data-column] > span, & tr td[data-column] code[data-short] {
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+  }
   & tr + tr td, & tbody tr:first-child td { border-top: 1px solid var(--border-subtle); }
   & td :is(code, code[data-short]) { background: transparent; border: 0; padding: 0; }
   & td:first-child:has(code[data-short]) { min-width: 6em; }

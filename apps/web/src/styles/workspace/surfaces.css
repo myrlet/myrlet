@@ -61,7 +61,16 @@
 .inbox-bench[data-read-only] :is(.inbox-custom, .inbox-decision-actions, .inbox-choice-btn .kbd) { display: none; }
 .inbox-bench[data-read-only] .inbox-choice-btn { min-height: var(--control-default); padding-block: var(--space-1); color: var(--text-secondary); }
 
-.workspace-stage > .workspace-page { inset: var(--dock-clear) 0 0 0; border-radius: 0; border: 0; }
+.workspace-stage > .workspace-page.docs-pane {
+  position: absolute;
+  inset: var(--dock-clear) 0 0;
+  z-index: var(--z-workbench);
+  min-width: 0;
+  overflow-y: auto;
+  container: reader / inline-size;
+  border: 0;
+  border-radius: 0;
+}
 
 .dock-reader-title,
 .dock-extra-tools { display: flex; align-items: center; min-width: 0; gap: var(--space-2); }
