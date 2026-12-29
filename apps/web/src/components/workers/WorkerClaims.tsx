@@ -7,7 +7,7 @@ import { shortId } from "../../model/shortId";
 import { selectTaskPresentation } from "../../model/taskPresentation";
 import { Tooltip } from "../../shared/ui/Tooltip";
 import { useTaskCardFacts } from "../../state/TaskCardFacts";
-import { TaskStatusBadge } from "../StatusBadge";
+import { TaskStatusBadge, TaskStatusIcon } from "../StatusBadge";
 import { ModelGlyph } from "./ModelGlyph";
 import { HarnessGlyph, harnessName } from "./WorkerInventory";
 
@@ -28,7 +28,9 @@ function ClaimCounts({ assignments, busy, online }: {
   return (
     <span className="claim-counts tabular">
       {Array.from(groups, ([meta, count]) => (
-        <span key={meta.label}><i style={{ background: `var(--status-${meta.tone}-fg)` }} />{count} {meta.label}</span>
+        <span key={meta.label} style={{ color: `var(--status-${meta.tone}-fg)` }}>
+          <TaskStatusIcon status={meta.tone} size={16} />{count} {meta.label}
+        </span>
       ))}
     </span>
   );

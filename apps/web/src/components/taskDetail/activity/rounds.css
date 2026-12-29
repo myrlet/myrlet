@@ -17,6 +17,7 @@
 }
 .activity-round-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
@@ -36,8 +37,11 @@
 .activity-round-metrics {
   margin-inline-start: auto;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  justify-content: flex-end;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-3);
   color: var(--text-muted);
   font-size: var(--type-meta);
 }
@@ -85,6 +89,7 @@
 .activity-round-trigger svg { flex: none; transform: translateY(2px); opacity: 0.75; }
 .activity-round-trigger span {
   min-width: 0;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -92,6 +97,7 @@
 }
 .activity-round-outcome {
   margin: 0;
+  overflow-wrap: anywhere;
   padding-inline-start: calc(7px + var(--space-2));
   color: var(--text-primary);
   font-size: var(--type-body);
@@ -131,6 +137,7 @@
   background: var(--bg-well);
   color: var(--text-secondary);
   font: 500 var(--type-meta)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   transition: var(--transition-colors);
 }
 .activity-trace-bar:hover .activity-trace-pill { background: var(--bg-hover); color: var(--text-primary); border-color: var(--border-default); }

@@ -160,7 +160,6 @@
 .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
 
 .card-round-number { font-weight: 600; color: var(--text-secondary); }
-.triage-head .task-card-status .status-icon { width: 16px; height: 16px; flex: none; }
 .atlas-compact-row:not([data-status="finished"]) .atlas-compact-title { -webkit-line-clamp: 3; }
 .triage-metrics > .activity-pulse, .activity-pulse {
   display: inline-flex; flex: none; align-items: end; gap: var(--space-half); height: 16px; margin-inline-start: auto;
@@ -201,11 +200,6 @@
 .card-readout :is([data-error], [data-phase="blocked"]) { color: var(--status-cancelled-fg); }
 .card-readout > div > div > :last-child { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; }
 
-.overview-plan-running { animation: plan-step-running 900ms linear infinite; }
-@keyframes plan-step-running { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .overview-plan-running { animation: none; }
-}
 .usage-composition { display: grid; row-gap: var(--space-1); margin: var(--space-2) 0 var(--space-4); font-size: var(--type-meta); color: var(--text-secondary); }
 .usage-bar { display: flex; width: 100%; height: var(--space-1); overflow: hidden; gap: 1px; }
 .usage-composition i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: var(--space-1); }

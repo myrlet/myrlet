@@ -21,7 +21,7 @@ it("breaks down only complete online occupancy and bounds the separate claimable
   fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
   expect(onSelectTask).toHaveBeenCalledWith(queued.id);
   view.rerender(claims(1, true));
-  expect(screen.getByText("1 Idle")).toBeTruthy();
+  expect(screen.getByText("1 Idle").querySelector('svg[data-status="idle"]')).toBeTruthy();
   expect(screen.queryByText(/more claims outside/)).toBeNull();
   view.rerender(claims(1, false));
   expect(screen.queryByText("1 Idle")).toBeNull();

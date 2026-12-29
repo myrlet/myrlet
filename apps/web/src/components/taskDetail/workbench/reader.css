@@ -201,7 +201,9 @@
 .round-matrix > div { position: sticky; top: 0; z-index: var(--z-local); background: var(--bg-surface); }
 .round-matrix > * > :first-child { text-align: start; }
 .round-matrix button { color: var(--text-primary); cursor: pointer; outline-offset: -2px; }
-.round-matrix button:hover { background: var(--bg-hover); }
-.round-matrix button span { position: relative; padding-block: var(--space-1); }
-.round-matrix i { position: absolute; inset: auto 0 0 auto; height: 2px; background: var(--accent); opacity: .7; }
+@media (hover: hover) and (pointer: fine) {
+  .round-matrix button:hover { background: var(--bg-hover); }
+}
+.round-matrix button span { position: relative; padding-block: var(--space-2); }
+.round-matrix i { position: absolute; inset: auto 0 0 auto; height: var(--space-1); border-radius: var(--radius-pill); background: var(--accent); opacity: .7; }
 .round-compare-panel small { display: block; margin-top: var(--space-2); font-size: var(--type-meta); }

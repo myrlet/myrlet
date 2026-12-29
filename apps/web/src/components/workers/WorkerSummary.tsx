@@ -315,7 +315,7 @@ export function WorkerDetailCanvas({
         </div>
       ) : null}
 
-      <section className="fleet-strip" aria-label="Capacity">
+      <section className="fleet-strip tabular" aria-label="Capacity">
         <strong>Capacity</strong>
         {capacityLabel(worker, online, capacity)}
         <SlotBar worker={worker} assignments={assignments} onSelectTask={onSelectTask} />

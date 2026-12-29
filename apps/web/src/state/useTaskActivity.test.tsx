@@ -7,7 +7,7 @@
  */
 
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { useLayoutEffect } from "react";
+import { StrictMode, useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HubClient } from "../api/client";
@@ -125,6 +125,22 @@ function pagingClient(items: ActivityItem[] = [item(1)]) {
 const SIGNAL = expect.any(AbortSignal);
 
 describe("useTaskActivity paging", () => {
+  it("loads the timeline when StrictMode cancels the initial refresh", async () => {
+    const getTaskActivity: HubClient["getTaskActivity"] = async (_id, _after, _limit, signal) => {
+      await Promise.resolve();
+      signal?.throwIfAborted();
+      return activityPage([item(1)]);
+    };
+    const clientRef = { current: activityClient({ getTaskActivity }) };
+    const { result } = renderHook(() => {
+      const state = useTaskActivity({ taskId: "t1", clientRef });
+      useActivityAutoRead(state, { taskId: "t1", active: true, activityCount: 1, hint: null });
+      return state;
+    }, { wrapper: StrictMode });
+    await act(async () => {});
+    expect(result.current.items).toEqual([item(1)]);
+  });
+
   it("reconciles the loaded range on reconnect even after a failed continuation", async () => {
     const getTaskActivity = vi.fn<HubClient["getTaskActivity"]>()
       .mockResolvedValueOnce(activityPage([toolItem(1, "Read", "running")], 1))

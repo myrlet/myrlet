@@ -118,7 +118,7 @@
 
 /* Keep the status and its name together even when the Worker name truncates. */
 .task-card-status { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); font-weight: 600; line-height: 1; white-space: nowrap; }
-.task-card-status .status-icon { width: 1.2em; height: 1.2em; }
+.task-card-status .status-icon { flex: none; }
 .task-card-status[data-status="draft"] { color: var(--status-draft-fg); }
 .task-card-status[data-status="held"], .task-card-status[data-status="queued"] { color: var(--status-queued-fg); }
 .task-card-status[data-status="starting"] { color: var(--status-starting-fg); }
@@ -233,23 +233,21 @@
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="critical"] { --level-color: var(--status-cancelled-fg); }
 
-.fleet-slots { display: flex; flex: 1; gap: var(--space-1); height: 6px; overflow: hidden; min-width: 0; border-radius: 3px; }
-.fleet-slots[data-continuous] { gap: 0; }
+.fleet-slots { display: flex; gap: var(--space-half); height: 11px; min-width: 0; }
+.fleet-slots[data-continuous] { flex: 1; gap: 0; height: 6px; overflow: hidden; border-radius: var(--radius-xs); }
 .fleet-slots[data-continuous] span { min-width: 1px; border-radius: 0; }
 .fleet-strip .fleet-slots { flex-basis: 100px; }
-.fleet-slots span { flex: 1; background: var(--border-default); border-radius: 2px; }
+.fleet-slots span { width: 9px; background: var(--border-default); border-radius: 2px; }
 .fleet-slots[data-continuous] [data-busy] { background: var(--text-muted); }
-.fleet-slot-actions { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(32px, 1fr)); gap: var(--space-1); }
-.fleet-slot-actions > * { display: grid; align-items: center; padding: 0; border: none; background: none; min-height: 32px; }
-.fleet-slot-actions > *::before { content: ""; height: 12px; border-radius: var(--radius-sm); background: var(--border-default); }
+.fleet-slot-actions { display: flex; flex-wrap: wrap; gap: var(--space-half); }
+.fleet-slot-actions > * { display: grid; align-items: center; padding: 0; border: none; background: none; width: var(--workbench-control-min); min-height: var(--workbench-control-min); }
+.fleet-slot-actions > *::before { content: ""; height: 11px; border-radius: 2px; background: var(--border-default); }
 .fleet-slot-actions button { cursor: pointer; }
-.fleet-slot-actions button:hover { background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .fleet-slot-actions button:hover { background: var(--bg-hover); }
+}
 .fleet-slots [data-busy], .fleet-slot-actions button::before { background: currentColor; }
 .fleet-slots [data-busy="idle"], .fleet-slot-actions button[data-busy="idle"]::before {
   background: linear-gradient(currentColor 33%, transparent 33% 67%, currentColor 67%);
 }
 .worker-draining-tag { color: var(--status-queued-fg); font-size: var(--type-meta); font-weight: 550; white-space: nowrap; }
-
-@media (pointer: coarse) {
-  .fleet-slot-actions button { min-height: calc(2 * var(--space-6)); }
-}

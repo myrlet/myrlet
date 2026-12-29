@@ -106,6 +106,9 @@ export function useTaskActivity({
       if (abortRef.current !== null) {
         abortRef.current.abort();
         abortRef.current = null;
+        // An effect replay must not coalesce into the cancelled refresh.
+        activeModeRef.current = null;
+        pendingRefreshRef.current = false;
         setLoading(false);
         setLoadingMore(false);
       }
