@@ -39,6 +39,9 @@ impl Machine {
         self.interrupted_idle = false;
         self.open_round = Some(number);
         let request_id = self.pending_idle_request.take();
+        if let Some(request_id) = &request_id {
+            self.recent.consume_round_start(request_id);
+        }
         self.pending_idle_op = None;
         self.out.push(Action::Lifecycle {
             event: protocol::LifecycleEvent::Begin {
@@ -112,6 +115,7 @@ impl Machine {
             return;
         }
         if let Some(request_id) = request_id {
+            self.recent.consume_round_start(&request_id);
             self.out.push(Action::Lifecycle {
                 event: protocol::LifecycleEvent::Rejected {
                     request_id: Some(request_id),

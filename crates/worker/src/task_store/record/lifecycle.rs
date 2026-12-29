@@ -97,4 +97,12 @@ impl LifecycleQueue {
         }
         self.pending.pop_front().map(|report| report.event)
     }
+
+    pub(crate) fn pending_round_start(&self, next_round: u32) -> Option<&str> {
+        self.recent.pending_round_start(next_round)
+    }
+
+    pub fn consume_round_start(&mut self, request_id: &str) {
+        self.recent.consume_round_start(request_id);
+    }
 }

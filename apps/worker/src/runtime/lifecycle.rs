@@ -238,6 +238,9 @@ fn apply_round_event(
             round_number,
             request_id,
         } => {
+            if let Some(request_id) = request_id {
+                record.lifecycle.consume_round_start(request_id);
+            }
             if record.rounds.iter().any(|r| r.number == *round_number) {
                 return false;
             }
@@ -273,6 +276,12 @@ fn apply_round_event(
                     round.usage_pending = true;
                 }
             }
+            true
+        }
+        LifecycleEvent::Rejected {
+            request_id: Some(request_id),
+        } => {
+            record.lifecycle.consume_round_start(request_id);
             true
         }
         _ => true,

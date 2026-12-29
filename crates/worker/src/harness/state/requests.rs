@@ -10,7 +10,10 @@ impl Machine {
     /// Apply one control request. Its answer is an [`Action::Reply`] for `call`, now or once
     /// the native outcome is observed.
     pub fn control(&mut self, call: Call, request: &TaskControlPayload) -> Vec<Action> {
-        if let Some(answer) = self.recent.reserve(request, self.open_round) {
+        if let Some(answer) = self
+            .recent
+            .reserve(request, self.open_round, self.next_round)
+        {
             self.out.push(Action::Reply { call, answer });
             return self.take();
         }
