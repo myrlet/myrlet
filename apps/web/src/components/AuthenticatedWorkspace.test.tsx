@@ -957,6 +957,18 @@ describe("AuthenticatedWorkspace Schedules boundary", () => {
   });
 });
 
+it("separates Disconnect from browser shortcuts without offering admin navigation to a denied session", () => {
+  render(<Harness calls={[]} tasks={[]} adminAuthorization="denied" />);
+  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  const disconnect = screen.getByRole("menuitem", { name: "Disconnect" });
+  expect(disconnect.previousElementSibling?.getAttribute("role")).toBe("separator");
+  expect(disconnect.querySelectorAll("svg")).toHaveLength(1);
+  expect(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }).nextElementSibling).not.toBe(disconnect);
+  expect(screen.getByRole("menuitem", { name: "Roles" }).querySelectorAll("svg")).toHaveLength(2);
+  expect(screen.queryByRole("menuitem", { name: "Admin access" })).toBeNull();
+  expect(screen.getAllByRole("menuitemradio").map(item => item.textContent)).toEqual(["System", "Light", "Dark"]);
+});
+
 it("shows the Hub version and optional revision in the Settings footer", async () => {
   const client = new HubClient({ baseUrl: "" });
   vi.spyOn(client, "remoteMcpStatus").mockResolvedValue("Enabled");

@@ -27,7 +27,7 @@ function SettingsLink({ icon, label, onOpen, mobile }: {
     <MenuItem className={mobile ? "settings-menu-item mobile-drawer-item" : "settings-menu-item"} onClick={() => onOpen()}>
       {icon}
       <span className="settings-menu-item-label">{label}</span>
-      <ChevronRight size={13} aria-hidden />
+      {!mobile && <ChevronRight size={13} aria-hidden />}
     </MenuItem>
   );
 }
@@ -135,8 +135,10 @@ export function RightIsland(props: RightIslandProps) {
                 className="theme-segment-btn"
                 data-active={active}
               >
-                <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
-                <span>{option.label}</span>
+                <span className="control-content">
+                  <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
+                  {option.label}
+                </span>
               </MenuRadio>
             );
           })}
@@ -145,14 +147,6 @@ export function RightIsland(props: RightIslandProps) {
         <MenuItem className="settings-menu-item" onClick={() => onOpenShortcuts()}>
           <Keyboard size={14} strokeWidth={1.75} aria-hidden="true" />
           <span className="settings-menu-item-label">Keyboard shortcuts</span>
-        </MenuItem>
-        <MenuItem
-          className="settings-menu-item settings-menu-item-danger"
-          disabled={disconnectPending}
-          onClick={() => onDisconnect()}
-        >
-          <Power size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span className="settings-menu-item-label">Disconnect</span>
         </MenuItem>
         <div className="settings-divider" role="separator" />
         <div className="settings-section-label">Spaces &amp; Work</div>
@@ -178,6 +172,15 @@ export function RightIsland(props: RightIslandProps) {
         {props.onOpenWebhooks && (
           <SettingsLink icon={<Webhook size={14} aria-hidden />} label="Webhooks & deliveries" onOpen={props.onOpenWebhooks} />
         )}
+        <div className="settings-divider" role="separator" />
+        <MenuItem
+          className="settings-menu-item settings-menu-item-danger"
+          disabled={disconnectPending}
+          onClick={() => onDisconnect()}
+        >
+          <Power size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span className="settings-menu-item-label">Disconnect</span>
+        </MenuItem>
         {props.client?.remoteMcpStatus && <HubEnvironment client={props.client} />}
       </DropdownMenu>
     </div>

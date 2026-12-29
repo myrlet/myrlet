@@ -238,6 +238,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
 
   const visible = page?.client === client ? page : null;
   const hasVisible = visible !== null;
+  const refreshFailed = error === "refresh";
   // A Chat decision may precede the loaded Inbox page. Read that exact id without walking the archive.
   const missing = focusMessageId && !visible?.messages.some(m => m.id === focusMessageId) ? focusMessageId : null;
   useEffect(() => {
@@ -245,6 +246,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       pin(undefined);
       return;
     }
+    // Retry a failed point read only after a successful page refresh.
+    if (refreshFailed) return;
     // Keep the current row (including an unsent draft) mounted during refresh.
     pin(current => current?.id === missing ? current : undefined);
     const controller = new AbortController();
@@ -259,7 +262,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       if (!controller.signal.aborted && !rejected(err)) setError("refresh");
     });
     return () => controller.abort();
-  }, [client, missing, hasVisible, rejected, revision, mutationRevision]);
+  }, [client, missing, hasVisible, refreshFailed, rejected, revision, mutationRevision]);
   const messages = visible && missing && pinned?.id === missing ? [pinned, ...visible.messages] : visible?.messages ?? [];
   const unreadHere = messages.some(message => message.readAtMs === null);
   const [olderUnread, setOlderUnread] = useState<{ client: HubClient; version?: symbol } | null>(null);
@@ -359,6 +362,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     summaryByTask,
     olderMatch,
     messages,
+    ready: hasVisible && (!missing || pinned?.id === missing),
     hasMore: visible?.nextCursor != null,
     loading,
     error,

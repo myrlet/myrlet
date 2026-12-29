@@ -73,6 +73,6 @@ await flow('status', 'choices quickRetry lastPage', async check => {
   await click('.inbox-more');
   await gone('.inbox-more');
   await check('lastPage', { panel: '.inbox-list', focus: '.inbox-item:last-child .inbox-row', hit: '.inbox-item:last-child .inbox-row' }, () =>
-    document.querySelectorAll('.inbox-row').length === 5 && document.querySelector('.inbox-triage [aria-label="Shared Unread"] span').textContent === '5',
+    document.querySelectorAll('.inbox-row').length === 5 && document.querySelector('.inbox-triage [aria-label="Shared Unread"] [aria-hidden]').textContent === '5',
   'wrong final page or loaded unread count');
 });

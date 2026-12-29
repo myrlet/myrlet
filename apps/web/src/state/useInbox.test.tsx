@@ -39,6 +39,24 @@ function mountPinned(client: HubClient) {
   return renderHook((revision: number) => useInbox(client, revision, true, fail, older.id), { initialProps: 0 });
 }
 
+it("does not report an empty page as ready while locating a Chat decision or retrying it", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "listInbox").mockResolvedValue(page(""));
+  vi.spyOn(client, "getInboxSummary").mockResolvedValue({ tasks: [], nextCursor: null });
+  const retry = deferred<InboxMessage>();
+  const read = vi.spyOn(client, "getInboxMessage").mockRejectedValueOnce(new Error("offline")).mockReturnValueOnce(retry.promise);
+  const fail = vi.fn();
+  const { result } = renderHook(() => useInbox(client, 0, true, fail, older.id));
+  await waitFor(() => expect(result.current.error).toBe("refresh"));
+  expect(read).toHaveBeenCalledTimes(1);
+  await act(async () => result.current.load());
+  expect(result.current.ready).toBe(false);
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => retry.resolve(older));
+  expect(result.current.ready).toBe(true);
+  expect(result.current.messages).toEqual([older]);
+});
+
 it("rereads a pinned decision on Inbox invalidation without dropping it during the read", async () => {
   const client = new HubClient({ baseUrl: "" });
   const refresh = deferred<InboxMessage>();

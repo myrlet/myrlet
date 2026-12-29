@@ -46,7 +46,9 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.bench-bar button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .bench-bar button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+}
 .bench-bar button:disabled { opacity: 0.45; cursor: default; }
 /* Keep navigation actions aligned. Tabs retain the full selection-line height. */
 .bench .bench-bar :is(.bench-actions, .bench-nav) button,
@@ -67,7 +69,7 @@
 .bench .json-punct { white-space: pre; flex-shrink: 0; }
 .bench :is(.bench-context, .bench-reader, .fleet-rail, .fleet-main, .bench-split) { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 @media (max-width: 1280px) {
-  .bench-nav button[title] span { display: none; }
+  .bench-nav button[title] span:not(.control-content) { display: none; }
 }
 @media (max-width: 1024px) {
   .bench-bar { grid-template-columns: 1fr auto auto; gap: var(--space-2); padding-inline: var(--space-2); }

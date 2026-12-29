@@ -57,7 +57,7 @@ export function InboxDecision({ message, title, drafts, disabled, submitting, er
       {title !== message.taskId && <span>{title}</span>}
       <p>{choice ? choice.label : review.text}</p>
       {choice && <span className="inbox-decision-meta">Choice ID <code>{choice.id}</code></span>}
-      <span className="inbox-decision-meta">This answer is permanent and will be forwarded once.</span>
+      <span className="inbox-decision-meta">This answer is permanent and will be forwarded once. It won’t mark the message read.</span>
       {error && <p className="alert alert-error" role="alert">{error}</p>}
       <div className="inbox-decision-actions">
         <Button autoFocus disabled={submitting} onClick={() => {
@@ -96,7 +96,7 @@ export function InboxDecision({ message, title, drafts, disabled, submitting, er
       onChange={event => update({ text: event.target.value })} />}
     {error && <p className="alert alert-error" role="alert">{error}</p>}
     <div className="inbox-decision-actions">
-      <span>One reply · forwarded to this task</span>
+      <span>One reply · shared read status stays unchanged</span>
       <Button autoFocus={returning.current} type="submit" variant="primary" size="sm" disabled={disabled || !payload}
         aria-keyshortcuts="Meta+Enter Control+Enter">
         {submitting ? "Submitting…" : <>Review <span aria-hidden="true">⌘↵</span></>}
