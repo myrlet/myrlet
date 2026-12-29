@@ -593,10 +593,332 @@ async fn dynamic_webhook_headers_validate_redact_apply_and_clear() {
     assert_eq!(status, 200, "{patched}");
     assert_eq!(patched["headerNames"], json!(["X-Second"]));
 
+    let (status, precedence) = hub
+        .patch_admin(
+            "/v1/webhooks/headed",
+            Some(
+                r#"{"headers":{"X-Ignored":"ignored"},"headersPatch":{"set":{"X-Wins":"winner"}}}"#,
+            ),
+        )
+        .await;
+    assert_eq!(status, 200, "{precedence}");
+    assert_eq!(precedence["headerNames"], json!(["X-Second", "X-Wins"]));
+
     let (status, cleared) = hub
         .patch_admin("/v1/webhooks/headed", Some(r#"{"headers":null}"#))
         .await;
     assert_eq!(status, 200, "{cleared}");
     assert_eq!(cleared["headerNames"], json!([]));
     let _ = hub.delete_admin("/v1/webhooks/headed").await;
+}
+
+#[tokio::test]
+async fn static_webhook_shadows_same_id_dynamic_row_until_static_is_removed() {
+    let (base, mut seen) = start_mock().await;
+    let dynamic_hub = start_with_config(|_| {}).await;
+    let create_body = json!({
+        "id": "shadowed",
+        "url": format!("{base}/dynamic"),
+        "events": ["inbox.attention_required"],
+        "secret": "dynamic-secret",
+        "bearerToken": "dynamic-bearer",
+        "headers": {"X-Source": "dynamic-header-value"},
+    })
+    .to_string();
+    let (status, created) = dynamic_hub
+        .post_admin("/v1/webhooks", None, Some(&create_body))
+        .await;
+    assert_eq!(status, 201, "{created}");
+    let store = dynamic_hub.store().clone();
+
+    let config = load_yaml(&format!(
+        "webhooks:\n\
+         \x20 - id: shadowed\n\
+         \x20   url: {base}/static\n\
+         \x20   secret: static-secret\n\
+         \x20   bearerToken: static-bearer\n\
+         \x20   headers:\n\
+         \x20     X-Source: static-header-value\n\
+         \x20   events: [inbox.attention_required]\n"
+    ));
+    let shadowed = start_with_store(store.clone(), move |hub_config| {
+        hub_config.webhooks = config.webhooks.clone();
+    })
+    .await;
+
+    let (status, listed) = shadowed.get_admin("/v1/webhooks").await;
+    assert_eq!(status, 200, "{listed}");
+    let webhooks = listed["webhooks"].as_array().unwrap();
+    assert_eq!(webhooks.len(), 1, "{listed}");
+    assert_eq!(webhooks[0]["id"], "shadowed");
+    assert_eq!(webhooks[0]["source"], "static");
+    assert_eq!(webhooks[0]["url"], format!("{base}/static"));
+    assert_eq!(webhooks[0]["hasSecret"], true);
+    assert_eq!(webhooks[0]["hasBearerToken"], true);
+    assert_eq!(webhooks[0]["headerNames"], json!(["X-Source"]));
+    for leaked in [
+        "dynamic-secret",
+        "dynamic-bearer",
+        "dynamic-header-value",
+        "static-secret",
+        "static-bearer",
+        "static-header-value",
+    ] {
+        assert!(!listed.to_string().contains(leaked), "{leaked}: {listed}");
+    }
+    assert_eq!(
+        shadowed
+            .patch_admin("/v1/webhooks/shadowed", Some(r#"{"enabled":false}"#))
+            .await
+            .0,
+        409
+    );
+    assert_eq!(shadowed.delete_admin("/v1/webhooks/shadowed").await.0, 409);
+
+    let (status, tested) = shadowed
+        .post_admin("/v1/webhooks/shadowed/test", None, None)
+        .await;
+    assert_eq!(status, 200, "{tested}");
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/static");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer static-bearer")
+    );
+    assert_eq!(captured.header("x-source"), Some("static-header-value"));
+    verify_signature(&captured, b"static-secret");
+    assert_quiet(&mut seen).await;
+
+    let (_worker_id, credential, mut socket, connection) = shadowed.enrolled().await;
+    let task_id = shadowed
+        .claim_one(
+            &mut socket,
+            &credential,
+            &connection,
+            "shadowed-webhook-task",
+        )
+        .await;
+    let (status, body) = shadowed
+        .request(
+            "POST",
+            "/v1/inbox",
+            Some(&credential),
+            Some("shadowed-notice"),
+            Some(&json!({"taskId": task_id, "markdown": "notice"}).to_string()),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/static");
+    assert_eq!(captured.header("x-source"), Some("static-header-value"));
+    verify_signature(&captured, b"static-secret");
+    assert_quiet(&mut seen).await;
+
+    let restored = start_with_store(store, |hub_config| hub_config.webhooks.clear()).await;
+    let (status, listed) = restored.get_admin("/v1/webhooks").await;
+    assert_eq!(status, 200, "{listed}");
+    let webhooks = listed["webhooks"].as_array().unwrap();
+    assert_eq!(webhooks.len(), 1, "{listed}");
+    assert_eq!(webhooks[0]["id"], "shadowed");
+    assert_eq!(webhooks[0]["source"], "dynamic");
+    assert_eq!(webhooks[0]["url"], format!("{base}/dynamic"));
+    assert_eq!(webhooks[0]["headerNames"], json!(["X-Source"]));
+    assert_eq!(
+        restored.get_admin("/v1/webhooks/shadowed").await.1["source"],
+        "dynamic"
+    );
+
+    let (status, tested) = restored
+        .post_admin("/v1/webhooks/shadowed/test", None, None)
+        .await;
+    assert_eq!(status, 200, "{tested}");
+    let captured = recv(&mut seen).await;
+    assert_eq!(captured.path, "/dynamic");
+    assert_eq!(
+        captured.header("authorization"),
+        Some("Bearer dynamic-bearer")
+    );
+    assert_eq!(captured.header("x-source"), Some("dynamic-header-value"));
+    verify_signature(&captured, b"dynamic-secret");
+    assert_quiet(&mut seen).await;
+}
+
+#[tokio::test]
+async fn dynamic_webhook_validation_is_atomic_and_errors_never_echo_material() {
+    let hub = start_with_config(|_| {}).await;
+    let create_body = json!({
+        "id": "baseline",
+        "url": "https://hooks.example.test/baseline",
+        "events": ["task.failed"],
+        "spaceId": "general",
+        "secret": "baseline-secret-sentinel",
+        "bearerToken": "baseline-bearer-sentinel",
+        "headers": {"X-Existing": "baseline-header-sentinel"},
+    })
+    .to_string();
+    let (status, created) = hub
+        .post_admin("/v1/webhooks", None, Some(&create_body))
+        .await;
+    assert_eq!(status, 201, "{created}");
+
+    let invalid_creates = [
+        (
+            json!({
+                "id": "Bad!",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed"],
+            }),
+            Vec::<&str>::new(),
+        ),
+        (
+            json!({
+                "id": "creds",
+                "url": "https://url-user-secret-sentinel@hooks.example.test/hook",
+                "events": ["task.failed"],
+            }),
+            vec!["url-user-secret-sentinel"],
+        ),
+        (
+            json!({
+                "id": "events-empty",
+                "url": "https://hooks.example.test/hook",
+                "events": [],
+            }),
+            Vec::new(),
+        ),
+        (
+            json!({
+                "id": "events-duplicate",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed", "task.failed"],
+            }),
+            Vec::new(),
+        ),
+        (
+            json!({
+                "id": "events-test",
+                "url": "https://hooks.example.test/hook",
+                "events": ["webhook.test"],
+            }),
+            Vec::new(),
+        ),
+        (
+            json!({
+                "id": "bad-filter",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed"],
+                "taskId": "not-a-task",
+            }),
+            Vec::new(),
+        ),
+        (
+            json!({
+                "id": "bad-secret",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed"],
+                "secret": "whsec_secret-error-sentinel",
+            }),
+            vec!["secret-error-sentinel"],
+        ),
+        (
+            json!({
+                "id": "bad-bearer",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed"],
+                "bearerToken": "bearer-error-sentinel\n",
+            }),
+            vec!["bearer-error-sentinel"],
+        ),
+        (
+            json!({
+                "id": "bad-header",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed"],
+                "headers": {"Host": "header-error-sentinel"},
+            }),
+            vec!["header-error-sentinel"],
+        ),
+        (
+            json!({
+                "id": "too-many-headers",
+                "url": "https://hooks.example.test/hook",
+                "events": ["task.failed"],
+                "headers": {"X-A": "a", "X-B": "b", "X-C": "c"},
+            }),
+            Vec::new(),
+        ),
+    ];
+    for (body, leaked) in invalid_creates {
+        let (status, response) = hub
+            .post_admin("/v1/webhooks", None, Some(&body.to_string()))
+            .await;
+        assert_eq!(status, 400, "{body}: {response}");
+        for value in leaked {
+            assert!(
+                !response.to_string().contains(value),
+                "{value} leaked in {response}"
+            );
+        }
+    }
+
+    let invalid_patches = [
+        (
+            r#"{"url":"https://patch-user-secret-sentinel@hooks.example.test/hook"}"#,
+            "patch-user-secret-sentinel",
+        ),
+        (r#"{"events":[]}"#, ""),
+        (r#"{"events":["task.failed","task.failed"]}"#, ""),
+        (r#"{"events":["webhook.test"]}"#, ""),
+        (r#"{"spaceId":"bad space"}"#, ""),
+        (
+            r#"{"secret":"whsec_patch-secret-sentinel"}"#,
+            "patch-secret-sentinel",
+        ),
+        (
+            r#"{"bearerToken":"patch-bearer-sentinel\n"}"#,
+            "patch-bearer-sentinel",
+        ),
+        (
+            r#"{"headers":{"Host":"header-patch-secret-sentinel"}}"#,
+            "header-patch-secret-sentinel",
+        ),
+        (r#"{"headersPatch":{"set":{},"clear":[]}}"#, ""),
+        (
+            r#"{"headersPatch":{"set":{"X-One":"one","X-Two":"two"}}}"#,
+            "",
+        ),
+        (
+            r#"{"headersPatch":{"set":{"Bad Name":"patch-name-sentinel"}}}"#,
+            "patch-name-sentinel",
+        ),
+    ];
+    for (body, leaked) in invalid_patches {
+        let (status, response) = hub.patch_admin("/v1/webhooks/baseline", Some(body)).await;
+        assert_eq!(status, 400, "{body}: {response}");
+        if !leaked.is_empty() {
+            assert!(
+                !response.to_string().contains(leaked),
+                "{leaked} leaked in {response}"
+            );
+        }
+    }
+
+    let (status, unchanged) = hub.get_admin("/v1/webhooks/baseline").await;
+    assert_eq!(status, 200, "{unchanged}");
+    assert_eq!(unchanged["url"], "https://hooks.example.test/baseline");
+    assert_eq!(unchanged["events"], json!(["task.failed"]));
+    assert_eq!(unchanged["headerNames"], json!(["X-Existing"]));
+    assert_eq!(unchanged["hasSecret"], true);
+    assert_eq!(unchanged["hasBearerToken"], true);
+
+    let (status, listed) = hub.get_admin("/v1/webhooks").await;
+    assert_eq!(status, 200, "{listed}");
+    let serialized = listed.to_string();
+    for leaked in [
+        "baseline-secret-sentinel",
+        "baseline-bearer-sentinel",
+        "baseline-header-sentinel",
+    ] {
+        assert!(!serialized.contains(leaked), "{leaked}: {listed}");
+    }
 }
