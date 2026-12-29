@@ -17,7 +17,10 @@ use protocol::HubEventEnvelope;
 use crate::event_stream::EventBroadcaster;
 
 use crate::chat_rate::ChatRateLimiter;
-use crate::config::{HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEB_LOGINS};
+use crate::config::{
+    HubConfig, MAX_CONCURRENT_LIVE_STREAMS, MAX_CONCURRENT_MCP_WATCHES, MAX_CONCURRENT_REQUESTS,
+    MAX_CONCURRENT_WEB_LOGINS,
+};
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
 use crate::webhooks::Webhooks;
@@ -69,6 +72,10 @@ pub struct HubState {
     pub(crate) uploads: Arc<Mutex<HashSet<(TaskId, String)>>>,
     pub command_permits: Arc<Semaphore>,
     pub(crate) read_permits: Arc<Semaphore>,
+    /// Bounds the live `/v1/events` and `GET /mcp` SSE response bodies together.
+    pub(crate) live_stream_permits: Arc<Semaphore>,
+    /// Bounds long-poll Remote MCP attention watches independent of command permits.
+    pub(crate) watch_permits: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
     pub download_permits: Arc<Semaphore>,
     /// Bounds how many binary uploads can stage or verify at once, independently of downloads.
@@ -125,6 +132,8 @@ impl HubState {
             uploads: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             read_permits: Arc::new(Semaphore::new(8)),
+            live_stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_STREAMS)),
+            watch_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_MCP_WATCHES)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
             upload_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)),
             web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),

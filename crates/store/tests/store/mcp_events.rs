@@ -7,10 +7,10 @@ use std::os::unix::fs::PermissionsExt;
 use flate2::read::GzDecoder;
 use protocol::{
     CreateSpaceRequest, EventFilter, EventName, EventPrincipalKind, SpaceId, TaskDefinition,
-    WebhookSigningKey,
+    WebhookSigningKey, MAX_EVENT_SUBSCRIPTIONS, MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL,
 };
 use serde_json::{json, Value};
-use store::{HubStore, NewSubscription};
+use store::{HubStore, NewSubscription, StoreError};
 use tar::Archive;
 
 use crate::support::*;
@@ -21,6 +21,29 @@ const PRINCIPAL_ID: &str = "adm_events";
 
 fn signing_key(byte: u8) -> WebhookSigningKey {
     WebhookSigningKey::from_bytes(vec![byte; 32]).unwrap()
+}
+
+fn capped_subscription(principal_id: &str, ordinal: usize, expires_at_ms: i64) -> NewSubscription {
+    let event = EventName::InboxAttentionRequired;
+    let filter = EventFilter::parse(event, &json!({"space_id": "general"})).unwrap();
+    let callback_url = format!("https://receiver.example.test/cap/{ordinal}");
+    let id = protocol::subscription_id(
+        EventPrincipalKind::Admin,
+        principal_id,
+        event,
+        &filter,
+        &callback_url,
+    );
+    NewSubscription {
+        id,
+        principal_kind: EventPrincipalKind::Admin,
+        principal_id: principal_id.to_owned(),
+        event_name: event,
+        filter,
+        callback_url,
+        signing_key: signing_key((ordinal % 128) as u8),
+        expires_at_ms,
+    }
 }
 
 async fn subscribe_at(
@@ -64,6 +87,164 @@ async fn claimed_task_in_general(store: &HubStore, key: &str) -> (WorkerId, Stri
         .await
         .unwrap();
     (worker_id, credential, task.id)
+}
+
+#[tokio::test]
+async fn active_subscription_caps_allow_refresh_and_check_global_and_principal_limits() {
+    let store = HubStore::open_in_memory().unwrap();
+    let principal = "capacity-principal";
+    for ordinal in 0..MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL {
+        store
+            .put_mcp_event_subscription(
+                capped_subscription(principal, ordinal, T0 + EVENT_TTL_MS),
+                T0,
+            )
+            .await
+            .unwrap();
+    }
+
+    let over_principal = store
+        .put_mcp_event_subscription(
+            capped_subscription(
+                principal,
+                MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL,
+                T0 + EVENT_TTL_MS,
+            ),
+            T0,
+        )
+        .await;
+    assert!(matches!(
+        over_principal,
+        Err(StoreError::EventSubscriptionLimitExceeded { max })
+            if max == MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL
+    ));
+    assert!(matches!(
+        store
+            .check_mcp_event_subscription_capacity(
+                EventPrincipalKind::Admin,
+                principal.to_owned(),
+                T0
+            )
+            .await,
+        Err(StoreError::EventSubscriptionLimitExceeded { max })
+            if max == MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL
+    ));
+
+    let refreshed = store
+        .put_mcp_event_subscription(
+            capped_subscription(principal, 0, T0 + EVENT_TTL_MS + 1_000),
+            T0 + 1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(refreshed.expires_at_ms, T0 + EVENT_TTL_MS + 1_000);
+
+    for ordinal in MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL..MAX_EVENT_SUBSCRIPTIONS {
+        let owner = format!(
+            "capacity-principal-{}",
+            ordinal / MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL
+        );
+        store
+            .put_mcp_event_subscription(capped_subscription(&owner, ordinal, T0 + EVENT_TTL_MS), T0)
+            .await
+            .unwrap();
+    }
+
+    let over_global = store
+        .put_mcp_event_subscription(
+            capped_subscription(
+                "another-principal",
+                MAX_EVENT_SUBSCRIPTIONS,
+                T0 + EVENT_TTL_MS,
+            ),
+            T0,
+        )
+        .await;
+    assert!(matches!(
+        over_global,
+        Err(StoreError::EventSubscriptionLimitExceeded { max })
+            if max == MAX_EVENT_SUBSCRIPTIONS
+    ));
+    assert!(matches!(
+        store
+            .check_mcp_event_subscription_capacity(
+                EventPrincipalKind::Admin,
+                "another-principal".to_owned(),
+                T0
+            )
+            .await,
+        Err(StoreError::EventSubscriptionLimitExceeded { max })
+            if max == MAX_EVENT_SUBSCRIPTIONS
+    ));
+
+    let last_owner = format!(
+        "capacity-principal-{}",
+        (MAX_EVENT_SUBSCRIPTIONS - 1) / MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL
+    );
+    let refreshed = store
+        .put_mcp_event_subscription(
+            capped_subscription(
+                &last_owner,
+                MAX_EVENT_SUBSCRIPTIONS - 1,
+                T0 + EVENT_TTL_MS + 2_000,
+            ),
+            T0 + 2,
+        )
+        .await
+        .expect("refreshing an existing active identity must ignore both caps");
+    assert_eq!(refreshed.expires_at_ms, T0 + EVENT_TTL_MS + 2_000);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_subscription_creates_at_cap_boundary_commit_exactly_one() {
+    let store = std::sync::Arc::new(HubStore::open_in_memory().unwrap());
+    let principal = "racing-principal";
+    for ordinal in 0..MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL - 1 {
+        store
+            .put_mcp_event_subscription(
+                capped_subscription(principal, ordinal, T0 + EVENT_TTL_MS),
+                T0,
+            )
+            .await
+            .unwrap();
+    }
+
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+    let mut handles = Vec::new();
+    for ordinal in
+        MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL - 1..MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL + 1
+    {
+        let store = std::sync::Arc::clone(&store);
+        let barrier = std::sync::Arc::clone(&barrier);
+        let input = capped_subscription(principal, ordinal, T0 + EVENT_TTL_MS);
+        handles.push(tokio::spawn(async move {
+            barrier.wait().await;
+            store.put_mcp_event_subscription(input, T0).await
+        }));
+    }
+    let first = handles.remove(0).await.unwrap();
+    let second = handles.remove(0).await.unwrap();
+    let outcomes = [first, second];
+    assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| matches!(
+                outcome,
+                Err(StoreError::EventSubscriptionLimitExceeded { max })
+                    if *max == MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL
+            ))
+            .count(),
+        1
+    );
+    let active = store
+        .list_mcp_event_subscriptions()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|subscription| subscription.principal_id == principal && subscription.is_active(T0))
+        .count();
+    assert_eq!(active, MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL);
 }
 
 #[tokio::test]

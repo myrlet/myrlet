@@ -178,6 +178,63 @@ async fn mcp_cancellation_returns_the_body_permit() {
 }
 
 #[tokio::test]
+async fn live_streams_share_one_pool_before_subscribing_and_release_on_drop() {
+    use axum::extract::{Query, State};
+    use axum::http::StatusCode;
+
+    let (state, headers, _) = mcp_admin().await;
+    let capacity = state.live_stream_permits.available_permits();
+    let receivers = state.events.live_receiver_count();
+    let held_all = state
+        .live_stream_permits
+        .try_acquire_many(capacity as u32)
+        .unwrap();
+    let query = || Query(vec![("after_event".to_owned(), "0".to_owned())]);
+
+    let events_rejected = events::events(State(state.clone()), headers.clone(), query())
+        .await
+        .unwrap_err();
+    assert_eq!(events_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let mcp_rejected = mcp::get_mcp(State(state.clone()), headers.clone()).await;
+    assert_eq!(mcp_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        state.events.live_receiver_count(),
+        receivers,
+        "rejected streams must not subscribe or allocate replay state"
+    );
+    drop(held_all);
+
+    let held_rest = state
+        .live_stream_permits
+        .try_acquire_many((capacity - 1) as u32)
+        .unwrap();
+    let events_response = events::events(State(state.clone()), headers.clone(), query())
+        .await
+        .unwrap();
+    assert_eq!(events_response.status(), StatusCode::OK);
+    assert_eq!(state.live_stream_permits.available_permits(), 0);
+    assert_eq!(state.events.live_receiver_count(), receivers + 1);
+
+    let mcp_rejected = mcp::get_mcp(State(state.clone()), headers.clone()).await;
+    assert_eq!(mcp_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(state.events.live_receiver_count(), receivers + 1);
+
+    drop(events_response);
+    assert_eq!(state.live_stream_permits.available_permits(), 1);
+    assert_eq!(state.events.live_receiver_count(), receivers);
+
+    let mcp_response = mcp::get_mcp(State(state.clone()), headers).await;
+    assert_eq!(mcp_response.status(), StatusCode::OK);
+    assert_eq!(state.live_stream_permits.available_permits(), 0);
+    assert_eq!(state.events.live_receiver_count(), receivers + 1);
+    drop(mcp_response);
+    assert_eq!(state.live_stream_permits.available_permits(), 1);
+    assert_eq!(state.events.live_receiver_count(), receivers);
+    drop(held_rest);
+    assert_eq!(state.live_stream_permits.available_permits(), capacity);
+}
+
+#[tokio::test]
 async fn mcp_rechecks_authority_and_shutdown_after_reading_the_body() {
     use axum::extract::State;
     use axum::http::StatusCode;

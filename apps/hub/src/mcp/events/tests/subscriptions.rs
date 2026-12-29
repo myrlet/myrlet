@@ -1,4 +1,86 @@
 use super::*;
+use protocol::{EVENT_ERROR_RESOURCE_EXHAUSTED, MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL};
+
+#[tokio::test]
+async fn active_subscription_quota_is_checked_before_callback_and_allows_refresh() {
+    let mock = MockCallback::start().await;
+    let test = test_state(fast_timing()).await;
+    let arguments = json!({ "space_id": "general" });
+    let secret = signing_secret(21);
+
+    for index in 0..MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL {
+        let response = call(
+            &test,
+            &test.admin,
+            "events/subscribe",
+            subscribe_params(
+                "inbox.attention_required",
+                arguments.clone(),
+                &mock.url_path(&format!("quota-{index}")),
+                &secret,
+            ),
+        )
+        .await;
+        assert!(response.get("error").is_none(), "{response}");
+    }
+    assert_eq!(mock.hits(), MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL);
+
+    let rejected = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "inbox.attention_required",
+            arguments.clone(),
+            &mock.url_path("quota-over"),
+            &secret,
+        ),
+    )
+    .await;
+    assert_eq!(
+        rejected["error"]["code"], EVENT_ERROR_RESOURCE_EXHAUSTED,
+        "{rejected}"
+    );
+    assert_eq!(rejected["error"]["data"]["limit"], "subscriptions");
+    assert_eq!(
+        rejected["error"]["data"]["max"],
+        MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL as u64
+    );
+    assert_eq!(
+        mock.hits(),
+        MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL,
+        "quota rejection must happen before any callback challenge"
+    );
+
+    let refreshed = call(
+        &test,
+        &test.admin,
+        "events/subscribe",
+        subscribe_params(
+            "inbox.attention_required",
+            arguments,
+            &mock.url_path("quota-0"),
+            &secret,
+        ),
+    )
+    .await;
+    assert!(refreshed.get("error").is_none(), "{refreshed}");
+    assert_eq!(mock.hits(), MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL);
+
+    let active = test
+        .state
+        .store
+        .list_mcp_event_subscriptions()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|subscription| {
+            subscription.principal_id == test.admin_credential_id
+                && subscription.is_active(now_ms())
+        })
+        .count();
+    assert_eq!(active, MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL);
+}
 
 #[tokio::test]
 async fn list_and_subscribe_enforce_catalog_validation_and_principal_boundaries() {

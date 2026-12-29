@@ -16,7 +16,8 @@ use protocol::{
     subscription_id, success_response, EventDefinition, EventFilter, EventListResponse, EventName,
     EventPrincipalKind, EventSubscribeParams, EventSubscribeResponse, EventSubscriptionDelivery,
     EventUnsubscribeParams, McpMode, WebhookSigningKey, DEFAULT_EVENT_SUBSCRIPTION_TTL_MS,
-    EVENT_ERROR_CALLBACK, EVENT_ERROR_FORBIDDEN, EVENT_ERROR_NOT_FOUND, EVENT_ERROR_UNSUPPORTED,
+    EVENT_ERROR_CALLBACK, EVENT_ERROR_FORBIDDEN, EVENT_ERROR_NOT_FOUND,
+    EVENT_ERROR_RESOURCE_EXHAUSTED, EVENT_ERROR_UNSUPPORTED,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -96,6 +97,14 @@ impl EventRpcError {
         }
     }
 
+    fn resource_exhausted(max: usize) -> Self {
+        Self {
+            code: EVENT_ERROR_RESOURCE_EXHAUSTED,
+            message: "ResourceExhausted".to_owned(),
+            data: Some(json!({ "limit": "subscriptions", "max": max })),
+        }
+    }
+
     fn callback(error: CallbackError) -> Self {
         Self {
             code: EVENT_ERROR_CALLBACK,
@@ -122,8 +131,15 @@ impl EventRpcError {
 }
 
 fn store_error(error: store::StoreError) -> EventRpcError {
-    tracing::warn!(%error, "MCP Events store operation failed");
-    EventRpcError::internal()
+    match error {
+        store::StoreError::EventSubscriptionLimitExceeded { max } => {
+            EventRpcError::resource_exhausted(max)
+        }
+        error => {
+            tracing::warn!(%error, "MCP Events store operation failed");
+            EventRpcError::internal()
+        }
+    }
 }
 
 /// Dispatch one JSON-RPC `events/*` method for an authenticated Remote MCP caller.
@@ -293,18 +309,27 @@ async fn subscribe(
         .mcp_event_subscription(id.clone())
         .await
         .map_err(store_error)?;
-    let same_key = match existing.as_ref() {
-        Some(subscription) if subscription.is_active(now_ms) => state
+    let existing_active = existing
+        .as_ref()
+        .is_some_and(|subscription| subscription.is_active(now_ms));
+    if !existing_active {
+        state
+            .store
+            .check_mcp_event_subscription_capacity(principal_kind, principal_id.clone(), now_ms)
+            .await
+            .map_err(store_error)?;
+    }
+    let same_key = if existing_active {
+        state
             .store
             .mcp_event_subscription_secret_matches(id.clone(), signing_key.clone(), now_ms)
             .await
-            .map_err(store_error)?,
-        _ => false,
+            .map_err(store_error)?
+    } else {
+        false
     };
     let cache_key = verification_cache_key(&id, &signing_key);
-    let cache_allowed = existing
-        .as_ref()
-        .is_some_and(|subscription| subscription.is_active(now_ms));
+    let cache_allowed = existing_active;
     if !same_key
         && !(cache_allowed
             && state

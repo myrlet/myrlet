@@ -70,6 +70,7 @@ pub async fn events(
         ));
     }
     let query = query::events(query)?;
+    let stream_permit = super::acquire_ingress_permit(&state, &state.live_stream_permits)?;
     let credential = match caller {
         auth::Caller::Api(api) => StreamAuth::Admin(api.credential),
         auth::Caller::Worker { worker_id, .. } => StreamAuth::Worker {
@@ -85,11 +86,9 @@ pub async fn events(
         }
         None => StreamStart::Live(state.events.subscribe()),
     };
-    Ok(Sse::new(event_stream(
-        state,
-        credential,
-        Duration::from_secs(60),
-        start,
+    Ok(Sse::new(super::hold_stream_permit(
+        event_stream(state, credential, Duration::from_secs(60), start),
+        stream_permit,
     ))
     .keep_alive(KeepAlive::default())
     .into_response())

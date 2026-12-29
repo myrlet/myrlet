@@ -31,6 +31,25 @@ impl HubStore {
             .await
     }
 
+    /// Check the fixed active subscription caps before a callback challenge.
+    pub async fn check_mcp_event_subscription_capacity(
+        &self,
+        principal_kind: EventPrincipalKind,
+        principal_id: String,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        self.db
+            .call(move |conn| {
+                crate::mcp_events::ensure_subscription_capacity(
+                    conn,
+                    principal_kind,
+                    &principal_id,
+                    now_ms,
+                )
+            })
+            .await
+    }
+
     /// Whether an active subscription already holds the exact presented signing key.
     pub async fn mcp_event_subscription_secret_matches(
         &self,
