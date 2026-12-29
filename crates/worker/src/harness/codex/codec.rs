@@ -257,13 +257,15 @@ impl Codec {
             }
             Rpc::Response { id, result } => {
                 let Some(pending) = self.pending.get(&id).copied() else {
-                    decoded.rpc.push((id, result));
+                    decoded
+                        .rpc
+                        .push((id, result.cloned().map_err(str::to_owned)));
                     return decoded;
                 };
                 // Validate before removing the correlation. A malformed success is
                 // neither an ACK nor a refusal; the real reply can still arrive.
                 let mut started = false;
-                let op = match (pending, &result) {
+                let op = match (pending, result) {
                     (Pending::Start { op, seq }, Ok(value)) => {
                         let Some(turn) = start_turn_id(value) else {
                             return decoded;
@@ -286,7 +288,9 @@ impl Codec {
                 // Reconcile the original prompt before delivering any new start evidence.
                 decoded.events.push(Native::Response {
                     op,
-                    result: result.map(|_| NativeReply::default()),
+                    result: result
+                        .map(|_| NativeReply::default())
+                        .map_err(str::to_owned),
                 });
                 if started {
                     decoded.events.push(Native::TurnStarted);

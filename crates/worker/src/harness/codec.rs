@@ -104,7 +104,7 @@ pub(super) enum Rpc<'a> {
     /// A response to a Worker request with an integer id.
     Response {
         id: i64,
-        result: Result<Value, String>,
+        result: Result<&'a Value, &'a str>,
     },
     /// A record that is not a usable JSON-RPC message.
     Ignored,
@@ -141,12 +141,12 @@ pub(super) fn rpc(record: &Value) -> Rpc<'_> {
     };
     let result = match (result, error) {
         // An explicit null result is valid; a missing result is not.
-        (Some(value), None) => Ok(value.clone()),
+        (Some(value), None) => Ok(value),
         (None, Some(error)) => {
             let Some(message) = text(error, "message") else {
                 return Rpc::Ignored;
             };
-            Err(message.to_owned())
+            Err(message)
         }
         _ => return Rpc::Ignored,
     };

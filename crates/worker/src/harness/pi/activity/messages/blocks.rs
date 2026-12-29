@@ -8,7 +8,7 @@ use super::super::{BlockState, PiParser};
 use super::text::{emit_text_block, has_display_text, should_emit_snapshot};
 use super::{content_index, MAX_CONTENT_BLOCKS};
 use crate::activity::{
-    first_string, first_u64, reasoning_event, record_unknown, string_field, ActivityEvent,
+    first_str, first_u64, reasoning_event, record_unknown, string_field, ActivityEvent,
     ActivityStatus,
 };
 
@@ -46,7 +46,7 @@ impl PiParser {
         match string_field(event, "type") {
             Some("text_delta") => {
                 if let Some(delta) = string_field(event, "delta") {
-                    self.apply_delta(index, &Value::String(delta.to_owned()), out);
+                    self.apply_text_delta(index, delta, out);
                 }
             }
             Some("text_start") => {
@@ -99,7 +99,7 @@ impl PiParser {
             "text" if suppressed => {}
             "thinking" if suppressed => {}
             "text" => {
-                let incoming = string_field(block, "text").unwrap_or_default().to_owned();
+                let incoming = string_field(block, "text").unwrap_or_default();
                 let key = format!("pi-msg:{msg_key}:{index}");
                 let (text, completed) = {
                     if !matches!(slot, BlockState::Text { .. }) {
@@ -116,9 +116,9 @@ impl PiParser {
                         return;
                     };
                     let before = current.len();
-                    if has_display_text(&incoming) {
+                    if has_display_text(incoming) {
                         current.clear();
-                        current.push_str(&incoming);
+                        current.push_str(incoming);
                     }
                     *completed = *completed || final_block;
                     // A full content snapshot is authoritative, but repeated streaming
@@ -142,8 +142,9 @@ impl PiParser {
                     return;
                 }
                 let incoming_display =
-                    first_string(block, &["summary", "displaySummary", "display_summary"])
-                        .filter(|text| !text.trim().is_empty());
+                    first_str(block, &["summary", "displaySummary", "display_summary"])
+                        .filter(|text| !text.trim().is_empty())
+                        .map(str::to_owned);
                 let incoming_duration = first_u64(block, &["durationMs", "duration_ms"]);
                 let key = format!("pi-think:{msg_key}:{index}");
                 let (completed, display, duration) = {

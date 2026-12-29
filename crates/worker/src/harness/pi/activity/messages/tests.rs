@@ -180,6 +180,37 @@ fn pi_deltas_past_the_text_bound_do_not_emit_more_running_snapshots() {
     assert_eq!(*final_text, full);
 }
 
+#[test]
+fn streamed_text_deltas_keep_the_same_running_and_completed_output() {
+    let mut parser = PiParser::new();
+    let events = push_all(
+        &mut parser,
+        &[
+            json!({"type":"message_start","message":{"role":"assistant"}}),
+            json!({"type":"message_update","assistantMessageEvent":{
+                "type":"text_delta","contentIndex":0,"delta":"hello"
+            }}),
+            json!({"type":"message_update","message":{"delta":" world"}}),
+            json!({"type":"message_end","message":{
+                "role":"assistant",
+                "content":[{"type":"text","text":"hello world!"}],
+                "stopReason":"stop"
+            }}),
+        ],
+    );
+
+    let messages = assistant_texts(&events);
+    assert_eq!(
+        messages.first(),
+        Some(&("hello".to_owned(), p::ActivityStatus::Running))
+    );
+    assert!(messages.contains(&("hello world".to_owned(), p::ActivityStatus::Running)));
+    assert_eq!(
+        messages.last(),
+        Some(&("hello world!".to_owned(), p::ActivityStatus::Completed))
+    );
+}
+
 /// Repeated streaming full-content snapshots that do not cross a threshold step do not emit
 /// or clone the whole block text on every update, while the final snapshot still completes
 /// the block with the authoritative content.
