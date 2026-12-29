@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use protocol::{CancelState, ExecutionRef, TaskId};
@@ -121,14 +121,19 @@ impl ProcessRunner {
                     })
             })
             .transpose()?;
-        if matches!(spec.stdin, StdinMode::Control) {
-            if let Some(program) = self.shim_program.clone() {
-                return self
-                    .spawn_shim(executor, task_id, spec, on_exit, &program, deadline)
-                    .await;
+        match (spec.stdin, &self.shim_program) {
+            (StdinMode::Control, Some(program)) => {
+                self.spawn_shim(executor, task_id, spec, on_exit, program, deadline)
+                    .await
             }
+            _ => self.spawn_direct(executor, task_id, spec, on_exit, deadline),
         }
-        self.spawn_direct(executor, task_id, spec, on_exit, deadline)
+    }
+
+    fn active_handles(&self) -> MutexGuard<'_, HashMap<ExecutionRef, CancelHandle>> {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn register(
@@ -137,9 +142,7 @@ impl ProcessRunner {
     ) -> (oneshot::Receiver<()>, oneshot::Sender<bool>) {
         let (request, cancel_rx) = oneshot::channel();
         let (confirmed_tx, confirmed) = oneshot::channel();
-        self.active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.active_handles()
             .insert(execution_ref.clone(), CancelHandle { request, confirmed });
         (cancel_rx, confirmed_tx)
     }
@@ -153,16 +156,13 @@ impl ProcessRunner {
         on_exit: Sender<HandlingEnded>,
         event: HandlingEnded,
     ) {
-        self.active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&event.execution_ref);
-        phase.send_replace(if ended {
-            ExecutionPhase::Ended
-        } else {
-            ExecutionPhase::Unresolved
-        });
-        if ended && on_exit.send(event).await.is_err() {
+        self.active_handles().remove(&event.execution_ref);
+        if !ended {
+            phase.send_replace(ExecutionPhase::Unresolved);
+            return;
+        }
+        phase.send_replace(ExecutionPhase::Ended);
+        if on_exit.send(event).await.is_err() {
             tracing::warn!("end-of-handling channel closed; end event was not delivered");
         }
     }
@@ -175,11 +175,7 @@ impl ProcessRunner {
     /// before a restart. Its encoded identity is probed first; only a proven live group is
     /// signalled, and only its observed disappearance is confirmed.
     pub async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {
-        let handle = self
-            .active
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(execution_ref);
+        let handle = self.active_handles().remove(execution_ref);
         let Some(handle) = handle else {
             return cancel_foreign_execution(execution_ref).await;
         };
@@ -202,11 +198,11 @@ async fn cancel_foreign_execution(execution_ref: &ExecutionRef) -> CancelState {
         Probe::Gone => CancelState::Confirmed,
         // Only a proven live group is signalled, and only its observed disappearance
         // confirms the cancel.
-        Probe::Alive if terminate_foreign_group(&identity).await => {
-            match probe_identity(&identity) {
-                Probe::Gone => CancelState::Confirmed,
-                _ => CancelState::Uncertain,
-            }
+        Probe::Alive
+            if terminate_foreign_group(&identity).await
+                && probe_identity(&identity) == Probe::Gone =>
+        {
+            CancelState::Confirmed
         }
         _ => CancelState::Uncertain,
     }
@@ -232,7 +228,7 @@ pub(crate) fn open_append(path: &std::path::Path) -> std::io::Result<File> {
 }
 
 /// Sleep until `deadline`, or never when the Task set no execution timeout.
-async fn sleep_until(deadline: Option<tokio::time::Instant>) {
+pub(crate) async fn sleep_until(deadline: Option<tokio::time::Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
