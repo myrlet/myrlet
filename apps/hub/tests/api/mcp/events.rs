@@ -481,17 +481,25 @@ async fn an_expired_oauth_token_closes_the_mcp_stream_on_revalidation() {
 #[tokio::test]
 async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
     let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
-    let (_worker_id, credential, _socket, _connection, task_id) =
+    let (worker_id, credential, _socket, _connection, task_id) =
         worker_with_claimed_task(&hub, "attention-burst").await;
+    let caller = store::access::Coordinator::worker(
+        protocol::WorkerId::new(worker_id).unwrap(),
+        &credential,
+    );
+    let task_id = protocol::TaskId::new(task_id).unwrap();
 
-    let call_watch = |space: Option<&'static str>| {
+    let call_watch = |space: Option<&'static str>, continuation: Option<String>| {
         let base = hub.base.clone();
         async move {
             let mut arguments = json!({"timeout_seconds": 20});
             if let Some(space) = space {
                 arguments["space_id"] = json!(space);
             }
-            reqwest::Client::new()
+            if let Some(continuation) = continuation {
+                arguments["continuation"] = json!(continuation);
+            }
+            let reply = reqwest::Client::new()
                 .post(format!("{base}/mcp"))
                 .bearer_auth(ADMIN)
                 .json(&rpc(
@@ -501,39 +509,53 @@ async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
                 ))
                 .send()
                 .await
-                .unwrap()
+                .unwrap();
+            assert_eq!(reply.status().as_u16(), 200);
+            let body: Value = reply.json().await.unwrap();
+            assert!(body["result"].get("isError").is_none(), "{body}");
+            serde_json::from_str::<Value>(
+                body["result"]["content"][0]["text"]
+                    .as_str()
+                    .expect("decision JSON"),
+            )
+            .unwrap()
         }
     };
 
     // Inbox burst beyond one 50-message page.
-    let watch = call_watch(None);
+    let watch = call_watch(None, None);
     let burst = async {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let base = protocol::now_ms();
         let mut ids = Vec::new();
         for index in 0..60 {
-            let body = create_message(
-                &hub,
-                &credential,
-                &format!("burst-inbox-{index}"),
-                json!({
-                    "markdown": format!("Inbox burst {index}"), "taskId": task_id
-                }),
-            )
-            .await;
-            ids.push(body["id"].as_str().unwrap().to_owned());
+            let (message, _, _) = hub
+                .store()
+                .inbox_create(
+                    format!("burst-inbox-{index}"),
+                    caller.clone(),
+                    protocol::CreateMessageRequest {
+                        markdown: format!("Inbox burst {index}"),
+                        task_id: task_id.clone(),
+                        decision: None,
+                    },
+                    base + index as i64,
+                )
+                .await
+                .unwrap();
+            ids.push(message.id);
         }
+        // Direct store commits publish no events; one wake scans the complete burst.
+        hub.state().publish_event(Some(protocol::HubEventEnvelope {
+            kind: protocol::EventName::InboxAttentionRequired
+                .as_str()
+                .to_owned(),
+            created_at_ms: protocol::now_ms(),
+            payload: json!({}),
+        }));
         ids
     };
-    let (reply, expected_ids) = tokio::join!(watch, burst);
-    assert_eq!(reply.status().as_u16(), 200);
-    let body: Value = reply.json().await.unwrap();
-    assert!(body["result"].get("isError").is_none(), "{body}");
-    let decision: Value = serde_json::from_str(
-        body["result"]["content"][0]["text"]
-            .as_str()
-            .expect("decision JSON"),
-    )
-    .unwrap();
+    let (decision, expected_ids) = tokio::join!(watch, burst);
     assert_eq!(decision["outcome"], "attention");
     let messages = decision["messages"].as_array().expect("messages array");
     assert_eq!(
@@ -550,45 +572,61 @@ async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
     }
 
     // Space Chat mention burst beyond one 50-message page.
-    let watch = call_watch(Some("general"));
+    let watch = call_watch(Some("general"), None);
     let burst = async {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let base = protocol::now_ms();
         let mut ids = Vec::new();
         for index in 0..60 {
-            let (status, body) = hub
-                .request(
-                    "POST",
-                    "/v1/spaces/general/messages",
-                    Some(&credential),
-                    Some(&format!("burst-chat-{index}")),
-                    Some(
-                        &json!({
-                            "markdown": format!("Chat burst @owner {index}"),
-                            "fromTaskId": task_id
-                        })
-                        .to_string(),
-                    ),
+            let key = format!("burst-chat-{index}");
+            let plan = match hub
+                .store()
+                .space_message_preflight(
+                    key.clone(),
+                    caller.clone(),
+                    protocol::SpaceId::new("general"),
+                    protocol::CreateSpaceMessageRequest {
+                        markdown: format!("Chat burst @owner {index}"),
+                        from_task_id: Some(task_id.clone()),
+                        decision: None,
+                    },
                 )
-                .await;
-            assert_eq!(status, 201, "{body}");
-            ids.push(body["id"].as_str().unwrap().to_owned());
+                .await
+                .unwrap()
+            {
+                store::chat::SpaceMessagePreparation::Ready(plan) => plan,
+                store::chat::SpaceMessagePreparation::Replay(_) => {
+                    panic!("unexpected Space Chat replay")
+                }
+            };
+            let (message, _, _) = hub
+                .store()
+                .space_message_record(key, caller.clone(), plan, Vec::new(), base + index as i64)
+                .await
+                .unwrap();
+            ids.push(message.id);
         }
+        hub.state().publish_event(Some(protocol::HubEventEnvelope {
+            kind: protocol::EventName::InboxAttentionRequired
+                .as_str()
+                .to_owned(),
+            created_at_ms: protocol::now_ms(),
+            payload: json!({}),
+        }));
         ids
     };
-    let (reply, expected_ids) = tokio::join!(watch, burst);
-    assert_eq!(reply.status().as_u16(), 200);
-    let body: Value = reply.json().await.unwrap();
-    assert!(body["result"].get("isError").is_none(), "{body}");
-    let decision: Value = serde_json::from_str(
-        body["result"]["content"][0]["text"]
-            .as_str()
-            .expect("decision JSON"),
-    )
-    .unwrap();
-    assert_eq!(decision["outcome"], "attention");
-    let mentions = decision["chatMentions"]
-        .as_array()
-        .expect("chatMentions array");
+    let (mut decision, expected_ids) = tokio::join!(watch, burst);
+    let mut mentions = Vec::new();
+    for _ in 0..10 {
+        if let Some(found) = decision["chatMentions"].as_array() {
+            mentions.extend(found.iter().cloned());
+        }
+        let Some(continuation) = decision["continuation"].as_str() else {
+            break;
+        };
+        decision = call_watch(Some("general"), Some(continuation.to_owned())).await;
+        assert_eq!(decision["outcome"], "attention");
+    }
     assert_eq!(
         mentions.len(),
         expected_ids.len(),
@@ -600,5 +638,117 @@ async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
         .collect();
     for id in &expected_ids {
         assert!(received.contains(id.as_str()), "missing chat message {id}");
+    }
+}
+
+#[tokio::test]
+async fn watch_attention_returns_continuation_at_budget_and_resumes_in_order() {
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
+    let (worker_id, credential, _socket, _connection, task_id) =
+        worker_with_claimed_task(&hub, "attention-budget").await;
+    let worker_id = protocol::WorkerId::new(worker_id).unwrap();
+    let task_id = protocol::TaskId::new(task_id).unwrap();
+    let caller = store::access::Coordinator::worker(worker_id, &credential);
+
+    let call_watch = |arguments: Value| {
+        let base = hub.base.clone();
+        async move {
+            let reply = reqwest::Client::new()
+                .post(format!("{base}/mcp"))
+                .bearer_auth(ADMIN)
+                .json(&rpc(
+                    1,
+                    "tools/call",
+                    Some(json!({"name": "myrlet_watch_attention", "arguments": arguments})),
+                ))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(reply.status().as_u16(), 200);
+            let body: Value = reply.json().await.unwrap();
+            assert!(body["result"].get("isError").is_none(), "{body}");
+            serde_json::from_str::<Value>(
+                body["result"]["content"][0]["text"]
+                    .as_str()
+                    .expect("decision JSON"),
+            )
+            .unwrap()
+        }
+    };
+
+    // Establish the baseline, then seed more than the 64-match budget before waking the watch.
+    // Direct store commits publish no events, so all 65 messages exist before the single wake.
+    let first_watch = call_watch(json!({"timeout_seconds": 20}));
+    let (first, seeded) = tokio::join!(first_watch, async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let base = protocol::now_ms();
+        let mut seeded = Vec::new();
+        for index in 0..65 {
+            let (message, _, replay) = hub
+                .store()
+                .inbox_create(
+                    format!("budget-inbox-{index}"),
+                    caller.clone(),
+                    protocol::CreateMessageRequest {
+                        markdown: format!("Budget backlog {index}"),
+                        task_id: task_id.clone(),
+                        decision: None,
+                    },
+                    base + index as i64,
+                )
+                .await
+                .unwrap();
+            assert!(!replay);
+            seeded.push(message.id);
+        }
+        hub.state().publish_event(Some(protocol::HubEventEnvelope {
+            kind: protocol::EventName::InboxAttentionRequired
+                .as_str()
+                .to_owned(),
+            created_at_ms: protocol::now_ms(),
+            payload: json!({}),
+        }));
+        seeded
+    });
+
+    assert_eq!(first["outcome"], "attention");
+    let continuation = first["continuation"]
+        .as_str()
+        .expect("budget exhaustion must return a continuation")
+        .to_owned();
+    let first_ids: Vec<&str> = first["messages"]
+        .as_array()
+        .expect("messages array")
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    let expected_first: Vec<&str> = seeded[1..].iter().rev().map(String::as_str).collect();
+    assert_eq!(first_ids, expected_first, "{first}");
+    assert!(first.get("inboxCursor").is_none(), "{first}");
+
+    let second = call_watch(json!({
+        "timeout_seconds": 20,
+        "continuation": continuation,
+    }))
+    .await;
+    assert_eq!(second["outcome"], "attention");
+    assert!(second.get("continuation").is_none(), "{second}");
+    let second_ids: Vec<&str> = second["messages"]
+        .as_array()
+        .expect("messages array")
+        .iter()
+        .map(|message| message["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(second_ids, vec![seeded[0].as_str()]);
+    let cursor =
+        protocol::InboxCursor::decode(second["inboxCursor"].as_str().expect("inbox cursor"))
+            .expect("valid inbox cursor");
+    assert_eq!(cursor.id, seeded[64]);
+
+    let seen: std::collections::HashSet<&str> =
+        first_ids.iter().chain(second_ids.iter()).copied().collect();
+    assert_eq!(seen.len(), 65, "every Inbox message must be delivered once");
+    for id in &seeded {
+        assert!(seen.contains(id.as_str()), "missing seeded message {id}");
     }
 }

@@ -197,6 +197,10 @@ pub struct WatchDecision {
     /// Cursor of the newest Inbox message in this decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_cursor: Option<String>,
+    /// Opaque continuation for an attention scan that stopped at its fixed budget;
+    /// pass it back to the next `myrlet_watch_attention` call to resume the same scan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<String>,
     /// Why the condition can no longer occur; present only for `unavailable`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -225,6 +229,7 @@ impl WatchDecision {
             chat_mentions: Vec::new(),
             workers: Vec::new(),
             inbox_cursor: None,
+            continuation: None,
             reason: None,
             event_seq: None,
             epoch_id: None,
@@ -313,6 +318,12 @@ impl WatchDecision {
     /// Attach the current Inbox cursor so the next wait can resume without a gap.
     pub fn with_inbox_cursor(mut self, inbox_cursor: Option<String>) -> Self {
         self.inbox_cursor = inbox_cursor;
+        self
+    }
+
+    /// Attach an opaque continuation for a budget-bounded attention scan.
+    pub fn with_continuation(mut self, continuation: Option<String>) -> Self {
+        self.continuation = continuation;
         self
     }
 

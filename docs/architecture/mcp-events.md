@@ -80,7 +80,11 @@ notification rather than a custom protocol method:
 - **Tool fallback (`myrlet_watch_attention`)**: Clients that do not consume live notifications
   can call `myrlet_watch_attention`. Both local stdio and Remote MCP share the same paginated
   authoritative attention query and wake immediately on matching `EventBroadcaster` hints, so
-  bursts beyond a single page are never silently skipped.
+  bursts beyond a single page are never silently skipped. Remote MCP bounds each call by fixed
+  page, match, and serialized-byte budgets; a scan that stops early returns its proven matches
+  plus an opaque `continuation` cursor, and the next call with that cursor resumes in order
+  without advancing unvisited baselines. Local stdio uses the CLI polling walk and rejects
+  `continuation`.
 
 ## Remote MCP Events subscriptions (`events/*`)
 

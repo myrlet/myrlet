@@ -29,7 +29,7 @@ pub(in crate::mcp::tools) async fn watch_attention(
     state: &HubState,
     args: Result<WatchAttentionArgs, String>,
 ) -> Result<String, String> {
-    let (space, timeout) = args?.into_parts()?;
+    let (space, timeout, continuation) = args?.into_parts()?;
     let _watch_permit = state
         .watch_permits
         .clone()
@@ -37,15 +37,20 @@ pub(in crate::mcp::tools) async fn watch_attention(
         .map_err(|_| api(crate::error::ApiError::service_unavailable()))?;
     // A watch may block for up to a day. Hold a command permit only around each
     // store poll so a readonly caller cannot starve Owner and Admin writes while
-    // it sleeps. Each step reads one Inbox page and one Space Chat page. An
-    // in-flight multi-page scan finishes before the deadline is honored:
-    // `WatchAttentionArgs` cannot resume a partial walk, and the next call
-    // re-baselines at the current head, so stopping early would drop the tail.
+    // it sleeps. Each step reads at most one Inbox page and one Space Chat page
+    // inside a fixed page/match/byte budget. Budget exhaustion returns an opaque
+    // continuation cursor so the next call resumes the same walk losslessly.
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut shutdown = state.shutdown_signal();
     // Subscribe before reading the baseline so a burst right after the baseline is captured.
     let mut events = state.events.subscribe();
-    let mut watcher = under_command_permit(state, AttentionWatcher::baseline(state, space)).await?;
+    let mut watcher = match continuation {
+        Some(continuation) => {
+            under_command_permit(state, AttentionWatcher::resume(state, space, &continuation))
+                .await?
+        }
+        None => under_command_permit(state, AttentionWatcher::baseline(state, space)).await?,
+    };
     loop {
         if state.is_shutting_down() {
             return Err("the Hub is shutting down".to_owned());
@@ -130,6 +135,7 @@ mod tests {
             Ok(WatchAttentionArgs {
                 space_id: None,
                 timeout_seconds: Some(30),
+                continuation: None,
             }),
         ));
         let waiting = tokio::time::timeout(Duration::from_secs(2), async {
@@ -173,6 +179,7 @@ mod tests {
                 Ok(WatchAttentionArgs {
                     space_id: None,
                     timeout_seconds: Some(30),
+                    continuation: None,
                 }),
             ),
         )
@@ -201,6 +208,7 @@ mod tests {
                 Ok(WatchAttentionArgs {
                     space_id: None,
                     timeout_seconds: Some(30),
+                    continuation: None,
                 }),
             ),
         )
@@ -217,6 +225,7 @@ mod tests {
             Ok(WatchAttentionArgs {
                 space_id: None,
                 timeout_seconds: Some(30),
+                continuation: None,
             }),
         ));
         let waiting = tokio::time::timeout(Duration::from_secs(2), async {

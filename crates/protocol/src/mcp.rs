@@ -315,7 +315,8 @@ const TOOLS_JSON: &str = r#"[
       "type": "object",
       "properties": {
         "space_id": {"type": "string"},
-        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 300}
+        "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 86400, "default": 300},
+        "continuation": {"type": "string", "description": "Optional opaque continuation cursor from a preceding myrlet_watch_attention result to resume a budget-bounded attention scan without skipping unvisited signals."}
       },
       "additionalProperties": false
     },
