@@ -2,10 +2,47 @@
 
 use serde_json::Value;
 
-use super::Codec;
+use super::{valid_child_id, Codec, MAX_MANAGED_CHILDREN};
 use crate::harness::codec::text;
 
 impl Codec {
+    /// Admit one new managed child within the fixed ID budget and length bound. Pending
+    /// children are pinned; a terminal or inactive child is evicted first, and an
+    /// over-budget child is refused so the caller can fail the Round gate closed.
+    fn admit_child(&mut self, receiver: &str) -> bool {
+        if !valid_child_id(receiver) {
+            return false;
+        }
+        if self.managed_children.contains(receiver) {
+            return true;
+        }
+        if self.managed_children.len() >= MAX_MANAGED_CHILDREN {
+            let victim = self
+                .terminal_children
+                .iter()
+                .find(|child| !self.pending_children.contains(*child))
+                .or_else(|| {
+                    self.managed_children
+                        .iter()
+                        .find(|child| !self.pending_children.contains(*child))
+                })
+                .cloned();
+            let Some(victim) = victim else {
+                return false;
+            };
+            self.managed_children.remove(&victim);
+            self.terminal_children.remove(&victim);
+        }
+        self.managed_children.insert(receiver.to_owned());
+        true
+    }
+
+    pub(super) fn pending_child_count(&self) -> usize {
+        self.pending_children
+            .len()
+            .max(usize::from(self.children_overflowed))
+    }
+
     /// Track explicit parent/child managed agent threads from collab tool-call items on
     /// this execution's own thread (or a managed descendant). Only their lifecycle gates
     /// settlement; messages and usage stay out of the main thread result. A child observed
@@ -29,7 +66,13 @@ impl Codec {
             if self.thread_id.as_deref() == Some(receiver) {
                 continue;
             }
-            self.managed_children.insert(receiver.to_owned());
+            if !self.admit_child(receiver) {
+                if !self.children_overflowed {
+                    self.children_overflowed = true;
+                    synced = true;
+                }
+                continue;
+            }
             if fresh_resume {
                 // An explicit resume of the same child thread starts new activity; it is not
                 // a stale running snapshot of the already-terminal child.
@@ -55,7 +98,7 @@ impl Codec {
         // count even when the Round-scoped set already contains the same child (for example
         // sendInput re-associating a child carried across an Interrupt/Round boundary). A
         // stale running snapshot for a terminal child takes neither branch and emits nothing.
-        synced.then_some(self.pending_children.len())
+        synced.then(|| self.pending_child_count())
     }
 
     /// A managed child thread notification gates settlement without becoming main-thread
@@ -95,6 +138,6 @@ impl Codec {
         };
         // Fresh child lifecycle evidence always re-synchronizes the Machine's current-Round
         // absolute count even when the Round-scoped pending set cardinality is unchanged.
-        handled.then_some(self.pending_children.len())
+        handled.then(|| self.pending_child_count())
     }
 }

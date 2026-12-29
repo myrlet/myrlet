@@ -18,9 +18,13 @@ const ARCHIVE_POLL: Duration = Duration::from_secs(3);
 const ARCHIVE_CONCURRENCY: usize = 4;
 const ARCHIVE_RETRY_BASE: Duration = ARCHIVE_POLL;
 const ARCHIVE_RETRY_MAX: Duration = Duration::from_secs(60);
+/// Global budget for compressed stdout retained across archive attempts. In-flight buffers are
+/// separately bounded by `ARCHIVE_CONCURRENCY` and one archive's compressed size.
+const ARCHIVE_CACHE_BUDGET_BYTES: usize = 2 * protocol::MAX_ARCHIVE_COMPRESSED_BYTES as usize;
 
 type ArchiveFuture = Pin<Box<dyn Future<Output = ArchiveAttempt> + Send>>;
 
+#[derive(Clone)]
 struct CachedArchive {
     metadata: ArchiveMetadata,
     compressed: Bytes,
@@ -30,7 +34,6 @@ struct CachedArchive {
 struct ArchiveSyncState {
     failures: u32,
     retry_after: Option<Instant>,
-    cached: Option<CachedArchive>,
 }
 
 impl ArchiveSyncState {
@@ -40,21 +43,128 @@ impl ArchiveSyncState {
     }
 }
 
+struct CachedArchiveEntry {
+    archive: CachedArchive,
+    last_used: u64,
+    active: bool,
+}
+
+struct ArchiveCache {
+    limit: usize,
+    used: usize,
+    clock: u64,
+    entries: HashMap<TaskId, CachedArchiveEntry>,
+}
+
+impl ArchiveCache {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            used: 0,
+            clock: 0,
+            entries: HashMap::new(),
+        }
+    }
+
+    fn mark_active(&mut self, task_id: &TaskId) -> Option<CachedArchive> {
+        let entry = self.entries.get_mut(task_id)?;
+        entry.active = true;
+        Some(entry.archive.clone())
+    }
+
+    fn complete(&mut self, task_id: &TaskId, cached: Option<CachedArchive>) {
+        let Some(archive) = cached else {
+            self.remove(task_id);
+            return;
+        };
+        self.clock = self.clock.saturating_add(1);
+        if let Some(entry) = self.entries.get_mut(task_id) {
+            self.used = self.used.saturating_sub(entry.archive.compressed.len());
+            self.used = self.used.saturating_add(archive.compressed.len());
+            entry.archive = archive;
+            entry.last_used = self.clock;
+            entry.active = false;
+        } else {
+            self.used = self.used.saturating_add(archive.compressed.len());
+            self.entries.insert(
+                task_id.clone(),
+                CachedArchiveEntry {
+                    archive,
+                    last_used: self.clock,
+                    active: false,
+                },
+            );
+        }
+        self.evict_over_budget();
+    }
+
+    fn remove(&mut self, task_id: &TaskId) {
+        if let Some(entry) = self.entries.remove(task_id) {
+            self.used = self.used.saturating_sub(entry.archive.compressed.len());
+        }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&TaskId) -> bool) {
+        self.entries.retain(|task_id, _| keep(task_id));
+        self.used = self.entries.values().fold(0usize, |total, entry| {
+            total.saturating_add(entry.archive.compressed.len())
+        });
+    }
+
+    fn evict_over_budget(&mut self) {
+        while self.used > self.limit {
+            let Some(victim) = self
+                .entries
+                .iter()
+                .filter(|(_, entry)| !entry.active)
+                .min_by(|(left_id, left), (right_id, right)| {
+                    left.last_used
+                        .cmp(&right.last_used)
+                        .then_with(|| left_id.cmp(right_id))
+                })
+                .map(|(task_id, _)| task_id.clone())
+            else {
+                break;
+            };
+            self.remove(&victim);
+        }
+    }
+
+    #[cfg(test)]
+    fn cached_len(&self, task_id: &TaskId) -> Option<usize> {
+        self.entries
+            .get(task_id)
+            .map(|entry| entry.archive.compressed.len())
+    }
+}
+
 struct ArchiveAttempt {
     task_id: TaskId,
     state: Option<ArchiveSyncState>,
+    cached: Option<CachedArchive>,
 }
 
 impl ArchiveAttempt {
-    fn waiting(task_id: TaskId, mut state: ArchiveSyncState, retry_in: Option<Duration>) -> Self {
+    fn waiting(
+        task_id: TaskId,
+        mut state: ArchiveSyncState,
+        cached: Option<CachedArchive>,
+        retry_in: Option<Duration>,
+    ) -> Self {
         state.retry_after = retry_in.map(|delay| Instant::now() + delay);
         Self {
             task_id,
             state: Some(state),
+            cached,
         }
     }
 
-    fn retrying(task_id: TaskId, mut state: ArchiveSyncState, now: Instant) -> Self {
+    fn retrying(
+        task_id: TaskId,
+        mut state: ArchiveSyncState,
+        cached: Option<CachedArchive>,
+        now: Instant,
+    ) -> Self {
         state.failures = state.failures.saturating_add(1);
         let exponent = state.failures.saturating_sub(1).min(5);
         let delay = ARCHIVE_RETRY_BASE
@@ -64,6 +174,7 @@ impl ArchiveAttempt {
         Self {
             task_id,
             state: Some(state),
+            cached,
         }
     }
 
@@ -71,6 +182,7 @@ impl ArchiveAttempt {
         Self {
             task_id,
             state: None,
+            cached: None,
         }
     }
 }
@@ -81,17 +193,24 @@ impl RuntimeCore {
         let mut tick = tokio::time::interval(ARCHIVE_POLL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut states = HashMap::new();
+        let mut cache = ArchiveCache::new(ARCHIVE_CACHE_BUDGET_BYTES);
         let mut in_flight_ids = HashSet::new();
         let mut in_flight = FuturesUnordered::<ArchiveFuture>::new();
         loop {
+            let archive_ids = self.store.archive_ids();
+            prune_removed_archives(&archive_ids, &mut states, &mut cache);
             if !self.shutting_down.load(Ordering::SeqCst) {
                 while in_flight.len() < ARCHIVE_CONCURRENCY {
                     let Some(connection) = self.session.connection_id() else {
                         break;
                     };
-                    let Some((entry, record, state)) =
-                        self.next_due_archive(&mut states, &in_flight_ids, Instant::now())
-                    else {
+                    let Some((entry, record, state, cached)) = self.next_due_archive(
+                        &archive_ids,
+                        &mut states,
+                        &mut cache,
+                        &in_flight_ids,
+                        Instant::now(),
+                    ) else {
                         break;
                     };
                     in_flight_ids.insert(record.task_id.clone());
@@ -101,6 +220,7 @@ impl RuntimeCore {
                         record,
                         connection,
                         state,
+                        cached,
                     )));
                 }
             }
@@ -108,9 +228,20 @@ impl RuntimeCore {
                 _ = tick.tick() => {}
                 Some(attempt) = in_flight.next(), if !in_flight.is_empty() => {
                     in_flight_ids.remove(&attempt.task_id);
-                    if let Some(state) = attempt.state {
-                        states.insert(attempt.task_id, state);
-                    }
+                    let still_pending = self.store.get(&attempt.task_id).is_some_and(|record| {
+                        record.finish_acked() && !record.archive_settled()
+                    }) && self
+                        .registry
+                        .get(&attempt.task_id)
+                        .is_none_or(|entry| !entry.archive_blocked.load(Ordering::Relaxed));
+                    record_archive_attempt(
+                        attempt.task_id,
+                        attempt.state,
+                        attempt.cached,
+                        still_pending,
+                        &mut states,
+                        &mut cache,
+                    );
                 }
             }
         }
@@ -118,33 +249,43 @@ impl RuntimeCore {
 
     fn next_due_archive(
         &self,
+        archive_ids: &[TaskId],
         states: &mut HashMap<TaskId, ArchiveSyncState>,
+        cache: &mut ArchiveCache,
         in_flight: &HashSet<TaskId>,
         now: Instant,
-    ) -> Option<(Arc<TaskEntry>, LocalTaskRecord, ArchiveSyncState)> {
-        for task_id in self.store.archive_ids() {
-            if in_flight.contains(&task_id) {
+    ) -> Option<(
+        Arc<TaskEntry>,
+        LocalTaskRecord,
+        ArchiveSyncState,
+        Option<CachedArchive>,
+    )> {
+        for task_id in archive_ids {
+            if in_flight.contains(task_id) {
                 continue;
             }
-            let entry = self.registry.entry(&task_id);
+            let entry = self.registry.entry(task_id);
             if entry.archive_blocked.load(Ordering::Relaxed) {
-                states.remove(&task_id);
+                states.remove(task_id);
+                cache.remove(task_id);
                 continue;
             }
-            let Some(record) = self.store.get(&task_id) else {
-                states.remove(&task_id);
+            let Some(record) = self.store.get(task_id) else {
+                states.remove(task_id);
+                cache.remove(task_id);
                 continue;
             };
             if record.archive_settled() || !record.finish_acked() {
-                states.remove(&task_id);
+                states.remove(task_id);
+                cache.remove(task_id);
                 continue;
             }
-            let state = states.remove(&task_id).unwrap_or_default();
-            if !state.due(now) {
-                states.insert(task_id, state);
+            if !states.get(task_id).is_none_or(|state| state.due(now)) {
                 continue;
             }
-            return Some((entry, record, state));
+            let state = states.remove(task_id).unwrap_or_default();
+            let cached = cache.mark_active(task_id);
+            return Some((entry, record, state, cached));
         }
         None
     }
@@ -164,6 +305,35 @@ impl RuntimeCore {
             }
         }
     }
+}
+
+fn prune_removed_archives(
+    archive_ids: &[TaskId],
+    states: &mut HashMap<TaskId, ArchiveSyncState>,
+    cache: &mut ArchiveCache,
+) {
+    states.retain(|task_id, _| archive_ids.binary_search(task_id).is_ok());
+    cache.retain(|task_id| archive_ids.binary_search(task_id).is_ok());
+}
+
+fn record_archive_attempt(
+    task_id: TaskId,
+    state: Option<ArchiveSyncState>,
+    cached: Option<CachedArchive>,
+    still_pending: bool,
+    states: &mut HashMap<TaskId, ArchiveSyncState>,
+    cache: &mut ArchiveCache,
+) {
+    if still_pending {
+        if let Some(state) = state {
+            states.insert(task_id.clone(), state);
+            cache.complete(&task_id, cached);
+            return;
+        }
+    } else {
+        states.remove(&task_id);
+    }
+    cache.remove(&task_id);
 }
 
 fn prepare_archive(path: &Path, cached: Option<CachedArchive>) -> std::io::Result<CachedArchive> {
@@ -187,7 +357,8 @@ async fn sync_archive(
     entry: Arc<TaskEntry>,
     record: LocalTaskRecord,
     connection_id: String,
-    mut state: ArchiveSyncState,
+    state: ArchiveSyncState,
+    cached: Option<CachedArchive>,
 ) -> ArchiveAttempt {
     let task_id = record.task_id.clone();
     if core.shutting_down.load(Ordering::SeqCst)
@@ -209,7 +380,6 @@ async fn sync_archive(
             0
         }
     };
-    let cached = state.cached.take();
     let archive = match tokio::task::spawn_blocking(move || prepare_archive(&path, cached)).await {
         Ok(Ok(archive)) => archive,
         Ok(Err(error)) => {
@@ -220,21 +390,19 @@ async fn sync_archive(
             return if error.kind() == std::io::ErrorKind::InvalidData {
                 ArchiveAttempt::finished(task_id)
             } else {
-                ArchiveAttempt::retrying(task_id, state, Instant::now())
+                ArchiveAttempt::retrying(task_id, state, None, Instant::now())
             };
         }
         Err(error) => {
             tracing::warn!(task=%record.task_id,%error,"archive compression task failed");
-            return ArchiveAttempt::retrying(task_id, state, Instant::now());
+            return ArchiveAttempt::retrying(task_id, state, None, Instant::now());
         }
     };
     if archive.metadata.raw_length < parsed {
-        state.cached = Some(archive);
-        return ArchiveAttempt::waiting(task_id, state, Some(ARCHIVE_POLL));
+        return ArchiveAttempt::waiting(task_id, state, Some(archive), Some(ARCHIVE_POLL));
     }
     let metadata = archive.metadata.clone();
     let compressed = archive.compressed.clone();
-    state.cached = Some(archive);
     match core
         .reporter
         .put_archive(&connection_id, &record.task_id, &metadata, compressed)
@@ -246,7 +414,7 @@ async fn sync_archive(
             {
                 ArchiveAttempt::finished(task_id)
             } else {
-                ArchiveAttempt::retrying(task_id, state, Instant::now())
+                ArchiveAttempt::retrying(task_id, state, Some(archive), Instant::now())
             }
         }
         Ok(receipt) => {
@@ -255,16 +423,16 @@ async fn sync_archive(
                 ?receipt,
                 "archive receipt did not confirm the upload"
             );
-            ArchiveAttempt::retrying(task_id, state, Instant::now())
+            ArchiveAttempt::retrying(task_id, state, Some(archive), Instant::now())
         }
         Err(ReportError::StaleWrite(_)) => {
             core.stale_write(&connection_id);
-            ArchiveAttempt::waiting(task_id, state, None)
+            ArchiveAttempt::waiting(task_id, state, Some(archive), None)
         }
         Err(error) => {
             if error.is_retryable() {
                 tracing::warn!(task=%record.task_id,%error,"archive not confirmed, preserving source");
-                ArchiveAttempt::retrying(task_id, state, Instant::now())
+                ArchiveAttempt::retrying(task_id, state, Some(archive), Instant::now())
             } else {
                 entry.archive_blocked.store(true, Ordering::Relaxed);
                 tracing::warn!(task=%record.task_id,%error,"retaining unarchived stdout");
@@ -321,5 +489,96 @@ mod tests {
             Bytes::from_static(b"cached compressed bytes")
         );
         assert_eq!(prepared.metadata.raw_sha256, protocol::sha256_hex(b"bbbb"));
+    }
+
+    fn task_id(index: u8) -> TaskId {
+        TaskId::new(format!("00000000000000{index:02}")).expect("Task ID")
+    }
+
+    fn cached(bytes: &'static [u8]) -> CachedArchive {
+        CachedArchive {
+            metadata: ArchiveMetadata {
+                raw_length: bytes.len() as u64,
+                raw_sha256: protocol::sha256_hex(bytes),
+            },
+            compressed: Bytes::from_static(bytes),
+        }
+    }
+
+    #[test]
+    fn cache_evicts_the_oldest_inactive_entry_when_over_budget() {
+        let mut cache = ArchiveCache::new(8);
+        let first = task_id(1);
+        let second = task_id(2);
+        let third = task_id(3);
+
+        cache.complete(&first, Some(cached(b"1111")));
+        cache.complete(&second, Some(cached(b"2222")));
+        cache.complete(&third, Some(cached(b"3333")));
+
+        assert_eq!(cache.cached_len(&first), None);
+        assert_eq!(cache.cached_len(&second), Some(4));
+        assert_eq!(cache.cached_len(&third), Some(4));
+        assert_eq!(cache.used, 8);
+    }
+
+    #[test]
+    fn cache_drops_over_budget_bytes_without_evicting_active_entries() {
+        let mut cache = ArchiveCache::new(8);
+        let active = task_id(1);
+        let overflow = task_id(2);
+
+        cache.complete(&active, Some(cached(b"1111")));
+        assert!(cache.mark_active(&active).is_some());
+        cache.complete(&overflow, Some(cached(b"222222")));
+
+        assert_eq!(cache.cached_len(&active), Some(4));
+        assert_eq!(cache.cached_len(&overflow), None);
+        assert_eq!(cache.used, 4);
+    }
+
+    #[test]
+    fn record_archive_attempt_keeps_retry_metadata_when_cache_is_full() {
+        let mut cache = ArchiveCache::new(4);
+        let active = task_id(1);
+        let retrying = task_id(2);
+        let mut states = HashMap::new();
+
+        cache.complete(&active, Some(cached(b"1111")));
+        assert!(cache.mark_active(&active).is_some());
+        record_archive_attempt(
+            retrying.clone(),
+            Some(ArchiveSyncState {
+                failures: 2,
+                retry_after: None,
+            }),
+            Some(cached(b"2222")),
+            true,
+            &mut states,
+            &mut cache,
+        );
+
+        assert_eq!(states.get(&retrying).map(|state| state.failures), Some(2));
+        assert_eq!(cache.cached_len(&retrying), None);
+        assert_eq!(cache.cached_len(&active), Some(4));
+        assert_eq!(cache.used, 4);
+    }
+
+    #[test]
+    fn archive_removal_releases_cache_accounting() {
+        let mut cache = ArchiveCache::new(8);
+        let first = task_id(1);
+        let second = task_id(2);
+        let mut states = HashMap::new();
+
+        cache.complete(&first, Some(cached(b"1111")));
+        cache.complete(&second, Some(cached(b"2222")));
+        record_archive_attempt(first.clone(), None, None, false, &mut states, &mut cache);
+        assert_eq!(cache.cached_len(&first), None);
+        assert_eq!(cache.used, 4);
+
+        prune_removed_archives(&[], &mut states, &mut cache);
+        assert_eq!(cache.cached_len(&second), None);
+        assert_eq!(cache.used, 0);
     }
 }
