@@ -13,20 +13,28 @@ use protocol::{TaskDefinition, TaskId, TaskPriority};
 use crate::error::{stored_id, StoreError};
 use crate::reads::PARAM_CHUNK;
 
+// Split the mixed-direction cursor into two disjoint index ranges. A single OR
+// makes SQLite walk the already delivered prefix of the current priority.
+// Inline the projection so both branches can seek in idx_tasks_queued_order.
+
 /// One page of queued Tasks for wakeup scheduling; no Worker grant projection.
-const QUEUED_SCAN_SQL: &str = "SELECT id, created_at_ms, definition_json, title, space_id, \
+const QUEUED_SCAN_SQL: &str = "WITH queued AS NOT MATERIALIZED ( \
+     SELECT id, created_at_ms, definition_json, title, space_id, \
      parent_task_id, source_task_id, handle, priority \
-     FROM tasks WHERE status = 'queued' AND \
-     (priority < ?1 OR (priority = ?1 AND (created_at_ms > ?2 OR (created_at_ms = ?2 AND id > ?3)))) \
+     FROM tasks WHERE status = 'queued') \
+     SELECT * FROM queued WHERE priority = ?1 AND (created_at_ms, id) > (?2, ?3) \
+     UNION ALL SELECT * FROM queued WHERE priority < ?1 \
      ORDER BY priority DESC, created_at_ms ASC, id ASC LIMIT ?4";
 
 /// One page of claim candidate rows, projecting the explicit in-Space grant level by key.
-const QUEUED_CLAIM_SCAN_SQL: &str = "SELECT id, created_at_ms, definition_json, title, space_id, \
+const QUEUED_CLAIM_SCAN_SQL: &str = "WITH queued AS NOT MATERIALIZED ( \
+     SELECT id, created_at_ms, definition_json, title, space_id, \
      parent_task_id, source_task_id, handle, priority, \
      (SELECT access_level FROM space_worker_grants g \
       WHERE g.worker_id = ?5 AND g.space_id = tasks.space_id) AS grant_level \
-     FROM tasks WHERE status = 'queued' AND \
-     (priority < ?1 OR (priority = ?1 AND (created_at_ms > ?2 OR (created_at_ms = ?2 AND id > ?3)))) \
+     FROM tasks WHERE status = 'queued') \
+     SELECT * FROM queued WHERE priority = ?1 AND (created_at_ms, id) > (?2, ?3) \
+     UNION ALL SELECT * FROM queued WHERE priority < ?1 \
      ORDER BY priority DESC, created_at_ms ASC, id ASC LIMIT ?4";
 
 /// Position in the queued claim/wakeup scan order

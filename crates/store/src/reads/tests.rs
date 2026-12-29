@@ -879,6 +879,25 @@ fn claim_scan_statement_count_does_not_grow_with_distinct_spaces() {
 }
 
 #[test]
+fn queued_pages_seek_past_the_cursor_and_into_lower_priorities() {
+    let conn = initialized_connection();
+    for with_grant in [false, true] {
+        let plan = crate::query_plan::explain(
+            &conn,
+            &format!("EXPLAIN QUERY PLAN {}", queued_keyset_sql(with_grant)),
+        )
+        .unwrap()
+        .join("\n");
+        assert!(
+            plan.contains("priority=? AND (created_at_ms,id)>"),
+            "{plan}"
+        );
+        assert!(plan.contains("priority<?"), "{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    }
+}
+
+#[test]
 fn claim_scan_uses_priority_order_and_looks_up_each_grant_by_key() {
     let conn = initialized_connection();
     let plan = crate::query_plan::explain(
@@ -1175,6 +1194,20 @@ fn worker_task_list_uses_its_read_boundary_and_looks_up_its_worker_once() {
     assert_eq!(ids, vec![alpha.clone(), general.clone()]);
     assert!(!page.truncated);
     assert_eq!(page.next_cursor, None);
+
+    // The cursor extends the page bindings after both user and Worker filters.
+    let mut query = TaskListQuery {
+        status: Some(TaskStatus::Held),
+        limit: Some(1),
+        ..Default::default()
+    };
+    let first = list_tasks_for_worker(&conn, &query, Some(&worker)).unwrap();
+    assert_eq!(first.tasks[0].id, alpha);
+    query.cursor = first.next_cursor;
+    let second = list_tasks_for_worker(&conn, &query, Some(&worker)).unwrap();
+    assert_eq!(second.total_tasks, 2);
+    assert_eq!(second.tasks[0].id, general);
+    assert!(!second.truncated);
 
     // A Space outside the Worker's grants stays hidden even when named explicitly.
     let query = TaskListQuery {

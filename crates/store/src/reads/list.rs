@@ -102,7 +102,7 @@ pub fn list_filtered_task_rows(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
-    page_rows(conn, query, None)
+    page_rows(conn, query, base_filter(query, None))
 }
 
 /// Total matching Tasks and the bounded Task List page from one resolved Worker scope.
@@ -115,14 +115,14 @@ pub(super) fn list_and_count(
     worker: Option<&WorkerId>,
 ) -> Result<(u64, Vec<TaskRow>, bool), StoreError> {
     let scope = WorkerScope::resolve(conn, worker)?;
-    let (count_sql, count_values) = count_query(query, scope.as_ref());
+    let (clauses, values) = base_filter(query, scope.as_ref());
     let total: i64 = conn.query_row(
-        &count_sql,
-        rusqlite::params_from_iter(count_values),
+        &count_query(&clauses),
+        rusqlite::params_from_iter(&values),
         |row| row.get(0),
     )?;
     let total_tasks = u64::try_from(total).unwrap_or(0);
-    let (rows, truncated) = page_rows(conn, query, scope.as_ref())?;
+    let (rows, truncated) = page_rows(conn, query, (clauses, values))?;
     Ok((total_tasks, rows, truncated))
 }
 
@@ -130,10 +130,10 @@ pub(super) fn list_and_count(
 fn page_rows(
     conn: &Connection,
     query: &TaskListQuery,
-    scope: Option<&WorkerScope<'_>>,
+    filter: (Vec<String>, Vec<Value>),
 ) -> Result<(Vec<TaskRow>, bool), StoreError> {
     let limit = query.limit.unwrap_or(usize::MAX);
-    let (sql, values) = page_query(query, scope);
+    let (sql, values) = page_query(query, filter);
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(values), summary_row)?;
     let mut tasks = Vec::new();
@@ -146,17 +146,15 @@ fn page_rows(
 }
 
 /// The count statement: the same filters as the page, without cursor or limit.
-fn count_query(query: &TaskListQuery, scope: Option<&WorkerScope<'_>>) -> (String, Vec<Value>) {
-    let (clauses, values) = base_filter(query, scope);
-    (
-        format!("SELECT COUNT(*) FROM tasks t{}", where_clause(&clauses)),
-        values,
-    )
+fn count_query(clauses: &[String]) -> String {
+    format!("SELECT COUNT(*) FROM tasks t{}", where_clause(clauses))
 }
 
 /// The Task List page statement: user filters plus the cursor continuation, newest first.
-fn page_query(query: &TaskListQuery, scope: Option<&WorkerScope<'_>>) -> (String, Vec<Value>) {
-    let (mut clauses, mut values) = base_filter(query, scope);
+fn page_query(
+    query: &TaskListQuery,
+    (mut clauses, mut values): (Vec<String>, Vec<Value>),
+) -> (String, Vec<Value>) {
     if let Some(cursor) = query.cursor.as_deref().and_then(TaskCursor::decode) {
         clauses.push(CURSOR_CLAUSE.to_string());
         values.push(cursor.created_at_ms.into());
@@ -189,7 +187,7 @@ pub fn explain_task_list(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<Vec<String>, StoreError> {
-    let (sql, _) = page_query(query, None);
+    let (sql, _) = page_query(query, base_filter(query, None));
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
 
@@ -201,7 +199,7 @@ pub(super) fn explain_task_list_for_worker(
     worker: &WorkerId,
 ) -> Result<Vec<String>, StoreError> {
     let scope = WorkerScope::resolve(conn, Some(worker))?;
-    let (sql, _) = page_query(query, scope.as_ref());
+    let (sql, _) = page_query(query, base_filter(query, scope.as_ref()));
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
 
@@ -211,6 +209,7 @@ pub(super) fn explain_task_count(
     conn: &Connection,
     query: &TaskListQuery,
 ) -> Result<Vec<String>, StoreError> {
-    let (sql, _) = count_query(query, None);
+    let (clauses, _) = base_filter(query, None);
+    let sql = count_query(&clauses);
     crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {sql}"))
 }
