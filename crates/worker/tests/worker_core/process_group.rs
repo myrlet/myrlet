@@ -65,6 +65,7 @@ async fn the_process_executor_reports_end_of_handling_and_confirms_cancel() {
             exit_success: None,
             task_id: TaskId::new("R1DX502S605EFK24").unwrap(),
             execution_ref: execution_ref.clone(),
+            group_gone: true,
         }
     );
     assert_eq!(adapter.cancel(&execution_ref).await, CancelState::Confirmed);
@@ -175,12 +176,14 @@ async fn a_stalled_consumer_preserves_every_end_event_under_backpressure() {
                 exit_success: Some(true),
                 task_id: TaskId::new("CDD5NYYMD1MVK3KK").unwrap(),
                 execution_ref: first_ref,
+                group_gone: true,
             },
             execution::HandlingEnded {
                 reason: protocol::RoundEndReason::Terminated,
                 exit_success: Some(true),
                 task_id: TaskId::new("DD6NVAA26AB8R3V1").unwrap(),
                 execution_ref: second_ref,
+                group_gone: true,
             },
         ],
         "both end events survive a stalled then resumed consumer"

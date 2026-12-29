@@ -220,13 +220,13 @@ impl ProcessRunner {
             runner
                 .finish(
                     phase_tx,
-                    ended,
                     on_exit,
                     HandlingEnded {
                         reason,
                         exit_success,
                         task_id: watched_task,
                         execution_ref: watched,
+                        group_gone: ended,
                     },
                 )
                 .await;

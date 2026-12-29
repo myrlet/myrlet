@@ -26,6 +26,12 @@ impl RuntimeCore {
             return;
         };
         while let Some(ended) = receiver.recv().await {
+            if !ended.group_gone {
+                let entry = self.registry.entry(&ended.task_id);
+                drop(entry.admission.lock().await);
+                entry.clear_runner_managed();
+                continue;
+            }
             let entry = self.registry.entry(&ended.task_id);
             drop(entry.admission.lock().await);
             self.finalize_exit(

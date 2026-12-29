@@ -246,6 +246,7 @@ impl IdentityWriteFailingHarness {
                 exit_success: Some(true),
                 task_id,
                 execution_ref: self.execution_ref.clone(),
+                group_gone: true,
             })
             .await
             .expect("end of handling sent");
@@ -310,6 +311,7 @@ impl HoldingExitHarness {
                 exit_success,
                 task_id,
                 execution_ref: self.execution_ref.clone(),
+                group_gone: true,
             })
             .await
             .expect("end of handling sent");
@@ -369,6 +371,7 @@ impl SpawnAndHoldHarness {
                 exit_success,
                 task_id,
                 execution_ref: self.execution_ref.clone(),
+                group_gone: true,
             })
             .await
             .expect("end of handling sent");
@@ -2148,6 +2151,7 @@ impl UnconfirmedOpenHarness {
                 exit_success: Some(false),
                 task_id,
                 execution_ref: self.execution_ref.clone(),
+                group_gone: true,
             })
             .await
             .expect("end of handling sent");
