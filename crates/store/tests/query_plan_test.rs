@@ -48,6 +48,17 @@ fn plan_text(plan: Vec<String>) -> String {
     plan.join("\n")
 }
 
+fn assert_index_search_without_scan(plan: &str, expected: &str) {
+    assert!(
+        plan.lines().any(|line| line.contains(expected)),
+        "expected {expected} in query plan: {plan}"
+    );
+    assert!(
+        !plan.lines().any(|line| line.contains("SCAN ")),
+        "unexpected scan in query plan: {plan}"
+    );
+}
+
 #[test]
 fn the_global_task_list_uses_the_created_index_and_never_sorts() {
     let conn = in_memory_connection().unwrap();
@@ -106,6 +117,27 @@ fn the_abandoned_artifact_prune_uses_the_partial_receiving_index() {
     seed_receiving_artifacts(&conn, 20);
     let plan = plan_text(store::deliverable::explain_prune_artifacts(&conn).unwrap());
     assert!(plan.contains("idx_task_artifacts_receiving"), "{plan}");
+}
+
+#[test]
+fn the_archive_retention_sweep_searches_the_unpruned_partial_index() {
+    let conn = in_memory_connection().unwrap();
+    let plan = plan_text(store::archive::explain_prune_archives(&conn).unwrap());
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH task_archives USING INDEX idx_task_archives_unpruned_confirmed",
+    );
+}
+
+#[test]
+fn the_inbox_summary_searches_the_partial_task_index_without_full_scans() {
+    let conn = in_memory_connection().unwrap();
+    let plan = plan_text(store::inbox::explain_inbox_summary(&conn).unwrap());
+    assert_index_search_without_scan(&plan, "SEARCH m USING INDEX idx_messages_inbox_task");
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH a USING COVERING INDEX sqlite_autoindex_inbox_answers_1",
+    );
 }
 
 #[test]

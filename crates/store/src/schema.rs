@@ -52,6 +52,15 @@ const ROUND_USAGE_INDEXES: &str = "
             usage_reasoning_tokens
         );";
 
+// Partial indexes serve the archive retention sweep and the per-Task Inbox summary.
+const PARTIAL_QUERY_INDEXES: &str = "
+    CREATE INDEX IF NOT EXISTS idx_task_archives_unpruned_confirmed
+        ON task_archives(confirmed_at_ms)
+        WHERE pruned_at_ms IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_messages_inbox_task
+        ON messages(task_id)
+        WHERE in_inbox = 1;";
+
 /// Apply the connection pragmas and create the current schema on an empty database.
 ///
 /// There is no format or schema version marker. The fresh DDL runs in one SQLite transaction:
@@ -104,6 +113,7 @@ fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Resu
     tx.execute_batch(PAGE_INDEXES)?;
     tx.execute_batch(REFERENCE_INDEXES)?;
     tx.execute_batch(ROUND_USAGE_INDEXES)?;
+    tx.execute_batch(PARTIAL_QUERY_INDEXES)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.

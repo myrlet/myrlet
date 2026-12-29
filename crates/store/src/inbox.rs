@@ -135,6 +135,25 @@ pub(crate) fn message_page<Item: serde::Serialize>(
     Ok((messages, None))
 }
 
+const INBOX_SUMMARY_SQL: &str = "SELECT m.task_id, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NOT NULL \
+                                 AND a.message_id IS NULL \
+                                 AND m.withdrawn_at_ms IS NULL) AS pending_decision_count, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NULL \
+                                 AND m.read_at_ms IS NULL) AS unread_notice_count \
+         FROM messages m \
+         LEFT JOIN inbox_answers a ON a.message_id = m.id \
+         WHERE m.in_inbox = 1 AND m.task_id > COALESCE(?1, '') \
+         GROUP BY m.task_id \
+         HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
+         ORDER BY m.task_id ASC LIMIT ?2";
+
+/// `EXPLAIN QUERY PLAN` for the per-Task Inbox summary.
+#[cfg(any(test, feature = "test-support"))]
+pub fn explain_inbox_summary(conn: &Connection) -> Result<Vec<String>, StoreError> {
+    crate::query_plan::explain(conn, &format!("EXPLAIN QUERY PLAN {INBOX_SUMMARY_SQL}"))
+}
+
 /// Bounded per-Task aggregation over all Inbox messages, never one page only.
 pub(crate) fn summary(
     conn: &Connection,
@@ -146,20 +165,7 @@ pub(crate) fn summary(
     if !(1..=MAX_INBOX_SUMMARY_LIMIT).contains(&limit) {
         return Err(StoreError::invalid("invalid Inbox summary page size"));
     }
-    let mut stmt = conn.prepare(
-        "SELECT m.task_id, \
-                COUNT(*) FILTER (WHERE m.decision_json IS NOT NULL \
-                                 AND a.message_id IS NULL \
-                                 AND m.withdrawn_at_ms IS NULL) AS pending_decision_count, \
-                COUNT(*) FILTER (WHERE m.decision_json IS NULL \
-                                 AND m.read_at_ms IS NULL) AS unread_notice_count \
-         FROM messages m \
-         LEFT JOIN inbox_answers a ON a.message_id = m.id \
-         WHERE m.in_inbox = 1 AND (?1 IS NULL OR m.task_id > ?1) \
-         GROUP BY m.task_id \
-         HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
-         ORDER BY m.task_id ASC LIMIT ?2",
-    )?;
+    let mut stmt = conn.prepare(INBOX_SUMMARY_SQL)?;
     let after = cursor.map(|cursor| cursor.task_id.to_string());
     let mut tasks = Vec::new();
     let mut rows = stmt.query(params![after, (limit + 1) as i64])?;
