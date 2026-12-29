@@ -156,7 +156,13 @@ pub(crate) fn load_round_stats(
         )?;
         for row in rows {
             let row = row?;
-            accumulate_round_stats(map.entry(row.task_id.clone()).or_default(), &row);
+            if let Some(stats) = map.get_mut(&row.task_id) {
+                accumulate_round_stats(stats, &row);
+            } else {
+                let mut stats = RoundStats::default();
+                accumulate_round_stats(&mut stats, &row);
+                map.insert(row.task_id.clone(), stats);
+            }
         }
     }
     Ok(map)

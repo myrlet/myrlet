@@ -18,6 +18,18 @@ impl HubState {
     /// never a status and never drives a business transition. A live ID reported for another
     /// Worker never makes a foreign Task controllable.
     pub fn live_controls(&self) -> HashSet<(WorkerId, TaskId)> {
+        let mut live = HashSet::new();
+        for (worker_id, task_ids) in self.live_controls_by_worker() {
+            live.extend(
+                task_ids
+                    .into_iter()
+                    .map(|task_id| (worker_id.clone(), task_id)),
+            );
+        }
+        live
+    }
+
+    pub(crate) fn live_controls_by_worker(&self) -> HashMap<WorkerId, HashSet<TaskId>> {
         let connections = self
             .connections
             .read()
@@ -26,17 +38,15 @@ impl HubState {
             .live_presence
             .read()
             .unwrap_or_else(PoisonError::into_inner);
-        let mut live = HashSet::new();
+        let mut live = HashMap::new();
         for (worker_id, sample) in presence.iter() {
             let current = connections
                 .get(worker_id)
                 .is_some_and(|live| live.connection_id == sample.connection_id);
-            if current {
-                live.extend(
-                    sample
-                        .live_task_ids
-                        .iter()
-                        .map(|task_id| (worker_id.clone(), task_id.clone())),
+            if current && !sample.live_task_ids.is_empty() {
+                live.insert(
+                    worker_id.clone(),
+                    sample.live_task_ids.iter().cloned().collect(),
                 );
             }
         }

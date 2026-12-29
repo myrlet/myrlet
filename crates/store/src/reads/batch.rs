@@ -25,7 +25,9 @@ use protocol::{
 use crate::error::StoreError;
 use crate::reads::PARAM_CHUNK;
 use crate::rounds::load_round_stats;
-use crate::task_row::{full_select, summary_row, summary_select, task_row, TaskRow};
+use crate::task_row::{
+    full_select, related_row, related_select, summary_row, summary_select, task_row, TaskRow,
+};
 
 /// Every derived field one bounded page or tree needs, fetched in batch.
 #[derive(Default)]
@@ -241,7 +243,7 @@ pub(crate) fn related_summaries(
     conn: &Connection,
     ids: &[TaskId],
 ) -> Result<Vec<RelatedTaskSummary>, StoreError> {
-    let rows = load_rows_by_ids(conn, ids, Projection::Summary)?;
+    let rows = load_rows_by_ids(conn, ids, Projection::Related)?;
     let mut derived = Derived::load(conn, &rows, Projection::Related)?;
     Ok(rows.iter().map(|row| derived.related(row)).collect())
 }
@@ -258,7 +260,8 @@ pub(crate) fn load_rows_by_ids(
     let (select, decode): (_, fn(&rusqlite::Row<'_>) -> rusqlite::Result<TaskRow>) =
         match projection {
             Projection::Record => (full_select(), task_row),
-            Projection::Summary | Projection::Related => (summary_select(), summary_row),
+            Projection::Summary => (summary_select(), summary_row),
+            Projection::Related => (related_select(), related_row),
         };
     // Position map borrowed from `ids` avoids cloning each row's TaskId just to insert it
     // into a second map. Duplicate requested IDs leave an unfilled slot and therefore still

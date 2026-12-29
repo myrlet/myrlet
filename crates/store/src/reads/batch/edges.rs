@@ -63,14 +63,15 @@ pub(super) fn load_edges(conn: &Connection, ids: &[TaskId]) -> Result<Dependency
             let task_id = stored_id::<TaskId>("task_dependencies.task_id", raw_task_id)?;
             let dependency_id =
                 stored_id::<TaskId>("task_dependencies.depends_on_task_id", raw_dependency_id)?;
-            edges
-                .dependencies
-                .entry(task_id.clone())
-                .or_default()
-                .push(Dependency {
-                    task_id: dependency_id.clone(),
-                    condition,
-                });
+            let dependency = Dependency {
+                task_id: dependency_id.clone(),
+                condition,
+            };
+            if let Some(dependencies) = edges.dependencies.get_mut(&task_id) {
+                dependencies.push(dependency);
+            } else {
+                edges.dependencies.insert(task_id.clone(), vec![dependency]);
+            }
             // The LEFT JOIN keeps a declared edge whose prerequisite row is absent; such an
             // edge can never contribute a blocking reason (matching the former inner join).
             if task_present.is_none() {
@@ -90,15 +91,16 @@ pub(super) fn load_edges(conn: &Connection, ids: &[TaskId]) -> Result<Dependency
                 DependencyCondition::Idle => status == TaskStatus::Finished || idle,
             };
             if !satisfied {
-                edges
-                    .blocked_by
-                    .entry(task_id)
-                    .or_default()
-                    .push(BlockingDependency {
-                        task_id: dependency_id,
-                        status,
-                        condition,
-                    });
+                let blocked = BlockingDependency {
+                    task_id: dependency_id,
+                    status,
+                    condition,
+                };
+                if let Some(blocked_by) = edges.blocked_by.get_mut(&task_id) {
+                    blocked_by.push(blocked);
+                } else {
+                    edges.blocked_by.insert(task_id, vec![blocked]);
+                }
             }
         }
     }

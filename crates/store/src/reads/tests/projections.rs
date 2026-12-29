@@ -189,7 +189,7 @@ fn summary_reads_select_only_the_narrow_projection() {
         assert_eq!(count, 0, "related summaries must not select {needle}");
     }
     const ROLE_COLUMN: &str = "json_extract(t.definition_json, '$.role') AS role";
-    for (label, count) in [
+    for (label, count, expected) in [
         (
             "Snapshot",
             count_statements_containing(&conn, ROLE_COLUMN, |conn| {
@@ -197,6 +197,7 @@ fn summary_reads_select_only_the_narrow_projection() {
             })
             .unwrap()
             .1,
+            1,
         ),
         (
             "Task List",
@@ -205,17 +206,19 @@ fn summary_reads_select_only_the_narrow_projection() {
             })
             .unwrap()
             .1,
+            1,
         ),
         (
             "related summaries",
             count_statements_containing(&conn, ROLE_COLUMN, |conn| related_summaries(conn, &ids))
                 .unwrap()
                 .1,
+            0,
         ),
     ] {
         assert_eq!(
-            count, 1,
-            "{label} must project role from the stored definition"
+            count, expected,
+            "{label} must extract only the role fields its output needs"
         );
     }
 
@@ -223,7 +226,28 @@ fn summary_reads_select_only_the_narrow_projection() {
         count_statements_containing(&conn, "definition_json", |conn| get_task(conn, &ids[0]))
             .unwrap();
     assert_eq!(count, 1, "a full record still selects its definition");
+    let (_, role_count) =
+        count_statements_containing(&conn, ROLE_COLUMN, |conn| get_task(conn, &ids[0])).unwrap();
+    assert_eq!(
+        role_count, 0,
+        "a full record decodes role with its definition instead of extracting it twice"
+    );
     assert_eq!(record.task.title, "seeded");
+}
+
+#[test]
+fn json_byte_counter_matches_serialized_bytes() {
+    for value in [
+        serde_json::json!(null),
+        serde_json::json!({"id":"0000000000000001","title":"plain"}),
+        serde_json::json!({"escaped":"quote=\" slash=\\ newline=\n unicode=雪"}),
+    ] {
+        assert_eq!(
+            super::super::serialized_len(&value).unwrap(),
+            serde_json::to_vec(&value).unwrap().len(),
+            "page accounting must count the exact JSON bytes"
+        );
+    }
 }
 
 /// The three wire projections share one derived Task view: common fields, ordering, and
