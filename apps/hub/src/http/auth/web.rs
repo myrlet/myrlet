@@ -356,6 +356,6 @@ mod tests {
             .await
             .expect("the detached command finishes")
             .expect("the invalidation event is published");
-        assert_eq!(event.kind, "admin.web_token_changed");
+        assert_eq!(event.event().kind, "admin.web_token_changed");
     }
 }

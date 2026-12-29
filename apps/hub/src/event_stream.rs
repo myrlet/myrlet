@@ -2,10 +2,11 @@
 //!
 //! Every published invalidation receives a process-monotonic `eventSeq` and the Hub's
 //! opaque `epochId`, is retained in the bounded replay ring, and is forwarded to live
-//! subscribers through the bounded broadcast channel. A client that knows the last sequence
-//! it observed can resume `(eventSeq, latest]` from the ring and then continue live without
-//! duplicates; a cursor outside the retained window or an old epoch receives one explicit
-//! `resyncRequired` hint instead.
+//! subscribers through the bounded broadcast channel. Its canonical JSON encoding is
+//! produced once with the positioned event and shared by every live and replay reader. A
+//! client that knows the last sequence it observed can resume `(eventSeq, latest]` from the
+//! ring and then continue live without duplicates; a cursor outside the retained window or
+//! an old epoch receives one explicit `resyncRequired` hint instead.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,30 +23,53 @@ pub const LIVE_CAPACITY: usize = 128;
 /// Number of recent positioned events retained for `after_event` replay.
 pub const REPLAY_CAPACITY: usize = 2_000;
 
+/// One positioned event and its canonical JSON encoding, shared by every reader.
+pub struct PublishedEvent {
+    event: HubStreamEvent,
+    wire_json: Option<String>,
+}
+
+impl PublishedEvent {
+    fn new(event: HubStreamEvent) -> Self {
+        let wire_json = serde_json::to_string(&event).ok();
+        Self { event, wire_json }
+    }
+
+    /// The positioned event.
+    pub fn event(&self) -> &HubStreamEvent {
+        &self.event
+    }
+
+    /// Canonical JSON for this positioned event, encoded once when it was published.
+    pub fn wire_json(&self) -> Option<&str> {
+        self.wire_json.as_deref()
+    }
+}
+
 /// The replay frames and live receiver resolved for one resumable subscription.
 pub struct EventSubscription {
-    pub receiver: broadcast::Receiver<Arc<HubStreamEvent>>,
-    pub initial: Vec<Arc<HubStreamEvent>>,
+    pub receiver: broadcast::Receiver<Arc<PublishedEvent>>,
+    pub initial: Vec<Arc<PublishedEvent>>,
     /// Latest sequence reflected by `initial`; live frames at or below it are duplicates.
     pub cursor: u64,
 }
 
 /// Events recovered from the ring after a live subscription fell behind.
 pub enum CatchUp {
-    Events(Vec<Arc<HubStreamEvent>>),
-    Resync(Arc<HubStreamEvent>),
+    Events(Vec<Arc<PublishedEvent>>),
+    Resync(Arc<PublishedEvent>),
 }
 
 /// Hub-wide event fan-out with a bounded replay ring.
 pub struct EventBroadcaster {
     epoch_id: String,
     ring: Mutex<Ring>,
-    live: broadcast::Sender<Arc<HubStreamEvent>>,
+    live: broadcast::Sender<Arc<PublishedEvent>>,
 }
 
 struct Ring {
     next_seq: u64,
-    events: VecDeque<Arc<HubStreamEvent>>,
+    events: VecDeque<Arc<PublishedEvent>>,
 }
 
 impl EventBroadcaster {
@@ -68,7 +92,7 @@ impl EventBroadcaster {
     }
 
     /// Subscribe to live events from the current point, with no replay.
-    pub fn subscribe(&self) -> broadcast::Receiver<Arc<HubStreamEvent>> {
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<PublishedEvent>> {
         self.live.subscribe()
     }
 
@@ -81,7 +105,11 @@ impl EventBroadcaster {
             return;
         };
         ring.next_seq = next_seq;
-        let stream_event = Arc::new(HubStreamEvent::new(event, event_seq, self.epoch_id.clone()));
+        let stream_event = Arc::new(PublishedEvent::new(HubStreamEvent::new(
+            event,
+            event_seq,
+            self.epoch_id.clone(),
+        )));
         if ring.events.len() == REPLAY_CAPACITY {
             ring.events.pop_front();
         }
@@ -95,7 +123,7 @@ impl EventBroadcaster {
         let receiver = self.live.subscribe();
         let ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
         let latest = ring.latest();
-        let oldest = ring.events.front().map(|event| event.event_seq);
+        let oldest = ring.events.front().map(|event| event.event().event_seq);
         let reason = if epoch.is_some_and(|epoch| epoch != self.epoch_id) {
             Some("epochMismatch")
         } else if after_event > latest {
@@ -127,7 +155,7 @@ impl EventBroadcaster {
         if cursor == latest {
             return CatchUp::Events(Vec::new());
         }
-        let oldest = ring.events.front().map(|event| event.event_seq);
+        let oldest = ring.events.front().map(|event| event.event().event_seq);
         let unavailable = if cursor > latest {
             true
         } else {
@@ -152,7 +180,7 @@ impl EventBroadcaster {
         requested_epoch: Option<&str>,
         latest: u64,
         oldest: Option<u64>,
-    ) -> Arc<HubStreamEvent> {
+    ) -> Arc<PublishedEvent> {
         let mut payload = serde_json::json!({
             "resyncRequired": true,
             "reason": reason,
@@ -165,7 +193,7 @@ impl EventBroadcaster {
         if let Some(epoch) = requested_epoch {
             payload["requestedEpoch"] = serde_json::json!(epoch);
         }
-        Arc::new(HubStreamEvent::new(
+        Arc::new(PublishedEvent::new(HubStreamEvent::new(
             HubEventEnvelope {
                 kind: EVENT_RESYNC_REQUIRED.to_owned(),
                 created_at_ms: protocol::now_ms(),
@@ -173,7 +201,7 @@ impl EventBroadcaster {
             },
             latest,
             self.epoch_id.clone(),
-        ))
+        )))
     }
 }
 
@@ -185,7 +213,7 @@ impl Default for EventBroadcaster {
 
 impl Ring {
     /// Validated cursors select a contiguous suffix of at most REPLAY_CAPACITY events.
-    fn retained_after(&self, cursor: u64) -> Vec<Arc<HubStreamEvent>> {
+    fn retained_after(&self, cursor: u64) -> Vec<Arc<PublishedEvent>> {
         let count = (self.latest() - cursor) as usize;
         self.events
             .range(self.events.len() - count..)
@@ -220,17 +248,28 @@ mod tests {
         let mut second = broadcaster.subscribe();
         broadcaster.publish(event("task.lifecycle"));
         let live = first.try_recv().unwrap();
-        assert!(Arc::ptr_eq(&live, &second.try_recv().unwrap()));
-        let cursor = live.event_seq - 1;
+        let second = second.try_recv().unwrap();
+        assert!(Arc::ptr_eq(&live, &second));
+        let expected_json = serde_json::to_string(live.event()).unwrap();
+        assert_eq!(live.wire_json(), Some(expected_json.as_str()));
+        assert_eq!(second.wire_json(), Some(expected_json.as_str()));
+        let cursor = live.event().event_seq - 1;
         let replay = broadcaster.resume(cursor, None);
         assert_eq!(replay.initial.len(), 1);
         assert!(Arc::ptr_eq(&live, &replay.initial[0]));
+        assert!(std::ptr::eq(
+            live.wire_json().unwrap(),
+            replay.initial[0].wire_json().unwrap()
+        ));
         let CatchUp::Events(events) = broadcaster.catch_up(cursor) else {
             panic!("latest event should be retained");
         };
         assert_eq!(events.len(), 1);
         assert!(Arc::ptr_eq(&live, &events[0]));
-        assert!(broadcaster.resume(live.event_seq, None).initial.is_empty());
+        assert!(broadcaster
+            .resume(live.event().event_seq, None)
+            .initial
+            .is_empty());
     }
 
     #[test]
@@ -243,14 +282,14 @@ mod tests {
         let seqs: Vec<u64> = subscription
             .initial
             .iter()
-            .map(|event| event.event_seq)
+            .map(|event| event.event().event_seq)
             .collect();
         assert_eq!(seqs, vec![3, 4, 5]);
         assert_eq!(subscription.cursor, 5);
         assert!(subscription
             .initial
             .iter()
-            .all(|event| event.epoch_id == broadcaster.epoch_id()));
+            .all(|event| event.event().epoch_id == broadcaster.epoch_id()));
     }
 
     #[test]
@@ -261,25 +300,28 @@ mod tests {
         }
         let evicted = broadcaster.resume(0, None);
         assert_eq!(evicted.initial.len(), 1);
-        assert_eq!(evicted.initial[0].kind, EVENT_RESYNC_REQUIRED);
-        assert_eq!(evicted.initial[0].payload["reason"], "evicted");
-        assert_eq!(evicted.initial[0].event_seq, REPLAY_CAPACITY as u64 + 1);
+        assert_eq!(evicted.initial[0].event().kind, EVENT_RESYNC_REQUIRED);
+        assert_eq!(evicted.initial[0].event().payload["reason"], "evicted");
+        assert_eq!(
+            evicted.initial[0].event().event_seq,
+            REPLAY_CAPACITY as u64 + 1
+        );
 
         let epoch = broadcaster.resume(0, Some("some-other-epoch"));
         assert_eq!(epoch.initial.len(), 1);
-        assert_eq!(epoch.initial[0].kind, EVENT_RESYNC_REQUIRED);
-        assert_eq!(epoch.initial[0].payload["reason"], "epochMismatch");
+        assert_eq!(epoch.initial[0].event().kind, EVENT_RESYNC_REQUIRED);
+        assert_eq!(epoch.initial[0].event().payload["reason"], "epochMismatch");
 
         let retained = broadcaster.resume(1, None);
         assert!(!retained.initial.is_empty());
-        assert_eq!(retained.initial.first().unwrap().event_seq, 2);
+        assert_eq!(retained.initial.first().unwrap().event().event_seq, 2);
         assert_eq!(retained.initial.len(), REPLAY_CAPACITY);
         assert_eq!(retained.cursor, REPLAY_CAPACITY as u64 + 1);
 
         match broadcaster.catch_up(0) {
             CatchUp::Resync(event) => {
-                assert_eq!(event.kind, EVENT_RESYNC_REQUIRED);
-                assert_eq!(event.payload["reason"], "evicted");
+                assert_eq!(event.event().kind, EVENT_RESYNC_REQUIRED);
+                assert_eq!(event.event().payload["reason"], "evicted");
             }
             CatchUp::Events(_) => panic!("an evicted cursor must require resync"),
         }
