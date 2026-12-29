@@ -288,4 +288,18 @@ mod tests {
             assert!(!error.is_retryable(), "{error:?}");
         }
     }
+
+    #[test]
+    fn malformed_and_extended_error_bodies_do_not_leak_unrecognized_values() {
+        let malformed = ClientError::from_http_response(400, b"private-marker is not JSON");
+        assert!(matches!(&malformed, ClientError::Http { status: 400, .. }));
+        assert!(!format!("{malformed:?} {malformed}").contains("private-marker"));
+
+        let extended = ClientError::from_http_response(
+            400,
+            br#"{"error":"InvalidInput","message":"safe message","privateMarker":"private-marker"}"#,
+        );
+        assert!(format!("{extended}").contains("safe message"));
+        assert!(!format!("{extended:?} {extended}").contains("private-marker"));
+    }
 }

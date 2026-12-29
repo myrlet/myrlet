@@ -89,6 +89,11 @@ impl Client {
         path: &str,
         timeout: std::time::Duration,
     ) -> Result<PublicProbe, ClientError> {
+        if !path.starts_with('/') {
+            return Err(ClientError::InvalidArgument(
+                "public probe path must start with '/'".to_string(),
+            ));
+        }
         let url = format!("{}{path}", self.base_url);
         transport::public_probe(&self.http, &url, timeout).await
     }
