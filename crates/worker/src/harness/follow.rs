@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use tokio::sync::mpsc;
 
 /// Initial and maximum idle re-read delays.
@@ -87,20 +87,33 @@ async fn run(
     path: &PathBuf,
     offset: u64,
     tx: &mpsc::Sender<Record>,
-    mut phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
+    phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
 ) -> std::io::Result<()> {
     let mut file = tokio::fs::File::open(path).await?;
     file.seek(std::io::SeekFrom::Start(offset)).await?;
+    follow_reader(&mut file, offset, tx, phase).await
+}
+
+async fn follow_reader<R: AsyncRead + Unpin>(
+    reader: &mut R,
+    offset: u64,
+    tx: &mpsc::Sender<Record>,
+    mut phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
+) -> std::io::Result<()> {
     let mut framer = Framer::new(offset);
     let mut chunk = vec![0_u8; 64 * 1024];
     let mut window = 0;
     let mut idle_poll = IdlePoll::new();
     let mut phase_closed = false;
     while !tx.is_closed() {
-        let read = file.read(&mut chunk).await?;
+        let ended_before_read = phase_closed || phase_ended(&phase);
+        let read = reader.read(&mut chunk).await?;
         if read == 0 {
-            if phase_closed || phase_ended(&phase) {
+            if ended_before_read {
                 return Ok(());
+            }
+            if phase_closed || phase_ended(&phase) {
+                continue;
             }
             tokio::select! {
                 () = tokio::time::sleep(idle_poll.current()) => idle_poll.advance(),
@@ -303,6 +316,89 @@ mod tests {
     #[tokio::test]
     async fn dropped_phase_sender_does_not_drop_a_trailing_record_after_idle_backoff() {
         assert_trailing_record_survives_idle_backoff(true).await;
+    }
+
+    struct InFlightRecordReader {
+        record: Vec<u8>,
+        pending: Option<Vec<u8>>,
+        transition: Option<ScriptedTransition>,
+        phase: Option<tokio::sync::watch::Sender<crate::adapter::runner::ExecutionPhase>>,
+    }
+
+    enum ScriptedTransition {
+        PhaseEnded,
+        SenderDropped,
+    }
+
+    impl tokio::io::AsyncRead for InFlightRecordReader {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            use crate::adapter::runner::ExecutionPhase;
+
+            if let Some(bytes) = self.pending.take() {
+                buf.put_slice(&bytes);
+                return std::task::Poll::Ready(Ok(()));
+            }
+            if let Some(transition) = self.transition.take() {
+                self.pending = Some(self.record.clone());
+                match transition {
+                    ScriptedTransition::PhaseEnded => {
+                        self.phase
+                            .as_ref()
+                            .expect("phase sender")
+                            .send_replace(ExecutionPhase::Ended);
+                    }
+                    ScriptedTransition::SenderDropped => {
+                        self.phase.take();
+                    }
+                }
+                return std::task::Poll::Ready(Ok(()));
+            }
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    async fn assert_in_flight_record_survives(transition: ScriptedTransition) {
+        use crate::adapter::runner::ExecutionPhase;
+        use tokio::sync::watch;
+
+        let payload = br#"{"id":1,"result":null}"#;
+        let mut record = payload.to_vec();
+        record.push(b'\n');
+        let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
+        let mut reader = InFlightRecordReader {
+            record,
+            pending: None,
+            transition: Some(transition),
+            phase: Some(phase_tx),
+        };
+        let (tx, mut records) = tokio::sync::mpsc::channel(super::CHANNEL);
+
+        super::follow_reader(&mut reader, 0, &tx, phase)
+            .await
+            .expect("scripted follower");
+        drop(tx);
+
+        let record = records
+            .recv()
+            .await
+            .expect("the record written during the in-flight read is delivered");
+        assert_eq!(record.bytes.as_deref(), Some(&payload[..]));
+        assert_eq!((record.start, record.end), (0, payload.len() as u64 + 1));
+        assert!(records.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn record_written_during_in_flight_eof_survives_phase_end() {
+        assert_in_flight_record_survives(ScriptedTransition::PhaseEnded).await;
+    }
+
+    #[tokio::test]
+    async fn record_written_during_in_flight_eof_survives_sender_drop() {
+        assert_in_flight_record_survives(ScriptedTransition::SenderDropped).await;
     }
 
     #[cfg(target_os = "linux")]
