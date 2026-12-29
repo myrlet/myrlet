@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use execution::{LocalTaskRecord, TaskStore};
-use protocol::{ExecutorKind, SlotId, TaskId};
+use execution::{CancelReport, LocalTaskRecord, TaskStore};
+use protocol::{CancelState, ExecutorKind, SlotId, TaskId};
 
 fn record(root: &Path, task: &str, slot: &str) -> LocalTaskRecord {
     let dir = root.join(task);
@@ -197,4 +197,52 @@ fn a_slot_stays_occupied_until_finish_is_acked_or_the_group_is_gone() {
         store.occupied_slots().is_empty(),
         "an acked Finish frees the Slot"
     );
+}
+
+#[test]
+fn cancel_answers_do_not_release_a_protected_claim_before_termination_is_proven() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = TaskStore::open(crate::support::tasks_dir(temp.path())).unwrap();
+    let task_id = TaskId::new("R1DX502S605EFK24").unwrap();
+    store
+        .register_if_absent(record(
+            temp.path().join("worker/tasks").as_path(),
+            task_id.as_str(),
+            "slot-1",
+        ))
+        .unwrap();
+
+    for state in [CancelState::Confirmed, CancelState::Uncertain] {
+        store
+            .update(&task_id, |record| {
+                record.cancel = Some(CancelReport {
+                    state,
+                    reason: Some("cancel".to_owned()),
+                    acked: false,
+                });
+            })
+            .unwrap();
+        assert_eq!(
+            store.occupied_slots(),
+            [SlotId::new("slot-1")],
+            "an unacknowledged {state:?} answer retains the claim"
+        );
+        store
+            .update(&task_id, |record| {
+                record.cancel.as_mut().unwrap().acked = true;
+            })
+            .unwrap();
+        assert_eq!(
+            store.occupied_slots(),
+            [SlotId::new("slot-1")],
+            "an acknowledged {state:?} answer alone proves no termination"
+        );
+    }
+
+    store
+        .update(&task_id, |record| {
+            record.group_observed_gone = true;
+        })
+        .unwrap();
+    assert!(store.occupied_slots().is_empty());
 }
