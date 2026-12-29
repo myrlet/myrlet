@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::harness::codec::{line, text, Decoded};
-use crate::harness::state::{Command, Native, NativeReply, Op};
+use crate::harness::state::{is_recent_steer_correlation, Command, Native, NativeReply, Op};
 
 /// Dialog methods that block until answered; fire-and-forget methods expect nothing.
 const DIALOGS: [&str; 4] = ["select", "confirm", "input", "editor"];
@@ -71,7 +71,27 @@ impl Codec {
             }
         };
         self.pending.insert(id, op);
+        self.prune_steer_correlations(op);
         line(&record)
+    }
+
+    pub(in crate::harness) fn round_settled(&mut self) {
+        for (id, _) in self.pending_steers.drain() {
+            self.pending.remove(&id);
+        }
+    }
+
+    fn prune_steer_correlations(&mut self, newest: Op) {
+        let stale: Vec<String> = self
+            .pending_steers
+            .iter()
+            .filter(|(_, op)| !is_recent_steer_correlation(**op, newest))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in stale {
+            self.pending_steers.remove(&id);
+            self.pending.remove(&id);
+        }
     }
 
     pub fn decode(&mut self, record: &Value) -> Decoded {
@@ -239,6 +259,23 @@ mod tests {
         assert_eq!(abort, json!({"id":"myrlet-6","type":"abort"}));
         let clear: Value = serde_json::from_slice(&codec.encode(7, &Command::ClearQueue)).unwrap();
         assert_eq!(clear, json!({"id":"myrlet-7","type":"clear_queue"}));
+    }
+
+    #[test]
+    fn expired_steer_correlations_are_bounded_and_cleared_on_settlement() {
+        let window = crate::harness::state::STEER_CORRELATION_WINDOW;
+        let mut codec = Codec::default();
+        for op in 1..=window + 1 {
+            codec.encode(op, &Command::Steer("late".into()));
+        }
+        assert_eq!(codec.pending_steers.len(), window as usize);
+        assert_eq!(codec.pending.len(), window as usize);
+        assert!(!codec.pending_steers.contains_key("myrlet-1"));
+        assert!(!codec.pending.contains_key("myrlet-1"));
+
+        codec.round_settled();
+        assert!(codec.pending_steers.is_empty());
+        assert!(codec.pending.is_empty());
     }
 
     #[test]

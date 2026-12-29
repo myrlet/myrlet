@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use protocol::{CompletionPolicy, NATIVE_CONTROL_BOUND_MS};
 
-use super::recent::Recent;
+use super::recent::{Recent, RECENT_REQUESTS};
 
 /// Bound for one native command response.
 pub const RESPONSE_BOUND: Duration = Duration::from_secs(5);
@@ -32,6 +32,8 @@ pub const STAGED_LOAD_BOUND: Duration = Duration::from_secs(8);
 pub const RECONCILE_BOUND: Duration = Duration::from_secs(60);
 /// Grace for the group to exit after stdin closes on settlement.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(10);
+/// Bound for native Steer correlations retained after their response window expires.
+pub(crate) const STEER_CORRELATION_WINDOW: u64 = RECENT_REQUESTS as u64;
 const _: () = assert!(RESPONSE_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 const _: () = assert!(STAGED_LOAD_BOUND.as_millis() < NATIVE_CONTROL_BOUND_MS as u128);
 
@@ -421,6 +423,10 @@ fn anticipated_correlation(round_number: Option<u32>) -> Correlation {
         round_number,
         starts_round: true,
     }
+}
+
+pub(crate) fn is_recent_steer_correlation(op: Op, newest: Op) -> bool {
+    newest.saturating_sub(op) < STEER_CORRELATION_WINDOW
 }
 
 #[cfg(test)]

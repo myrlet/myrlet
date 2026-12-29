@@ -86,6 +86,16 @@ impl Codec {
             Self::Acp(codec) => codec.decode(value),
         }
     }
+
+    /// Discard Steer correlations at a Round boundary where no queued work remains.
+    pub fn round_settled(&mut self) {
+        match self {
+            Self::Pi(codec) => codec.round_settled(),
+            Self::Claude(codec) => codec.round_settled(),
+            Self::Codex(codec) => codec.round_settled(),
+            Self::Acp(_) => {}
+        }
+    }
 }
 
 /// One JSON record terminated by LF.

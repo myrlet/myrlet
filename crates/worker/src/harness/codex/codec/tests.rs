@@ -241,3 +241,30 @@ fn a_malformed_steer_result_is_not_acceptance_or_a_turn_start() {
         }]
     ));
 }
+
+#[test]
+fn expired_steer_correlations_are_bounded_and_cleared_on_settlement() {
+    let window = crate::harness::state::STEER_CORRELATION_WINDOW;
+    let mut codec = opened();
+    decode(
+        &mut codec,
+        r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#,
+    );
+    for op in 1..=window + 1 {
+        codec.encode(op, &Command::Steer("late".into())).unwrap();
+    }
+    assert_eq!(codec.steer_ids.len(), window as usize);
+    assert_eq!(codec.pending.len(), window as usize);
+    assert!(!codec.steer_ids.values().any(|op| *op == 1));
+    assert!(!codec
+        .pending
+        .values()
+        .any(|pending| matches!(pending, Pending::Steer(1))));
+
+    codec.round_settled();
+    assert!(codec.steer_ids.is_empty());
+    assert!(!codec
+        .pending
+        .values()
+        .any(|pending| matches!(pending, Pending::Steer(_))));
+}

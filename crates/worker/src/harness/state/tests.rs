@@ -1032,6 +1032,135 @@ fn steer_rejection_and_timeout_are_explicit_and_never_replayed() {
 }
 
 #[test]
+fn timed_out_steer_correlations_are_bounded_and_dropped_at_settlement() {
+    let mut machine = started_policy(HarnessKind::Pi, CompletionPolicy::Manual);
+    let window = STEER_CORRELATION_WINDOW as usize;
+    let mut first_op = None;
+    for index in 0..=window {
+        let call = index as Call + 1;
+        let actions = drive!(
+            machine,
+            machine.control(
+                call,
+                &follow(&format!("timed-out-{index}"), "still timed out")
+            )
+        );
+        let (op, _) = commands(&actions)[0].clone();
+        first_op.get_or_insert(op);
+        let timed_out = machine.timer(Timer::Response(op));
+        assert_eq!(reply(&timed_out, call).outcome, ControlOutcome::Uncertain);
+    }
+    let retained = |machine: &Machine| {
+        machine
+            .inflight
+            .iter()
+            .filter(|(_, flight)| {
+                flight.timed_out && matches!(flight.purpose, Purpose::Steer { .. })
+            })
+            .count()
+    };
+    assert_eq!(retained(&machine), window);
+    assert!(
+        !machine.inflight.contains_key(&first_op.unwrap()),
+        "the oldest expired Steer correlation is evicted"
+    );
+
+    machine.native(Native::Settled { interrupted: false });
+    assert_eq!(
+        retained(&machine),
+        0,
+        "settlement drops all timed-out Steers"
+    );
+}
+
+#[test]
+fn claude_timed_out_steers_are_bounded_and_expired_entries_do_not_block_settlement() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+    assert_eq!(machine.open_round(), Some(1));
+
+    let window = STEER_CORRELATION_WINDOW as usize;
+    let mut steers = Vec::with_capacity(window + 1);
+    for index in 0..=window {
+        let call = index as Call + 1;
+        let actions = drive!(
+            machine,
+            machine.control(call, &follow(&format!("claude-timeout-{index}"), "queued"))
+        );
+        let (op, command) = commands(&actions)[0].clone();
+        assert_eq!(command, Command::Steer("queued".into()));
+        let timed_out = machine.timer(Timer::Response(op));
+        assert_eq!(reply(&timed_out, call).outcome, ControlOutcome::Uncertain);
+        steers.push(op);
+    }
+
+    assert_eq!(machine.pending_steers.len(), window);
+    assert!(!machine.pending_steers.contains(&steers[0]));
+    assert!(!machine.inflight.contains_key(&steers[0]));
+    assert!(machine.pending_steers.contains(&steers[1]));
+
+    let settled = machine.native(Native::Settled { interrupted: false });
+    assert!(
+        settles(&settled).is_empty(),
+        "recent queued Steers still gate Claude settlement"
+    );
+    assert_eq!(machine.open_round(), Some(1));
+
+    for op in &steers[1..window] {
+        let cleared = machine.native(Native::SteerCancelled { op: *op });
+        assert!(
+            settles(&cleared).is_empty(),
+            "the Round stays open until every recent pending Steer resolves"
+        );
+    }
+    let cleared = machine.native(Native::SteerCancelled { op: steers[window] });
+    assert_eq!(settles(&cleared), vec![(1, RoundEndReason::Idle, 0)]);
+    assert!(machine.pending_steers.is_empty());
+    assert_eq!(machine.open_round(), None);
+}
+
+#[test]
+fn claude_timed_out_steer_outside_the_window_is_never_left_pending() {
+    let mut machine = started_policy(HarnessKind::Claude, CompletionPolicy::Manual);
+    let _ = machine.native(Native::Capabilities {
+        steer: true,
+        interrupt: true,
+    });
+    machine.native(Native::TurnStarted);
+
+    let actions = drive!(
+        machine,
+        machine.control(1, &follow("claude-old-steer", "old"))
+    );
+    let (old_op, _) = commands(&actions)[0].clone();
+    let window = STEER_CORRELATION_WINDOW as usize;
+    let mut newer = Vec::with_capacity(window);
+    for index in 0..window {
+        let call = index as Call + 2;
+        let actions = drive!(
+            machine,
+            machine.control(call, &follow(&format!("claude-new-steer-{index}"), "new"))
+        );
+        let (op, _) = commands(&actions)[0].clone();
+        newer.push(op);
+    }
+    assert_eq!(machine.next_op, old_op + STEER_CORRELATION_WINDOW);
+
+    let timed_out = machine.timer(Timer::Response(old_op));
+    assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
+    assert!(
+        !machine.pending_steers.contains(&old_op),
+        "an already-evicted Steer must not be re-added to the settlement gate"
+    );
+    assert!(!machine.inflight.contains_key(&old_op));
+    assert!(newer.iter().all(|op| machine.inflight.contains_key(op)));
+}
+
+#[test]
 fn a_pi_follow_up_is_answered_from_the_harness_response() {
     let mut machine = started(HarnessKind::Pi);
     let actions = drive!(machine, machine.control(1, &follow("f", "turn left")));
