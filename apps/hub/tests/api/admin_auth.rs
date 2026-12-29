@@ -18,6 +18,15 @@ async fn health_is_public_and_reports_liveness() {
     let (status, body) = hub.request("GET", "/v1/health", None, None, None).await;
     assert_eq!(status, 200);
     assert_eq!(body["status"], "ok");
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"), "{body}");
+    if let Some(revision) = body.get("revision") {
+        let revision = revision.as_str().expect("revision is a string");
+        assert!(
+            matches!(revision.len(), 40 | 64)
+                && revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "revision is a full Git object id: {body}"
+        );
+    }
     assert!(body.get("hubId").is_none());
 }
 
