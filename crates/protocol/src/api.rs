@@ -58,9 +58,15 @@ pub struct ErrorResponse {
     pub revision: Option<u64>,
 }
 
-/// `GET /v1/health` body: process liveness.
+/// `GET /v1/health` body: process liveness plus optional Hub build identity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
     pub status: String,
+    /// Hub package version, omitted only by older or third-party responders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Embedded Git revision when the Hub was built from a checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }

@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
     ClaimNextRequest, ClaimRequest, ClaimTaskRequest, ClaimTaskResponse,
-    CreateEnrollmentCodeRequest, PairWorkerRequest, WorkerDetailView, WorkerListResponse,
-    WorkerUpdateRequest,
+    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView,
+    WorkerListResponse, WorkerUpdateRequest,
 };
 
 use crate::auth::{self, require_global_reader};
@@ -26,15 +26,12 @@ use store::StoreError;
 const CLAIMABLE_LIMIT: usize = 50;
 
 /// `GET /v1/health`: unauthenticated liveness plus the Hub build identity.
-pub async fn health() -> Json<serde_json::Value> {
-    let mut body = serde_json::json!({
-        "status": "ok",
-        "version": env!("CARGO_PKG_VERSION"),
-    });
-    if let Some(revision) = option_env!("MYRLET_GIT_REVISION") {
-        body["revision"] = serde_json::json!(revision);
-    }
-    Json(body)
+pub async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok".to_string(),
+        version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        revision: option_env!("MYRLET_GIT_REVISION").map(str::to_owned),
+    })
 }
 
 /// `POST /v1/worker/pair`: redeem a one-time pairing code (unauthenticated but bounded).
@@ -390,12 +387,9 @@ mod tests {
     #[tokio::test]
     async fn health_reports_the_package_version_and_optional_revision() {
         let Json(body) = health().await;
-        assert_eq!(body["status"], "ok");
-        assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
-        match option_env!("MYRLET_GIT_REVISION") {
-            Some(revision) => assert_eq!(body["revision"], revision),
-            None => assert!(body.get("revision").is_none()),
-        }
+        assert_eq!(body.status, "ok");
+        assert_eq!(body.version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        assert_eq!(body.revision.as_deref(), option_env!("MYRLET_GIT_REVISION"));
     }
 
     #[tokio::test]

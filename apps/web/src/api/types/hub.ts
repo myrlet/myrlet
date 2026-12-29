@@ -2,7 +2,7 @@ import type { SnapshotTaskSummary } from "./tasks";
 import type { PermissionTier, WorkerRecord } from "./workers";
 
 /** `GET /v1/health` response: liveness plus optional Hub build identity. */
-export interface HubHealthResponse {
+export interface HealthResponse {
   status: string;
   version?: string;
   revision?: string;
