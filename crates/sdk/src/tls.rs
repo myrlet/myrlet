@@ -10,6 +10,8 @@ use url::{Host, Url};
 /// Bound every Hub HTTP call and local control request so a stalled peer cannot wedge the
 /// Worker forever.
 pub const HTTP_TIMEOUT: Duration = http_transport::REQUEST_TIMEOUT;
+/// Bound every Hub connection, including TCP, TLS, and the WSS upgrade.
+pub const CONNECT_TIMEOUT: Duration = http_transport::CONNECT_TIMEOUT;
 
 /// Failure to prepare verified Hub transport.
 #[derive(Debug, thiserror::Error)]

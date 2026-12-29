@@ -85,6 +85,22 @@ pub async fn connect(
     credential: &str,
     tls: &Arc<rustls::ClientConfig>,
 ) -> Result<HubSocket, WssError> {
+    match tokio::time::timeout(
+        tls::CONNECT_TIMEOUT,
+        connect_without_timeout(hub_url, credential, tls),
+    )
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => Err(WssError::ConnectTimeout),
+    }
+}
+
+async fn connect_without_timeout(
+    hub_url: &str,
+    credential: &str,
+    tls: &Arc<rustls::ClientConfig>,
+) -> Result<HubSocket, WssError> {
     let (url, target) = prepare_endpoint(hub_url)?;
     let tcp = TcpStream::connect(target.as_str())
         .await
@@ -289,6 +305,8 @@ pub enum WssError {
         #[source]
         source: std::io::Error,
     },
+    #[error("Hub WSS connection timed out")]
+    ConnectTimeout,
     #[error("Hub host {0:?} is not a valid DNS name")]
     ServerName(String),
     #[error("Worker credential is not a valid bearer header value")]
@@ -372,6 +390,29 @@ mod tests {
         let redacted = redact_credential(credential, &message);
         assert!(!redacted.contains(credential), "{redacted}");
         assert!(redacted.contains("[redacted]"));
+    }
+
+    #[tokio::test]
+    async fn a_hanging_upgrade_hits_the_connect_timeout_under_paused_time() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the stalled listener");
+        let address = listener.local_addr().expect("listener address");
+        let stalled = tokio::spawn(async move {
+            let (_stream, _peer) = listener.accept().await.expect("accept the connection");
+            std::future::pending::<()>().await;
+        });
+        let tls = crate::tls::build_tls_config(None).expect("TLS config");
+
+        tokio::time::pause();
+        let result = connect(&format!("http://{address}"), "credential", &tls).await;
+
+        match result {
+            Err(WssError::ConnectTimeout) => {}
+            Err(error) => panic!("expected a connection timeout, got {error:?}"),
+            Ok(_) => panic!("the stalled upgrade unexpectedly completed"),
+        }
+        stalled.abort();
     }
 
     #[tokio::test]

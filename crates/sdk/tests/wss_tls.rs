@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::{SinkExt, StreamExt};
+use futures::{FutureExt, SinkExt, StreamExt};
 use protocol::{
-    TaskId, WorkerCredentials, WorkerHelloPayload, WorkerId, WorkerInventory, WorkerWireEnvelope,
-    WorkerWireKind,
+    TaskId, WorkerBinding, WorkerCredentials, WorkerHelloPayload, WorkerId, WorkerInventory,
+    WorkerWireEnvelope, WorkerWireKind,
 };
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -158,6 +158,39 @@ fn hello_payload() -> WorkerHelloPayload {
         },
         retained_task_ids: Vec::new(),
     }
+}
+
+fn binding_for(hub_url: &str, credentials: WorkerCredentials) -> WorkerBinding {
+    WorkerBinding {
+        hub_origin: protocol::canonical_origin(hub_url).expect("Hub origin"),
+        credentials,
+    }
+}
+
+#[tokio::test]
+async fn origin_mismatch_rejects_before_connecting_to_the_target_hub() {
+    tokio::time::timeout(TIMEOUT, async {
+        let hub_b = TcpListener::bind("127.0.0.1:0").await.expect("bind Hub B");
+        let hub_b_url = format!("http://{}", hub_b.local_addr().expect("Hub B address"));
+        let binding = WorkerBinding {
+            hub_origin: "https://hub-a.example".to_owned(),
+            credentials: WorkerCredentials {
+                worker_id: WorkerId::new("0000000000000004").unwrap(),
+                credential: CREDENTIAL.to_owned(),
+            },
+        };
+
+        assert!(matches!(
+            HubEndpoint::new(&hub_b_url, binding, None),
+            Err(SetupError::Origin)
+        ));
+        assert!(
+            hub_b.accept().now_or_never().is_none(),
+            "a mismatched origin must be rejected before contacting Hub B"
+        );
+    })
+    .await
+    .expect("the origin mismatch test timed out");
 }
 
 fn hello_envelope(worker_id: WorkerId) -> WorkerWireEnvelope<Value> {
@@ -435,8 +468,12 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
         };
 
         // The default roots reject the private test chain through the safe constructor.
-        let untrusted = HubEndpoint::new(&hub_url, credentials.clone(), None)
-            .expect("endpoint construction itself does not trust the chain");
+        let untrusted = HubEndpoint::new(
+            &hub_url,
+            binding_for(&hub_url, credentials.clone()),
+            None,
+        )
+        .expect("endpoint construction itself does not trust the chain");
         match untrusted
             .connect_and_register(hello_payload())
             .await
@@ -449,7 +486,7 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
         // The same endpoint trusts the supplied CA and registers over verified WSS.
         let trusted = HubEndpoint::new(
             &hub_url,
-            credentials.clone(),
+            binding_for(&hub_url, credentials.clone()),
             Some(pki.cert.as_path()),
         )
         .expect("build the CA-trusting endpoint");
@@ -486,8 +523,12 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
 
         // A redirect is returned to the caller, never followed to an unconfigured origin.
         let redirect_url = spawn_redirect().await;
-        let redirect = HubEndpoint::new(&redirect_url, credentials.clone(), None)
-            .expect("redirect target is a valid origin");
+        let redirect = HubEndpoint::new(
+            &redirect_url,
+            binding_for(&redirect_url, credentials.clone()),
+            None,
+        )
+        .expect("redirect target is a valid origin");
         let error = redirect
             .reporter()
             .get_task(&TaskId::new("BXEGG8W34WTZTRM8").unwrap())
@@ -535,9 +576,10 @@ async fn safe_endpoint_binds_origin_and_enforces_transport_policy() {
         for key in bypass {
             std::env::remove_var(key);
         }
+        let direct_url = format!("http://{closed_addr}");
         let direct = HubEndpoint::new(
-            &format!("http://{closed_addr}"),
-            credentials,
+            &direct_url,
+            binding_for(&direct_url, credentials),
             None,
         )
         .expect("closed loopback port is a valid origin");
