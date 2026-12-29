@@ -15,7 +15,7 @@
   align-items: center;
   gap: var(--space-2);
   width: max-content;
-  height: 38px;
+  height: max(38px, var(--workbench-control-min));
   padding: 0 var(--space-2);
   border: none;
   background: transparent;
@@ -196,7 +196,7 @@
   position: relative;
   inset: auto;
   --history-height: 40px;
-  height: var(--history-height);
+  height: max(var(--history-height), var(--workbench-control-min));
   max-height: calc(100% - 150px);
   width: 100%;
   display: flex;
@@ -235,9 +235,14 @@
   width: 44px;
   height: var(--space-1);
   border-radius: var(--radius-pill);
-  background: var(--border-strong);
+  background: color-mix(in srgb, var(--text-muted) 80%, transparent);
 }
 .history-resize:is(:focus-visible, :active)::before { background: var(--accent); }
+@media (max-width: 640px), (any-pointer: coarse) {
+  /* Grow into the header, not across the camera buttons just above it. */
+  .history-resize { top: calc(-1 * var(--space-2)); height: var(--workbench-control-min); align-items: start; }
+  .history-resize::before { margin-top: calc(var(--space-2) - var(--space-half)); }
+}
 @media (hover: hover) and (pointer: fine) {
   .history-resize:hover::before { background: var(--accent); }
   .history-ledger .history-ledger-toggle:hover { background: var(--bg-hover); }

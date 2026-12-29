@@ -130,10 +130,10 @@
   --border-subtle: rgba(15, 23, 42, 0.06); --border-default: rgba(15, 23, 42, 0.11); --border-strong: rgba(15, 23, 42, 0.20);
 
   /* Text: three distinct tonal tiers for sharp scannable hierarchy. */
-  --text-primary: #111318; --text-secondary: #4e5664; --text-muted: #646d7b;
+  --text-primary: #111318; --text-secondary: #4e5664; --text-muted: #626b79;
 
   /* Accent & primary controls */
-  --accent: #2563eb; --accent-hover: #1d4ed8; --accent-fg: #ffffff; --accent-soft: rgba(37, 99, 235, 0.08);
+  --accent: #2460e6; --accent-hover: #1d4ed8; --accent-fg: #ffffff; --accent-soft: rgba(37, 99, 235, 0.08);
   --control-primary-bg: #18181b; --control-primary-bg-hover: #27272a; --control-primary-fg: #ffffff;
   --focus-ring: #2563eb;
 

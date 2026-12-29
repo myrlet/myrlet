@@ -32,8 +32,8 @@ async function load(sample = 'desk') {
   await page.snapshot();
   const surfaces = { cold: '.session-restoring', empty: '.atlas-empty', trace: '.span-directory', workers: '.fleet-fold' };
   await ready(surfaces[sample] ?? '.atlas-node');
-  // Narrow scenes exercise the optional reading path, never an automatic fallback.
-  if (compact && !surfaces[sample]) {
+  // A direct Task link already owns focus; its underlying canvas is inert.
+  if (compact && !surfaces[sample] && !sample.includes('&task=')) {
     await btn('Compact list');
     await ready('.atlas-compact-row');
   }

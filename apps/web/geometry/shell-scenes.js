@@ -57,7 +57,8 @@ await flow('lanes', 'worker staging timeline cursor hover fleet', async check =>
   await check('hover', { ...wave, axis: true }, () => document.querySelector('.timeline-scrub input').value !== '100', 'range failed to follow pointer');
   await click(inspect);
   await ready('.bench');
-  await check('fleet', { panel: '.bench', hit: close }, () => document.querySelector('.bench').innerText.includes('compute-01'), 'worker detail missing');
+  await check('fleet', { panel: ['.bench', '.fleet-rail .list-panel-search'], hit: [close, '.fleet-rail .list-panel-search-input'] },
+    () => document.querySelector('.bench').innerText.includes('compute-01'), 'worker detail missing');
 });
 
 await flow('settings', 'roles tags prompt draft', async check => {
