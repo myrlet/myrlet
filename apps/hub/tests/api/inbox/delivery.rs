@@ -291,3 +291,72 @@ async fn answer_connection_loss_after_written_append_records_uncertain_and_repla
     assert_eq!(replay.1, answered);
     assert_no_control_frame(&mut newer).await;
 }
+
+#[tokio::test]
+async fn in_flight_answer_blocks_withdrawal_and_keeps_one_terminal_state() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub, "inbox-answer-withdraw-race").await;
+    let decision = create_decision(
+        &hub,
+        &credential,
+        &task_id,
+        "race-decision",
+        json!([{"id": "ship", "label": "Ship"}]),
+    )
+    .await;
+    let message_id = decision["id"].as_str().unwrap().to_owned();
+
+    let answer = spawn_inbox_request(
+        &hub,
+        "POST",
+        format!("/v1/inbox/{message_id}/answer"),
+        ADMIN.to_owned(),
+        Some("race-answer".to_owned()),
+        Some(r#"{"choiceId":"ship"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["operation"], "append");
+    assert_eq!(frame["payload"]["requestId"], format!("inbox_{message_id}"));
+
+    // The answer holds the per-message gate across the Append relay, so a withdrawal cannot
+    // interleave inside the preflight/record boundary; it waits for the committed answer.
+    let withdraw = spawn_inbox_request(
+        &hub,
+        "PATCH",
+        format!("/v1/inbox/{message_id}"),
+        credential.clone(),
+        Some("race-withdraw".to_owned()),
+        Some(r#"{"withdraw":true}"#.to_owned()),
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !withdraw.is_finished(),
+        "withdrawal must wait for the serialized in-flight answer"
+    );
+
+    accept_control(&mut socket, &worker_id, &frame).await;
+    let (answer_status, answered) = answer.await.unwrap();
+    assert_eq!(answer_status, 200, "{answered}");
+    assert_eq!(answered["answer"]["choiceId"], "ship");
+    let (withdraw_status, denied) = withdraw.await.unwrap();
+    assert_eq!(withdraw_status, 409, "{denied}");
+    assert_eq!(denied["error"], "InboxAlreadyAnswered");
+
+    let detail = hub.get_admin(&format!("/v1/inbox/{message_id}")).await;
+    assert_eq!(detail.0, 200, "{}", detail.1);
+    assert_eq!(detail.1["answer"]["choiceId"], "ship");
+    assert!(detail.1.get("withdrawnAtMs").is_none());
+
+    // Replaying the winning answer still returns the committed message and sends no Append.
+    let replay = hub
+        .post_admin(
+            &format!("/v1/inbox/{message_id}/answer"),
+            Some("race-answer"),
+            Some(r#"{"choiceId":"ship"}"#),
+        )
+        .await;
+    assert_eq!(replay.0, 200, "{}", replay.1);
+    assert_eq!(replay.1, answered);
+    assert_no_control_frame(&mut socket).await;
+}

@@ -289,3 +289,160 @@ async fn malformed_message_ids_and_blank_content_are_invalid_input() {
     assert_eq!(blank.0, 400, "{}", blank.1);
     assert_eq!(blank.1["error"], "InvalidInput");
 }
+
+#[tokio::test]
+async fn shared_read_marker_round_trips_for_every_global_reader() {
+    let hub = start().await;
+    let (_sender_worker, sender_credential, _socket, _connection, task_id) =
+        worker_with_claimed_task(&hub, "inbox-shared-read").await;
+    let (_owner_worker, owner_worker_credential) = owner_credentials(&hub).await;
+    let readonly = api_credential(&hub, "readonly").await;
+    let owner_api = api_credential(&hub, "owner").await;
+    let readers: [&str; 4] = [
+        ADMIN,
+        owner_worker_credential.as_str(),
+        readonly.as_str(),
+        owner_api.as_str(),
+    ];
+
+    let notice = create_message(
+        &hub,
+        &sender_credential,
+        "shared-read-notice",
+        json!({"markdown": "FYI", "taskId": task_id}),
+    )
+    .await;
+    let notice_id = notice["id"].as_str().unwrap().to_owned();
+    let decision = create_decision(
+        &hub,
+        &sender_credential,
+        &task_id,
+        "shared-read-decision",
+        json!([{"id": "ok", "label": "OK"}]),
+    )
+    .await;
+    let decision_id = decision["id"].as_str().unwrap().to_owned();
+
+    // Every global reader sees the same two rows; reads never set the shared marker.
+    for token in readers {
+        let page = hub.get_as("/v1/inbox?limit=20", token).await;
+        assert_eq!(page.0, 200, "{}", page.1);
+        assert_eq!(page.1["messages"].as_array().unwrap().len(), 2);
+        for message in page.1["messages"].as_array().unwrap() {
+            assert!(message["readAtMs"].is_null(), "{token}: {message}");
+        }
+        let detail = hub.get_as(&format!("/v1/inbox/{decision_id}"), token).await;
+        assert_eq!(detail.0, 200, "{}", detail.1);
+        assert!(detail.1["readAtMs"].is_null());
+        let summary = hub.get_as("/v1/inbox/summary", token).await;
+        assert_eq!(summary.0, 200, "{}", summary.1);
+        assert_eq!(summary.1["tasks"][0]["pendingDecisionCount"], 1);
+        assert_eq!(summary.1["tasks"][0]["unreadNoticeCount"], 1);
+    }
+
+    // Only Admin sets or clears the shared marker; readonly cannot answer either.
+    for token in readers {
+        if token == ADMIN {
+            continue;
+        }
+        let denied = hub
+            .request(
+                "PATCH",
+                &format!("/v1/inbox/{notice_id}"),
+                Some(token),
+                Some("not-admin-marker"),
+                Some(r#"{"read":true}"#),
+            )
+            .await;
+        assert_eq!(denied.0, 403, "{token}: {}", denied.1);
+    }
+    let readonly_answer = hub
+        .request(
+            "POST",
+            &format!("/v1/inbox/{decision_id}/answer"),
+            Some(&readonly),
+            Some("readonly-answer"),
+            Some(r#"{"choiceId":"ok"}"#),
+        )
+        .await;
+    assert_eq!(readonly_answer.0, 403, "{}", readonly_answer.1);
+
+    let mut admin_stream = open_events(&hub, ADMIN).await;
+    let mut owner_stream = open_events(&hub, &owner_worker_credential).await;
+
+    // Admin set: one stamp is shared by every reader and published as an invalidation.
+    let marked = hub
+        .request(
+            "PATCH",
+            &format!("/v1/inbox/{notice_id}"),
+            Some(ADMIN),
+            Some("shared-mark"),
+            Some(r#"{"read":true}"#),
+        )
+        .await;
+    assert_eq!(marked.0, 200, "{}", marked.1);
+    let stamp = marked.1["readAtMs"].as_i64().expect("readAtMs");
+    for stream in [&mut admin_stream, &mut owner_stream] {
+        let event = stream
+            .next(Duration::from_secs(2))
+            .await
+            .expect("marker invalidation")
+            .expect("event frame");
+        assert_eq!(event["kind"], "inbox.changed");
+        assert_eq!(event["payload"], json!({}));
+    }
+    for token in readers {
+        let detail = hub.get_as(&format!("/v1/inbox/{notice_id}"), token).await;
+        assert_eq!(detail.0, 200, "{}", detail.1);
+        assert_eq!(detail.1["readAtMs"], stamp, "{token}");
+        let list = hub.get_as("/v1/inbox?limit=20", token).await;
+        let listed = list.1["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|message| message["id"] == notice_id.as_str())
+            .expect("notice listed");
+        assert_eq!(listed["readAtMs"], stamp, "{token}");
+        let summary = hub.get_as("/v1/inbox/summary", token).await;
+        assert_eq!(summary.1["tasks"][0]["pendingDecisionCount"], 1);
+        assert_eq!(summary.1["tasks"][0]["unreadNoticeCount"], 0);
+    }
+    // Marking the notice read never marks or resolves the pending decision.
+    let pending = hub
+        .get_as(&format!("/v1/inbox/{decision_id}"), &readonly)
+        .await;
+    assert_eq!(pending.0, 200, "{}", pending.1);
+    assert!(pending.1["readAtMs"].is_null());
+    assert!(pending.1.get("answer").is_none());
+    assert!(pending.1.get("withdrawnAtMs").is_none());
+
+    // Admin clear: `read: false` removes the stamp for everyone and re-surfaces the notice.
+    let cleared = hub
+        .request(
+            "PATCH",
+            &format!("/v1/inbox/{notice_id}"),
+            Some(ADMIN),
+            Some("shared-clear"),
+            Some(r#"{"read":false}"#),
+        )
+        .await;
+    assert_eq!(cleared.0, 200, "{}", cleared.1);
+    assert!(cleared.1["readAtMs"].is_null());
+    for stream in [&mut admin_stream, &mut owner_stream] {
+        let event = stream
+            .next(Duration::from_secs(2))
+            .await
+            .expect("clear invalidation")
+            .expect("event frame");
+        assert_eq!(event["kind"], "inbox.changed");
+        assert_eq!(event["payload"], json!({}));
+    }
+    for token in readers {
+        let detail = hub.get_as(&format!("/v1/inbox/{notice_id}"), token).await;
+        assert_eq!(detail.0, 200, "{}", detail.1);
+        assert!(detail.1["readAtMs"].is_null(), "{token}: {}", detail.1);
+        let summary = hub.get_as("/v1/inbox/summary", token).await;
+        assert_eq!(summary.1["tasks"][0]["pendingDecisionCount"], 1);
+        assert_eq!(summary.1["tasks"][0]["unreadNoticeCount"], 1);
+    }
+}

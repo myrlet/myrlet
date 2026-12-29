@@ -301,6 +301,127 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
 }
 
 #[tokio::test]
+async fn task_admin_mention_projects_to_inbox_while_standalone_admin_posts_stay_attention() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker_id, credential) = enrolled(&store).await;
+    let (owner_id, owner_credential) = owner(&store).await;
+    let task_id = submit(&store, "chat-admin-source", definition("Source")).await;
+    store
+        .claim_task(worker_id.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+    let caller = Coordinator::worker(worker_id, &credential);
+
+    // A Task sender mentioning @admin records the Inbox projection on the same row.
+    let plan = ready(
+        &store,
+        "k-admin",
+        caller.clone(),
+        &space("general"),
+        &request("needs an operator @admin", Some(task_id.clone())),
+    )
+    .await;
+    assert!(plan.in_inbox);
+    assert_eq!(
+        plan.resolutions,
+        vec![MentionResolution::Immediate {
+            target: "admin".into(),
+            outcome: MessageDeliveryOutcome::Inbox,
+        }]
+    );
+    let task_message = record(
+        &store,
+        "k-admin",
+        caller.clone(),
+        plan,
+        vec![protocol::MessageDelivery {
+            target: "admin".into(),
+            outcome: MessageDeliveryOutcome::Inbox,
+            request_id: None,
+        }],
+        T0 + 1,
+    )
+    .await;
+    assert!(task_message.in_inbox);
+    assert_eq!(task_message.visibility, MessageVisibility::Space);
+
+    // Mentions inside inline code are not mentions and never enter the Inbox.
+    let code_plan = ready(
+        &store,
+        "k-code",
+        caller.clone(),
+        &space("general"),
+        &request("docs mention `@admin` and `@owner`", Some(task_id)),
+    )
+    .await;
+    assert!(!code_plan.in_inbox);
+    assert!(code_plan.resolutions.is_empty());
+    let code_message = record(&store, "k-code", caller, code_plan, Vec::new(), T0 + 2).await;
+    assert!(!code_message.in_inbox);
+
+    // Standalone Admin and Owner posts mentioning @admin stay out of the Inbox and record
+    // an attention receipt instead.
+    for (key, actor, kind) in [
+        (
+            "standalone-admin",
+            Coordinator::admin(),
+            MessageSenderKind::Admin,
+        ),
+        (
+            "standalone-owner",
+            Coordinator::worker(owner_id.clone(), &owner_credential),
+            MessageSenderKind::Owner,
+        ),
+    ] {
+        let plan = ready(
+            &store,
+            key,
+            actor.clone(),
+            &space("general"),
+            &owner_request("operator note @admin"),
+        )
+        .await;
+        assert!(!plan.in_inbox, "{kind:?} posts never create Inbox entries");
+        assert_eq!(plan.sender.kind, kind);
+        assert_eq!(
+            plan.resolutions,
+            vec![MentionResolution::Immediate {
+                target: "admin".into(),
+                outcome: MessageDeliveryOutcome::Attention,
+            }]
+        );
+        let message = record(
+            &store,
+            key,
+            actor,
+            plan,
+            vec![protocol::MessageDelivery {
+                target: "admin".into(),
+                outcome: MessageDeliveryOutcome::Attention,
+                request_id: None,
+            }],
+            T0 + 3,
+        )
+        .await;
+        assert!(!message.in_inbox);
+        assert_eq!(message.sender_kind, kind);
+    }
+
+    let inbox = store
+        .inbox_list(Coordinator::admin(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(inbox.messages.len(), 1);
+    assert_eq!(inbox.messages[0].id, task_message.id);
+    let chat = store
+        .space_message_list(Coordinator::admin(), space("general"), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(chat.messages.len(), 4);
+    assert_eq!(chat.messages.iter().filter(|m| m.in_inbox).count(), 1);
+}
+
+#[tokio::test]
 async fn mention_resolution_covers_handles_live_terminal_queued_unknown_and_duplicates() {
     let store = HubStore::open_in_memory().unwrap();
     create_named(&store, "ops", "Ops").await;

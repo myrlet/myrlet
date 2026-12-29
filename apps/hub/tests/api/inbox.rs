@@ -41,6 +41,19 @@ async fn owner_credentials(hub: &Hub) -> (String, String) {
     (worker_id, credential)
 }
 
+/// An Admin-issued API/CLI credential for one of the read/write tiers.
+async fn api_credential(hub: &Hub, tier: &str) -> String {
+    let (status, issued) = hub
+        .post_admin(
+            "/v1/admin/credentials",
+            None,
+            Some(&json!({"tier": tier}).to_string()),
+        )
+        .await;
+    assert_eq!(status, 201, "{issued}");
+    issued["credential"].as_str().unwrap().to_owned()
+}
+
 /// One Worker with two Slots and two Tasks it claimed, one per Slot.
 async fn worker_with_two_claimed_tasks(
     hub: &Hub,
