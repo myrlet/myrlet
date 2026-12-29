@@ -242,6 +242,18 @@ async fn mcp_tools_call_the_hub_client_with_existing_auth_and_core_surfaces() {
         matches!(attention["outcome"].as_str(), Some("attention" | "timeout")),
         "{attention}"
     );
+    let rejected_continuation = mcp
+        .call(
+            json!(30),
+            "myrlet_watch_attention",
+            json!({"timeout_seconds": 1, "continuation": "watch1:opaque"}),
+        )
+        .await;
+    let error = assert_tool_error(&rejected_continuation);
+    assert!(
+        error.contains("continuation is only supported by the Remote MCP"),
+        "{error}"
+    );
 
     let stats = assert_tool_ok(&mcp.call(json!(24), "myrlet_stats", json!({})).await);
     assert_eq!(stats["generatedAtMs"], 100);

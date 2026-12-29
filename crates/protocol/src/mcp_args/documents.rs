@@ -37,10 +37,11 @@ impl UpdateDocArgs {
 pub struct WatchAttentionArgs {
     pub space_id: Option<String>,
     pub timeout_seconds: Option<u64>,
+    pub continuation: Option<String>,
 }
 
 impl WatchAttentionArgs {
-    pub fn into_parts(self) -> Result<(Option<SpaceId>, u64), String> {
+    pub fn into_parts(self) -> Result<(Option<SpaceId>, u64, Option<String>), String> {
         let space = self.space_id.as_deref().map(parse_space).transpose()?;
         let timeout = self.timeout_seconds.unwrap_or(300);
         if !(1..=86_400).contains(&timeout) {
@@ -48,7 +49,7 @@ impl WatchAttentionArgs {
                 "timeout_seconds must be between 1 and 86400, got {timeout}"
             ));
         }
-        Ok((space, timeout))
+        Ok((space, timeout, self.continuation))
     }
 }
 

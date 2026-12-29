@@ -9,7 +9,13 @@ pub(super) async fn watch_attention(
     env: &Env<'_>,
     args: Result<WatchAttentionArgs, String>,
 ) -> Result<String, String> {
-    let (space, timeout) = args?.into_parts()?;
+    let (space, timeout, continuation) = args?.into_parts()?;
+    if continuation.is_some() {
+        return Err(
+            "continuation is only supported by the Remote MCP myrlet_watch_attention tool"
+                .to_owned(),
+        );
+    }
     let client = connect(env).await?;
     let decision = crate::commands::watch::watch_attention_decision(&client, space, Some(timeout))
         .await
