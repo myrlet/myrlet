@@ -176,9 +176,7 @@ async fn control_needs_task_write_authority_and_a_valid_body() {
 
     // The live status read is gone: a GET is not a route.
     let (_other_id, other_credential) = hub.pair().await;
-    let (status, _) = hub
-        .request("GET", &path, Some(&other_credential), None, None)
-        .await;
+    let (status, _) = hub.get_as(&path, &other_credential).await;
     assert_eq!(status, 405);
 
     for malformed in [
@@ -319,7 +317,14 @@ async fn a_second_request_for_a_busy_task_is_refused() {
     // instead of receiving controlBusy, and is relayed after the first settles.
     let other = r#"{"requestId":"req_other","operation":"append","message":"other"}"#;
     let waiting = spawn_request(&hub, "POST", &task_id, ADMIN, Some(other));
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let worker = WorkerId::new(&worker_id).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while hub.state().control.pending_for(&worker) != 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the second control request never queued");
     assert!(
         !waiting.is_finished(),
         "the second request waits behind the first"

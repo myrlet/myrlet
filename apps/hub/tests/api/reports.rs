@@ -421,9 +421,7 @@ async fn result_reconciles_latest_content_and_clears_when_absent() {
     );
 
     // The Worker can read its own copy back for comparison without writing.
-    let read_back = hub
-        .request("GET", &path, Some(&credential), None, None)
-        .await;
+    let read_back = hub.get_as(&path, &credential).await;
     assert_eq!(read_back.0, 200, "{}", read_back.1);
     assert_eq!(read_back.1["text"], "# Different");
 

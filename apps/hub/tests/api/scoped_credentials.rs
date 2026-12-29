@@ -49,12 +49,7 @@ async fn issuance_returns_self_identifying_token_tier_and_label_and_lists_them()
     let default_id = default_issued["credentialId"].as_str().unwrap();
     let default_token = default_issued["credential"].as_str().unwrap();
     assert!(default_token.starts_with(&format!("{default_id}.")));
-    assert_eq!(
-        hub.request("GET", "/v1/snapshot", Some(default_token), None, None)
-            .await
-            .0,
-        200
-    );
+    assert_eq!(hub.get_as("/v1/snapshot", default_token).await.0, 200);
 
     let (owner_id, owner_token, owner_issued) =
         issue_credential(&hub, "owner", Some("ci bot")).await;
@@ -136,7 +131,7 @@ async fn readonly_credentials_read_every_global_view_and_are_refused_writes_and_
         "/v1/stats/usage".to_string(),
         "/metrics".to_string(),
     ] {
-        let (status, body) = hub.request("GET", &path, Some(&token), None, None).await;
+        let (status, body) = hub.get_as(&path, &token).await;
         assert_eq!(status, 200, "readonly GET {path}: {body}");
     }
     let response = reqwest::Client::new()
@@ -155,7 +150,7 @@ async fn readonly_credentials_read_every_global_view_and_are_refused_writes_and_
         "/v1/settings/security-trust",
         "/v1/settings/runtime",
     ] {
-        let (status, body) = hub.request("GET", path, Some(&token), None, None).await;
+        let (status, body) = hub.get_as(path, &token).await;
         assert_eq!(status, 403, "readonly GET {path}: {body}");
         assert_eq!(body["requiredTier"], "admin", "{path}: {body}");
         assert_eq!(body["currentTier"], "readonly", "{path}: {body}");
@@ -254,12 +249,7 @@ async fn owner_api_credential_coordinates_but_cannot_administer_or_act_as_a_work
     let message_id = format!("msg_{}", "0".repeat(32));
 
     // Owner API credentials can read globally and coordinate ordinary objects.
-    assert_eq!(
-        hub.request("GET", "/v1/snapshot", Some(&token), None, None)
-            .await
-            .0,
-        200
-    );
+    assert_eq!(hub.get_as("/v1/snapshot", &token).await.0, 200);
     let (status, document) = hub
         .request(
             "PUT",

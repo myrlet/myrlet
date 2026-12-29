@@ -32,11 +32,59 @@ async fn rpc(
         .await
 }
 
+async fn approved_worker(hub: &Hub) -> (String, String) {
+    let (worker_id, credential) = hub.pair().await;
+    hub.approve(&worker_id).await;
+    (worker_id, credential)
+}
+
+async fn rotate_during_post(
+    hub: &Hub,
+    worker_id: &str,
+    old_credential: &str,
+    path: &str,
+    body: &str,
+) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let address = hub.base.strip_prefix("http://").unwrap();
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let headers = format!(
+        "POST {path} HTTP/1.1\r\n\
+         Host: {address}\r\n\
+         Authorization: Bearer {old_credential}\r\n\
+         Content-Type: application/json\r\n\
+         Expect: 100-continue\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(headers.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    const EXPECTED: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+    let mut interim = [0; EXPECTED.len()];
+    tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut interim))
+        .await
+        .expect("server never requested the body")
+        .unwrap();
+    assert_eq!(&interim, EXPECTED);
+
+    let rotated = hub
+        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
+        .await;
+    assert_eq!(rotated.0, 200, "{}", rotated.1);
+
+    stream.write_all(body.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
 #[tokio::test]
 async fn claim_next_claims_highest_priority_and_replays_the_active_slot() {
     let hub = start().await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (_, credential) = approved_worker(&hub).await;
 
     let low = hub
         .post_admin(
@@ -119,8 +167,7 @@ async fn claim_next_claims_highest_priority_and_replays_the_active_slot() {
 #[tokio::test]
 async fn claim_with_omitted_task_id_is_next_and_explicit_claim_stays_compatible() {
     let hub = start().await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (_, credential) = approved_worker(&hub).await;
     let task_id = queued_task(&hub, "direct", "Direct claim").await;
 
     // Omitting taskId on /v1/worker/claim takes the claim-next path.
@@ -155,8 +202,7 @@ async fn claim_with_omitted_task_id_is_next_and_explicit_claim_stays_compatible(
 #[tokio::test]
 async fn direct_worker_http_lifecycle_completes_without_a_connection_token() {
     let hub = start().await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (_, credential) = approved_worker(&hub).await;
     let task_id = queued_task(&hub, "pull-hub", "Pull lifecycle").await;
 
     let claimed = hub
@@ -266,8 +312,7 @@ async fn direct_worker_http_lifecycle_completes_without_a_connection_token() {
 #[tokio::test]
 async fn worker_mcp_tools_complete_a_lifecycle_and_respect_credential_boundaries() {
     let hub = start_mcp(McpMode::Full).await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (_, credential) = approved_worker(&hub).await;
     let task_id = queued_task(&hub, "pull-mcp", "Pull MCP").await;
 
     let (status, listed) = rpc(&hub, &credential, 1, "tools/list", None).await;
@@ -411,8 +456,7 @@ async fn worker_mcp_tools_complete_a_lifecycle_and_respect_credential_boundaries
 #[tokio::test]
 async fn worker_mcp_tools_are_hidden_in_read_only_mode() {
     let hub = start_mcp(McpMode::ReadOnly).await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (_, credential) = approved_worker(&hub).await;
     let listed = rpc(&hub, &credential, 1, "tools/list", None).await;
     assert_eq!(listed.0, 200);
     assert_eq!(listed.1["result"]["tools"], json!([]));
@@ -463,8 +507,7 @@ fn mcp_tool_text(reply: &Value) -> Value {
 #[tokio::test]
 async fn worker_mcp_claim_and_settle_retries_are_idempotent() {
     let hub = start_mcp(McpMode::Full).await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (_, credential) = approved_worker(&hub).await;
 
     for (key, title, outcome) in [
         ("idle-retry", "Idle retry", "idle"),
@@ -561,11 +604,8 @@ async fn worker_mcp_claim_and_settle_retries_are_idempotent() {
 
 #[tokio::test]
 async fn a_rotated_credential_cannot_commit_an_in_flight_direct_worker_write() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
     let hub = start().await;
-    let (worker_id, old_credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (worker_id, old_credential) = approved_worker(&hub).await;
     let task_id = queued_task(&hub, "rotate-in-flight", "Rotate in flight").await;
     let claim = json!({"taskId": task_id, "slotId": "slot-1"}).to_string();
     let claimed = hub
@@ -602,30 +642,14 @@ async fn a_rotated_credential_cannot_commit_an_in_flight_direct_worker_write() {
         "progress": [{"index": 1, "title": "Held body", "status": "done", "estimateMin": 1}]
     })
     .to_string();
-    let address = hub.base.strip_prefix("http://").unwrap().to_owned();
-    let mut stream = tokio::net::TcpStream::connect(&address).await.unwrap();
-    let headers = format!(
-        "POST /v1/worker/tasks/{task_id}/progress HTTP/1.1\r\n\
-         Host: {address}\r\n\
-         Authorization: Bearer {old_credential}\r\n\
-         Content-Type: application/json\r\n\
-         Content-Length: {}\r\n\
-         Connection: close\r\n\r\n",
-        progress.len()
-    );
-    stream.write_all(headers.as_bytes()).await.unwrap();
-    stream.flush().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
-
-    let rotated = hub
-        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
-        .await;
-    assert_eq!(rotated.0, 200, "{}", rotated.1);
-
-    stream.write_all(progress.as_bytes()).await.unwrap();
-    stream.flush().await.unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await.unwrap();
+    let response = rotate_during_post(
+        &hub,
+        &worker_id,
+        &old_credential,
+        &format!("/v1/worker/tasks/{task_id}/progress"),
+        &progress,
+    )
+    .await;
     assert!(
         response.starts_with("HTTP/1.1 401"),
         "rotated credential must be rejected: {response}"
@@ -643,39 +667,13 @@ async fn a_rotated_credential_cannot_commit_an_in_flight_direct_worker_write() {
 
 #[tokio::test]
 async fn a_rotated_credential_cannot_use_an_in_flight_remote_mcp_request() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
     let hub = start_mcp(McpMode::Full).await;
-    let (worker_id, old_credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (worker_id, old_credential) = approved_worker(&hub).await;
 
     // Authenticate the old Worker credential, then hold the JSON-RPC body until after
     // Admin rotation. The post-body credential recheck must still reject it with 401.
     let body = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
-    let address = hub.base.strip_prefix("http://").unwrap().to_owned();
-    let mut stream = tokio::net::TcpStream::connect(&address).await.unwrap();
-    let headers = format!(
-        "POST /mcp HTTP/1.1\r\n\
-         Host: {address}\r\n\
-         Authorization: Bearer {old_credential}\r\n\
-         Content-Type: application/json\r\n\
-         Content-Length: {}\r\n\
-         Connection: close\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(headers.as_bytes()).await.unwrap();
-    stream.flush().await.unwrap();
-    tokio::time::sleep(Duration::from_millis(150)).await;
-
-    let rotated = hub
-        .post_admin(&format!("/v1/workers/{worker_id}/rotate"), None, None)
-        .await;
-    assert_eq!(rotated.0, 200, "{}", rotated.1);
-
-    stream.write_all(body.as_bytes()).await.unwrap();
-    stream.flush().await.unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).await.unwrap();
+    let response = rotate_during_post(&hub, &worker_id, &old_credential, "/mcp", &body).await;
     assert!(
         response.starts_with("HTTP/1.1 401"),
         "rotated credential must be rejected before MCP dispatch: {response}"
@@ -689,8 +687,7 @@ async fn a_rotated_credential_cannot_use_an_in_flight_remote_mcp_request() {
 #[tokio::test]
 async fn a_repaired_pending_worker_cannot_use_a_claim_over_http_until_approved() {
     let hub = start().await;
-    let (worker_id, credential) = hub.pair().await;
-    hub.approve(&worker_id).await;
+    let (worker_id, credential) = approved_worker(&hub).await;
     let task_id = queued_task(&hub, "repair-http", "Repair HTTP").await;
     let claimed = hub
         .request(
@@ -731,13 +728,7 @@ async fn a_repaired_pending_worker_cannot_use_a_claim_over_http_until_approved()
     assert_eq!(repaired, worker_id);
 
     let read = hub
-        .request(
-            "GET",
-            &format!("/v1/tasks/{task_id}"),
-            Some(&new_credential),
-            None,
-            None,
-        )
+        .get_as(&format!("/v1/tasks/{task_id}"), &new_credential)
         .await;
     assert_eq!(read.0, 404, "{}", read.1);
     let progress = json!({

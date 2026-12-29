@@ -39,9 +39,7 @@ async fn an_admin_can_list_and_revoke_another_cli_credential() {
         .delete_admin(&format!("/v1/admin/credentials/{other_id}"))
         .await;
     assert_eq!(revoked.0, 204, "{}", revoked.1);
-    let rejected = hub
-        .request("GET", "/v1/snapshot", Some(&other_token), None, None)
-        .await;
+    let rejected = hub.get_as("/v1/snapshot", &other_token).await;
     assert_eq!(rejected.0, 401, "{}", rejected.1);
     // The revoking credential still works.
     assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
@@ -226,7 +224,7 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
             .map(|response| response.status().as_u16())
     });
 
-    // Wait until the request owns the last slot, then let its blocking closure start.
+    // Wait until the request owns the last slot, which it moves into the blocking closure.
     let deadline = Instant::now() + Duration::from_secs(10);
     while hub.state().web_login_permits.available_permits() != 0 {
         assert!(
@@ -235,12 +233,11 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    tokio::time::sleep(Duration::from_millis(100)).await;
 
     // Dropping the request future must not free the slot while the detached blocking task
     // still derives. Under the old lifetime the permit dropped with this future.
     login.abort();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(login.await.unwrap_err().is_cancelled());
     assert_eq!(
         hub.state().web_login_permits.available_permits(),
         0,
@@ -559,12 +556,7 @@ async fn logging_out_one_web_session_closes_only_its_stream() {
 
 /// Submit one Admin Task, producing a committed global event, and return its id.
 async fn publish_task(hub: &Hub, key: &str) -> String {
-    let definition = json!({ "title": key, "prompt": "p" }).to_string();
-    let created = hub
-        .post_admin("/v1/tasks", Some(key), Some(&definition))
-        .await;
-    assert_eq!(created.0, 201, "{}", created.1);
-    created.1["task"]["id"].as_str().unwrap().to_string()
+    queued_task(hub, key, key).await
 }
 
 /// Provision the shared Web login credential as an operator-chosen passphrase.
@@ -778,12 +770,7 @@ async fn listing_devices_includes_issued_credentials_for_headless_revoke() {
         .delete_admin(&format!("/v1/admin/credentials/{credential_id}"))
         .await;
     assert_eq!(revoked.0, 204, "{}", revoked.1);
-    assert_eq!(
-        hub.request("GET", "/v1/snapshot", Some(&token), None, None)
-            .await
-            .0,
-        401
-    );
+    assert_eq!(hub.get_as("/v1/snapshot", &token).await.0, 401);
 }
 
 #[tokio::test]
@@ -800,9 +787,7 @@ async fn a_revoked_credential_is_rejected_before_any_new_stream_opens() {
     publish_task(&hub, "after-revoke").await;
 
     // The revoked credential cannot open a new stream, replay included.
-    let denied = hub
-        .request("GET", "/v1/events", Some(&token), None, None)
-        .await;
+    let denied = hub.get_as("/v1/events", &token).await;
     assert_eq!(denied.0, 401, "{}", denied.1);
 }
 
@@ -843,9 +828,7 @@ async fn the_first_remote_admin_can_be_issued_through_web_admin_with_the_ui_disa
         .unwrap();
     assert!(reply.ok, "{reply:?}");
     let issued = reply.admin_credential.clone().expect("issued credential");
-    let snapshot = hub
-        .request("GET", "/v1/snapshot", Some(&issued.credential), None, None)
-        .await;
+    let snapshot = hub.get_as("/v1/snapshot", &issued.credential).await;
     assert_eq!(snapshot.0, 200, "{}", snapshot.1);
     // The secret is returned once and never listed.
     let (status, listed) = hub.get_admin("/v1/admin/credentials").await;
@@ -875,16 +858,6 @@ async fn the_first_remote_admin_can_be_issued_through_web_admin_with_the_ui_disa
         .delete_admin(&format!("/v1/admin/credentials/{}", issued.credential_id))
         .await;
     assert_eq!(revoked.0, 204, "{}", revoked.1);
-    assert_eq!(
-        hub.request("GET", "/v1/snapshot", Some(&issued.credential), None, None)
-            .await
-            .0,
-        401
-    );
-    assert_eq!(
-        hub.request("GET", "/v1/snapshot", Some(second), None, None)
-            .await
-            .0,
-        200
-    );
+    assert_eq!(hub.get_as("/v1/snapshot", &issued.credential).await.0, 401);
+    assert_eq!(hub.get_as("/v1/snapshot", second).await.0, 200);
 }

@@ -21,13 +21,9 @@ async fn role_crud_enforces_auth_and_validates_references() {
 
     // A worker-tier principal cannot read or write Roles, and tier checks happen before
     // malformed-path or existence responses.
-    let worker_read = hub
-        .request("GET", "/v1/roles", Some(&credential), None, None)
-        .await;
+    let worker_read = hub.get_as("/v1/roles", &credential).await;
     assert_eq!(worker_read.0, 403, "{}", worker_read.1);
-    let worker_read_one = hub
-        .request("GET", "/v1/roles/missing", Some(&credential), None, None)
-        .await;
+    let worker_read_one = hub.get_as("/v1/roles/missing", &credential).await;
     assert_eq!(worker_read_one.0, 403, "{}", worker_read_one.1);
     let worker_write = put(&hub, "/v1/roles/reviewer", &credential, r#"{}"#).await;
     assert_eq!(worker_write.0, 403, "{}", worker_write.1);
@@ -109,16 +105,9 @@ async fn role_crud_enforces_auth_and_validates_references() {
 
     // Owner may read but not write.
     hub.set_tier(&worker_id, "owner").await;
-    let owner_list = hub
-        .request("GET", "/v1/roles", Some(&credential), None, None)
-        .await;
+    let owner_list = hub.get_as("/v1/roles", &credential).await;
     assert_eq!(owner_list.0, 200, "{}", owner_list.1);
-    assert_eq!(
-        hub.request("GET", "/v1/roles/reviewer", Some(&credential), None, None)
-            .await
-            .0,
-        200
-    );
+    assert_eq!(hub.get_as("/v1/roles/reviewer", &credential).await.0, 200);
     let owner_write = put(&hub, "/v1/roles/reviewer", &credential, r#"{}"#).await;
     assert_eq!(owner_write.0, 403, "{}", owner_write.1);
     assert_eq!(owner_write.1["requiredTier"], "admin");

@@ -12,25 +12,19 @@ async fn the_default_catalog_is_admin_writable_and_owner_readable() {
     assert_eq!(admin.1["spaces"][0]["id"], "general");
 
     // A pending Worker has no implicit general access and sees an empty catalog.
-    let pending_read = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let pending_read = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(pending_read.0, 200, "{}", pending_read.1);
     assert_eq!(pending_read.1["spaces"], json!([]));
 
     // An approved Worker discovers the shared general Space.
     hub.approve(&worker_id).await;
-    let worker_read = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let worker_read = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(worker_read.0, 200, "{}", worker_read.1);
     assert_eq!(worker_read.1["spaces"][0]["id"], "general");
 
     // An owner-tier principal may read but never write.
     hub.set_tier(&worker_id, "owner").await;
-    let owner_read = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let owner_read = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(owner_read.0, 200, "{}", owner_read.1);
     let owner_write = hub
         .request(
@@ -101,21 +95,11 @@ async fn admin_crud_validates_and_protects_entries() {
     assert_eq!(patched.0, 200, "{}", patched.1);
     assert_eq!(patched.1["name"], "Build Ops");
 
-    let protected = hub
-        .request(
-            "DELETE",
-            "/v1/spaces/general",
-            Some(common::ADMIN),
-            None,
-            None,
-        )
-        .await;
+    let protected = hub.delete_admin("/v1/spaces/general").await;
     assert_eq!(protected.0, 409);
     assert_eq!(protected.1["error"], "SpaceProtected");
 
-    let deleted = hub
-        .request("DELETE", "/v1/spaces/ops", Some(common::ADMIN), None, None)
-        .await;
+    let deleted = hub.delete_admin("/v1/spaces/ops").await;
     assert_eq!(deleted.0, 200, "{}", deleted.1);
     assert_eq!(deleted.1["removed"], true);
     assert_eq!(hub.get_admin("/v1/spaces/ops").await.0, 404);
@@ -136,9 +120,7 @@ async fn tasks_must_reference_an_existing_space_and_block_its_deletion() {
     assert_eq!(created.0, 201);
 
     assert_eq!(create_task(&hub, "good", "ops").await.0, 201);
-    let in_use = hub
-        .request("DELETE", "/v1/spaces/ops", Some(common::ADMIN), None, None)
-        .await;
+    let in_use = hub.delete_admin("/v1/spaces/ops").await;
     assert_eq!(in_use.0, 409);
     assert_eq!(in_use.1["error"], "SpaceInUse");
 
@@ -188,15 +170,11 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
     hub.approve(&worker_id).await;
 
     // General is visible to an approved Worker; another Space is concealed.
-    let spaces = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let spaces = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(spaces.0, 200, "{}", spaces.1);
     assert_eq!(spaces.1["spaces"].as_array().unwrap().len(), 1);
     assert_eq!(spaces.1["spaces"][0]["id"], "general");
-    let hidden = hub
-        .request("GET", "/v1/spaces/ops", Some(&credential), None, None)
-        .await;
+    let hidden = hub.get_as("/v1/spaces/ops", &credential).await;
     assert_eq!(hidden.0, 404, "{}", hidden.1);
 
     // Only Admin may grant, change, or revoke; Owner may inspect.
@@ -237,9 +215,7 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
     assert_eq!(repeated.1, created.1);
 
     // The Worker now discovers the Space and reads its catalog entry.
-    let spaces = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let spaces = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(spaces.0, 200, "{}", spaces.1);
     let ids: Vec<&str> = spaces.1["spaces"]
         .as_array()
@@ -248,34 +224,16 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
         .map(|space| space["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, vec!["general", "ops"]);
-    let opened = hub
-        .request("GET", "/v1/spaces/ops", Some(&credential), None, None)
-        .await;
+    let opened = hub.get_as("/v1/spaces/ops", &credential).await;
     assert_eq!(opened.0, 200, "{}", opened.1);
     assert_eq!(opened.1["name"], "Operations");
 
     // Workers cannot inspect grants; Owner can read the grant list.
-    let worker_list = hub
-        .request(
-            "GET",
-            "/v1/spaces/ops/grants",
-            Some(&credential),
-            None,
-            None,
-        )
-        .await;
+    let worker_list = hub.get_as("/v1/spaces/ops/grants", &credential).await;
     assert_eq!(worker_list.0, 403, "{}", worker_list.1);
     let (owner_id, owner_credential) = hub.pair().await;
     hub.set_tier(&owner_id, "owner").await;
-    let owner_list = hub
-        .request(
-            "GET",
-            "/v1/spaces/ops/grants",
-            Some(&owner_credential),
-            None,
-            None,
-        )
-        .await;
+    let owner_list = hub.get_as("/v1/spaces/ops/grants", &owner_credential).await;
     assert_eq!(owner_list.0, 200, "{}", owner_list.1);
     assert_eq!(owner_list.1["spaceId"], "ops");
     assert_eq!(owner_list.1["grants"][0]["workerId"], worker_id);
@@ -329,38 +287,18 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
 
     // Revocation removes visibility; an absent grant is `404`; general cannot be revoked.
     let revoked = hub
-        .request(
-            "DELETE",
-            &format!("/v1/spaces/ops/grants/{worker_id}"),
-            Some(ADMIN),
-            None,
-            None,
-        )
+        .delete_admin(&format!("/v1/spaces/ops/grants/{worker_id}"))
         .await;
     assert_eq!(revoked.0, 200, "{}", revoked.1);
     assert_eq!(revoked.1["removed"], true);
-    let hidden = hub
-        .request("GET", "/v1/spaces/ops", Some(&credential), None, None)
-        .await;
+    let hidden = hub.get_as("/v1/spaces/ops", &credential).await;
     assert_eq!(hidden.0, 404, "{}", hidden.1);
     let missing = hub
-        .request(
-            "DELETE",
-            &format!("/v1/spaces/ops/grants/{worker_id}"),
-            Some(ADMIN),
-            None,
-            None,
-        )
+        .delete_admin(&format!("/v1/spaces/ops/grants/{worker_id}"))
         .await;
     assert_eq!(missing.0, 404, "{}", missing.1);
     let general = hub
-        .request(
-            "DELETE",
-            "/v1/spaces/general/grants/0000000000000000",
-            Some(ADMIN),
-            None,
-            None,
-        )
+        .delete_admin("/v1/spaces/general/grants/0000000000000000")
         .await;
     assert_eq!(general.0, 400, "{}", general.1);
 }

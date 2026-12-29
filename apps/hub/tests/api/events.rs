@@ -105,9 +105,7 @@ async fn an_owner_opened_after_an_earlier_demotion_runs_until_it_is_demoted() {
     let (worker_id, credential) = hub.pair().await;
     hub.set_tier(&worker_id, "owner").await;
     hub.set_tier(&worker_id, "worker").await;
-    let denied = hub
-        .request("GET", "/v1/events", Some(&credential), None, None)
-        .await;
+    let denied = hub.get_as("/v1/events", &credential).await;
     assert_eq!(denied.0, 403, "{}", denied.1);
 
     // Re-promoted, it opens a stream that the next demotion still ends.
@@ -152,9 +150,7 @@ async fn a_worker_tier_credential_cannot_open_a_global_stream() {
     let hub = start().await;
     let (_, credential) = hub.pair().await;
     // A new pairing is `worker` tier: global event reads are forbidden.
-    let denied = hub
-        .request("GET", "/v1/events", Some(&credential), None, None)
-        .await;
+    let denied = hub.get_as("/v1/events", &credential).await;
     assert_eq!(denied.0, 403, "{}", denied.1);
     assert_eq!(denied.1["requiredTier"], "owner");
     assert_eq!(denied.1["currentTier"], "worker");

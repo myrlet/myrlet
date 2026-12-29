@@ -456,9 +456,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
     }
 
     // Worker Task discovery returns only readable Spaces; fleet reads stay Owner/Admin.
-    let listed = hub
-        .request("GET", "/v1/tasks", Some(&credential), None, None)
-        .await;
+    let listed = hub.get_as("/v1/tasks", &credential).await;
     assert_eq!(listed.0, 200, "{}", listed.1);
     let listed_ids: Vec<&str> = listed.1["tasks"]
         .as_array()
@@ -469,16 +467,12 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
     assert!(listed_ids.contains(&dependency.as_str()));
     assert!(!listed_ids.contains(&private_child.as_str()));
     assert_eq!(listed.1["totalTasks"], 5);
-    let spaces = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let spaces = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(spaces.0, 200, "{}", spaces.1);
     assert_eq!(spaces.1["spaces"].as_array().unwrap().len(), 1);
     assert_eq!(spaces.1["spaces"][0]["id"], "general");
     for path in ["/v1/workers", "/v1/snapshot", "/v1/stats"] {
-        let (status, body) = hub
-            .request("GET", path, Some(&credential), None, None)
-            .await;
+        let (status, body) = hub.get_as(path, &credential).await;
         assert_eq!(status, 403, "{path}: {body}");
         assert_eq!(body["error"], "Forbidden", "{path}: {body}");
         assert_eq!(body["requiredTier"], "owner", "{path}: {body}");
@@ -502,9 +496,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
         .await;
     assert_eq!(opened.0, 200, "{}", opened.1);
     assert_eq!(opened.1["task"]["id"], private_child);
-    let spaces = hub
-        .request("GET", "/v1/spaces", Some(&credential), None, None)
-        .await;
+    let spaces = hub.get_as("/v1/spaces", &credential).await;
     assert_eq!(spaces.1["spaces"].as_array().unwrap().len(), 2);
 
     // The readable Task's tree anchors to it with fixed bounds and filtered summaries.
@@ -528,13 +520,7 @@ async fn a_worker_reads_authorized_spaces_and_edges_never_bypass_them() {
 
     // Revoking the read grant conceals the restricted Task again.
     let revoked = hub
-        .request(
-            "DELETE",
-            &format!("/v1/spaces/private/grants/{worker_id}"),
-            Some(ADMIN),
-            None,
-            None,
-        )
+        .delete_admin(&format!("/v1/spaces/private/grants/{worker_id}"))
         .await;
     assert_eq!(revoked.0, 200, "{}", revoked.1);
     let hidden_again = hub

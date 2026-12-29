@@ -20,9 +20,7 @@ async fn authentication_precedes_body_parsing_and_separates_principals() {
     let (worker_id, credential) = hub.pair().await;
     // A worker-tier credential cannot enumerate the fleet, coordinate Tasks, or
     // administer Workers; each denial names the required and current tier.
-    let listed = hub
-        .request("GET", "/v1/workers", Some(&credential), None, None)
-        .await;
+    let listed = hub.get_as("/v1/workers", &credential).await;
     assert_eq!(listed.0, 403, "{}", listed.1);
     assert_eq!(listed.1["error"], "Forbidden");
     assert_eq!(listed.1["requiredTier"], "owner");
@@ -85,9 +83,7 @@ async fn owner_tier_reads_globally_and_coordinates_but_cannot_administer() {
         "/v1/snapshot".to_string(),
         "/v1/capabilities".to_string(),
     ] {
-        let (status, body) = hub
-            .request("GET", &path, Some(&credential), None, None)
-            .await;
+        let (status, body) = hub.get_as(&path, &credential).await;
         assert_eq!(status, 200, "an owner tier may read {path}: {body}");
     }
     // An owner-tier Worker coordinates any Task (Task owner assignment is coordination
@@ -178,12 +174,7 @@ async fn worker_tier_cannot_coordinate_tasks_or_read_worker_state() {
     }
     // A worker-tier credential cannot even list capabilities? It may: the list is open
     // to any authenticated tier, but adding one is Admin-only.
-    assert_eq!(
-        hub.request("GET", "/v1/capabilities", Some(&credential), None, None)
-            .await
-            .0,
-        200
-    );
+    assert_eq!(hub.get_as("/v1/capabilities", &credential).await.0, 200);
     let denied = hub
         .request(
             "POST",
@@ -253,17 +244,10 @@ async fn insufficient_credentials_are_distinguished_from_invalid_ones() {
         hub.request("GET", "/v1/snapshot", None, None, None).await.0,
         401
     );
-    assert_eq!(
-        hub.request("GET", "/v1/snapshot", Some("not-a-token"), None, None)
-            .await
-            .0,
-        401
-    );
+    assert_eq!(hub.get_as("/v1/snapshot", "not-a-token").await.0, 401);
     let (_, credential) = hub.pair().await;
     // A valid credential with the wrong tier is 403, not 401.
-    let forbidden = hub
-        .request("GET", "/v1/snapshot", Some(&credential), None, None)
-        .await;
+    let forbidden = hub.get_as("/v1/snapshot", &credential).await;
     assert_eq!(forbidden.0, 403, "{}", forbidden.1);
     assert_eq!(forbidden.1["requiredTier"], "owner");
     assert_eq!(forbidden.1["currentTier"], "worker");
@@ -290,9 +274,7 @@ async fn a_colliding_admin_token_never_authenticates_as_a_worker() {
         .unwrap();
 
     // Admin operations still work with that value.
-    let snapshot = hub
-        .request("GET", "/v1/snapshot", Some(COLLIDING_TOKEN), None, None)
-        .await;
+    let snapshot = hub.get_as("/v1/snapshot", COLLIDING_TOKEN).await;
     assert_eq!(snapshot.0, 200, "{}", snapshot.1);
     let task = hub
         .post_admin_with(
