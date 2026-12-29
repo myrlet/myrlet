@@ -14,6 +14,20 @@ use protocol::{SlotId, TaskId};
 
 use support::{eventually, temp_home, Report};
 
+const PROBE_CONCURRENCY_BOUND: usize = 4;
+const PROBE_TASKS: [&str; 10] = [
+    "2000000000000001",
+    "2000000000000002",
+    "2000000000000003",
+    "2000000000000004",
+    "2000000000000005",
+    "2000000000000006",
+    "2000000000000007",
+    "2000000000000008",
+    "2000000000000009",
+    "200000000000000A",
+];
+
 fn tasks_dir(home: &MyrletHome) -> PathBuf {
     home.worker_tasks_dir()
 }
@@ -444,6 +458,115 @@ async fn a_worker_offline_during_archival_receives_the_stamp_after_reconnecting(
     assert!(
         eventually(|| !dir.exists(), Duration::from_secs(10)).await,
         "the reconnected Worker reads the authoritative stamp and prunes"
+    );
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// Already-stamped Tasks prune without waiting for slow archive-stamp probes.
+#[tokio::test(flavor = "multi_thread")]
+async fn slow_archive_probes_do_not_delay_pruning_stamped_tasks() {
+    let hub = support::start_with_task_read_hold().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    let stamped = record(&home, "3000000000000001");
+    let stamped_dir = stamped.task_dir.clone();
+    let mut stamped = stamped;
+    stamped.mark_finish_acked();
+    stamped.group_observed_gone = true;
+    stamped.terminal_at_ms = Some(1);
+    stamped.archived_at_ms = Some(1);
+    store
+        .register_if_absent(stamped)
+        .expect("seed stamped Task");
+
+    let probing = record(&home, "3000000000000002");
+    let probing_dir = probing.task_dir.clone();
+    let mut probing = probing;
+    probing.mark_finish_acked();
+    probing.group_observed_gone = true;
+    probing.terminal_at_ms = Some(1);
+    store
+        .register_if_absent(probing)
+        .expect("seed probe-due Task");
+    drop(store);
+
+    let (worker, shutdown) = support::spawn_configured(&home);
+    assert!(
+        eventually(|| hub.task_read_attempts() > 0, Duration::from_secs(5)).await,
+        "the maintenance sweep started a Hub archive probe"
+    );
+    assert!(
+        eventually(|| !stamped_dir.exists(), Duration::from_secs(2)).await,
+        "a stamped Task is pruned while a slow archive probe remains held"
+    );
+    assert!(
+        probing_dir.exists(),
+        "an unstamped Task is retained while its probe is held"
+    );
+    hub.release_task_reads();
+    support::stop_worker(worker, shutdown).await;
+}
+
+/// One archive-probe sweep keeps at most the bounded number of Hub Task reads in flight.
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_stamp_probes_are_bounded() {
+    let hub = support::start_with_task_read_hold().await;
+    let (_directory, home) = temp_home();
+    write_private_file_atomic(
+        &home.worker_config(),
+        support::process_yaml(&hub.url, 1, &["sleep 5"]).as_bytes(),
+    )
+    .expect("config");
+
+    let store = TaskStore::open(tasks_dir(&home)).expect("store");
+    for task_id in PROBE_TASKS {
+        let mut task = record(&home, task_id);
+        task.mark_finish_acked();
+        task.group_observed_gone = true;
+        task.terminal_at_ms = Some(1);
+        store.register_if_absent(task).expect("seed probe-due Task");
+    }
+    drop(store);
+
+    let (worker, shutdown) = support::spawn_configured(&home);
+    assert!(
+        eventually(
+            || hub.task_read_attempts() >= PROBE_CONCURRENCY_BOUND,
+            Duration::from_secs(5),
+        )
+        .await,
+        "the maintenance sweep started archive probes"
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        hub.task_read_attempts(),
+        PROBE_CONCURRENCY_BOUND,
+        "only the bounded number of archive probes may be in flight"
+    );
+    assert_eq!(
+        hub.task_read_peak(),
+        PROBE_CONCURRENCY_BOUND,
+        "peak concurrent archive probes stays at the bound"
+    );
+
+    hub.release_task_reads();
+    assert!(
+        eventually(
+            || hub.task_read_attempts() == PROBE_TASKS.len(),
+            Duration::from_secs(10),
+        )
+        .await,
+        "every pending archive probe completes after release"
+    );
+    assert!(
+        hub.task_read_peak() <= PROBE_CONCURRENCY_BOUND,
+        "no later probe batch exceeds the bound"
     );
     support::stop_worker(worker, shutdown).await;
 }

@@ -19,6 +19,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures::StreamExt;
 use protocol::TaskId;
 
 use super::blocking;
@@ -26,6 +27,10 @@ use super::RuntimeCore;
 
 /// Maintenance tick: a scan never competes with reporting for the same Task.
 pub(super) const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
+/// Bound how many archive-stamp probes can wait on the Hub at once.
+const ARCHIVE_PROBE_CONCURRENCY: usize = 4;
+/// Bound one archive-stamp probe sweep so slow Hub reads cannot hold maintenance open.
+const ARCHIVE_PROBE_SWEEP_DEADLINE: Duration = Duration::from_secs(30);
 
 impl RuntimeCore {
     /// Periodically learn archive stamps and clean up expired Task directories.
@@ -37,6 +42,9 @@ impl RuntimeCore {
             if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
                 continue;
             }
+            // Already-stamped Tasks never wait on Hub probes. Repeat after probing so a stamp
+            // learned in this sweep can make its expired Task eligible immediately.
+            self.prune_settled().await;
             self.sync_archived_state().await;
             self.prune_settled().await;
         }
@@ -49,37 +57,58 @@ impl RuntimeCore {
     /// gate never decides cleanup; `prune_settled` uses only the persisted Hub stamp.
     async fn sync_archived_state(&self) {
         let now_ms = crate::now_ms();
-        for view in self.store.maintenance_views(now_ms) {
-            if !view.settled || !view.archive_settled || !view.archive_probe_due {
-                continue;
-            }
-            match self.reporter.get_task(&view.task_id).await {
-                Ok(Some(task)) => {
-                    let Some(archived_at_ms) = task.archived_at_ms else {
-                        continue;
-                    };
-                    if let Err(error) = blocking::update_record(
-                        Arc::clone(&self.store),
-                        view.task_id.clone(),
-                        move |record| record.archived_at_ms = Some(archived_at_ms),
-                    )
-                    .await
-                    {
-                        tracing::warn!(
-                            task = %view.task_id,
-                            %error,
-                            "Hub archive stamp was not saved"
-                        );
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::debug!(
-                        task = %view.task_id,
+        let probes = self
+            .store
+            .maintenance_views(now_ms)
+            .into_iter()
+            .filter(|view| view.settled && view.archive_settled && view.archive_probe_due)
+            .map(|view| view.task_id)
+            .collect::<Vec<_>>();
+        if probes.is_empty() {
+            return;
+        }
+        let sweep = futures::stream::iter(probes)
+            .for_each_concurrent(ARCHIVE_PROBE_CONCURRENCY, |task_id| {
+                self.sync_archived_task(task_id)
+            });
+        if tokio::time::timeout(ARCHIVE_PROBE_SWEEP_DEADLINE, sweep)
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                deadline_s = ARCHIVE_PROBE_SWEEP_DEADLINE.as_secs(),
+                "archive probe sweep reached its deadline; remaining probes retry next sweep"
+            );
+        }
+    }
+
+    async fn sync_archived_task(&self, task_id: TaskId) {
+        match self.reporter.get_task(&task_id).await {
+            Ok(Some(task)) => {
+                let Some(archived_at_ms) = task.archived_at_ms else {
+                    return;
+                };
+                if let Err(error) = blocking::update_record(
+                    Arc::clone(&self.store),
+                    task_id.clone(),
+                    move |record| record.archived_at_ms = Some(archived_at_ms),
+                )
+                .await
+                {
+                    tracing::warn!(
+                        task = %task_id,
                         %error,
-                        "Hub archive stamp is not available yet; cleanup stays deferred"
+                        "Hub archive stamp was not saved"
                     );
                 }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::debug!(
+                    task = %task_id,
+                    %error,
+                    "Hub archive stamp is not available yet; cleanup stays deferred"
+                );
             }
         }
     }
