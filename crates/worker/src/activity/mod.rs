@@ -141,7 +141,10 @@ pub struct ActivityParser {
 
 impl ActivityParser {
     pub fn new(kind: HarnessKind) -> Self {
-        Self::from_facts(kind, RunFacts::default(), false)
+        Self {
+            facts: RunFacts::default(),
+            inner: parser_for(kind),
+        }
     }
 
     /// A parser resuming from persisted run facts after a Worker restart.
@@ -158,11 +161,15 @@ impl ActivityParser {
     /// Restore persisted parser phase in addition to the run facts. Currently only ACP
     /// carries phase (load-replay gate and bounded stream identity); other Harnesses ignore it.
     pub fn restored_with(kind: HarnessKind, facts: RunFacts, state: Option<&Value>) -> Self {
-        let mut parser = Self::from_facts(kind, facts, true);
-        if let (Inner::Acp(inner), Some(state)) = (&mut parser.inner, state) {
-            inner.restore(state);
+        let mut inner = parser_for(kind);
+        match (&mut inner, state) {
+            (Inner::Codex(parser), _) => {
+                parser.restore(facts.turn_id.as_deref(), facts.end_outcome.is_none());
+            }
+            (Inner::Acp(parser), Some(state)) => parser.restore(state),
+            _ => {}
         }
-        parser
+        Self { facts, inner }
     }
 
     /// Parser phase to persist in the Activity checkpoint, when the parser needs it.
@@ -171,21 +178,6 @@ impl ActivityParser {
             Inner::Acp(inner) => Some(inner.snapshot()),
             _ => None,
         }
-    }
-
-    fn from_facts(kind: HarnessKind, facts: RunFacts, restored: bool) -> Self {
-        let mut parser = Self {
-            facts,
-            inner: parser_for(kind),
-        };
-        if restored {
-            let current_turn = parser.facts.turn_id.clone();
-            let active = parser.facts.end_outcome.is_none();
-            if let Inner::Codex(inner) = &mut parser.inner {
-                inner.restore(current_turn.as_deref(), active);
-            }
-        }
-        parser
     }
 
     /// Parse one line. Unparsable or non-object lines produce nothing and never panic.

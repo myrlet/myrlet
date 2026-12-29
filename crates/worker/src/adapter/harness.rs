@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use protocol::{CancelState, ControlAnswer, ExecutionRef, TaskControlPayload, TaskId};
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{Receiver, Sender};
 
 use super::runner::ProcessRunner;
 use super::{
@@ -110,6 +110,12 @@ fn should_report_start_failure(
     ended_received || (terminated && start_failure)
 }
 
+async fn forward_exit(mut exit_rx: Receiver<HandlingEnded>, on_exit: Sender<HandlingEnded>) {
+    if let Some(ended) = exit_rx.recv().await {
+        let _ = on_exit.send(ended).await;
+    }
+}
+
 #[async_trait]
 impl ExecutorAdapter for HarnessCliAdapter {
     async fn submit(
@@ -162,11 +168,7 @@ impl ExecutorAdapter for HarnessCliAdapter {
             }
             // Cancellation could not prove the group gone: keep watching through the
             // Runner's exit callback so the Slot stays occupied until termination is real.
-            tokio::spawn(async move {
-                if let Some(ended) = exit_rx.recv().await {
-                    let _ = on_exit.send(ended).await;
-                }
-            });
+            tokio::spawn(forward_exit(exit_rx, on_exit));
             return Ok(execution_ref);
         };
         let (opened, driver) = self.sessions.start(NativeLaunch {
@@ -204,57 +206,24 @@ impl ExecutorAdapter for HarnessCliAdapter {
                 // The process was spawned and may have ended, or the Session open itself was
                 // explicitly refused/unanswered/undelivered. The Runner watcher is the
                 // authority for natural-exit reason/status when it is available.
-                let ended = tokio::time::timeout(Duration::from_secs(5), exit_rx.recv()).await;
+                let ended = tokio::time::timeout(Duration::from_secs(5), exit_rx.recv())
+                    .await
+                    .unwrap_or_default();
                 let _ = driver.await;
-                let ended = ended.unwrap_or_default();
                 if should_report_start_failure(terminated, start_failure, ended.is_some()) {
-                    match ended {
-                        Some(ended) => Err(self.start_error(
-                            diagnostic,
-                            ended.reason,
-                            ended.exit_success,
-                            start_failure,
-                        )),
-                        // Group already proven gone by the Runner cancellation, but no exit
-                        // event was delivered within the grace wait.
-                        None => Err(self.start_error(
-                            diagnostic,
-                            protocol::RoundEndReason::Cancelled,
-                            None,
-                            true,
-                        )),
-                    }
-                } else {
-                    // Cancellation was not confirmed and no exit callback arrived: keep the
-                    // execution tracked so its Slot stays occupied until the watcher proves
-                    // the group gone, instead of claiming a Finish on a possibly live group.
-                    tokio::spawn(async move {
-                        if let Some(ended) = exit_rx.recv().await {
-                            let _ = on_exit.send(ended).await;
-                        }
-                    });
-                    Ok(execution_ref)
+                    let (reason, success, failed) = match ended {
+                        Some(exit) => (exit.reason, exit.exit_success, start_failure),
+                        None => (protocol::RoundEndReason::Cancelled, None, true),
+                    };
+                    return Err(self.start_error(diagnostic, reason, success, failed));
                 }
-            }
-            Ok(Err(_)) => {
-                // The driver exited without reporting an open outcome; converge through the
-                // ordinary unconfirmed-end path instead of fabricating a classification.
-                tokio::spawn(async move {
-                    if let Some(ended) = exit_rx.recv().await {
-                        let _ = driver.await;
-                        let _ = on_exit.send(ended).await;
-                    }
-                });
-                Ok(execution_ref)
+                // An unconfirmed cancellation must keep the Slot until the watcher proves exit.
+                tokio::spawn(forward_exit(exit_rx, on_exit));
             }
             Err(_) => {
-                // The open exceeded the whole cumulative handshake budget. Only an explicit
-                // confirmed cancellation is a start failure; an unproven cancel stays tracked
-                // through the watcher so the Slot is not freed while the group may still live.
-                let cancel = self.runner.cancel(&execution_ref).await;
-                if cancel == CancelState::Confirmed {
+                if self.runner.cancel(&execution_ref).await == CancelState::Confirmed {
                     let _ = driver.await;
-                    Err(self.start_error(
+                    return Err(self.start_error(
                         format!(
                             "native Session open did not complete within {} s",
                             OPEN_REPLY_MARGIN.as_secs()
@@ -262,28 +231,24 @@ impl ExecutorAdapter for HarnessCliAdapter {
                         protocol::RoundEndReason::Cancelled,
                         None,
                         true,
-                    ))
-                } else {
-                    tokio::spawn(async move {
-                        let _ = driver.await;
-                        if let Some(ended) = exit_rx.recv().await {
-                            let _ = on_exit.send(ended).await;
-                        }
-                    });
-                    Ok(execution_ref)
+                    ));
                 }
+                tokio::spawn(async move {
+                    let _ = driver.await;
+                    forward_exit(exit_rx, on_exit).await;
+                });
             }
-            // An ordinary confirmed open converges through the normal exit callback.
-            Ok(Ok(Opened::Ready)) | Ok(Ok(Opened::Failed { .. })) => {
+            // A lost open reply also needs the ordinary watcher and driver drain.
+            Ok(_) => {
                 tokio::spawn(async move {
                     if let Some(ended) = exit_rx.recv().await {
                         let _ = driver.await;
                         let _ = on_exit.send(ended).await;
                     }
                 });
-                Ok(execution_ref)
             }
         }
+        Ok(execution_ref)
     }
 
     async fn cancel(&self, execution_ref: &ExecutionRef) -> CancelState {
