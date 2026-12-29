@@ -153,8 +153,14 @@ fn empty_database_is_zero_safe() {
         protocol::RoundDurationPercentiles::default()
     );
     assert_eq!(stats.tokens.input_tokens, None);
+    assert_eq!(stats.tokens.output_tokens, None);
+    assert_eq!(stats.tokens.cache_read_tokens, None);
+    assert_eq!(stats.tokens.cache_write_tokens, None);
+    assert_eq!(stats.tokens.reasoning_tokens, None);
     assert_eq!(stats.tokens.cache_hit_rate, None, "no zero denominator");
     assert_eq!(stats.rounds.tool_duration_ms, None);
+    assert_eq!(stats.rounds.tool_call_count, None);
+    assert_eq!(stats.rounds.tool_error_count, None);
     assert_eq!(stats.rounds.tool_latency_share, None);
     assert_eq!(stats.rounds.tool_error_rate, None);
     assert!(stats.workers.is_empty());
@@ -312,6 +318,137 @@ fn space_and_since_filters_select_one_task_cohort() {
     assert_eq!(combined.tasks.total, 2);
     assert_eq!(combined.tasks.cancelled, 1);
     assert_eq!(combined.rounds.total, 1);
+
+    let empty_space = store::usage_stats::usage_stats(
+        &conn,
+        &UsageStatsQuery {
+            space_id: Some(SpaceId::new("quiet")),
+            since_ms: None,
+        },
+        T0,
+    )
+    .unwrap();
+    assert_eq!(empty_space.tasks, UsageTaskCounts::default());
+    assert_eq!(empty_space.rounds.total, 0);
+    assert_eq!(
+        empty_space.rounds.duration_ms,
+        RoundDurationPercentiles::default()
+    );
+    assert_eq!(empty_space.tokens, TokenTotals::default());
+    assert!(empty_space.workers.is_empty());
+
+    // One millisecond above T3's creation time excludes T3 while keeping the exact
+    // inclusive lower bound covered above.
+    let after_boundary = store::usage_stats::usage_stats(
+        &conn,
+        &UsageStatsQuery {
+            space_id: None,
+            since_ms: Some(T0 + 2_001),
+        },
+        T0,
+    )
+    .unwrap();
+    assert_eq!(
+        after_boundary.tasks,
+        UsageTaskCounts {
+            total: 2,
+            finished: 1,
+            failed: 0,
+            cancelled: 0,
+        }
+    );
+    assert_eq!(after_boundary.rounds.total, 0);
+    assert_eq!(
+        after_boundary.rounds.duration_ms,
+        RoundDurationPercentiles::default()
+    );
+    assert_eq!(after_boundary.tokens, TokenTotals::default());
+    assert_eq!(
+        after_boundary
+            .workers
+            .iter()
+            .map(|worker| (worker.worker_id.as_str(), worker.tasks))
+            .collect::<Vec<_>>(),
+        [(WORKER_B, 1)]
+    );
+}
+
+#[test]
+fn percentiles_use_nearest_rank_over_settled_rounds_only() {
+    let conn = in_memory_connection().unwrap();
+    insert_task(&conn, "T000000000000020", "general", Some("running"), T0);
+
+    // Sorted durations are 1, 2, 4, ..., 524288 ms. Nearest-rank p50 is 512 and p90 is
+    // 131072; linear interpolation would instead produce 768 and 152043.5.
+    let exponents = [
+        16, 2, 9, 19, 5, 12, 0, 18, 7, 14, 3, 10, 1, 6, 13, 4, 11, 8, 17, 15,
+    ];
+    for (index, exponent) in exponents.iter().enumerate() {
+        let started = T0 + (index as i64 + 1) * 1_000_000;
+        insert_round(
+            &conn,
+            "T000000000000020",
+            index as u32 + 1,
+            started,
+            Some(started + (1_u64 << exponent) as i64),
+            None,
+        );
+    }
+    insert_round(
+        &conn,
+        "T000000000000020",
+        21,
+        T0 + 21 * 1_000_000,
+        None,
+        None,
+    );
+
+    let stats = store::usage_stats::usage_stats(&conn, &UsageStatsQuery::default(), T0).unwrap();
+    assert_eq!(stats.tasks.total, 1);
+    assert_eq!(stats.tasks.finished, 0);
+    assert_eq!(stats.rounds.total, 21, "open Rounds still count in total");
+    assert_eq!(
+        stats.rounds.duration_ms,
+        RoundDurationPercentiles {
+            median: Some(512),
+            p90: Some(131_072),
+            max: Some(524_288),
+        }
+    );
+    assert_eq!(stats.tokens, TokenTotals::default());
+}
+
+#[test]
+fn missing_token_fields_stay_null_while_observed_zeroes_stay_concrete() {
+    let conn = in_memory_connection().unwrap();
+    insert_task(&conn, "T000000000000030", "general", Some("finished"), T0);
+    insert_round(
+        &conn,
+        "T000000000000030",
+        1,
+        T0 + 10,
+        Some(T0 + 20),
+        Some([None, Some(4), Some(0), None, None]),
+    );
+    insert_round(
+        &conn,
+        "T000000000000030",
+        2,
+        T0 + 30,
+        Some(T0 + 40),
+        Some([None, None, None, Some(0), None]),
+    );
+
+    let stats = store::usage_stats::usage_stats(&conn, &UsageStatsQuery::default(), T0).unwrap();
+    assert_eq!(stats.tokens.input_tokens, None);
+    assert_eq!(stats.tokens.output_tokens, Some(4));
+    assert_eq!(stats.tokens.cache_read_tokens, Some(0));
+    assert_eq!(stats.tokens.cache_write_tokens, Some(0));
+    assert_eq!(stats.tokens.reasoning_tokens, None);
+    assert_eq!(
+        stats.tokens.cache_hit_rate, None,
+        "an unknown input total prevents a cache hit rate"
+    );
 }
 
 #[test]
