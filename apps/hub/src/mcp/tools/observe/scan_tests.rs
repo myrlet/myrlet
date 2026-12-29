@@ -9,12 +9,7 @@ use crate::state::{now_ms, HubState};
 
 #[tokio::test]
 async fn a_new_space_reports_its_first_mention_once_without_replaying_history() {
-    let home = tempfile::tempdir().unwrap();
-    let config = crate::config::HubConfig::load(Some(home.path())).unwrap();
-    let state = HubState::new(
-        config,
-        std::sync::Arc::new(store::HubStore::open_in_memory().unwrap()),
-    );
+    let (state, _home) = watch_state();
     let post = |space: &str| {
         crate::http::chat::create_space_message(
             &state,
@@ -206,6 +201,13 @@ async fn in_flight_multi_page_inbox_scan_keeps_the_tail_when_the_deadline_expire
     let mut watcher = AttentionWatcher::baseline(&state, None).await.unwrap();
     let ids = seed_attention_inbox(&state, MAX_INBOX_LIMIT + 1).await;
     let decision = drive_attention_past_deadline(&mut watcher, &state, 1).await;
+    let cursor = protocol::InboxCursor::decode(decision.inbox_cursor.as_deref().unwrap()).unwrap();
+    assert_eq!(&cursor.id, ids.last().unwrap());
+    assert_eq!(decision.messages.len(), ids.len());
+    assert!(matches!(
+        watcher.step(&state).await.unwrap(),
+        AttentionStep::Idle
+    ));
     let got: HashSet<_> = decision
         .messages
         .iter()
@@ -251,6 +253,11 @@ async fn in_flight_multi_page_chat_scan_keeps_the_tail_when_the_deadline_expires
         ids.push(message.id);
     }
     let decision = drive_attention_past_deadline(&mut watcher, &state, 1).await;
+    assert!(decision.inbox_cursor.is_none());
+    assert_eq!(decision.chat_mentions.len(), ids.len());
+    assert!(chat_mentions_until_idle(&mut watcher, &state)
+        .await
+        .is_empty());
     let got: HashSet<_> = decision
         .chat_mentions
         .iter()
