@@ -152,27 +152,34 @@ async fn reasoning_text_and_display_summary_round_trip_and_upsert_by_seq() {
 }
 
 #[tokio::test]
-async fn activity_pages_are_ordered_and_truncated() {
-    let store = HubStore::open_in_memory().unwrap();
+async fn activity_pages_are_ordered_and_truncated() -> Result<(), StoreError> {
+    let store = HubStore::open_in_memory()?;
     let _ = enrolled(&store).await;
     let record = claimed(&store, definition("page"), "page").await;
     let items = (0..5).map(|seq| prompt(seq, "x")).collect();
     store
         .record_activity(worker(), record.id.clone(), activity(items), T0)
-        .await
-        .unwrap();
-    let page = store
-        .task_activity(record.id.clone(), None, 2)
-        .await
-        .unwrap();
+        .await?;
+    let empty = store.task_activity(record.id.clone(), None, 0).await?;
+    assert!(empty.items.is_empty());
+    assert!(empty.truncated);
+    assert_eq!(empty.next_seq, None);
+
+    let page = store.task_activity(record.id.clone(), None, 2).await?;
     assert_eq!(page.items.len(), 2);
     assert!(page.truncated);
     assert_eq!(page.next_seq, Some(1));
     let next = store
-        .task_activity(record.id, page.next_seq, 2)
-        .await
-        .unwrap();
+        .task_activity(record.id.clone(), page.next_seq, usize::MAX)
+        .await?;
     assert_eq!(next.items[0].seq, 2);
+    assert_eq!(next.items.len(), 3);
+    assert!(!next.truncated);
+    assert_eq!(next.next_seq, None);
+
+    let invalid = store.task_activity(record.id, Some(u64::MAX), 2).await;
+    assert!(matches!(invalid, Err(StoreError::InvalidInput(_))));
+    Ok(())
 }
 
 #[tokio::test]

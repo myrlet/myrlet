@@ -227,11 +227,18 @@ fn omitted_placeholder(item: &ActivityItem, original_payload_bytes: u64) -> Acti
 
 /// Reject a repeated `(task_id, seq)` whose stored optional Round attribution differs from
 /// the incoming item, without overwriting anything.
-fn check_existing_attribution(
+fn unreadable_item(error: serde_json::Error) -> StoreError {
+    StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
+}
+
+fn validate_item(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
+    item.validate_round_number().map_err(StoreError::invalid)?;
+    item.validate_received_at_ms()
+        .map_err(StoreError::invalid)?;
     let seq = stored_i64(item.seq, "sequence")?;
     if let Some(existing) = conn
         .query_row(
@@ -241,36 +248,30 @@ fn check_existing_attribution(
         )
         .optional()?
     {
-        let stored: ActivityItem = serde_json::from_str(&existing).map_err(|error| {
-            StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
-        })?;
+        let stored: ActivityItem = serde_json::from_str(&existing).map_err(unreadable_item)?;
         if stored.round_number != item.round_number {
             return Err(StoreError::invalid(
                 "activity roundNumber conflicts with the stored attribution",
             ));
         }
     }
-    Ok(())
+    Ok(seq)
 }
 
-/// Upsert one item by `(task_id, seq)`; returns whether the stored row changed.
+/// Upsert one validated item by `(task_id, seq)`; returns whether the stored row changed.
 ///
 /// Attribution is bound at first observation and immutable on upsert. The first insert also
 /// records the Hub receipt time; a conflict update never rewrites it, so an update, retry,
 /// replay, reconnection or restart sees the original receipt, and a historical NULL stays
 /// NULL. A replay with the same optional attribution replaces the payload; a different
 /// optional attribution or a Worker-supplied receipt is refused without overwriting.
-pub(crate) fn upsert_item(
+fn upsert_item(
     conn: &Connection,
     task_id: &TaskId,
     item: &ActivityItem,
+    seq: i64,
     received_at_ms: i64,
 ) -> Result<bool, StoreError> {
-    item.validate_round_number().map_err(StoreError::invalid)?;
-    item.validate_received_at_ms()
-        .map_err(StoreError::invalid)?;
-    check_existing_attribution(conn, task_id, item)?;
-    let seq = stored_i64(item.seq, "sequence")?;
     let payload = payload_json(item)?;
     let changed = conn.execute(
         "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json, received_at_ms) \
@@ -340,15 +341,12 @@ pub fn record_activity(
     for item in &request.items {
         // Validate every uploaded item even when it is omitted from persistence, so malformed
         // or forged fields are rejected consistently.
-        item.validate_round_number().map_err(StoreError::invalid)?;
-        item.validate_received_at_ms()
-            .map_err(StoreError::invalid)?;
-        check_existing_attribution(&tx, task_id, item)?;
+        let seq = validate_item(&tx, task_id, item)?;
         if item.data.is_plain_step_boundary() {
             continue;
         }
         stored += 1;
-        activity_changed |= upsert_item(&tx, task_id, item, now_ms)?;
+        activity_changed |= upsert_item(&tx, task_id, item, seq, now_ms)?;
     }
     let mut run_changed = false;
     if let Some(run) = &request.run {
@@ -387,42 +385,29 @@ pub fn read_activity(
     after: Option<u64>,
     limit: usize,
 ) -> Result<ActivityPage, StoreError> {
-    let fetch = limit.saturating_add(1);
-    let lower = after
-        .map(|seq| {
-            i64::try_from(seq).map_err(|_| StoreError::invalid("activity cursor out of range"))
-        })
-        .transpose()?
-        .unwrap_or(-1);
+    let lower = match after {
+        Some(seq) => {
+            i64::try_from(seq).map_err(|_| StoreError::invalid("activity cursor out of range"))?
+        }
+        None => -1,
+    };
+    let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
     let mut stmt = conn.prepare(
         "SELECT seq, received_at_ms, payload_json FROM task_activity \
          WHERE task_id = ?1 AND seq > ?2 \
          ORDER BY seq ASC LIMIT ?3",
     )?;
-    let rows = stmt.query_map(
-        params![
-            task_id.as_str(),
-            lower,
-            i64::try_from(fetch).unwrap_or(i64::MAX)
-        ],
-        |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, Option<i64>>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        },
-    )?;
+    let mut rows = stmt.query(params![task_id.as_str(), lower, fetch])?;
     let mut items = Vec::new();
     let mut bytes = 0;
     let mut truncated = false;
-    for row in rows {
-        let (seq, received_at_ms, payload) = row?;
+    while let Some(row) = rows.next()? {
+        let seq: i64 = row.get(0)?;
+        let received_at_ms = row.get(1)?;
+        let payload: String = row.get(2)?;
         let expected_seq = u64::try_from(seq)
             .map_err(|_| StoreError::corrupt("stored activity sequence is negative"))?;
-        let mut item: ActivityItem = serde_json::from_str(&payload).map_err(|error| {
-            StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
-        })?;
+        let mut item: ActivityItem = serde_json::from_str(&payload).map_err(unreadable_item)?;
         // The stored discriminator and the full payload must agree with the row.
         if item.seq != expected_seq {
             return Err(StoreError::corrupt(format!(
@@ -431,13 +416,7 @@ pub fn read_activity(
         }
         // The receipt lives in its own immutable column, never in the stored payload.
         item.received_at_ms = received_at_ms;
-        let encoded_len = serde_json::to_string(&item)
-            .map_err(|error| {
-                StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
-            })?
-            .len()
-            + 1;
-        bytes += encoded_len;
+        bytes += serde_json::to_string(&item).map_err(unreadable_item)?.len() + 1;
         if items.len() >= limit || (!items.is_empty() && bytes > protocol::MAX_REQUEST_BODY_BYTES) {
             truncated = true;
             break;
@@ -445,9 +424,7 @@ pub fn read_activity(
         items.push(item);
     }
     // `after` is exclusive, so the last delivered `seq` is the next page's cursor.
-    let next_seq = truncated
-        .then(|| items.last().map(|item| item.seq))
-        .flatten();
+    let next_seq = items.last().filter(|_| truncated).map(|item| item.seq);
     Ok(ActivityPage {
         task_id: task_id.clone(),
         items,
@@ -457,7 +434,7 @@ pub fn read_activity(
 }
 
 #[test]
-fn reasoning_preserves_summary_when_only_the_text_exceeds_the_budget() {
+fn reasoning_preserves_summary_when_only_the_text_exceeds_the_budget() -> Result<(), StoreError> {
     let mut item = ActivityItem::new(
         0,
         ActivityData::Reasoning(protocol::ReasoningData {
@@ -468,22 +445,24 @@ fn reasoning_preserves_summary_when_only_the_text_exceeds_the_budget() {
             estimated_tokens: None,
         }),
     );
-    let available = MAX_REASONING_PAYLOAD_BYTES - serialize_item(&item).unwrap().len();
+    let available = MAX_REASONING_PAYLOAD_BYTES - serialize_item(&item)?.len();
     let ActivityData::Reasoning(data) = &mut item.data else {
         unreachable!()
     };
     data.display_summary = Some("s".repeat(available));
-    let expected = serialize_item(&item).unwrap();
+    let expected = serialize_item(&item)?;
     assert_eq!(expected.len(), MAX_REASONING_PAYLOAD_BYTES);
     let ActivityData::Reasoning(data) = &mut item.data else {
         unreachable!()
     };
     data.text = Some("text".repeat(100));
-    assert_eq!(payload_json(&item).unwrap(), expected);
+    assert_eq!(payload_json(&item)?, expected);
+    Ok(())
 }
 
 #[test]
-fn oversized_tool_output_is_previewed_before_it_is_serialized() {
+fn oversized_tool_output_is_previewed_before_it_is_serialized(
+) -> Result<(), Box<dyn std::error::Error>> {
     let output = format!("HEAD{}TAIL", "x".repeat(80_000));
     let original_len = output.len() as u64;
     let item = ActivityItem::new(
@@ -501,23 +480,24 @@ fn oversized_tool_output_is_previewed_before_it_is_serialized() {
             original_bytes: None,
         }),
     );
-    let payload = payload_json(&item).unwrap();
+    let payload = payload_json(&item)?;
     assert!(payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES);
     assert!(!payload.contains(&"x".repeat(80_000)));
-    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    let stored: ActivityItem = serde_json::from_str(&payload)?;
     let ActivityData::ToolCall(data) = stored.data else {
         panic!("tool call");
     };
-    let preview = data.output.expect("preview");
+    let preview = data.output.ok_or("missing preview")?;
     assert!(preview.len() <= protocol::MAX_TOOL_OUTPUT_PREVIEW_BYTES);
     assert!(preview.starts_with("HEAD") && preview.ends_with("TAIL"));
     assert_eq!(preview.matches("[truncated ").count(), 1);
     assert_eq!(data.truncated, Some(true));
     assert_eq!(data.original_bytes, Some(original_len));
+    Ok(())
 }
 
 #[test]
-fn omitted_tool_call_keeps_the_original_encoded_size() {
+fn omitted_tool_call_keeps_the_original_encoded_size() -> Result<(), StoreError> {
     let output = format!("HEAD{}TAIL", "\u{1b}".repeat(80_000));
     let mut item = ActivityItem::new(
         5,
@@ -535,10 +515,10 @@ fn omitted_tool_call_keeps_the_original_encoded_size() {
         }),
     );
     item.round_number = Some(2);
-    let original_payload_bytes = serde_json::to_string(&item).unwrap().len() as u64;
-    let payload = payload_json(&item).unwrap();
+    let original_payload_bytes = serde_json::to_string(&item)?.len() as u64;
+    let payload = payload_json(&item)?;
     assert!(payload.len() <= MAX_TOOL_CALL_PAYLOAD_BYTES);
-    let stored: ActivityItem = serde_json::from_str(&payload).unwrap();
+    let stored: ActivityItem = serde_json::from_str(&payload)?;
     assert_eq!(
         stored.data,
         ActivityData::Omitted(protocol::OmittedData {
@@ -546,4 +526,5 @@ fn omitted_tool_call_keeps_the_original_encoded_size() {
         })
     );
     assert_eq!(stored.round_number, Some(2));
+    Ok(())
 }
