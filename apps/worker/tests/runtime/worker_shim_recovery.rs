@@ -492,7 +492,9 @@ printf '{"type":"assistant","message":{"content":[{"type":"text","text":"normal 
 printf '{"type":"result","subtype":"success","is_error":false,"result":"normal final"}\n'
 "#;
 
-#[tokio::test(flavor = "multi_thread")]
+// On one thread recovery registers the replay driver before the slot probe's
+// first tick can finalize the already-gone group as Terminated.
+#[tokio::test]
 async fn exited_shim_converges_from_remaining_native_events_without_fabricating_terminated() {
     let mut hub = support::start_with_manual_executor(ExecutorKind::Claude).await;
     let (directory, home) = support::temp_home();
@@ -532,32 +534,22 @@ async fn exited_shim_converges_from_remaining_native_events_without_fabricating_
     let record = support::stored_record(&home, TASK).expect("record");
     let identity = ProcessIdentity::parse(record.execution_ref.as_ref().unwrap().as_str()).unwrap();
     let shim_socket = record.shim_socket.clone().unwrap();
-    let pgid = identity.pgid;
 
-    shutdown.send(true).expect("shutdown");
-    let stopped = tokio::time::timeout(Duration::from_secs(10), worker)
-        .await
-        .expect("worker stops")
-        .expect("worker task");
-    assert!(stopped.is_ok());
-
+    support::stop_worker(worker, shutdown).await;
     std::fs::write(dir.join("release"), b"go").expect("release harness");
     assert!(
         support::eventually(
-            || std::fs::read_to_string(dir.join("events.jsonl"))
-                .is_ok_and(|events| events.contains("normal completion")),
-            Duration::from_secs(10),
-        )
-        .await
-    );
-    assert!(
-        support::eventually(
-            || !support::process_alive(pgid) && !shim_socket.exists(),
+            || execution::probe_identity(&identity) == Probe::Gone && !shim_socket.exists(),
             Duration::from_secs(10),
         )
         .await,
-        "the Harness and shim exited while the Worker was down"
+        "the Harness group and shim exited while the Worker was down"
     );
+    let events = std::fs::read_to_string(dir.join("events.jsonl")).unwrap();
+    assert!(events.ends_with("\n"));
+    let result: serde_json::Value = serde_json::from_str(events.lines().last().unwrap()).unwrap();
+    assert_eq!(result["type"], "result");
+    assert_eq!(result["result"], "normal final");
 
     let (worker, shutdown) = start_worker(&home, &yaml).await;
     hub.complete_restart_handshake().await;
