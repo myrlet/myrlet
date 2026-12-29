@@ -85,51 +85,36 @@ impl AcpParser {
             self.unknown_type(method, None, out);
             return;
         }
-        let Some(params) = obj.get("params").and_then(Value::as_object) else {
-            return;
-        };
-        let Some(session) = string_field(params, "sessionId") else {
-            return;
-        };
-        match facts.session_id.as_deref() {
-            Some(current) if current != session => return,
-            Some(_) => {}
-            None => return,
-        }
         if self.awaiting_load {
             // ACP `session/load` replays complete session history through `session/update`
             // before its response; that history is not this Round's Activity.
             return;
         }
-        let Some(update) = params.get("update").and_then(Value::as_object) else {
+        let Some((kind, update)) =
+            super::session_update(obj.get("params"), facts.session_id.as_deref())
+        else {
             return;
         };
-        let kind = string_field(update, "sessionUpdate").unwrap_or_default();
         match kind {
-            "agent_message_chunk" => {
+            "agent_message_chunk" | "agent_thought_chunk" => {
                 let Some(text) = update.get("content").and_then(block_text) else {
                     return;
                 };
                 self.open_turn(facts);
-                self.close_thought(out);
-                self.append_message(&text, kind, out);
+                if kind == "agent_message_chunk" {
+                    self.close_thought(out);
+                    self.append_message(text, kind, out);
+                } else {
+                    self.close_message(out);
+                    self.append_thought(text, kind, out);
+                }
             }
-            "agent_thought_chunk" => {
-                let Some(text) = update.get("content").and_then(block_text) else {
-                    return;
-                };
+            "tool_call" | "tool_call_update" => {
                 self.open_turn(facts);
-                self.close_message(out);
-                self.append_thought(&text, kind, out);
-            }
-            "tool_call" => {
-                self.open_turn(facts);
-                self.close_message(out);
-                self.close_thought(out);
-                self.tool_call(update, kind, timestamp, out);
-            }
-            "tool_call_update" => {
-                self.open_turn(facts);
+                if kind == "tool_call" {
+                    self.close_message(out);
+                    self.close_thought(out);
+                }
                 self.tool_call(update, kind, timestamp, out);
             }
             "plan"
@@ -137,10 +122,8 @@ impl AcpParser {
             | "current_mode_update"
             | "user_message_chunk"
             | "session_info_update"
-            | "usage_update"
-            | "_auth/status_update"
-            | "auth/status_update"
-            | "quota/status_update" => {}
+            | "usage_update" => {}
+            other if is_ignored_metadata_method(other) => {}
             other => self.unknown_type("session/update", Some(other), out),
         }
     }
@@ -329,14 +312,12 @@ fn outcome_token(outcome: RunEndOutcome) -> &'static str {
     }
 }
 
-fn block_text(block: &Value) -> Option<String> {
+fn block_text(block: &Value) -> Option<&str> {
     let block = block.as_object()?;
     if string_field(block, "type") != Some("text") {
         return None;
     }
-    string_field(block, "text")
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
+    string_field(block, "text").filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
@@ -344,6 +325,27 @@ mod tests {
     use super::tools::safe_input;
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn chunks_require_a_matching_session_and_nonempty_text() {
+        let mut parser = AcpParser::new();
+        let mut facts = RunFacts::default();
+        let mut out = Vec::new();
+        let chunk = |id: &str, text: &str| {
+            json!({"method":"session/update","params":{
+                "sessionId":id,"update":{"sessionUpdate":"agent_thought_chunk",
+                    "content":{"type":"text","text":text}}
+            }})
+        };
+        parser.push(&chunk("s", "early"), &mut facts, &mut out);
+        facts.session_id = Some("s".into());
+        parser.push(&chunk("other", "foreign"), &mut facts, &mut out);
+        parser.push(&chunk("s", ""), &mut facts, &mut out);
+        assert!(!parser.turn_open);
+        assert!(out.is_empty());
+        parser.push(&chunk("s", "thinking"), &mut facts, &mut out);
+        assert!(parser.turn_open);
+    }
 
     #[test]
     fn completed_tool_retains_only_its_terminal_id() {

@@ -19,15 +19,6 @@ mod output;
 
 use output::TurnText;
 
-/// The only `session/update` kinds that prove actual agent execution. Metadata updates
-/// (`available_commands_update`, `current_mode_update`, `plan`, ...) never open a Round.
-const EXECUTION_UPDATES: [&str; 4] = [
-    "agent_message_chunk",
-    "agent_thought_chunk",
-    "tool_call",
-    "tool_call_update",
-];
-
 #[derive(Debug, Default)]
 pub struct Codec {
     next_id: i64,
@@ -265,40 +256,27 @@ impl Codec {
         if method != "session/update" || !self.prompt_in_flight {
             return;
         }
-        let Some(params) = record.get("params").and_then(Value::as_object) else {
+        let Some((kind, update)) =
+            super::session_update(record.get("params"), self.session_id.as_deref())
+        else {
             return;
         };
-        let Some(incoming) = params.get("sessionId").and_then(Value::as_str) else {
-            return;
-        };
-        if self.session_id.as_deref() != Some(incoming) {
-            return;
-        }
-        let Some(update) = params.get("update").and_then(Value::as_object) else {
-            return;
-        };
-        let kind = update
-            .get("sessionUpdate")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !EXECUTION_UPDATES.contains(&kind) {
-            return;
-        }
-        if matches!(kind, "tool_call" | "tool_call_update") {
-            self.text.close_message_boundary();
-        }
-        if kind == "agent_message_chunk" {
-            if let Some(chunk) = update
-                .get("content")
-                .and_then(|content| content.get("text"))
-                .and_then(Value::as_str)
-            {
-                let message_id = update
-                    .get("messageId")
-                    .and_then(Value::as_str)
-                    .filter(|id| !id.trim().is_empty());
-                self.text.append_message(chunk, message_id);
+        match kind {
+            "tool_call" | "tool_call_update" => self.text.close_message_boundary(),
+            "agent_message_chunk" => {
+                if let Some(chunk) = update
+                    .get("content")
+                    .and_then(|content| text(content, "text"))
+                {
+                    let message_id = update
+                        .get("messageId")
+                        .and_then(Value::as_str)
+                        .filter(|id| !id.trim().is_empty());
+                    self.text.append_message(chunk, message_id);
+                }
             }
+            "agent_thought_chunk" => {}
+            _ => return, // Metadata never opens a Round.
         }
         if !self.turn_activity {
             self.turn_activity = true;
