@@ -261,6 +261,81 @@ async fn an_offline_claiming_worker_is_unavailable() {
 }
 
 #[tokio::test]
+async fn abrupt_peer_close_clears_live_presence_metrics_and_pending_control() {
+    let hub = start().await;
+    let (worker_id, _credential, mut socket, task_id) = claimed_policy(&hub, "manual").await;
+    let worker = WorkerId::new(worker_id.clone()).unwrap();
+
+    send_json(
+        &mut socket,
+        json!({
+            "kind": "worker.heartbeat",
+            "messageId": "msg_hb_cleanup",
+            "workerId": worker_id,
+            "sentAtMs": 1,
+            "payload": {
+                "liveTaskIds": [task_id],
+                "metrics": {
+                    "sampleSeq": 1,
+                    "sampledAtMs": 1_000,
+                    "intervalMs": 10_000,
+                    "scope": "container",
+                    "cpu": { "usageCores": 0.5 },
+                    "memory": { "usedBytes": 1024 },
+                    "disk": { "readBytesPerSecond": 0.0 }
+                }
+            }
+        }),
+    )
+    .await;
+    let ack = read_frame(&mut socket).await;
+    assert_eq!(ack["kind"], "hub.heartbeat_ack");
+
+    let task = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(task.1["task"]["workerOnline"], true);
+    assert_eq!(task.1["task"]["controlAvailable"], true);
+    let worker_view = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(worker_view.1["worker"]["online"], true);
+    assert_eq!(worker_view.1["worker"]["metrics"]["freshness"], "fresh");
+
+    // Relay one live control request, then close the transport without a WebSocket Close
+    // frame while the reply is still pending.
+    let request = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["taskId"], task_id);
+    assert_eq!(hub.state().control.pending_for(&worker), 1);
+    drop(socket);
+
+    let (status, body, _) = tokio::time::timeout(Duration::from_secs(5), request)
+        .await
+        .expect("the pending control request settles after the abrupt close")
+        .unwrap();
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["outcome"], "uncertain");
+    assert_eq!(body["reason"], "connectionChanged");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while hub.state().is_online(&worker) && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!hub.state().is_online(&worker));
+    assert!(hub.state().current_connection(&worker).is_none());
+    assert!(hub.state().live_controls().is_empty());
+    assert_eq!(hub.state().control.pending_for(&worker), 0);
+
+    let worker_view = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
+    assert_eq!(worker_view.1["worker"]["online"], false);
+    assert_eq!(
+        worker_view.1["worker"]["metrics"]["freshness"],
+        "neverReported"
+    );
+    assert!(worker_view.1["worker"]["metrics"]["latest"].is_null());
+    let task = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
+    assert_eq!(task.1["task"]["workerOnline"], false);
+    assert_eq!(task.1["task"]["controlAvailable"], false);
+}
+
+#[tokio::test]
 async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
     let hub = start().await;
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;

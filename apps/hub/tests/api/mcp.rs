@@ -118,9 +118,18 @@ fn sign(idp: &MockIdp, header: Value, claims: Value) -> String {
 }
 
 fn token(idp: &MockIdp, subject: &str, email: Option<&str>) -> String {
+    token_with_expiry(idp, subject, email, now_secs() + 300)
+}
+
+fn token_with_expiry(
+    idp: &MockIdp,
+    subject: &str,
+    email: Option<&str>,
+    expires_at_secs: u64,
+) -> String {
     let mut claims = json!({
         "iss": idp.base,
-        "exp": now_secs() + 300,
+        "exp": expires_at_secs,
         "aud": "myrlet-mcp",
         "sub": subject,
     });

@@ -436,6 +436,49 @@ async fn revoking_admin_credential_closes_mcp_stream() {
 }
 
 #[tokio::test]
+async fn an_expired_oauth_token_closes_the_mcp_stream_on_revalidation() {
+    let idp = mock_idp().await;
+    let hub = start_mcp(oauth_config(&idp.base, None, vec!["alice"], vec![])).await;
+    let expires_at = now_secs() + 3;
+    let bearer = token_with_expiry(&idp, "alice", None, expires_at);
+    let mut stream = open_mcp_sse(&hub, &bearer).await;
+
+    // Prove the stream is delivering while the token is still valid.
+    let (worker_id, _credential) = hub.pair().await;
+    let frame = stream
+        .next(Duration::from_secs(5))
+        .await
+        .expect("a live frame before expiry")
+        .expect("the stream stays open");
+    assert_eq!(frame["params"]["data"]["data"]["worker_id"], worker_id);
+
+    // JWT validation compares against wall-clock seconds, so wait through the token's exp.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while now_secs() < expires_at {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the short-lived test token did not expire in time"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    // A real trust-policy update emits an authority-affecting signal. Revalidation rejects
+    // the expired bearer and closes the stream without delivering anything further.
+    let updated = hub
+        .patch_admin(
+            "/v1/settings/runtime",
+            Some(r#"{"mcpOAuthAllowedSubjects":["alice","bob"]}"#),
+        )
+        .await;
+    assert_eq!(updated.0, 200, "{}", updated.1);
+    let frames = common::collect_until_end(&mut stream, Duration::from_secs(5)).await;
+    assert!(
+        frames.is_empty(),
+        "an expired OAuth stream must close without delivering later frames: {frames:?}"
+    );
+}
+
+#[tokio::test]
 async fn watch_attention_paginates_bursts_beyond_one_page_without_loss() {
     let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
     let (_worker_id, credential, _socket, _connection, task_id) =
