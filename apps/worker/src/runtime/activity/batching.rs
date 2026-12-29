@@ -8,26 +8,21 @@ const ACTIVITY_OBSERVATION_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 /// Room the envelope must leave for at least one item (a placeholder is far smaller).
 const MIN_ITEM_HEADROOM: usize = 4 * 1024;
 
-/// Append one parsed observation to the queue while it fits the bounded window. Returns
-/// `false` and leaves the queue unchanged when the observation as a whole would exceed it.
-pub(super) fn enqueue(queue: &mut Vec<ActivityItem>, items: Vec<ActivityItem>) -> bool {
-    let start = queue.len();
-    let mut bytes = queue.iter().map(|i| item_wire_len(i) + 1).sum::<usize>();
-    for item in items {
-        let size = item_wire_len(&item);
-        let item = if size > protocol::MAX_REQUEST_BODY_BYTES {
-            oversized_placeholder(&item, size)
-        } else {
-            item
-        };
-        bytes = bytes.saturating_add(item_wire_len(&item) + 1);
-        if bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES {
-            queue.truncate(start);
-            return false;
+/// Bound one observation in place. Reject the entire window if it cannot be queued.
+pub(super) fn bound_observation(mut items: Vec<ActivityItem>) -> Option<Vec<ActivityItem>> {
+    let mut bytes = 0usize;
+    for item in &mut items {
+        let mut size = item_wire_len(item);
+        if size > protocol::MAX_REQUEST_BODY_BYTES {
+            *item = oversized_placeholder(item, size);
+            size = item_wire_len(item);
         }
-        queue.push(item);
+        bytes = bytes.saturating_add(size + 1);
+        if bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES {
+            return None;
+        }
     }
-    true
+    Some(items)
 }
 
 /// Exact encoded size of the whole request with an empty `items` array.
@@ -96,8 +91,9 @@ pub(super) fn split_prefix(
     for (index, item) in items.iter().enumerate() {
         let separator = usize::from(!batch.is_empty());
         let size = item_wire_len(item);
-        if used.saturating_add(separator).saturating_add(size) <= max_bytes {
-            used = used.saturating_add(separator).saturating_add(size);
+        let next = used.saturating_add(separator).saturating_add(size);
+        if next <= max_bytes {
+            used = next;
             batch.push(item.clone());
             continue;
         }

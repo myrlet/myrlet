@@ -12,10 +12,8 @@ pub(super) const POLL_READ_LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Debug, Default)]
 pub(super) struct ReadChunk {
     pub(super) text: Option<String>,
-    /// Raw byte length of each complete line in `text`, including its trailing newline.
-    pub(super) line_lengths: Vec<u64>,
-    /// Byte offset the chunk's first line starts at.
-    pub(super) base: u64,
+    /// Absolute byte offsets just past each newline, before lossy UTF-8 decoding.
+    pub(super) line_ends: Vec<u64>,
     pub(super) more: bool,
     /// Byte offset just past an oversized record's newline, when one was scanned.
     pub(super) oversized_end: Option<u64>,
@@ -61,7 +59,6 @@ pub(super) fn read_new_lines(
             *offset = start + newline as u64 + 1;
             *oversized_scan = None;
             return Ok(ReadChunk {
-                base: *offset,
                 more: true,
                 oversized_end: Some(*offset),
                 ..ReadChunk::default()
@@ -69,28 +66,23 @@ pub(super) fn read_new_lines(
         }
         *oversized_scan = Some(start + bytes.len() as u64);
         return Ok(ReadChunk {
-            base: *offset,
             more: full,
             ..ReadChunk::default()
         });
     }
 
-    if let Some(newline) = bytes.iter().rposition(|byte| *byte == b'\n') {
-        let complete = &bytes[..=newline];
-        let base = start;
-        let mut line_lengths = Vec::new();
-        let mut line_start = 0usize;
-        for (index, byte) in complete.iter().enumerate() {
-            if *byte == b'\n' {
-                line_lengths.push((index - line_start + 1) as u64);
-                line_start = index + 1;
-            }
-        }
-        *offset += complete.len() as u64;
+    let line_ends: Vec<_> = bytes
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'\n')
+        .map(|(index, _)| start + index as u64 + 1)
+        .collect();
+    if let Some(&last) = line_ends.last() {
+        *offset = last;
+        let complete = &bytes[..(last - start) as usize];
         return Ok(ReadChunk {
             text: Some(String::from_utf8_lossy(complete).into_owned()),
-            line_lengths,
-            base,
+            line_ends,
             more: full,
             oversized_end: None,
         });
@@ -99,7 +91,6 @@ pub(super) fn read_new_lines(
         *oversized_scan = Some(start + bytes.len() as u64);
     }
     Ok(ReadChunk {
-        base: start,
         more: full,
         ..ReadChunk::default()
     })

@@ -98,18 +98,7 @@ pub struct TerminalCorrelation {
 impl ActivityCheckpoint {
     /// The checkpoint of a Task that has not uploaded anything yet.
     pub fn fresh() -> Self {
-        Self {
-            offset: 0,
-            next_seq: 0,
-            pending: Vec::new(),
-            terminal: Vec::new(),
-            facts: RunFacts::default(),
-            parser_state: None,
-            rounds: Vec::new(),
-            tool_metrics: Vec::new(),
-            incomplete_tool_rounds: Vec::new(),
-            tool_metrics_tracked: false,
-        }
+        Self::default()
     }
 }
 
