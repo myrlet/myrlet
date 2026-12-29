@@ -609,7 +609,12 @@ async fn delayed_artifact_409(
     hub.disconnect_worker();
     hub.expect_authorized().await;
     while hub.next_frame().await["kind"] != "worker.hello" {}
-    hub.send_welcome(5_000, 20_000);
+    // A short heartbeat interval plus a post-welcome heartbeat proves the Worker processed
+    // `hub.welcome` and installed session B before the held 409 is released. Without that
+    // ordering the delayed response can race ahead of the welcome and be classified against
+    // the superseded or absent session.
+    hub.send_welcome(100, 20_000);
+    while hub.next_frame().await["kind"] != "worker.heartbeat" {}
     assert_eq!(hub.connection_count(), 2, "A was replaced by B");
 
     gate.notify_one();
@@ -622,7 +627,7 @@ async fn delayed_artifact_409(
     );
     let artifact_id = reply.artifact_id.expect("artifact id");
 
-    match expected_outcome {
+    let expected_connections = match expected_outcome {
         DeliverableOutcome::Pending => {
             assert!(
                 support::eventually(
@@ -637,25 +642,22 @@ async fn delayed_artifact_409(
                 .await,
                 "the retained intent was not retried and confirmed under B"
             );
-            assert_eq!(
-                hub.artifact_connections(),
-                vec![Some("conn_stub".to_owned()), Some("conn_b".to_owned())],
-                "the stale response keeps the intent for B and retries exactly once"
-            );
+            vec![Some("conn_stub".to_owned()), Some("conn_b".to_owned())]
         }
         DeliverableOutcome::Rejected => {
             assert!(
                 stored(&home, task_id).deliverable_artifacts.is_empty(),
                 "a permanent conflict discards the local intent"
             );
-            assert_eq!(
-                hub.artifact_connections(),
-                vec![Some("conn_stub".to_owned())],
-                "a permanent 409 must not retry"
-            );
+            vec![Some("conn_stub".to_owned())]
         }
         DeliverableOutcome::Confirmed => unreachable!("a 409 cannot confirm"),
-    }
+    };
+    assert_eq!(
+        hub.artifact_connections(),
+        expected_connections,
+        "the stale response keeps the intent for B and retries exactly once; a permanent 409 must not retry"
+    );
 
     // More than two poll intervals: the stale case is settled after its B confirmation, and
     // the permanent cases have no intent left to retry. Neither may drop B.
@@ -669,6 +671,11 @@ async fn delayed_artifact_409(
         hub.artifact_attempts(),
         expected_attempts,
         "exact Artifact PUT count"
+    );
+    assert_eq!(
+        hub.artifact_connections(),
+        expected_connections,
+        "no Artifact PUT may appear on a superseded or wrong session after settle"
     );
     let staged = home
         .worker_tasks_dir()
