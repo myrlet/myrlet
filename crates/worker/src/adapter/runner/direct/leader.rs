@@ -232,7 +232,8 @@ mod tests {
     use super::{Duration, LeaderExit, TaskId};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_cancel_during_probe_only_observation_is_answered_promptly_unconfirmed() {
+    async fn a_cancel_during_probe_only_observation_is_answered_promptly_unconfirmed(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         use tokio::sync::oneshot;
 
         let mut command = tokio::process::Command::new("/bin/sh");
@@ -242,15 +243,15 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         command.process_group(0);
-        let mut child = command.spawn().expect("spawn group leader");
-        let pgid = child.id().expect("leader pid");
-        assert!(child.wait().await.expect("reap leader").success());
+        let mut child = command.spawn()?;
+        let pgid = child.id().ok_or("missing leader pid")?;
+        assert!(child.wait().await?.success());
         assert!(
             crate::process_group::group_alive(Some(pgid)),
             "the descendant keeps the group alive after the leader is reaped"
         );
 
-        let task_id = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
+        let task_id = TaskId::new("ABCDEFGHJKMNPQRS")?;
         let (request_tx, cancel_rx) = oneshot::channel();
         let (confirmed_tx, confirmed_rx) = oneshot::channel();
         let observer = tokio::spawn(async move {
@@ -274,10 +275,7 @@ mod tests {
 
         tokio::time::sleep(Duration::from_millis(50)).await;
         let _ = request_tx.send(());
-        let confirmed = tokio::time::timeout(Duration::from_secs(1), confirmed_rx)
-            .await
-            .expect("probe-only observation services cancel promptly")
-            .expect("cancel confirmation is sent");
+        let confirmed = tokio::time::timeout(Duration::from_secs(1), confirmed_rx).await??;
         assert!(
             !confirmed,
             "a reaped leader cannot enable a signal, so cancel is unconfirmed"
@@ -287,13 +285,11 @@ mod tests {
         unsafe {
             libc::kill(-(pgid as i32), libc::SIGKILL);
         }
-        let ended = tokio::time::timeout(Duration::from_secs(2), observer)
-            .await
-            .expect("observer finishes once the group disappears")
-            .expect("observer task joins");
+        let ended = tokio::time::timeout(Duration::from_secs(2), observer).await??;
         assert!(
             ended,
             "group disappearance completes probe-only observation"
         );
+        Ok(())
     }
 }

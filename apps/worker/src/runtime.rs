@@ -178,7 +178,6 @@ impl WorkerRuntime {
         critical.spawn(self.core.clone().run_exit_handler());
         critical.spawn(self.core.clone().run_report_loop());
         critical.spawn(self.core.clone().run_deliverables());
-        critical.spawn(self.core.clone().run_slot_probe());
         critical.spawn(self.core.clone().run_maintenance());
         critical.spawn(self.core.clone().run_archives());
         // Resource metrics have their own task and never join the Task report loop.
@@ -195,6 +194,9 @@ impl WorkerRuntime {
         let drain_signal = tokio::spawn(self.core.clone().watch_drain_signal());
         let reload_signal = tokio::spawn(self.core.clone().watch_reload_signal());
         Arc::clone(&self.core).recover().await;
+        // The first probe ticks immediately. Let recovery replay native settlements
+        // before a gone group can be checkpointed as terminated.
+        critical.spawn(self.core.clone().run_slot_probe());
         let mut control_finished = false;
         let result = tokio::select! {
             result = self.core.connect_loop(&mut shutdown) => result,
@@ -460,4 +462,79 @@ pub enum RuntimeError {
     CriticalTask(String),
     #[error("{0}")]
     Boundary(String),
+}
+
+#[cfg(all(test, unix))]
+#[tokio::test]
+async fn slot_probe_waits_for_startup_recovery() -> Result<(), Box<dyn std::error::Error>> {
+    use execution::LocalTaskRecord;
+    use protocol::{ExecutionRef, SlotId, TaskId, WorkerId};
+    use tokio::time::{sleep, timeout};
+
+    let directory = tempfile::tempdir()?;
+    let home = MyrletHome::resolve(Some(directory.path()))?;
+    ensure_private_dir(&home.worker_dir())?;
+    protocol::write_private_file_atomic(
+        &home.worker_config(),
+        b"hub: http://127.0.0.1:1\nslots: 2\nexecutors:\n  - kind: claude\n    path: /bin/sh\n",
+    )?;
+    let config = WorkerConfig::load(&home.worker_config())?;
+    let credentials = WorkerCredentials {
+        worker_id: WorkerId::new("0000000000000000")?,
+        credential: "test-worker-credential".to_owned(),
+    };
+    let tasks = home.worker_tasks_dir();
+    ensure_private_dir(&tasks)?;
+    let runtime = WorkerRuntime::new(home, config, credentials)?;
+    let store = &runtime.core.store;
+    let socket = directory.path().join("shim.sock");
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    let first = TaskId::new("0000000000000001")?;
+    let mut recovering = LocalTaskRecord::new(
+        first.clone(),
+        SlotId::new("slot-1"),
+        ExecutorKind::Claude,
+        tasks.join(first.as_str()),
+    );
+    recovering.execution_ref = Some(ExecutionRef::new("opaque"));
+    recovering.shim_pid = Some(1);
+    recovering.shim_socket = Some(socket);
+    ensure_private_dir(&recovering.task_dir)?;
+    store.register_if_absent(recovering)?;
+
+    // Hold the shim status reply so recovery cannot finish its first record.
+    let (shutdown, receiver) = watch::channel(false);
+    let run = runtime.run(receiver);
+    tokio::pin!(run);
+    let (stream, _) = tokio::select! {
+        result = &mut run => panic!("worker stopped during recovery: {result:?}"),
+        accepted = timeout(Duration::from_secs(5), listener.accept()) => accepted??,
+    };
+
+    // Add a gone group outside recovery's snapshot so only the slot probe can conclude it.
+    let id = TaskId::new("0000000000000002")?;
+    let mut gone = LocalTaskRecord::new(
+        id.clone(),
+        SlotId::new("slot-2"),
+        ExecutorKind::Claude,
+        tasks.join(id.as_str()),
+    );
+    gone.execution_ref = Some(ExecutionRef::new("pg:previous-boot:123:1"));
+    ensure_private_dir(&gone.task_dir)?;
+    store.register_if_absent(gone)?;
+    sleep(REPORT_POLL * 2).await;
+    assert!(store.pending_group_probe(&id).is_some());
+
+    drop(stream);
+    tokio::select! {
+        result = &mut run => panic!("worker stopped before probing: {result:?}"),
+        result = timeout(Duration::from_secs(5), async {
+            while store.pending_group_probe(&id).is_some() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        }) => result?,
+    }
+    shutdown.send(true)?;
+    timeout(Duration::from_secs(5), run).await??;
+    Ok(())
 }
