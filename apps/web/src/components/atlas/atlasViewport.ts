@@ -264,6 +264,23 @@ export const panBy = (view: AtlasView, dx: number, dy: number): AtlasView => ({
   panY: view.panY + dy,
 });
 
+type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
+
+/** Reveal the card when it fits, otherwise its focused control. All bounds are screen pixels. */
+export function focusPan(area: Box, card: Box, control: Box, map?: Box) {
+  const top = area.top + 8;
+  const bottom = area.bottom - 8;
+  const rect = card.bottom - card.top > bottom - top ? control : card;
+  const dx = Math.max(area.left + 8 - rect.left, Math.min(0, area.right - 8 - rect.right));
+  const dy = Math.max(top - rect.top, Math.min(0, bottom - rect.bottom));
+  if (map && rect.left + dx < map.right + 8 && rect.bottom + dy > map.top - 8) {
+    const beside = map.right + 8 - rect.left;
+    if (rect.right + beside <= area.right - 8) return { dx: beside, dy };
+    return { dx, dy: Math.max(top - rect.top, map.top - 8 - rect.bottom) };
+  }
+  return { dx, dy };
+}
+
 /**
  * Nudge a camera so at least a clearance-wide slice of the board stays on
  * screen. Used after a stage resize (for example an expanded History ledger)

@@ -1,3 +1,12 @@
+/* History shrinks the board, not the viewport. Scroll the overview without
+   shrinking its coordinate system or blocking drags beside it. */
+.atlas-cluster-left {
+  max-height: calc(100% - var(--dock-clear) - var(--dock-bottom) - var(--space-1));
+  pointer-events: none;
+}
+.atlas-cluster-row, .atlas-minimap-body { flex: none; }
+.atlas-minimap { overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
+
 .atlas-minimap-head {
   display: flex;
   align-items: center;
@@ -66,4 +75,3 @@
 .map-find :is(input, button) { min-height: var(--workbench-control-min); }
 .map-find button { font-size: var(--type-fact); color: var(--accent); }
 .map-find button:disabled { color: var(--text-muted); }
-.atlas-minimap:has(.map-find) { max-height: calc(100dvh - var(--dock-clear) - var(--dock-foot)); overflow-y: auto; }

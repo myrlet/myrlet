@@ -1,4 +1,4 @@
-.lane-claims { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--type-fact); white-space: nowrap; }
+.lane-claims { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); color: var(--text-secondary); font-size: var(--type-fact); white-space: nowrap; }
 .lane-claim-stat, .lane-ready-harnesses { display: inline-flex; align-items: center; gap: var(--space-1); }
 .lane-claim-stat[data-status="running"] { color: var(--status-running-fg); font-weight: 500; }
 .lane-claim-stat[data-status="idle"] { color: var(--status-idle-fg); }
@@ -67,6 +67,7 @@
 }
 @container lanes (max-width: 590px) {
   .worker-lane-header { grid-template-columns: minmax(0, 1fr); }
+  .lane-claims > :not(.lane-claim-stat) { flex-basis: 100%; }
   .lane-telemetry-group { grid-template-columns: 1fr; gap: var(--space-1); }
   .lane-sample { font-size: var(--type-meta); align-items: baseline; }
   .lane-sample time { margin-left: auto; flex-basis: auto; }

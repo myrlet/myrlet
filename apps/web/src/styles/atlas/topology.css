@@ -141,6 +141,7 @@
 }
 .atlas-stage .atlas-node:not([data-dimmed], [data-filtered]) { opacity: 1; }
 .atlas-stage .atlas-node[data-dimmed] { opacity: .34; }
+.atlas-stage .atlas-node[data-dimmed]:has(:focus-visible) { opacity: 1; transition: none; }
 .atlas-stage:not([data-tiled]) .atlas-node[data-density="expanded"] .triage-title { font-size: calc(17px / var(--atlas-zoom)); }
 .atlas-stage[data-low-zoom] :is(.atlas-group-title, .atlas-standalone-badge, .atlas-group-summary, .atlas-group-count) {
   font-size: calc(var(--type-meta) / max(.4, var(--atlas-zoom)));
@@ -193,6 +194,11 @@
   .atlas-pill-btn:not([aria-disabled]):active > svg { transform: scale(.97); }
 }
 @media (max-width: 640px) {
+  /* In a phone split the focused card may fit neither beside nor above the
+     map. Yield the space until focus leaves the canvas, preserving search. */
+  .workspace-root[data-history-open] .atlas-stage:has(:focus-visible) + .atlas-cluster-left .atlas-minimap {
+    display: none;
+  }
   .atlas-cluster-left { max-width: calc(100% - 2 * var(--space-2)); }
   .atlas-cluster-left .atlas-cluster-row { max-width: 100%; flex-wrap: wrap; gap: 0; padding-inline: var(--space-half); }
   .atlas-cluster-left .atlas-pill-btn { min-width: 44px; }
