@@ -120,27 +120,6 @@ pub(crate) fn readable_clause_with(
     )
 }
 
-/// The Spaces a Worker may read, id-ordered. Used by Space discovery.
-pub fn list_spaces_for_worker(
-    conn: &Connection,
-    worker_id: &WorkerId,
-) -> Result<Vec<SpaceId>, StoreError> {
-    let approved = is_approved(conn, worker_id)?;
-    let sql = format!(
-        "SELECT s.id FROM spaces s WHERE {} ORDER BY s.id ASC",
-        readable_clause("s.id")
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![approved, worker_id.as_str()], |row| {
-        row.get::<_, String>(0)
-    })?;
-    let mut spaces = Vec::new();
-    for row in rows {
-        spaces.push(SpaceId::new(row?));
-    }
-    Ok(spaces)
-}
-
 /// Worker IDs that hold at least `required` access on one Space.
 ///
 /// Used by the eligibility diagnostic and wakeup scan so they use the same grant boundary

@@ -1,5 +1,6 @@
 //! Private archive-file layout, atomic installation, and retention.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -199,7 +200,7 @@ pub(crate) fn cleanup_startup(conn: &Connection, root: &Path) -> Result<(), Stor
     if verify_private_dir(root).is_err() {
         return Ok(());
     }
-    let mut removed = false;
+    let mut candidates = Vec::new();
     for item in fs::read_dir(root)
         .map_err(|source| io_error(root, source))?
         .flatten()
@@ -214,15 +215,26 @@ pub(crate) fn cleanup_startup(conn: &Connection, root: &Path) -> Result<(), Stor
         if verify_private_file(&item.path()).is_err() {
             continue;
         }
-        let referenced = conn
-            .query_row(
-                "SELECT 1 FROM task_archives WHERE task_id=?1",
-                [task_id.as_str()],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !referenced && fs::remove_file(item.path()).is_ok() {
+        candidates.push((task_id, item.path()));
+    }
+    let mut referenced = HashSet::new();
+    for chunk in candidates.chunks(crate::reads::PARAM_CHUNK) {
+        let sql = format!(
+            "SELECT task_id FROM task_archives WHERE task_id IN ({})",
+            crate::reads::placeholders(chunk.len())
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|(task_id, _)| task_id.as_str())),
+            |row| row.get::<_, String>(0),
+        )?;
+        for row in rows {
+            referenced.insert(row?);
+        }
+    }
+    let mut removed = false;
+    for (task_id, path) in candidates {
+        if !referenced.contains(task_id.as_str()) && fs::remove_file(path).is_ok() {
             removed = true;
         }
     }
@@ -411,5 +423,48 @@ mod tests {
         assert_eq!(fs::read(&installed).unwrap(), bytes);
         let mode = fs::metadata(&installed).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[test]
+    fn startup_cleanup_checks_metadata_once_for_multiple_files() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let root_dir = tempfile::tempdir().unwrap();
+        let root = root_dir.path().join("archives");
+        protocol::ensure_private_dir(&root).unwrap();
+        for raw_id in ["0000000000000001", "0000000000000002"] {
+            let task_id = TaskId::new(raw_id).unwrap();
+            conn.execute(
+                "INSERT INTO tasks \
+                 (id, root_task_id, depth, space_id, title, definition_json, status, \
+                  created_at_ms, updated_at_ms) \
+                 VALUES (?1, ?1, 0, 'general', 't', '{}', 'finished', 1, 1)",
+                [task_id.as_str()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO task_archives \
+                 (task_id, storage_path, compressed_length, raw_length, raw_sha256, \
+                  confirmed_at_ms, updated_at_ms) \
+                 VALUES (?1, ?2, 1, 1, 'digest', 1, 1)",
+                rusqlite::params![task_id.as_str(), relative_name(&task_id)],
+            )
+            .unwrap();
+            protocol::write_private_file_atomic(&final_path(&root, &task_id), b"referenced")
+                .unwrap();
+        }
+        for raw_id in ["0000000000000003", "0000000000000004"] {
+            let task_id = TaskId::new(raw_id).unwrap();
+            protocol::write_private_file_atomic(&final_path(&root, &task_id), b"orphan").unwrap();
+        }
+
+        let (_, statements) =
+            crate::test_support::count_statements(&conn, |conn| cleanup_startup(conn, &root))
+                .unwrap();
+        assert_eq!(statements, 1);
+        assert!(final_path(&root, &TaskId::new("0000000000000001").unwrap()).exists());
+        assert!(final_path(&root, &TaskId::new("0000000000000002").unwrap()).exists());
+        assert!(!final_path(&root, &TaskId::new("0000000000000003").unwrap()).exists());
+        assert!(!final_path(&root, &TaskId::new("0000000000000004").unwrap()).exists());
     }
 }

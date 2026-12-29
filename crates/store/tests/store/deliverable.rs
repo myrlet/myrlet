@@ -601,6 +601,37 @@ async fn orphan_cleanup_after_failed_delete_allows_reusing_the_artifact_id() {
 }
 
 #[tokio::test]
+async fn orphan_reconciliation_keeps_referenced_files_and_removes_each_orphan() {
+    let store = HubStore::open_in_memory().unwrap();
+    let record = claimed_task(&store, "orphan-batch").await;
+    let dir = tempfile::tempdir().unwrap();
+    let root = root(&dir);
+    let bytes = payload();
+    let referenced = [
+        confirmed_artifact_file(&store, &record, &root, "art_ref_one", &bytes).await,
+        confirmed_artifact_file(&store, &record, &root, "art_ref_two", &bytes).await,
+    ];
+    let task_dir = root.join(record.id.as_str());
+    let orphans = ["art_orphan_one", "art_orphan_two", "art_orphan_three"]
+        .into_iter()
+        .map(|artifact_id| {
+            let path = task_dir.join(artifact_id);
+            protocol::write_private_file_atomic(&path, b"orphan").unwrap();
+            path
+        })
+        .collect::<Vec<_>>();
+
+    store.reconcile_artifacts(root, T0 + 10).await.unwrap();
+
+    for path in referenced {
+        assert!(path.exists(), "referenced Artifact file must remain");
+    }
+    for path in orphans {
+        assert!(!path.exists(), "unreferenced Artifact file must be removed");
+    }
+}
+
+#[tokio::test]
 async fn periodic_retention_reconciles_a_resident_interrupted_publication() {
     let dir = tempfile::tempdir().unwrap();
     let hub_dir = dir.path().join("hub");

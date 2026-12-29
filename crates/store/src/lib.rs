@@ -91,7 +91,7 @@ pub mod space_api;
 pub mod stats;
 pub mod task_row;
 pub mod tasks;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod usage_stats;
 pub mod webhooks;

@@ -194,17 +194,9 @@ pub mod reconcile_artifacts {
             return Ok(0);
         }
         let mut removed = 0;
-        for candidate in candidates {
-            let referenced: i64 = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM task_artifacts \
-                 WHERE task_id=?1 AND artifact_id=?2)",
-                params![candidate.task_id.as_str(), candidate.artifact_id],
-                |row| row.get(0),
-            )?;
-            if referenced != 0 {
-                continue;
-            }
-            let path = final_path(root, &candidate.task_id, &candidate.artifact_id)?;
+        for (raw_task_id, artifact_id) in unreferenced_artifacts(conn, candidates)? {
+            let task_id: TaskId = stored_id("task_artifacts.task_id", raw_task_id)?;
+            let path = final_path(root, &task_id, &artifact_id)?;
             if path
                 .parent()
                 .is_none_or(|dir| verify_private_dir(dir).is_err())
@@ -217,6 +209,103 @@ pub mod reconcile_artifacts {
             }
         }
         Ok(removed)
+    }
+
+    fn unreferenced_sql(count: usize) -> String {
+        let pairs = vec!["(?, ?)"; count].join(", ");
+        format!(
+            "WITH candidates(task_id, artifact_id) AS (VALUES {pairs}) \
+             SELECT c.task_id, c.artifact_id FROM candidates c \
+             LEFT JOIN task_artifacts a \
+               ON a.task_id = c.task_id AND a.artifact_id = c.artifact_id \
+             WHERE a.task_id IS NULL"
+        )
+    }
+
+    fn unreferenced_artifacts(
+        conn: &Connection,
+        candidates: &[OrphanCandidate],
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        let mut unreferenced = Vec::new();
+        for chunk in candidates.chunks(crate::reads::PARAM_CHUNK / 2) {
+            let sql = unreferenced_sql(chunk.len());
+            let mut stmt = conn.prepare(&sql)?;
+            let values = chunk
+                .iter()
+                .flat_map(|candidate| [candidate.task_id.as_str(), candidate.artifact_id.as_str()]);
+            let rows = stmt.query_map(rusqlite::params_from_iter(values), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                unreferenced.push(row?);
+            }
+        }
+        Ok(unreferenced)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn artifact_candidates(count: usize) -> Vec<OrphanCandidate> {
+            let task_id = TaskId::new("0000000000000001").unwrap();
+            (0..count)
+                .map(|index| OrphanCandidate {
+                    task_id: task_id.clone(),
+                    artifact_id: format!("art_{index:03}"),
+                })
+                .collect()
+        }
+
+        #[test]
+        fn orphan_reference_lookup_is_chunked_with_primary_key_searches() {
+            let conn = Connection::open_in_memory().unwrap();
+            crate::schema::initialize(&conn, false).unwrap();
+            conn.execute(
+                "INSERT INTO tasks \
+                 (id, root_task_id, depth, space_id, title, definition_json, status, \
+                  created_at_ms, updated_at_ms) \
+                 VALUES ('0000000000000001', '0000000000000001', 0, 'general', 't', '{}', \
+                         'queued', 1, 1)",
+                [],
+            )
+            .unwrap();
+            for artifact_id in ["art_000", "art_100"] {
+                conn.execute(
+                    "INSERT INTO task_artifacts \
+                     (task_id, artifact_id, name, media_type, size_bytes, sha256, created_at_ms) \
+                     VALUES ('0000000000000001', ?1, ?1, 'text/plain', 1, 'x', 1)",
+                    [artifact_id],
+                )
+                .unwrap();
+            }
+
+            let plan = crate::query_plan::explain(
+                &conn,
+                &format!("EXPLAIN QUERY PLAN {}", unreferenced_sql(2)),
+            )
+            .unwrap()
+            .join("\n");
+            assert!(
+                plan.contains(
+                    "SEARCH a USING COVERING INDEX \
+                     sqlite_autoindex_task_artifacts_1 (task_id=? AND artifact_id=?)"
+                ),
+                "{plan}"
+            );
+            assert!(!plan.contains("SCAN task_artifacts"), "{plan}");
+
+            let candidates = artifact_candidates(251);
+            let (unreferenced, statements) = crate::test_support::count_statements(&conn, |conn| {
+                unreferenced_artifacts(conn, &candidates)
+            })
+            .unwrap();
+            assert_eq!(statements, 2);
+            assert_eq!(unreferenced.len(), 249);
+            assert!(unreferenced
+                .iter()
+                .all(|(_, artifact_id)| artifact_id != "art_000" && artifact_id != "art_100"));
+        }
     }
 }
 
