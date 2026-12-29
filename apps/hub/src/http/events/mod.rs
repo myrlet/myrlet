@@ -18,7 +18,7 @@ use axum::{
     Json,
 };
 use futures::Stream;
-use protocol::WorkerId;
+use protocol::{WorkerApprovalStatus, WorkerId};
 use std::{convert::Infallible, sync::Arc, time::Duration};
 use tokio::sync::broadcast;
 
@@ -309,7 +309,10 @@ async fn reauthorize(state: &HubState, auth: &StreamAuth) -> bool {
     match auth {
         StreamAuth::Worker { worker_id, token } => matches!(
             state.store.reauthenticate_worker(token.clone()).await,
-            Ok(Some(worker)) if worker.worker_id == *worker_id && worker.permission_tier.is_global()
+            Ok(Some(worker))
+                if worker.worker_id == *worker_id
+                    && worker.approval == WorkerApprovalStatus::Approved
+                    && worker.permission_tier.is_global()
         ),
         StreamAuth::Admin(credential) => crate::auth::revalidate_admin(state, credential)
             .await

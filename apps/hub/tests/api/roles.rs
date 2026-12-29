@@ -104,6 +104,7 @@ async fn role_crud_enforces_auth_and_validates_references() {
     assert_eq!(one.1, created.1);
 
     // Owner may read but not write.
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     let owner_list = hub.get_as("/v1/roles", &credential).await;
     assert_eq!(owner_list.0, 200, "{}", owner_list.1);

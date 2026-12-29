@@ -165,6 +165,7 @@ async fn prompt_management_enforces_authorization_and_not_found() {
             .0,
         200
     );
+    hub.approve(&worker_id).await;
     hub.set_tier(&worker_id, "owner").await;
     let owner_read = hub.get_as("/v1/prompts", &credential).await;
     assert_eq!(owner_read.0, 200, "{}", owner_read.1);

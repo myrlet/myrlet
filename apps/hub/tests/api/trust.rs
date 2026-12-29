@@ -220,6 +220,87 @@ async fn a_pending_worker_cannot_claim_and_approval_is_idempotent() {
 }
 
 #[tokio::test]
+async fn a_pending_owner_cannot_use_global_authority_and_keeps_granted_reads() {
+    let hub = start().await;
+    let (worker_id, credential) = hub.pair().await;
+    hub.set_tier(&worker_id, "owner").await;
+
+    let general_task = queued_task(&hub, "pending-owner-general", "General").await;
+    let hidden = hub
+        .get_as(&format!("/v1/tasks/{general_task}"), &credential)
+        .await;
+    assert_eq!(hidden.0, 404, "{}", hidden.1);
+
+    let space = json!({ "id": "pending-owner-space", "name": "Granted" }).to_string();
+    assert_eq!(
+        hub.post_admin("/v1/spaces", None, Some(&space)).await.0,
+        201
+    );
+    let restricted = json!({
+        "title": "Granted Task",
+        "prompt": "p",
+        "spaceId": "pending-owner-space",
+    })
+    .to_string();
+    let created = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("pending-owner-granted-task"),
+            Some(&restricted),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let restricted_task = created.1["task"]["id"].as_str().unwrap();
+    let grant = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/pending-owner-space/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(r#"{"level":"read"}"#),
+        )
+        .await;
+    assert_eq!(grant.0, 200, "{}", grant.1);
+
+    let granted = hub
+        .get_as(&format!("/v1/tasks/{restricted_task}"), &credential)
+        .await;
+    assert_eq!(granted.0, 200, "{}", granted.1);
+    assert_eq!(granted.1["task"]["id"], restricted_task);
+
+    let fleet = hub.get_as("/v1/workers", &credential).await;
+    assert_eq!(fleet.0, 403, "{}", fleet.1);
+    let task_body = json!({ "title": "Denied", "prompt": "p" }).to_string();
+    let write = hub
+        .request(
+            "POST",
+            "/v1/tasks",
+            Some(&credential),
+            Some("pending-owner-write"),
+            Some(&task_body),
+        )
+        .await;
+    assert_eq!(write.0, 403, "{}", write.1);
+
+    hub.approve(&worker_id).await;
+    let general = hub
+        .get_as(&format!("/v1/tasks/{general_task}"), &credential)
+        .await;
+    assert_eq!(general.0, 200, "{}", general.1);
+    assert_eq!(hub.get_as("/v1/workers", &credential).await.0, 200);
+    let approved_write = hub
+        .request(
+            "POST",
+            "/v1/tasks",
+            Some(&credential),
+            Some("approved-owner-write"),
+            Some(&task_body),
+        )
+        .await;
+    assert_eq!(approved_write.0, 201, "{}", approved_write.1);
+}
+
+#[tokio::test]
 async fn a_reported_inventory_is_latest_only_and_replaces_the_previous_one() {
     let hub = start().await;
     let (worker_id, credential) = hub.pair().await;

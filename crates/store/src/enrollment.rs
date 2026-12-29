@@ -13,8 +13,8 @@ use crate::error::{stored_id, StoreError};
 use crate::events::invalidation;
 use crate::settings::load_settings;
 use crate::workers::{
-    approval_str, parse_permission_tier, random_hex, CREDENTIAL_BYTES, DEFAULT_TTL_SECS,
-    ENROLLMENT_CODE_BYTES, EVENT_WORKER_PAIRED, MAX_TTL_SECS,
+    approval_str, parse_approval, parse_permission_tier, random_hex, CREDENTIAL_BYTES,
+    DEFAULT_TTL_SECS, ENROLLMENT_CODE_BYTES, EVENT_WORKER_PAIRED, MAX_TTL_SECS,
 };
 
 /// Bound on how many random Worker IDs are tried before failing closed.
@@ -230,17 +230,18 @@ pub fn redeem_pairing_code(
     })
 }
 
-/// One authenticated Worker principal: its identity and server-controlled tier.
+/// One authenticated Worker principal: its identity and server-controlled trust state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticatedWorker {
     pub worker_id: WorkerId,
     pub permission_tier: PermissionTier,
+    pub approval: WorkerApprovalStatus,
 }
 
 /// Constant-time bearer verification against every stored SHA-256 verifier.
 ///
-/// The tier is read from the same row as the verifier, so a client can never present a
-/// different tier than the Hub stores.
+/// The tier and approval are read from the same row as the verifier, so a client can never
+/// present trust state different from what the Hub stores.
 pub fn authenticate_worker(
     conn: &Connection,
     bearer_token: &str,
@@ -249,24 +250,27 @@ pub fn authenticate_worker(
         return Err(StoreError::Unauthorized);
     }
     let presented = sha256_hex(bearer_token.as_bytes());
-    let mut stmt =
-        conn.prepare("SELECT worker_id, token_sha256, revoked, permission_tier FROM workers")?;
+    let mut stmt = conn.prepare(
+        "SELECT worker_id, token_sha256, revoked, permission_tier, approval FROM workers",
+    )?;
     let rows = stmt.query_map([], |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, i64>(2)?,
             row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
         ))
     })?;
     let mut authenticated = None;
     for row in rows {
-        let (worker_id, stored, revoked, tier) = row?;
+        let (worker_id, stored, revoked, tier, approval) = row?;
         let matches: bool = stored.as_bytes().ct_eq(presented.as_bytes()).into();
         if matches && revoked == 0 {
             authenticated = Some(AuthenticatedWorker {
                 worker_id: stored_id("workers.worker_id", worker_id)?,
                 permission_tier: parse_permission_tier(&tier)?,
+                approval: parse_approval(&approval)?,
             });
         }
     }

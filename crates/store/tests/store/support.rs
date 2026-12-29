@@ -116,6 +116,7 @@ pub(crate) async fn enrolled_other(store: &HubStore) -> (WorkerId, String) {
 
 /// Promote a Worker to the `owner` tier Task management requires.
 pub(crate) async fn promote(store: &HubStore, worker_id: WorkerId) {
+    store.approve_worker(worker_id.clone(), T0).await.unwrap();
     store
         .update_worker_attributes(
             worker_id,

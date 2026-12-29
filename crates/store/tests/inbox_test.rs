@@ -792,6 +792,63 @@ async fn withdrawal_retires_only_the_senders_unanswered_request() {
 }
 
 #[tokio::test]
+async fn a_repaired_pending_worker_cannot_withdraw_its_old_decision_request() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (sender_id, sender_credential) = enrolled(&store).await;
+    let task_id = claimed_task(&store, &sender_id).await;
+    let sender = Coordinator::worker(sender_id.clone(), &sender_credential);
+    let message = store
+        .inbox_create(
+            "pre-revocation".into(),
+            sender,
+            decide("Still needed?", task_id, &[]),
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+
+    store
+        .revoke_worker(sender_id.clone(), T0 + 1)
+        .await
+        .unwrap();
+    let (repaired_id, repaired_credential) = pair_as(&store, sender_id.as_str()).await;
+    assert_eq!(repaired_id, sender_id);
+    let repaired = Coordinator::worker(sender_id.clone(), &repaired_credential);
+
+    let denied = store
+        .inbox_update(
+            "repaired-withdraw".into(),
+            repaired.clone(),
+            message.id.clone(),
+            UpdateMessageRequest::Withdraw(true),
+            T0 + 2,
+        )
+        .await;
+    assert!(matches!(denied, Err(StoreError::Forbidden)), "{denied:?}");
+    assert!(store
+        .inbox_get(Coordinator::admin(), message.id.clone())
+        .await
+        .unwrap()
+        .withdrawn_at_ms
+        .is_none());
+
+    store.approve_worker(sender_id, T0 + 3).await.unwrap();
+    let (withdrawn, _, replay) = store
+        .inbox_update(
+            "approved-withdraw".into(),
+            repaired,
+            message.id,
+            UpdateMessageRequest::Withdraw(true),
+            T0 + 4,
+        )
+        .await
+        .unwrap();
+    assert!(!replay);
+    assert_eq!(withdrawn.withdrawn_at_ms, Some(T0 + 4));
+}
+
+#[tokio::test]
 async fn summary_aggregates_pending_decisions_and_unread_notices_across_pages() {
     let store = HubStore::open_in_memory().unwrap();
     let (owner_id, credential) = owner(&store).await;

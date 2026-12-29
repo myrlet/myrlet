@@ -232,6 +232,7 @@ async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
     let worker_list = hub.get_as("/v1/spaces/ops/grants", &credential).await;
     assert_eq!(worker_list.0, 403, "{}", worker_list.1);
     let (owner_id, owner_credential) = hub.pair().await;
+    hub.approve(&owner_id).await;
     hub.set_tier(&owner_id, "owner").await;
     let owner_list = hub.get_as("/v1/spaces/ops/grants", &owner_credential).await;
     assert_eq!(owner_list.0, 200, "{}", owner_list.1);
