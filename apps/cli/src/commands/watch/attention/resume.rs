@@ -98,11 +98,13 @@ pub(crate) async fn resume_attention_step(
                         event.created_at_ms,
                         None,
                         resume.received_position(),
+                        true,
                     ))
                 };
                 let step = scan.next_step(client, deadline).await?;
                 match step {
                     InboxScanStep::Progress => continue,
+                    InboxScanStep::Paused => return Ok(None),
                     InboxScanStep::Retry => {
                         return Ok(finalize_pending_attention(state, resume, chats));
                     }
@@ -122,6 +124,24 @@ pub(crate) async fn resume_attention_step(
                             chat_mentions,
                             Vec::new(),
                             Some(partial),
+                        )));
+                    }
+                    InboxScanStep::BudgetReached(messages) => {
+                        state.add_confirmed(messages);
+                        resume.hold_cursor();
+                        let chat_mentions = chats
+                            .take_confirmed_mentions()
+                            .into_iter()
+                            .map(WatchChatMention::from)
+                            .collect();
+                        let terminals = std::mem::take(&mut state.pending_terminals);
+                        let workers = std::mem::take(&mut state.pending_workers);
+                        return Ok(Some(resume_attention_decision(
+                            state,
+                            terminals,
+                            chat_mentions,
+                            workers,
+                            Some(Vec::new()),
                         )));
                     }
                     InboxScanStep::Complete(messages) => {

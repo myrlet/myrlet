@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::attention::mentions_owner_or_admin;
 use crate::chat::SpaceMessage;
-use crate::document::{Document, DocumentSlot};
+use crate::document::{Document, DocumentMetadata, DocumentSlot};
 use crate::id::{SpaceId, TaskId};
 use crate::snapshot::{GlobalSnapshot, SnapshotTaskSummary};
 use crate::space::Space;
@@ -12,8 +12,9 @@ use crate::task::TaskStatus;
 
 use super::{
     OwnerBrief, OwnerBriefDocumentPointer, OwnerBriefDocuments, OwnerBriefInboxDecision,
-    OwnerBriefOwnerMention, OwnerBriefPendingInbox, OwnerBriefSpace, OwnerBriefSpaceTasks,
-    OwnerBriefTask, OwnerBriefWorker, OwnerBriefWorkers, OWNER_BRIEF_RECENT_MENTION_LIMIT,
+    OwnerBriefMentionInput, OwnerBriefOwnerMention, OwnerBriefPendingInbox, OwnerBriefSpace,
+    OwnerBriefSpaceTasks, OwnerBriefTask, OwnerBriefWorker, OwnerBriefWorkers,
+    OWNER_BRIEF_RECENT_MENTION_LIMIT,
 };
 
 /// Project one Owner brief from read-model values already loaded by the caller.
@@ -23,6 +24,36 @@ pub fn build_owner_brief(
     spaces: &[Space],
     documents: &[Document],
     space_messages: &[SpaceMessage],
+    pending_inbox: OwnerBriefPendingInbox,
+) -> OwnerBrief {
+    let document_metadata: Vec<DocumentMetadata> =
+        documents.iter().map(DocumentMetadata::from).collect();
+    let owner_mentions = OwnerBriefMentionInput {
+        mentions: space_messages
+            .iter()
+            .filter(|message| mentions_owner_or_admin(message))
+            .map(OwnerBriefOwnerMention::from)
+            .collect(),
+        truncated: false,
+        next_cursor: None,
+    };
+    build_owner_brief_projected(
+        generated_at_ms,
+        snapshot,
+        spaces,
+        &document_metadata,
+        owner_mentions,
+        pending_inbox,
+    )
+}
+
+/// Project one Owner brief from metadata-only Document pointers and pre-filtered mentions.
+pub fn build_owner_brief_projected(
+    generated_at_ms: i64,
+    snapshot: &GlobalSnapshot,
+    spaces: &[Space],
+    documents: &[DocumentMetadata],
+    owner_mentions: OwnerBriefMentionInput,
     pending_inbox: OwnerBriefPendingInbox,
 ) -> OwnerBrief {
     let mut workers = OwnerBriefWorkers::default();
@@ -81,7 +112,7 @@ pub fn build_owner_brief(
         sort_tasks(&mut group.failed);
     }
 
-    let documents: HashMap<&str, &Document> = documents
+    let documents: HashMap<&str, &DocumentMetadata> = documents
         .iter()
         .map(|document| (document.id.as_str(), document))
         .collect();
@@ -128,21 +159,9 @@ pub fn build_owner_brief(
             .then_with(|| right.id.cmp(&left.id))
     });
 
-    let mut recent_owner_mentions: Vec<OwnerBriefOwnerMention> = space_messages
-        .iter()
-        .filter(|message| mentions_owner_or_admin(message))
-        .map(|message| OwnerBriefOwnerMention {
-            id: message.id.clone(),
-            space_id: message.space_id.clone(),
-            sender_kind: message.sender_kind,
-            sender_worker_id: message.sender_worker_id.clone(),
-            task_id: message.task_id.clone(),
-            markdown: message.markdown.clone(),
-            mentions: message.mentions.clone(),
-            in_inbox: message.in_inbox,
-            created_at_ms: message.created_at_ms,
-        })
-        .collect();
+    let recent_owner_mentions_truncated = owner_mentions.truncated;
+    let recent_owner_mentions_next_cursor = owner_mentions.next_cursor;
+    let mut recent_owner_mentions = owner_mentions.mentions;
     recent_owner_mentions.sort_by(|left, right| {
         right
             .created_at_ms
@@ -161,6 +180,8 @@ pub fn build_owner_brief(
         pending_inbox_decisions_truncated,
         pending_inbox_decisions_next_cursor,
         recent_owner_mentions,
+        recent_owner_mentions_truncated,
+        recent_owner_mentions_next_cursor,
     }
 }
 
@@ -184,7 +205,10 @@ fn sort_tasks(tasks: &mut [OwnerBriefTask]) {
     });
 }
 
-fn document_pointer(id: &str, documents: &HashMap<&str, &Document>) -> OwnerBriefDocumentPointer {
+fn document_pointer(
+    id: &str,
+    documents: &HashMap<&str, &DocumentMetadata>,
+) -> OwnerBriefDocumentPointer {
     match documents.get(id) {
         Some(document) => OwnerBriefDocumentPointer {
             id: document.id.clone(),

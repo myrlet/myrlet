@@ -3,8 +3,8 @@
 //! Document IDs are validated with the protocol rule before they enter a URL path segment.
 
 use protocol::{
-    Document, DocumentRevision, DocumentRevisionListResponse, DocumentSlot, PutDocumentRequest,
-    DOCUMENT_ID_RULE,
+    Document, DocumentMetadata, DocumentRevision, DocumentRevisionListResponse, DocumentSlot,
+    PutDocumentRequest, DOCUMENT_ID_RULE,
 };
 
 use crate::error::ClientError;
@@ -22,6 +22,14 @@ impl Client {
     pub async fn get_document(&self, id: &str) -> Result<Document, ClientError> {
         let id = document_segment(id)?;
         self.get_json(&format!("/v1/documents/{id}")).await
+    }
+
+    /// One coordinator Document's revision metadata without its Markdown body
+    /// (`GET /v1/documents/{id}?metadataOnly=true`).
+    pub async fn get_document_metadata(&self, id: &str) -> Result<DocumentMetadata, ClientError> {
+        let id = document_segment(id)?;
+        self.get_json(&format!("/v1/documents/{id}?metadataOnly=true"))
+            .await
     }
 
     /// Write one coordinator Document under optimistic locking (`PUT /v1/documents/{id}`).

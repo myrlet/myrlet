@@ -119,6 +119,9 @@ pub(crate) enum OwnerVerb {
         /// Resume scanning older Inbox rows from a previous brief's pendingInboxDecisionsNextCursor
         #[arg(long, value_name = "CURSOR", value_parser = inbox_cursor)]
         inbox_cursor: Option<String>,
+        /// Resume scanning older Space Chat rows from recentOwnerMentionsNextCursor
+        #[arg(long, value_name = "CURSOR", value_parser = mention_cursor)]
+        mentions_cursor: Option<String>,
     },
 }
 
@@ -181,4 +184,10 @@ fn inbox_cursor(raw: &str) -> Result<String, String> {
     protocol::InboxCursor::decode(raw)
         .map(|cursor| cursor.encode())
         .ok_or_else(|| "inbox cursor must be a previously returned Inbox cursor".to_owned())
+}
+
+fn mention_cursor(raw: &str) -> Result<String, String> {
+    protocol::OwnerBriefMentionCursor::decode(raw)
+        .map(|cursor| cursor.encode())
+        .ok_or_else(|| "mention cursor must be a previously returned owner-brief cursor".to_owned())
 }

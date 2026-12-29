@@ -146,6 +146,16 @@ store_facade! {
     {
         scoped::rounds_for_worker(conn, &worker_id, &task_id, after, limit)
     }
+    worker_task_rounds_since(
+        worker_id: WorkerId,
+        task_id: TaskId,
+        after: Option<u32>,
+        limit: usize,
+        since_ms: Option<i64>,
+    ) -> Option<RoundPage>
+    {
+        scoped::rounds_since_for_worker(conn, &worker_id, &task_id, after, limit, since_ms)
+    }
     worker_task_round(worker_id: WorkerId, task_id: TaskId, number: u32)
         -> Option<RoundDetail>
     {
@@ -156,6 +166,14 @@ store_facade! {
     }
     task_rounds(task_id: TaskId, after: Option<u32>, limit: usize) -> RoundPage {
         crate::rounds::read_rounds(conn, &task_id, after, limit)
+    }
+    task_rounds_since(
+        task_id: TaskId,
+        after: Option<u32>,
+        limit: usize,
+        since_ms: Option<i64>,
+    ) -> RoundPage {
+        crate::rounds::read_rounds_since(conn, &task_id, after, limit, since_ms)
     }
     task_round(task_id: TaskId, number: u32) -> RoundDetail {
         crate::rounds::read_round_detail(conn, &task_id, number)

@@ -216,8 +216,20 @@ pub fn rounds_for_worker(
     after: Option<u32>,
     limit: usize,
 ) -> Result<Option<protocol::RoundPage>, StoreError> {
+    rounds_since_for_worker(conn, worker_id, task_id, after, limit, None)
+}
+
+/// Worker-tier Round reads with an optional inclusive `startedAtMs` lower bound.
+pub fn rounds_since_for_worker(
+    conn: &Connection,
+    worker_id: &WorkerId,
+    task_id: &TaskId,
+    after: Option<u32>,
+    limit: usize,
+    since_ms: Option<i64>,
+) -> Result<Option<protocol::RoundPage>, StoreError> {
     visible_read(conn, worker_id, task_id, || {
-        crate::rounds::read_rounds(conn, task_id, after, limit)
+        crate::rounds::read_rounds_since(conn, task_id, after, limit, since_ms)
     })
 }
 

@@ -4,6 +4,7 @@ use super::{parse_space, validate_doc_id};
 use crate::document::PutDocumentRequest;
 use crate::id::SpaceId;
 use crate::inbox::InboxCursor;
+use crate::owner_brief::OwnerBriefMentionCursor;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
@@ -61,18 +62,37 @@ pub struct EmptyArgs {}
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub struct OwnerBriefArgs {
     pub inbox_cursor: Option<String>,
+    pub mentions_cursor: Option<String>,
 }
 
 impl OwnerBriefArgs {
     /// Validate and decode the optional continuation cursor for older Inbox scanning.
     pub fn into_cursor(self) -> Result<Option<InboxCursor>, String> {
-        self.inbox_cursor
+        self.into_cursors().map(|cursors| cursors.0)
+    }
+
+    /// Validate and decode both independent brief continuation cursors.
+    pub fn into_cursors(
+        self,
+    ) -> Result<(Option<InboxCursor>, Option<OwnerBriefMentionCursor>), String> {
+        let inbox = self
+            .inbox_cursor
             .map(|raw| {
                 InboxCursor::decode(&raw).ok_or_else(|| {
                     "inbox_cursor must be a valid Inbox cursor returned by a previous owner brief"
                         .to_owned()
                 })
             })
-            .transpose()
+            .transpose()?;
+        let mentions = self
+            .mentions_cursor
+            .map(|raw| {
+                OwnerBriefMentionCursor::decode(&raw).ok_or_else(|| {
+                    "mentions_cursor must be a valid mention cursor returned by a previous owner brief"
+                        .to_owned()
+                })
+            })
+            .transpose()?;
+        Ok((inbox, mentions))
     }
 }

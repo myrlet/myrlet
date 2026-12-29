@@ -54,9 +54,17 @@ pub async fn summary(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Result<Response, ApiError> {
     let caller = authorize_shared(&state, &headers).await?;
-    let (limit, cursor) = query::inbox_summary(query)?;
+    let (limit, cursor, space_id) = query::inbox_summary(query)?;
     crate::http::read_page(&state, async {
-        let page = state.store.inbox_summary(caller, limit, cursor).await?;
+        let page = match space_id {
+            Some(space_id) => {
+                state
+                    .store
+                    .inbox_summary_for_space(caller, limit, cursor, space_id)
+                    .await?
+            }
+            None => state.store.inbox_summary(caller, limit, cursor).await?,
+        };
         Ok(Json(page).into_response())
     })
     .await

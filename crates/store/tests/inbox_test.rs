@@ -7,7 +7,8 @@ use std::sync::Arc;
 use protocol::{
     inbox_answer_request_id, AnswerMessageRequest, ControlOperation, ControlOutcome,
     CreateMessageRequest, InboxChoice, InboxDecision, InboxResponder, PermissionTier,
-    TaskControlReply, TaskId, UpdateMessageRequest, WorkerId,
+    PutSpaceGrantRequest, SpaceAccessLevel, SpaceId, TaskControlReply, TaskId,
+    UpdateMessageRequest, WorkerId,
 };
 use store::access::Coordinator;
 use store::inbox::AnswerPreparation;
@@ -1133,6 +1134,71 @@ async fn demotion_removes_shared_inbox_visibility() {
             .markdown,
         "owner note"
     );
+}
+
+#[tokio::test]
+async fn inbox_summary_for_space_filters_before_grouping_and_paging() {
+    let store = HubStore::open_in_memory().unwrap();
+    common::space::create_space(&store, "ops").await;
+    let (worker_id, credential) = enrolled(&store).await;
+    let mut two_slots = inventory(&[]);
+    two_slots.slots = 2;
+    store
+        .record_inventory(worker_id.clone(), two_slots, T0)
+        .await
+        .unwrap();
+    store
+        .put_space_grant(
+            SpaceId::new("ops"),
+            worker_id.clone(),
+            PutSpaceGrantRequest {
+                level: SpaceAccessLevel::Collaborate,
+            },
+            T0,
+        )
+        .await
+        .unwrap();
+
+    let general = claimed_task(&store, &worker_id).await;
+    let mut ops_definition = definition("Ops task");
+    ops_definition.space_id = SpaceId::new("ops");
+    let ops = submit(&store, "ops-task", ops_definition).await;
+    store
+        .claim_task(worker_id.clone(), claim_slot(&ops, "slot-2"), T0)
+        .await
+        .unwrap();
+
+    let caller = Coordinator::worker(worker_id, &credential);
+    for (key, task_id, markdown) in [
+        ("general-message", general.clone(), "General notice"),
+        ("ops-message", ops.clone(), "Ops notice"),
+    ] {
+        store
+            .inbox_create(key.into(), caller.clone(), create(markdown, task_id), T0)
+            .await
+            .unwrap();
+    }
+
+    let all = store
+        .inbox_summary(Coordinator::admin(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(all.tasks.len(), 2);
+
+    let ops_page = store
+        .inbox_summary_for_space(Coordinator::admin(), 20, None, SpaceId::new("ops"))
+        .await
+        .unwrap();
+    assert_eq!(ops_page.tasks.len(), 1);
+    assert_eq!(ops_page.tasks[0].task_id, ops);
+    assert_eq!(ops_page.tasks[0].unread_notice_count, 1);
+
+    let general_page = store
+        .inbox_summary_for_space(Coordinator::admin(), 20, None, SpaceId::new("general"))
+        .await
+        .unwrap();
+    assert_eq!(general_page.tasks.len(), 1);
+    assert_eq!(general_page.tasks[0].task_id, general);
 }
 
 #[tokio::test]

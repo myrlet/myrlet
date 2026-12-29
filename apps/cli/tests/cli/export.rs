@@ -266,6 +266,99 @@ async fn export_since_stops_paging_space_chat_after_reaching_older_messages() {
 }
 
 #[tokio::test]
+async fn export_pushes_filters_and_streams_round_pages() {
+    let hub = Hub::default();
+    configure_export_fixtures(&hub);
+    *hub.round_items.lock().unwrap() = Some(vec![
+        json!({
+            "taskId": "R1DX502S605EFK24", "number": 1, "startedAtMs": 5,
+            "endedAtMs": 6, "reason": "idle", "requestId": null,
+            "usage": null, "completedSteps": 1, "knownSteps": 1, "hasResult": false
+        }),
+        json!({
+            "taskId": "R1DX502S605EFK24", "number": 2, "startedAtMs": 1000,
+            "endedAtMs": 1500, "reason": "idle", "requestId": null,
+            "usage": null, "completedSteps": 1, "knownSteps": 1, "hasResult": true
+        }),
+        json!({
+            "taskId": "R1DX502S605EFK24", "number": 3, "startedAtMs": 2000,
+            "endedAtMs": null, "reason": null, "requestId": "req_3",
+            "usage": null, "completedSteps": 0, "knownSteps": 1, "hasResult": false
+        }),
+    ]);
+    *hub.round_page_size.lock().unwrap() = Some(1);
+    let url = start(hub.clone()).await;
+    let home = short_worker_home("worker-bearer", &url);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("filtered.jsonl");
+
+    let (code, stdout, err) = run_with_home(
+        &[
+            "--json",
+            "export",
+            "--space",
+            "general",
+            "--since",
+            "10",
+            "--output",
+            out.to_str().unwrap(),
+        ],
+        &url,
+        Some("admin-token"),
+        home.path(),
+    )
+    .await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    let receipt: Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(receipt["tasks"], 1);
+    assert_eq!(receipt["rounds"], 2);
+
+    let content = std::fs::read_to_string(&out).unwrap();
+    let rounds: Vec<Value> = content
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["type"] == "round")
+        .map(|line| line["round"].clone())
+        .collect();
+    assert_eq!(
+        rounds
+            .iter()
+            .map(|round| round["number"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+
+    let requests = hub.all();
+    let round_requests: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            request
+                .path
+                .starts_with("/v1/tasks/R1DX502S605EFK24/rounds?")
+        })
+        .collect();
+    assert_eq!(round_requests.len(), 2, "{round_requests:?}");
+    assert!(
+        round_requests
+            .iter()
+            .all(|request| request.path.contains("sinceMs=10")),
+        "{round_requests:?}"
+    );
+    assert!(
+        round_requests
+            .iter()
+            .any(|request| request.path.contains("after=2")),
+        "{round_requests:?}"
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.path == "/v1/inbox/summary?spaceId=general&limit=100"),
+        "the export must page only the selected Space's Inbox summary: {requests:?}"
+    );
+}
+
+#[tokio::test]
 async fn export_refuses_to_overwrite_an_existing_output_and_honours_format_override() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

@@ -224,6 +224,66 @@ async fn ordered_begin_settle_finish_opens_and_closes_rounds() {
 }
 
 #[tokio::test]
+async fn round_pages_filter_started_at_ms_inclusively_for_global_and_worker_reads() {
+    let hub = start().await;
+    let (_worker_id, credential, _socket, task_id) = claimed(&hub).await;
+    let connection = hub
+        .state()
+        .current_connection(&WorkerId::new(&_worker_id).unwrap())
+        .expect("live connection");
+    for observed in [
+        report(1, json!({ "kind": "begin", "roundNumber": 1 })),
+        report(
+            2,
+            json!({ "kind": "settle", "roundNumber": 1, "reason": "idle" }),
+        ),
+        report(
+            3,
+            json!({ "kind": "begin", "roundNumber": 2, "requestId": "req_1" }),
+        ),
+    ] {
+        let (status, body) = lifecycle(&hub, &credential, &connection, &task_id, observed).await;
+        assert_eq!(status, 200, "{body}");
+    }
+    let all = hub.get_admin(&format!("/v1/tasks/{task_id}/rounds")).await;
+    let first_start = all.1["rounds"][0]["startedAtMs"].as_i64().unwrap();
+    let second_start = all.1["rounds"][1]["startedAtMs"].as_i64().unwrap();
+
+    let inclusive = hub
+        .get_admin(&format!("/v1/tasks/{task_id}/rounds?sinceMs={first_start}"))
+        .await;
+    assert_eq!(inclusive.0, 200, "{}", inclusive.1);
+    assert_eq!(inclusive.1["rounds"].as_array().unwrap().len(), 2);
+
+    let recent = hub
+        .get_admin(&format!(
+            "/v1/tasks/{task_id}/rounds?sinceMs={second_start}"
+        ))
+        .await;
+    assert_eq!(recent.0, 200, "{}", recent.1);
+    assert_eq!(recent.1["rounds"].as_array().unwrap().len(), 1);
+    assert_eq!(recent.1["rounds"][0]["number"], 2);
+
+    let worker = hub
+        .get_as(
+            &format!("/v1/tasks/{task_id}/rounds?sinceMs={second_start}"),
+            &credential,
+        )
+        .await;
+    assert_eq!(worker.0, 200, "{}", worker.1);
+    assert_eq!(worker.1["rounds"].as_array().unwrap().len(), 1);
+    assert_eq!(worker.1["rounds"][0]["number"], 2);
+
+    for query in ["?sinceMs=-1", "?sinceMs=abc", "?sinceMs=1&sinceMs=2"] {
+        let bad = hub
+            .get_admin(&format!("/v1/tasks/{task_id}/rounds{query}"))
+            .await;
+        assert_eq!(bad.0, 400, "{query}: {}", bad.1);
+        assert_eq!(bad.1["error"], "InvalidInput", "{query}: {}", bad.1);
+    }
+}
+
+#[tokio::test]
 async fn cancellation_drains_the_open_round_without_authorizing_another() {
     let hub = start().await;
     let (worker_id, credential, _socket, task_id) = claimed(&hub).await;

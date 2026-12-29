@@ -93,6 +93,32 @@ pub struct Document {
     pub updated_at_ms: Option<i64>,
 }
 
+/// One Document slot's revision metadata without its Markdown body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentMetadata {
+    pub id: String,
+    pub space_id: Option<SpaceId>,
+    /// `0` until the slot is first written, then advances by one per accepted write.
+    pub revision: u64,
+    /// Absent for an unwritten slot (`revision: 0`).
+    pub updated_by: Option<DocumentAuthor>,
+    /// Absent for an unwritten slot (`revision: 0`).
+    pub updated_at_ms: Option<i64>,
+}
+
+impl From<&Document> for DocumentMetadata {
+    fn from(document: &Document) -> Self {
+        Self {
+            id: document.id.clone(),
+            space_id: document.space_id.clone(),
+            revision: document.revision,
+            updated_by: document.updated_by.clone(),
+            updated_at_ms: document.updated_at_ms,
+        }
+    }
+}
+
 /// `PUT /v1/documents/{id}` request: replace Markdown under optimistic locking.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

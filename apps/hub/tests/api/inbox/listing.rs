@@ -73,6 +73,103 @@ async fn summary_is_bounded_across_pages_and_routine_notices_never_pending() {
 }
 
 #[tokio::test]
+async fn summary_space_filter_selects_only_that_spaces_tasks() {
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(&json!({"id": "ops", "name": "Operations"}).to_string()),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+    let (worker_id, credential) = hub.pair().await;
+    let (mut socket, connection) = hub
+        .connect_with_inventory(
+            &worker_id,
+            &credential,
+            json!({
+                "slots": 2,
+                "capabilities": [],
+                "executors": [{"kind": "claude", "models": []}]
+            }),
+        )
+        .await;
+    hub.approve(&worker_id).await;
+    let grant = hub
+        .request(
+            "PUT",
+            &format!("/v1/spaces/ops/grants/{worker_id}"),
+            Some(ADMIN),
+            None,
+            Some(&json!({"level": "collaborate"}).to_string()),
+        )
+        .await;
+    assert_eq!(grant.0, 200, "{}", grant.1);
+
+    let mut task_ids = Vec::new();
+    for (key, space, slot) in [
+        ("summary-general", "general", "slot-1"),
+        ("summary-ops", "ops", "slot-2"),
+    ] {
+        let created = hub
+            .post_admin(
+                "/v1/tasks",
+                Some(key),
+                Some(
+                    &json!({
+                        "title": key,
+                        "prompt": "p",
+                        "spaceId": space,
+                    })
+                    .to_string(),
+                ),
+            )
+            .await;
+        assert_eq!(created.0, 201, "{}", created.1);
+        let task_id = created.1["task"]["id"].as_str().unwrap().to_owned();
+        let wakeup = read_frame(&mut socket).await;
+        assert_eq!(wakeup["kind"], "hub.wakeup");
+        assert_eq!(wakeup["payload"]["taskId"], task_id);
+        let claimed = hub
+            .post_worker(
+                "/v1/worker/claim",
+                &credential,
+                &connection,
+                &json!({"taskId": task_id, "slotId": slot}).to_string(),
+            )
+            .await;
+        assert_eq!(claimed.0, 200, "{}", claimed.1);
+        create_message(
+            &hub,
+            &credential,
+            &format!("{key}-message"),
+            json!({"markdown": format!("notice for {space}"), "taskId": task_id}),
+        )
+        .await;
+        task_ids.push(task_id);
+    }
+
+    let all = hub.get_admin("/v1/inbox/summary").await;
+    assert_eq!(all.0, 200, "{}", all.1);
+    assert_eq!(all.1["tasks"].as_array().unwrap().len(), 2);
+    let ops = hub.get_admin("/v1/inbox/summary?spaceId=ops").await;
+    assert_eq!(ops.0, 200, "{}", ops.1);
+    assert_eq!(ops.1["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(ops.1["tasks"][0]["taskId"], task_ids[1]);
+    let general = hub.get_admin("/v1/inbox/summary?spaceId=general").await;
+    assert_eq!(general.0, 200, "{}", general.1);
+    assert_eq!(general.1["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(general.1["tasks"][0]["taskId"], task_ids[0]);
+
+    for query in ["?spaceId=bad%20id", "?spaceId=ops&spaceId=general"] {
+        let bad = hub.get_admin(&format!("/v1/inbox/summary{query}")).await;
+        assert_eq!(bad.0, 400, "{query}: {}", bad.1);
+        assert_eq!(bad.1["error"], "InvalidInput", "{query}: {}", bad.1);
+    }
+}
+
+#[tokio::test]
 async fn owner_inbox_listing_sees_shared_messages() {
     let hub = start().await;
     let (_owner_id, owner_credential, _owner_socket, _owner_connection, owner_task_id) =

@@ -481,6 +481,7 @@ myrlet show 'doc:space:<id>:board'
 - 对简报中的每个待处理决定，使用 `myrlet answer message:<id> --choice-id <id>` 或 `--text <text>` 回答，然后检查 `appendResult`；记录回答从不证明 Task 已执行它。
 - 使用 `myrlet --json watch --until attention --space <space-id> --timeout 300` 阻塞等待高信噪比 Owner 事件，不为日常同行交接唤醒。
 - 待处理 Inbox 的扫描是有界的；若 `pendingInboxDecisionsTruncated` 为 true，请用 `myrlet owner brief --inbox-cursor <pendingInboxDecisionsNextCursor>` 或 MCP `inbox_cursor` 继续读取更早的记录，不要假定列表已完整。
+- 近期 Space Chat 提及的扫描另行有界；若 `recentOwnerMentionsTruncated` 为 true，请用 `myrlet owner brief --mentions-cursor <recentOwnerMentionsNextCursor>` 或 MCP `mentions_cursor` 继续读取更早的记录，不要假定列表已完整。
 - 需要更完整的背景时，阅读 [Owner Agent 指南](agent-integration.md) 与 [CLI 参考](../../../skills/myrlet/references/cli.md) 中的精确命令语法。
 
 ### 验证

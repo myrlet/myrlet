@@ -51,8 +51,15 @@ impl Verb {
             )
             .map(Command::Show),
             Self::Owner {
-                command: OwnerVerb::Brief { inbox_cursor },
-            } => Ok(Command::OwnerBrief { inbox_cursor }),
+                command:
+                    OwnerVerb::Brief {
+                        inbox_cursor,
+                        mentions_cursor,
+                    },
+            } => Ok(Command::OwnerBrief {
+                inbox_cursor,
+                mentions_cursor,
+            }),
             Self::Download(args) => {
                 let target = match (args.archive, args.artifact_id) {
                     (true, None) => DownloadTarget::Archive,

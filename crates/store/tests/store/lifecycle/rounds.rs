@@ -73,6 +73,45 @@ async fn rounds_page_ascending_and_derive_task_stats() {
 }
 
 #[tokio::test]
+async fn round_pages_filter_started_at_ms_inclusively() {
+    let store = enrolled_store().await;
+    let id = running(&store, "rounds-since").await;
+    accept_report(
+        &store,
+        &id,
+        settle_event(2, 1, RoundEndReason::Idle, T0 + 10),
+    )
+    .await;
+    accept_report(&store, &id, begin(3, 2, Some("req"), T0 + 20)).await;
+
+    let first_start = store
+        .task_rounds(id.clone(), None, 20)
+        .await
+        .unwrap()
+        .rounds[0]
+        .started_at_ms;
+    let second_start = store
+        .task_rounds(id.clone(), Some(1), 20)
+        .await
+        .unwrap()
+        .rounds[0]
+        .started_at_ms;
+
+    let inclusive = store
+        .task_rounds_since(id.clone(), None, 20, Some(first_start))
+        .await
+        .unwrap();
+    assert_eq!(inclusive.rounds.len(), 2);
+    let only_second = store
+        .task_rounds_since(id, None, 20, Some(second_start))
+        .await
+        .unwrap();
+    assert_eq!(only_second.rounds.len(), 1);
+    assert_eq!(only_second.rounds[0].number, 2);
+    assert_eq!(only_second.next_after, None);
+}
+
+#[tokio::test]
 async fn a_round_output_from_another_task_is_never_associated() {
     let store = enrolled_store().await;
     let first = running(&store, "first-task").await;

@@ -5,7 +5,8 @@
 
 use protocol::{
     AnswerMessageRequest, CreateMessageRequest, HubEventEnvelope, InboxCursor, InboxMessage,
-    InboxPage, InboxSummaryCursor, InboxSummaryPage, TaskControlReply, UpdateMessageRequest,
+    InboxPage, InboxSummaryCursor, InboxSummaryPage, SpaceId, TaskControlReply,
+    UpdateMessageRequest,
 };
 
 use crate::{access::Coordinator, inbox};
@@ -26,6 +27,14 @@ store_facade! {
         cursor: Option<InboxSummaryCursor>,
     ) -> InboxSummaryPage {
         inbox::summary(conn, &caller, limit, cursor)
+    }
+    inbox_summary_for_space(
+        caller: Coordinator,
+        limit: usize,
+        cursor: Option<InboxSummaryCursor>,
+        space_id: SpaceId,
+    ) -> InboxSummaryPage {
+        inbox::summary_for_space(conn, &caller, limit, cursor, &space_id)
     }
     inbox_create(
         key: String,

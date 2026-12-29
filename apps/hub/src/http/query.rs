@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use protocol::{
-    InboxCursor, InboxSummaryCursor, SpaceMessageCursor, TaskArchiveFilter, TaskCursor,
+    InboxCursor, InboxSummaryCursor, SpaceId, SpaceMessageCursor, TaskArchiveFilter, TaskCursor,
     TaskListQuery, TaskStatus, TaskTreeDirection, UsageStatsQuery, DEFAULT_INBOX_LIMIT,
     DEFAULT_INBOX_SUMMARY_LIMIT, DEFAULT_ROUNDS_LIMIT, DEFAULT_SPACE_MESSAGE_LIMIT,
     DEFAULT_TASK_LIST_LIMIT, MAX_INBOX_LIMIT, MAX_INBOX_SUMMARY_LIMIT, MAX_ROUNDS_LIMIT,
@@ -230,18 +230,45 @@ pub(crate) fn task_activity(query: Vec<(String, String)>) -> Result<ActivityQuer
     Ok(ActivityQuery { after, limit })
 }
 
-/// Parse `after` and `limit` for `GET /v1/tasks/{id}/rounds`.
-pub(crate) fn round_page(query: Vec<(String, String)>) -> Result<(Option<u32>, usize), ApiError> {
+/// The bounded page and optional started-at lower bound for one Task's Rounds.
+pub(crate) struct RoundPageQuery {
+    pub after: Option<u32>,
+    pub limit: usize,
+    pub since_ms: Option<i64>,
+}
+
+/// Parse `after`, `limit`, and `sinceMs` for `GET /v1/tasks/{id}/rounds`.
+pub(crate) fn round_page(query: Vec<(String, String)>) -> Result<RoundPageQuery, ApiError> {
     let mut after = None;
     let mut limit = DEFAULT_ROUNDS_LIMIT;
+    let mut since_ms = None;
     for (name, value) in unique_pairs(query)? {
         match name.as_str() {
             "after" => after = Some(round_number(&value)?),
             "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_ROUNDS_LIMIT)?,
+            "sinceMs" => {
+                since_ms = Some(
+                    value
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|value| *value >= 0)
+                        .ok_or_else(|| {
+                            ApiError::invalid_param(
+                                "sinceMs",
+                                "sinceMs must be a nonnegative Unix-millisecond timestamp",
+                                "pass sinceMs as a nonnegative integer",
+                            )
+                        })?,
+                )
+            }
             _ => return Err(unknown_query_parameter(&name)),
         }
     }
-    Ok((after, limit))
+    Ok(RoundPageQuery {
+        after,
+        limit,
+        since_ms,
+    })
 }
 
 /// Parse a positive Task-local Round number.
@@ -259,12 +286,14 @@ pub(crate) fn round_number(raw: &str) -> Result<u32, ApiError> {
 /// Parse `limit` and `cursor` for `GET /v1/inbox/summary`.
 pub(crate) fn inbox_summary(
     query: Vec<(String, String)>,
-) -> Result<(usize, Option<InboxSummaryCursor>), ApiError> {
+) -> Result<(usize, Option<InboxSummaryCursor>, Option<SpaceId>), ApiError> {
     let mut limit = DEFAULT_INBOX_SUMMARY_LIMIT;
     let mut cursor = None;
+    let mut space_id = None;
     for (name, value) in unique_pairs(query)? {
         match name.as_str() {
             "limit" => limit = bounded_in_range(&value, "limit", 1, MAX_INBOX_SUMMARY_LIMIT)?,
+            "spaceId" => space_id = Some(ids::space_id(value)?),
             "cursor" => {
                 cursor = Some(InboxSummaryCursor::decode(&value).ok_or_else(|| {
                     ApiError::invalid_param(
@@ -277,7 +306,7 @@ pub(crate) fn inbox_summary(
             _ => return Err(unknown_query_parameter(&name)),
         }
     }
-    Ok((limit, cursor))
+    Ok((limit, cursor, space_id))
 }
 
 /// Parse `limit` and `cursor` for `GET /v1/inbox`.
@@ -412,4 +441,28 @@ pub(crate) fn document_revision(query: Vec<(String, String)>) -> Result<Option<u
         }
     }
     Ok(revision)
+}
+
+/// Parse the optional `metadataOnly` projection selector for `GET /v1/documents/{id}`.
+pub(crate) fn document_metadata_only(query: Vec<(String, String)>) -> Result<bool, ApiError> {
+    let mut metadata_only = false;
+    for (name, value) in unique_pairs(query)? {
+        match name.as_str() {
+            "metadataOnly" => {
+                metadata_only = match value.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => {
+                        return Err(ApiError::invalid_param(
+                            "metadataOnly",
+                            "metadataOnly must be true or false",
+                            "pass metadataOnly=true to omit the Markdown body",
+                        ))
+                    }
+                }
+            }
+            _ => return Err(unknown_query_parameter(&name)),
+        }
+    }
+    Ok(metadata_only)
 }

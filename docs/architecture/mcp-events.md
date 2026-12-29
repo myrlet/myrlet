@@ -84,7 +84,19 @@ notification rather than a custom protocol method:
   page, match, and serialized-byte budgets; a scan that stops early returns its proven matches
   plus an opaque `continuation` cursor, and the next call with that cursor resumes in order
   without advancing unvisited baselines. Local stdio uses the CLI polling walk and rejects
-  `continuation`.
+  `continuation`. Resumed Inbox and Space Chat walks filter non-attention rows as each page
+  arrives and bound each scan batch by fixed page, inspected-record, retained-match, and
+  approximately retained-byte limits. A no-match batch yields to the outer poll loop with its
+  pagination cursor intact; a budgeted batch with confirmed matches holds the notification
+  cursor before unvisited work instead of skipping it.
+- **Bounded owner reconciliation scans**: `myrlet_owner_brief` reads Document pointers through
+  the metadata-only projection, filters pending Inbox decisions and Space Chat Owner mentions
+  as each page arrives, and bounds each scan by fixed page, inspected-record, retained-record,
+  approximate-byte, and elapsed-time limits; the Space Chat scan also bounds distinct Spaces.
+  When a bound stops a scan, the brief reports an independent `*Truncated` flag and opaque
+  `*NextCursor` continuation for that source. Resuming with the cursor continues older rows
+  without treating an omitted page as empty state. A repeated Hub page cursor ends truncation
+  with a null continuation instead of restarting the scan.
 
 ## Remote MCP Events subscriptions (`events/*`)
 
