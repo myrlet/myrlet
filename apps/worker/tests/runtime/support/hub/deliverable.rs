@@ -14,7 +14,7 @@ use protocol::{
 };
 
 use super::auth::{bearer_ok, connection_ok, stale_write, unauthorized};
-use super::server::{DeliverableMode, HubState};
+use super::server::{ArtifactUpload, DeliverableMode, HubState};
 
 /// The stub response for a Deliverable write under the active mode.
 fn deliverable_rejection(mode: DeliverableMode, code: &str) -> Option<(StatusCode, Json<Value>)> {
@@ -57,8 +57,31 @@ pub(super) async fn artifact_put(
         );
     }
     state.artifact_attempts.fetch_add(1, Ordering::SeqCst);
+    let upload = ArtifactUpload {
+        task_id: task_id.clone(),
+        artifact_id: artifact_id.clone(),
+        metadata: body,
+        bytes: bytes.to_vec(),
+    };
+    {
+        let mut committed = state.committed_artifacts.lock().unwrap();
+        let key = (task_id.clone(), artifact_id.clone());
+        if let Some(existing) = committed.get(&key) {
+            if existing != &upload {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error":"ArtifactConflict"})),
+                );
+            }
+        } else {
+            committed.insert(key, upload.clone());
+        }
+    }
+    state.artifact_uploads.lock().unwrap().push(upload);
     if let Some(gate) = &state.artifact_gate {
-        gate.notified().await;
+        if !state.artifact_gate_used.swap(true, Ordering::SeqCst) {
+            gate.notified().await;
+        }
     }
     let receipt = ArtifactUploadReceipt {
         task_id: TaskId::new(task_id).unwrap(),

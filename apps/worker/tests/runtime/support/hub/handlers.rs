@@ -16,7 +16,7 @@ use protocol::{
 };
 
 use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
-use super::server::{HubState, Report};
+use super::server::{ActivityCommit, HubState, Report};
 use crate::support::MAX_BODY_BYTES;
 
 pub(super) async fn progress(
@@ -132,7 +132,29 @@ pub(super) async fn activity(
         .map(|(_, status)| status);
     let within_limit = body_bytes <= MAX_BODY_BYTES;
     let accepted = within_limit && !matches!(forced, Some(StatusCode::PAYLOAD_TOO_LARGE));
+    let mut stored = 0u64;
+    let mut changed = false;
     if let Ok(request) = serde_json::from_slice::<ActivityUploadRequest>(&body) {
+        if accepted {
+            let mut rows = state.activity_rows.lock().unwrap();
+            for item in &request.items {
+                if item.data.is_plain_step_boundary() {
+                    continue;
+                }
+                stored += 1;
+                let key = (task_id.clone(), item.seq);
+                if rows.get(&key) != Some(item) {
+                    rows.insert(key, item.clone());
+                    changed = true;
+                }
+            }
+            drop(rows);
+            state.activity_commits.lock().unwrap().push(ActivityCommit {
+                task_id: task_id.clone(),
+                stored,
+                changed,
+            });
+        }
         let _ = state.reports.send(Report::Activity {
             task_id: task_id.clone(),
             connection_id: connection_of(&headers),
@@ -141,6 +163,13 @@ pub(super) async fn activity(
             body_bytes,
             accepted,
         });
+        if accepted {
+            if let Some(gate) = &state.activity_gate {
+                if !state.activity_gate_used.swap(true, Ordering::SeqCst) {
+                    gate.notified().await;
+                }
+            }
+        }
     }
     if !within_limit {
         return (
@@ -156,8 +185,8 @@ pub(super) async fn activity(
     }
     let receipt = ActivityUploadReceipt {
         task_id: TaskId::new(task_id.clone()).unwrap(),
-        stored: accepted as u64,
-        changed: true,
+        stored,
+        changed,
     };
     (
         StatusCode::OK,

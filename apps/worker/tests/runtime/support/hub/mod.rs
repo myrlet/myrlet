@@ -15,4 +15,4 @@ mod ws;
 pub use claim::ClaimFixture;
 pub use frames::*;
 pub use scenarios::*;
-pub use server::{DeliverableMode, Report, StubHub};
+pub use server::{ActivityCommit, ArtifactUpload, DeliverableMode, Report, StubHub};
