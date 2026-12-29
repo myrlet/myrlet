@@ -6,6 +6,8 @@
 
 `GET /v1/health` 是未认证的存活探针。它在 Hub 开始提供服务后应答，返回 `{ status, version?, revision? }`：`status` 为 `"ok"`，`version` 是 Hub 包版本，`revision` 是从 Git checkout 构建时嵌入的 Git 修订号。
 
+Web UI 的 **Settings** 菜单在 **Hub Configuration** 底部显示运行中的 Hub 版本与可用的短 Git revision，以及 Remote MCP 状态；`/v1/health` 返回相同的版本与 revision。
+
 常驻 Worker 要检查 WSS 连接、批准状态、drain、空闲 Slot 与领取条件。获批的 Pull Worker 可在**没有**实时 WSS 连接时直接领取，仍须满足授权、清单和 Slot 条件。查看集群：
 
 ```bash

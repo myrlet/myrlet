@@ -46,7 +46,7 @@ An Agent Skill intended for standalone installation keeps every operational refe
 
 ## Guides
 
-Guides are organized around user journeys, not architecture chapters. Operator and Owner guides are complete in English and Simplified Chinese; the English source at `docs/guides/<name>.md` remains the default page, and `docs/guides/zh/<name>.md` is its language-switch counterpart. The agent-facing Worker Harness Execution guide is English-only: Chinese navigation links to the English original and marks it `英文`, and the page has no language switch.
+Guides are organized around user journeys, not architecture chapters. Every guide, including the agent-facing Worker Harness Execution guide, is complete in English and Simplified Chinese; the English source at `docs/guides/<name>.md` remains the default page, and `docs/guides/zh/<name>.md` is its language-switch counterpart.
 
 The published guide set and its navigation groups are declared in `site/docs-config.json`, and the documentation build rejects a guide missing from navigation, an incomplete locale pair, or a broken guide link or anchor. The website navigation adds a **Technical Reference** group of links to the authoritative architecture, CLI, API, protocol, and data-model sources. Technical Reference is navigation only: those internal documents are not published as site pages, and the Doc Site never becomes Prompt storage or a runtime dependency.
 

@@ -352,17 +352,14 @@ test('both locales expose User & Operator, Agent, and Technical Reference areas'
       assert.ok(paths.includes(required), `${name}: Technical Reference lacks ${required}`);
     }
     const agentGroup = locale.groups.find((group) => /Agent/.test(group.title));
-    if (name === 'en') {
-      assert.ok(
-        agentGroup.items.some((item) => item.slug === 'worker-harness-execution'),
-        'en: Worker guide is not an Agent guide'
-      );
-    } else {
-      const link = agentGroup.links.find((entry) => entry.slug === 'worker-harness-execution');
-      assert.ok(link, 'zh: missing English-only Worker guide navigation entry');
-      assert.match(link.title, /英文/, 'zh: English-only entry must say 英文');
-      assert.equal(link.locale, 'en', 'zh: English-only entry must target the English original');
-    }
+    assert.ok(
+      agentGroup.items.some((item) => item.slug === 'worker-harness-execution'),
+      `${name}: Worker guide is not an Agent guide`
+    );
+    assert.ok(
+      !agentGroup.links.some((entry) => entry.slug === 'worker-harness-execution'),
+      `${name}: Worker guide must be paired, not cross-locale linked`
+    );
   }
   const enPaths = locales.get('en').reference.links.map((link) => link.path).sort();
   const zhPaths = locales.get('zh').reference.links.map((link) => link.path).sort();
@@ -380,42 +377,49 @@ test('Technical Reference points at existing authoritative sources without publi
   }
 });
 
-test('the English-only Worker Harness guide is linked with 英文 and has no switch', { skip }, async () => {
+test('the Worker Harness guide is paired across locales and links to the Owner guide', { skip }, async () => {
   const en = locales.get('en');
   const zh = locales.get('zh');
-  const worker = itemFor(en, 'worker-harness-execution');
+  const workerEn = itemFor(en, 'worker-harness-execution');
+  const workerZh = itemFor(zh, 'worker-harness-execution');
   const ownerEn = itemFor(en, 'agent-integration');
   const ownerZh = itemFor(zh, 'agent-integration');
-  assert.ok(worker && worker.unpaired, 'en: Worker guide must be declared English-only');
-  assert.ok(await pageExists(pageFile(en, worker.slug)), 'en: missing Worker guide page');
-  assert.ok(
-    !(await pageExists(pageFile(zh, worker.slug))),
-    'zh: must not publish a translated Worker Harness guide'
-  );
+  assert.ok(workerEn && !workerEn.unpaired, 'en: Worker guide must be a paired guide');
+  assert.ok(workerZh && !workerZh.unpaired, 'zh: Worker guide must be a paired guide');
+  assert.ok(await pageExists(pageFile(en, workerEn.slug)), 'en: missing Worker guide page');
+  assert.ok(await pageExists(pageFile(zh, workerZh.slug)), 'zh: missing translated Worker guide page');
   assert.ok(ownerZh, 'zh: the human-facing Owner Agent guide must remain translated');
   assert.ok(await pageExists(pageFile(zh, ownerZh.slug)), 'zh: missing Owner Agent guide');
 
-  const workerHtml = await readPage(pageFile(en, worker.slug));
-  assert.match(workerHtml, /<h1 id="[^"]*">[^<]*Worker Harness/, 'en: Worker title is unclear');
-  assert.doesNotMatch(workerHtml, /<nav class="lang-switch"/, 'en: English-only guide must have no switch');
+  const workerEnHtml = await readPage(pageFile(en, workerEn.slug));
+  const workerZhHtml = await readPage(pageFile(zh, workerZh.slug));
+  assert.match(workerEnHtml, /<h1 id="[^"]*">[^<]*Worker Harness/, 'en: Worker title is unclear');
+  assert.match(workerZhHtml, /<h1 id="[^"]*">[^<]*Worker Harness 执行/, 'zh: Worker title is unclear');
+  assert.match(workerEnHtml, /<nav class="lang-switch"/, 'en: Worker guide needs a language switch');
+  assert.match(workerZhHtml, /<nav class="lang-switch"/, 'zh: Worker guide needs a language switch');
   assert.ok(
-    workerHtml.includes('href="./agent-integration"'),
+    workerEnHtml.includes('href="./agent-integration"'),
     'en: Worker guide does not link to the Owner guide'
+  );
+  assert.ok(
+    workerZhHtml.includes('href="./agent-integration"'),
+    'zh: Worker guide does not link to the Owner guide'
   );
 
   const zhIndex = await readPage(pageFile(zh, 'index'));
   const sidebar = zhIndex.match(/<aside class="docs-sidebar"[\s\S]*?<\/aside>/)?.[0] || '';
   assert.match(
     sidebar,
-    /href="\.\.\/worker-harness-execution"[^>]*hreflang="en"[^>]*>[^<]*Worker Harness 执行（英文）/,
-    'zh: navigation must link to the English Worker guide and say 英文'
+    /href="\.\/worker-harness-execution"/,
+    'zh: navigation must link to the translated Worker guide'
   );
+  assert.doesNotMatch(sidebar, /Worker Harness 执行（英文）/, 'zh: navigation must not mark the guide as English-only');
 
   for (const slug of ['tasks', 'harness-setup', 'agent-integration']) {
     const html = await readPage(pageFile(zh, slug));
     assert.ok(
-      html.includes('../worker-harness-execution'),
-      `zh/${slug}: missing link to the English Worker guide`
+      html.includes('./worker-harness-execution'),
+      `zh/${slug}: missing link to the translated Worker guide`
     );
   }
 

@@ -103,7 +103,7 @@ myrlet --json list workers
 myrlet --json approve 'worker:<worker-id>'
 ```
 
-Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same operations are in the Web UI Workers page; **Settings → Security & Trust** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.
+Approval governs later decisions and never acts retroactively on a committed claim. Rotation keeps the approval decision; revoking a Worker and re-pairing the same ID starts a fresh approval. The same approval actions are under **Settings → Spaces & Work → Manage workers** in the Web UI; **Settings → Hub Configuration → Worker Approval Policy** edits the policy. See [Hub and Worker management](hub-worker-management.md) for tiers, rotation, revocation, and capabilities.
 
 ### Apply Worker configuration
 
