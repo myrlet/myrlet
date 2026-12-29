@@ -1,23 +1,120 @@
 use super::*;
 
+use super::super::checkpoint::MAX_CHECKPOINT_BYTES;
+
+fn checkpoint_dir() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    directory
+}
+
+#[test]
+fn a_private_checkpoint_round_trips() {
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let mut checkpoint = ActivityCheckpoint::fresh();
+    checkpoint.offset = 42;
+    checkpoint.next_seq = 7;
+    checkpoint.tool_metrics_tracked = true;
+
+    save_activity_checkpoint(&path, &checkpoint).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert_eq!(load_activity_checkpoint(&path).unwrap(), checkpoint);
+}
+
 #[test]
 fn a_corrupt_checkpoint_is_rejected_and_a_missing_one_starts_empty() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = checkpoint_dir();
     let path = directory.path().join("activity.json");
     assert_eq!(
         load_activity_checkpoint(&path).unwrap(),
         ActivityCheckpoint::fresh()
     );
-    std::fs::write(&path, b"{not-json").unwrap();
+    protocol::write_private_file_atomic(&path, b"{not-json").unwrap();
     let error = load_activity_checkpoint(&path).unwrap_err();
     assert!(error.contains("corrupt Activity checkpoint"), "{error}");
-    std::fs::write(
+    protocol::write_private_file_atomic(
         &path,
         br#"{"offset":10,"nextSeq":5,"pending":[],"facts":{},"unexpected":true}"#,
     )
     .unwrap();
     let error = load_activity_checkpoint(&path).unwrap_err();
     assert!(error.contains("corrupt Activity checkpoint"), "{error}");
+}
+
+#[test]
+fn an_oversized_checkpoint_is_rejected() {
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let mut bytes = vec![b' '; MAX_CHECKPOINT_BYTES + 1];
+    bytes.extend_from_slice(&serde_json::to_vec(&ActivityCheckpoint::fresh()).unwrap());
+    protocol::write_private_file_atomic(&path, &bytes).unwrap();
+
+    let error = load_activity_checkpoint(&path).unwrap_err();
+    assert!(error.contains("exceeds"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_checkpoint_is_rejected() {
+    let directory = checkpoint_dir();
+    let target = directory.path().join("target.json");
+    let link = directory.path().join("activity.json");
+    save_activity_checkpoint(&target, &ActivityCheckpoint::fresh()).unwrap();
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+
+    let error = load_activity_checkpoint(&link).unwrap_err();
+    assert!(
+        error.contains("could not read Activity checkpoint"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_checkpoint_is_rejected_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let path_c = CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+
+    let (sender, receiver) = mpsc::channel();
+    let read_path = path.clone();
+    let reader = std::thread::spawn(move || {
+        let _ = sender.send(load_activity_checkpoint(&read_path));
+    });
+    let result = receiver
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| {
+            // Release a regression that opened the FIFO before failing this test.
+            let _writer = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&path);
+            panic!("load_activity_checkpoint blocked on a FIFO");
+        });
+    reader.join().unwrap();
+
+    let error = result.unwrap_err();
+    assert!(error.contains("not a regular file"), "{error}");
 }
 
 #[test]

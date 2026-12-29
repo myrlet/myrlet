@@ -1,10 +1,14 @@
 //! Persisted Activity checkpoint DTOs and their JSON file boundary.
 
+use std::io::Read;
 use std::path::Path;
 
 use protocol::TaskId;
 
 use crate::activity::RunFacts;
+
+/// Maximum serialized Activity checkpoint size accepted on restart.
+pub(super) const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
 
 /// One immutable Round boundary the serialized driver observed in `events.jsonl`.
 ///
@@ -115,12 +119,21 @@ pub fn save_activity_checkpoint(
 /// is rejected explicitly so recovery never silently resets its offset and sequence state.
 /// This never affects lifecycle recovery.
 pub fn load_activity_checkpoint(path: &Path) -> Result<ActivityCheckpoint, String> {
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
+    let file = match crate::private_file::open_private_readonly(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(ActivityCheckpoint::fresh());
         }
         Err(error) => return Err(format!("could not read Activity checkpoint: {error}")),
     };
+    let mut bytes = Vec::new();
+    file.take(MAX_CHECKPOINT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("could not read Activity checkpoint: {error}"))?;
+    if bytes.len() > MAX_CHECKPOINT_BYTES {
+        return Err(format!(
+            "could not read Activity checkpoint: exceeds {MAX_CHECKPOINT_BYTES} bytes"
+        ));
+    }
     serde_json::from_slice(&bytes).map_err(|error| format!("corrupt Activity checkpoint: {error}"))
 }
