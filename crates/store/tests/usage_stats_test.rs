@@ -70,11 +70,11 @@ fn seed(conn: &Connection) {
         [],
     )
     .unwrap();
-    for worker in [WORKER_A, WORKER_B] {
+    for (worker, token) in [(WORKER_A, "token-a"), (WORKER_B, "token-b")] {
         conn.execute(
             "INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier, \
-             created_at_ms) VALUES (?1, 'x', 0, 'approved', 'worker', 0)",
-            params![worker],
+             created_at_ms) VALUES (?1, ?2, 0, 'approved', 'worker', 0)",
+            params![worker, token],
         )
         .unwrap();
     }
