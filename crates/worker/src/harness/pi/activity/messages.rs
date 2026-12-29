@@ -54,7 +54,7 @@ impl MessageState {
         while self.blocks.len() <= index {
             self.blocks.push(BlockState::Other);
         }
-        Some(&mut self.blocks[index])
+        self.blocks.get_mut(index)
     }
 }
 

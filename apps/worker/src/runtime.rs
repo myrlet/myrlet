@@ -248,10 +248,9 @@ impl WorkerRuntime {
         name: Option<String>,
         adapter: Arc<dyn ExecutorAdapter>,
     ) {
-        Arc::get_mut(&mut self.core)
-            .expect("adapter installation precedes run")
+        self.core
             .settings
-            .get_mut()
+            .write()
             .unwrap_or_else(|error| error.into_inner())
             .adapters
             .insert(ExecutorKey { kind, name }, adapter);

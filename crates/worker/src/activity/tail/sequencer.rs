@@ -83,22 +83,23 @@ impl ActivityTailer {
                     }
                 }
             }
-            let identity = match &event.key {
-                Some(key) => match self.seq_by_key.get(key) {
-                    Some(identity) => *identity,
-                    None => {
-                        let identity = ItemIdentity {
-                            seq: self.take_seq(),
-                            round_number: self.round_at(offset),
-                        };
-                        self.seq_by_key.insert(key.clone(), identity);
-                        identity
-                    }
-                },
-                None => ItemIdentity {
-                    seq: self.take_seq(),
+            let identity = if let Some(identity) =
+                event.key.as_ref().and_then(|key| self.seq_by_key.get(key))
+            {
+                *identity
+            } else {
+                let Some(seq) = self.take_seq() else {
+                    tracing::warn!("activity sequence exhausted");
+                    continue;
+                };
+                let identity = ItemIdentity {
+                    seq,
                     round_number: self.round_at(offset),
-                },
+                };
+                if let Some(key) = &event.key {
+                    self.seq_by_key.insert(key.clone(), identity);
+                }
+                identity
             };
             let seq = identity.seq;
             let round_number = identity.round_number;

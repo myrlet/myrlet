@@ -200,6 +200,10 @@ impl TaskStore {
         };
         let mut next = record.clone();
         mutate(&mut next);
+        // Check before the no-op shortcut, since an exhausted enqueue leaves no report.
+        if next.lifecycle.sequence_exhausted() {
+            return Err(StoreError::LifecycleSequenceExhausted);
+        }
         if next == record {
             // A no-op poll never rewrites `task.json`.
             return Ok(Some(next));
@@ -295,6 +299,8 @@ impl TaskStore {
 /// Failures of the local per-Task store.
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
+    #[error("lifecycle sequence exhausted")]
+    LifecycleSequenceExhausted,
     #[error("task id {0:?} is not a safe single path segment")]
     InvalidTaskId(String),
     #[error("task record at {path:?} is not a valid record document")]

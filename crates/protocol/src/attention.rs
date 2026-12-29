@@ -234,7 +234,10 @@ impl WatchDecision {
 
     /// A wait that matched at least one target, with the condition that matched it.
     pub fn matched(terminal: Vec<WatchTerminal>, remaining: Vec<String>) -> Self {
-        let outcome = match &terminal[0].condition {
+        let Some(first) = terminal.first() else {
+            return Self::unavailable(remaining, "watch match had no targets".to_owned());
+        };
+        let outcome = match &first.condition {
             WatchCondition::Task {
                 status: TaskStatus::Idle,
             } => WatchOutcome::Idle,
