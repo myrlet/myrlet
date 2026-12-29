@@ -22,9 +22,10 @@
   --text-secondary: light-dark(#464238, #d3d4c9);
   --text-muted: light-dark(#655f54, #aeb7ac);
 
-  --vermilion: #ff512c;
+  --vermilion: light-dark(#d84119, #ff512c);
   --annotation: light-dark(#ac3213, #ff865e);
   --hairline: color-mix(in srgb, var(--text-primary) 23%, transparent);
+  --control-edge: color-mix(in srgb, var(--text-primary) 52%, var(--bg-canvas));
   --accent: light-dark(#0f766e, #2dd4bf);
   --control-primary: light-dark(#181a1f, var(--paper-white));
   --control-primary-hover: light-dark(#272b33, #fffcf3);
@@ -146,10 +147,13 @@ pre code {
 }
 
 .brand {
-  gap: 9px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
+  gap: .2em;
+  font-weight: 610;
+  letter-spacing: -.04em;
+  line-height: 1.2;
 }
+
+.landing .brand, .docs-page .brand { font-size: 1.5rem; }
 
 /*
  * The Myrlet mark is an inline SVG symbol that inherits `currentColor`, so it
@@ -166,13 +170,9 @@ pre code {
 .brand-mark {
   display: inline-block;
   flex: none;
-  color: var(--text-primary);
+  width: 1.4em;
+  height: 1.4em;
   fill: currentColor;
-}
-
-.brand-mark-22 {
-  width: 22px;
-  height: 22px;
 }
 
 /* ==========================================================================
@@ -234,7 +234,7 @@ pre code {
    ========================================================================== */
 .theme-segment {
   padding: 2px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--control-edge);
   border-radius: 40px;
 }
 
@@ -356,6 +356,10 @@ pre code {
   .topbar-sep {
     display: none;
   }
+}
+
+@media (max-width: 840px) {
+  .landing .brand, .docs-page .brand { font-size: 1.25rem; }
 }
 
 @media (max-width: 600px) {

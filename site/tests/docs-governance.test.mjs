@@ -301,7 +301,7 @@ test('a broken Chinese guide anchor fails the build', async () => {
   assert.match(buildFailure(root), /missing anchor #不存在/);
 });
 
-test('Chinese headings get Unicode anchors with repetition suffixes', async () => {
+test('Chinese outline headings get focusable Unicode anchors with repetition suffixes', async () => {
   const root = await fixture(
     [
       {
@@ -328,8 +328,8 @@ test('Chinese headings get Unicode anchors with repetition suffixes', async () =
   );
   build(root);
   const html = await readFile(path.join(root, 'site/docs/zh/index.html'), 'utf8');
-  assert.match(html, /<h2 id="安装">/);
-  assert.match(html, /<h2 id="安装-1">/);
+  assert.match(html, /<h2 id="安装" tabindex="-1">/);
+  assert.match(html, /<h2 id="安装-1" tabindex="-1">/);
   assert.match(html, /href="#安装-1"/);
 });
 
