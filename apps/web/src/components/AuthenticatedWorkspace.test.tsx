@@ -577,6 +577,21 @@ describe("AuthenticatedWorkspace finder keyboard flow", () => {
 });
 
 describe("AuthenticatedWorkspace projection tabs", () => {
+  it("returns from Metrics to its workspace trigger even when a pointer click did not focus it", async () => {
+    window.history.replaceState(null, "", "/?space=general");
+    render(<Harness calls={[]} />);
+    const trigger = screen.getByRole("button", { name: "Metrics" });
+    screen.getByRole("tab", { name: "Topology" }).focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Metrics" });
+    fireEvent.click(await within(dialog).findByRole("tab", { name: "Capacity" }));
+    expect(within(dialog).getByRole("tabpanel", { name: "Capacity" })).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(dialog.isConnected).toBe(false);
+  });
+
   it("skips repeated navigation without changing the shared route", () => {
     render(<Harness calls={[]} />);
     const skip = screen.getByRole("link", { name: "Skip to workspace" });

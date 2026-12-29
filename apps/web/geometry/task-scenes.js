@@ -60,22 +60,19 @@ await flow('relations', 'graph edge isolated', async check => {
 
 await flow('density', 'base reading expanded middle reduced dense', async check => {
   await load('cards');
-  // In the opt-in narrow reading mode, exercise six
-  // distinct cards instead: offline, steps, live, blocked, ended and long title.
-  const seen = new Set();
-  for (const [scene, delta, id] of [
-    ['base', 0, 'long'], ['reading', 1, 'steps'], ['expanded', 1, 'live'],
-    ['middle', -4, 'block'], ['reduced', -1, 'done'], ['dense', -4, 'title'],
+  // Initial fit depends on stage width. Start the zoom stops at 100%.
+  if (!compact) await click('.atlas-scale');
+  for (const [scene, delta, id, scale, density] of [
+    ['base', 0, 'long', 100, 'regular'], ['reading', 1, 'steps', 115, 'regular'], ['expanded', 1, 'live', 130, 'expanded'],
+    ['middle', -4, 'block', 75, 'regular'], ['reduced', -1, 'done', 65, 'regular'], ['dense', -3, 'title', 45, 'compact'],
   ]) {
     if (compact) {
       await click(card(id));
       await check(scene, { panel: stage, cards: 6, hit: `${card(id)}[aria-pressed=true]` });
     } else {
       for (let i = 0; i < Math.abs(delta); i++) await btn(delta > 0 ? 'Zoom in' : 'Zoom out');
-      const scale = await page.evaluate(() => document.querySelector('.atlas-scale').innerText);
-      if (seen.has(scale)) throw new Error(`.atlas-scale repeated ${scale}`);
-      seen.add(scale);
-      await check(scene, { panel: stage, cards: 6, hit: button('Fit view') });
+      await check(scene, { panel: stage, cards: 6, hit: [button('Fit view'), button(`Zoom ${scale}%, reset to 100%`)],
+        text: `.atlas-node[data-density=${density}] .triage-title` });
     }
   }
 });

@@ -7,6 +7,8 @@ import { AuthenticatedWorkspace } from '../src/components/AuthenticatedWorkspace
 import { TaskGraphView } from '../src/components/TaskGraphView';
 import { ActivityWaterfall } from '../src/components/taskDetail/activity/ActivityWaterfall';
 import { useWorkspaceStore } from '../src/state/useWorkspaceStore';
+// Match the built chunk order: the shared dialog defaults precede the phone workbench sizing.
+import '../src/shared/ui/panel-layout.css';
 import '../src/components/taskDetail/task-workbench.css';
 import '../src/components/taskDetail/raw-logs.css';
 import { cards, graph, large, spans } from './sample-data';

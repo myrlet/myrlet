@@ -8,12 +8,14 @@ import {
 } from './suite.mjs';
 
 test('suite manifest preserves every geometry scenario group', () => {
-  assert.equal(GROUPS.length, 25);
+  assert.equal(GROUPS.length, 27);
   assert.equal(new Set(GROUP_NAMES).size, GROUPS.length);
-  assert.equal(expectedResult({}).total, 125);
+  assert.equal(expectedResult({}).total, 140);
   assert.equal(expectedResult({ group: 'status' }).total, 11);
-  assert.equal(expectedResult({ group: 'long' }).total, 7);
-  assert.equal(expectedResult({ group: 'admin' }).total, 17);
+  assert.equal(expectedResult({ group: 'long' }).total, 8);
+  assert.equal(expectedResult({ group: 'admin' }).total, 19);
+  assert.equal(expectedResult({ group: 'metrics' }).total, 7);
+  assert.equal(expectedResult({ group: 'motion' }).total, 2);
   for (const group of GROUPS) {
     assert.equal(new Set(group.scenes).size, group.scenes.length, group.name);
   }
@@ -53,7 +55,7 @@ test('result validation accepts the manifest and reports exact differences', () 
   assert.equal(validateRunResult({ group: LONG_GROUP }, valid, '1440/light'), valid);
 
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, { total: 4, groups: {} }, '1440/light'),
-    /1440\/light incomplete scenario manifest: 4\/7 \(total 4 != 7; long: missing group\)/);
+    /1440\/light incomplete scenario manifest: 4\/8 \(total 4 != 8; long: missing group\)/);
   const missingScene = { total: long.total, groups: { [LONG_GROUP]: { scenes: long.groups[LONG_GROUP].slice(1) } } };
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, missingScene, '1440/light'),
     /long: missing groupTitle/);
@@ -63,9 +65,9 @@ test('result validation accepts the manifest and reports exact differences', () 
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, extraGroup, '1440/light'), /extra: unexpected group/);
 
   // Aggregate-only results must also include the added scenarios.
-  assert.equal(validateRunResult({}, { total: 125 }, '1440/light').total, 125);
+  assert.equal(validateRunResult({}, { total: 140 }, '1440/light').total, 140);
   assert.throws(() => validateRunResult({}, { total: 111 }, '1440/light'), /incomplete scenario manifest: 111/);
-  assert.equal(validateRunResult({ group: LONG_GROUP }, { total: 7 }, '1440/light').total, 7);
+  assert.equal(validateRunResult({ group: LONG_GROUP }, { total: 8 }, '1440/light').total, 8);
   assert.throws(() => validateRunResult({ group: LONG_GROUP }, { total: 5 }, '1440/light'), /incomplete scenario manifest: 5/);
 });
 

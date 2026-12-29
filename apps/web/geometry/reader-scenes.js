@@ -78,7 +78,7 @@ await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied cop
     !document.querySelector('.activity-io-copy').innerText.includes('Copied'), 'stream payload or notice changed');
 });
 
-await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll diffLine', async check => {
+await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll tableEnd diffLine', async check => {
   await load('long');
   await check('groupTitle', { panel: stage, cards: 6, hit: card('job0') }, () => {
     const name = document.querySelector('[data-task-id=job0] :is(.triage-title,.atlas-compact-title)');
@@ -165,6 +165,20 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
         : getComputedStyle(wide.querySelector('table')).display === 'table' &&
           (wide.scrollWidth <= wide.clientWidth + 2 || (wide.tabIndex === 0 && getComputedStyle(wide).overflowX === 'auto')));
   }, 'document overflow during entry or missing cards or local scroll');
+  if (width <= 480) await text('Show table');
+  const tablePort = '.docs-reader .result-table-scroll:has(.result-wide-table)';
+  await ready(`${tablePort}[data-scroll-end=false]`);
+  await act('focus', tablePort);
+  await page.evaluate(() => {
+    const port = document.querySelector('.docs-reader .result-wide-table').parentElement;
+    port.scrollLeft = port.scrollWidth;
+  });
+  await check('tableEnd', { panel: ['.docs-pane', '.docs-reader'], hit: button('Revisions'), focus: tablePort }, () => {
+    const port = document.activeElement;
+    const last = port.querySelector('td:last-child');
+    return port.scrollLeft > 0 && port.dataset.scrollEnd === 'true' && getComputedStyle(port).overflowX === 'auto' &&
+      last.dataset.column === '平台 16' && last.getBoundingClientRect().right <= port.getBoundingClientRect().right;
+  }, 'last Board column not reachable by local scrolling');
   await btn('Revisions');
   await ready('.docs-diff');
   await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: button('Back') }, () =>

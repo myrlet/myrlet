@@ -16,15 +16,19 @@ await flow('restore', 'connecting timeout signIn', async check => {
 await flow('empty', 'tasks fleet inbox chat', async check => {
   await load('empty');
   await check('tasks', { panel: '.atlas-empty', hit: button('Inbox'), text: '.atlas-empty span' },
-    () => document.querySelector('.atlas-empty').innerText.includes('No Tasks in any Space'), 'missing Task guidance');
+    () => document.querySelector('.atlas-empty .pane-empty-title')?.textContent === 'No Tasks in this Space' &&
+      !!document.querySelector('.atlas-empty-mark svg[aria-hidden=true] rect'), 'missing selected Space guidance or empty canvas artwork');
   await key('2');
   await ready('.worker-fleet-empty');
   await check('fleet', { panel: '.worker-fleet-empty', hit: '.worker-fleet-empty button', text: '.worker-fleet-empty p' },
     () => document.querySelector('.worker-fleet-empty').innerText.includes('No workers enrolled'), 'missing enrollment guidance');
   await btn('Inbox');
   await ready('.inbox-empty');
-  await check('inbox', { panel: [drawer, '.inbox-empty'], hit: close, text: '.inbox-empty' },
-    () => document.querySelector('.inbox-empty').innerText.startsWith('No '), 'inbox stuck loading');
+  await check('inbox', { panel: [drawer, '.inbox-empty'], hit: [close, '.inbox-empty button'], text: '.inbox-empty' }, () => {
+    const paths = document.querySelectorAll('.inbox-empty svg[aria-hidden=true] path');
+    return document.querySelector('.inbox-empty strong')?.textContent === 'No messages' &&
+      paths.length === 2 && [...paths].every(path => path.getBoundingClientRect().width > 0 && path.getTotalLength() > 0);
+  }, 'confirmed empty Inbox missing tray artwork or recovery');
   await dismiss(drawer);
   await openSpaceChat();
   await ready('.chat-composer');

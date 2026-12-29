@@ -28,18 +28,18 @@ export function checkRuntime({ check }, { width, theme }) {
   check(!hubRequests.length, 'network', `unexpected Hub request(s): ${hubRequests.join(', ')}`);
 }
 
-export function checkLayout({ check, required }, { width, shell, panel }) {
+export function checkLayout({ check, required }, { width, shell = '.workspace-root', panel, overflowTolerance = 1 }) {
   for (const selector of ['html', 'body', '#root', shell, ...[panel].flat()]) {
     for (const el of required(selector)) {
       const box = rect(el);
-      check(box.width && box.height && box.left >= -1 && box.right <= width + 1, selector,
-        `viewport bounds [${show(box)}] in width ${width}px (expected non-empty within -1..${width + 1})`);
+      check(box.width && box.height && box.left >= -overflowTolerance && box.right <= width + overflowTolerance, selector,
+        `viewport bounds [${show(box)}] in width ${width}px (expected non-empty within ${-overflowTolerance}..${width + overflowTolerance})`);
       // The zoomed world intentionally extends past its clipping stage.
       if (selector === '.atlas-stage') {
         const overflowX = getComputedStyle(el).overflowX;
         check(overflowX === 'clip', selector, `canvas lost clipping (overflow-x=${overflowX})`);
       } else {
-        check(el.scrollWidth <= el.clientWidth + 1, selector,
+        check(el.scrollWidth <= el.clientWidth + overflowTolerance, selector,
           `overflow ${el.scrollWidth} > ${el.clientWidth}px (+${el.scrollWidth - el.clientWidth}px)`);
       }
     }

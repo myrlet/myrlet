@@ -1,6 +1,6 @@
 // Settings, document history and inline Worker tools, using only the in-memory client.
 
-await flow('admin', 'picker blueprint schedule spaces access webhooks capabilities refused restricted', async check => {
+await flow('admin', 'picker blueprint schedule spaces access webhooks capabilities confirm cancel refused restricted', async check => {
   await load('admin');
   await click('.space-picker-trigger');
   await ready('.space-picker-menu');
@@ -38,7 +38,12 @@ await flow('admin', 'picker blueprint schedule spaces access webhooks capabiliti
     }, 'current settings section clipped');
   }
   const row = '[data-capability]:last-child';
-  await click(`${row} button`);
+  const remove = `${row} button[aria-label^="Remove capability"]`;
+  await click(remove);
+  await check('confirm', { panel: '.settings-row-confirm', hit: '.settings-row-confirm button', focus: '.settings-row-confirm button:first-child' });
+  await dismiss('.settings-row-confirm');
+  await check('cancel', { panel: '.settings-rows', hit: remove, focus: remove });
+  await click(remove);
   await click('.settings-row-confirm button >> nth=1');
   await ready(`${row} [role=alert]`);
   await check('refused', { panel: ['.settings-rows', row], text: `${row} [role=alert]`, hit: `${row} button` }, () =>

@@ -8,10 +8,10 @@ import {
 } from './probe/checks.js';
 
 export function audit(options) {
-  const { width, theme, shell = '.workspace-root', panel, hit, cards, axis, motion, focus, stableY, visibleRows, drag, typography } = options;
+  const { width, theme, hit, cards, axis, motion, focus, stableY, visibleRows, drag, typography } = options;
   const auditor = createAuditor();
   checkRuntime(auditor, { width, theme });
-  checkLayout(auditor, { width, shell, panel });
+  checkLayout(auditor, options);
   checkHitTargets(auditor, { hit });
   checkContrast(auditor, options);
   if (cards) checkCards(auditor, { width, cards });
