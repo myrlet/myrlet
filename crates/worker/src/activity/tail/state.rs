@@ -1,11 +1,12 @@
 //! Tailer construction, cursor/parser lifecycle, and poll/finish driving.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 
 use super::checkpoint::{
     ActivityCheckpoint, PendingCorrelation, RoundToolMetricEntry, TerminalCorrelation,
+    MAX_CORRELATION_ENTRIES,
 };
 use super::payload::omitted_record_event;
 use super::reader::{self, ReadChunk};
@@ -20,7 +21,11 @@ impl ActivityTailer {
             parser: ActivityParser::new(kind),
             seq_by_key: HashMap::new(),
             open: HashMap::new(),
+            open_order: BTreeMap::new(),
+            omitted_pending_correlations: 0,
             terminal: HashSet::new(),
+            terminal_order: VecDeque::new(),
+            omitted_terminal_correlations: 0,
             round_collectors: Vec::new(),
             tool_metrics: BTreeMap::new(),
             incomplete_tool_rounds: HashSet::new(),
@@ -43,7 +48,9 @@ impl ActivityTailer {
             offset,
             next_seq,
             pending,
+            omitted_pending_correlations,
             terminal: terminal_entries,
+            omitted_terminal_correlations,
             facts,
             parser_state,
             rounds,
@@ -58,16 +65,31 @@ impl ActivityTailer {
             || facts != RunFacts::default();
         let mut seq_by_key = HashMap::new();
         let mut open = HashMap::new();
-        for pending in pending {
+        let mut open_order = BTreeMap::new();
+        let mut pending = pending;
+        pending.sort_by_key(|entry| entry.item.seq);
+        let pending_overflow = pending.len().saturating_sub(MAX_CORRELATION_ENTRIES);
+        let omitted_pending_correlations = omitted_pending_correlations
+            .saturating_add(u64::try_from(pending_overflow).unwrap_or(u64::MAX));
+        for pending in pending.into_iter().skip(pending_overflow) {
             let identity = ItemIdentity {
                 seq: pending.item.seq,
                 round_number: pending.item.round_number,
             };
             seq_by_key.insert(pending.key.clone(), identity);
+            open_order.insert(pending.item.seq, pending.key.clone());
             open.insert(pending.key, OpenItem { item: pending.item });
         }
         let mut terminal = HashSet::new();
-        for tombstone in terminal_entries {
+        let mut terminal_order = VecDeque::new();
+        let mut terminal_entries = terminal_entries;
+        terminal_entries.sort_by_key(|entry| entry.seq);
+        let terminal_overflow = terminal_entries
+            .len()
+            .saturating_sub(MAX_CORRELATION_ENTRIES);
+        let omitted_terminal_correlations = omitted_terminal_correlations
+            .saturating_add(u64::try_from(terminal_overflow).unwrap_or(u64::MAX));
+        for tombstone in terminal_entries.into_iter().skip(terminal_overflow) {
             if open.contains_key(&tombstone.key) {
                 continue;
             }
@@ -78,6 +100,7 @@ impl ActivityTailer {
                     round_number: None,
                 },
             );
+            terminal_order.push_back(tombstone.key.clone());
             terminal.insert(tombstone.key);
         }
         self.parser = if restored {
@@ -87,7 +110,11 @@ impl ActivityTailer {
         };
         self.seq_by_key = seq_by_key;
         self.open = open;
+        self.open_order = open_order;
+        self.omitted_pending_correlations = omitted_pending_correlations;
         self.terminal = terminal;
+        self.terminal_order = terminal_order;
+        self.omitted_terminal_correlations = omitted_terminal_correlations;
         self.round_collectors = rounds;
         self.tool_metrics = tool_metrics
             .into_iter()
@@ -159,7 +186,9 @@ impl ActivityTailer {
             offset: self.offset,
             next_seq: self.next_seq,
             pending,
+            omitted_pending_correlations: self.omitted_pending_correlations,
             terminal,
+            omitted_terminal_correlations: self.omitted_terminal_correlations,
             facts: self.parser.facts().clone(),
             parser_state: self.parser.state(),
             rounds: self.round_collectors.clone(),
