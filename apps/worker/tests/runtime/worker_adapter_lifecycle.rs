@@ -400,6 +400,12 @@ impl ExecutorAdapter for SpawnAndHoldHarness {
 struct RestorePrivateDir(std::path::PathBuf);
 
 impl RestorePrivateDir {
+    fn block_writes(path: std::path::PathBuf) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self(path)
+    }
+
     fn restore(&self) {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
@@ -410,6 +416,145 @@ impl Drop for RestorePrivateDir {
     fn drop(&mut self) {
         self.restore();
     }
+}
+
+async fn next_lifecycle(hub: &mut support::StubHub, expected_seq: u64) -> protocol::LifecycleEvent {
+    let report = wait_for_report(hub, Duration::from_secs(8), |report| {
+        matches!(report, Report::Lifecycle { .. })
+    })
+    .await;
+    let Some(Report::Lifecycle { seq, event, .. }) = report else {
+        panic!("missing lifecycle report {expected_seq}");
+    };
+    assert_eq!(seq, expected_seq);
+    event
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_write_retries_the_managed_exit_after_storage_recovers() {
+    use protocol::{LifecycleEvent, RoundEndReason};
+    const TASK: &str = "T4DYT6W8J2N5Q7R9";
+    let mut hub = support::start().await;
+    let adapter = HoldingExitHarness::new();
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::process_yaml(&hub.url, 1, &["true"]),
+        ExecutorKind::Process,
+        adapter.clone(),
+    );
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(
+        next_lifecycle(&mut hub, 1).await,
+        LifecycleEvent::Begin { .. }
+    ));
+    assert!(
+        eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.lifecycle.head().is_none()),
+            Duration::from_secs(5)
+        )
+        .await
+    );
+    let restore = RestorePrivateDir::block_writes(running.home.worker_tasks_dir().join(TASK));
+    adapter
+        .finish(TaskId::new(TASK).unwrap(), RoundEndReason::Timeout, None)
+        .await;
+    assert!(
+        wait_for_report(&mut hub, Duration::from_millis(750), |report| matches!(
+            report,
+            Report::Lifecycle { .. }
+        ))
+        .await
+        .is_none()
+    );
+    restore.restore();
+    assert_eq!(
+        next_lifecycle(&mut hub, 2).await,
+        LifecycleEvent::Settle {
+            round_number: 1,
+            reason: RoundEndReason::Timeout
+        }
+    );
+    assert_eq!(next_lifecycle(&mut hub, 3).await, LifecycleEvent::Finish);
+    running.stop().await;
+}
+
+#[derive(Default)]
+struct MissingBinary {
+    submissions: std::sync::atomic::AtomicUsize,
+    failed: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait]
+impl ExecutorAdapter for MissingBinary {
+    async fn submit(
+        &self,
+        req: SubmitRequest,
+        _on_exit: Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        self.submissions
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let source = std::process::Command::new(req.task_dir.join("no-such-harness"))
+            .spawn()
+            .unwrap_err();
+        self.failed.notify_one();
+        self.release.notified().await;
+        Err(AdapterError::Spawn {
+            executor: "no-such-harness".into(),
+            source,
+        })
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_write_retries_missing_binary_without_resubmitting() {
+    use protocol::LifecycleEvent;
+    const TASK: &str = "H7K3M9Q2R5T8W6NX";
+    let mut hub = support::start_with_claude_executor().await;
+    let adapter = Arc::new(MissingBinary::default());
+    let running = support::boot_with_adapter(
+        &hub,
+        &support::claude_yaml(&hub.url, 1, "/bin/sh"),
+        ExecutorKind::Claude,
+        adapter.clone(),
+    );
+    hub.complete_handshake().await;
+    hub.send_frame(support::wakeup_frame(TASK));
+    tokio::time::timeout(Duration::from_secs(5), adapter.failed.notified())
+        .await
+        .unwrap();
+    let restore = RestorePrivateDir::block_writes(running.home.worker_tasks_dir().join(TASK));
+    adapter.release.notify_one();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    restore.restore();
+    assert!(
+        support::stored_record(&running.home, TASK).is_some_and(|record| !record.finish_pending())
+    );
+    assert!(
+        matches!(next_lifecycle(&mut hub, 1).await, LifecycleEvent::Terminated { diagnostic } if diagnostic.contains("no-such-harness"))
+    );
+    assert_eq!(next_lifecycle(&mut hub, 2).await, LifecycleEvent::Finish);
+    assert!(
+        eventually(
+            || support::stored_record(&running.home, TASK)
+                .is_some_and(|record| record.finish_acked() && record.lifecycle.head().is_none()),
+            Duration::from_secs(5)
+        )
+        .await
+    );
+    assert_eq!(
+        adapter
+            .submissions
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    running.stop().await;
 }
 
 // Keep the child alive until the test observes its durable execution identity.
