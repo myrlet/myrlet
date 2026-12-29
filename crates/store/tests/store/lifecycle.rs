@@ -109,24 +109,27 @@ async fn a_lost_finish_ack_is_recoverable_after_the_claim_is_released() {
         .await
         .unwrap();
     let finish = finish_at(1, T0);
-    let first = store
-        .report_lifecycle(worker(), record.id.clone(), finish.clone(), T0)
+    let (first, events, notifications) = store
+        .report_lifecycle_notified(worker(), record.id.clone(), finish.clone(), T0)
         .await
-        .unwrap()
-        .0;
+        .unwrap();
     assert!(!first.duplicate);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, store::tasks::EVENT_TASK_FINISHED);
+    assert_eq!(notifications.len(), 1);
     let detail = store.get_task(record.id.clone()).await.unwrap();
     assert_eq!(detail.status, TaskStatus::Finished);
     assert_eq!(detail.claim_released_at_ms, Some(T0));
 
     // The ACK was lost: replaying the exact same report must still succeed as a duplicate and
     // must not attempt a second transition or leak the Slot's fate.
-    let replay = store
-        .report_lifecycle(worker(), record.id.clone(), finish, T0)
+    let (replay, events, notifications) = store
+        .report_lifecycle_notified(worker(), record.id.clone(), finish, T0)
         .await
-        .unwrap()
-        .0;
+        .unwrap();
     assert!(replay.duplicate);
+    assert!(events.is_empty());
+    assert!(notifications.is_empty());
     // A different report on the released claim is refused.
     let extra = store
         .report_lifecycle(worker(), record.id, closing(2, T0), T0)
@@ -760,7 +763,7 @@ async fn an_auto_task_stays_live_idle_after_interrupt_and_yields_only_an_idle_de
             T0 + 4,
         )
         .await;
-    assert!(rejected.is_err() || rejected.is_ok());
+    assert!(matches!(rejected, Err(StoreError::InvalidTransition)));
 }
 
 #[tokio::test]
