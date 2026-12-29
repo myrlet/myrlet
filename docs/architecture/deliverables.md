@@ -38,7 +38,7 @@ A populated example:
     },
     "artifacts": [
       {
-        "id": "art_01J…",
+        "id": "art_0123456789abcdef0123456789abcdef",
         "name": "architecture.pdf",
         "mediaType": "application/pdf",
         "sizeBytes": 102400,
@@ -48,7 +48,7 @@ A populated example:
     ],
     "links": [
       {
-        "id": "lnk_01J…",
+        "id": "lnk_fedcba9876543210fedcba9876543210",
         "title": "Pull request",
         "url": "https://github.com/org/repo/pull/123",
         "sourceRoundNumber": 2
@@ -59,7 +59,7 @@ A populated example:
 ~~~
 
 - Result is a nullable single value. Artifacts and Links are collections.
-- Artifact and Link IDs are opaque and unique within their Task. They are independent of filenames and URLs. IDs use the path-safe ASCII form `[a-z][a-z0-9_-]{0,63}`; the Hub validates the form and rejects separators or dot segments before using an Artifact ID as a filesystem path component.
+- Artifact and Link IDs are opaque and unique within their Task. They are independent of filenames and URLs. IDs use the path-safe ASCII form `[a-z][a-z0-9_-]{0,63}`; the Worker generates `art_<32 lowercase hex>` Artifact IDs and `lnk_<32 lowercase hex>` Link IDs, and the Hub validates the form and rejects separators or dot segments before using an Artifact ID as a filesystem path component.
 - The Task detail projection, visibility, and list/Snapshot behavior are owned by [Hub API](hub-api.md) and [Authorization](authorization.md).
 
 ## Part semantics

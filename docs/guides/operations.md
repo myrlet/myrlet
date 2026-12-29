@@ -4,7 +4,7 @@ By the end of this guide you will be able to check whether the Hub and Workers a
 
 ## Health and readiness
 
-`GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving.
+`GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving with `{ status, version?, revision? }`: `status` is `"ok"`, `version` is the Hub package version, and `revision` is the embedded Git revision when built from a checkout.
 
 For a resident Worker, check WSS connectivity, approval, draining, free Slots and eligibility. An approved Pull Worker can claim directly **without** a live WSS connection, subject to grants, inventory and Slot checks. Inspect the fleet:
 

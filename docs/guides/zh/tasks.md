@@ -87,7 +87,7 @@ myrlet --json show '<task-id>'
 
 `--preferred-model` 会原样传给运行该任务的 Harness。Worker 清单会公布每个 Executor 由操作者维护的模型列表，但该列表仅供参考：未公布的显式值仍会被接受，也不会针对已公布列表进行验证。当 Worker 配置多个具名 `acp` 实例时，`--preferred-executor-name` 可按精确别名选择实例，或按已公布模型的精确匹配优先选择该实例；否则按声明顺序选择。用 `myrlet show worker:<worker-id>` 检查 Worker（添加 `--json` 可获得相同清单的结构化数据）。
 
-每次新提交使用唯一的 `--idempotency-key`。丢失响应时，用原键和原请求体重试。幂等键按操作和有效调用者区分：API 与 Web 写入者共用一个作用域，不按设备隔离；每个 Worker 各自独立。`submit` 打印回执（`id`、`status`、`ownerWorkerId`），`trigger` 返回 `taskId` 和 `status`。用 `show` 查询当前状态。
+每次新提交使用唯一的 `--idempotency-key`。丢失响应时，用原键和原请求体重试。幂等键按操作和有效调用者区分：每个 CLI/API 凭据使用自己的 `credential_id`，所有浏览器会话共用一个 Web 登录作用域，每个 OAuth 主体使用其稳定 subject，每个 Worker 使用其 Worker ID。`submit` 打印回执（`id`、`status`、`ownerWorkerId`），`trigger` 返回 `taskId` 和 `status`。用 `show` 查询当前状态。
 
 唤醒扫描和领取候选会按 `high`、`normal`、`low` 的顺序访问就绪任务，同一优先级内保持先进先出的到达顺序。一次 claim 仍只针对一个指定任务提交：优先级绝不抢占，多个 Worker 或显式 claim 可能竞争，因此不能保证较低优先级任务始终未被领取。优先级绝不凌驾于依赖就绪之上：`held` 任务无论优先级如何都不可领取。没有优先级老化或防饿死保证。`list tasks` 与 `show` 会展示优先级；参见[任务优先级](../../architecture/task-model.md#task-priority)。
 

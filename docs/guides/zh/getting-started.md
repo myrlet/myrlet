@@ -23,7 +23,7 @@
 
 ## 1. 构建二进制与 Web UI
 
-**目标：** 在 `$REPO/target/release/` 得到 Hub、Worker 和 CLI 的 release 二进制。
+**目标：** 在 `$REPO/target/release/` 得到 Hub、Worker、`myrlet-shim` 和 CLI 的 release 二进制。
 
 Hub 在编译时嵌入浏览器应用，下面每条命令都运行 release 二进制。在仓库根目录执行：
 

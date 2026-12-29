@@ -355,7 +355,7 @@ mcp:
     allowedEmails: [you@example.com]
 ```
 
-启用后，`POST /mcp` 作为 OAuth 2.1 受保护资源运行：Hub 提供 `https://hub.example.com/.well-known/oauth-protected-resource`，并对未认证或无效请求返回 `401` 以及 `WWW-Authenticate: Bearer resource_metadata="..."`。JWT 访问令牌（`RS256`/`ES256`）必须匹配配置的 issuer、有效期、可选 audience 与白名单；`allowedSubjects` 和 `allowedEmails` 至少保留一项。Hub 通过提供方的 OIDC Discovery/JWKS（或显式 `jwksUrl`）校验密钥，并仅在内存中缓存。OAuth 协调者可使用 `mcp.mode` 允许的工具，通过 `GET /mcp` 接收 `notifications/message` 提示，或用 `events/subscribe` 订阅 Webhook。OAuth 不能领取任务。其 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态），并明确说明所有通知与 Webhook 均为尽力而为的提示，行动前必须回读权威状态。
+启用后，`POST /mcp` 作为 OAuth 2.1 受保护资源运行：Hub 提供 `https://hub.example.com/.well-known/oauth-protected-resource`，并对未认证或无效请求返回 `401` 以及 `WWW-Authenticate: Bearer resource_metadata="..."`。JWT 访问令牌（`RS256`/`ES256`）必须匹配配置的 issuer、有效期、可选 audience 与白名单；`allowedSubjects` 和 `allowedEmails` 至少保留一项。Hub 通过提供方的 OIDC Discovery/JWKS（或显式 `jwksUrl`）校验密钥，并仅在内存中缓存；Discovery/JWKS 获取要求公网地址（仅显式回环字面量或 `localhost` 允许明文 HTTP 回环），且发现得到的 `jwks_uri` 必须与 issuer 同源。OAuth 协调者可使用 `mcp.mode` 允许的工具，通过 `GET /mcp` 接收 `notifications/message` 提示，或用 `events/subscribe` 订阅 Webhook。OAuth 不能领取任务。其 `initialize` 结果包含 `instructions`，指示客户端在提交任务或在 Space 中协调前读取 `doc:space:<space>:memory`（长期操作契约）和 `doc:space:<space>:board`（实时状态），并明确说明所有通知与 Webhook 均为尽力而为的提示，行动前必须回读权威状态。
 
 仅在可信链路上开启 `mcp.allowAdminToken`。API `owner` 可在指定模式内协调；`readonly` 可观察、接收事件流并调用 `events/list`，但不能写入或订阅。两种传输都应按 ID 核对批量回执。响应超限时要区分已执行和跳过的请求；重试前先回读状态。参见 [MCP 限额与写入恢复](../../architecture/hub-api.md#mcp-limits-and-write-recovery)。
 

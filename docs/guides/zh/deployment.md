@@ -2,7 +2,7 @@
 
 读完本指南，你会有一个正在运行的 Hub，以及至少一个已登记、已批准并已连接的 Worker；你可以使用已发布镜像或源码构建。下面依次介绍数据根、原生启动、Worker 登记与批准、TLS 和容器布局。首次本地运行请从[快速开始](getting-started.md)开始；备份、恢复和升级见[备份与恢复](backup-and-recovery.md)。
 
-Myrlet 提供三个二进制——`hub`、`worker` 和 `myrlet`——或对应的已发布镜像（`ghcr.io/myrlet/{hub,worker,myrlet}`）。Hub 和一体化镜像从同一来源提供内置 Web UI。
+Myrlet 提供四个二进制——`hub`、`worker`、`myrlet-shim` 和 `myrlet`——或对应的已发布镜像（`ghcr.io/myrlet/{hub,worker,myrlet}`）。Hub 和一体化镜像从同一来源提供内置 Web UI。
 
 ## 数据根
 
@@ -124,8 +124,8 @@ Myrlet 不捆绑 Harness、不管理 Provider 凭据，也不为执行提供沙�
 | 目标 | 镜像 | 入口 |
 | --- | --- | --- |
 | `hub` | `ghcr.io/myrlet/hub` | `hub`（带内置 Web UI 的 Hub；捆绑 `myrlet` 供容器内管理） |
-| `worker` | `ghcr.io/myrlet/worker` | `worker`（仅 Worker；捆绑 `myrlet` 供容器内的 Harness 使用） |
-| `myrlet` | `ghcr.io/myrlet/myrlet` | 本地/家庭实验室一体化镜像：Hub、Web UI 和自动配对的本地 Worker |
+| `worker` | `ghcr.io/myrlet/worker` | `worker`（仅 Worker；捆绑 `myrlet-shim` 用于每任务交互式 Harness 控制，并捆绑 `myrlet` 供容器内的 Harness 使用） |
+| `myrlet` | `ghcr.io/myrlet/myrlet` | 本地/家庭实验室一体化镜像：Hub、Web UI、自动配对的本地 Worker、`myrlet-shim` 和 `myrlet` |
 
 每次推送到 `main` 都会发布 `edge` 和 `sha-*` 标签；`v*` 标签还会发布 `latest` 和 semver 标签。直接拉取镜像：
 
@@ -215,6 +215,6 @@ docker run -d --name myrlet-worker --restart unless-stopped \
 
 ### 就绪与健康
 
-`GET /v1/health`是容器健康检查使用的未认证存活探针。调度就绪是另一项事实：Worker 在 `GET /v1/workers` 中以 `online: true` 和 `approval: "approved"` 出现。待批准的 Worker 是健康的，但不领取任何工作。监控参见[运维](operations.md)。
+`GET /v1/health` 是容器健康检查使用的未认证存活探针。它返回 `{ status, version?, revision? }`：`status` 为 `"ok"`，`version` 是 Hub 包版本，`revision` 是从 Git checkout 构建时嵌入的 Git 修订号。调度就绪是另一项事实：Worker 在 `GET /v1/workers` 中以 `online: true` 和 `approval: "approved"` 出现。待批准的 Worker 是健康的，但不领取任何工作。监控参见[运维](operations.md)。
 
 镜像由统一的 [CI workflow](../../../.github/workflows/ci.yml) 在 `main`（标签 `edge` 和 `sha-*`）和 `v*` 标签（`latest` 和 semver）上发布。当 `main` 的已发布二进制输入发生变化时，它也会更新滚动 Edge 二进制发布。拉取请求会构建但不推送，以验证 Dockerfile。让 Hub 与 Worker 保持在同一标签或摘要上。
