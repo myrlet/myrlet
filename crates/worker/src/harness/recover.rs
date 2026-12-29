@@ -116,7 +116,7 @@ pub(crate) async fn recover_surface(
     let mut machine = Machine::resume(
         harness.profile,
         completion_policy,
-        lifecycle.closing_announced,
+        lifecycle,
         open_round.map(|round| round.number),
         next_round,
         turn_active,
@@ -141,6 +141,46 @@ mod tests {
     use crate::harness::state::{Action, Timer};
     use crate::LocalTaskRecord;
     use protocol::{ExecutorKind, LifecycleEvent, RoundEndReason, SlotId, TaskId};
+
+    #[tokio::test]
+    async fn interrupted_control_stays_uncertain_after_recovery() {
+        use protocol::{ControlOperation, ControlOutcome, ControlReason, TaskControlPayload};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = TaskControlPayload {
+            task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+            request_id: "delivery".into(),
+            operation: ControlOperation::Append,
+            message: Some("private instruction".into()),
+            after_round: None,
+        };
+        let mut lifecycle = LifecycleQueue::default();
+        assert!(lifecycle.recent.reserve(&request, None).is_none());
+        let checkpoint = serde_json::to_string(&lifecycle).unwrap();
+        assert!(!checkpoint.contains("private instruction"));
+        let restored = serde_json::from_str(&checkpoint).unwrap();
+        let mut machine = recover_surface(
+            HarnessKind::Pi,
+            dir.path(),
+            &dir.path().join("events.jsonl"),
+            None,
+            CompletionPolicy::Manual,
+            &[],
+            &restored,
+        )
+        .await
+        .unwrap()
+        .machine;
+
+        let retry = machine.control(1, &request);
+        assert!(matches!(retry.as_slice(), [Action::Reply {answer, ..}]
+            if answer.outcome == ControlOutcome::Uncertain
+                && answer.reason == Some(ControlReason::RequestInFlight)));
+        request.after_round = Some(1);
+        let changed = machine.control(2, &request);
+        assert!(matches!(changed.as_slice(), [Action::Reply {answer, ..}]
+            if answer.reason == Some(ControlReason::RequestIdReused)));
+    }
 
     #[tokio::test]
     async fn acp_startup_follows_the_first_update_after_replay_without_resending() {
