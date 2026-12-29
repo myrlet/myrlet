@@ -7,26 +7,37 @@ function rgba(css) {
   context.fillRect(0, 0, 1, 1);
   return context.getImageData(0, 0, 1, 1).data;
 }
+function blend(rgb, base, opacity) {
+  return base.map((v, i) => v + (rgb[i] - v) * opacity);
+}
 function over(color, base) {
-  const [r, g, b, alpha] = rgba(color);
-  return [r, g, b].map((v, i) => (v * alpha + base[i] * (255 - alpha)) / 255);
+  const ink = rgba(color);
+  return blend(ink, base, ink[3] / 255);
 }
 function luminance(rgb) {
   const [r, g, b] = rgb.map(c => c / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
   return r * .2126 + g * .7152 + b * .0722;
 }
 
-// Sample only solid-backed labels/icons. Compose translucent fills through ancestors.
-export function measureContrast(node) {
+// Compare the same solid-backed pixel with and without the foreground.
+// Group opacity (e.g. an offline Worker header) affects both paints.
+export function measureContrast(node, property = 'color') {
+  const color = getComputedStyle(node)[property];
   const ancestors = [];
-  for (let el = node; el; el = el.parentElement) ancestors.unshift(getComputedStyle(el));
-  const background = ancestors.reduce((base, style) => over(style.backgroundColor, base), [255, 255, 255]);
-  const style = getComputedStyle(node);
+  for (let el = node; el; el = el.parentElement) ancestors.unshift(el);
+  function paint(index, base) {
+    const el = ancestors[index];
+    if (!el) return [base, over(color, base)];
+    const style = getComputedStyle(el);
+    const surface = el === node && property === 'backgroundColor' ? base : over(style.backgroundColor, base);
+    return paint(index + 1, surface).map(rgb => blend(rgb, base, Number(style.opacity)));
+  }
+  const [background, foreground] = paint(0, [255, 255, 255]);
   const a = luminance(background);
-  const b = luminance(over(style.color, background));
+  const b = luminance(foreground);
   return {
     ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05),
-    color: style.color,
+    color,
     background: `rgb(${background.map(Math.round).join(', ')})`,
   };
 }

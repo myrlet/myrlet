@@ -162,7 +162,7 @@
   width: 100%;
   resize: none;
   padding: var(--space-3);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   color: var(--text-primary);

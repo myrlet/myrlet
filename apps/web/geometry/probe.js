@@ -8,12 +8,12 @@ import {
 } from './probe/checks.js';
 
 export function audit(options) {
-  const { width, theme, shell = '.workspace-root', panel, hit, text, icons, cards, axis, motion, focus, stableY, visibleRows, drag, typography } = options;
+  const { width, theme, shell = '.workspace-root', panel, hit, cards, axis, motion, focus, stableY, visibleRows, drag, typography } = options;
   const auditor = createAuditor();
   checkRuntime(auditor, { width, theme });
   checkLayout(auditor, { width, shell, panel });
   checkHitTargets(auditor, { hit });
-  checkContrast(auditor, { text, icons });
+  checkContrast(auditor, options);
   if (cards) checkCards(auditor, { width, cards });
   if (visibleRows) checkVisibleRows(auditor, { visibleRows });
   if (drag) checkDrag(auditor, { drag });

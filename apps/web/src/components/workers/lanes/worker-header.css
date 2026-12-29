@@ -2,7 +2,6 @@
 .lane-claim-stat, .lane-ready-harnesses { display: inline-flex; align-items: center; gap: var(--space-1); }
 .lane-claim-stat[data-status="running"] { color: var(--status-running-fg); font-weight: 500; }
 .lane-claim-stat[data-status="idle"] { color: var(--status-idle-fg); }
-.worker-section[data-state="offline"] > .worker-lane-header, .worker-section[data-state="revoked"] > .worker-lane-header { opacity: 0.78; }
 .worker-lane-header {
   display: grid;
   grid-template-columns: minmax(180px, 1fr) minmax(220px, 1.15fr) minmax(420px, 2fr);
@@ -23,11 +22,11 @@
 }
 .worker-lane-header:hover { background: var(--bg-hover); }
 .worker-lane-header:hover strong { color: var(--accent); }
-.worker-lane-header:hover .lane-inspect-icon { opacity: 1; color: var(--accent); }
+.worker-lane-header:hover .lane-inspect-icon { color: var(--accent); }
 .lane-identity, .lane-capacity-group { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .lane-identity strong { color: var(--text-primary); font-size: var(--type-item-title); font-weight: 600; }
 .lane-worker-id { color: var(--text-muted); font-size: var(--type-meta); }
-.lane-inspect-icon { flex: none; color: var(--text-muted); opacity: 0.6; }
+.lane-inspect-icon { flex: none; color: var(--text-muted); }
 .lane-capacity-group { flex-wrap: wrap; }
 .lane-capacity-group .fleet-slots[data-continuous] { flex: none; width: 64px; }
 .lane-count,

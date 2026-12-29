@@ -42,7 +42,7 @@
 .activity-filter-select {
   height: 26px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
@@ -53,7 +53,7 @@
 }
 .activity-filter-select:hover,
 .activity-filter-select:focus-visible {
-  border-color: var(--border-default);
+  border-color: var(--text-muted);
   color: var(--text-primary);
 }
 .activity-controls-unified[data-flow] { position: static; }
@@ -103,7 +103,7 @@
   min-width: 140px;
   height: var(--control-compact);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   background: var(--bg-well);
   color: var(--text-muted);

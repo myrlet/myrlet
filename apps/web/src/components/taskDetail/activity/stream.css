@@ -24,7 +24,7 @@
   border-radius: var(--radius-pill);
   background: var(--border-subtle);
 }
-.activity-duration-track > i { display: block; block-size: 100%; border-radius: inherit; background: var(--border-strong); }
+.activity-duration-track > i { display: block; block-size: 100%; border-radius: inherit; background: var(--text-muted); }
 .activity-row[data-status="running"]:not([data-error]) .activity-duration-track > i { background: var(--status-running-fg); }
 .activity-row[data-error] .activity-duration-track > i { background: var(--status-cancelled-fg); }
 .activity-row[data-error] .activity-duration-badge { color: var(--status-cancelled-fg); }

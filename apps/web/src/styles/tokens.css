@@ -88,8 +88,8 @@
   /* Harness marks and usage tracks ------------------------------------ */
   --harness-pi: light-dark(#64748b, #94a3b8);
   --harness-claude: #d97757;
-  --usage-cache-read: #16adba;
-  --usage-input: #508df3;
+  --usage-cache-read: light-dark(#128e99, #16adba);
+  --usage-input: light-dark(#447ee0, #508df3);
   --usage-output: #696edc;
 
   /* Local controls and sticky headers do not follow global overlays. */
@@ -102,6 +102,7 @@
   --z-toast: 80;
 
   /* Theme-invariant aliases (resolve against the active palette). ----- */
+  --border-control: color-mix(in srgb, var(--text-muted) 84%, var(--bg-surface));
   --atlas-edge-dependency: #5a6678;
   --atlas-running-blue: var(--status-running-fg);
   --status-failed-fg: var(--status-cancelled-fg);

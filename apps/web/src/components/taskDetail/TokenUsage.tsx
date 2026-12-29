@@ -32,7 +32,7 @@ function parts(usage: TokenUsage) {
   const segments: UsagePart[] = [
     { label: "Input", value: usage.inputTokens ?? 0, color: "var(--usage-input)" },
     { label: "Cache read", value: usage.cacheReadTokens ?? 0, color: "var(--usage-cache-read)" },
-    { label: "Cache write", value: usage.cacheWriteTokens ?? 0, color: "var(--border-strong)" },
+    { label: "Cache write", value: usage.cacheWriteTokens ?? 0, color: "var(--text-muted)" },
     { label: "Output", value: usage.outputTokens ?? 0, color: "var(--usage-output)", note: reasoningNote },
   ].filter(({ value }) => value > 0);
   return { segments, reasoningNote };

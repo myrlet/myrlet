@@ -23,7 +23,7 @@
 .timeline-track .timeline-strip > span[data-state] > span { position: relative; z-index: var(--z-local); }
 .timeline-readout { display: grid; flex-wrap: wrap; gap: var(--space-1); font-size: var(--type-meta); }
 .timeline-readout strong { font-weight: 550; color: var(--text-primary); }
-.timeline-limit { stroke: var(--text-muted); opacity: .7; }
+.timeline-limit { stroke: var(--text-muted); }
 .timeline-lane, .timeline-axis, .timeline-wave {
   display: grid; grid-template-columns: var(--lane-name) minmax(0,1fr); gap: var(--space-2);
   align-items: center; min-height: 21px; font-variant-numeric: tabular-nums;
@@ -36,7 +36,7 @@
 .timeline-strip > .timeline-event[data-kind="merged"] { background: var(--usage-cache-read); }
 .timeline-strip > .timeline-event[data-kind="rework"] { background: var(--atlas-queued-amber); }
 .timeline-strip > .timeline-event[data-kind="pr"] { background: var(--usage-output); }
-.timeline-strip > .timeline-event[data-kind="round"] { width: 4px; height: 4px; bottom: 7px; opacity: .5; }
+.timeline-strip > .timeline-event[data-kind="round"] { width: 4px; height: 4px; bottom: 7px; }
 @media (max-width: 640px) {
   .timeline-strip > .timeline-event[data-kind="round"] { display: none; }
 }
@@ -65,7 +65,7 @@
 .timeline-strip > span[data-state] {
   --lane-color: var(--accent);
   background: color-mix(in srgb, var(--lane-color) 16%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lane-color) 40%, transparent);
+  box-shadow: inset 0 0 0 1px var(--lane-color);
 }
 .timeline-strip > span[data-state="Idle"] {
   --lane-color: var(--status-idle-fg);
@@ -180,6 +180,10 @@
 .timeline-plot:has(.timeline-wave) :is(.timeline-axis, .timeline-wave) {
   margin-inline: calc(var(--space-4) + 1px);
 }
+/* The wrapping toolbar must not cover a reverse-Tab destination. Keep the
+   keyboard scrubber in view while the operator scrolls through its tracks. */
+.slot-timeline:has(.timeline-plot :focus-visible) .timeline-tools { position: static; }
+.timeline-wave:has(:focus-visible) { position: sticky; top: 0; z-index: 3; background: var(--bg-surface); }
 .timeline-scrub { position: relative; min-width: 0; }
 .timeline-scrub svg { display: block; }
 .timeline-scrub input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: crosshair; }
