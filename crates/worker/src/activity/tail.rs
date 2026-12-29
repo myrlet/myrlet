@@ -23,7 +23,7 @@
 //! performs bounded raw byte reads, [`payload`] holds merge/finalization helpers, and
 //! [`boundaries`]/[`checkpoint`] own the one-way boundary channel and durable DTOs.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use protocol::ActivityItem;
@@ -93,8 +93,16 @@ pub struct ActivityTailer {
     seq_by_key: HashMap<String, ItemIdentity>,
     /// Logical items started but not yet completed, keyed by their correlation key.
     open: HashMap<String, OpenItem>,
+    /// Open correlation keys ordered by their first-observation sequence.
+    open_order: BTreeMap<u64, String>,
+    /// Open correlation entries omitted after the fixed entry budget was reached.
+    omitted_pending_correlations: u64,
     /// Correlation keys whose item already reached a terminal state (completed or incomplete).
     terminal: HashSet<String>,
+    /// Terminal correlation keys in completion order for fixed-budget eviction.
+    terminal_order: VecDeque<String>,
+    /// Terminal correlation tombstones omitted after the fixed entry budget was reached.
+    omitted_terminal_correlations: u64,
     /// Immutable Round collectors from the execution boundary, persisted in the checkpoint.
     round_collectors: Vec<ActivityRoundCollector>,
     /// Completed tool-call counters per Round, from `toolCall` status transitions.

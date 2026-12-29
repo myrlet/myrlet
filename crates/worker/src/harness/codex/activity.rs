@@ -33,6 +33,8 @@ pub struct CodexParser {
     /// This execution's thread, pinned at its first observation.
     thread_id: Option<String>,
     started: HashMap<String, ActivityEvent>,
+    /// Bounded live text for started agent messages, keyed by item identity.
+    agent_messages: HashMap<String, items::AgentMessageAccumulator>,
     /// Recent tool item keys that already reached a terminal observation, so a late start,
     /// duplicate completion or late progress is ignored while they remain in the window.
     terminal: RecentKeys,
@@ -65,6 +67,7 @@ impl CodexParser {
         Self {
             thread_id: None,
             started: HashMap::new(),
+            agent_messages: HashMap::new(),
             terminal: RecentKeys::default(),
             user_messages: 0,
             suppressed_item: None,

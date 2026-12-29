@@ -1,6 +1,6 @@
 use super::*;
 
-use super::super::checkpoint::MAX_CHECKPOINT_BYTES;
+use super::super::checkpoint::{MAX_CHECKPOINT_BYTES, MAX_CORRELATION_ENTRIES};
 
 fn checkpoint_dir() -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
@@ -31,6 +31,168 @@ fn a_private_checkpoint_round_trips() {
         );
     }
     assert_eq!(load_activity_checkpoint(&path).unwrap(), checkpoint);
+}
+
+#[test]
+fn high_unique_id_checkpoint_round_trips_within_the_size_bound() {
+    let (_temp, events) = event_path();
+    let item_count = MAX_CORRELATION_ENTRIES + 32;
+    for index in 0..item_count {
+        append(
+            &events,
+            &json!({
+                "method": "item/completed",
+                "params": {
+                    "threadId": "th",
+                    "turnId": "tu",
+                    "item": {
+                        "id": format!("message-{index:05}"),
+                        "type": "agentMessage",
+                        "text": format!("message {index}")
+                    }
+                }
+            }),
+        );
+        append(
+            &events,
+            &json!({
+                "method": "item/started",
+                "params": {
+                    "threadId": "th",
+                    "turnId": "tu",
+                    "item": {
+                        "id": format!("pending-{index:05}"),
+                        "type": "agentMessage",
+                        "text": format!("pending {index}")
+                    }
+                }
+            }),
+        );
+    }
+    let mut tailer = fresh_tailer(HarnessKind::Codex);
+    let batch = tailer.poll(&events);
+    assert_eq!(batch.items.len(), item_count * 2);
+
+    let checkpoint = tailer.checkpoint();
+    assert_eq!(checkpoint.pending.len(), MAX_CORRELATION_ENTRIES);
+    assert_eq!(checkpoint.omitted_pending_correlations, 32);
+    assert_eq!(checkpoint.terminal.len(), MAX_CORRELATION_ENTRIES);
+    assert_eq!(checkpoint.omitted_terminal_correlations, 32);
+    let serialized_bytes = serde_json::to_vec(&checkpoint).unwrap();
+    assert!(
+        serialized_bytes.len() <= MAX_CHECKPOINT_BYTES,
+        "checkpoint is {} bytes",
+        serialized_bytes.len()
+    );
+
+    let restored = persist_checkpoint(&checkpoint);
+    assert_eq!(restored.pending.len(), MAX_CORRELATION_ENTRIES);
+    assert_eq!(restored.omitted_pending_correlations, 32);
+    assert_eq!(restored.terminal.len(), MAX_CORRELATION_ENTRIES);
+    assert_eq!(restored.omitted_terminal_correlations, 32);
+}
+
+#[test]
+fn oversized_terminal_keys_are_trimmed_into_an_explicit_omitted_count() {
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let mut checkpoint = ActivityCheckpoint::fresh();
+    let total = MAX_CORRELATION_ENTRIES;
+    checkpoint.terminal = (0..total)
+        .map(|seq| TerminalCorrelation {
+            key: format!("{seq:04}-{}", "k".repeat(2048)),
+            seq: seq as u64,
+        })
+        .collect();
+
+    save_activity_checkpoint(&path, &checkpoint).unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() <= MAX_CHECKPOINT_BYTES as u64);
+    let restored = load_activity_checkpoint(&path).unwrap();
+    assert!(!restored.terminal.is_empty());
+    assert!(restored.terminal.len() < total);
+    assert_eq!(
+        restored.terminal.len() as u64 + restored.omitted_terminal_correlations,
+        total as u64
+    );
+    assert_eq!(
+        restored
+            .terminal
+            .last()
+            .map(|entry| entry.seq)
+            .unwrap_or_default(),
+        (total - 1) as u64,
+        "the newest tombstone is preserved"
+    );
+
+    save_activity_checkpoint(&path, &restored).unwrap();
+    assert_eq!(load_activity_checkpoint(&path).unwrap(), restored);
+}
+
+#[test]
+fn oversized_pending_payloads_become_explicit_omitted_items() {
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let mut checkpoint = ActivityCheckpoint::fresh();
+    for index in 0..70 {
+        checkpoint.pending.push(PendingCorrelation {
+            key: format!("message-{index}"),
+            item: protocol::ActivityItem::new(
+                index,
+                protocol::ActivityData::Message(protocol::MessageData {
+                    role: protocol::MessageRole::Assistant,
+                    status: ActivityStatus::Running,
+                    text: "x".repeat(64 * 1024),
+                    is_synthetic: None,
+                }),
+            ),
+        });
+    }
+
+    save_activity_checkpoint(&path, &checkpoint).unwrap();
+    assert!(std::fs::metadata(&path).unwrap().len() <= MAX_CHECKPOINT_BYTES as u64);
+    let restored = load_activity_checkpoint(&path).unwrap();
+    assert_eq!(restored.pending.len(), checkpoint.pending.len());
+    assert_eq!(
+        restored
+            .pending
+            .iter()
+            .map(|entry| (entry.key.as_str(), entry.item.seq))
+            .collect::<Vec<_>>(),
+        checkpoint
+            .pending
+            .iter()
+            .map(|entry| (entry.key.as_str(), entry.item.seq))
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        restored.pending.iter().any(|entry| matches!(
+            &entry.item.data,
+            protocol::ActivityData::Omitted(data) if data.omitted_bytes > 0
+        )),
+        "overflowing correlation payloads must remain explicit omitted items"
+    );
+}
+
+#[test]
+fn an_oversized_checkpoint_is_refused_without_replacing_the_prior_file() {
+    let directory = checkpoint_dir();
+    let path = directory.path().join("activity.json");
+    let mut prior = ActivityCheckpoint::fresh();
+    prior.offset = 42;
+    prior.next_seq = 7;
+    save_activity_checkpoint(&path, &prior).unwrap();
+    let prior_bytes = std::fs::read(&path).unwrap();
+
+    let mut oversized = ActivityCheckpoint::fresh();
+    oversized.facts.model = Some("m".repeat(MAX_CHECKPOINT_BYTES + 1));
+    let error = save_activity_checkpoint(&path, &oversized).unwrap_err();
+    assert!(error.contains("exceeds"), "{error}");
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        prior_bytes,
+        "a refused candidate must leave the previous checkpoint intact"
+    );
+    assert_eq!(load_activity_checkpoint(&path).unwrap(), prior);
 }
 
 #[test]

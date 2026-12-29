@@ -3,12 +3,18 @@
 use std::io::Read;
 use std::path::Path;
 
-use protocol::TaskId;
+use protocol::{ActivityItem, TaskId};
 
 use crate::activity::RunFacts;
 
 /// Maximum serialized Activity checkpoint size accepted on restart.
 pub(super) const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+/// Fixed budget for each persisted correlation vector (pending entries and terminal tombstones).
+pub(super) const MAX_CORRELATION_ENTRIES: usize = 4096;
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
 
 /// One immutable Round boundary the serialized driver observed in `events.jsonl`.
 ///
@@ -33,8 +39,9 @@ impl ActivityRoundCollector {
 }
 
 /// A display checkpoint. Restart resumes from the observed offset with the last run facts and
-/// the outstanding open items, including their last observed wire payload. Never replay
-/// historical bytes.
+/// the outstanding open items, including their last observed wire payload or an explicit
+/// omitted-item placeholder when the checkpoint budget requires it. Never replay historical
+/// bytes.
 #[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActivityCheckpoint {
@@ -45,11 +52,17 @@ pub struct ActivityCheckpoint {
     /// Logical items started but not yet completed, with the seq, payload and optional Round
     /// attribution they already hold.
     pub pending: Vec<PendingCorrelation>,
+    /// Accepted pending IDs omitted after the fixed correlation entry budget was reached.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub omitted_pending_correlations: u64,
     /// Minimal tombstones for terminal correlation keys with a native `sourceId`: only the
     /// key and assigned `seq`, so late duplicates after restart cannot allocate another row or
     /// rewrite the terminal one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminal: Vec<TerminalCorrelation>,
+    /// Accepted terminal IDs omitted after the fixed correlation entry budget was reached.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub omitted_terminal_correlations: u64,
     /// Run facts observed so far (model, session). Usage is not an Activity concern.
     pub facts: RunFacts,
     /// Optional Harness parser phase (ACP load-replay gate and stream identity).
@@ -111,8 +124,170 @@ pub fn save_activity_checkpoint(
     path: &Path,
     checkpoint: &ActivityCheckpoint,
 ) -> Result<(), String> {
-    let bytes = serde_json::to_vec(checkpoint).map_err(|error| error.to_string())?;
+    let bytes = serialize_checkpoint(checkpoint)?;
     protocol::write_private_file_atomic(path, &bytes).map_err(|error| error.to_string())
+}
+
+fn serialize_checkpoint(checkpoint: &ActivityCheckpoint) -> Result<Vec<u8>, String> {
+    let needs_bounding = checkpoint.pending.len() > MAX_CORRELATION_ENTRIES
+        || checkpoint.terminal.len() > MAX_CORRELATION_ENTRIES;
+    if !needs_bounding {
+        let bytes = serde_json::to_vec(checkpoint).map_err(|error| error.to_string())?;
+        if bytes.len() <= MAX_CHECKPOINT_BYTES {
+            return Ok(bytes);
+        }
+    }
+
+    let mut candidate = checkpoint.clone();
+    candidate.bound_pending_correlations();
+    candidate.bound_terminal_correlations();
+    let mut bytes = serde_json::to_vec(&candidate).map_err(|error| error.to_string())?;
+    if bytes.len() <= MAX_CHECKPOINT_BYTES {
+        return Ok(bytes);
+    }
+
+    // Pending payloads are display state; replace the largest ones with the explicit omitted
+    // placeholder first, preserving their correlation keys and provenance.
+    compact_pending_items(&mut candidate, bytes.len())?;
+    bytes = serde_json::to_vec(&candidate).map_err(|error| error.to_string())?;
+    if bytes.len() <= MAX_CHECKPOINT_BYTES {
+        return Ok(bytes);
+    }
+
+    // Tombstones are small and protect accepted IDs from duplicate allocation after restart.
+    // Drop the oldest only when compacted pending state still cannot fit, and account for them.
+    if !candidate.terminal.is_empty() {
+        candidate.terminal.sort_by_key(|entry| entry.seq);
+        let excess = bytes.len() - MAX_CHECKPOINT_BYTES;
+        let mut reclaimed = 0usize;
+        let mut drop_count = 0usize;
+        for tombstone in &candidate.terminal {
+            reclaimed = reclaimed.saturating_add(
+                serde_json::to_vec(tombstone)
+                    .map_err(|error| error.to_string())?
+                    .len()
+                    .saturating_add(1),
+            );
+            drop_count += 1;
+            if reclaimed >= excess {
+                break;
+            }
+        }
+        candidate.terminal.drain(..drop_count);
+        candidate.omitted_terminal_correlations = candidate
+            .omitted_terminal_correlations
+            .saturating_add(u64::try_from(drop_count).unwrap_or(u64::MAX));
+        bytes = serde_json::to_vec(&candidate).map_err(|error| error.to_string())?;
+        if bytes.len() <= MAX_CHECKPOINT_BYTES {
+            return Ok(bytes);
+        }
+    }
+
+    if bytes.len() > MAX_CHECKPOINT_BYTES {
+        return Err(format!(
+            "Activity checkpoint exceeds {MAX_CHECKPOINT_BYTES} bytes after bounding correlation state ({} bytes)",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
+}
+
+fn compact_pending_items(
+    checkpoint: &mut ActivityCheckpoint,
+    current_bytes: usize,
+) -> Result<(), String> {
+    struct Compaction {
+        index: usize,
+        old_bytes: usize,
+        new_bytes: usize,
+        replacement: ActivityItem,
+    }
+
+    let excess = current_bytes.saturating_sub(MAX_CHECKPOINT_BYTES);
+    if excess == 0 {
+        return Ok(());
+    }
+    let mut candidates = Vec::new();
+    for (index, pending) in checkpoint.pending.iter().enumerate() {
+        if pending.item.is_omitted() {
+            continue;
+        }
+        let old_item_bytes = serde_json::to_vec(&pending.item)
+            .map_err(|error| error.to_string())?
+            .len();
+        let replacement = omitted_pending_item(&pending.item, old_item_bytes);
+        let old_bytes = serde_json::to_vec(pending)
+            .map_err(|error| error.to_string())?
+            .len();
+        let new_bytes = serde_json::to_vec(&PendingCorrelation {
+            key: pending.key.clone(),
+            item: replacement.clone(),
+        })
+        .map_err(|error| error.to_string())?
+        .len();
+        if new_bytes < old_bytes {
+            candidates.push(Compaction {
+                index,
+                old_bytes,
+                new_bytes,
+                replacement,
+            });
+        }
+    }
+    candidates.sort_by(|left, right| {
+        (right.old_bytes - right.new_bytes)
+            .cmp(&(left.old_bytes - left.new_bytes))
+            .then_with(|| left.index.cmp(&right.index))
+    });
+
+    let mut reclaimed = 0usize;
+    for compaction in candidates {
+        if reclaimed >= excess {
+            break;
+        }
+        reclaimed = reclaimed.saturating_add(compaction.old_bytes - compaction.new_bytes);
+        checkpoint.pending[compaction.index].item = compaction.replacement;
+    }
+    Ok(())
+}
+
+fn omitted_pending_item(item: &ActivityItem, omitted_bytes: usize) -> ActivityItem {
+    let mut omitted =
+        ActivityItem::omitted(item.seq, u64::try_from(omitted_bytes).unwrap_or(u64::MAX));
+    omitted.round_number = item.round_number;
+    omitted.source_type = item.source_type.clone();
+    omitted.source_subtype = item.source_subtype.clone();
+    omitted.source_id = item.source_id.clone();
+    omitted.parent_seq = item.parent_seq;
+    omitted.timestamp_ms = item.timestamp_ms;
+    omitted.received_at_ms = item.received_at_ms;
+    omitted
+}
+
+impl ActivityCheckpoint {
+    fn bound_pending_correlations(&mut self) {
+        if self.pending.len() <= MAX_CORRELATION_ENTRIES {
+            return;
+        }
+        self.pending.sort_by_key(|entry| entry.item.seq);
+        let drop_count = self.pending.len() - MAX_CORRELATION_ENTRIES;
+        self.pending.drain(..drop_count);
+        self.omitted_pending_correlations = self
+            .omitted_pending_correlations
+            .saturating_add(u64::try_from(drop_count).unwrap_or(u64::MAX));
+    }
+
+    fn bound_terminal_correlations(&mut self) {
+        if self.terminal.len() <= MAX_CORRELATION_ENTRIES {
+            return;
+        }
+        self.terminal.sort_by_key(|entry| entry.seq);
+        let drop_count = self.terminal.len() - MAX_CORRELATION_ENTRIES;
+        self.terminal.drain(..drop_count);
+        self.omitted_terminal_correlations = self
+            .omitted_terminal_correlations
+            .saturating_add(u64::try_from(drop_count).unwrap_or(u64::MAX));
+    }
 }
 
 /// Load an Activity checkpoint. A missing file starts empty; an unreadable or corrupt file
