@@ -50,6 +50,29 @@ async fn an_open_round_never_satisfies_a_round_wait() {
 }
 
 #[tokio::test]
+async fn pending_round_watch_issues_one_authoritative_read_per_poll() {
+    let hub = Hub::default();
+    let id = "VDEF9MW1430B91M0";
+    // The fixture has Round 2 open (settled = 1, observed = 2), so every poll is
+    // unresolved and must use only the Task record that already carries the Round state.
+    let url = start(hub.clone()).await;
+    let (code, out, err) = run(
+        &["--json", "watch", id, "--round", "2", "--timeout", "2"],
+        Some(&url),
+        Some("admin-token"),
+    )
+    .await;
+    assert_eq!(code, ExitCode::from(8u8), "{err}");
+    assert_eq!(err, "");
+    assert_eq!(parse_decision(&out)["outcome"], "timeout");
+    assert_eq!(round_reads(&hub, id), 0, "no separate Round read is issued");
+    assert!(
+        (1..=2).contains(&task_reads(&hub, id)),
+        "one authoritative Task read per polling round"
+    );
+}
+
+#[tokio::test]
 async fn a_round_that_can_no_longer_settle_is_unavailable() {
     let hub = Hub::default();
     let id = "VDEF9MW1430B91M0";
@@ -137,8 +160,9 @@ async fn round_watch_distinguishes_settled_and_not_yet_observed() {
     let id = "VDEF9MW1430B91M0";
     let url = start(hub.clone()).await;
 
-    // An already settled Round returns from one authoritative Round read without reading the
-    // Task's status, so a previous idle can never be mistaken for the requested Round.
+    // An already settled Round returns from one authoritative Task read whose Round aggregates
+    // derive from durable Rounds, so a previous idle can never be mistaken for the requested
+    // Round and no separate Round detail read is needed.
     let (out, err) = ok(&["--json", "watch", id, "--round", "1"], &url).await;
     assert_eq!(err, "");
     let decision = parse_decision(&out);
@@ -146,13 +170,11 @@ async fn round_watch_distinguishes_settled_and_not_yet_observed() {
     assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
     assert_eq!(
         task_reads(&hub, id),
-        0,
-        "a Round wait reads Rounds, not status"
+        1,
+        "a settled Round poll is one authoritative Task read"
     );
-    assert_eq!(
-        hub.all().pop().unwrap().path,
-        format!("/v1/tasks/{id}/rounds/1")
-    );
+    assert_eq!(round_reads(&hub, id), 0);
+    assert_eq!(hub.all().pop().unwrap().path, format!("/v1/tasks/{id}"));
 
     // A Round the Hub has not observed keeps waiting instead of failing.
     set_status(&hub, id, "idle");
@@ -166,10 +188,8 @@ async fn round_watch_distinguishes_settled_and_not_yet_observed() {
     assert_eq!(err, "");
     let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "timeout");
-    assert!(hub
-        .all()
-        .iter()
-        .any(|request| request.path == format!("/v1/tasks/{id}/rounds/9")));
+    assert!(task_reads(&hub, id) >= 2);
+    assert_eq!(round_reads(&hub, id), 0);
 }
 
 #[tokio::test]

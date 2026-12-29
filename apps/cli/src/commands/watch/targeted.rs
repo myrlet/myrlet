@@ -11,11 +11,11 @@ use futures::stream::{self, StreamExt};
 use tokio::time::Instant;
 
 use client::Client;
-use protocol::{TaskId, TaskReadResponse, TaskStatus};
+use protocol::{TaskReadResponse, TaskStatus};
 
 use super::{
-    finish_wait, is_not_found, pause, runtime, Backoff, Impossible, Observation, Target,
-    TARGET_POLL_INTERVAL, TARGET_READ_CONCURRENCY,
+    finish_wait, pause, runtime, Backoff, Impossible, Observation, Target, TARGET_POLL_INTERVAL,
+    TARGET_READ_CONCURRENCY,
 };
 use crate::output::{WatchDecision, WatchTerminal};
 use crate::CliError;
@@ -170,15 +170,38 @@ async fn observe(
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
         },
-        Target::Round(number) => match client.round(&task_id, number).await {
-            // A Round is durably settled only once it carries an end time; an open Round
-            // never satisfies the wait.
-            Ok(detail) if detail.summary.ended_at_ms.is_some() => Ok(Observation::Reached(
-                WatchTerminal::round(id.to_string(), number),
-            )),
-            Ok(_) => impossible_if_terminal(client, &task_id, number, "settle").await,
-            Err(error) if is_not_found(&error) => {
-                impossible_if_terminal(client, &task_id, number, "start").await
+        Target::Round(number) => match client.get_task(&task_id).await {
+            Ok(TaskReadResponse::Full { task, .. }) => {
+                // Rounds are contiguous from 1, so `settled` is the highest Round with a
+                // recorded end. One authoritative Task read covers both settlement and
+                // whether a terminal Task can never settle or start the Round.
+                if task.rounds.settled >= number {
+                    return Ok(Observation::Reached(WatchTerminal::round(
+                        id.to_string(),
+                        number,
+                    )));
+                }
+                // A cancelled Task still owing a protected claim can report and settle work
+                // that was accepted before cancellation. Its Round numbers are gapless and
+                // monotonic, so only the open Round or a not-yet-observed later number
+                // remains possible; an older missing number can never appear. A failed Task
+                // can never start or settle another Round even while its claim is retained.
+                let protected = matches!(task.status, protocol::TaskStatus::Cancelled)
+                    && task.claimed_worker_id.is_some()
+                    && task.claim_released_at_ms.is_none()
+                    && (task.rounds.current == Some(number) || number > task.rounds.observed);
+                if task.status.is_terminal() && !protected {
+                    let verb = if number > task.rounds.observed {
+                        "start"
+                    } else {
+                        "settle"
+                    };
+                    return Ok(Observation::Impossible(Impossible::Terminal(format!(
+                        "Round {number} cannot {verb}: the Task is already {}",
+                        task.status.as_str()
+                    ))));
+                }
+                Ok(Observation::Pending)
             }
             Err(error) if error.is_retryable() => Ok(Observation::Retry),
             Err(error) => Err(runtime(error)),
@@ -186,40 +209,6 @@ async fn observe(
         Target::Inbox | Target::Any | Target::Attention => {
             Err(CliError::Runtime("expected a task watch target".to_owned()))
         }
-    }
-}
-
-/// A terminal Task can never start or settle the named Round; report that instead of waiting
-/// for a deadline that cannot succeed.
-async fn impossible_if_terminal(
-    client: &Client,
-    task_id: &TaskId,
-    number: u32,
-    verb: &str,
-) -> Result<Observation, CliError> {
-    match client.get_task(task_id).await {
-        Ok(TaskReadResponse::Full { task, .. }) => {
-            let state = task.status;
-            // A cancelled Task still owing a protected claim can report and settle work that
-            // was accepted before cancellation. Its Round numbers are gapless and monotonic,
-            // so only the open Round or a not-yet-observed later number remains possible; an
-            // older missing number can never appear. A failed Task can never start or settle
-            // another Round even while its claim is retained until Finish.
-            let protected = matches!(task.status, protocol::TaskStatus::Cancelled)
-                && task.claimed_worker_id.is_some()
-                && task.claim_released_at_ms.is_none()
-                && (task.rounds.current == Some(number) || number > task.rounds.observed);
-            if state.is_terminal() && !protected {
-                Ok(Observation::Impossible(Impossible::Terminal(format!(
-                    "Round {number} cannot {verb}: the Task is already {}",
-                    state.as_str()
-                ))))
-            } else {
-                Ok(Observation::Pending)
-            }
-        }
-        Err(error) if error.is_retryable() => Ok(Observation::Retry),
-        Err(error) => Err(runtime(error)),
     }
 }
 

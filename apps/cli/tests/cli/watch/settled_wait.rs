@@ -21,7 +21,8 @@ async fn targeted_round_wait_keeps_worker_clock_boundary() {
     let decision = parse_decision(&out);
     assert_eq!(decision["outcome"], "round");
     assert_eq!(decision["terminal"], json!([{ "id": id, "round": 1 }]));
-    assert_eq!(task_reads(&hub, id), 0);
+    assert_eq!(task_reads(&hub, id), 1);
+    assert_eq!(round_reads(&hub, id), 0);
 }
 
 #[tokio::test]

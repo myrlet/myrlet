@@ -7,6 +7,17 @@ import { sameJson } from "./sameJson";
 
 const empty = { messages: [] as SpaceMessage[], cursor: null as string | null, error: "", unavailable: false, ready: false };
 
+/** Whether the incoming newest page already matches the tail of the sorted history. */
+function sameHead(prior: SpaceMessage[], rows: SpaceMessage[]): boolean {
+  if (rows.length === 0 || rows.length > prior.length) return false;
+  const tail = prior.slice(-rows.length);
+  const byId = new Map(tail.map(message => [message.id, message]));
+  return byId.size === tail.length && rows.every(message => {
+    const existing = byId.get(message.id);
+    return existing !== undefined && sameJson(existing, message);
+  });
+}
+
 /** #404 publishes inbox.changed only for Inbox projections. Read one bounded Space head on a visible tab. */
 export function useSpaceFeed(client: HubClient | null, space: string | undefined, connected: boolean, revision: number, open: boolean) {
   const [page, setPage] = useState({ ...empty, client, space });
@@ -33,6 +44,8 @@ export function useSpaceFeed(client: HubClient | null, space: string | undefined
     if (!older) seen.current = new Set([...messages.map(m => m.id), ...Array.from(seen.current ?? []).slice(0, 50)]);
     setPage(prev => {
       const prior = prev.space === space && prev.client === client ? prev : empty;
+      // Polling an unchanged head must not rebuild or re-sort the loaded history.
+      if (!older && prior.ready && !prior.error && sameHead(prior.messages, messages)) return prev;
       // If the head advanced more than a page, restart at the new cursor rather than silently skipping a gap.
       const gap = !older && cursor !== undefined && !messages.some(m => prior.messages.some(p => p.id === m.id));
       const byId = new Map((gap ? [] : prior.messages).map(m => [m.id, m]));

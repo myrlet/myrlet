@@ -75,6 +75,14 @@ fn task_reads(hub: &Hub, id: &str) -> usize {
         .count()
 }
 
+fn round_reads(hub: &Hub, id: &str) -> usize {
+    let prefix = format!("/v1/tasks/{id}/rounds/");
+    hub.all()
+        .iter()
+        .filter(|request| request.path.starts_with(&prefix))
+        .count()
+}
+
 fn delay_task_read(hub: &Hub, id: &str, delay: Duration) {
     hub.task_read_delays
         .lock()
