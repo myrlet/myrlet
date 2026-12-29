@@ -9,8 +9,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use protocol::{
     ClaimNextRequest, ClaimRequest, ClaimTaskRequest, ClaimTaskResponse,
-    CreateEnrollmentCodeRequest, HealthResponse, PairWorkerRequest, WorkerDetailView,
-    WorkerListResponse, WorkerUpdateRequest,
+    CreateEnrollmentCodeRequest, PairWorkerRequest, WorkerDetailView, WorkerListResponse,
+    WorkerUpdateRequest,
 };
 
 use crate::auth::{self, require_global_reader};
@@ -25,11 +25,16 @@ use store::StoreError;
 /// Claimable Tasks considered per Worker detail read.
 const CLAIMABLE_LIMIT: usize = 50;
 
-/// `GET /v1/health`: unauthenticated liveness.
-pub async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok".to_string(),
-    })
+/// `GET /v1/health`: unauthenticated liveness plus the Hub build identity.
+pub async fn health() -> Json<serde_json::Value> {
+    let mut body = serde_json::json!({
+        "status": "ok",
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    if let Some(revision) = option_env!("MYRLET_GIT_REVISION") {
+        body["revision"] = serde_json::json!(revision);
+    }
+    Json(body)
 }
 
 /// `POST /v1/worker/pair`: redeem a one-time pairing code (unauthenticated but bounded).
@@ -360,9 +365,10 @@ mod tests {
     use axum::body::Body;
     use axum::extract::State;
     use axum::http::StatusCode;
+    use axum::Json;
     use protocol::MyrletHome;
 
-    use super::pair_worker;
+    use super::{health, pair_worker};
     use crate::config::HubConfig;
     use crate::state::HubState;
 
@@ -379,6 +385,17 @@ mod tests {
         };
         let state = HubState::new(config, Arc::new(store::HubStore::open_in_memory().unwrap()));
         (state, home)
+    }
+
+    #[tokio::test]
+    async fn health_reports_the_package_version_and_optional_revision() {
+        let Json(body) = health().await;
+        assert_eq!(body["status"], "ok");
+        assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+        match option_env!("MYRLET_GIT_REVISION") {
+            Some(revision) => assert_eq!(body["revision"], revision),
+            None => assert!(body.get("revision").is_none()),
+        }
     }
 
     #[tokio::test]

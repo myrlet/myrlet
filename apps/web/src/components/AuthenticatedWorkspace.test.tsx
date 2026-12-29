@@ -957,10 +957,34 @@ describe("AuthenticatedWorkspace Schedules boundary", () => {
   });
 });
 
+it("shows the Hub version and optional revision in the Settings footer", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "remoteMcpStatus").mockResolvedValue("Enabled");
+  const health = vi.spyOn(client, "health").mockResolvedValue({
+    status: "ok", version: "0.1.0", revision: "0123456789abcdef0123456789abcdef01234567",
+  });
+  render(<Harness calls={[]} client={client} tasks={[]} adminAuthorization="denied" />);
+  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  expect(await screen.findByText("Hub 0.1.0 · 0123456")).toBeTruthy();
+  expect(screen.getByTitle("Revision 0123456789abcdef0123456789abcdef01234567")).toBeTruthy();
+  expect(health).toHaveBeenCalled();
+});
+
+it("omits the Hub version line when the health build identity is unavailable", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "remoteMcpStatus").mockResolvedValue("Enabled");
+  vi.spyOn(client, "health").mockRejectedValue(new Error("offline"));
+  render(<Harness calls={[]} client={client} tasks={[]} adminAuthorization="denied" />);
+  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  expect(await screen.findByText(/Remote MCP · Enabled/)).toBeTruthy();
+  expect(screen.queryByText(/^Hub /)).toBeNull();
+});
+
 it("restricts delivery receipts to confirmed Admin sessions", async () => {
   const client = new HubClient({ baseUrl: "" });
   vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [], nextCursor: null });
   vi.spyOn(client, "remoteMcpStatus").mockResolvedValue("Enabled");
+  vi.spyOn(client, "health").mockResolvedValue({ status: "ok", version: "0.1.0" });
   const load = vi.spyOn(client, "listWebhookDeliveries").mockResolvedValue({ deliveries: [] });
   const app = (adminAuthorization: "confirmed" | "denied") => (
     <Harness calls={[]} client={client} tasks={[]} adminAuthorization={adminAuthorization} />

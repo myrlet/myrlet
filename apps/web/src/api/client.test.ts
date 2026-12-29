@@ -61,6 +61,17 @@ it("distinguishes Hub MCP responses from a proxy error", async () => {
   for (const expected of ["Enabled", "Disabled", "Unknown"]) expect(await client.remoteMcpStatus(signal)).toBe(expected);
 });
 
+it("reads Hub liveness and build identity from the public health route", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+    Response.json({ status: "ok", version: "0.1.0", revision: "abc123" }));
+  vi.stubGlobal("fetch", fetch);
+  const { signal } = new AbortController();
+  await expect(client.health(signal)).resolves.toEqual({ status: "ok", version: "0.1.0", revision: "abc123" });
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe("/v1/health");
+  expect(init).toMatchObject({ method: "GET", signal, cache: "no-store" });
+});
+
 it("does not translate a cancelled download error body into an HTTP failure", async () => {
   const response = new Response(null, { status: 404 });
   const abort = new DOMException("Cancelled", "AbortError");

@@ -1,6 +1,13 @@
 import type { SnapshotTaskSummary } from "./tasks";
 import type { PermissionTier, WorkerRecord } from "./workers";
 
+/** `GET /v1/health` response: liveness plus optional Hub build identity. */
+export interface HubHealthResponse {
+  status: string;
+  version?: string;
+  revision?: string;
+}
+
 /** Consistent cluster-wide read model returned by `GET /v1/snapshot`. */
 export interface GlobalSnapshot {
   generatedAtMs: number;

@@ -188,6 +188,12 @@
 .model-glyph[data-family="minimax"] { --model-mark: url('../assets/model-icons/minimax.svg'); }
 .model-glyph[data-family="zai"] { --model-mark: url('../assets/model-icons/zai.svg'); }
 .model-glyph[data-family="grok"] { --model-mark: url('../assets/model-icons/grok.svg'); }
+.model-glyph[data-family="meta"] { --model-mark: url('../assets/model-icons/meta.svg'); }
+.model-glyph[data-family="mistral"] { --model-mark: url('../assets/model-icons/mistral.svg'); }
+.model-glyph[data-family="bytedance"] { --model-mark: url('../assets/model-icons/bytedance.svg'); }
+.model-glyph[data-family="cohere"] { --model-mark: url('../assets/model-icons/cohere.svg'); }
+.model-glyph[data-family="perplexity"] { --model-mark: url('../assets/model-icons/perplexity.svg'); }
+.model-glyph[data-family="amazon"] { --model-mark: url('../assets/model-icons/amazon.svg'); }
 @media (forced-colors: active) {
   .model-glyph[data-family] { forced-color-adjust: none; background: CanvasText; }
 }

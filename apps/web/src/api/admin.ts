@@ -3,6 +3,7 @@ import { parseJson, readErrorFields } from "./http";
 import { json, send } from "./transport";
 import type {
   AdminCredentialListResponse,
+  HubHealthResponse,
   IssueAdminCredentialRequest,
   IssueAdminCredentialResponse,
   SecurityTrustSettings,
@@ -13,6 +14,11 @@ import type {
 } from "./types";
 
 export const admin = {
+  /** Read unauthenticated liveness plus the Hub's optional build identity. */
+  async health(signal?: AbortSignal): Promise<HubHealthResponse> {
+    return json(this.baseUrl, "GET", "/v1/health", { signal });
+  },
+
   /** Read the single Hub-wide Security & Trust policy. */
   async getSecurityTrust(signal?: AbortSignal): Promise<SecurityTrustSettings> {
     return json(this.baseUrl, "GET", "/v1/settings/security-trust", { signal });

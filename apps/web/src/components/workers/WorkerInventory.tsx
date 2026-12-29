@@ -35,7 +35,7 @@ export function HarnessGlyph({ kind }: { readonly kind: ExecutorKind }) {
   ) : (
     <Terminal
       className="worker-harness-mark"
-      data-kind="process"
+      data-kind={kind}
       size={20}
       aria-hidden="true"
     />
