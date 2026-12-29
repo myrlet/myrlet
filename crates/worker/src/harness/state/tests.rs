@@ -198,6 +198,14 @@ fn idle_manual(kind: HarnessKind) -> Machine {
     machine
 }
 
+/// Round 1 has settled and the next prompt is written but still awaiting its ACK.
+fn pending_codex_append() -> (Machine, Op) {
+    let mut machine = idle_manual(HarnessKind::Codex);
+    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
+    let op = commands(&actions)[0].0;
+    (machine, op)
+}
+
 // ---------------------------------------------------------------------------
 // Round boundaries (#302).
 // ---------------------------------------------------------------------------
@@ -921,15 +929,21 @@ fn pi_stale_cleanup_blocks_idle_until_clear_acknowledged() {
     assert!(machine.is_usable_idle());
 }
 
-#[test]
-fn pi_stale_cleanup_failure_keeps_control_unavailable_and_closes() {
+fn pending_pi_cleanup() -> (Machine, Op) {
     let mut machine = started(HarnessKind::Pi);
     machine.native(Native::TurnStarted);
     let actions = drive!(machine, machine.control(1, &follow("f", "stale")));
     let (steer_op, _) = commands(&actions)[0].clone();
     let _ = machine.native(ok(steer_op));
     let ended = machine.native(Native::Settled { interrupted: false });
-    let (cleanup_op, _) = commands(&ended)[0].clone();
+    let (cleanup_op, command) = commands(&ended)[0].clone();
+    assert_eq!(command, Command::ClearQueue);
+    (machine, cleanup_op)
+}
+
+#[test]
+fn pi_stale_cleanup_failure_keeps_control_unavailable_and_closes() {
+    let (mut machine, cleanup_op) = pending_pi_cleanup();
     let failed = machine.native(Native::Response {
         op: cleanup_op,
         result: Err("clear failed".into()),
@@ -946,13 +960,7 @@ fn pi_stale_cleanup_failure_keeps_control_unavailable_and_closes() {
 
 #[test]
 fn pi_stale_cleanup_timeout_keeps_control_unavailable_and_closes() {
-    let mut machine = started(HarnessKind::Pi);
-    machine.native(Native::TurnStarted);
-    let actions = drive!(machine, machine.control(1, &follow("f", "stale")));
-    let (steer_op, _) = commands(&actions)[0].clone();
-    let _ = machine.native(ok(steer_op));
-    let ended = machine.native(Native::Settled { interrupted: false });
-    let (cleanup_op, _) = commands(&ended)[0].clone();
+    let (mut machine, cleanup_op) = pending_pi_cleanup();
     let timed_out = machine.timer(Timer::Response(cleanup_op));
     assert!(settles(&timed_out).is_empty());
     assert!(closes(&timed_out));
@@ -1613,9 +1621,7 @@ fn a_started_idle_append_stays_running_until_settlement() {
 /// not erase evidence of a turn the Harness actually started.
 #[test]
 fn a_late_ack_after_timeout_does_not_erase_started_turn_evidence() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
     // The turn really started, then the late acceptance arrives.
@@ -1638,9 +1644,7 @@ fn a_late_ack_after_timeout_does_not_erase_started_turn_evidence() {
 /// A latched Close must not be undone by a late ACK for an append whose timer already fired.
 #[test]
 fn a_late_ack_does_not_disturb_a_latched_close() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     machine.timer(Timer::Response(op));
     let close_actions = machine.control(2, &close("c"));
     assert_eq!(reply(&close_actions, 2).outcome, ControlOutcome::Accepted);
@@ -1654,9 +1658,7 @@ fn a_late_ack_does_not_disturb_a_latched_close() {
 /// only once native evidence (settlement) or a definitive late no-run reconciles it.
 #[test]
 fn a_timed_out_append_is_uncertain_and_keeps_the_turn_owned() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
     assert!(machine.optimistic_prompt_taken());
@@ -1682,9 +1684,7 @@ fn a_timed_out_append_is_uncertain_and_keeps_the_turn_owned() {
 /// clear it, and an Append/Close arriving afterwards must not overlap it.
 #[test]
 fn a_start_before_the_ack_timeout_keeps_the_running_turn() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     machine.native(Native::TurnStarted);
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
@@ -1707,9 +1707,7 @@ fn a_start_before_the_ack_timeout_keeps_the_running_turn() {
 /// prompt never ran, so the latched Close drains instead of waiting forever.
 #[test]
 fn a_late_rejection_after_close_and_timeout_drains_the_latched_close() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     machine.timer(Timer::Response(op));
     let closed = machine.control(2, &close("c"));
     assert_eq!(reply(&closed, 2).outcome, ControlOutcome::Accepted);
@@ -1783,9 +1781,7 @@ fn an_older_response_never_clears_a_newer_turn() {
 /// ACK reconciles only its own prompt and starts no spurious new turn.
 #[test]
 fn a_settlement_before_the_ack_keeps_the_execution_idle() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     // Native turn record order can put settlement ahead of the correlated acceptance reply.
     machine.native(Native::TurnStarted);
     machine.native(Native::Settled { interrupted: false });
@@ -1806,9 +1802,7 @@ fn a_settlement_before_the_ack_keeps_the_execution_idle() {
 /// reconcile timer ends it through the ordinary close path instead of holding it forever.
 #[test]
 fn an_ack_timeout_with_no_native_evidence_is_bounded_by_reconciliation() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     let timed_out = machine.timer(Timer::Response(op));
     assert_eq!(reply(&timed_out, 1).outcome, ControlOutcome::Uncertain);
     assert!(
@@ -1881,9 +1875,7 @@ fn a_late_definitive_response_reconciles_before_the_reconcile_bound() {
 /// the genuinely running turn settles normally instead of being terminated as unresolved.
 #[test]
 fn a_late_start_before_the_reconcile_bound_preserves_the_running_turn() {
-    let mut machine = idle_manual(HarnessKind::Codex);
-    let actions = drive!(machine, machine.control(1, &follow("a", "work")));
-    let op = commands(&actions)[0].0;
+    let (mut machine, op) = pending_codex_append();
     machine.timer(Timer::Response(op));
     machine.native(Native::TurnStarted);
     assert!(
