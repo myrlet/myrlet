@@ -125,6 +125,21 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
     let dir = home.worker_tasks_dir().join(TASK);
 
     assert_eq!(execution::probe_identity(&group), Probe::Alive);
+    let append = task_control("retry", "append", Some("before restart"));
+    hub.send_frame(append.clone());
+    let first = control_reply(&mut hub, "retry", Duration::from_secs(10)).await;
+    assert_eq!(first["outcome"], "accepted", "{first}");
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK).is_some_and(|record| {
+                record.rounds.len() == 2 && record.open_round().is_none()
+            }),
+            Duration::from_secs(15),
+        )
+        .await
+    );
+    assert_eq!(turns_received(&dir), 2);
+
     // Worker shutdown leaves the Harness and shim alive, with no fabricated Finish.
     shutdown.send(true).expect("shutdown");
     let result = tokio::time::timeout(Duration::from_secs(10), worker)
@@ -180,7 +195,16 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
         "the recovered heartbeat restores liveTaskIds / ControlAvailable"
     );
 
-    // Append after recovery reaches the same native process and opens Round 2.
+    // Model a lost reply. Retry while idle, when a second write would start another turn.
+    hub.send_frame(append);
+    let retry = control_reply(&mut hub, "retry", Duration::from_secs(10)).await;
+    assert_eq!(retry, first);
+    hub.send_frame(task_control("retry", "append", Some("changed")));
+    let reused = control_reply(&mut hub, "retry", Duration::from_secs(10)).await;
+    assert_eq!(reused["outcome"], "rejected");
+    assert_eq!(reused["reason"], "requestIdReused");
+
+    // A fresh ID still opens exactly one new Round on the same process.
     hub.send_frame(task_control(
         "req_resume_append",
         "append",
@@ -189,13 +213,13 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
     let reply = control_reply(&mut hub, "req_resume_append", Duration::from_secs(10)).await;
     assert_eq!(reply["outcome"], "accepted", "{reply}");
     assert!(
-        support::eventually(|| turns_received(&dir) >= 2, Duration::from_secs(10)).await,
+        support::eventually(|| turns_received(&dir) >= 3, Duration::from_secs(10)).await,
         "the appended message reached the surviving Harness"
     );
     assert!(
         support::eventually(
             || support::stored_record(&home, TASK).is_some_and(|record| {
-                record.rounds.len() >= 2
+                record.rounds.len() >= 3
                     && record
                         .rounds
                         .iter()
@@ -204,8 +228,10 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
             Duration::from_secs(15),
         )
         .await,
-        "the second Round settled after reconnect"
+        "the third Round settled after reconnect"
     );
+
+    assert_eq!(turns_received(&dir), 3);
 
     // Close drains through the surviving native stdin and converges Finish.
     hub.send_frame(task_control("req_resume_close", "close", None));

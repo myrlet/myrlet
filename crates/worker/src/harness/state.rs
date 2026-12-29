@@ -228,7 +228,7 @@ impl Machine {
     pub fn resume(
         profile: Profile,
         completion_policy: CompletionPolicy,
-        closing_announced: bool,
+        lifecycle: &crate::task_store::LifecycleQueue,
         open_round: Option<u32>,
         next_round: u32,
         turn_active: bool,
@@ -236,6 +236,8 @@ impl Machine {
         next_op: Op,
     ) -> Self {
         let mut machine = Self::new(profile, completion_policy);
+        machine.recent = lifecycle.recent.clone();
+        let closing_announced = lifecycle.closing_announced;
         machine.started = true;
         machine.closing_announced = closing_announced;
         machine.close_requested = closing_announced;

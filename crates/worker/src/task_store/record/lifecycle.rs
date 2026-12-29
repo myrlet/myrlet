@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LifecycleQueue {
+    /// Native execution correlation survives lifecycle ACKs and shim re-adoption.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::harness::recent::Recent::is_empty"
+    )]
+    pub(crate) recent: crate::harness::recent::Recent,
     next_seq: u64,
     pub(super) pending: std::collections::VecDeque<LifecycleReport>,
     /// Historical lifecycle fact, not a control request. ACK removes the report but cannot
@@ -22,6 +28,7 @@ pub struct LifecycleQueue {
 impl Default for LifecycleQueue {
     fn default() -> Self {
         Self {
+            recent: Default::default(),
             next_seq: 1,
             pending: Default::default(),
             closing_announced: false,

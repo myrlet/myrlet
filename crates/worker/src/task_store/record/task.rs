@@ -10,6 +10,7 @@ use super::{
     PendingResult, RoundProgress, RECORD_VERSION,
 };
 use crate::task_store::TaskPaths;
+use protocol::{ControlAnswer, TaskControlPayload};
 
 /// One locally retained Task: durable correlation, pending report intent, and the last
 /// content hashes and Activity offset reconciled with the Hub.
@@ -126,6 +127,17 @@ impl LocalTaskRecord {
             started_at_ms: None,
             ended_at_ms: None,
         }
+    }
+
+    /// Reserve an ID in the same atomic update that checks for a retry. Only a
+    /// committed fresh reservation permits dispatch to the native driver.
+    pub fn register_control(&mut self, request: &TaskControlPayload) -> Option<ControlAnswer> {
+        let open_round = self.open_round().map(|round| round.number);
+        self.lifecycle.recent.reserve(request, open_round)
+    }
+
+    pub fn record_control(&mut self, request_id: &str, answer: ControlAnswer) {
+        self.lifecycle.recent.record(request_id, answer);
     }
 
     /// The configured Executor instance that owns this Task's adapter.

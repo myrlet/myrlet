@@ -8,8 +8,8 @@
 //! session's own reply channel: an answer produced after its session ended is dropped,
 //! never sent on a newer connection.
 //!
-//! Request-ID dedupe and native state rules belong to the adapter. The runtime only adds
-//! what the adapter cannot know: whether a live execution exists here.
+//! The runtime checkpoints the adapter's request window under the same control lock
+//! that orders dispatch. Recovery never sends a pending request to the adapter.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,7 +98,48 @@ impl RuntimeCore {
         let Some(adapter) = entry.adapter() else {
             return unavailable(ControlReason::ControlChannelLost);
         };
-        bounded_control(adapter.as_ref(), execution_ref, request).await
+        // Only a shim can preserve native stdin across Worker restart. Other
+        // adapters own their live request handling for the process lifetime.
+        if record.shim_socket.is_none() {
+            return bounded_control(adapter.as_ref(), execution_ref, request).await;
+        }
+        let intent = request.clone();
+        let registration = super::blocking::run_store(Arc::clone(&self.store), move |store| {
+            let mut retry = Some(unavailable(ControlReason::NoLiveExecution));
+            store.update(&intent.task_id, |record| {
+                retry = record.register_control(&intent);
+            })?;
+            Ok(retry)
+        })
+        .await;
+        match registration {
+            Ok(None) => {}
+            Ok(Some(answer)) => return answer,
+            Err(error) => {
+                tracing::warn!(%task_id, %error, "control intent checkpoint failed");
+                return uncertain_delivery();
+            }
+        }
+
+        let answer = bounded_control(adapter.as_ref(), execution_ref, request).await;
+        let request_id = request.request_id.clone();
+        let checkpoint = answer.clone();
+        match super::blocking::update_record(
+            Arc::clone(&self.store),
+            task_id.clone(),
+            move |record| {
+                record.record_control(&request_id, checkpoint);
+            },
+        )
+        .await
+        {
+            Ok(Some(_)) => answer,
+            Ok(None) => uncertain_delivery(),
+            Err(error) => {
+                tracing::warn!(%task_id, %error, "control answer checkpoint failed");
+                uncertain_delivery()
+            }
+        }
     }
 }
 
