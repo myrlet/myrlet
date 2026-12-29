@@ -9,6 +9,7 @@ import { duration, navigate, percent } from "./Comparison";
 import { Capacity, Efficiency, Rework, Rounds, WallTime } from "./MetricsViews";
 import { useMetrics, type Sample } from "./useMetrics";
 import "./metrics.css";
+import "./records.css";
 
 const tabs = [["Wall time", Clock3], ["Rounds", ChartLine], ["Rework", Redo2], ["Efficiency", Table2], ["Capacity", Activity]] as const;
 

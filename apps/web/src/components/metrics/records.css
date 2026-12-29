@@ -1,0 +1,28 @@
+@layer components {
+/* Keep the round number with its task instead of reserving a full column. */
+.metrics-records > .metrics-round {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 3fr);
+}
+.metrics-records > h3 { scroll-margin-block: var(--space-4); }
+.metrics-plot [role=slider] { scroll-margin-bottom: calc(2 * var(--space-6)); }
+/* When the side column stacks, keep the exact reading above the focused row. */
+@media (max-width: 1024px) {
+  .metrics-readout {
+    grid-row: 1; padding: var(--space-3); border-bottom: 1px solid var(--border-default);
+  }
+  .metrics-readout h3 { font-size: var(--type-body); }
+  .metrics-readout p { display: none; }
+  .metrics-readout dl { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-1) 0 0; }
+  .metrics-readout dl > div { min-height: 0; border: 0; gap: var(--space-1); }
+  .metrics-readout dd { max-width: 100%; }
+  .metrics-row { scroll-margin-bottom: var(--space-6); }
+}
+@media (max-width: 1024px) and (min-height: 640px) {
+  .metrics-readout { position: sticky; top: calc(-1 * var(--space-3)); z-index: 1; }
+  .metrics-row, .metrics-records > h3, .metrics-plot [role=slider] { scroll-margin-top: 11rem; }
+}
+@media (max-width: 640px) {
+  .metrics-records > .metrics-round { grid-template-columns: minmax(0, 1fr) auto; }
+  .metrics-round > span:last-child { grid-column: 1 / -1; }
+}
+}

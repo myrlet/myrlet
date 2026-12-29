@@ -41,6 +41,19 @@ describe("Space operations", () => {
     expect(data.rounds.at(-1)).toMatchObject({ label: "pr-review", bucket: "R4+", usageN: 2, cache: 32, uncached: 10, active: 10 });
   });
 
+  it("keeps every task in wait order and groups dense samples by the declared role", () => {
+    const roles = ["dev", "dev-codex", "review", "review-long"];
+    const tasks = Array.from({ length: 200 }, (_, i) => ({
+      ...finished(`task-${i}`, 1, roles[i % roles.length]), finishedAtMs: 20 + i,
+    }));
+    const model = metricsModel(tasks, []);
+    expect(model.wall[0].rows.map(r => r.task.id)).toEqual(tasks.map(t => t.id).reverse());
+    expect(model.wall[0]).toMatchObject({ wait: 19_900, p50: [10, 10, 99, 119] });
+    expect(model.wall.slice(1).map(r => [r.label, r.rows.length])).toEqual(roles.map(role => [role, 50]).reverse());
+    expect(model.measuredRounds).toBe(200);
+    expect(model.whole.total).toBe(100);
+  });
+
   it("uses nearest rank, not a mean; partial task sums never substitute for telemetry", () => {
     const a = finished("a", 1), b = finished("b", 3);
     b.rounds.usage = a.history![0].usage;
