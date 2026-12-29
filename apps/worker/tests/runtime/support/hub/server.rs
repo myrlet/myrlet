@@ -1,7 +1,7 @@
 //! The stub Hub server: scenario options, the writes it records, and the one serialized
 //! launch path. Route handlers live in the sibling modules.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,7 +15,8 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
 
 use protocol::{
-    ActivityItem, ExecutorKind, LifecycleEvent, ProgressFileDocument, RunRecord, TaskRecord,
+    ActivityItem, ArtifactRegistrationRequest, ExecutorKind, LifecycleEvent, ProgressFileDocument,
+    RunRecord, TaskRecord,
 };
 
 use super::archive::{archive_put, ConfirmedArchive};
@@ -88,6 +89,23 @@ pub enum Report {
     },
 }
 
+/// One Activity batch committed by the stub Hub, with the receipt facts it returned.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActivityCommit {
+    pub task_id: String,
+    pub stored: u64,
+    pub changed: bool,
+}
+
+/// One Artifact upload observed by the stub Hub after byte verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArtifactUpload {
+    pub task_id: String,
+    pub artifact_id: String,
+    pub metadata: ArtifactRegistrationRequest,
+    pub bytes: Vec<u8>,
+}
+
 /// How the stub answers Deliverable Artifact/Link routes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DeliverableMode {
@@ -152,6 +170,12 @@ pub(super) struct HubState {
     /// Reject or ambiguously fail the Nth Activity request (1-based attempt index).
     pub(super) activity_fail_at: Option<(usize, StatusCode)>,
     pub(super) activity_attempts: Arc<AtomicUsize>,
+    /// Hold the first committed Activity response until released.
+    pub(super) activity_gate: Option<Arc<tokio::sync::Notify>>,
+    pub(super) activity_gate_used: Arc<AtomicBool>,
+    /// Rows accepted by the stub's idempotent `(taskId, seq)` Activity store.
+    pub(super) activity_rows: Arc<std::sync::Mutex<BTreeMap<(String, u64), ActivityItem>>>,
+    pub(super) activity_commits: Arc<std::sync::Mutex<Vec<ActivityCommit>>>,
     /// The digest the stub currently stores as the Task's Result.
     pub(super) result_sha: Arc<std::sync::Mutex<Option<String>>>,
     /// Answer a Result write with `200` and a body that is not a Result receipt.
@@ -168,8 +192,14 @@ pub(super) struct HubState {
     pub(super) deliverable_mode: DeliverableMode,
     /// Hold an Artifact PUT response after the upload is observed.
     pub(super) artifact_gate: Option<Arc<tokio::sync::Notify>>,
+    pub(super) artifact_gate_used: Arc<AtomicBool>,
     /// Number of Artifact PUT requests observed.
     pub(super) artifact_attempts: Arc<AtomicUsize>,
+    /// Every verified Artifact upload attempt, including an idempotent replay.
+    pub(super) artifact_uploads: Arc<std::sync::Mutex<Vec<ArtifactUpload>>>,
+    /// The one committed Artifact for each `(taskId, artifactId)` key.
+    pub(super) committed_artifacts:
+        Arc<std::sync::Mutex<HashMap<(String, String), ArtifactUpload>>>,
     /// Tear the current Worker socket down without stopping the stub Hub.
     pub(super) disconnect: tokio::sync::broadcast::Sender<()>,
 }
@@ -189,6 +219,10 @@ pub struct StubHub {
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
     artifact_attempts: Arc<AtomicUsize>,
+    activity_rows: Arc<std::sync::Mutex<BTreeMap<(String, u64), ActivityItem>>>,
+    activity_commits: Arc<std::sync::Mutex<Vec<ActivityCommit>>>,
+    artifact_uploads: Arc<std::sync::Mutex<Vec<ArtifactUpload>>>,
+    committed_artifacts: Arc<std::sync::Mutex<HashMap<(String, String), ArtifactUpload>>>,
     /// Hub-authoritative archive stamps returned to the Worker's Task read.
     archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// Tear down the current Worker socket without stopping the stub Hub.
@@ -332,6 +366,42 @@ impl StubHub {
         self.artifact_attempts.load(Ordering::SeqCst)
     }
 
+    /// Activity commit receipts returned by the stub, in request order.
+    pub fn activity_commits(&self) -> Vec<ActivityCommit> {
+        self.activity_commits.lock().unwrap().clone()
+    }
+
+    /// The Task's committed Activity rows in sequence order.
+    pub fn committed_activity(&self, task_id: &str) -> Vec<ActivityItem> {
+        self.activity_rows
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((stored_task, _), _)| stored_task == task_id)
+            .map(|(_, item)| item.clone())
+            .collect()
+    }
+
+    /// Every verified Artifact upload attempt, in request order.
+    pub fn artifact_uploads(&self) -> Vec<ArtifactUpload> {
+        self.artifact_uploads.lock().unwrap().clone()
+    }
+
+    /// The committed Artifacts, ordered by Task and Artifact ID.
+    pub fn committed_artifacts(&self) -> Vec<ArtifactUpload> {
+        let mut artifacts: Vec<_> = self
+            .committed_artifacts
+            .lock()
+            .unwrap()
+            .values()
+            .cloned()
+            .collect();
+        artifacts.sort_by(|left, right| {
+            (&left.task_id, &left.artifact_id).cmp(&(&right.task_id, &right.artifact_id))
+        });
+        artifacts
+    }
+
     /// Make the stub report this Task as Archived at `archived_at_ms`.
     pub fn set_archived_at_ms(&self, task_id: &str, archived_at_ms: i64) {
         self.archived_at_ms
@@ -412,6 +482,7 @@ pub(super) struct Options {
     pub(super) executor_kind: Option<ExecutorKind>,
     pub(super) progress_failures: usize,
     pub(super) activity_fail_at: Option<(usize, StatusCode)>,
+    pub(super) activity_gate: Option<Arc<tokio::sync::Notify>>,
     /// A Result the stub already holds, so a replay is answered as a duplicate.
     pub(super) initial_result: Option<String>,
     /// Answer a Result write with `200` and a body that is not a Result receipt.
@@ -446,6 +517,10 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let artifact_attempts = Arc::new(AtomicUsize::new(0));
+    let activity_rows = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
+    let activity_commits = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let artifact_uploads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let committed_artifacts = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let archived_at_ms = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let state = HubState {
         reports: reports_tx,
@@ -475,6 +550,10 @@ pub(super) async fn launch(options: Options) -> StubHub {
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
         activity_fail_at: options.activity_fail_at,
         activity_attempts: Arc::new(AtomicUsize::new(0)),
+        activity_gate: options.activity_gate.clone(),
+        activity_gate_used: Arc::new(AtomicBool::new(false)),
+        activity_rows: Arc::clone(&activity_rows),
+        activity_commits: Arc::clone(&activity_commits),
         result_sha: Arc::new(std::sync::Mutex::new(
             options
                 .initial_result
@@ -489,7 +568,10 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archived_at_ms: Arc::clone(&archived_at_ms),
         deliverable_mode: options.deliverable_mode,
         artifact_gate: options.artifact_gate.clone(),
+        artifact_gate_used: Arc::new(AtomicBool::new(false)),
         artifact_attempts: Arc::clone(&artifact_attempts),
+        artifact_uploads: Arc::clone(&artifact_uploads),
+        committed_artifacts: Arc::clone(&committed_artifacts),
     };
     let router = Router::new()
         .route("/v1/worker/connect", get(ws_handler))
@@ -537,6 +619,10 @@ pub(super) async fn launch(options: Options) -> StubHub {
         archive_fails,
         archive_attempts,
         artifact_attempts,
+        activity_rows,
+        activity_commits,
+        artifact_uploads,
+        committed_artifacts,
         archived_at_ms,
         disconnect: disconnect_tx,
         _serial: serial,

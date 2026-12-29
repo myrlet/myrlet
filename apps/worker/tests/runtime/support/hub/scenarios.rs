@@ -27,7 +27,7 @@ pub async fn start_with_deliverable_mode(mode: DeliverableMode) -> StubHub {
     .await
 }
 
-/// Observe an Artifact PUT and hold its successful response until `gate` is notified.
+/// Commit the first Artifact PUT, then hold its successful response until `gate` is notified.
 pub async fn start_with_artifact_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
     launch(Options {
         artifact_gate: Some(gate),
@@ -250,6 +250,16 @@ pub async fn start_with_progress_gate_once(gate: Arc<tokio::sync::Notify>) -> St
 pub async fn start_with_activity_failure(attempt: usize, status: StatusCode) -> StubHub {
     launch(Options {
         activity_fail_at: Some((attempt, status)),
+        ..Options::default()
+    })
+    .await
+}
+
+/// Commit the first accepted Activity batch, then hold its successful response until `gate`
+/// is notified.
+pub async fn start_with_activity_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
+    launch(Options {
+        activity_gate: Some(gate),
         ..Options::default()
     })
     .await
