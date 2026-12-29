@@ -10,13 +10,21 @@ import type {
   SpaceMessagesPage,
 } from "./types";
 
+function inboxPath(id: string) {
+  return `/v1/inbox/${encodeURIComponent(id)}`;
+}
+
+function spaceMessagesPath(spaceId: string) {
+  return `/v1/spaces/${encodeURIComponent(spaceId)}/messages`;
+}
+
 export const messages = {
   listInbox(cursor: string | null, signal?: AbortSignal, limit?: number): Promise<InboxPage> {
     return json(this.baseUrl, "GET", "/v1/inbox", { query: { cursor, limit }, signal });
   },
 
   getInboxMessage(id: string, signal?: AbortSignal): Promise<InboxMessage> {
-    return json(this.baseUrl, "GET", `/v1/inbox/${encodeURIComponent(id)}`, { signal });
+    return json(this.baseUrl, "GET", inboxPath(id), { signal });
   },
 
   getInboxSummary(cursor: string | null = null, signal?: AbortSignal, limit?: number): Promise<InboxSummaryPage> {
@@ -24,7 +32,7 @@ export const messages = {
   },
 
   setInboxRead(id: string, read: boolean, idempotencyKey: string, signal?: AbortSignal): Promise<InboxMessage> {
-    return json(this.baseUrl, "PATCH", `/v1/inbox/${encodeURIComponent(id)}`, { body: { read }, idempotencyKey, signal });
+    return json(this.baseUrl, "PATCH", inboxPath(id), { body: { read }, idempotencyKey, signal });
   },
 
   answerInboxMessage(
@@ -33,18 +41,14 @@ export const messages = {
     idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<InboxMessage> {
-    return json(this.baseUrl, "POST", `/v1/inbox/${encodeURIComponent(id)}/answer`, {
-      body: request,
-      idempotencyKey,
-      signal,
+    return json(this.baseUrl, "POST", `${inboxPath(id)}/answer`, {
+      body: request, idempotencyKey, signal,
     });
   },
 
   withdrawInboxMessage(id: string, idempotencyKey: string, signal?: AbortSignal): Promise<InboxMessage> {
-    return json(this.baseUrl, "PATCH", `/v1/inbox/${encodeURIComponent(id)}`, {
-      body: { withdraw: true },
-      idempotencyKey,
-      signal,
+    return json(this.baseUrl, "PATCH", inboxPath(id), {
+      body: { withdraw: true }, idempotencyKey, signal,
     });
   },
 
@@ -55,9 +59,7 @@ export const messages = {
     signal?: AbortSignal,
     limit = 30,
   ): Promise<SpaceMessagesPage> {
-    return json(this.baseUrl, "GET", `/v1/spaces/${encodeURIComponent(spaceId)}/messages`,
-      { query: { before, limit }, signal },
-    );
+    return json(this.baseUrl, "GET", spaceMessagesPath(spaceId), { query: { before, limit }, signal });
   },
 
   /** Post a standalone Admin message to Space Chat with optional `@mention` routing. */
@@ -67,9 +69,6 @@ export const messages = {
     idempotencyKey: string,
     signal?: AbortSignal,
   ): Promise<SpaceMessage> {
-    return json(this.baseUrl, "POST",
-      `/v1/spaces/${encodeURIComponent(spaceId)}/messages`,
-      { body: request, idempotencyKey, signal },
-    );
+    return json(this.baseUrl, "POST", spaceMessagesPath(spaceId), { body: request, idempotencyKey, signal });
   },
 } satisfies ThisType<HubClientOptions>;

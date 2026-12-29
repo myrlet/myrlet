@@ -2,13 +2,14 @@ import type { Deliverable, LinkMetadata, ProgressStep, RoundDetail, SnapshotTask
 
 /** Absolute HTTP(S) destination only; anything else is refused rather than linked. */
 export function safeHttpUrl(url: string | null | undefined): string | null {
+  return parseHttpUrl(url)?.href ?? null;
+}
+
+function parseHttpUrl(url: string | null | undefined) {
   if (url == null) return null;
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
-    }
-    return null;
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed : null;
   } catch {
     return null;
   }
@@ -30,6 +31,18 @@ export interface ClassifiedLink extends LinkMetadata {
   readonly fullLabel: string;
   /** Lowercase repository/path key (GitHub.com is the implicit host) for PR review correlation, when applicable. */
   readonly key: string | null;
+}
+
+function isIssueOrRequest(kind: LinkKind) {
+  return kind === "github_pr" || kind === "pull_request" || kind === "github_issue" || kind === "issue";
+}
+
+function singleLine(text: string) {
+  return text.trim().replace(/\s+/g, " ");
+}
+
+function preview(text: string) {
+  return singleLine(text).slice(0, 320);
 }
 
 const GENERIC_TITLES = /^(?:PR|MR|issue|commit|link|file|document)$/i;
@@ -92,26 +105,18 @@ export function classifyHref(
   id = "link",
   sourceRoundNumber?: number | null,
 ): ClassifiedLink | null {
-  const href = safeHttpUrl(raw);
-  if (href === null) return null;
-  const url = new URL(href);
+  const url = parseHttpUrl(raw);
+  if (!url) return null;
   const classified = classifyParsed(url);
-  const clean = (suppliedTitle ?? "").trim().replace(/\s+/g, " ");
-  let shortLabel = classified.shortLabel;
-  let fullLabel = classified.fullLabel;
-  if (clean && classified.kind !== "github_pr" && classified.kind !== "github_issue"
-      && classified.kind !== "pull_request" && classified.kind !== "issue") {
-    shortLabel = clean;
-    fullLabel = clean;
-  }
+  const title = isIssueOrRequest(classified.kind) ? "" : singleLine(suppliedTitle ?? "");
   return {
     id,
     title: suppliedTitle ?? null,
-    url: href,
+    url: url.href,
     sourceRoundNumber: sourceRoundNumber ?? undefined,
     kind: classified.kind,
-    shortLabel,
-    fullLabel,
+    shortLabel: title || classified.shortLabel,
+    fullLabel: title || classified.fullLabel,
     key: classified.key,
   };
 }
@@ -122,10 +127,9 @@ export function classifyLink(link: LinkMetadata): ClassifiedLink | null {
 
 /** Stable human title for one classified link (used by related resources). */
 export function linkTitle(link: ClassifiedLink): string {
-  const clean = (link.title ?? "").trim().replace(/\s+/g, " ");
+  const clean = singleLine(link.title ?? "");
   if (clean && clean !== link.url && !GENERIC_TITLES.test(clean)) return clean;
-  if (link.kind === "github_pr" || link.kind === "pull_request" ||
-      link.kind === "github_issue" || link.kind === "issue") return link.shortLabel;
+  if (isIssueOrRequest(link.kind)) return link.shortLabel;
   const url = new URL(link.url);
   const part = url.pathname.split("/").filter(Boolean).pop();
   if (link.kind === "commit") return (part ?? url.hostname).slice(0, 12);
@@ -151,16 +155,12 @@ export function linkKindLabel(link: ClassifiedLink): string {
 export function linkRepoLabel(link: ClassifiedLink): string {
   const url = new URL(link.url);
   const codeHost = /^(?:github\.com|gitlab\.com)$/i.test(url.hostname);
-  const repoLink = link.kind === "github_pr" || link.kind === "github_issue"
-    || link.kind === "pull_request" || link.kind === "issue" || link.kind === "commit";
-  if (codeHost || repoLink) {
+  if (codeHost || isIssueOrRequest(link.kind) || link.kind === "commit") {
     const repo = repositoryMatch(url.pathname)?.[1] ?? url.pathname.split("/").filter(Boolean).slice(0, 2).join("/");
     if (repo) return url.host === "github.com" ? repo : `${url.host}/${repo}`;
   }
   return url.hostname;
 }
-
-
 
 export function linkSource(link: ClassifiedLink) {
   if (link.sourceRoundNumber != null) return `Registered in Round ${link.sourceRoundNumber}`;
@@ -184,10 +184,10 @@ export function outputsOf(deliverable?: Deliverable) {
   const artifacts = deliverable?.artifacts ?? [];
   const isImage = (file: (typeof artifacts)[number]) => file.mediaType?.toLowerCase().startsWith("image/");
   const imageArtifacts = artifacts.filter(isImage);
-  const paragraphs = deliverable?.result ? markdownParagraphs(deliverable.result.markdown) : null;
+  const paragraphs = deliverable?.result ? markdownParagraphs(deliverable.result.markdown) : [];
   return {
-    resultExcerpt: (paragraphs?.[0] ?? "").replace(/\s+/g, " ").trim().slice(0, 320),
-    resultPreview: (paragraphs?.join(" · ") ?? "").replace(/\s+/g, " ").trim().slice(0, 320),
+    resultExcerpt: preview(paragraphs[0] ?? ""),
+    resultPreview: preview(paragraphs.join(" · ")),
     links: (deliverable?.links ?? []).map(classifyLink).filter((link) => link !== null),
     imageArtifacts,
     documentArtifacts: artifacts.filter((file) => !isImage(file)),
@@ -197,21 +197,10 @@ export function outputsOf(deliverable?: Deliverable) {
 }
 
 export function tokenCount(usage?: TokenUsage | null) {
-  if (
-    !usage ||
-    (usage.inputTokens == null &&
-      usage.cacheReadTokens == null &&
-      usage.cacheWriteTokens == null &&
-      usage.outputTokens == null)
-  ) {
-    return null;
-  }
-  return (
-    (usage.inputTokens ?? 0) +
-    (usage.cacheReadTokens ?? 0) +
-    (usage.cacheWriteTokens ?? 0) +
-    (usage.outputTokens ?? 0)
-  );
+  if (!usage) return null;
+  const { inputTokens, cacheReadTokens, cacheWriteTokens, outputTokens } = usage;
+  if (inputTokens == null && cacheReadTokens == null && cacheWriteTokens == null && outputTokens == null) return null;
+  return (inputTokens ?? 0) + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0) + (outputTokens ?? 0);
 }
 
 function timeoutText(seconds?: number | null) {
@@ -235,8 +224,8 @@ export function cardFacts(record: TaskRecord) {
     routing: record.task.routing,
     completionPolicy: record.task.execution?.completionPolicy,
     rounds: record.rounds,
-    cancelReason: record.cancelReason?.trim().replace(/\s+/g, " ").slice(0, 320) || null,
-    promptExcerpt: record.task.prompt.trim().replace(/\s+/g, " ").slice(0, 320),
+    cancelReason: preview(record.cancelReason ?? "") || null,
+    promptExcerpt: preview(record.task.prompt),
     timeout: timeoutText(record.task.execution?.timeoutSeconds),
     firstArtifact: record.deliverable.artifacts[0]?.name ?? null,
     runModel: record.run?.model ?? null,
@@ -253,13 +242,17 @@ export function cardRoundNumber(task: SnapshotTaskSummary | TaskRecord, expanded
   return null;
 }
 
+function stepComplete(status: ProgressStep["status"]) {
+  return status === "done" || status === "skipped";
+}
+
 /** Bounded text for zoomed cards. The full plan and Result stay in the reader. */
 export function weightedPlan(steps: readonly ProgressStep[], known: number) {
   if (!known || steps.length !== known || steps.some(s => !Number.isSafeInteger(s.estimateMin) || s.estimateMin < 1)) return;
   let total = 0, complete = 0;
   const segments = steps.map(({ status, estimateMin, startedAtMs, endedAtMs }) => {
     total += estimateMin;
-    if (status === "done" || status === "skipped") complete += estimateMin;
+    if (stepComplete(status)) complete += estimateMin;
     return { status, estimateMin, startedAtMs, endedAtMs };
   });
   return { segments, ratio: complete / total };
@@ -273,7 +266,7 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
     step.status === "done" && step.endedAtMs != null && step.endedAtMs > (latest?.endedAtMs ?? -1)
       ? step : latest, undefined);
   const result = round.endedAtMs != null && round.result
-    ? markdownParagraphs(round.result).join(" · ").replace(/\s+/g, " ").trim().slice(0, 320) : null;
+    ? preview(markdownParagraphs(round.result).join(" · ")) : null;
   return {
     steps: steps.map(({ index, title, status, startedAtMs, endedAtMs, estimateMin, detail }) => {
       const note = detail?.trim();
@@ -303,11 +296,11 @@ export function cardRound(round: RoundDetail, updatedAtMs: number) {
     completedSteps: round.completedSteps,
     knownSteps: round.knownSteps,
     focus: first ? `${first.status === "blocked" ? "Blocked · " : ""}${first.title.trim()}` : null,
-    note: first?.detail?.trim().replace(/\s+/g, " ").slice(0, 240) || null,
+    note: singleLine(first?.detail ?? "").slice(0, 240) || null,
     additional: Math.max(0, active.length - 1),
     // Never infer the current step from the completed count. Other unresolved
     // steps retain their own statuses and only a bounded title and estimate.
-    remaining: round.endedAtMs !== null ? [] : steps.filter(step => step !== first && step.status !== "done" && step.status !== "skipped")
+    remaining: round.endedAtMs !== null ? [] : steps.filter(step => step !== first && !stepComplete(step.status))
       .slice(0, 3).map(({ index, status, title, estimateMin }) => ({ index, status, title: title.trim().slice(0, 160), estimateMin })),
   };
 }
