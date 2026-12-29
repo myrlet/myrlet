@@ -8,7 +8,7 @@ export const LONG_GROUP = 'long';
 
 export const GROUPS = [
   { name: 'home', scenes: ['topology', 'active', 'indicators', 'history'] },
-  { name: 'lanes', scenes: ['worker', 'staging', 'timeline', 'cursor', 'hover', 'fleet'] },
+  { name: 'lanes', scenes: ['worker', 'staging', 'timeline', 'cursor', 'hover', 'backTab', 'fleet'] },
   { name: 'settings', scenes: ['roles', 'tags', 'prompt', 'draft'] },
   { name: 'chat', scenes: ['chat', 'phone', 'return', 'reducedMotion', 'reducedTask'] },
   { name: 'documents', scenes: ['board', 'diff', 'doc768'] },

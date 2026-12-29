@@ -32,12 +32,13 @@ await flow('home', 'topology active indicators history', async check => {
     () => document.querySelector('.history-preview').innerText.includes('Platform checks passed'), '.history-preview missing result');
 });
 
-await flow('lanes', 'worker staging timeline cursor hover fleet', async check => {
+await flow('lanes', 'worker staging timeline cursor hover backTab fleet', async check => {
   await load();
   await key('2');
   await ready('.worker-section');
   const inspect = button('Inspect Worker compute-01');
-  await check('worker', { panel: '.slot-timeline', hit: [inspect, '.worker-staging-toggle'], text: '.slot-title' });
+  await check('worker', { panel: '.slot-timeline', hit: [inspect, '.worker-staging-toggle'],
+    text: '.slot-title, .lane-worker-id, .lane-claim-stat', icons: '.lane-inspect-icon' });
   await click('.worker-staging-toggle');
   await ready('.staging-row');
   await check('staging', { panel: '.staging-row', hit: '.worker-staging-toggle' });
@@ -55,9 +56,15 @@ await flow('lanes', 'worker staging timeline cursor hover fleet', async check =>
   await check('cursor', { ...wave, axis: true, focus: wave.hit }, () => document.querySelector('.timeline-scrub input').value === '100', 'range expected 100');
   await act('hover', '.timeline-track >> nth=0');
   await check('hover', { ...wave, axis: true }, () => document.querySelector('.timeline-scrub input').value !== '100', 'range failed to follow pointer');
+  // Returning from a later lane must reveal the focused track, even under a wrapped toolbar.
+  await act('focus', button('Inspect Worker compute-04'));
+  await key('Shift+Tab');
+  const track = '.timeline-track:focus-visible';
+  await check('backTab', { panel: '.timeline-plot', hit: track, focus: track });
   await click(inspect);
   await ready('.bench');
-  await check('fleet', { panel: ['.bench', '.fleet-rail .list-panel-search'], hit: [close, '.fleet-rail .list-panel-search-input'] },
+  await check('fleet', { panel: ['.bench', '.fleet-rail .list-panel-search'], hit: [close, '.fleet-rail .list-panel-search-input'],
+    borders: '.fleet-rail .list-panel-search' },
     () => document.querySelector('.bench').innerText.includes('compute-01'), 'worker detail missing');
 });
 
@@ -83,7 +90,7 @@ await flow('settings', 'roles tags prompt draft', async check => {
   await key('Escape');
   await ready('.prompts-editor [role=alertdialog]');
   await key('Escape');
-  await check('draft', { panel: '.prompts-editor', hit: promptEditor, focus: promptEditor },
+  await check('draft', { panel: '.prompts-editor', hit: promptEditor, focus: promptEditor, borders: promptEditor },
     () => document.querySelector('.prompts-editor-textarea').value === 'In-memory draft' && !document.querySelector('[role=alertdialog]'),
     'Escape lost the draft or left a confirmation open');
 });

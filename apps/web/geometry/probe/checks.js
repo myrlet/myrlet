@@ -61,8 +61,10 @@ export function checkHitTargets({ check, required }, { hit }) {
   }
 }
 
-export function checkContrast({ check, required }, { text, icons }) {
-  for (const [selector, ratio] of [[text, 4.5], [icons, 3]]) {
+export function checkContrast({ check, required }, { text, icons, borders, fills }) {
+  for (const [selector, ratio, property] of [
+    [text, 4.5, 'color'], [icons, 3, 'color'], [borders, 3, 'borderTopColor'], [fills, 3, 'backgroundColor'],
+  ]) {
     if (!selector) continue;
     for (const el of required(selector)) {
       const box = rect(el);
@@ -71,9 +73,9 @@ export function checkContrast({ check, required }, { text, icons }) {
         check(false, name, `hidden [${show(box)}]`);
         continue;
       }
-      const measured = measureContrast(el);
+      const measured = measureContrast(el, property);
       check(measured.ratio >= ratio, name,
-        `contrast ${measured.ratio.toFixed(2)} < ${ratio}:1 (color ${measured.color}, background ${measured.background}, box [${show(box)}])`);
+        `${property} contrast ${measured.ratio.toFixed(2)} < ${ratio}:1 (color ${measured.color}, background ${measured.background}, box [${show(box)}])`);
     }
   }
 }

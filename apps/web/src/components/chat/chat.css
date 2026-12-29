@@ -150,7 +150,7 @@
   max-width: 140px;
   height: var(--control-compact);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-secondary);
@@ -186,7 +186,7 @@
 .chat-message .result-markdown > :first-child { margin-top: 0; }
 .chat-message .result-markdown > :last-child { margin-bottom: 0; }
 .chat-composer { display: flex; flex-direction: column; gap: var(--space-2); border-top: 1px solid var(--border-default); padding: var(--space-3) var(--surface-inline-inset); }
-.chat-composer textarea { resize: vertical; max-height: 28dvh; width: 100%; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-canvas); color: var(--text-primary); padding: var(--space-2); font: inherit; }
+.chat-composer textarea { resize: vertical; max-height: 28dvh; width: 100%; border: 1px solid var(--border-control); border-radius: var(--radius-md); background: var(--bg-canvas); color: var(--text-primary); padding: var(--space-2); font: inherit; }
 .chat-composer .drawer-tools { padding: 0; justify-content: space-between; }
 .chat-targets { display: flex; gap: var(--space-2); font-size: var(--type-fact); overflow: auto; overscroll-behavior-inline: contain; }
 .chat-targets:empty { display: none; }
@@ -253,7 +253,7 @@
 @media (hover: hover) and (pointer: fine) {
   .chat-routes-summary button:hover { color: var(--accent); background: var(--bg-hover); }
   .chat-latest:hover { background: var(--bg-selected); }
-  .chat-participant-select:hover { border-color: var(--border-strong); color: var(--text-primary); }
+  .chat-participant-select:hover { border-color: var(--text-muted); color: var(--text-primary); }
   :is(.chat-routes,.chat-filters) button:enabled:hover { color: var(--accent); }
   .chat-sha:hover, a.chat-pr:hover { color: var(--accent); background: var(--bg-selected); }
   .chat-message .result-markdown .github-ref:hover { background: var(--bg-selected); }

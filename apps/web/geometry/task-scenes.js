@@ -21,7 +21,8 @@ await flow('task', 'overview rounds artifact stream waterfall trace', async chec
   await click(activityTab);
   await selectActivityFilter('all');
   await ready('.log-line');
-  await check('stream', { panel: '.bench-reader[aria-label=Activity]', hit: [activityFilter, waterfallToggle] },
+  await check('stream', { panel: '.bench-reader[aria-label=Activity]', hit: [activityFilter, waterfallToggle],
+    borders: activityFilter, fills: '.activity-round-tok-bar i, .activity-duration-track i' },
     () => document.querySelectorAll('.log-line').length === 12, '.log-line expected 12 events');
   await click(waterfallToggle);
   await ready(selected);
