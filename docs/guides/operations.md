@@ -6,6 +6,8 @@ By the end of this guide you will be able to check whether the Hub and Workers a
 
 `GET /v1/health` is the unauthenticated liveness probe. It answers once the Hub is serving with `{ status, version?, revision? }`: `status` is `"ok"`, `version` is the Hub package version, and `revision` is the embedded Git revision when built from a checkout.
 
+The Web UI **Settings** menu displays the running Hub version and short embedded Git revision when available at the bottom of **Hub Configuration**, alongside Remote MCP status; `/v1/health` returns the same version and revision.
+
 For a resident Worker, check WSS connectivity, approval, draining, free Slots and eligibility. An approved Pull Worker can claim directly **without** a live WSS connection, subject to grants, inventory and Slot checks. Inspect the fleet:
 
 ```bash

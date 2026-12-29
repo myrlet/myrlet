@@ -40,7 +40,7 @@ myrlet --json show policy
 myrlet --json update policy --auto-approve true
 ```
 
-The Web UI exposes the same policy under **Settings → Security & Trust** and the same approval actions on the Workers page.
+The Web UI exposes the same policy under **Settings → Hub Configuration → Worker Approval Policy** and the same approval actions under **Settings → Spaces & Work → Manage workers**.
 
 ## Permission tiers
 

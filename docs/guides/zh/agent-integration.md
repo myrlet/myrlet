@@ -2,7 +2,7 @@
 
 读完本指南，Owner Agent 将能够完成认证、提交任务、跟踪其各个 Round、在飞行中追加指导或开启新的 idle 输入、取消、读取 Round 与 Task 结果，并决定跟进还是重试。Owner Agent 在自己的 session 中保存用户的对话、规划和决策（例如装备了 [Myrlet Agent Skill](../../../skills/myrlet/SKILL.md) 的本地 Claude Code、Codex 或 Pi session），通过 `myrlet` 把限定范围的工作委派给远程 Worker，并评估结果。内置 Web UI 仍是只读的任务监控器和 Admin 控制台。Owner Agent 绝不为 claim 选择 Worker，也绝不等待 Hub 宣布成功或失败。
 
-本指南介绍负责提交、观察、引导和协调任务的 Owner Agent。它不是执行已领取任务的 Worker Harness；执行侧工作流见 [Worker Harness 执行（英文）](../worker-harness-execution.md)。
+本指南介绍负责提交、观察、引导和协调任务的 Owner Agent。它不是执行已领取任务的 Worker Harness；执行侧工作流见 [Worker Harness 执行](worker-harness-execution.md)。
 
 Owner Agent 负责协调而不是执行：它不实现、审查代码、合并或部署。它按工作要求提交任务，由符合条件的 Worker 领取，观察每个活动任务并在 Round 结算时采取行动，把每个 Deliverable 转交给下一步，关闭已完成或已被取代的任务以释放 Slot，并报告状态。只检查 Deliverable 是否是当前步骤期望的类型（例如开发任务提供 PR 链接和 head，审查任务提供结论表）；不要亲自重读 diff、CI 日志或审查评论。
 
@@ -42,7 +42,7 @@ myrlet --json answer 'message:<消息 ID>' --choice-id publish --idempotency-key
 
 在把观察到的产品缺陷说成“已记录”之前，先写进自己的记录；只有维护者要求时才创建 issue。
 
-全局读者（`readonly`、`owner`、`admin`）可读共享 Inbox；普通 Worker 层级凭据返回 `403`。Admin 会话可在 Web 界面打开 **Inbox** 阅读消息、打开关联任务，或用 **Mark as read** 和 **Mark as unread** 更改所有操作员共享的已读状态。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需自行编写轮询循环：
+全局读者（`readonly`、`owner`、`admin`）可读共享 Inbox；普通 Worker 层级凭据返回 `403`。Admin 会话可在 Web 界面打开 **Inbox** 紧凑信息流，并使用 **All**、**Pending Decisions**、**Notices**、**History** 和 **Shared Unread** 筛选。消息会就地展开，待决定事项可内联回答，关联 Task 与 Space Chat 消息可直接打开，**Mark read for all** / **Mark unread for all** 会为所有操作员更改共享标记。Hub 重启后消息仍在，也可以用 CLI 查看并阻塞等待新消息而无需自行编写轮询循环：
 
 ```bash
 myrlet --json list messages --limit 20
@@ -253,7 +253,7 @@ myrlet --json close <修复 ID> 和 myrlet --json close <评审 ID>，继续等�
 - **把超时作为轻量兜底，避免全量刷屏**：有界等待超时且无新 Inbox 消息时，仅按需检查单个活动状态（例如 `myrlet --json list tasks --status running`、`--status idle`，或对活跃任务定向 `myrlet --json show <task-id>`），不要反复拉取几十条历史 `finished` 任务。
 - **要求 `auto` 任务对部分完成/环境受阻显式上报**：`finished` 只表示执行结束，不代表外部验收全部通过。在任务或 Space Prompt 中约定：只要遇到环境或登录阻断导致核心验收未完成，即使 `completionPolicy` 为 `auto`，也必须发 `[blocked]` 或 `[partial]` 到 Inbox，方便 Owner 及时介入。
 - **按波次重置长 Owner 会话**：一个协调批次全部排空、只剩空闲常驻审查任务时，整理简洁交接并开启新的 Owner 会话，避免长上下文漂移。
-- **Space 协作已实现**：可复用的静态 **Role**（岗位模板）与可读 Task `@handle`、**Space Chat**（任务发出的决策请求或提及 `@owner`、`@admin` 的消息也进入共享 Inbox；显式 `@task`/`@role`/`@handle` 提及通过 Task `append` 唤醒活动任务），以及协调层专属的 **`Hub Memory` / `Space Memory` / `Space Board`**，其契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。
+- **Space 协作已实现**：可复用的静态 **Role**（岗位模板）与可读 Task `@handle`、**Space Chat**（任务发出的决策请求或提及 `@owner`、`@admin` 的消息也进入共享 Inbox；显式 `@task`/`@role`/`@handle` 提及通过 Task `append` 唤醒活动任务），以及协调层专属的 **`Hub Memory` / `Space Memory` / `Space Board`**，其契约见 [Space 协作、Role 与协调文档](../../architecture/collaboration.md)。Web UI 将 Space Chat 显示为按时间排列的交接台账，包含发送方/接收方、标签、Hub 投递结果、最近交接摘要，以及 All/Handoffs/Selected task 筛选；**Board & Memory** 在完整工作区阅读器中打开协调文档，提供 Board、Memory 和 Hub memory 槽位、大纲、修订历史与编辑/预览。
 
 ## MCP 客户端
 

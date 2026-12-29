@@ -326,7 +326,7 @@ Worker 会验证并同步两者。Hub 为每个 Round 保留最新 Progress，�
 
 任务拥有一份持续维护的 **Result** Markdown，以及运行期间注册的 **Artifact** 和 **Link**。不再有 Summary 交付物：每轮 Round Result 取代了它的作用。这些输出的变更绝不改变任务状态或 Round 的结果。模型由 [Deliverable](../../architecture/deliverables.md)定义。
 
-托管 Harness 通过 Worker 套接字注册输出，Pull Worker 也可直接通过 HTTP 注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行（英文）— 注册 Artifact 与 Link](../worker-harness-execution.md#register-artifacts-and-links)介绍。Artifact 随任务持久保存，与 Worker 本地日志的保留期无关。
+托管 Harness 通过 Worker 套接字注册输出，Pull Worker 也可直接通过 HTTP 注册；文件只有在 `attach` 后才成为 Artifact，URL 只有在 `link` 后才成为 Link。完整报告工作流、结果状态和验证规则由 [Worker Harness 执行 — 注册 Artifact 与 Link](worker-harness-execution.md#注册-artifact-与-link)介绍。Artifact 随任务持久保存，与 Worker 本地日志的保留期无关。
 
 通过 `show` 读取元数据；用 `myrlet download <task-id> <artifact-id> --output <path>` 下载已确认的 Artifact，它会在发布前校验确认的字节数和 SHA-256，且绝不覆盖现有文件。底层路由是 `GET /v1/tasks/{id}/deliverable/artifacts/{artifactId}`，与其他私有任务内容享有相同的完整任务读取授权。Hub 绝不抓取、代理或缓存 Link。
 

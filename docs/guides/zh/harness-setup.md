@@ -150,7 +150,7 @@ ACP 支持空闲时的 `append`、通过 `session/cancel` 实现的 `pause` 以�
 
 托管 Harness 通常通过执行本地 `myrlet` CLI 和 Worker 套接字上报。Worker 不注入凭据。通过 CLI 调用普通 Hub 命令时使用启动它的 Worker 所绑定的凭据及实际层级；参见 [CLI 路径](../../architecture/platform.md#execution-local-cli-commands)。
 
-开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、每轮 Progress、Task 级 Result、Artifact 与 Link，以及连续性规则由 [Worker Harness 执行（英文）](../worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
+开始时运行一次 `myrlet context <task-id>`，之后所有报告都使用同一个任务 ID。强制的引导流程、三个作用域 Prompt、每轮 Progress、Task 级 Result、Artifact 与 Link，以及连续性规则由 [Worker Harness 执行](worker-harness-execution.md)介绍；具体契约由 [Harness 集成](../../architecture/harness-integration.md)定义。
 
 任务会跨 Round 持续存活，因此 Harness 应把空闲边界之后收到的每条授权输入视为同一原生 Session 中的下一个 Round。它应跨 Round 维护一份 Task 级 `result.md`，并把 Progress 写入当前 Round 目录（`rounds/<number>/progress.json`）。它不自行编号或结束 Round、也不自行 Finish；Worker 根据实际串行化执行推导这些边界。
 

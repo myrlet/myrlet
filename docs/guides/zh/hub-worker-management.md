@@ -40,7 +40,7 @@ myrlet --json show policy
 myrlet --json update policy --auto-approve true
 ```
 
-Web UI 在 **Settings → Security & Trust** 下暴露同一策略，并在 Workers 页面提供相同的批准操作。
+Web UI 在 **Settings → Hub Configuration → Worker Approval Policy** 下暴露同一策略，并在 **Settings → Spaces & Work → Manage workers** 中提供相同的批准操作。
 
 ## 权限层级
 

@@ -103,7 +103,7 @@ myrlet --json list workers
 myrlet --json approve 'worker:<worker-id>'
 ```
 
-批准只影响之后的决定，绝不追溯作用于已提交的 claim。轮换保留批准决定；吊销 Worker 并重新配对同一 ID 会重新开始批准流程。相同的操作也位于 Web UI 的 Workers 页面；**Settings → Security & Trust** 编辑策略。权限层级、轮换、吊销和 capability 见 [Hub 与 Worker 管理](hub-worker-management.md)。
+批准只影响之后的决定，绝不追溯作用于已提交的 claim。轮换保留批准决定；吊销 Worker 并重新配对同一 ID 会重新开始批准流程。相同的批准操作位于 Web UI 的 **Settings → Spaces & Work → Manage workers**；**Settings → Hub Configuration → Worker Approval Policy** 编辑策略。权限层级、轮换、吊销和 capability 见 [Hub 与 Worker 管理](hub-worker-management.md)。
 
 ### 应用 Worker 配置
 
