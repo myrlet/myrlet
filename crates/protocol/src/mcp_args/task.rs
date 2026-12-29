@@ -9,7 +9,7 @@ use crate::task::{
 };
 use crate::{
     CancelTaskRequest, ControlRequestError, RoleName, TaskArchiveFilter, TaskControlRequest,
-    TaskListQuery, MAX_TASK_LIST_LIMIT,
+    TaskCursor, TaskListQuery, MAX_TASK_LIST_LIMIT,
 };
 
 #[derive(Deserialize)]
@@ -28,6 +28,13 @@ pub struct ListTasksArgs {
 impl ListTasksArgs {
     pub fn into_query(self, default_limit: Option<usize>) -> Result<TaskListQuery, String> {
         bounded_limit(self.limit, 1, MAX_TASK_LIST_LIMIT, "limit")?;
+        if self
+            .cursor
+            .as_deref()
+            .is_some_and(|raw| TaskCursor::decode(raw).is_none())
+        {
+            return Err("cursor is not a cursor this Hub issued".to_owned());
+        }
         let archived = match self.archived.as_deref() {
             None => TaskArchiveFilter::Include,
             Some(raw) => TaskArchiveFilter::parse(raw)

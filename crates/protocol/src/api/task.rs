@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::cursor::decode_canonical_decimal;
 use crate::id::{SpaceId, TaskId, WorkerId};
 use crate::snapshot::SnapshotTaskSummary;
 use crate::task::{RelatedTaskSummary, TaskRecord, TaskStatus};
@@ -188,10 +189,7 @@ impl TaskCursor {
     /// Decode a cursor previously produced by [`TaskCursor::encode`]; `None` when malformed.
     pub fn decode(raw: &str) -> Option<Self> {
         let (created, id) = raw.split_once(':')?;
-        let created_at_ms = created.parse::<i64>().ok()?;
-        if created_at_ms.to_string() != created {
-            return None;
-        }
+        let created_at_ms = decode_canonical_decimal(created)?;
         let id = TaskId::new(id).ok()?;
         Some(Self { created_at_ms, id })
     }

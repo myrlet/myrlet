@@ -1,4 +1,4 @@
-//! Confirmed Artifact download and interrupted-publication recovery.
+//! Confirmed Artifact delete and download, and interrupted-publication recovery.
 
 use std::path::{Path, PathBuf};
 
@@ -44,7 +44,8 @@ impl HubStore {
         Ok((receipt, event))
     }
 
-    /// Delete Artifact metadata, then reconcile an orphan file if direct unlink failed.
+    /// Delete one confirmed Artifact under the backup and publication gates, then reconcile
+    /// an orphan file if direct unlink failed.
     pub async fn delete_artifact(
         &self,
         root: PathBuf,
@@ -54,6 +55,7 @@ impl HubStore {
         now_ms: i64,
     ) -> Result<Vec<HubEventEnvelope>, StoreError> {
         let (events, cleanup_pending) = {
+            let _backup = self.backup_gate.write().await;
             let _publication = self.artifact_publication_gate.write().await;
             let delete_root = root.clone();
             self.db

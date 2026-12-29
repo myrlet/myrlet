@@ -45,7 +45,24 @@ async fn publish(
     raw: &[u8],
     now: i64,
 ) {
-    let compressed = gzip(raw);
+    publish_compressed(store, worker, task_id, raw, gzip(raw), now).await;
+}
+
+fn gzip_stored(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+async fn publish_compressed(
+    store: &HubStore,
+    worker: &protocol::WorkerId,
+    task_id: &TaskId,
+    raw: &[u8],
+    compressed: Vec<u8>,
+    now: i64,
+) {
     let verified = store::archive::VerifiedArchive::verify(
         compressed,
         ArchiveMetadata {
@@ -214,4 +231,51 @@ async fn exclusive_startup_removes_unreferenced_archives_and_keeps_confirmed_row
     );
     let download = reopened.read_archive(confirmed).await.unwrap().unwrap();
     assert_eq!(download.bytes, b"confirmed bytes");
+}
+
+/// Re-uploading identical content repairs a same-length canonical archive file whose gzip
+/// stream is corrupt or whose decompressed bytes no longer match the confirmed metadata.
+#[tokio::test]
+async fn publish_repairs_same_length_corruption() {
+    let (_dir, _db, store) = file_store();
+    let (worker, _credential) = enrolled(&store).await;
+    let task_id = submit(&store, "archive-repair", definition("archive repair")).await;
+    store
+        .claim_task(worker.clone(), claim(&task_id), T0)
+        .await
+        .unwrap();
+
+    let raw = b"the confirmed archive bytes ".repeat(32);
+    let other = b"the different archive bytes ".repeat(32);
+    let valid = gzip_stored(&raw);
+    let same_length_other = gzip_stored(&other);
+    assert_eq!(
+        valid.len(),
+        same_length_other.len(),
+        "both streams have the same compressed length"
+    );
+    publish_compressed(&store, &worker, &task_id, &raw, valid.clone(), T0 + 2).await;
+
+    let path = store
+        .archives_root()
+        .join(format!("{}.gz", task_id.as_str()));
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), valid.len() as u64);
+
+    // A valid gzip stream of the same length that inflates to different bytes passes the
+    // old length-only health check, but fails decompressed SHA-256 verification.
+    std::fs::write(&path, &same_length_other).unwrap();
+    publish_compressed(&store, &worker, &task_id, &raw, valid.clone(), T0 + 3).await;
+    assert_eq!(std::fs::read(&path).unwrap(), valid);
+
+    // Corrupting the compressed stream in place without changing its length also repairs.
+    let mut corrupt = valid.clone();
+    let middle = corrupt.len() / 2;
+    corrupt[middle] ^= 0xff;
+    std::fs::write(&path, &corrupt).unwrap();
+    publish_compressed(&store, &worker, &task_id, &raw, valid.clone(), T0 + 4).await;
+    assert_eq!(std::fs::read(&path).unwrap(), valid);
+
+    let download = store.read_archive(task_id).await.unwrap().unwrap();
+    assert_eq!(download.bytes, raw);
+    assert_eq!(download.raw_sha256, sha256_hex(&raw));
 }
