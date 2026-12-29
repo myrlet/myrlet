@@ -569,7 +569,7 @@ async fn backup_restore_roundtrip_preserves_domain_state_and_verified_files() {
         Some("Round result survives restore")
     );
 
-    let artifact = store
+    let mut artifact = store
         .read_artifact(
             target.join("artifacts"),
             seeded.task_id.clone(),
@@ -581,7 +581,9 @@ async fn backup_restore_roundtrip_preserves_domain_state_and_verified_files() {
     assert_eq!(artifact.name, "restore-proof.bin");
     assert_eq!(artifact.size_bytes, seeded.artifact_bytes.len() as u64);
     assert_eq!(artifact.sha256, sha256_hex(&seeded.artifact_bytes));
-    assert_eq!(artifact.bytes, seeded.artifact_bytes);
+    let mut artifact_bytes = Vec::new();
+    artifact.file.read_to_end(&mut artifact_bytes).unwrap();
+    assert_eq!(artifact_bytes, seeded.artifact_bytes);
 
     let archive = store
         .read_archive(seeded.task_id.clone())
