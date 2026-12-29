@@ -87,8 +87,9 @@ impl Machine {
         self.out.push(Action::Native { op, command });
     }
 
-    /// Retain only the recent timed-out Steer correlations. A late response for an older
-    /// operation is discarded by both this state machine and its codec.
+    /// Retain only recent timed-out Steer correlations and pending Steers. An operation
+    /// outside the codec correlation window can no longer be resolved and must not block
+    /// settlement.
     pub(super) fn prune_timed_out_steers(&mut self) {
         let newest = self.next_op;
         self.inflight.retain(|op, flight| {
@@ -96,6 +97,8 @@ impl Machine {
                 && matches!(flight.purpose, Purpose::Steer { .. })
                 && !is_recent_steer_correlation(*op, newest))
         });
+        self.pending_steers
+            .retain(|op| is_recent_steer_correlation(*op, newest));
     }
 
     /// Drop every expired Steer correlation once its Round has settled.

@@ -67,7 +67,6 @@ impl Machine {
             flight.timed_out = true;
             (flight.consumed, flight.purpose.clone())
         };
-        self.prune_timed_out_steers();
         match purpose {
             Purpose::Interrupt { call } => {
                 self.pending_interrupt = None;
@@ -114,6 +113,7 @@ impl Machine {
                 self.arm(Timer::Reconcile(op), RECONCILE_BOUND);
             }
         }
+        self.prune_timed_out_steers();
         self.advance();
     }
 }
