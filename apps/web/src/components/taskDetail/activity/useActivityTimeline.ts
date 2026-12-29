@@ -9,6 +9,8 @@ import { isMessagePlaceholder, matchesFilter, matchesSearch, reportedError } fro
 import { useActivityScroll } from "../useActivityScroll";
 import { buildTimelineEntries, computeNativeChildren } from "./activityTimelineModel";
 
+const EMPTY_ROUNDS: readonly never[] = [];
+
 const prefersReducedMotion = (): boolean =>
   typeof window !== "undefined" &&
   typeof window.matchMedia === "function" &&
@@ -16,7 +18,7 @@ const prefersReducedMotion = (): boolean =>
 
 /** Keep search, expansion and focus anchored to the same scoped and filtered events. */
 export function useActivityTimeline({
-  task, activity, rounds = [], initialFilter, focusSeq = null, round = null, groupNative = false,
+  task, activity, rounds = EMPTY_ROUNDS, initialFilter, focusSeq = null, round = null, groupNative = false,
 }: ActivityTabViewProps) {
   const roundScoped = round !== null;
   // Pages and cursors are Task-wide. Scope before grouping, searching or counting.
@@ -224,50 +226,24 @@ export function useActivityTimeline({
     setToolTarget(null);
   }, [toolTarget, revealRow, locateEvent, controlsRef]);
 
+  const focusLoaded = focusSeq !== null && activity.items.some(item => item.seq === focusSeq);
+  const searching = continueSearch && trimmedQuery !== "" && shownItems.length === 0 && activity.hasMore;
   useEffect(() => {
-    if (
-      !continueSearch ||
-      trimmedQuery === "" ||
-      activity.error !== null ||
-      activity.loading ||
-      activity.loadingMore ||
-      !activity.hasMore ||
-      shownItems.length > 0
-    ) {
-      return;
+    if (continueSearch && !searching) setContinueSearch(false);
+    // Search and focus may both need the same next Task-wide page.
+    const seeking = focusSeq !== null && !focusLoaded && activity.items.length > 0;
+    if ((searching || seeking) && activity.hasMore && activity.error === null &&
+        !activity.loading && !activity.loadingMore) {
+      void activity.loadMore();
     }
-    void activity.loadMore();
-  }, [activity, continueSearch, shownItems.length, trimmedQuery]);
-
-  useEffect(() => {
-    if (continueSearch && (trimmedQuery === "" || shownItems.length > 0 || !activity.hasMore)) {
-      setContinueSearch(false);
-    }
-  }, [activity.hasMore, continueSearch, shownItems.length, trimmedQuery]);
-
-  // Auto-page forward when a caller focuses a tail seq
-  // that has not been loaded yet, stopping as soon as it arrives or no more pages exist.
-  useEffect(() => {
-    if (
-      focusSeq === null ||
-      activity.error !== null ||
-      activity.loading ||
-      activity.loadingMore ||
-      !activity.hasMore ||
-      activity.items.length === 0 ||
-      activity.items.some((item) => item.seq === focusSeq)
-    ) {
-      return;
-    }
-    void activity.loadMore();
-  }, [activity, focusSeq]);
+  }, [activity, continueSearch, searching, focusSeq, focusLoaded]);
 
   useEffect(() => {
     if (focusSeq === null) {
       appliedFocusRef.current = null;
       return;
     }
-    if (!activity.items.some((item) => item.seq === focusSeq)) return;
+    if (!focusLoaded) return;
     // The first read or "load more" that delivers the target expands it once.
     // Later Activity refreshes replace `items` but must not toggle the row
     // closed, and must not scroll the reader back while it is reading.
@@ -283,7 +259,7 @@ export function useActivityTimeline({
       row.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activity.items, focusSeq, revealRow]);
+  }, [activity.items, focusSeq, focusLoaded, revealRow]);
 
   const timelineEntries = useMemo(
     () => buildTimelineEntries({ shownItems, trimmedQuery, groupNative, focusSeq, filter }),
@@ -329,7 +305,7 @@ export function useActivityTimeline({
   }
   const complete = !activity.hasMore && (roundScoped || activity.items.length === task.activityCount);
   const onlyPlaceholdersLoaded = items.length > 0 && visibleItems.length === 0;
-  const contextAction = filter !== "all" || trimmedQuery !== "" ? revealContext : undefined;
+  const filtered = filter !== "all" || trimmedQuery !== "";
 
   return {
     hasTimeline, pending, complete, onlyPlaceholdersLoaded, items, visibleItems, shownItems,
@@ -346,9 +322,9 @@ export function useActivityTimeline({
       query, trimmedQuery, beforeFilter, setQuery, setLocated, setContinueSearch,
     },
     stream: {
-      listRef, timelineEntries, rounds, task, roundScoped, filtered: filter !== "all" || !!trimmedQuery,
+      listRef, timelineEntries, rounds, task, roundScoped, filtered,
       roundOpenBySeq, handleToggleRound, toggleSection, nativeChildren, expanded, located, toggle,
-      contextAction, groupContextAction: filter === "errors" ? showErrorContext : undefined,
+      contextAction: filtered ? revealContext : undefined, groupContextAction: filter === "errors" ? showErrorContext : undefined,
       durationReferences, openDisclosures, setOpenDisclosures,
     },
   };

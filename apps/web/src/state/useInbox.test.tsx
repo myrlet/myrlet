@@ -399,3 +399,25 @@ it("keeps a failed pinned marker retry key until a point read confirms the chang
   await waitFor(() => expect(result.current.messages[0].readAtMs).toBe(4));
   expect(result.current.marker).toBeNull();
 });
+
+it("reuses a decision key only for retries of the same answer", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  vi.spyOn(client, "getInboxMessage").mockResolvedValue(older);
+  const answer = vi.spyOn(client, "answerInboxMessage").mockRejectedValue(new Error("offline"));
+  const withdraw = vi.spyOn(client, "withdrawInboxMessage").mockResolvedValue({ ...older, withdrawnAtMs: 20 });
+  const { result } = mountPinned(client);
+  await waitFor(() => expect(result.current.messages[0]).toEqual(older));
+
+  for (const text of ["yes", "yes", "no"]) {
+    await act(async () => {
+      expect(await result.current.answerMessage(older, { text })).toBe(false);
+    });
+  }
+  const [first, retry, changed] = answer.mock.calls.map(call => call[2]);
+  expect(retry).toBe(first);
+  expect(changed).not.toBe(first);
+  await act(async () => {
+    expect(await result.current.withdrawMessage(older)).toBe(true);
+  });
+  expect(withdraw.mock.calls[0][1]).not.toBe(changed);
+});

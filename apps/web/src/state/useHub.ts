@@ -16,7 +16,7 @@
  *   the frame payload as state.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { HubClient } from "../api/client";
 import { HubApiError } from "../api/http";
@@ -48,22 +48,15 @@ export interface HubSession {
  */
 async function restoreRead<T>(request: (signal: AbortSignal) => Promise<T>, controller: AbortController) {
   const { signal } = controller;
-  let timer: number | undefined;
+  const timer = window.setTimeout(() => controller.abort(new Error("Hub request timed out.")), 10_000);
   let onAbort: (() => void) | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => {
-      const error = new Error("Hub request timed out.");
-      controller.abort(error);
-      reject(error);
-    }, 10_000);
-  });
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(signal.reason ?? new Error("Hub request aborted."));
     if (signal.aborted) onAbort();
     else signal.addEventListener("abort", onAbort, { once: true });
   });
   try {
-    return await Promise.race([request(signal), timeout, aborted]);
+    return await Promise.race([request(signal), aborted]);
   } finally {
     window.clearTimeout(timer);
     if (onAbort) signal.removeEventListener("abort", onAbort);
@@ -233,11 +226,6 @@ export function useHub() {
 
   const { logout, logoutError, logoutPending, clearLogoutError } = useHubLogout(disconnect);
 
-  // Every page load, including the native form redirect, restores the HttpOnly session.
-  useEffect(() => {
-    void restore();
-  }, [restore]);
-
   /**
    * Run one authenticated command, then refresh Snapshot and the selected Task.
    * Errors are rethrown so dialogs can display them inline.
@@ -294,24 +282,16 @@ export function useHub() {
     [mutate, commitSettings],
   );
 
-  const tasks = useMemo(
-    () => snapshot?.tasks ?? EMPTY_TASKS,
-    [snapshot],
-  );
-  const workers = useMemo(
-    () => snapshot?.workers ?? EMPTY_WORKERS,
-    [snapshot],
-  );
-
   useEffect(() => {
     unmountedRef.current = false;
+    void restore();
     return () => {
       unmountedRef.current = true;
       restoreRef.current?.abort();
       clientRef.current = null;
       stopStream();
     };
-  }, [stopStream]);
+  }, [restore, stopStream]);
 
   return {
     connection,
@@ -334,8 +314,8 @@ export function useHub() {
 
     snapshot,
     lastSyncedAtMs,
-    tasks,
-    workers,
+    tasks: snapshot?.tasks ?? EMPTY_TASKS,
+    workers: snapshot?.workers ?? EMPTY_WORKERS,
     refreshRevision,
     workerRevision,
     archiveRevision,
@@ -352,14 +332,7 @@ export function useHub() {
 
     ...selection,
 
-    enrollmentCode: workerCommands.enrollmentCode,
-    issuingCode: workerCommands.issuingCode,
-    createEnrollmentCode: workerCommands.createEnrollmentCode,
-    rotateWorker: workerCommands.rotateWorker,
-    revokeWorker: workerCommands.revokeWorker,
-    approveWorker: workerCommands.approveWorker,
-    updateWorker: workerCommands.updateWorker,
-    fetchWorkerDetail: workerCommands.fetchWorkerDetail,
+    ...workerCommands,
     capabilities,
     spaces: spaceState.spaces,
     spacesError: spaceState.error,
