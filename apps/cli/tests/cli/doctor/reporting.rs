@@ -211,3 +211,54 @@ async fn doctor_warns_on_clock_skew_and_a_missing_date_header() {
     assert!(clock["detail"].as_str().unwrap().contains("Date header"));
     assert_eq!(report["status"], "warn");
 }
+
+#[tokio::test]
+async fn doctor_reports_a_partial_remote_failure_without_hiding_other_checks() {
+    let (url, _) = start_stub(
+        StubConfig::healthy(Some(http_date_now()), StatsReply::Forbidden)
+            .with_oauth(OAuthMetadataReply::Status(503)),
+    )
+    .await;
+    let home = TestHome::new();
+    home.worker_credential("worker-partial-failure-secret", &url);
+    let executor = home.executable("acp-test", 0o755);
+    home.worker_config(&acp_config(&executor));
+
+    let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(err.is_empty(), "{err}");
+    let report = parse_json(&out);
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(report["status"], "fail", "{report}");
+    for check_id in ["auth", "hub", "clock", "worker-config", "home-permissions"] {
+        assert_eq!(
+            check(&report, check_id)["status"],
+            "ok",
+            "{check_id}: {report}"
+        );
+    }
+    assert_eq!(check(&report, "local-data")["status"], "skipped");
+    let remote = check(&report, "remote-mcp-oauth");
+    assert_eq!(remote["status"], "fail", "{remote}");
+    assert_eq!(remote["data"]["protectedResourceStatus"], 503, "{remote}");
+    assert!(
+        remote["detail"]
+            .as_str()
+            .unwrap()
+            .contains("metadata returned HTTP 503"),
+        "{remote}"
+    );
+    assert_no_secret(&[&out, &err], &["worker-partial-failure-secret"]);
+
+    let (code, out, err) = run_with_home(&["doctor"], &url, None, home.path()).await;
+    assert_eq!(code, ExitCode::SUCCESS, "{err}");
+    assert!(err.is_empty(), "{err}");
+    assert!(out.contains("[OK] auth"), "{out}");
+    assert!(out.contains("[OK] hub"), "{out}");
+    assert!(out.contains("[FAIL] remote-mcp-oauth"), "{out}");
+    assert!(
+        out.contains("Status: fail (5 ok, 0 warn, 1 fail, 1 skipped)"),
+        "{out}"
+    );
+    assert_no_secret(&[&out, &err], &["worker-partial-failure-secret"]);
+}
