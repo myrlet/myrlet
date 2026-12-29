@@ -3,7 +3,25 @@
 pub(crate) mod activity;
 pub(crate) mod codec;
 
+use serde_json::{Map, Value};
+
 use super::{Handshake, Harness, Launch, ModelArg};
+
+fn session_update<'a>(
+    params: Option<&'a Value>,
+    session: Option<&str>,
+) -> Option<(&'a str, &'a Map<String, Value>)> {
+    let params = params?;
+    if params.get("sessionId")?.as_str()? != session? {
+        return None;
+    }
+    let update = params.get("update")?.as_object()?;
+    let kind = update
+        .get("sessionUpdate")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some((kind, update))
+}
 
 pub(super) fn harness() -> Harness {
     Harness {

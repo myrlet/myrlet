@@ -73,15 +73,7 @@ impl Codec {
                 };
                 if steer && result.as_ref().is_ok_and(|reply| !reply.handled) {
                     self.queued_steers.push_back(op);
-                    while self.deferred_consumed > 0 {
-                        let Some(consumed_op) = self.queued_steers.pop_front() else {
-                            break;
-                        };
-                        self.deferred_consumed -= 1;
-                        decoded
-                            .events
-                            .push(Native::SteerConsumed { op: consumed_op });
-                    }
+                    self.emit_consumed(&mut decoded);
                 }
                 if clear && result.is_ok() {
                     for steer_op in self.queued_steers.drain(..) {
@@ -97,13 +89,19 @@ impl Codec {
                 interrupted: record.get("aborted").and_then(Value::as_bool) == Some(true),
             }),
             Some("message_end") => {
-                if let Some(text) = pi_assistant_text(record) {
+                let Some(message) = record
+                    .get("message")
+                    .filter(|msg| text(msg, "role") == Some("assistant"))
+                else {
+                    return decoded;
+                };
+                if let Some(text) = pi_assistant_text(message) {
                     decoded.events.push(Native::Note {
                         text: Some(text),
                         usage: None,
                     });
                 }
-                if let Some(usage) = pi_usage(record) {
+                if let Some(usage) = pi_usage(message) {
                     decoded.events.push(Native::Note {
                         text: None,
                         usage: Some(usage),
@@ -111,29 +109,19 @@ impl Codec {
                 }
             }
             Some("queue_update") => {
-                let count: usize = ["steering", "followUp"]
-                    .iter()
-                    .filter_map(|key| record.get(*key).and_then(Value::as_array))
-                    .map(Vec::len)
-                    .sum();
-                let steering_len = record
-                    .get("steering")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
+                let queue_len = |key: &str| {
+                    record
+                        .get(key)
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len)
+                };
+                let steering_len = queue_len("steering");
+                let count = steering_len + queue_len("followUp");
                 let consumed = self.steering_len.saturating_sub(steering_len);
                 self.steering_len = steering_len;
                 if self.clear_queues.is_empty() && consumed > 0 {
-                    let mut remaining = consumed;
-                    while remaining > 0 {
-                        let Some(consumed_op) = self.queued_steers.pop_front() else {
-                            self.deferred_consumed += remaining;
-                            break;
-                        };
-                        remaining -= 1;
-                        decoded
-                            .events
-                            .push(Native::SteerConsumed { op: consumed_op });
-                    }
+                    self.deferred_consumed += consumed;
+                    self.emit_consumed(&mut decoded);
                 }
                 decoded.events.push(Native::QueueChanged(
                     u32::try_from(count).unwrap_or(u32::MAX),
@@ -152,6 +140,17 @@ impl Codec {
         }
         decoded
     }
+
+    // Queue decreases and steer acknowledgements can arrive in either order.
+    fn emit_consumed(&mut self, decoded: &mut Decoded) {
+        while self.deferred_consumed > 0 {
+            let Some(op) = self.queued_steers.pop_front() else {
+                break;
+            };
+            self.deferred_consumed -= 1;
+            decoded.events.push(Native::SteerConsumed { op });
+        }
+    }
 }
 
 fn reply_data(data: Option<&Value>) -> NativeReply {
@@ -163,11 +162,7 @@ fn reply_data(data: Option<&Value>) -> NativeReply {
     }
 }
 
-fn pi_assistant_text(record: &Value) -> Option<String> {
-    let message = record.get("message")?;
-    if message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return None;
-    }
+fn pi_assistant_text(message: &Value) -> Option<String> {
     let blocks = message.get("content")?.as_array()?;
     let mut text = String::new();
     for block in blocks {
@@ -183,23 +178,16 @@ fn pi_assistant_text(record: &Value) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
 }
 
-fn pi_usage(record: &Value) -> Option<protocol::Usage> {
-    let message = record.get("message")?;
-    if message.get("role").and_then(Value::as_str) != Some("assistant") {
-        return None;
-    }
-    let usage = message.get("usage")?.as_object()?;
-    let mut turn = protocol::Usage::default();
-    for (field, key) in [
-        (&mut turn.input_tokens, "input"),
-        (&mut turn.output_tokens, "output"),
-        (&mut turn.cache_read_tokens, "cacheRead"),
-        (&mut turn.cache_write_tokens, "cacheWrite"),
-    ] {
-        if let Some(amount) = usage.get(key).and_then(Value::as_u64) {
-            *field = Some(field.unwrap_or(0).saturating_add(amount));
-        }
-    }
+fn pi_usage(message: &Value) -> Option<protocol::Usage> {
+    let usage = message.get("usage")?;
+    let tokens = |key: &str| usage.get(key).and_then(Value::as_u64);
+    let turn = protocol::Usage {
+        input_tokens: tokens("input"),
+        output_tokens: tokens("output"),
+        cache_read_tokens: tokens("cacheRead"),
+        cache_write_tokens: tokens("cacheWrite"),
+        ..Default::default()
+    };
     (turn != protocol::Usage::default()).then_some(turn)
 }
 
@@ -312,6 +300,47 @@ mod tests {
                         reasoning_tokens: None,
                     }),
                 }
+            ]
+        );
+    }
+
+    #[test]
+    fn usage_only_requires_an_assistant_and_one_valid_counter() {
+        let mut codec = Codec::default();
+        let record = |role: &str| {
+            json!({"type":"message_end","message":{
+                "role":role,"usage":{"input":-1,"output":0,"cacheRead":"3"}
+            }})
+        };
+        assert!(codec.decode(&record("user")).events.is_empty());
+        assert_eq!(
+            codec.decode(&record("assistant")).events,
+            vec![Native::Note {
+                text: None,
+                usage: Some(protocol::Usage {
+                    output_tokens: Some(0),
+                    ..Default::default()
+                }),
+            }]
+        );
+    }
+
+    #[test]
+    fn queue_drop_before_steer_ack_emits_consumption_before_response() {
+        let mut codec = Codec::default();
+        codec.encode(7, &Command::Steer("next".into()));
+        codec.decode(&json!({"type":"queue_update","steering":["next"]}));
+        let drop = codec.decode(&json!({"type":"queue_update","steering":[],"followUp":["later"]}));
+        assert_eq!(drop.events, vec![Native::QueueChanged(1)]);
+        let ack = codec.decode(&json!({"type":"response","id":"myrlet-7","success":true}));
+        assert_eq!(
+            ack.events,
+            vec![
+                Native::SteerConsumed { op: 7 },
+                Native::Response {
+                    op: 7,
+                    result: Ok(NativeReply::default())
+                },
             ]
         );
     }
