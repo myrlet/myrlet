@@ -1,12 +1,14 @@
 //! Bounded request bodies and JSON error reporting after authentication.
 
 use std::future::Future;
+use std::time::Duration;
 
 use axum::body::Body;
 use futures::StreamExt;
 use serde::de::DeserializeOwned;
 
 use super::run_bounded;
+use crate::config::REQUEST_TIMEOUT_MS;
 use crate::error::{truncate_message, ApiError};
 use crate::state::HubState;
 
@@ -29,12 +31,23 @@ pub(crate) async fn read_bounded(body: Body, max_bytes: usize) -> Result<Vec<u8>
     Ok(buffer)
 }
 
-/// Buffer and decode one bounded JSON body. Callers authenticate **before** calling this.
+async fn read_bounded_with_timeout(body: Body, max_bytes: usize) -> Result<Vec<u8>, ApiError> {
+    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
+    tokio::time::timeout(timeout, read_bounded(body, max_bytes))
+        .await
+        .map_err(|_| ApiError::request_timeout())?
+}
+
+/// Buffer and decode one bounded JSON body within the request timeout.
+///
+/// Callers authenticate **before** calling this. The read stays outside the global command
+/// pool, so a slow client cannot occupy command capacity while it has not sent a complete
+/// request.
 pub(crate) async fn read_bounded_json<T: DeserializeOwned>(
     body: Body,
     max_bytes: usize,
 ) -> Result<T, ApiError> {
-    let buffer = read_bounded(body, max_bytes).await?;
+    let buffer = read_bounded_with_timeout(body, max_bytes).await?;
     decode_json(&buffer)
 }
 
@@ -43,7 +56,7 @@ pub(crate) async fn read_optional_bounded_json<T: DeserializeOwned + Default>(
     body: Body,
     max_bytes: usize,
 ) -> Result<T, ApiError> {
-    let buffer = read_bounded(body, max_bytes).await?;
+    let buffer = read_bounded_with_timeout(body, max_bytes).await?;
     if buffer.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }
@@ -81,11 +94,11 @@ fn quoted_field(rest: &str) -> Option<&str> {
     rest.split_once('`').map(|(field, _)| field)
 }
 
-/// Read one bounded JSON body and run it as a command under [`run_bounded`].
+/// Read one bounded JSON body, then run it as a command under [`run_bounded`].
 ///
 /// The caller must authenticate **before** calling this, so an unauthenticated request
-/// never reaches the body reader; keeping both steps together makes that ordering the only
-/// shape the handlers can write.
+/// never reaches the body reader. The timed body read finishes before a command permit is
+/// taken, so a slow request cannot hold shared command capacity.
 pub(crate) async fn run_command<Req, Out, F, Fut>(
     state: HubState,
     body: Body,
@@ -97,9 +110,6 @@ where
     F: FnOnce(Req) -> Fut,
     Fut: Future<Output = Result<Out, ApiError>>,
 {
-    run_bounded(state, async move {
-        let request: Req = read_bounded_json(body, max_bytes).await?;
-        command(request).await
-    })
-    .await
+    let request: Req = read_bounded_json(body, max_bytes).await?;
+    run_bounded(state, command(request)).await
 }

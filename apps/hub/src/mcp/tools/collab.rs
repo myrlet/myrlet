@@ -20,7 +20,6 @@ pub(super) async fn chat_post(
         key,
         space_id,
         request,
-        None,
     )
     .await
     .map_err(api)?;
@@ -73,7 +72,6 @@ pub(super) async fn answer_message(
         key,
         message_id,
         request,
-        None,
     )
     .await
     .map_err(api)?;

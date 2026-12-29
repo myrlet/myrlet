@@ -17,7 +17,7 @@ use crate::auth::{self, require_global_reader};
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
 use crate::http::ids;
-use crate::http::{read_bounded_json, reports::worker_write, run_bounded};
+use crate::http::{reports::worker_write, run_bounded, run_command};
 use crate::state::{now_ms, HubState};
 use crate::wakeup::request_wakeup;
 use store::StoreError;
@@ -66,19 +66,23 @@ pub async fn create_enrollment_code(
     body: Body,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let request: CreateEnrollmentCodeRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let issued = state
-            .store
-            .create_enrollment_code(
-                request.ttl_seconds,
-                request.suggested_worker_id,
-                request.auto_approve,
-                now_ms(),
-            )
-            .await?;
-        Ok(Json(issued).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: CreateEnrollmentCodeRequest| async move {
+            let issued = state
+                .store
+                .create_enrollment_code(
+                    request.ttl_seconds,
+                    request.suggested_worker_id,
+                    request.auto_approve,
+                    now_ms(),
+                )
+                .await?;
+            Ok(Json(issued).into_response())
+        },
+    )
     .await
 }
 
@@ -138,29 +142,33 @@ pub async fn update_worker(
     body: Body,
 ) -> Result<Response, ApiError> {
     auth::require_admin(&state, &headers).await?;
-    run_bounded(state.clone(), async move {
-        let worker_id = ids::worker_id(worker_id)?;
-        let request: WorkerUpdateRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let (response, event) = state
-            .store
-            .update_worker_attributes(worker_id, request, now_ms())
-            .await?;
-        let draining_changed = event.as_ref().is_some_and(|event| {
-            event.payload["changedFields"]
-                .as_array()
-                .is_some_and(|fields| {
-                    fields
-                        .iter()
-                        .any(|field| field.as_str() == Some("draining"))
-                })
-        });
-        state.publish_event(event);
-        if draining_changed {
-            // Clearing draining makes queued Tasks wakeable for this Worker again at once.
-            request_wakeup(&state);
-        }
-        Ok(Json(response).into_response())
-    })
+    let worker_id = ids::worker_id(worker_id)?;
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: WorkerUpdateRequest| async move {
+            let (response, event) = state
+                .store
+                .update_worker_attributes(worker_id, request, now_ms())
+                .await?;
+            let draining_changed = event.as_ref().is_some_and(|event| {
+                event.payload["changedFields"]
+                    .as_array()
+                    .is_some_and(|fields| {
+                        fields
+                            .iter()
+                            .any(|field| field.as_str() == Some("draining"))
+                    })
+            });
+            state.publish_event(event);
+            if draining_changed {
+                // Clearing draining makes queued Tasks wakeable for this Worker again at once.
+                request_wakeup(&state);
+            }
+            Ok(Json(response).into_response())
+        },
+    )
     .await
 }
 

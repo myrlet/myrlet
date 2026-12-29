@@ -10,6 +10,7 @@ mod capabilities;
 mod chat;
 #[path = "../common/mod.rs"]
 mod common;
+mod concurrency;
 mod context;
 mod control;
 mod deliverable;

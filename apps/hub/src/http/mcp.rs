@@ -65,15 +65,16 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
     }
     // Bound ingress, not a long-poll tool or a detached relay that owns its own permit.
     // Do not carry stale credentials or a more permissive mode across a slow body read.
-    let admission = run_bounded(state.clone(), async {
-        let message = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let mode =
-            crate::mcp::revalidate_mode(&state, &headers, &caller, runtime.mcp_mode.value).await?;
-        Ok((message, mode))
+    let message = match read_bounded_json(body, MAX_BODY_BYTES).await {
+        Ok(message) => message,
+        Err(error) => return unauthorized(&state, error),
+    };
+    let mode = match run_bounded(state.clone(), async {
+        crate::mcp::revalidate_mode(&state, &headers, &caller, runtime.mcp_mode.value).await
     })
-    .await;
-    let (message, mode) = match admission {
-        Ok(admitted) => admitted,
+    .await
+    {
+        Ok(mode) => mode,
         Err(error) => return unauthorized(&state, error),
     };
     tracing::debug!(caller = %caller.label(), "remote MCP request");

@@ -198,16 +198,8 @@ pub async fn answer_message(
     let (key, caller) = super::authorize_command(&state, &headers).await?;
     let id = ids::message_id(id)?;
 
-    // Keep command concurrency bounded while giving body reading and the post-body answer
-    // phase separate request-timeout budgets. A slow body can no longer consume the budget
-    // needed to relay the Append and persist its accepted/rejected/uncertain outcome.
-    let permit = super::acquire_ingress_permit(&state, &state.command_permits)?;
-    let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
-    let request: AnswerMessageRequest =
-        tokio::time::timeout(timeout, read_bounded_json(body, MAX_BODY_BYTES))
-            .await
-            .map_err(|_| ApiError::request_timeout())??;
-    let message = answer_message_in_process(&state, caller, key, id, request, Some(permit)).await?;
+    let request: AnswerMessageRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
+    let message = answer_message_in_process(&state, caller, key, id, request).await?;
     Ok(Json(message).into_response())
 }
 
@@ -219,13 +211,8 @@ pub(crate) async fn answer_message_in_process(
     key: String,
     id: String,
     request: AnswerMessageRequest,
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<InboxMessage, ApiError> {
-    let permit = match permit {
-        Some(_) if state.is_shutting_down() => return Err(ApiError::service_unavailable()),
-        Some(permit) => permit,
-        None => super::acquire_ingress_permit(state, &state.command_permits)?,
-    };
+    let permit = super::acquire_ingress_permit(state, &state.command_permits)?;
     let timeout = Duration::from_millis(REQUEST_TIMEOUT_MS);
     // Gates and preflight happen before any Append; a timeout here can safely cancel with
     // no side effect. Acquisition order is fixed (idempotency gate before message gate).

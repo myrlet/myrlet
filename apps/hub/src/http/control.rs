@@ -22,7 +22,7 @@ use store::commands::ControlTarget;
 
 use crate::config::MAX_BODY_BYTES;
 use crate::error::ApiError;
-use crate::http::{control_credential, ids, read_bounded_json, run_bounded};
+use crate::http::{control_credential, ids, run_command};
 use crate::state::{now_ms, HubState};
 use crate::ws::{encode_hub_frame, new_message_id};
 
@@ -36,11 +36,15 @@ pub async fn task_control(
 ) -> Result<Response, ApiError> {
     let credential = control_credential(&state, &headers).await?;
     let task_id = ids::task_id(task_id)?;
-    run_bounded(state.clone(), async move {
-        let request: TaskControlRequest = read_bounded_json(body, MAX_BODY_BYTES).await?;
-        let reply = control_task(&state, credential, task_id, request).await?;
-        Ok(Json(reply).into_response())
-    })
+    run_command(
+        state.clone(),
+        body,
+        MAX_BODY_BYTES,
+        move |request: TaskControlRequest| async move {
+            let reply = control_task(&state, credential, task_id, request).await?;
+            Ok(Json(reply).into_response())
+        },
+    )
     .await
 }
 

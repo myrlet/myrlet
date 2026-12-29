@@ -229,7 +229,7 @@ async fn direct_get_handlers_time_out_after_thirty_seconds() {
 }
 
 #[tokio::test]
-async fn mcp_body_obeys_command_capacity_after_authentication() {
+async fn mcp_command_obeys_capacity_after_authentication_and_body_read() {
     use axum::extract::State;
     use axum::http::StatusCode;
     let (state, headers, _) = mcp_admin().await;
@@ -237,13 +237,16 @@ async fn mcp_body_obeys_command_capacity_after_authentication() {
         .command_permits
         .try_acquire_many(state.command_permits.available_permits() as u32)
         .unwrap();
-    for (headers, expected) in [
-        (HeaderMap::new(), StatusCode::UNAUTHORIZED),
-        (headers, StatusCode::SERVICE_UNAVAILABLE),
-    ] {
-        let response = mcp::post_mcp(State(state.clone()), headers, Body::empty()).await;
-        assert_eq!(response.status(), expected);
-    }
+    let unauthorized = mcp::post_mcp(State(state.clone()), HeaderMap::new(), Body::empty()).await;
+    assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+    let response = mcp::post_mcp(
+        State(state.clone()),
+        headers,
+        Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
@@ -265,7 +268,7 @@ async fn mcp_dispatch_obeys_command_capacity_after_body_admission() {
                 .unwrap();
             let _ = held_tx.send(permit);
         });
-        // Queue the waiter behind the body-admission permit before the body finishes.
+        // Occupy the command permit while the body is still being read.
         tokio::task::yield_now().await;
         Ok::<_, std::io::Error>(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
     }));
@@ -314,7 +317,7 @@ async fn mcp_dispatch_times_out_after_thirty_seconds_under_paused_time() {
 }
 
 #[tokio::test]
-async fn mcp_cancellation_returns_the_body_permit() {
+async fn mcp_body_read_does_not_hold_a_command_permit() {
     let (state, headers, _) = mcp_admin().await;
     let capacity = state.command_permits.available_permits();
     let body = Body::from_stream(futures::stream::pending::<Result<String, std::io::Error>>());
@@ -324,7 +327,11 @@ async fn mcp_cancellation_returns_the_body_permit() {
         body,
     ));
     assert!(futures::poll!(&mut request).is_pending());
-    assert_eq!(state.command_permits.available_permits(), capacity - 1);
+    assert_eq!(
+        state.command_permits.available_permits(),
+        capacity,
+        "a slow body read must not occupy command capacity"
+    );
     drop(request);
     assert_eq!(state.command_permits.available_permits(), capacity);
 }

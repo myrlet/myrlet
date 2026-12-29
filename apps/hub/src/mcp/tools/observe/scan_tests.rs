@@ -27,7 +27,6 @@ async fn a_new_space_reports_its_first_mention_once_without_replaying_history() 
                 from_task_id: None,
                 decision: None,
             },
-            None,
         )
     };
     post("general").await.unwrap();
@@ -372,7 +371,6 @@ async fn in_flight_multi_page_chat_scan_keeps_the_tail_when_the_deadline_expires
                 from_task_id: None,
                 decision: None,
             },
-            None,
         )
         .await
         .unwrap();
