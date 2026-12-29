@@ -156,6 +156,56 @@ async fn create_task(hub: &Hub, key: &str, space_id: &str) -> (u16, serde_json::
 }
 
 #[tokio::test]
+async fn schedule_definitions_block_space_deletion_until_removed() {
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let body = json!({
+        "name": "Space work",
+        "definition": {
+            "title": "Scheduled work",
+            "prompt": "do the work",
+            "spaceId": "ops",
+        },
+        "nextTriggerAtMs": protocol::now_ms() + 60_000,
+    })
+    .to_string();
+    let schedule = hub
+        .post_admin("/v1/schedules", Some("space-schedule"), Some(&body))
+        .await;
+    assert_eq!(schedule.0, 201, "{}", schedule.1);
+    let schedule_id = schedule.1["id"].as_str().unwrap().to_string();
+    assert_eq!(hub.get_admin("/v1/tasks").await.1["totalTasks"], 0);
+
+    let in_use = hub.delete_admin("/v1/spaces/ops").await;
+    assert_eq!(in_use.0, 409, "{}", in_use.1);
+    assert_eq!(in_use.1["error"], "SpaceInUse");
+    assert_eq!(hub.get_admin("/v1/spaces/ops").await.0, 200);
+
+    let removed = hub
+        .request(
+            "DELETE",
+            &format!("/v1/schedules/{schedule_id}"),
+            Some(common::ADMIN),
+            Some("delete-space-schedule"),
+            None,
+        )
+        .await;
+    assert_eq!(removed.0, 200, "{}", removed.1);
+    assert_eq!(removed.1["removed"], true);
+    let freed = hub.delete_admin("/v1/spaces/ops").await;
+    assert_eq!(freed.0, 200, "{}", freed.1);
+    assert_eq!(freed.1["removed"], true);
+}
+
+#[tokio::test]
 async fn space_grants_are_admin_managed_and_drive_worker_discovery() {
     let hub = start().await;
     let (status, _) = hub

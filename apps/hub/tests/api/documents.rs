@@ -153,6 +153,73 @@ async fn optimistic_lock_conflicts_attach_the_current_revision() {
 }
 
 #[tokio::test]
+async fn concurrent_space_board_writes_keep_one_winner_and_archive_only_committed_revisions() {
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"ops","name":"Operations"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let board = "space:ops:board";
+    let body_a = put_body("# Coordinator A", 0);
+    let body_b = put_body("# Coordinator B", 0);
+    let (first, second) = tokio::join!(
+        put(&hub, board, common::ADMIN, &body_a),
+        put(&hub, board, common::ADMIN, &body_b),
+    );
+    let (winner, conflict, winning_markdown) = if first.0 == 200 {
+        (first, second, "# Coordinator A")
+    } else {
+        (second, first, "# Coordinator B")
+    };
+    assert_eq!(winner.0, 200, "{}", winner.1);
+    assert_eq!(winner.1["markdown"], winning_markdown);
+    assert_eq!(winner.1["revision"], 1);
+    assert_eq!(conflict.0, 409, "{}", conflict.1);
+    assert_eq!(conflict.1["error"], "Conflict");
+    assert_eq!(conflict.1["revision"], 1);
+
+    let current = hub.get_admin(&format!("/v1/documents/{board}")).await;
+    assert_eq!(current.0, 200, "{}", current.1);
+    assert_eq!(current.1["revision"], 1);
+    assert_eq!(current.1["markdown"], winning_markdown);
+    let history = hub
+        .get_admin(&format!("/v1/documents/{board}/revisions"))
+        .await;
+    assert_eq!(history.0, 200, "{}", history.1);
+    assert_eq!(
+        history.1["revisions"],
+        json!([]),
+        "a rejected write must not create a revision"
+    );
+
+    let reconciled = put(&hub, board, common::ADMIN, &put_body("# Reconciled", 1)).await;
+    assert_eq!(reconciled.0, 200, "{}", reconciled.1);
+    assert_eq!(reconciled.1["revision"], 2);
+    let history = hub
+        .get_admin(&format!("/v1/documents/{board}/revisions"))
+        .await;
+    assert_eq!(history.0, 200, "{}", history.1);
+    let revisions = history.1["revisions"].as_array().unwrap();
+    assert_eq!(revisions.len(), 1);
+    assert_eq!(revisions[0]["revision"], 1);
+    assert_eq!(revisions[0]["markdown"], winning_markdown);
+    assert_eq!(revisions[0]["updatedBy"]["kind"], "admin");
+    assert!(revisions[0]["savedAtMs"].as_i64().unwrap() > 0);
+
+    let exact = hub
+        .get_admin(&format!("/v1/documents/{board}/revisions?revision=1"))
+        .await;
+    assert_eq!(exact.0, 200, "{}", exact.1);
+    assert_eq!(exact.1["revisions"].as_array().unwrap().len(), 1);
+    assert_eq!(exact.1["revisions"][0]["markdown"], winning_markdown);
+}
+
+#[tokio::test]
 async fn revisions_keep_five_prior_snapshots_and_support_exact_lookup() {
     let hub = start().await;
     for expected in 0..8 {
