@@ -63,8 +63,9 @@ tar = { version = "0.4", default-features = false }
 
 # Storage
 # `cache` and the wasm FFI default feature are unused; `bundled` already selects
-# the modern SQLite API and `backup` covers online archive backups.
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "backup"] }
+# the modern SQLite API, `backup` covers online archive backups, and `functions`
+# exposes the connection-local unsigned aggregate used by usage statistics.
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "backup", "functions"] }
 
 # HTTP / WSS / TLS
 # `form` and `matched-path` are unused. Keep `original-uri` for request guards and

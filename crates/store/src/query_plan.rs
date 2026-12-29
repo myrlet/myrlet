@@ -53,6 +53,27 @@ mod tests {
         }
     }
 
+    fn assert_grouped_indexed_hot_path(plan: &str, expected: &str) {
+        assert!(
+            plan.contains(expected),
+            "expected {expected} in grouped query plan: {plan}"
+        );
+        for step in plan.lines() {
+            if step.contains("TEMP B-TREE") {
+                assert!(
+                    step.contains("TEMP B-TREE FOR GROUP BY"),
+                    "unexpected temporary sort: {plan}"
+                );
+            }
+            if let Some((_, scanned)) = step.split_once("SCAN ") {
+                assert!(
+                    scanned.contains("USING INDEX") || scanned.contains("USING COVERING INDEX"),
+                    "unintended full-table scan: {plan}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn hot_read_queries_use_indexes_without_unintended_scans_or_sorts() {
         let conn = Connection::open_in_memory().unwrap();
@@ -154,13 +175,26 @@ mod tests {
         let activity = explain_text(&conn, crate::activity::ACTIVITY_PAGE_SQL);
         assert_indexed_hot_path(&activity, "SEARCH task_activity USING");
 
-        for (query, expected) in [
-            (UsageStatsQuery::default(), "idx_tasks_created"),
+        let default_filter = crate::usage_stats::usage_stats_filter(&UsageStatsQuery::default());
+        assert!(explain_text(
+            &conn,
+            &crate::usage_stats::usage_stats_task_sql(default_filter)
+        )
+        .contains("SCAN t USING COVERING INDEX idx_tasks_status_created_id"));
+        for sql in [
+            crate::usage_stats::usage_stats_round_sql(default_filter),
+            crate::usage_stats::usage_stats_duration_sql(default_filter),
+        ] {
+            assert!(explain_text(&conn, &sql).contains("SCAN r"));
+        }
+
+        for (query, task_expected, round_expected) in [
             (
                 UsageStatsQuery {
                     space_id: Some(SpaceId::new("general")),
                     ..Default::default()
                 },
+                "idx_tasks_space_created",
                 "idx_tasks_space_created",
             ),
             (
@@ -168,6 +202,7 @@ mod tests {
                     since_ms: Some(1),
                     ..Default::default()
                 },
+                "idx_tasks_status_created_id",
                 "idx_tasks_created",
             ),
             (
@@ -176,12 +211,18 @@ mod tests {
                     since_ms: Some(1),
                 },
                 "idx_tasks_space_created",
+                "idx_tasks_space_created",
             ),
         ] {
-            let sql =
-                crate::usage_stats::usage_stats_sql(crate::usage_stats::usage_stats_filter(&query));
-            let plan = explain_text(&conn, &sql);
-            assert_indexed_hot_path(&plan, expected);
+            let filter = crate::usage_stats::usage_stats_filter(&query);
+            let task_plan = explain_text(&conn, &crate::usage_stats::usage_stats_task_sql(filter));
+            assert_grouped_indexed_hot_path(&task_plan, task_expected);
+            let round_plan =
+                explain_text(&conn, &crate::usage_stats::usage_stats_round_sql(filter));
+            assert_grouped_indexed_hot_path(&round_plan, round_expected);
+            let duration_plan =
+                explain_text(&conn, &crate::usage_stats::usage_stats_duration_sql(filter));
+            assert_indexed_hot_path(&duration_plan, round_expected);
         }
 
         let rounds = explain_text(&conn, &crate::rounds::round_page_sql());
