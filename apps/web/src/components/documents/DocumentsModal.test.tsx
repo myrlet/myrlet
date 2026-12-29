@@ -23,7 +23,7 @@ it("cancels the conflict comparison on discard and keeps keyboard actions inside
   fireEvent.keyDown(editor, { key: "s", metaKey: true });
   await screen.findByText(/Revision conflict/);
   fireEvent.click(screen.getByText("Cancel"));
-  const keep = screen.getByText("Keep editing");
+  const keep = screen.getByRole("button", { name: "Keep editing" });
   expect(document.activeElement).toBe(keep);
   fireEvent.keyDown(keep, { key: "Escape" });
   expect(screen.queryByText("Keep editing")).toBeNull();

@@ -11,5 +11,5 @@
     scroll-behavior: auto !important;
   }
 
-  .button:active:not(:disabled), .icon-button:active:not(:disabled) { transform: none !important; }
+  .selection-line, .control-content, .icon-button > svg, .settings-menu-item-label { transition: none !important; }
 }

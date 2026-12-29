@@ -1,16 +1,13 @@
 /* Settings popover --------------------------------------------------- */
 
 .settings-menu-wrap { position: relative; display: inline-flex; flex: none; }
-/* A moving anchor repeatedly resizes the height-constrained menu on phones. */
-.settings-menu-wrap .icon-button:active { transform: none; }
-
 .settings-menu-wrap .icon-button[aria-expanded="true"] { background: var(--bg-hover); color: var(--text-primary); }
 
-.settings-popover { gap: var(--space-half); width: min(248px, calc(100vw - var(--space-6))); transform-origin: top right; backdrop-filter: blur(18px) saturate(130%); }
+.settings-popover { gap: var(--space-half); width: min(248px, calc(100vw - var(--space-6))); transform-origin: top right; }
 
 .settings-section-label { padding: var(--space-1) var(--space-2); color: var(--text-muted); font-size: var(--type-meta); font-weight: 600; }
 
-.settings-divider { height: 1px; margin: var(--space-1) 0; background: var(--border-subtle); }
+.settings-divider { flex: none; height: 1px; margin: var(--space-1) 0; background: var(--border-subtle); }
 
 .settings-menu-item {
   display: flex;
@@ -28,13 +25,11 @@
   transition: var(--transition-colors);
 }
 
-.settings-menu-item:hover { background: var(--bg-hover); color: var(--text-primary); }
-
 .settings-menu-item svg { flex: none; opacity: 0.85; }
 
 .settings-menu-item-label { flex: 1 1 auto; min-width: 0; }
 
-.settings-menu-item-danger:hover { background: var(--status-cancelled-bg); color: var(--status-cancelled-fg); }
+.settings-menu-item-danger:not([data-disabled]) { color: var(--status-cancelled-fg); }
 
 .settings-hint { margin: var(--space-1) var(--space-2) var(--space-half); color: var(--text-muted); font-size: var(--text-2xs); line-height: 1.45; }
 
@@ -70,8 +65,6 @@
   white-space: nowrap;
   transition: var(--transition-control);
 }
-
-.theme-segment-btn:hover { color: var(--text-secondary); }
 
 .theme-segment-btn svg { flex: none; opacity: 0.9; }
 
@@ -118,8 +111,6 @@
   cursor: pointer;
 }
 
-.island-token-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
-
 .inbox-trigger { position: relative; color: var(--text-secondary); width: 30px; height: 30px; }
 .inbox-trigger[data-unread]::after {
   content: "";
@@ -135,4 +126,11 @@
 @media (pointer: coarse) {
   .theme-segment-btn, .inbox-trigger { width: auto; height: auto; min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
   .island-token-clear { min-width: calc(2 * var(--space-6)); min-height: calc(2 * var(--space-6)); }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-menu-item:not([data-disabled]):hover { background: var(--bg-hover); color: var(--text-primary); }
+  .settings-menu-item-danger:not([data-disabled]):hover { background: var(--status-cancelled-bg); color: var(--status-cancelled-fg); }
+  .theme-segment-btn:hover { color: var(--text-secondary); }
+  .island-token-clear:hover { background: var(--bg-hover); color: var(--text-primary); }
 }

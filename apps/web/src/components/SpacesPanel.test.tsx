@@ -82,7 +82,7 @@ describe("SpacesPanel", () => {
     const confirmation = screen.getByRole("group", { name: "Confirm delete release" });
     expect(confirmation.closest("li")).toBeNull();
     expect(confirmation.textContent).toMatch(/Space Prompt, Worker grants, Board and Memory documents and their revisions, and Space messages/);
-    expect(document.activeElement).toBe(within(confirmation).getByText("Cancel"));
+    expect(document.activeElement).toBe(within(confirmation).getByRole("button", { name: "Cancel" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {

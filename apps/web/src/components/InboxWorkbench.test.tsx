@@ -145,7 +145,7 @@ it("distinguishes unread filter misses on partial pages from a fully read inbox"
   const { update } = open(true);
   update([second]);
   fireEvent.click(screen.getByRole("button", { name: "Shared Unread" }));
-  expect(screen.getByText("No unread messages here")).toBeTruthy();
+  expect(screen.getByText("No unread messages")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Load older messages" })).toBeTruthy();
   update([second, first]);
   fireEvent.click(messageButtons()[0]);
@@ -297,7 +297,7 @@ it("reviews the exact choice before confirming and keeps a failed answer availab
   expect(review.textContent).toContain("#linked-task");
   expect(within(review).getByText("Main")).toBeTruthy();
   expect(within(review).getByText("private-id")).toBeTruthy();
-  expect(document.activeElement).toBe(within(review).getByText("Go back"));
+  expect(document.activeElement).toBe(within(review).getByRole("button", { name: "Go back" }));
   fireEvent.keyDown(document.activeElement!, { key: "Enter", ctrlKey: true });
   expect(answerMessage).not.toHaveBeenCalled();
   fireEvent.click(within(review).getByText("Confirm"));
@@ -382,7 +382,7 @@ it("keeps an incoming answer visible until deselection and blocks stale submissi
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter", metaKey: true });
   expect(answerMessage).not.toHaveBeenCalled();
   fireEvent.click(messageButtons()[0]);
-  expect(screen.getByText("No pending decisions here")).toBeTruthy();
+  expect(screen.getByText("No pending decisions")).toBeTruthy();
 });
 
 it("renders every supplied choice and supports numeric shortcuts 1-9", () => {
@@ -467,4 +467,62 @@ it("returns focus to Unread when a quick read removes the last match", () => {
   update([{ ...first, readAtMs: 4 }, second]);
   expect(document.activeElement).toBe(filter);
   expect(filter.textContent).toContain("0");
+});
+
+it("reserves empty artwork for a confirmed page and keeps older-page recovery on failure", () => {
+  const load = vi.fn();
+  const view = (ready: boolean, loading: boolean, error: "refresh" | "more" | null, connected = true) => (
+    <InboxWorkbench workers={[]} tasks={[]} connected={connected} fallbackRef={{ current: null }}
+      onOpenTask={vi.fn()} onClose={vi.fn()} inbox={{ ready, loading, error, load, messages: error === "more" ? [first] : [],
+        hasMore: error === "more", marker: null, hasUnread: false, olderMatch: false, toggleRead: vi.fn() }} />
+  );
+  const { rerender } = render(view(false, false, null));
+  const art = () => document.querySelector('.inbox-empty svg[aria-hidden="true"]');
+  expect(art()).toBeNull();
+  rerender(view(true, true, null));
+  expect(art()).toBeNull();
+  rerender(view(true, false, null, false));
+  expect(art()).toBeNull();
+  rerender(view(true, false, "refresh"));
+  expect(art()).toBeNull();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  rerender(view(true, false, null));
+  expect(art()).toBeTruthy();
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh Inbox" }));
+  expect(load).toHaveBeenCalledWith();
+  rerender(view(true, false, "more"));
+  fireEvent.click(screen.getByRole("button", { name: "History" }));
+  expect(art()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(load).toHaveBeenLastCalledWith(true);
+});
+
+it("keeps History scoped, cancels an inert exit on reversal and skips keyboard and reduced motion", () => {
+  let reduce = false;
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes(reduce ? ": reduce" : "no-preference") }));
+  try {
+    const { toggleRead } = open(true);
+    const history = screen.getByRole("button", { name: "History" });
+    const all = screen.getByRole("button", { name: "All" });
+    const line = document.querySelector(".inbox-triage .selection-line");
+    fireEvent.click(history, { detail: 1 });
+    expect(screen.getByRole("status").textContent).toContain("No answered or withdrawn decisions");
+    expect(screen.getByRole("status").textContent).toContain("Loaded messages only");
+    expect(document.querySelector('.filter-exit[inert][aria-hidden="true"] .inbox-row')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load older messages" }).closest("[inert]")).toBeNull();
+    fireEvent.click(all, { detail: 1 });
+    expect(document.querySelector(".filter-exit, .filter-enter")).toBeNull();
+    expect(messageButtons()).toHaveLength(2);
+    fireEvent.click(history);
+    expect(document.querySelector(".filter-exit, .filter-enter")).toBeNull();
+    expect(line?.hasAttribute("data-slide")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Show all messages" }));
+    expect(document.activeElement).toBe(all);
+    reduce = true;
+    fireEvent.click(history, { detail: 1 });
+    expect(document.querySelector(".filter-exit, .filter-enter")).toBeNull();
+    expect(document.querySelector(".inbox-triage .selection-line")).toBe(line);
+    expect(toggleRead).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
 });
