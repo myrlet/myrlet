@@ -123,6 +123,105 @@ async fn artifact_upload_confirms_and_downloads_with_task_read_authorization() {
 }
 
 #[tokio::test]
+async fn artifact_access_follows_space_grants_while_writes_stay_claimant_only() {
+    let hub = start().await;
+    let created = hub
+        .post_admin(
+            "/v1/spaces",
+            None,
+            Some(r#"{"id":"private","name":"Private"}"#),
+        )
+        .await;
+    assert_eq!(created.0, 201, "{}", created.1);
+
+    let (claimant_id, claimant_credential) = hub.pair().await;
+    hub.approve(&claimant_id).await;
+    let (_claimant_socket, claimant_connection) =
+        hub.connect(&claimant_id, &claimant_credential).await;
+    let (reader_id, reader_credential) = hub.pair().await;
+    hub.approve(&reader_id).await;
+    let (_reader_socket, reader_connection) = hub.connect(&reader_id, &reader_credential).await;
+    for worker_id in [&claimant_id, &reader_id] {
+        let grant = hub
+            .request(
+                "PUT",
+                &format!("/v1/spaces/private/grants/{worker_id}"),
+                Some(ADMIN),
+                None,
+                Some(r#"{"level":"collaborate"}"#),
+            )
+            .await;
+        assert_eq!(grant.0, 200, "{}", grant.1);
+    }
+
+    let task = hub
+        .post_admin(
+            "/v1/tasks",
+            Some("private-artifact"),
+            Some(r#"{"title":"Private artifact","prompt":"p","spaceId":"private"}"#),
+        )
+        .await;
+    assert_eq!(task.0, 201, "{}", task.1);
+    let task_id = task.1["task"]["id"].as_str().unwrap().to_string();
+    let claim = hub
+        .post_worker(
+            "/v1/worker/claim",
+            &claimant_credential,
+            &claimant_connection,
+            &claim_body(&task_id),
+        )
+        .await;
+    assert_eq!(claim.0, 200, "{}", claim.1);
+    let registered = put_artifact(
+        &hub,
+        &claimant_credential,
+        &claimant_connection,
+        &task_id,
+        "art_private",
+        &metadata("private.txt", BYTES),
+    )
+    .await;
+    assert_eq!(registered.0, 200, "{}", registered.1);
+
+    // Another Worker with a Space grant can read the Artifact, but no Space grant allows
+    // it to mutate the accepted Deliverable.
+    let (status, bytes) = download(&hub, &task_id, "art_private", &reader_credential).await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, BYTES);
+    let foreign_write = put_artifact(
+        &hub,
+        &reader_credential,
+        &reader_connection,
+        &task_id,
+        "art_foreign",
+        &metadata("foreign.txt", BYTES),
+    )
+    .await;
+    assert_eq!(foreign_write.0, 401, "{}", foreign_write.1);
+
+    // Revoking the reader's grant conceals the Task and its Artifact as missing.
+    let revoked = hub
+        .delete_admin(&format!("/v1/spaces/private/grants/{reader_id}"))
+        .await;
+    assert_eq!(revoked.0, 200, "{}", revoked.1);
+    assert_eq!(
+        download(&hub, &task_id, "art_private", &reader_credential)
+            .await
+            .0,
+        404
+    );
+
+    // A committed claim stays readable after its Space grant is revoked.
+    let revoked = hub
+        .delete_admin(&format!("/v1/spaces/private/grants/{claimant_id}"))
+        .await;
+    assert_eq!(revoked.0, 200, "{}", revoked.1);
+    let (status, bytes) = download(&hub, &task_id, "art_private", &claimant_credential).await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, BYTES);
+}
+
+#[tokio::test]
 async fn artifact_writes_require_the_claimant_and_current_connection() {
     let hub = start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;

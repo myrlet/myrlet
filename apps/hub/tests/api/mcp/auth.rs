@@ -357,6 +357,36 @@ async fn worker_mcp_rejects_revoked_credential_and_pending_worker_claim() {
 }
 
 #[tokio::test]
+async fn revoked_api_credentials_are_rejected_on_mcp_requests() {
+    let hub = start_mcp(admin_only(McpMode::ReadOnly)).await;
+    for tier in [
+        ApiCredentialTier::Admin,
+        ApiCredentialTier::Owner,
+        ApiCredentialTier::Readonly,
+    ] {
+        let issued = issue_credential(&hub, tier).await;
+        assert_eq!(
+            post_rpc(&hub, &issued.credential, 1, "ping", None)
+                .await
+                .status,
+            200,
+            "{tier:?} credential must work before revocation"
+        );
+        let revoked = hub
+            .delete_admin(&format!("/v1/admin/credentials/{}", issued.credential_id))
+            .await;
+        assert_eq!(revoked.0, 204, "{}", revoked.1);
+        let denied = post_rpc(&hub, &issued.credential, 2, "ping", None).await;
+        denied.assert_status(401);
+        assert!(
+            denied.headers.contains_key("www-authenticate"),
+            "{tier:?} rejection must keep the MCP challenge"
+        );
+    }
+    assert_eq!(post_rpc(&hub, ADMIN, 3, "ping", None).await.status, 200);
+}
+
+#[tokio::test]
 async fn admin_bearer_mcp_idempotency_uses_the_credential_id() {
     let hub = start_mcp(admin_only(McpMode::Full)).await;
     let other = issue_credential(&hub, ApiCredentialTier::Admin)
