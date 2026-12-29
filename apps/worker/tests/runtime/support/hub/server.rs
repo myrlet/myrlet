@@ -2,6 +2,7 @@
 //! launch path. Route handlers live in the sibling modules.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,10 +14,11 @@ use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
 
 use protocol::{
-    ActivityItem, ArtifactRegistrationRequest, ExecutorKind, LifecycleEvent, ProgressFileDocument,
-    RunRecord, TaskRecord,
+    ActivityItem, ArtifactRegistrationRequest, ExecutorKind, LifecycleEvent, LifecycleReport,
+    ProgressFileDocument, RunRecord, TaskRecord,
 };
 
 use super::archive::{archive_put, ConfirmedArchive};
@@ -95,6 +97,16 @@ pub struct ActivityCommit {
     pub task_id: String,
     pub stored: u64,
     pub changed: bool,
+}
+
+/// One lifecycle request observed by the stub Hub.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LifecycleAttempt {
+    pub task_id: String,
+    pub connection_id: Option<String>,
+    pub seq: u64,
+    pub observed_at_ms: i64,
+    pub event: LifecycleEvent,
 }
 
 /// One Artifact upload observed by the stub Hub after byte verification.
@@ -184,12 +196,18 @@ pub(super) struct HubState {
     pub(super) claim_held: Arc<AtomicBool>,
     /// Refuse every claim as if another Worker already held the Task.
     pub(super) claim_refused: bool,
+    /// Refuse these Tasks as if another Worker already held each one.
+    pub(super) refused_claims: Arc<std::sync::Mutex<HashSet<String>>>,
     /// Slots the stub refuses with `409 SlotOccupied`, as if an orphan claim still held them.
     pub(super) occupied_slots: Arc<std::sync::Mutex<HashSet<String>>>,
     /// Fail every lifecycle Finish, so only a cancellation ACK can end handling.
     pub(super) finish_fails: bool,
     /// Fail every lifecycle post, after the attempt is observed.
     pub(super) lifecycle_fails: bool,
+    /// Lose the reply to the first lifecycle report after accepting it.
+    pub(super) lose_first_lifecycle_reply: Arc<AtomicBool>,
+    /// Latest accepted lifecycle report for each Task, for exact-retry detection.
+    pub(super) lifecycle_heads: Arc<std::sync::Mutex<HashMap<String, LifecycleReport>>>,
     /// The claim-captured Prompts and definition the stub answers every claim with.
     pub(super) claim_fixture: Arc<Mutex<Option<ClaimFixture>>>,
     /// The Executor kind the Hub resolves for a claim.
@@ -255,6 +273,8 @@ pub(super) struct HubState {
     pub(super) task_read_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     /// Number of WSS upgrades the stub accepted, so a test can prove no extra reconnect.
     pub(super) ws_connections: Arc<AtomicUsize>,
+    /// Number of WSS pumps currently active.
+    pub(super) ws_active: Arc<AtomicUsize>,
     /// Tear the current Worker socket down without stopping the stub Hub.
     pub(super) disconnect: tokio::sync::broadcast::Sender<()>,
 }
@@ -271,6 +291,7 @@ pub struct StubHub {
     claim_held: Arc<AtomicBool>,
     current_connection: Arc<std::sync::Mutex<String>>,
     occupied_slots: Arc<std::sync::Mutex<HashSet<String>>>,
+    refused_claims: Arc<std::sync::Mutex<HashSet<String>>>,
     archive_fails: Arc<AtomicBool>,
     archive_attempts: Arc<AtomicUsize>,
     archive_attempt_events: UnboundedReceiver<(String, tokio::time::Instant)>,
@@ -282,6 +303,7 @@ pub struct StubHub {
     task_read_peak: Arc<AtomicUsize>,
     task_read_hold: Option<Arc<tokio::sync::watch::Sender<bool>>>,
     ws_connections: Arc<AtomicUsize>,
+    ws_active: Arc<AtomicUsize>,
     activity_rows: Arc<std::sync::Mutex<BTreeMap<(String, u64), ActivityItem>>>,
     activity_commits: Arc<std::sync::Mutex<Vec<ActivityCommit>>>,
     artifact_uploads: Arc<std::sync::Mutex<Vec<ArtifactUpload>>>,
@@ -290,6 +312,10 @@ pub struct StubHub {
     archived_at_ms: Arc<std::sync::Mutex<std::collections::HashMap<String, i64>>>,
     /// Tear down the current Worker socket without stopping the stub Hub.
     disconnect: tokio::sync::broadcast::Sender<()>,
+    /// Rebind this stub Hub on the same address after tearing down its listener.
+    server: JoinHandle<()>,
+    router: Router,
+    address: SocketAddr,
     /// Keep at most a small number of stub-Hub scenarios alive at once. The suite spawns many
     /// real Worker runtimes and processes; without a cap, a highly parallel test runner starves
     /// them and unrelated report/claim waits time out.
@@ -348,7 +374,7 @@ impl StubHub {
                 break;
             }
         }
-        self.send_frame(welcome_frame());
+        self.send_welcome(5_000, 20_000);
     }
 
     pub async fn next_frame_within(&mut self, timeout: Duration) -> Value {
@@ -412,6 +438,37 @@ impl StubHub {
     /// Stop refusing this Slot with `SlotOccupied`.
     pub fn release_slot(&self, slot: &str) {
         self.occupied_slots.lock().unwrap().remove(slot);
+    }
+
+    /// Refuse claims for `task_id` with `409 AlreadyClaimed`.
+    pub fn refuse_claim(&self, task_id: &str) {
+        self.refused_claims
+            .lock()
+            .unwrap()
+            .insert(task_id.to_owned());
+    }
+
+    /// Drop the current session, stop the stub Hub, and start a fresh listener on the same
+    /// address with a new connection token while retaining the recorded Hub state.
+    pub async fn restart(&mut self, connection_id: &str) {
+        self.server.abort();
+        let _ = (&mut self.server).await;
+        self.disconnect_worker();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.ws_active.load(Ordering::SeqCst) != 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the old Worker socket pump exited");
+        self.rotate_connection(connection_id);
+        let listener = TcpListener::bind(self.address)
+            .await
+            .expect("rebind stub hub");
+        let router = self.router.clone();
+        self.server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
     }
 
     /// Fail or allow archive PUT requests.
@@ -589,6 +646,7 @@ pub(super) struct Options {
     pub(super) occupied_slots: Vec<String>,
     pub(super) finish_fails: bool,
     pub(super) lifecycle_fails: bool,
+    pub(super) lose_first_lifecycle_reply: bool,
     pub(super) executor_kind: Option<ExecutorKind>,
     pub(super) progress_failures: usize,
     pub(super) activity_fail_at: Option<(usize, StatusCode)>,
@@ -632,6 +690,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
     let occupied_slots = Arc::new(std::sync::Mutex::new(
         options.occupied_slots.into_iter().collect::<HashSet<_>>(),
     ));
+    let refused_claims = Arc::new(std::sync::Mutex::new(HashSet::new()));
     let archive_fails = Arc::new(AtomicBool::new(options.archive_fails));
     let archive_attempts = Arc::new(AtomicUsize::new(0));
     let (archive_attempt_events_tx, archive_attempt_events) = mpsc::unbounded_channel();
@@ -649,6 +708,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .then(|| Arc::new(tokio::sync::watch::channel(false).0));
     let artifact_connections = Arc::new(std::sync::Mutex::new(Vec::new()));
     let ws_connections = Arc::new(AtomicUsize::new(0));
+    let ws_active = Arc::new(AtomicUsize::new(0));
     let delayed_artifact_used = Arc::new(AtomicBool::new(false));
     let activity_rows = Arc::new(std::sync::Mutex::new(BTreeMap::new()));
     let activity_commits = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -676,8 +736,11 @@ pub(super) async fn launch(options: Options) -> StubHub {
         claim_gate: options.claim_gate.clone(),
         claim_held: Arc::clone(&claim_held),
         claim_refused: options.claim_refused,
+        refused_claims: Arc::clone(&refused_claims),
         finish_fails: options.finish_fails,
         lifecycle_fails: options.lifecycle_fails,
+        lose_first_lifecycle_reply: Arc::new(AtomicBool::new(options.lose_first_lifecycle_reply)),
+        lifecycle_heads: Arc::new(std::sync::Mutex::new(HashMap::new())),
         claim_fixture: Arc::new(Mutex::new(options.claim_fixture)),
         executor_kind: options.executor_kind.unwrap_or(ExecutorKind::Process),
         progress_failures: Arc::new(AtomicUsize::new(options.progress_failures)),
@@ -719,6 +782,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         task_read_peak: Arc::clone(&task_read_peak),
         task_read_hold: task_read_hold.clone(),
         ws_connections: Arc::clone(&ws_connections),
+        ws_active: Arc::clone(&ws_active),
     };
     let router = Router::new()
         .route("/v1/worker/connect", get(ws_handler))
@@ -749,7 +813,8 @@ pub(super) async fn launch(options: Options) -> StubHub {
         .await
         .expect("bind stub hub");
     let address = listener.local_addr().expect("stub address");
-    tokio::spawn(async move {
+    let restart_router = router.clone();
+    let server = tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
     StubHub {
@@ -763,6 +828,7 @@ pub(super) async fn launch(options: Options) -> StubHub {
         claim_held,
         current_connection,
         occupied_slots,
+        refused_claims,
         archive_fails,
         archive_attempts,
         archive_attempt_events,
@@ -774,12 +840,16 @@ pub(super) async fn launch(options: Options) -> StubHub {
         task_read_peak,
         task_read_hold,
         ws_connections,
+        ws_active,
         activity_rows,
         activity_commits,
         artifact_uploads,
         committed_artifacts,
         archived_at_ms,
         disconnect: disconnect_tx,
+        server,
+        router: restart_router,
+        address,
         _serial: serial,
     }
 }
