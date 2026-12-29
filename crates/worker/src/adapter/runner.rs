@@ -39,8 +39,12 @@ enum End {
     /// The leader exited but remains unreaped, pinning its process-group ID for safe
     /// descendant cleanup.
     LeaderExited,
-    /// No leader PID could be pinned; the fallback wait resolved and may still be an error.
-    Exited(std::io::Result<std::process::ExitStatus>),
+    /// The child wait resolved and may still be an error; `group_settled` records
+    /// whether the whole original process group was observed gone.
+    Exited {
+        status: std::io::Result<std::process::ExitStatus>,
+        group_settled: bool,
+    },
     /// A cancel request arrived.
     CancelRequested,
     /// The Task's execution timeout elapsed.

@@ -127,7 +127,10 @@ impl ProcessRunner {
                         biased;
                         _ = sleep_until(deadline) => End::TimedOut,
                         _ = &mut cancel_rx => End::CancelRequested,
-                        status = &mut wait => End::Exited(status),
+                        status = &mut wait => End::Exited {
+                            status,
+                            group_settled: true,
+                        },
                     }
                 }
             };
@@ -138,10 +141,12 @@ impl ProcessRunner {
             let mut reason = match &end {
                 End::TimedOut => protocol::RoundEndReason::Timeout,
                 End::CancelRequested => protocol::RoundEndReason::Cancelled,
-                End::LeaderExited | End::Exited(_) => protocol::RoundEndReason::Terminated,
+                End::LeaderExited | End::Exited { .. } => protocol::RoundEndReason::Terminated,
             };
             let mut exit_success = match &end {
-                End::Exited(Ok(status)) => Some(status.success()),
+                End::Exited {
+                    status: Ok(status), ..
+                } => Some(status.success()),
                 _ => None,
             };
             let mut confirmed_tx = Some(confirmed_tx);
@@ -161,7 +166,7 @@ impl ProcessRunner {
                     .conclude()
                     .await
                 }
-                End::Exited(Ok(_)) => {
+                End::Exited { status: Ok(_), .. } => {
                     // No pinnable leader id was available; probe only, never signal after
                     // reaping.
                     if group_alive(pgid) {
@@ -177,7 +182,9 @@ impl ProcessRunner {
                     }
                     true
                 }
-                End::Exited(Err(error)) => {
+                End::Exited {
+                    status: Err(error), ..
+                } => {
                     tracing::warn!(
                         %error,
                         task = %watched_task,

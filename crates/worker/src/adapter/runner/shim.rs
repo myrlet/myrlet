@@ -12,7 +12,7 @@ use super::{
     ProcessRunner, SpawnSpec, Spawned, GROUP_POLL,
 };
 use crate::adapter::ShimInfo;
-use crate::process_group::{group_alive, CANCEL_ACK_BOUND};
+use crate::process_group::{group_alive, CANCEL_ACK_BOUND, GROUP_SETTLE};
 use crate::shim::{ControlInput, ShimClient, ShimProgram, ShimResponse, SOCKET_NAME};
 
 impl ProcessRunner {
@@ -116,36 +116,60 @@ impl ProcessRunner {
                 _ = sleep_until(deadline) => End::TimedOut,
                 _ = &mut cancel_rx => End::CancelRequested,
                 status = async {
-                    let status = child.wait().await?;
-                    // A crashed shim can leave its Harness alive. Keep cancellation and
-                    // timeout selectable until the group itself has disappeared.
-                    while group_alive(Some(pgid)) {
-                        tokio::time::sleep(GROUP_POLL).await;
+                    let status = child.wait().await;
+                    let group_settled = if status.is_ok() {
+                        // A crashed shim can leave its Harness alive. Keep cancellation and
+                        // timeout selectable while the group settles; bound the probe so
+                        // EPERM or a recycled PGID cannot pin the watcher forever.
+                        let settled =
+                            wait_for_group(|| group_alive(Some(pgid)), GROUP_SETTLE).await;
+                        if !settled {
+                            tracing::debug!(
+                                pgid,
+                                "shim exited while the Harness group probe stayed live; keeping handling unresolved"
+                            );
+                        }
+                        settled
+                    } else {
+                        false
+                    };
+                    (status, group_settled)
+                } => {
+                    let (status, group_settled) = status;
+                    End::Exited {
+                        status,
+                        group_settled,
                     }
-                    std::io::Result::Ok(status)
-                } => End::Exited(status),
+                }
             };
             let reason = match &end {
                 End::TimedOut => protocol::RoundEndReason::Timeout,
                 End::CancelRequested => protocol::RoundEndReason::Cancelled,
-                End::Exited(_) => protocol::RoundEndReason::Terminated,
+                End::Exited { .. } => protocol::RoundEndReason::Terminated,
                 End::LeaderExited => protocol::RoundEndReason::Terminated,
             };
             let exit_success = match &end {
-                End::Exited(Ok(status)) => Some(status.success()),
+                End::Exited {
+                    status: Ok(status), ..
+                } => Some(status.success()),
                 _ => None,
             };
             let mut confirmed_tx = Some(confirmed_tx);
             let ended = match end {
-                End::Exited(Ok(_)) => {
+                End::Exited {
+                    status: Ok(_),
+                    group_settled,
+                } => {
                     if let Some(sender) = confirmed_tx.take() {
                         if cancel_rx.try_recv().is_ok() {
-                            let _ = sender.send(true);
+                            let _ = sender.send(group_settled);
                         }
                     }
-                    true
+                    group_settled
                 }
-                End::Exited(Err(error)) => {
+                End::Exited {
+                    status: Err(error), ..
+                } => {
                     tracing::warn!(
                         %error,
                         task = %watched_task,
@@ -228,11 +252,25 @@ pub(super) async fn cancel_shim_execution(
         return false;
     }
     if group_alive(Some(pgid)) {
-        // Never signal by pgid alone. The recorded boot and leader identity must match.
-        let _ = cancel_foreign_execution(execution_ref).await;
-        while group_alive(Some(pgid)) {
-            tokio::time::sleep(GROUP_POLL).await;
-        }
+        // Never signal by pgid alone. The recorded boot and leader identity must match,
+        // and the bounded foreign termination must prove the group gone; a probe that
+        // stays true (`EPERM` or a recycled PGID) cannot pin the cancel path.
+        return cancel_foreign_execution(execution_ref).await == CancelState::Confirmed;
     }
     true
+}
+
+/// Wait until `live` reports false or `budget` elapses. After the shim exits, a group
+/// probe can remain true on `EPERM` or a recycled PGID; it must never pin observation.
+pub(super) async fn wait_for_group(mut live: impl FnMut() -> bool, budget: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        if !live() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(GROUP_POLL).await;
+    }
 }

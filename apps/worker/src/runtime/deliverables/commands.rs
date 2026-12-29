@@ -53,8 +53,7 @@ impl RuntimeCore {
                 "the Artifact path must be absolute; the CLI resolves it against the Harness working directory",
             );
         }
-        let live = record.deliverable_artifacts.len();
-        if live >= MAX_ARTIFACTS_PER_TASK {
+        if record.deliverable_artifacts.len() >= MAX_ARTIFACTS_PER_TASK {
             return LocalReply::rejected(command, "this Task already has the maximum Artifacts");
         }
         let artifact_id = self.next_artifact_id(&record);
@@ -70,7 +69,7 @@ impl RuntimeCore {
             let existing: u64 = record
                 .deliverable_artifacts
                 .iter()
-                .map(|a| a.size_bytes)
+                .map(|artifact| artifact.size_bytes)
                 .sum();
             if existing.saturating_add(staged.size_bytes) > MAX_ARTIFACT_TOTAL_BYTES {
                 let _ = std::fs::remove_file(&staged.staged_path);
@@ -107,21 +106,19 @@ impl RuntimeCore {
             Err(error) => return LocalReply::rejected(command, error.to_string()),
         };
         let outcome = self.sync_artifact_locked(task_id, &artifact_id).await;
-        let mut reply = LocalReply::accepted(
+        let pending_message =
+            if outcome == DeliverableOutcome::Pending && self.session.connection_id().is_none() {
+                "the Artifact is staged; no live Hub connection, the upload will resume"
+            } else {
+                "the Artifact is staged and its upload is pending"
+            };
+        let mut reply = deliverable_reply(
             command,
-            match outcome {
-                DeliverableOutcome::Confirmed => "the Hub verified and stored the Artifact",
-                DeliverableOutcome::Pending if self.session.connection_id().is_none() => {
-                    "the Artifact is staged; no live Hub connection, the upload will resume"
-                }
-                DeliverableOutcome::Pending => "the Artifact is staged and its upload is pending",
-                DeliverableOutcome::Rejected => {
-                    "the Hub permanently rejected the Artifact; the local intent was discarded"
-                }
-            },
+            outcome,
+            "the Hub verified and stored the Artifact",
+            pending_message,
+            "the Hub permanently rejected the Artifact; the local intent was discarded",
         );
-        reply.hub_confirmed = Some(outcome == DeliverableOutcome::Confirmed);
-        reply.deliverable_outcome = Some(outcome);
         reply.artifact_id = Some(artifact_id);
         reply.local_sha256 = Some(digest);
         reply
@@ -149,8 +146,8 @@ impl RuntimeCore {
             );
         }
         let id = artifact_id.to_string();
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+        if let Err(error) = self
+            .save_removal_intent(task_id, move |record| {
                 if let Some(artifact) = record
                     .deliverable_artifacts
                     .iter_mut()
@@ -167,18 +164,13 @@ impl RuntimeCore {
             );
         }
         let outcome = self.sync_artifact_locked(task_id, artifact_id).await;
-        let mut reply = LocalReply::accepted(
+        let mut reply = deliverable_reply(
             command,
-            match outcome {
-                DeliverableOutcome::Confirmed => "the Hub removed the Artifact",
-                DeliverableOutcome::Pending => "the Artifact removal is pending Hub confirmation",
-                DeliverableOutcome::Rejected => {
-                    "the Hub permanently rejected the removal; the local intent was discarded"
-                }
-            },
+            outcome,
+            "the Hub removed the Artifact",
+            "the Artifact removal is pending Hub confirmation",
+            "the Hub permanently rejected the removal; the local intent was discarded",
         );
-        reply.hub_confirmed = Some(outcome == DeliverableOutcome::Confirmed);
-        reply.deliverable_outcome = Some(outcome);
         reply.artifact_id = Some(artifact_id.to_string());
         reply
     }
@@ -203,8 +195,7 @@ impl RuntimeCore {
         let Some(record) = self.store.get(task_id) else {
             return LocalReply::rejected(command, "no locally recorded Task has this ID");
         };
-        let live = record.deliverable_links.len();
-        if live >= MAX_LINKS_PER_TASK {
+        if record.deliverable_links.len() >= MAX_LINKS_PER_TASK {
             return LocalReply::rejected(command, "this Task already has the maximum Links");
         }
         let link_id = self.next_link_id(&record);
@@ -233,23 +224,19 @@ impl RuntimeCore {
             }
         };
         let outcome = self.sync_link_locked(task_id, &link_id).await;
-        let mut reply = LocalReply::accepted(
+        let pending_message =
+            if outcome == DeliverableOutcome::Pending && self.session.connection_id().is_none() {
+                "the Link is recorded; no live Hub connection, its registration will resume"
+            } else {
+                "the Link is recorded and its registration is pending"
+            };
+        let mut reply = deliverable_reply(
             command,
-            match outcome {
-                DeliverableOutcome::Confirmed => "the Hub stored the Link",
-                DeliverableOutcome::Pending if self.session.connection_id().is_none() => {
-                    "the Link is recorded; no live Hub connection, its registration will resume"
-                }
-                DeliverableOutcome::Pending => {
-                    "the Link is recorded and its registration is pending"
-                }
-                DeliverableOutcome::Rejected => {
-                    "the Hub permanently rejected the Link; the local intent was discarded"
-                }
-            },
+            outcome,
+            "the Hub stored the Link",
+            pending_message,
+            "the Hub permanently rejected the Link; the local intent was discarded",
         );
-        reply.hub_confirmed = Some(outcome == DeliverableOutcome::Confirmed);
-        reply.deliverable_outcome = Some(outcome);
         reply.link_id = Some(link_id);
         reply
     }
@@ -273,8 +260,8 @@ impl RuntimeCore {
             return LocalReply::rejected(command, "this Task has no such Link");
         }
         let id = link_id.to_string();
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+        if let Err(error) = self
+            .save_removal_intent(task_id, move |record| {
                 if let Some(link) = record
                     .deliverable_links
                     .iter_mut()
@@ -291,20 +278,25 @@ impl RuntimeCore {
             );
         }
         let outcome = self.sync_link_locked(task_id, link_id).await;
-        let mut reply = LocalReply::accepted(
+        let mut reply = deliverable_reply(
             command,
-            match outcome {
-                DeliverableOutcome::Confirmed => "the Hub removed the Link",
-                DeliverableOutcome::Pending => "the Link removal is pending Hub confirmation",
-                DeliverableOutcome::Rejected => {
-                    "the Hub permanently rejected the removal; the local intent was discarded"
-                }
-            },
+            outcome,
+            "the Hub removed the Link",
+            "the Link removal is pending Hub confirmation",
+            "the Hub permanently rejected the removal; the local intent was discarded",
         );
-        reply.hub_confirmed = Some(outcome == DeliverableOutcome::Confirmed);
-        reply.deliverable_outcome = Some(outcome);
         reply.link_id = Some(link_id.to_string());
         reply
+    }
+
+    async fn save_removal_intent(
+        &self,
+        task_id: &TaskId,
+        mutate: impl FnOnce(&mut LocalTaskRecord) + Send + 'static,
+    ) -> Result<(), blocking::BlockingError> {
+        blocking::update_record(Arc::clone(&self.store), task_id.clone(), mutate)
+            .await
+            .map(|_| ())
     }
 
     fn next_artifact_id(&self, record: &LocalTaskRecord) -> String {
@@ -332,4 +324,23 @@ impl RuntimeCore {
             }
         }
     }
+}
+
+/// Build the common accepted reply fields for one Deliverable outcome.
+fn deliverable_reply(
+    command: &LocalCommand,
+    outcome: DeliverableOutcome,
+    confirmed: &str,
+    pending: &str,
+    rejected: &str,
+) -> LocalReply {
+    let message = match outcome {
+        DeliverableOutcome::Confirmed => confirmed,
+        DeliverableOutcome::Pending => pending,
+        DeliverableOutcome::Rejected => rejected,
+    };
+    let mut reply = LocalReply::accepted(command, message);
+    reply.hub_confirmed = Some(outcome == DeliverableOutcome::Confirmed);
+    reply.deliverable_outcome = Some(outcome);
+    reply
 }
