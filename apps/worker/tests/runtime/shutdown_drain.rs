@@ -370,3 +370,149 @@ async fn shutdown_signals_owned_executions_without_writing_an_answer() {
     wait_until_gone(leader).await;
     drop(guard);
 }
+
+/// Shutdown that arrives while an explicit Hub cancel is still in flight lets that cancel
+/// finish and persist its answer; after restart the Worker replays the same immutable
+/// answer (even against a Hub replay with a different reason) and retires it on ACK.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_completes_a_pending_cancel_and_restart_replays_the_same_answer() {
+    const TASK: &str = "V6G2YR8TMZX9Q4KE";
+    // Finish is not acknowledged, so the Task stays retained across the restart, and the
+    // stub never sends `task.cancelled_ack`, keeping the recorded answer pending.
+    let mut hub = support::start_with_failing_finish().await;
+    let (_directory, home) = temp_home();
+    let pid_file = home.worker_dir().join("leader.pid");
+    let term_marker = home.worker_dir().join("terminated");
+    // The leader records SIGTERM and stays alive through the cancellation grace, so
+    // shutdown can be signalled deterministically while the cancel is still in progress.
+    let script = format!(
+        "trap 'echo term > {}' TERM; echo $$ > {}; while :; do sleep 0.05; done",
+        term_marker.display(),
+        pid_file.display()
+    );
+    write_config(
+        &home,
+        &format!(
+            "hub: {}\nshutdownTimeoutMs: 8000\nslots: 1\nexecutors:\n  - kind: process\n    path: /bin/sh\n    args: [\"-c\", {}]\n",
+            hub.url,
+            serde_json::to_string(&script).expect("script string")
+        ),
+    );
+    let config = WorkerConfig::load(&home.worker_config()).expect("config");
+    save_credentials(
+        &home.worker_credentials(),
+        &support::credentials(),
+        &config.hub,
+    )
+    .expect("credentials");
+    let (worker, shutdown) = support::spawn_configured(&home);
+
+    hub.expect_authorized().await;
+    assert_eq!(hub.next_frame().await["kind"], "worker.hello");
+    // Fast heartbeats keep the session observably alive through the cancellation grace.
+    hub.send_frame(support::welcome_frame_with(
+        support::CONNECTION_ID,
+        500,
+        60_000,
+    ));
+    hub.send_frame(support::wakeup_frame(TASK));
+    assert!(matches!(hub.next_report().await, Report::Claim { .. }));
+    let leader = poll_leader(&pid_file);
+    let _guard = KillOnDrop(leader);
+
+    hub.send_frame(hub.cancel_frame(TASK));
+    assert!(
+        support::eventually(|| term_marker.exists(), Duration::from_secs(10)).await,
+        "the explicit Hub cancel reached the owned process group"
+    );
+    assert!(
+        process_alive(leader),
+        "the cancellation is still inside its SIGTERM grace when shutdown arrives"
+    );
+
+    // Shutdown races the in-flight cancellation: the session must let the answer complete
+    // and persist instead of abandoning it.
+    shutdown.send(true).expect("signal shutdown");
+    let cancelled = wait_for_cancel_answer(&mut hub).await;
+    assert_eq!(cancelled["payload"]["taskId"], TASK);
+    assert_eq!(cancelled["payload"]["state"], "confirmed", "{cancelled}");
+    assert_eq!(
+        cancelled["payload"]["reason"], "test cancel",
+        "the Hub-provided reason is carried in the answer"
+    );
+
+    let stopped = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("shutdown finishes once the in-flight cancel completes")
+        .expect("worker task");
+    assert!(stopped.is_ok(), "clean shutdown: {stopped:?}");
+    wait_until_gone(leader).await;
+
+    let answer = TaskStore::open(home.worker_tasks_dir())
+        .expect("store")
+        .get(&protocol::TaskId::new(TASK).unwrap())
+        .expect("retained Task record")
+        .cancel
+        .expect("the completed cancellation answer was persisted during shutdown");
+    assert_eq!(answer.state, protocol::CancelState::Confirmed);
+    assert_eq!(answer.reason.as_deref(), Some("test cancel"));
+    assert!(!answer.acked, "the Hub never acknowledged the answer");
+
+    // Restart against the same home. The unacknowledged cancel keeps the Task retained.
+    let (worker, shutdown) = support::spawn_configured(&home);
+    hub.expect_authorized().await;
+    let hello = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let frame = hub.next_frame_within(Duration::from_secs(3600)).await;
+            if frame["kind"] == "worker.hello" {
+                return frame;
+            }
+        }
+    })
+    .await
+    .expect("the restarted Worker completes its handshake");
+    assert!(
+        hello["payload"]["retainedTaskIds"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(TASK))),
+        "the unacknowledged cancellation keeps the Task in retainedTaskIds"
+    );
+    hub.send_frame(support::welcome_frame());
+
+    // The restarted Worker replays the durable answer unchanged.
+    let replay = wait_for_cancel_answer(&mut hub).await;
+    assert_eq!(
+        replay["payload"], cancelled["payload"],
+        "restart replays the same immutable answer"
+    );
+
+    // The Hub's own replay carries a different reason; the recorded answer is unchanged.
+    hub.send_frame(support::hub_frame(
+        "task.cancel",
+        serde_json::json!({ "taskId": TASK, "reason": "replayed with another reason" }),
+    ));
+    let replayed_answer = wait_for_cancel_answer(&mut hub).await;
+    assert_eq!(
+        replayed_answer["payload"], cancelled["payload"],
+        "a repeated task.cancel never replaces the recorded answer"
+    );
+
+    hub.send_frame(support::cancelled_ack(TASK, true));
+    assert!(
+        support::eventually(
+            || support::stored_record(&home, TASK)
+                .and_then(|record| record.cancel)
+                .is_some_and(|answer| answer.acked),
+            Duration::from_secs(5)
+        )
+        .await,
+        "the Hub ACK retires the replayed answer"
+    );
+
+    shutdown.send(true).expect("signal shutdown");
+    let restarted = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("restarted Worker stops")
+        .expect("worker task");
+    assert!(restarted.is_ok(), "clean restarted shutdown: {restarted:?}");
+}
