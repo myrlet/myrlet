@@ -364,12 +364,12 @@ async fn deleting_a_space_cascades_its_documents_and_revisions() {
         .unwrap()
         .revisions
         .is_empty());
-    assert!(store
-        .list_document_revisions("space:ops:memory".into(), admin.clone(), None)
+    let memory = store
+        .get_document("space:ops:memory".into(), admin.clone())
         .await
-        .unwrap()
-        .revisions
-        .is_empty());
+        .unwrap();
+    assert_eq!(memory.revision, 0);
+    assert_eq!(memory.markdown, "");
     // The Hub-wide document is independent of any Space.
     assert_eq!(
         store
