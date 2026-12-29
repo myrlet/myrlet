@@ -81,12 +81,9 @@ type RawWorker = (
     Option<i64>,
 );
 
-const WORKER_COLUMNS: &str = "worker_id, revoked, approval, permission_tier, draining, name, \
-     inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms";
-
-fn map_worker(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawWorker> {
-    row.try_into()
-}
+const SELECT_WORKERS: &str =
+    "SELECT worker_id, revoked, approval, permission_tier, draining, name, \
+     inventory_json, last_seen_at_ms, created_at_ms, rotated_at_ms FROM workers";
 
 fn parse_approval(raw: &str) -> Result<WorkerApprovalStatus, StoreError> {
     match raw {
@@ -126,9 +123,9 @@ fn to_worker_row(raw: RawWorker) -> Result<WorkerRow, StoreError> {
 }
 
 pub fn load_worker(conn: &Connection, worker_id: &WorkerId) -> Result<WorkerRow, StoreError> {
-    let sql = format!("SELECT {WORKER_COLUMNS} FROM workers WHERE worker_id = ?1");
+    let sql = format!("{SELECT_WORKERS} WHERE worker_id = ?1");
     let raw = conn
-        .query_row(&sql, params![worker_id.as_str()], map_worker)
+        .query_row(&sql, params![worker_id.as_str()], |row| row.try_into())
         .optional()?
         .ok_or(StoreError::NotFound)?;
     to_worker_row(raw)
@@ -150,12 +147,34 @@ pub(crate) fn approval_str(approval: WorkerApprovalStatus) -> &'static str {
 
 /// Every enrolled Worker row, ordered by `workerId`.
 pub fn list_worker_rows(conn: &Connection) -> Result<Vec<WorkerRow>, StoreError> {
-    let sql = format!("SELECT {WORKER_COLUMNS} FROM workers ORDER BY worker_id ASC");
+    let sql = format!("{SELECT_WORKERS} ORDER BY worker_id ASC");
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map([], map_worker)?;
-    let mut workers = Vec::new();
-    for row in rows {
-        workers.push(to_worker_row(row?)?);
+    let workers = stmt.query_and_then([], |row| to_worker_row(row.try_into()?))?;
+    workers.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_reads_reject_invalid_stored_tier() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let worker_id = WorkerId::new("ZZZZZZZZZZZZZZZZ").unwrap();
+        conn.execute(
+            "INSERT INTO workers (worker_id, token_sha256, permission_tier, created_at_ms) \
+             VALUES ('0000000000000001', 'first', 'worker', 0), (?1, 'second', 'invalid', 0)",
+            [worker_id.as_str()],
+        )
+        .unwrap();
+
+        for error in [
+            load_worker(&conn, &worker_id).unwrap_err(),
+            list_worker_rows(&conn).unwrap_err(),
+        ] {
+            assert!(matches!(error, StoreError::Sqlite(_)));
+            assert!(error.to_string().contains("permission tier"));
+        }
     }
-    Ok(workers)
 }
