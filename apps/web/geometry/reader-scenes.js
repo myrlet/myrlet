@@ -138,32 +138,34 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
     'long message not expandable');
   await key('Escape');
   await gone(drawer);
-  // The drawer covers the stage on narrow screens. Sample during its entrance,
-  // not just after settling, to catch a transient strip of horizontal overflow.
   if (width <= 768) await page.evaluate(() => {
     const observer = new MutationObserver(() => {
-      const panel = document.querySelector('.workspace-drawer.docs-pane');
+      const panel = document.querySelector('.workspace-page.docs-pane');
       if (!panel) return;
       observer.disconnect();
       const root = document.querySelector('.workspace-root');
-      window.drawerEntryWidth = root.scrollWidth;
-      window.drawerEntryLeft = panel.getBoundingClientRect().left;
+      window.documentEntryWidth = root.scrollWidth;
+      window.documentEntryLeft = panel.getBoundingClientRect().left;
     });
     observer.observe(document.querySelector('.workspace-stage'), { childList: true, subtree: true });
   });
   await openBoardMemory();
   await ready('.docs-reader table');
-  await check('boardScroll', { panel: [drawer, '.docs-reader'], hit: [button('Revisions'), close] }, () => {
+  await check('boardScroll', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back')] }, () => {
     const scroll = document.querySelector('.docs-reader .result-table-scroll');
-    if (innerWidth <= 768 && !(window.drawerEntryWidth <= innerWidth + 1 && Math.abs(window.drawerEntryLeft) <= 1)) return false;
+    if (innerWidth <= 768 && !(window.documentEntryWidth <= innerWidth + 1 && Math.abs(window.documentEntryLeft) <= 1)) return false;
     const wide = document.querySelector('.docs-reader .result-wide-table').parentElement;
     const code = document.querySelector('.docs-reader pre');
     return scroll.querySelectorAll('td').length === 2 && (scroll.scrollWidth <= scroll.clientWidth + 1 || getComputedStyle(scroll).overflowX === 'auto') &&
-      wide.tabIndex === 0 && [wide, code].every(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).overflowX === 'auto');
-  }, 'drawer overflow during entry or missing local table scroll');
+      code.scrollWidth > code.clientWidth && getComputedStyle(code).overflowX === 'auto' &&
+      (innerWidth <= 480
+        ? wide.scrollWidth <= wide.clientWidth + 1 && getComputedStyle(wide.querySelector('td[data-column]')).display === 'grid'
+        : getComputedStyle(wide.querySelector('table')).display === 'table' &&
+          (wide.scrollWidth <= wide.clientWidth + 2 || (wide.tabIndex === 0 && getComputedStyle(wide).overflowX === 'auto')));
+  }, 'document overflow during entry or missing cards or local scroll');
   await btn('Revisions');
   await ready('.docs-diff');
-  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: close }, () =>
+  await check('diffLine', { panel: ['.docs-pane', '.docs-diff', '.docs-diff [data-change]'], hit: button('Back') }, () =>
     [...document.querySelectorAll('.docs-diff [data-change=added]')].some(line => /\S{4096}/.test(line.textContent)),
     'unbroken code line missing from revision diff');
 });

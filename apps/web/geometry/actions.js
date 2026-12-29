@@ -39,17 +39,17 @@ async function dismiss(selector) {
   await key('Escape');
   await gone(selector);
 }
-async function openDrawer(name, item) {
+async function openSurface(name, item, selector) {
   if (phone) {
     await btn('Settings and theme');
     await ready('.settings-popover');
     await text(item);
   } else await btn(name);
-  await ready(drawer);
+  await ready(selector);
   await settle();
 }
-const openSpaceChat = () => openDrawer('Space Chat', 'Space Chat');
-const openBoardMemory = () => openDrawer('Board and Memory', 'Board & Memory');
+const openSpaceChat = () => openSurface('Space Chat', 'Space Chat', drawer);
+const openBoardMemory = () => openSurface('Board and Memory', 'Board & Memory', '.workspace-page.docs-pane[role="region"]');
 async function openSettings(item) {
   await btn('Settings and theme');
   await ready('.settings-popover');

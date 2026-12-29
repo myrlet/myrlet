@@ -154,16 +154,13 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
       workers={[makeWorker("dev", { name: "Studio" })]} canManage={false} onClose={vi.fn()} onCopyText={vi.fn()} />);
     await view.findByText("Updated by Studio");
     expect(view.container.querySelector(".docs-meta time")?.getAttribute("title")).toBeTruthy();
-    const drawer = view.getByRole("dialog", { name: "Board & Memory" });
-    expect(drawer).toBeTruthy();
-    fireEvent.click(within(drawer).getByRole("button", { name: "Expand fullscreen" }));
     const panel = view.getByRole("region", { name: "Board & Memory" });
     expect(view.queryByRole("dialog")).toBeNull();
     expect(view.container.querySelectorAll(".docs-reader")).toHaveLength(1);
     fireEvent.click(await within(panel).findByRole("button", { name: "Document outline" }));
     const menu = await view.findByRole("menu", { name: "Document outline" });
     expect(within(menu).getAllByRole("menuitem").map(item => item.textContent))
-      .toEqual(["Top of document", "Work", "Checks"]);
+      .toEqual(["Top of document", "Board", "Work", "Checks"]);
     const checks = within(panel).getByRole("heading", { name: "Checks" });
     checks.scrollIntoView = vi.fn();
     fireEvent.click(within(menu).getByText("Checks"));
@@ -171,11 +168,11 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
     expect(checks.scrollIntoView).toHaveBeenCalledWith({ block: "start" });
   });
 
-  it("keeps Board reading and editing scroll positions when switching modes", async () => {
+  it("anchors Board editing to the selected heading and restores the reading position", async () => {
     const board: DocumentRecord = {
       id: "space:myrlet:board",
       spaceId: "myrlet",
-      markdown: `# Board\n\n${"Long line\n".repeat(40)}`,
+      markdown: `# Board\n\n${"Long line\n".repeat(40)}\n## Checks\n\nPending`,
       revision: 3,
       updatedBy: { kind: "admin" },
       updatedAtMs: 1_700_000_000_000,
@@ -194,19 +191,20 @@ describe("Hub collaboration UI (#402 Documents, #403 Roles & Handles, #404 Space
         onCopyText={vi.fn()}
       />,
     );
-    await waitFor(() => expect(view.container.querySelector(".docs-reader")).toBeTruthy());
+    const checks = await view.findByRole("heading", { name: "Checks" });
     const reading = view.container.querySelector(".docs-reader") as HTMLDivElement;
-    Object.defineProperty(reading, "scrollTop", { configurable: true, writable: true, value: 240 });
-    fireEvent.scroll(reading);
-    expect(reading.scrollTop).toBe(240);
+    fireEvent.scroll(reading, { target: { scrollTop: 240 } });
+    fireEvent.click(checks);
     fireEvent.click(view.getByText("Edit"));
-    const editor = await view.findByRole("textbox", { name: "Edit space:myrlet:board" });
-    expect((editor as HTMLTextAreaElement).scrollTop).toBe(240);
-    Object.defineProperty(editor, "scrollTop", { configurable: true, writable: true, value: 140 });
-    fireEvent.scroll(editor);
+    const editor = view.getByRole("textbox", { name: "Edit space:myrlet:board" }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe(board.markdown.indexOf("## Checks"));
+    editor.setSelectionRange(editor.selectionStart, board.markdown.length);
     fireEvent.click(view.getByText("Preview"));
-    const preview = view.container.querySelector(".docs-reader") as HTMLDivElement;
-    expect(preview.scrollTop).toBe(140);
+    await view.findByRole("heading", { name: "Checks" });
+    fireEvent.click(view.getByText("Write"));
+    const restored = view.getByRole("textbox", { name: "Edit space:myrlet:board" }) as HTMLTextAreaElement;
+    expect(restored.value.slice(restored.selectionStart, restored.selectionEnd)).toBe("## Checks\n\nPending");
     fireEvent.click(view.getByText("Cancel"));
     expect(view.container.querySelector(".docs-reader")?.scrollTop).toBe(240);
   });

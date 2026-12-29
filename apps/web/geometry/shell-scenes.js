@@ -120,14 +120,13 @@ await flow('documents', 'board diff doc768', async check => {
   await load();
   await openBoardMemory();
   await ready('.docs-reader h2');
-  await check('board', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), close], text: '.docs-reader h2' });
+  await check('board', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back')], text: '.docs-reader h2' });
   await btn('Revisions');
   await ready('.docs-diff');
   await click('.docs-revisions button >> nth=1');
-  const diff = { panel: ['.docs-pane', '.docs-revisions'], hit: ['.docs-revisions button', close], text: '.docs-diff' };
+  const diff = { panel: ['.docs-pane', '.docs-revisions'], hit: ['.docs-revisions button', button('Back')], text: '.docs-diff' };
   await check('diff', diff, () => document.querySelector('.docs-diff').innerText.includes('build 1'), '.docs-diff expected revision 1');
-  await btn('Expand fullscreen');
-  await check('doc768', diff, () => document.querySelector('.docs-pane').getBoundingClientRect().width >= innerWidth * .9, 'document did not expand');
+  await check('doc768', diff, () => document.querySelector('.docs-pane').getBoundingClientRect().width >= innerWidth * .9, 'document history does not fill the stage');
 });
 
 await flow('inbox', 'inbox folded pending receipt', async check => {
