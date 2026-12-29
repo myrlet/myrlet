@@ -6,6 +6,7 @@
 //! and per-Worker total is then computed over that same cohort.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use rusqlite::{params, Connection, Row, ToSql};
 
@@ -22,6 +23,32 @@ pub fn usage_stats(
     query: &UsageStatsQuery,
     now_ms: i64,
 ) -> Result<UsageStatsResponse, StoreError> {
+    let finish = scan_usage(conn, query, now_ms)?;
+    Ok(finish())
+}
+
+impl crate::HubStore {
+    /// Collect usage under the writer permit and finalize the response after release.
+    pub async fn usage_stats_timed(
+        &self,
+        query: UsageStatsQuery,
+        now_ms: i64,
+        report: impl FnOnce(Duration, Duration),
+    ) -> Result<UsageStatsResponse, StoreError> {
+        let finish = self
+            .db
+            .call_timed(move |conn| scan_usage(conn, &query, now_ms), report)
+            .await?;
+        Ok(finish())
+    }
+}
+
+/// Return owned work so response construction can run after the connection is released.
+fn scan_usage(
+    conn: &Connection,
+    query: &UsageStatsQuery,
+    now_ms: i64,
+) -> Result<impl FnOnce() -> UsageStatsResponse, StoreError> {
     let space = query.space_id.as_ref().map(|id| id.as_str());
     let (filter, values): (&str, &[&dyn ToSql]) = match (space, query.since_ms) {
         (None, None) => ("1", params![]),
@@ -92,10 +119,12 @@ pub fn usage_stats(
             }
         }
     }
-    Ok(UsageStatsResponse {
+    let since_ms = query.since_ms;
+    let space_id = query.space_id.clone();
+    Ok(move || UsageStatsResponse {
         generated_at_ms: now_ms,
-        since_ms: query.since_ms,
-        space_id: query.space_id.clone(),
+        since_ms,
+        space_id,
         tasks,
         rounds: UsageRoundAggregate {
             total: rounds,
@@ -193,4 +222,17 @@ fn nearest_rank(sorted: &[u64], percent: u128) -> u64 {
     let count = sorted.len() as u128;
     let rank = (percent * count).div_ceil(100).clamp(1, count) as usize;
     sorted[rank - 1]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nearest_rank_handles_unsorted_extremes_and_even_counts() {
+        let stats = round_duration_percentiles(vec![u64::MAX, 9, 7, 8, 6, 5, 4, 3, 2, 0]);
+        assert_eq!(stats.median, Some(5));
+        assert_eq!(stats.p90, Some(9));
+        assert_eq!(stats.max, Some(u64::MAX));
+    }
 }
