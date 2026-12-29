@@ -7,11 +7,16 @@ import { useActivityHints } from "./useActivityHints";
 import { runEventLoop } from "./eventStream";
 import { useSnapshotRefresh } from "./useSnapshotRefresh";
 import type { RefreshOptions } from "./useSnapshotRefresh";
-import { mergeIntent, NO_REFRESH, refreshIntentFor, SNAPSHOT_ONLY } from "./refreshIntent";
+import {
+  isBackgroundActivityHint,
+  mergeIntent,
+  nextRefreshDeadlineMs,
+  NO_REFRESH,
+  refreshIntentFor,
+  SNAPSHOT_ONLY,
+} from "./refreshIntent";
 import { useHubInvalidations } from "./useHubInvalidations";
 import { invalidateActivity, invalidateTaskCache } from "./taskEntityCache";
-
-const REFRESH_DEBOUNCE_MS = 150;
 
 /** Reconcile Snapshot and Activity reads with the live stream, including hints during restore. */
 export function useHubStream({
@@ -33,9 +38,15 @@ export function useHubStream({
   const { state, resetInvalidations, bumpRefreshAll, dispatchEvent } = useHubInvalidations();
   const streamRef = useRef<AbortController | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
+  /** Deadline of the armed refresh timer, so an immediate hint can pull it forward. */
+  const refreshDeadlineRef = useRef<number | null>(null);
   const invalidateCardsRef = useRef<((taskId: string | null) => void) | null>(null);
   /** Accumulated invalidation scope for the debounced Snapshot refresh. */
   const refreshIntentRef = useRef<Required<RefreshOptions>>(NO_REFRESH);
+  /** True while every hint merged into the pending refresh is background Activity. */
+  const backgroundOnlyRef = useRef(true);
+  /** When the last background-Activity Snapshot refresh started. */
+  const lastBackgroundRefreshAtRef = useRef<number | null>(null);
   // Publish Round corrections with the coalesced Snapshot, not during a
   // notification-only render that React may discard. null means all Tasks.
   const pendingRounds = useRef<Set<string> | null>(new Set());
@@ -74,6 +85,7 @@ export function useHubStream({
     if (refreshTimerRef.current !== null) {
       window.clearTimeout(refreshTimerRef.current);
       refreshTimerRef.current = null;
+      refreshDeadlineRef.current = null;
     }
   }, []);
 
@@ -83,6 +95,9 @@ export function useHubStream({
     clearRetry();
     streamOpenRef.current = false;
     refreshIntentRef.current = NO_REFRESH;
+    refreshDeadlineRef.current = null;
+    backgroundOnlyRef.current = true;
+    lastBackgroundRefreshAtRef.current = null;
     setSnapshot(null);
     setLastSyncedAtMs(null);
     clearSettings();
@@ -92,21 +107,39 @@ export function useHubStream({
 
   /** Retain hints during restore and debounce later bursts behind the first hint. */
   const scheduleRefresh = useCallback(() => {
-    if (restoreRef.current || refreshTimerRef.current !== null) {
-      // Later hints merge into the pending intent; they never extend its deadline.
+    if (restoreRef.current) {
       return;
     }
     const intent = refreshIntentRef.current;
     if (intent.selected === "none" && !intent.settings && !intent.snapshot) {
       return;
     }
+    const nowMs = Date.now();
+    const deadlineMs = nextRefreshDeadlineMs({
+      nowMs,
+      armedDeadlineMs: refreshDeadlineRef.current,
+      backgroundOnly: backgroundOnlyRef.current,
+      lastBackgroundRefreshAtMs: lastBackgroundRefreshAtRef.current,
+    });
+    if (refreshTimerRef.current !== null) {
+      if (refreshDeadlineRef.current !== null && deadlineMs >= refreshDeadlineRef.current) {
+        // Later hints merge into the pending intent; they never extend its deadline.
+        return;
+      }
+      window.clearTimeout(refreshTimerRef.current);
+    }
+    refreshDeadlineRef.current = deadlineMs;
     refreshTimerRef.current = window.setTimeout(() => {
       refreshTimerRef.current = null;
+      refreshDeadlineRef.current = null;
       const pending = refreshIntentRef.current;
+      const backgroundOnly = backgroundOnlyRef.current;
       refreshIntentRef.current = NO_REFRESH;
+      backgroundOnlyRef.current = true;
+      if (backgroundOnly) lastBackgroundRefreshAtRef.current = Date.now();
       flushActivityHint();
       void refreshAll(pending);
-    }, REFRESH_DEBOUNCE_MS);
+    }, Math.max(0, deadlineMs - nowMs));
   }, [flushActivityHint, refreshAll, restoreRef]);
 
   const handleEvent = useCallback(
@@ -131,14 +164,16 @@ export function useHubStream({
       }
       noteActivityHint(envelope);
 
-      refreshIntentRef.current = mergeIntent(
-        refreshIntentRef.current,
-        refreshIntentFor(envelope.kind, {
-          taskId,
-          selectedTaskId: selectedIdRef.current,
-        }),
-      );
-      scheduleRefresh();
+      const hint = refreshIntentFor(envelope.kind, {
+        taskId,
+        selectedTaskId: selectedIdRef.current,
+      });
+      if (hint.selected !== "none" || hint.settings || hint.snapshot) {
+        backgroundOnlyRef.current =
+          backgroundOnlyRef.current && isBackgroundActivityHint(envelope.kind, hint);
+        refreshIntentRef.current = mergeIntent(refreshIntentRef.current, hint);
+        scheduleRefresh();
+      }
     },
     [clientRef, dispatchEvent, noteActivityHint, scheduleRefresh, selectedIdRef],
   );
@@ -182,6 +217,7 @@ export function useHubStream({
             resolve();
           } else if (restoreRef.current) {
             refreshIntentRef.current = { selected: "full", settings: true, snapshot: true };
+            backgroundOnlyRef.current = false;
           } else if (resumed) {
             // A cursor-bearing reconnect replays missed frames; reconcile visible
             // reads without the full settings/catalog refresh unless resyncRequired arrives.

@@ -7,9 +7,23 @@
  * title), so it must refresh the selected Tree as well as the record.
  * Capabilities, Spaces, and Workers never change the selected Task, but they
  * do change Snapshot facts, so their hints keep the Snapshot read.
+ *
+ * Another Task's Activity only changes background Snapshot counts, so those
+ * hints are spaced instead of scheduling a full Snapshot read on every burst.
  */
 
 import type { HubEventEnvelope } from "../api/types";
+
+/** Ordinary coalescing window for a refresh intent. */
+export const REFRESH_DEBOUNCE_MS = 150;
+
+/**
+ * Minimum spacing between Snapshot refreshes driven only by another Task's
+ * Activity. Background telemetry still gets a trailing read, so counts settle,
+ * but a busy Task cannot force every open tab to recount the global Snapshot
+ * several times per second.
+ */
+export const BACKGROUND_ACTIVITY_REFRESH_MS = 1_000;
 
 /** How much of the selected Task an invalidation can change. */
 type SelectedRefresh = "none" | "detail" | "full";
@@ -112,6 +126,17 @@ export function refreshIntentFor(
 }
 
 /**
+ * Whether a hint is only another Task's Activity, which changes background
+ * Snapshot facts (`activityCount`) without affecting the selected Task.
+ */
+export function isBackgroundActivityHint(
+  kind: HubEventEnvelope["kind"],
+  intent: Pick<RefreshOptions, "selected">,
+): boolean {
+  return kind === "task.activity" && intent.selected === "none";
+}
+
+/**
  * Merge two hints into the widest read they jointly require. Every flag is
  * monotonic, so a narrow hint can never hide a wider one that shares the
  * debounce window.
@@ -128,4 +153,43 @@ export function mergeIntent(
     settings: current.settings || next.settings,
     snapshot: current.snapshot || next.snapshot,
   };
+}
+
+/** Inputs for choosing the next coalesced refresh deadline. */
+export interface RefreshDeadline {
+  /** Current observation time on the timer clock. */
+  readonly nowMs: number;
+  /** Deadline of an already-armed timer, or `null` when none is pending. */
+  readonly armedDeadlineMs: number | null;
+  /** Whether every hint merged into the pending intent is background Activity. */
+  readonly backgroundOnly: boolean;
+  /** When the last background-Activity Snapshot refresh started, or `null`. */
+  readonly lastBackgroundRefreshAtMs: number | null;
+}
+
+/**
+ * Choose the deadline for the coalesced refresh timer.
+ *
+ * A background-Activity-only intent keeps at least
+ * `BACKGROUND_ACTIVITY_REFRESH_MS` between Snapshot reads. Later hints never
+ * push an armed deadline back, while an immediate hint pulls a throttled
+ * background deadline forward to the ordinary debounce.
+ */
+export function nextRefreshDeadlineMs({
+  nowMs,
+  armedDeadlineMs,
+  backgroundOnly,
+  lastBackgroundRefreshAtMs,
+}: RefreshDeadline): number {
+  const waitMs =
+    backgroundOnly && lastBackgroundRefreshAtMs !== null
+      ? Math.max(
+          REFRESH_DEBOUNCE_MS,
+          lastBackgroundRefreshAtMs + BACKGROUND_ACTIVITY_REFRESH_MS - nowMs,
+        )
+      : REFRESH_DEBOUNCE_MS;
+  const candidateMs = nowMs + waitMs;
+  return armedDeadlineMs !== null && armedDeadlineMs <= candidateMs
+    ? armedDeadlineMs
+    : candidateMs;
 }
