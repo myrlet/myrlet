@@ -15,6 +15,9 @@ pub(super) async fn ws_handler(
     State(state): State<HubState>,
     headers: HeaderMap,
 ) -> Response {
+    state
+        .ws_connections
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let _ = state.authorized.send(bearer_ok(&headers));
     upgrade.on_upgrade(move |socket| pump(socket, state))
 }

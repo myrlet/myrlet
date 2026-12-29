@@ -11,7 +11,7 @@ use protocol::{sha256_hex, ExecutorKind};
 
 use super::archive::ConfirmedArchive;
 use super::claim::ClaimFixture;
-use super::server::{launch, DeliverableMode, Options, StubHub};
+use super::server::{launch, DelayedArtifactReply, DeliverableMode, Options, StubHub};
 
 /// Start the stub Hub in its default mode.
 pub async fn start() -> StubHub {
@@ -31,6 +31,19 @@ pub async fn start_with_deliverable_mode(mode: DeliverableMode) -> StubHub {
 pub async fn start_with_artifact_gate(gate: Arc<tokio::sync::Notify>) -> StubHub {
     launch(Options {
         artifact_gate: Some(gate),
+        ..Options::default()
+    })
+    .await
+}
+
+/// Hold the first Artifact PUT until `gate` is notified, then answer it with one of the
+/// three 409 classifications. Later Artifact PUTs succeed normally.
+pub async fn start_with_delayed_artifact_reply(
+    gate: Arc<tokio::sync::Notify>,
+    reply: DelayedArtifactReply,
+) -> StubHub {
+    launch(Options {
+        delayed_artifact_reply: Some((gate, reply)),
         ..Options::default()
     })
     .await

@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
@@ -13,8 +14,8 @@ use protocol::{
     LinkRegistrationRequest, TaskId,
 };
 
-use super::auth::{bearer_ok, connection_ok, stale_write, unauthorized};
-use super::server::{ArtifactUpload, DeliverableMode, HubState};
+use super::auth::{bearer_ok, connection_of, connection_ok, stale_write, unauthorized};
+use super::server::{ArtifactUpload, DelayedArtifactReply, DeliverableMode, HubState};
 
 /// The stub response for a Deliverable write under the active mode.
 fn deliverable_rejection(mode: DeliverableMode, code: &str) -> Option<(StatusCode, Json<Value>)> {
@@ -40,23 +41,48 @@ pub(super) async fn artifact_put(
     headers: HeaderMap,
     axum::extract::Query(body): axum::extract::Query<ArtifactRegistrationRequest>,
     bytes: axum::body::Bytes,
-) -> (StatusCode, Json<Value>) {
+) -> Response {
     if !bearer_ok(&headers) {
-        return unauthorized();
+        return unauthorized().into_response();
     }
+    state
+        .artifact_connections
+        .lock()
+        .unwrap()
+        .push(connection_of(&headers));
     if !connection_ok(&state, &headers) {
-        return stale_write();
+        return stale_write().into_response();
     }
     if let Some(rejection) = deliverable_rejection(state.deliverable_mode, "ArtifactConflict") {
-        return rejection;
+        return rejection.into_response();
     }
     if bytes.len() as u64 != body.size_bytes || protocol::sha256_hex(&bytes) != body.sha256 {
         return (
             StatusCode::CONFLICT,
             Json(json!({"error":"ArtifactVerificationFailed"})),
-        );
+        )
+            .into_response();
     }
     state.artifact_attempts.fetch_add(1, Ordering::SeqCst);
+    if let Some((gate, reply)) = &state.delayed_artifact_reply {
+        if !state.delayed_artifact_used.swap(true, Ordering::SeqCst) {
+            gate.notified().await;
+            return match reply {
+                DelayedArtifactReply::StaleWrite => stale_write().into_response(),
+                DelayedArtifactReply::Conflict => (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "error": "ArtifactConflict",
+                        "message": "stub delayed domain conflict"
+                    })),
+                )
+                    .into_response(),
+                DelayedArtifactReply::Malformed => {
+                    (StatusCode::CONFLICT, "not a JSON error body").into_response()
+                }
+            };
+        }
+    }
     let upload = ArtifactUpload {
         task_id: task_id.clone(),
         artifact_id: artifact_id.clone(),
@@ -71,7 +97,8 @@ pub(super) async fn artifact_put(
                 return (
                     StatusCode::CONFLICT,
                     Json(json!({"error":"ArtifactConflict"})),
-                );
+                )
+                    .into_response();
             }
         } else {
             committed.insert(key, upload.clone());
@@ -88,7 +115,7 @@ pub(super) async fn artifact_put(
         artifact_id,
         confirmed: true,
     };
-    (StatusCode::OK, Json(serde_json::to_value(receipt).unwrap()))
+    (StatusCode::OK, Json(serde_json::to_value(receipt).unwrap())).into_response()
 }
 
 pub(super) async fn artifact_delete(

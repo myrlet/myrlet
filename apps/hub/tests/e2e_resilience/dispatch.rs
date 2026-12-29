@@ -7,17 +7,16 @@ use std::time::Duration;
 use crate::fixtures::{
     bare_yaml, claimed, clear_trust_gates, create_task, finished, finished_with_progress,
     gpu_two_executor_yaml, gpu_yaml, line_count, resync_yaml, shell_quote as shell_quote_path,
-    show, show_status, status, submit_task_preferring,
+    show, show_status, status, submit_task, submit_task_preferring, write_worker_yaml,
 };
 /// Negative wait: an incompatible or absent Worker must not claim in this window. It never
 /// decides ordering; a positive event is observed before the subsequent assertion.
 const NO_MATCH_WINDOW: Duration = Duration::from_millis(500);
 
-use crate::fixtures::write_worker_yaml;
 use crate::harness::{
     binaries, cli, enroll_and_pair, online, poll, record, register_capability,
-    registered_task_count, run_cli_once, shutdown, spawn_daemon, start_hub, write_script,
-    SHARED_BOUNDARY,
+    registered_task_count, run_cli_once, shutdown, spawn_daemon, start_hub, worker_json,
+    write_script, ProxyEvent, WorkerProxy, SHARED_BOUNDARY,
 };
 
 #[tokio::test]
@@ -170,6 +169,280 @@ async fn worker_restart_resync_prevents_double_submit_and_replays_offline_cancel
         (!task["cancelState"].is_null()).then_some(())
     });
     assert_eq!(line_count(&counter), 1, "Task A must not run twice");
+
+    shutdown(&mut second.0, "worker");
+    shutdown(&mut hub_guard.0, "hub");
+}
+
+fn group_alive(pgid: i32) -> bool {
+    // SAFETY: signal 0 only probes process-group existence.
+    let result = unsafe { libc::kill(-pgid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+struct GroupGuard(Vec<i32>);
+
+impl Drop for GroupGuard {
+    fn drop(&mut self) {
+        for pgid in &self.0 {
+            if *pgid > 0 && group_alive(*pgid) {
+                // SAFETY: negative pid targets an isolated execution group this test created.
+                unsafe {
+                    libc::kill(-*pgid, libc::SIGKILL);
+                }
+            }
+        }
+    }
+}
+
+/// Three pending cancellations across a real reconnect gap: the first reconnect session
+/// delivers only one `task.cancel` frame before its Worker transport is dropped, then the
+/// Worker reconnects with all three retained IDs and the Hub replays the unacknowledged
+/// cancellations. The old session must be superseded rather than admitted, every real
+/// execution must terminate exactly once, and the Hub must not fabricate a Finish.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worker_reconnect_replays_three_offline_cancellations_across_a_transport_drop() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let directory = tempfile::tempdir().expect("temp dir");
+    let home = directory.path().join("home");
+    protocol::ensure_private_dir(&home).expect("create home");
+    let starts = directory.path().join("starts.log");
+    let terms = directory.path().join("terms.log");
+    let script = write_script(
+        directory.path(),
+        "cancel-replay.sh",
+        &format!(
+            "#!/bin/sh\n\
+             task=\"\"\n\
+             while IFS= read -r line; do\n\
+               case \"$line\" in\n\
+                 'Run myrlet context '*) task=\"${{line#Run myrlet context }}\"; task=\"${{task%.}}\" ;;\n\
+               esac\n\
+             done\n\
+             trap 'printf \"%s\\n\" \"$task\" >> {terms}; exit 0' TERM INT HUP\n\
+             printf '%s\\n' \"$task\" >> {starts}\n\
+             while :; do sleep 0.05; done\n",
+            starts = starts.display(),
+            terms = terms.display(),
+        ),
+    );
+
+    let (mut hub_guard, hub_url) = start_hub(&hub_bin, &home).await;
+    let cli = cli(&cli_bin, &home, &hub_url);
+    let env_home = home.to_str().expect("utf-8 home");
+    let mut proxy = WorkerProxy::start(&hub_url).await;
+    register_capability(&cli, "shell");
+
+    // Pair and connect the Worker through the proxy while the operator CLI keeps using the
+    // Hub directly. Ordinary HTTP is piped through untouched; WSS frames are observable.
+    enroll_and_pair(&cli, &worker_bin, &home, &proxy.url);
+    write_worker_yaml(
+        &home,
+        &format!(
+            "hub: '{}'\nshutdownTimeoutMs: 5000\nslots: 3\ncapabilities: [shell]\n\
+             executors:\n  - kind: process\n    path: '{}'\n",
+            proxy.url,
+            script.display()
+        ),
+    );
+
+    let mut first = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
+    poll("worker online", Duration::from_secs(10), || online(&cli));
+    clear_trust_gates(&cli);
+    assert!(
+        matches!(proxy.next_event().await, ProxyEvent::Welcome(_)),
+        "the initial session completed its welcome"
+    );
+
+    let tasks = [
+        submit_task(&cli, "replay-a", "Replay A", "resilience", "shell", None),
+        submit_task(&cli, "replay-b", "Replay B", "resilience", "shell", None),
+        submit_task(&cli, "replay-c", "Replay C", "resilience", "shell", None),
+    ];
+    poll("three Tasks started", Duration::from_secs(20), || {
+        let started = started_tasks(&starts);
+        (started.len() == 3 && tasks.iter().all(|id| started.iter().any(|line| line == id)))
+            .then_some(())
+    });
+    let pgids = poll("execution refs recorded", Duration::from_secs(10), || {
+        let mut pgids = Vec::new();
+        for id in &tasks {
+            let bytes = std::fs::read(home.join("worker/tasks").join(id).join("task.json")).ok()?;
+            let local: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            let pgid = local["executionRef"]
+                .as_str()?
+                .split(':')
+                .nth(2)?
+                .parse::<i32>()
+                .ok()?;
+            pgids.push(pgid);
+        }
+        Some(pgids)
+    });
+    let _groups = GroupGuard(pgids.clone());
+    for pgid in &pgids {
+        assert!(group_alive(*pgid), "process group {pgid} is alive");
+    }
+
+    // Kill the Worker transport without draining the executions, then cancel all three while
+    // the Worker is offline. Every cancellation is pending at the Hub.
+    first.0.kill().expect("kill worker");
+    first.0.wait().expect("wait worker");
+    poll("worker offline", Duration::from_secs(15), || {
+        (online(&cli).is_none() && worker_json(&cli)["online"] == false).then_some(())
+    });
+    for (index, id) in tasks.iter().enumerate() {
+        let cancelled = cli.run(&[
+            "--json",
+            "cancel",
+            id,
+            "--reason",
+            &format!("offline replay {index}"),
+        ]);
+        assert_eq!(status(&cancelled), "cancelled", "cancel {id}: {cancelled}");
+        let shown = show(&cli, id);
+        let task = record(&shown).expect("task record");
+        assert_eq!(task["status"], "cancelled");
+        assert!(
+            task["cancelState"].is_null(),
+            "the offline cancellation is pending: {shown}"
+        );
+    }
+
+    proxy.arm_drop_after_first_cancel();
+    let mut second = spawn_daemon(&worker_bin, &[("MYRLET_HOME", env_home), SHARED_BOUNDARY]);
+
+    let mut dropped_connection = None;
+    let mut replay_connection = None;
+    let mut dropped_after_cancel = false;
+    let mut old_session_closed = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while !(dropped_connection.is_some()
+        && replay_connection.is_some()
+        && dropped_after_cancel
+        && old_session_closed)
+    {
+        let event = tokio::time::timeout_at(deadline, proxy.next_event())
+            .await
+            .expect("reconnect and replay events");
+        match event {
+            ProxyEvent::Welcome(id) => {
+                if dropped_connection.is_none() {
+                    dropped_connection = Some(id);
+                } else if replay_connection.is_none() {
+                    replay_connection = Some(id);
+                }
+            }
+            ProxyEvent::DroppedAfterCancel(id) => {
+                assert_eq!(Some(&id), dropped_connection.as_ref());
+                dropped_after_cancel = true;
+            }
+            ProxyEvent::OldSessionClosed(id) => {
+                if Some(&id) == dropped_connection.as_ref() {
+                    old_session_closed = true;
+                }
+            }
+        }
+    }
+    let dropped_connection = dropped_connection.expect("dropped session");
+    let replay_connection = replay_connection.expect("replay session");
+    assert_ne!(dropped_connection, replay_connection);
+
+    poll(
+        "worker online after replay",
+        Duration::from_secs(15),
+        || online(&cli),
+    );
+    poll(
+        "three cancellations acknowledged",
+        Duration::from_secs(20),
+        || {
+            tasks
+                .iter()
+                .all(|id| {
+                    let shown = show(&cli, id);
+                    let Some(task) = record(&shown) else {
+                        return false;
+                    };
+                    task["status"] == "cancelled" && task["cancelState"] == "confirmed"
+                })
+                .then_some(())
+        },
+    );
+
+    for id in &tasks {
+        let shown = show(&cli, id);
+        let task = record(&shown).expect("task record");
+        assert_eq!(task["status"], "cancelled", "{shown}");
+        assert_eq!(task["cancelState"], "confirmed", "{shown}");
+        assert!(
+            task["finishedAtMs"].is_null(),
+            "no fabricated Finish after cancellation: {shown}"
+        );
+        assert!(
+            task["terminalAtMs"].is_i64(),
+            "the cancelled Task is terminal: {shown}"
+        );
+    }
+    for pgid in &pgids {
+        assert!(!group_alive(*pgid), "process group {pgid} must be gone");
+    }
+
+    // The old session is not admitted: once the replacement session is current, the old
+    // connection token is rejected as stale.
+    let binding: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(home.join("worker/credentials.json")).expect("worker credentials"),
+    )
+    .expect("credentials json");
+    let credential = binding["credentials"]["credential"]
+        .as_str()
+        .expect("worker credential");
+    let stale = reqwest::Client::new()
+        .post(format!("{hub_url}/v1/worker/claim"))
+        .bearer_auth(credential)
+        .header("Myrlet-Connection-Id", &dropped_connection)
+        .json(&serde_json::json!({ "taskId": tasks[0], "slotId": "slot-1" }))
+        .send()
+        .await
+        .expect("stale claim request");
+    assert_eq!(stale.status().as_u16(), 409);
+    let stale_body: serde_json::Value = stale.json().await.expect("stale body");
+    assert_eq!(
+        stale_body["error"], "StaleWrite",
+        "the old session must not be admitted: {stale_body}"
+    );
+
+    let started = started_tasks(&starts);
+    let terminated = started_tasks(&terms);
+    assert_eq!(started.len(), 3, "no duplicate execution: {started:?}");
+    assert_eq!(
+        terminated.len(),
+        3,
+        "one effective termination per Task: {terminated:?}"
+    );
+    for id in &tasks {
+        assert_eq!(
+            started.iter().filter(|line| *line == id).count(),
+            1,
+            "Task {id} started once"
+        );
+        assert_eq!(
+            terminated.iter().filter(|line| *line == id).count(),
+            1,
+            "Task {id} terminated once"
+        );
+    }
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(
+        proxy.try_next_event().is_none(),
+        "no extra reconnect or session admission"
+    );
+    let listed = cli.run(&["--json", "list", "tasks"]);
+    assert_eq!(
+        listed["tasks"].as_array().map(|tasks| tasks.len()),
+        Some(3),
+        "no new submission: {listed}"
+    );
 
     shutdown(&mut second.0, "worker");
     shutdown(&mut hub_guard.0, "hub");

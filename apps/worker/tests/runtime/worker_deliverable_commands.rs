@@ -4,6 +4,7 @@
 use crate::support;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use execution::{LocalRound, LocalTaskRecord, PendingArtifact, PendingLink, TaskStore};
@@ -11,7 +12,7 @@ use protocol::{
     ensure_private_dir, write_private_file_atomic, DeliverableOutcome, ExecutorKind, LocalCommand,
     LocalReply, MyrletHome, SlotId, TaskId,
 };
-use support::DeliverableMode;
+use support::{DelayedArtifactReply, DeliverableMode};
 use tokio::sync::watch;
 
 fn task_dir(home: &MyrletHome, task_id: &str) -> PathBuf {
@@ -573,6 +574,153 @@ async fn a_stale_deliverable_write_forces_a_reconnect_and_confirms() {
     );
 
     support::stop_worker(worker, shutdown).await;
+}
+
+/// Hold connection A's Artifact PUT until a replacement connection B is current, then return
+/// the configured 409 classification. The response must never drop B, and the classification
+/// must either retain the intent for B (coded `StaleWrite`) or discard it permanently
+/// (domain conflict or malformed 409) without a false confirmation.
+async fn delayed_artifact_409(
+    task_id: &str,
+    reply: DelayedArtifactReply,
+    expected_outcome: DeliverableOutcome,
+    expected_attempts: usize,
+) {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let mut hub = support::start_with_delayed_artifact_reply(gate.clone(), reply).await;
+    let (_directory, home) = support::temp_home();
+    seed_task(&home, task_id, Vec::new(), Vec::new());
+    let (worker, shutdown) = start_worker(&mut hub, &home, false).await;
+    let socket = home.worker_control_socket();
+    hub.complete_handshake().await;
+    let source = source_file(&home, "delayed.txt", b"delayed artifact bytes");
+
+    let add = artifact_add(task_id, &source);
+    let command_socket = socket.clone();
+    let attach = tokio::task::spawn_blocking(move || command(&command_socket, &add));
+
+    // The first PUT has passed the stub's connection check and is now held. Rotate the token
+    // and reconnect before releasing it, so B is current when A's response arrives.
+    assert!(
+        support::eventually(|| hub.artifact_attempts() == 1, Duration::from_secs(5)).await,
+        "the Artifact PUT was not held at the stub Hub"
+    );
+    hub.rotate_connection("conn_b");
+    hub.disconnect_worker();
+    hub.expect_authorized().await;
+    while hub.next_frame().await["kind"] != "worker.hello" {}
+    // A short heartbeat interval plus a post-welcome heartbeat proves the Worker processed
+    // `hub.welcome` and installed session B before the held 409 is released. Without that
+    // ordering the delayed response can race ahead of the welcome and be classified against
+    // the superseded or absent session.
+    hub.send_welcome(100, 20_000);
+    while hub.next_frame().await["kind"] != "worker.heartbeat" {}
+    assert_eq!(hub.connection_count(), 2, "A was replaced by B");
+
+    gate.notify_one();
+    let reply = attach.await.expect("attach command joined");
+    assert_eq!(reply.hub_confirmed, Some(false), "{reply:?}");
+    assert_eq!(
+        reply.deliverable_outcome,
+        Some(expected_outcome),
+        "{reply:?}"
+    );
+    let artifact_id = reply.artifact_id.expect("artifact id");
+
+    let expected_connections = match expected_outcome {
+        DeliverableOutcome::Pending => {
+            assert!(
+                support::eventually(
+                    || stored(&home, task_id)
+                        .deliverable_artifacts
+                        .iter()
+                        .any(|artifact| {
+                            artifact.artifact_id == artifact_id && artifact.confirmed
+                        }),
+                    Duration::from_secs(10)
+                )
+                .await,
+                "the retained intent was not retried and confirmed under B"
+            );
+            vec![Some("conn_stub".to_owned()), Some("conn_b".to_owned())]
+        }
+        DeliverableOutcome::Rejected => {
+            assert!(
+                stored(&home, task_id).deliverable_artifacts.is_empty(),
+                "a permanent conflict discards the local intent"
+            );
+            vec![Some("conn_stub".to_owned())]
+        }
+        DeliverableOutcome::Confirmed => unreachable!("a 409 cannot confirm"),
+    };
+    assert_eq!(
+        hub.artifact_connections(),
+        expected_connections,
+        "the stale response keeps the intent for B and retries exactly once; a permanent 409 must not retry"
+    );
+
+    // More than two poll intervals: the stale case is settled after its B confirmation, and
+    // the permanent cases have no intent left to retry. Neither may drop B.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    assert_eq!(
+        hub.connection_count(),
+        2,
+        "the delayed response must not disconnect the replacement session B"
+    );
+    assert_eq!(
+        hub.artifact_attempts(),
+        expected_attempts,
+        "exact Artifact PUT count"
+    );
+    assert_eq!(
+        hub.artifact_connections(),
+        expected_connections,
+        "no Artifact PUT may appear on a superseded or wrong session after settle"
+    );
+    let staged = home
+        .worker_tasks_dir()
+        .join(task_id)
+        .join("artifacts")
+        .join(&artifact_id);
+    assert!(
+        !staged.exists(),
+        "the settled intent releases its staged copy"
+    );
+
+    support::stop_worker(worker, shutdown).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_stale_409_after_b_wins_retains_the_intent_for_b() {
+    delayed_artifact_409(
+        "3M6R8T2V4W9X7Y5Z",
+        DelayedArtifactReply::StaleWrite,
+        DeliverableOutcome::Pending,
+        2,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_domain_conflict_409_after_b_wins_discards_without_retrying() {
+    delayed_artifact_409(
+        "4N7S9T3W5X8Y6Z2A",
+        DelayedArtifactReply::Conflict,
+        DeliverableOutcome::Rejected,
+        1,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_malformed_409_after_b_wins_discards_without_retrying() {
+    delayed_artifact_409(
+        "5P8T2V4W6Y9Z3A7B",
+        DelayedArtifactReply::Malformed,
+        DeliverableOutcome::Rejected,
+        1,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
