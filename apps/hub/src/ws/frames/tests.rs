@@ -135,7 +135,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
         .create_task(
             "create".to_string(),
             serde_json::from_str(r#"{"title":"T","prompt":"p"}"#).unwrap(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             now_ms(),
         )
         .await
@@ -161,7 +161,7 @@ async fn concurrent_superseded_session_cannot_heartbeat_or_report_cancellation()
             "cancel-for-fence-test".to_string(),
             task.id.clone(),
             CancelTaskRequest::default(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             now_ms(),
         )
         .await
@@ -333,7 +333,7 @@ async fn a_transient_store_failure_sends_no_cancellation_ack() {
         .create_task(
             "create".to_string(),
             serde_json::from_str(r#"{"title":"T","prompt":"p"}"#).unwrap(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             now_ms(),
         )
         .await
@@ -358,7 +358,7 @@ async fn a_transient_store_failure_sends_no_cancellation_ack() {
             "cancel-for-store-failure".to_string(),
             task.id.clone(),
             CancelTaskRequest::default(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             now_ms(),
         )
         .await

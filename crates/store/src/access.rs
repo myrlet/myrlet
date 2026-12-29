@@ -55,11 +55,25 @@ pub fn require_claimant(
     Ok(())
 }
 
+/// Idempotency namespace shared by every browser session of the one Web login.
+///
+/// It is not a token, a session id, or an `adm_...` credential id. CLI/API callers use
+/// their `credential_id`; OAuth callers use their stable subject principal.
+pub const WEB_LOGIN_SCOPE: &str = "web";
+
+/// In-process Admin work (tests and maintenance) that is not a remote credential.
+///
+/// Remote lookups never fall back to this label. A miss under a credential scope stays a
+/// miss even when a row with this caller still exists inside the retention window.
+pub const IN_PROCESS_ADMIN_SCOPE: &str = "admin";
+
 /// The Hub admits Admin credentials at the HTTP boundary. A Worker credential
 /// must also survive rotation, revocation and tier changes while waiting to write.
+///
+/// `Admin`'s string is a non-secret idempotency scope, never a bearer token or session.
 #[derive(Clone)]
 pub enum Coordinator {
-    Admin,
+    Admin(String),
     Worker(WorkerProof),
 }
 
@@ -104,18 +118,39 @@ impl Coordinator {
         Self::Worker(WorkerProof::new(worker_id, bearer))
     }
 
+    /// Admin principal in an explicit non-secret idempotency scope.
+    ///
+    /// `scope` is a credential id, [`WEB_LOGIN_SCOPE`], or an OAuth subject principal.
+    /// An empty scope is rejected so distinct callers cannot collapse into one namespace.
+    pub fn admin_scope(scope: impl Into<String>) -> Self {
+        let scope = scope.into();
+        assert!(
+            !scope.is_empty(),
+            "admin idempotency scope must be non-empty"
+        );
+        Self::Admin(scope)
+    }
+
+    /// In-process Admin principal. Not a remote credential and not a lookup fallback.
+    pub fn admin() -> Self {
+        Self::admin_scope(IN_PROCESS_ADMIN_SCOPE)
+    }
+
     /// The Worker identity of a Worker principal, or `None` for Admin.
     pub(crate) fn owner(&self) -> Option<&WorkerId> {
         match self {
-            Self::Admin => None,
+            Self::Admin(_) => None,
             Self::Worker(proof) => Some(&proof.worker_id),
         }
     }
 
     /// Stable caller identity used to serialize an operation by its idempotency key.
+    ///
+    /// Worker callers keep their Worker id. Admin callers use the scope carried on this
+    /// coordinator. There is no shared `"admin"` rewrite when that scope is absent.
     pub fn idempotency_caller(&self) -> &str {
         match self {
-            Self::Admin => "admin",
+            Self::Admin(scope) => scope.as_str(),
             Self::Worker(proof) => proof.worker_id.as_str(),
         }
     }

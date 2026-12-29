@@ -275,6 +275,10 @@ pub(crate) async fn answer_message_in_process(
     // then replays the committed response.
     let task_state = state.clone();
     let task_key = key;
+    let task_commit = store::inbox::AnswerCommit {
+        caller_scope: caller.idempotency_caller().to_owned(),
+        responder: ready.responder.clone(),
+    };
     let task_caller = caller;
     let task_id = id;
     let task_request = request;
@@ -297,7 +301,7 @@ pub(crate) async fn answer_message_in_process(
             .store
             .inbox_answer_record(
                 task_key,
-                ready.responder,
+                task_commit,
                 task_id,
                 task_request,
                 append_result,

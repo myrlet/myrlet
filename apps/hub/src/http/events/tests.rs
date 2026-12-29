@@ -134,7 +134,7 @@ async fn the_safety_tick_ends_a_stream_that_lost_authority_silently() {
         .create_task(
             "live-key".into(),
             task_definition("live"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             2,
         )
         .await

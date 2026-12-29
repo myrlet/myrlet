@@ -142,7 +142,7 @@ pub fn create_schedule(
     caller.authenticate(&tx)?;
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CREATE, caller.owner(), idempotency_key),
+        IdempotencyScope::new(OP_CREATE, caller.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
@@ -160,7 +160,7 @@ pub fn create_schedule(
     let schedule = insert_schedule(&tx, request, caller.owner(), now_ms)?;
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CREATE, caller.owner(), idempotency_key),
+        IdempotencyScope::new(OP_CREATE, caller.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&schedule)?,
         now_ms,
@@ -226,7 +226,7 @@ pub fn update_schedule(
     caller.authenticate(&tx)?;
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_UPDATE, caller.owner(), idempotency_key),
+        IdempotencyScope::new(OP_UPDATE, caller.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let schedule: Schedule = serde_json::from_str(&hit.response_json)?;
@@ -306,7 +306,7 @@ pub fn update_schedule(
     };
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_UPDATE, caller.owner(), idempotency_key),
+        IdempotencyScope::new(OP_UPDATE, caller.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&updated)?,
         now_ms,
@@ -329,7 +329,7 @@ pub fn delete_schedule(
     caller.authenticate(&tx)?;
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_DELETE, caller.owner(), idempotency_key),
+        IdempotencyScope::new(OP_DELETE, caller.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let response: DeleteScheduleResponse = serde_json::from_str(&hit.response_json)?;
@@ -345,7 +345,7 @@ pub fn delete_schedule(
     };
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_DELETE, caller.owner(), idempotency_key),
+        IdempotencyScope::new(OP_DELETE, caller.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&response)?,
         now_ms,

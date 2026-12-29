@@ -71,6 +71,19 @@ impl AdminCredential {
             Self::Web { .. } => None,
         }
     }
+
+    /// Non-secret idempotency namespace. Never the bearer token or the session cookie.
+    pub(crate) fn idempotency_scope(&self) -> Result<String, ApiError> {
+        match self {
+            Self::Cli { credential_id, .. } => {
+                if credential_id.is_empty() {
+                    return Err(ApiError::unauthorized());
+                }
+                Ok(credential_id.clone())
+            }
+            Self::Web { .. } => Ok(store::access::WEB_LOGIN_SCOPE.to_owned()),
+        }
+    }
 }
 
 impl Caller {

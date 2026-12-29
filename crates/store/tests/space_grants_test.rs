@@ -379,7 +379,12 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
     let mut cross = child("Cross", &root);
     cross.dependencies = vec![Dependency::finished(ops_child.clone())];
     let error = store
-        .create_task("cross".into(), cross, store::access::Coordinator::Admin, T0)
+        .create_task(
+            "cross".into(),
+            cross,
+            store::access::Coordinator::admin(),
+            T0,
+        )
         .await
         .unwrap_err();
     assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
@@ -394,7 +399,7 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
             "edit".into(),
             general_child.clone(),
             edit,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -419,7 +424,7 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
         .import_bundle(
             "bundle".into(),
             bundle,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -706,7 +711,7 @@ async fn changing_space_is_rejected_while_dependency_edges_exist() {
                 "move".into(),
                 task.clone(),
                 move_prereq.clone(),
-                store::access::Coordinator::Admin,
+                store::access::Coordinator::admin(),
                 T0 + 1,
             )
             .await
@@ -721,7 +726,7 @@ async fn changing_space_is_rejected_while_dependency_edges_exist() {
             "clear".into(),
             dependent.clone(),
             clear,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 2,
         )
         .await
@@ -731,7 +736,7 @@ async fn changing_space_is_rejected_while_dependency_edges_exist() {
             "move".into(),
             dependent,
             move_prereq,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 3,
         )
         .await

@@ -238,7 +238,7 @@ async fn finish_requires_no_open_round_even_after_cancellation_and_keeps_the_cla
             "cancel".into(),
             id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -364,7 +364,7 @@ async fn a_cancelled_claim_still_blocks_its_slot_until_finish() {
             "c".into(),
             id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -537,7 +537,7 @@ async fn cancel_before_queued_idle_append_begin_drains_and_preserves_cancellatio
             "cancel-queued-begin".into(),
             task.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 2,
         )
         .await
@@ -624,7 +624,7 @@ async fn draining_tasks_accept_startup_first_begin_without_request_id() {
             "cancel-startup-begin".into(),
             cancelled.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 11,
         )
         .await

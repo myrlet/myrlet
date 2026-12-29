@@ -30,15 +30,15 @@ pub fn digest_request<T: Serialize>(request: &T) -> Result<String, StoreError> {
     Ok(protocol::sha256_hex(&serde_json::to_vec(request)?))
 }
 
-/// The effective idempotency caller: `admin` for the Admin principal, else the Worker ID.
+/// The effective idempotency caller namespace.
 ///
-/// A key is scoped to the caller that sent it, so an Owner reusing another Owner's key can
-/// never receive a cached success for an operation it did not perform.
-pub fn caller_scope(caller: Option<&protocol::WorkerId>) -> &str {
-    match caller {
-        Some(worker_id) => worker_id.as_str(),
-        None => "admin",
-    }
+/// `caller` is a Worker id or the Admin coordinator scope from
+/// [`crate::access::Coordinator::idempotency_caller`]: one CLI/API `credential_id`, the
+/// shared Web-login scope, or one OAuth subject. The value is stored and looked up exactly.
+/// A miss does not try `caller = 'admin'` or any other scope; that fallback would let one
+/// credential replay another's receipt.
+pub fn caller_scope(caller: &str) -> &str {
+    caller
 }
 
 /// The caller-scoped identity of one idempotent operation: `(op, caller, key)`.
@@ -51,7 +51,10 @@ pub struct IdempotencyScope<'a> {
 
 impl<'a> IdempotencyScope<'a> {
     /// Build the scope for `op`/`key` as seen by the effective caller.
-    pub fn new(op: &'a str, caller: Option<&protocol::WorkerId>, key: &'a str) -> Self {
+    ///
+    /// `caller` is the exact namespace from [`caller_scope`]. It is not rewritten, and
+    /// [`check_idempotency`] will not consult a second caller when this one misses.
+    pub fn new(op: &'a str, caller: &str, key: &'a str) -> Self {
         Self {
             op,
             caller: caller_scope(caller).to_owned(),
@@ -62,6 +65,9 @@ impl<'a> IdempotencyScope<'a> {
 
 /// Return the stored response for `(op, caller, key)`, or fail when the same key carried
 /// another request.
+///
+/// A missing row is a miss. This does not read a legacy `caller = 'admin'` row for a
+/// credential-scoped key.
 pub fn check_idempotency(
     tx: &Transaction<'_>,
     scope: IdempotencyScope<'_>,

@@ -68,7 +68,7 @@ async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
         .create_task(
             "old-key".into(),
             definition("old"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -80,7 +80,7 @@ async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
         .create_task(
             "old-key".into(),
             definition("old"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -99,7 +99,7 @@ async fn old_idempotency_keys_are_pruned_and_recent_ones_replay() {
         .create_task(
             "old-key".into(),
             definition("old"),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             later + 1,
         )
         .await

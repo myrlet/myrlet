@@ -52,6 +52,18 @@ impl std::fmt::Debug for McpCaller {
 }
 
 impl McpCaller {
+    /// Non-secret idempotency namespace for this caller.
+    ///
+    /// Admin bearers use the same `credential_id` as HTTP. OAuth uses the stable subject
+    /// principal (`sub:` or `email:`), never the bearer token. Workers use their Worker id.
+    pub(crate) fn idempotency_scope(&self) -> String {
+        match self {
+            Self::AdminBearer { credential_id, .. } => credential_id.clone(),
+            Self::OAuth(subject) => subject.principal_id.clone(),
+            Self::Worker { worker_id, .. } => worker_id.as_str().to_owned(),
+        }
+    }
+
     /// Stable non-secret label for diagnostics.
     pub(crate) fn label(&self) -> String {
         match self {
@@ -327,7 +339,8 @@ async fn tool_call(
             credential,
         } => tools::worker::call(state, worker_id, credential, &name, arguments).await,
         McpCaller::AdminBearer { .. } | McpCaller::OAuth(_) => {
-            tools::call(state, &name, arguments).await
+            let scope = caller.idempotency_scope();
+            tools::call(state, &scope, &name, arguments).await
         }
     };
     match result {
@@ -354,5 +367,21 @@ mod tests {
         assert!(!rendered.contains("secret-bearer-token"), "{rendered}");
         assert!(rendered.contains("[REDACTED]"), "{rendered}");
         assert!(rendered.contains("0000000000000000"), "{rendered}");
+    }
+
+    #[test]
+    fn idempotency_scope_is_credential_id_or_oauth_principal_not_a_bearer() {
+        let admin = McpCaller::AdminBearer {
+            credential_id: "adm_device".into(),
+            tier: protocol::ApiCredentialTier::Admin,
+        };
+        assert_eq!(admin.idempotency_scope(), "adm_device");
+        let oauth = McpCaller::OAuth(super::jwt::AuthenticatedSubject {
+            subject: Some("alice".into()),
+            email: Some("alice@example.test".into()),
+            principal_id: "sub:alice".into(),
+        });
+        assert_eq!(oauth.idempotency_scope(), "sub:alice");
+        assert!(!oauth.idempotency_scope().contains("bearer"));
     }
 }

@@ -34,10 +34,9 @@ pub fn cancel_task(
     }))?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
-    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
+        IdempotencyScope::new(OP_CANCEL, credential.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
@@ -68,7 +67,7 @@ pub fn cancel_task(
     };
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CANCEL, caller, idempotency_key),
+        IdempotencyScope::new(OP_CANCEL, credential.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&record)?,
         now_ms,

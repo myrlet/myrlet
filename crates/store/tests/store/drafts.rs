@@ -20,7 +20,7 @@ async fn create_draft(store: &HubStore, key: &str, definition: TaskDefinition) -
         .create_draft(
             key.into(),
             definition,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -38,7 +38,7 @@ async fn trigger(
             key.into(),
             task_id.clone(),
             protocol::TriggerTaskRequest {},
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -113,7 +113,7 @@ async fn triggering_an_incomplete_draft_reports_invalid_input_and_preserves_it()
             "fill".into(),
             created.id.clone(),
             edit,
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0,
         )
         .await
@@ -274,7 +274,7 @@ async fn a_cancelled_draft_is_terminal_and_cannot_be_triggered() {
             "cancel".into(),
             created.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await

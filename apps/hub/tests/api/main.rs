@@ -17,6 +17,7 @@ mod documents;
 mod drafts;
 mod errors;
 mod events;
+mod idempotency_scope;
 mod identity;
 mod inbox;
 mod mcp;

@@ -51,7 +51,7 @@ pub async fn submit_at(
         .create_task(
             key.into(),
             definition,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             now_ms,
         )
         .await

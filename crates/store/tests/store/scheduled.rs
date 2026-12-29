@@ -16,7 +16,7 @@ fn schedule_request(name: &str, at: i64, repeat: Option<i64>) -> CreateScheduleR
 
 async fn create(store: &HubStore, request: CreateScheduleRequest) -> protocol::Schedule {
     store
-        .create_schedule("create-key".into(), request, Coordinator::Admin, T0)
+        .create_schedule("create-key".into(), request, Coordinator::admin(), T0)
         .await
         .unwrap()
         .0
@@ -36,7 +36,7 @@ async fn schedules_are_standalone_records_not_drafts_or_tasks() {
         store.list_tasks(list_limit(50)).await.unwrap().total_tasks,
         0
     );
-    let listed: ScheduleListResponse = store.list_schedules(Coordinator::Admin).await.unwrap();
+    let listed: ScheduleListResponse = store.list_schedules(Coordinator::admin()).await.unwrap();
     assert_eq!(listed.schedules.len(), 1);
     assert_eq!(listed.schedules[0].id, schedule.id);
 }
@@ -77,7 +77,7 @@ async fn a_due_schedule_transactionally_creates_one_normal_task_with_occurrence_
     );
     // The one-shot Schedule consumed its next trigger; the occurrence is recorded.
     let updated = store
-        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
         .await
         .unwrap();
     assert_eq!(updated.next_trigger_at_ms, None);
@@ -125,7 +125,7 @@ async fn duplicate_trigger_recovery_never_creates_a_second_task_for_one_occurren
         "duplicate recovery creates no Task and emits no duplicate event"
     );
     let recovered = store
-        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
         .await
         .unwrap();
     assert_eq!(recovered.next_trigger_at_ms, Some(occurrence + 60_000));
@@ -154,7 +154,7 @@ async fn duplicate_trigger_recovery_never_creates_a_second_task_for_one_occurren
         .unwrap();
     assert!(forced_late.is_empty());
     let recovered_late = store
-        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
         .await
         .unwrap();
     assert_eq!(
@@ -199,7 +199,7 @@ async fn duplicate_one_shot_occurrence_recovery_clears_the_next_trigger() {
         .unwrap();
     assert!(forced.is_empty());
     let recovered = store
-        .get_schedule(schedule.id.clone(), Coordinator::Admin)
+        .get_schedule(schedule.id.clone(), Coordinator::admin())
         .await
         .unwrap();
     assert_eq!(recovered.next_trigger_at_ms, None);
@@ -227,7 +227,7 @@ async fn a_repeating_schedule_advances_to_the_first_whole_interval_after_now() {
         .await
         .unwrap();
     let updated = store
-        .get_schedule(schedule.id, Coordinator::Admin)
+        .get_schedule(schedule.id, Coordinator::admin())
         .await
         .unwrap();
     assert_eq!(updated.next_trigger_at_ms, Some(T0 + 3_600_000 * 4));
@@ -250,7 +250,7 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
                 enabled: Some(false),
                 ..Default::default()
             },
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -274,7 +274,7 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
                 repeat_every_seconds: Some(None),
                 ..Default::default()
             },
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 2,
         )
         .await
@@ -293,13 +293,18 @@ async fn schedule_edits_pause_resume_disable_and_delete_operate_on_the_schedule_
     );
     // Delete removes the Schedule record and emits schedule.changed { removed: true }.
     let (removed, event) = store
-        .delete_schedule("k3".into(), schedule.id.clone(), Coordinator::Admin, T0 + 3)
+        .delete_schedule(
+            "k3".into(),
+            schedule.id.clone(),
+            Coordinator::admin(),
+            T0 + 3,
+        )
         .await
         .unwrap();
     assert!(removed.removed);
     assert!(event.unwrap().payload["removed"].as_bool().unwrap());
     assert!(matches!(
-        store.get_schedule(schedule.id, Coordinator::Admin).await,
+        store.get_schedule(schedule.id, Coordinator::admin()).await,
         Err(StoreError::NotFound)
     ));
 }
@@ -353,7 +358,7 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
             .len(),
         1
     );
-    let admin = store.list_schedules(Coordinator::Admin).await.unwrap();
+    let admin = store.list_schedules(Coordinator::admin()).await.unwrap();
     assert_eq!(admin.schedules.len(), 1);
     // A Worker holding `read` in the Space sees it; collaborate still admits claims/control.
     let restricted = store
@@ -364,7 +369,7 @@ async fn schedule_authorization_uses_admin_or_owner_tier_and_space_read_grant() 
                 request.definition.space_id = protocol::SpaceId::new("ops");
                 request
             },
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -412,7 +417,7 @@ async fn task_definition_schedule_fields_and_successor_chains_are_gone() {
     let store = HubStore::open_in_memory().unwrap();
     let schedule_id = ScheduleId::generate();
     assert!(store
-        .get_schedule(schedule_id.clone(), Coordinator::Admin)
+        .get_schedule(schedule_id.clone(), Coordinator::admin())
         .await
         .is_err());
     assert!(!schedule_id.as_str().is_empty());
@@ -424,7 +429,7 @@ async fn schedule_crud_is_idempotent_and_rejects_retiming_to_a_recorded_occurren
     let occurrence = T0 + 10_000;
     let request = schedule_request("idem", occurrence, Some(60));
     let (first, event) = store
-        .create_schedule("same-key".into(), request.clone(), Coordinator::Admin, T0)
+        .create_schedule("same-key".into(), request.clone(), Coordinator::admin(), T0)
         .await
         .unwrap();
     assert!(event.is_some());
@@ -432,7 +437,7 @@ async fn schedule_crud_is_idempotent_and_rejects_retiming_to_a_recorded_occurren
         .create_schedule(
             "same-key".into(),
             request.clone(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             T0 + 1,
         )
         .await
@@ -443,7 +448,7 @@ async fn schedule_crud_is_idempotent_and_rejects_retiming_to_a_recorded_occurren
     other.name = "different".into();
     assert!(matches!(
         store
-            .create_schedule("same-key".into(), other, Coordinator::Admin, T0 + 2)
+            .create_schedule("same-key".into(), other, Coordinator::admin(), T0 + 2)
             .await,
         Err(StoreError::IdempotencyConflict)
     ));
@@ -463,7 +468,7 @@ async fn schedule_crud_is_idempotent_and_rejects_retiming_to_a_recorded_occurren
                 "retime".into(),
                 first.id.clone(),
                 retime,
-                Coordinator::Admin,
+                Coordinator::admin(),
                 T0 + 3
             )
             .await,
@@ -472,7 +477,7 @@ async fn schedule_crud_is_idempotent_and_rejects_retiming_to_a_recorded_occurren
     // An invalid template does not stay silently due: firing rejects before creating a Task.
     let invalid = schedule_request("bad", T0 + 1, None);
     let (bad, _) = store
-        .create_schedule("bad".into(), invalid, Coordinator::Admin, T0)
+        .create_schedule("bad".into(), invalid, Coordinator::admin(), T0)
         .await
         .unwrap();
     store

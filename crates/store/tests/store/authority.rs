@@ -300,7 +300,7 @@ async fn task_tree_ancestry_does_not_inherit_authorization() {
             "admin".into(),
             parent.id,
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -383,7 +383,7 @@ async fn capabilities_add_remove_and_guard_live_tasks() {
             "c".into(),
             task.id,
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await

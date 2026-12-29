@@ -102,7 +102,10 @@ async fn answer(
             let (message, _, replay) = store
                 .inbox_answer_record(
                     key.to_owned(),
-                    ready.responder,
+                    store::inbox::AnswerCommit {
+                        caller_scope: caller.idempotency_caller().to_owned(),
+                        responder: ready.responder,
+                    },
                     message_id.to_owned(),
                     request,
                     append_reply(task_id, message_id, ControlOutcome::Accepted),
@@ -191,7 +194,7 @@ async fn two_tasks_on_one_worker_keep_distinct_task_senders_and_worker_attributi
         .await
         .unwrap();
     let caller = Coordinator::worker(worker_id.clone(), &credential);
-    let admin_reader = Coordinator::Admin;
+    let admin_reader = Coordinator::admin();
 
     let first_task = claimed_task(&store, &worker_id).await;
     let second_task = submit(&store, "second-task", definition("Second")).await;
@@ -354,7 +357,7 @@ async fn admin_and_owner_read_shared_inbox_while_worker_tier_cannot() {
 
     // Admin reads every message regardless of sender or Task reference.
     let page = store
-        .inbox_list(Coordinator::Admin, 20, None)
+        .inbox_list(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert_eq!(page.messages.len(), 2);
@@ -384,7 +387,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
         store
             .inbox_create(
                 "admin".into(),
-                Coordinator::Admin,
+                Coordinator::admin(),
                 create("admin cannot send", task_id),
                 T0
             )
@@ -421,7 +424,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     let (marked, event, replay) = store
         .inbox_update(
             "mark".into(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             message.id.clone(),
             UpdateMessageRequest::Read(true),
             T0 + 1,
@@ -436,7 +439,7 @@ async fn admin_alone_manages_the_shared_marker_and_never_writes_content() {
     let (same, event, _) = store
         .inbox_update(
             "mark".into(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             message.id.clone(),
             UpdateMessageRequest::Read(true),
             T0 + 2,
@@ -488,7 +491,7 @@ async fn decisions_are_answered_once_with_attribution_and_forward_outcome() {
         store
             .inbox_answer_preflight(
                 "notice-answer".into(),
-                Coordinator::Admin,
+                Coordinator::admin(),
                 notice.id.clone(),
                 free_text("ok"),
             )
@@ -501,7 +504,7 @@ async fn decisions_are_answered_once_with_attribution_and_forward_outcome() {
         store
             .inbox_answer_preflight(
                 "bad".into(),
-                Coordinator::Admin,
+                Coordinator::admin(),
                 message.id.clone(),
                 choice("other"),
             )
@@ -512,7 +515,7 @@ async fn decisions_are_answered_once_with_attribution_and_forward_outcome() {
     let (answered, replay) = answer(
         &store,
         "a1",
-        Coordinator::Admin,
+        Coordinator::admin(),
         &message.id,
         task_id.clone(),
         choice("publish"),
@@ -535,7 +538,7 @@ async fn decisions_are_answered_once_with_attribution_and_forward_outcome() {
     let (replayed, replay) = answer(
         &store,
         "a1",
-        Coordinator::Admin,
+        Coordinator::admin(),
         &message.id,
         task_id.clone(),
         choice("publish"),
@@ -550,7 +553,7 @@ async fn decisions_are_answered_once_with_attribution_and_forward_outcome() {
         answer(
             &store,
             "a2",
-            Coordinator::Admin,
+            Coordinator::admin(),
             &message.id,
             task_id.clone(),
             choice("wait"),
@@ -562,7 +565,7 @@ async fn decisions_are_answered_once_with_attribution_and_forward_outcome() {
         store
             .inbox_answer_preflight(
                 "a1".into(),
-                Coordinator::Admin,
+                Coordinator::admin(),
                 message.id.clone(),
                 free_text("different body"),
             )
@@ -619,7 +622,7 @@ async fn owner_answers_preserve_worker_attribution_and_independent_questions() {
 
     // Answering one question leaves the other independently pending.
     let still_pending = store
-        .inbox_get(Coordinator::Admin, second.id.clone())
+        .inbox_get(Coordinator::admin(), second.id.clone())
         .await
         .unwrap();
     assert!(still_pending.is_decision_pending());
@@ -681,7 +684,7 @@ async fn withdrawal_retires_only_the_senders_unanswered_request() {
         store
             .inbox_update(
                 "wa".into(),
-                Coordinator::Admin,
+                Coordinator::admin(),
                 message.id.clone(),
                 UpdateMessageRequest::Withdraw(true),
                 T0 + 2,
@@ -741,7 +744,7 @@ async fn withdrawal_retires_only_the_senders_unanswered_request() {
         store
             .inbox_answer_preflight(
                 "late".into(),
-                Coordinator::Admin,
+                Coordinator::admin(),
                 message.id.clone(),
                 free_text("too late"),
             )
@@ -767,7 +770,7 @@ async fn withdrawal_retires_only_the_senders_unanswered_request() {
     answer(
         &store,
         "ans",
-        Coordinator::Admin,
+        Coordinator::admin(),
         &answered.id,
         task2,
         free_text("yes"),
@@ -829,7 +832,7 @@ async fn summary_aggregates_pending_decisions_and_unread_notices_across_pages() 
     answer(
         &store,
         "old-answer",
-        Coordinator::Admin,
+        Coordinator::admin(),
         &answered.id,
         first_task.clone(),
         free_text("done"),
@@ -859,7 +862,7 @@ async fn summary_aggregates_pending_decisions_and_unread_notices_across_pages() 
 
     // Read one notice, but leave another unread; the read marker never changes decision state.
     let unread = store
-        .inbox_list(Coordinator::Admin, 20, None)
+        .inbox_list(Coordinator::admin(), 20, None)
         .await
         .unwrap()
         .messages
@@ -869,7 +872,7 @@ async fn summary_aggregates_pending_decisions_and_unread_notices_across_pages() 
     store
         .inbox_update(
             "mark".into(),
-            Coordinator::Admin,
+            Coordinator::admin(),
             unread.id.clone(),
             UpdateMessageRequest::Read(true),
             T0 + 40,
@@ -877,13 +880,13 @@ async fn summary_aggregates_pending_decisions_and_unread_notices_across_pages() 
         .await
         .unwrap();
     let pending_after_read = store
-        .inbox_get(Coordinator::Admin, pending.id.clone())
+        .inbox_get(Coordinator::admin(), pending.id.clone())
         .await
         .unwrap();
     assert!(pending_after_read.is_decision_pending());
 
     let page = store
-        .inbox_summary(Coordinator::Admin, 20, None)
+        .inbox_summary(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert_eq!(page.tasks.len(), 2);
@@ -962,7 +965,7 @@ async fn demotion_removes_shared_inbox_visibility() {
     ));
     assert_eq!(
         store
-            .inbox_get(Coordinator::Admin, message.id)
+            .inbox_get(Coordinator::admin(), message.id)
             .await
             .unwrap()
             .markdown,
@@ -1004,18 +1007,21 @@ async fn messages_and_answers_survive_a_reopen() {
         answer(
             &store,
             "persist",
-            Coordinator::Admin,
+            Coordinator::admin(),
             &decision.id,
             task_id.clone(),
             choice("a"),
         )
         .await
         .unwrap();
-        let first = store.inbox_list(Coordinator::Admin, 2, None).await.unwrap();
+        let first = store
+            .inbox_list(Coordinator::admin(), 2, None)
+            .await
+            .unwrap();
         assert_eq!(first.messages.len(), 2);
         let cursor = protocol::InboxCursor::decode(&first.next_cursor.expect("cursor")).unwrap();
         let second = store
-            .inbox_list(Coordinator::Admin, 2, Some(cursor))
+            .inbox_list(Coordinator::admin(), 2, Some(cursor))
             .await
             .unwrap();
         assert_eq!(second.messages.len(), 2);
@@ -1025,7 +1031,7 @@ async fn messages_and_answers_survive_a_reopen() {
 
     let reopened = HubStore::open(&path).unwrap();
     let message = reopened
-        .inbox_get(Coordinator::Admin, message_id)
+        .inbox_get(Coordinator::admin(), message_id)
         .await
         .unwrap();
     assert_eq!(message.task_id, task_id);
@@ -1035,7 +1041,7 @@ async fn messages_and_answers_survive_a_reopen() {
     assert_eq!(record.answered_by, InboxResponder::Admin);
     assert_eq!(record.append_result.outcome, ControlOutcome::Accepted);
     let summary = reopened
-        .inbox_summary(Coordinator::Admin, 20, None)
+        .inbox_summary(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert_eq!(summary.tasks.len(), 1);
@@ -1062,13 +1068,13 @@ async fn escaped_content_shortens_a_page_without_losing_equal_time_messages() {
             .unwrap();
     }
     let first = store
-        .inbox_list(Coordinator::Admin, 20, None)
+        .inbox_list(Coordinator::admin(), 20, None)
         .await
         .unwrap();
     assert!(serde_json::to_vec(&first.messages).unwrap().len() <= 2 * 1024 * 1024);
     let cursor = protocol::InboxCursor::decode(&first.next_cursor.unwrap()).unwrap();
     let second = store
-        .inbox_list(Coordinator::Admin, 20, Some(cursor))
+        .inbox_list(Coordinator::admin(), 20, Some(cursor))
         .await
         .unwrap();
     assert!(second.next_cursor.is_none());

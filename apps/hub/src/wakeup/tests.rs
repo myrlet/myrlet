@@ -391,7 +391,7 @@ async fn submit_queued(
         .create_task(
             key.to_string(),
             definition,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             created_at_ms,
         )
         .await
@@ -506,7 +506,7 @@ async fn submit_definition(
         .create_task(
             key.to_string(),
             definition,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             created_at_ms,
         )
         .await

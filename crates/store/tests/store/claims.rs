@@ -279,7 +279,7 @@ async fn held_tasks_and_cancelled_tasks_cannot_be_claimed() {
             "c".into(),
             prerequisite.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -327,7 +327,7 @@ async fn eligibility_diagnostics_explain_why_a_queued_task_is_unclaimed() {
         .create_task(
             "pref".into(),
             preferred,
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -414,7 +414,12 @@ async fn eligibility_diagnostics_cover_split_capabilities_without_a_full_match()
     let mut task = definition("needs both");
     task.routing.required_capabilities = vec!["rust".into(), "docker".into()];
     let record = store
-        .create_task("split".into(), task, store::access::Coordinator::Admin, T0)
+        .create_task(
+            "split".into(),
+            task,
+            store::access::Coordinator::admin(),
+            T0,
+        )
         .await
         .unwrap()
         .0;

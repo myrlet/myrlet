@@ -64,7 +64,7 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
             "u1".into(),
             dependent.id.clone(),
             update_request(vec![prerequisite.id.clone()]),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -80,7 +80,7 @@ async fn a_dependency_edit_moves_a_queued_task_to_held_and_back() {
             "u2".into(),
             dependent.id.clone(),
             update_request(Vec::new()),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -107,7 +107,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
             "c1".into(),
             prerequisite.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -125,7 +125,7 @@ async fn cancelled_prerequisite_keeps_dependents_held_until_the_owner_edits() {
             "u1".into(),
             dependent.id.clone(),
             update_request(vec![replacement.id.clone()]),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -151,7 +151,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "self".into(),
             first.id.clone(),
             update_request(vec![first.id.clone()]),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -161,7 +161,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "u1".into(),
             second.id.clone(),
             update_request(vec![first.id.clone()]),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -171,7 +171,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "u2".into(),
             first.id.clone(),
             update_request(vec![second.id.clone()]),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -183,7 +183,7 @@ async fn update_rejects_cycles_self_reference_and_claimed_tasks() {
             "u3".into(),
             claimed_record.id.clone(),
             update_request(Vec::new()),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -206,7 +206,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
         .create_task(
             "l6".into(),
             child("l6", &deepest.id),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await;
@@ -226,7 +226,7 @@ async fn five_level_tree_depth_and_cancel_without_cascade() {
             "c".into(),
             root.id.clone(),
             cancel_request(),
-            store::access::Coordinator::Admin,
+            store::access::Coordinator::admin(),
             T0,
         )
         .await
@@ -264,7 +264,7 @@ async fn nested_patches_preserve_unrelated_fields_and_explicit_null_clears() {
                 format!("edit-{i}"),
                 id.clone(),
                 update,
-                store::access::Coordinator::Admin,
+                store::access::Coordinator::admin(),
                 T0,
             )
             .await

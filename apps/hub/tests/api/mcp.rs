@@ -2728,3 +2728,43 @@ async fn remote_mcp_response_budget_retains_the_first_write_and_skips_the_next()
     let current = send(&hub, "POST", "/mcp", Some(ADMIN), Some(show(32))).await;
     assert_eq!(revision(&current.body), 1);
 }
+
+fn tool_text(body: &Value) -> Value {
+    assert!(body.get("error").is_none(), "{body}");
+    assert!(body["result"].get("isError").is_none(), "{body}");
+    serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn admin_bearer_mcp_idempotency_uses_the_credential_id() {
+    let hub = start_mcp(admin_only(McpMode::Full)).await;
+    let (reply, _) = hub
+        .store()
+        .run_local_admin(
+            protocol::LocalAdminCommand::CredentialIssue {
+                tier: protocol::ApiCredentialTier::Admin,
+                label: None,
+            },
+            protocol::now_ms(),
+        )
+        .await
+        .unwrap();
+    let other = reply.admin_credential.unwrap().credential;
+    let params = json!({
+        "name": "myrlet_submit_task",
+        "arguments": {
+            "title": "scoped",
+            "prompt": "p",
+            "idempotency_key": "mcp-key"
+        }
+    });
+    let first = post_rpc(&hub, ADMIN, 1, "tools/call", Some(params.clone())).await;
+    assert_eq!(first.status, 200, "{}", first.body);
+    let first_task = tool_text(&first.body);
+    let replay = post_rpc(&hub, ADMIN, 2, "tools/call", Some(params.clone())).await;
+    let replay_task = tool_text(&replay.body);
+    assert_eq!(replay_task["id"], first_task["id"]);
+    let second = post_rpc(&hub, &other, 3, "tools/call", Some(params)).await;
+    let second_task = tool_text(&second.body);
+    assert_ne!(second_task["id"], first_task["id"]);
+}

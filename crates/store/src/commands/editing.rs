@@ -33,10 +33,9 @@ pub fn create_task(
     let digest = submit_digest(def)?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
-    let owner_worker_id = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
+        IdempotencyScope::new(OP_CREATE, credential.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let response: TaskReceipt = serde_json::from_str(&hit.response_json)?;
@@ -54,7 +53,7 @@ pub fn create_task(
     let response = row.receipt();
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_CREATE, owner_worker_id, idempotency_key),
+        IdempotencyScope::new(OP_CREATE, credential.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&response)?,
         now_ms,
@@ -95,10 +94,9 @@ pub fn update_task(
     }))?;
     let tx = conn.transaction()?;
     credential.authenticate(&tx)?;
-    let caller = credential.owner();
     if let Some(hit) = check_idempotency(
         &tx,
-        IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
+        IdempotencyScope::new(OP_UPDATE, credential.idempotency_caller(), idempotency_key),
         &digest,
     )? {
         let record: TaskReceipt = serde_json::from_str(&hit.response_json)?;
@@ -174,7 +172,7 @@ pub fn update_task(
     let record = row.receipt();
     record_idempotency(
         &tx,
-        IdempotencyScope::new(OP_UPDATE, caller, idempotency_key),
+        IdempotencyScope::new(OP_UPDATE, credential.idempotency_caller(), idempotency_key),
         &digest,
         &serde_json::to_string(&record)?,
         now_ms,

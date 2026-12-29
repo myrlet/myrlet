@@ -34,7 +34,7 @@ fn promoted() -> WorkerUpdateRequest {
 async fn documents_require_admin_or_owner_tier_for_reads_and_writes() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, credential) = enrolled(&store).await;
-    let admin = Coordinator::Admin;
+    let admin = Coordinator::admin();
     let worker = Coordinator::worker(worker_id.clone(), &credential);
 
     // Ordinary execution Workers are denied before any Document or Space lookup.
@@ -99,7 +99,7 @@ async fn documents_require_admin_or_owner_tier_for_reads_and_writes() {
 #[tokio::test]
 async fn uninitialized_and_missing_spaces_have_distinct_results() {
     let store = HubStore::open_in_memory().unwrap();
-    let admin = Coordinator::Admin;
+    let admin = Coordinator::admin();
 
     let hub = store
         .get_document("hub:memory".into(), admin.clone())
@@ -164,7 +164,7 @@ async fn uninitialized_and_missing_spaces_have_distinct_results() {
 #[tokio::test]
 async fn optimistic_locking_rejects_stale_writes_and_archives_prior_revisions() {
     let store = HubStore::open_in_memory().unwrap();
-    let admin = Coordinator::Admin;
+    let admin = Coordinator::admin();
 
     let too_large = "a".repeat(MAX_DOCUMENT_BYTES + 1);
     assert!(matches!(
@@ -264,7 +264,7 @@ async fn optimistic_locking_rejects_stale_writes_and_archives_prior_revisions() 
 #[tokio::test]
 async fn history_prunes_strictly_to_the_five_most_recent_prior_revisions() {
     let store = HubStore::open_in_memory().unwrap();
-    let admin = Coordinator::Admin;
+    let admin = Coordinator::admin();
     for revision in 0..8 {
         store
             .put_document(
@@ -308,7 +308,7 @@ async fn history_prunes_strictly_to_the_five_most_recent_prior_revisions() {
 #[tokio::test]
 async fn deleting_a_space_cascades_its_documents_and_revisions() {
     let store = HubStore::open_in_memory().unwrap();
-    let admin = Coordinator::Admin;
+    let admin = Coordinator::admin();
     create_space(&store, "ops").await;
     store
         .put_document(

@@ -320,7 +320,7 @@ async fn claimed_task(
     let definition: TaskDefinition =
         serde_json::from_value(json!({ "title": title, "prompt": "do the thing" })).unwrap();
     let task_id = store
-        .create_task(key.into(), definition, Coordinator::Admin, now_ms())
+        .create_task(key.into(), definition, Coordinator::admin(), now_ms())
         .await
         .unwrap()
         .0
