@@ -145,6 +145,31 @@ async fn a_passive_space_message_has_no_wake_route_and_stays_out_of_the_inbox() 
 }
 
 #[tokio::test]
+async fn chat_cursor_pages_equal_timestamps_in_descending_id_order() {
+    let store = HubStore::open_in_memory().unwrap();
+    let caller = Coordinator::admin();
+    let general = space("general");
+    let mut expected = Vec::new();
+    for key in ["first", "second", "third", "fourth"] {
+        let plan = ready(&store, key, caller.clone(), &general, &owner_request(key)).await;
+        expected.push(record(&store, key, caller.clone(), plan, Vec::new(), T0).await);
+    }
+    expected.sort_by(|left, right| right.id.cmp(&left.id));
+    let first = store
+        .space_message_list(caller.clone(), general.clone(), 2, None)
+        .await
+        .unwrap();
+    assert_eq!(first.messages, expected[..2]);
+    let before = protocol::SpaceMessageCursor::decode(&first.next_cursor.unwrap()).unwrap();
+    let second = store
+        .space_message_list(caller, general, 2, Some(before))
+        .await
+        .unwrap();
+    assert_eq!(second.messages, expected[2..]);
+    assert!(second.next_cursor.is_none());
+}
+
+#[tokio::test]
 async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_posts_do_not() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker_id, credential) = enrolled(&store).await;
@@ -266,6 +291,13 @@ async fn task_owner_or_decision_mentions_project_to_inbox_while_admin_and_owner_
             MessageSenderKind::Admin | MessageSenderKind::Owner
         ));
     }
+    let summary = store
+        .inbox_summary(Coordinator::admin(), 20, None)
+        .await
+        .unwrap();
+    assert_eq!(summary.tasks.len(), 1);
+    assert_eq!(summary.tasks[0].unread_notice_count, 1);
+    assert_eq!(summary.tasks[0].pending_decision_count, 1);
 }
 
 #[tokio::test]

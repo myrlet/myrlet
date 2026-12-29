@@ -65,12 +65,41 @@ pub(crate) fn list_messages(
     if !(1..=MAX_INBOX_LIMIT).contains(&limit) {
         return Err(StoreError::invalid("invalid Inbox page size"));
     }
-    let mut sql = format!("{} WHERE m.in_inbox = 1", crate::messages::MESSAGE_SELECT);
-    let mut values = Vec::new();
-    if let Some(cursor) = cursor {
+    let (messages, next_cursor) = message_page(
+        conn,
+        "m.in_inbox = 1",
+        Vec::new(),
+        limit,
+        cursor.map(|cursor| (cursor.created_at_ms, cursor.id)),
+        crate::messages::StoredMessage::into_inbox,
+        |message| {
+            InboxCursor {
+                created_at_ms: message.created_at_ms,
+                id: message.id.clone(),
+            }
+            .encode()
+        },
+    )?;
+    Ok(InboxPage {
+        messages,
+        next_cursor,
+    })
+}
+
+pub(crate) fn message_page<Item: serde::Serialize>(
+    conn: &Connection,
+    filter: &'static str,
+    mut values: Vec<Value>,
+    limit: usize,
+    before: Option<(i64, String)>,
+    project: impl Fn(crate::messages::StoredMessage) -> Result<Item, StoreError>,
+    encode_cursor: impl FnOnce(&Item) -> String,
+) -> Result<(Vec<Item>, Option<String>), StoreError> {
+    let mut sql = format!("{} WHERE {filter}", crate::messages::MESSAGE_SELECT);
+    if let Some((created_at_ms, id)) = before {
         sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
-        values.push(Value::Integer(cursor.created_at_ms));
-        values.push(Value::Text(cursor.id));
+        values.push(Value::Integer(created_at_ms));
+        values.push(Value::Text(id));
     }
     sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
     values.push(Value::Integer((limit + 1) as i64));
@@ -78,33 +107,18 @@ pub(crate) fn list_messages(
     let mut messages = Vec::new();
     let mut used = 2;
     let mut encoded = Vec::new();
-    let mut truncated = false;
     for row in stmt.query_map(params_from_iter(values), crate::messages::message_row)? {
-        let item = row?.into_inbox()?;
+        let item = project(row?)?;
         encoded.clear();
         serde_json::to_writer(&mut encoded, &item)?;
         used += encoded.len() + usize::from(!messages.is_empty());
         if messages.len() == limit || used > crate::reads::PAGE_BYTES {
-            truncated = true;
-            break;
+            let next_cursor = messages.last().map(encode_cursor);
+            return Ok((messages, next_cursor));
         }
         messages.push(item);
     }
-    let next_cursor = if truncated {
-        messages.last().map(|message| {
-            InboxCursor {
-                created_at_ms: message.created_at_ms,
-                id: message.id.clone(),
-            }
-            .encode()
-        })
-    } else {
-        None
-    };
-    Ok(InboxPage {
-        messages,
-        next_cursor,
-    })
+    Ok((messages, None))
 }
 
 /// Bounded per-Task aggregation over all Inbox messages, never one page only.
@@ -119,38 +133,28 @@ pub(crate) fn summary(
         return Err(StoreError::invalid("invalid Inbox summary page size"));
     }
     let mut stmt = conn.prepare(
-        "WITH per_message AS ( \
-           SELECT m.task_id AS task_id, \
-                  CASE WHEN m.decision_json IS NOT NULL \
-                            AND a.message_id IS NULL \
-                            AND m.withdrawn_at_ms IS NULL THEN 1 ELSE 0 END AS pending_decision, \
-                  CASE WHEN m.decision_json IS NULL AND m.read_at_ms IS NULL \
-                       THEN 1 ELSE 0 END AS unread_notice \
-           FROM messages m \
-           LEFT JOIN inbox_answers a ON a.message_id = m.id \
-           WHERE m.in_inbox = 1 AND (?1 IS NULL OR m.task_id > ?1) \
-         ), grouped AS ( \
-           SELECT task_id, \
-                  SUM(pending_decision) AS pending_decision_count, \
-                  SUM(unread_notice) AS unread_notice_count \
-           FROM per_message GROUP BY task_id \
-         ) \
-         SELECT task_id, pending_decision_count, unread_notice_count \
-         FROM grouped \
-         WHERE pending_decision_count > 0 OR unread_notice_count > 0 \
-         ORDER BY task_id ASC LIMIT ?2",
+        "SELECT m.task_id, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NOT NULL \
+                                 AND a.message_id IS NULL \
+                                 AND m.withdrawn_at_ms IS NULL) AS pending_decision_count, \
+                COUNT(*) FILTER (WHERE m.decision_json IS NULL \
+                                 AND m.read_at_ms IS NULL) AS unread_notice_count \
+         FROM messages m \
+         LEFT JOIN inbox_answers a ON a.message_id = m.id \
+         WHERE m.in_inbox = 1 AND (?1 IS NULL OR m.task_id > ?1) \
+         GROUP BY m.task_id \
+         HAVING pending_decision_count > 0 OR unread_notice_count > 0 \
+         ORDER BY m.task_id ASC LIMIT ?2",
     )?;
     let after = cursor.map(|cursor| cursor.task_id.to_string());
     let mut tasks = Vec::new();
     let mut rows = stmt.query(params![after, (limit + 1) as i64])?;
     while let Some(row) = rows.next()? {
         let task_id: String = row.get(0)?;
-        let pending: i64 = row.get(1)?;
-        let unread: i64 = row.get(2)?;
         tasks.push(InboxTaskSummary {
             task_id: stored_id("messages.task_id", task_id)?,
-            pending_decision_count: pending.max(0) as u64,
-            unread_notice_count: unread.max(0) as u64,
+            pending_decision_count: row.get::<_, i64>(1)? as u64,
+            unread_notice_count: row.get::<_, i64>(2)? as u64,
         });
     }
     let truncated = tasks.len() > limit;

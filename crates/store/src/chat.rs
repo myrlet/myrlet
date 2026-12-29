@@ -10,7 +10,7 @@ use protocol::{
     SpaceMessage, SpaceMessageCursor, SpaceMessagePage, TaskHandle, TaskId, TaskStatus, WorkerId,
     MAX_SPACE_MESSAGE_LIMIT,
 };
-use rusqlite::{params, params_from_iter, types::Value, Connection, OptionalExtension};
+use rusqlite::{params, types::Value, Connection, OptionalExtension};
 
 use crate::access::Coordinator;
 use crate::error::{stored_id, StoreError};
@@ -398,45 +398,21 @@ pub(crate) fn list_space_messages(
         }
     }
     crate::space::get_space(conn, space_id)?;
-    let mut sql = format!(
-        "{} WHERE m.space_id = ? AND m.visibility = 'space'",
-        crate::messages::MESSAGE_SELECT
-    );
-    let mut values = vec![Value::Text(space_id.as_str().to_owned())];
-    if let Some(cursor) = before {
-        sql.push_str(" AND (m.created_at_ms, m.id) < (?, ?)");
-        values.push(Value::Integer(cursor.created_at_ms));
-        values.push(Value::Text(cursor.id));
-    }
-    sql.push_str(" ORDER BY m.created_at_ms DESC, m.id DESC LIMIT ?");
-    values.push(Value::Integer((limit + 1) as i64));
-    let mut stmt = conn.prepare(&sql)?;
-    let mut messages = Vec::new();
-    let mut used = 2;
-    let mut encoded = Vec::new();
-    let mut truncated = false;
-    for row in stmt.query_map(params_from_iter(values), crate::messages::message_row)? {
-        let item = row?.into_space();
-        encoded.clear();
-        serde_json::to_writer(&mut encoded, &item)?;
-        used += encoded.len() + usize::from(!messages.is_empty());
-        if messages.len() == limit || used > crate::reads::PAGE_BYTES {
-            truncated = true;
-            break;
-        }
-        messages.push(item);
-    }
-    let next_cursor = if truncated {
-        messages.last().map(|message| {
+    let (messages, next_cursor) = crate::inbox::message_page(
+        conn,
+        "m.space_id = ? AND m.visibility = 'space'",
+        vec![Value::Text(space_id.as_str().to_owned())],
+        limit,
+        before.map(|cursor| (cursor.created_at_ms, cursor.id)),
+        |row| Ok(row.into_space()),
+        |message| {
             SpaceMessageCursor {
                 created_at_ms: message.created_at_ms,
                 id: message.id.clone(),
             }
             .encode()
-        })
-    } else {
-        None
-    };
+        },
+    )?;
     Ok(SpaceMessagePage {
         messages,
         next_cursor,
