@@ -6,7 +6,7 @@ use protocol as p;
 
 use super::super::{BlockState, PiParser};
 use crate::activity::{
-    bounded, first_string, message_event, string_field, ActivityEvent, ActivityStatus,
+    bounded, first_str, message_event, string_field, ActivityEvent, ActivityStatus,
 };
 
 /// Activity text bound for one emitted message snapshot.
@@ -117,22 +117,43 @@ impl PiParser {
         delta: &Value,
         out: &mut Vec<ActivityEvent>,
     ) {
+        if self.message.is_none() {
+            return;
+        }
+        let (thinking, text) = match delta {
+            Value::String(text) => (false, text.as_str()),
+            Value::Object(obj) => (
+                string_field(obj, "type")
+                    .is_some_and(|kind| matches!(kind, "thinking" | "thinking_delta")),
+                first_str(obj, &["text", "thinking", "delta"]).unwrap_or_default(),
+            ),
+            _ => return,
+        };
+        self.apply_delta_text(index, thinking, text, out);
+    }
+
+    pub(super) fn apply_text_delta(
+        &mut self,
+        index: usize,
+        text: &str,
+        out: &mut Vec<ActivityEvent>,
+    ) {
+        self.apply_delta_text(index, false, text, out);
+    }
+
+    fn apply_delta_text(
+        &mut self,
+        index: usize,
+        thinking: bool,
+        text: &str,
+        out: &mut Vec<ActivityEvent>,
+    ) {
         let Some(message) = self.message.as_mut() else {
             return;
         };
         let role = message.role;
         let timestamp_ms = message.timestamp_ms;
         let msg_key = message.key.clone();
-        let (kind, text) = match delta {
-            Value::String(text) => (None, text.clone()),
-            Value::Object(obj) => (
-                string_field(obj, "type").map(str::to_owned),
-                first_string(obj, &["text", "thinking", "delta"]).unwrap_or_default(),
-            ),
-            _ => return,
-        };
-        let thinking =
-            kind.as_deref() == Some("thinking") || kind.as_deref() == Some("thinking_delta");
         if message.suppressed || message.tool_result {
             return;
         }
@@ -151,7 +172,7 @@ impl PiParser {
                         return;
                     }
                     let before = current.len();
-                    current.push_str(&text);
+                    current.push_str(text);
                     if should_emit_snapshot(before, current.len()) {
                         snapshot = Some(current.clone());
                     }
@@ -167,10 +188,10 @@ impl PiParser {
                         };
                     } else if role == p::MessageRole::Assistant {
                         if should_emit_snapshot(0, text.len()) {
-                            snapshot = Some(text.clone());
+                            snapshot = Some(text.to_owned());
                         }
                         *slot = BlockState::Text {
-                            text,
+                            text: text.to_owned(),
                             completed: false,
                         };
                     }

@@ -164,6 +164,40 @@ fn a_prefix_is_the_longest_ordered_run_that_fits_the_budget() {
 }
 
 #[test]
+fn wire_measurement_matches_json_encoding_for_escaped_items_and_runs() {
+    let item = message(4, "quote \" newline\n snowman ☃".to_owned());
+    assert_eq!(
+        item_wire_len(&item),
+        serde_json::to_vec(&item).unwrap().len()
+    );
+
+    let run = RunRecord {
+        executor_kind: protocol::ExecutorKind::Claude,
+        model: Some("model \"quoted\"".to_owned()),
+        session_id: Some("session/☃".to_owned()),
+        started_at_ms: Some(1),
+        ended_at_ms: Some(2),
+        end_outcome: None,
+    };
+    let request = ActivityUploadRequest {
+        run: Some(run.clone()),
+        items: Vec::new(),
+    };
+    assert_eq!(
+        envelope_bytes(Some(&run)),
+        serde_json::to_vec(&request).unwrap().len()
+    );
+    let request = ActivityUploadRequest {
+        run: None,
+        items: Vec::new(),
+    };
+    assert_eq!(
+        envelope_bytes(None),
+        serde_json::to_vec(&request).unwrap().len()
+    );
+}
+
+#[test]
 fn an_individually_oversized_item_becomes_one_deterministic_placeholder() {
     let huge = message(7, "x".repeat(4096));
     let small = message(8, "kept".to_owned());

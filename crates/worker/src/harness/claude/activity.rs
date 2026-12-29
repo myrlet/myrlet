@@ -252,6 +252,15 @@ mod tests {
         });
         parser.push(&progress, &mut facts, &mut out);
         assert_eq!(out.len(), 1);
+        assert_eq!(out[0].source_type.as_deref(), Some("tool_progress"));
+        assert_eq!(out[0].source_subtype.as_deref(), Some("Read"));
+        assert_eq!(out[0].source_id.as_deref(), Some("toolu_child"));
+        assert!(matches!(
+            &out[0].data,
+            protocol::ActivityData::ToolCall(data)
+                if data.input == Some(json!({"file_path": "/tmp/x"}))
+                    && data.progress.as_deref() == Some("elapsed 2s")
+        ));
         assert_eq!(
             out[0].parent_key.as_deref(),
             Some("tool:toolu_parent"),

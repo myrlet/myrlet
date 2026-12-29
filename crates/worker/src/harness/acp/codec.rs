@@ -149,7 +149,6 @@ impl Codec {
             Rpc::Response { id, result } => {
                 self.next_id = self.next_id.max(id);
                 let is_prompt = result
-                    .as_ref()
                     .ok()
                     .and_then(|value| text(value, "stopReason"))
                     .is_some()
@@ -172,7 +171,7 @@ impl Codec {
         }
     }
 
-    fn finish_recovered_prompt(&mut self, result: Result<Value, String>, decoded: &mut Decoded) {
+    fn finish_recovered_prompt(&mut self, result: Result<&Value, &str>, decoded: &mut Decoded) {
         // The old caller no longer exists. Preserve Round evidence, never its ACK.
         self.prompt_finished(0, result, decoded);
         decoded
@@ -262,7 +261,7 @@ impl Codec {
                     Err(error) => {
                         decoded.events.push(Native::Response {
                             op,
-                            result: Err(error),
+                            result: Err(error.to_owned()),
                         });
                     }
                 },
@@ -274,13 +273,13 @@ impl Codec {
                 // uncorrelated late answer settle that newer prompt.
                 None if self.prompt_in_flight
                     && self.pending.is_empty()
-                    && result
-                        .as_ref()
-                        .map_or(true, |value| text(value, "stopReason").is_some()) =>
+                    && result.map_or(true, |value| text(value, "stopReason").is_some()) =>
                 {
                     self.finish_recovered_prompt(result, &mut decoded);
                 }
-                None => decoded.rpc.push((id, result)),
+                None => decoded
+                    .rpc
+                    .push((id, result.cloned().map_err(str::to_owned))),
             },
             Rpc::Ignored => {}
         }

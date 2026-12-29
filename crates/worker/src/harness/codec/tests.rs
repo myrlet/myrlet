@@ -107,17 +107,21 @@ fn rpc_envelope_classifies_requests_notifications_responses_and_noise() {
             method: "session/update"
         }
     ));
-    match rpc(&json!({"id": 7, "error": {"message": "boom"}})) {
+    let error = json!({"id": 7, "error": {"message": "boom"}});
+    match rpc(&error) {
         Rpc::Response { id, result } => {
             assert_eq!(id, 7);
-            assert_eq!(result, Err("boom".to_owned()));
+            assert_eq!(result, Err("boom"));
         }
         _ => panic!("an error record is a failed response"),
     }
-    match rpc(&json!({"id": 8, "result": {"ok": true}})) {
+    let response = json!({"id": 8, "result": {"ok": true}});
+    match rpc(&response) {
         Rpc::Response { id, result } => {
             assert_eq!(id, 8);
-            assert_eq!(result, Ok(json!({"ok": true})));
+            let result = result.expect("successful response");
+            assert_eq!(result, &response["result"]);
+            assert!(std::ptr::eq(result, &response["result"]));
         }
         _ => panic!("a result record is a response"),
     }
