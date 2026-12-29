@@ -114,6 +114,8 @@ impl Scan {
                 if !self.usage.match_fits(bytes, budget) {
                     if let Some(last_processed) = last_processed {
                         self.inbox_resume = Some(last_processed);
+                    } else if requested.is_none() {
+                        self.inbox_newest = None;
                     }
                     return Ok(SourceStep::Exhausted);
                 }
@@ -184,6 +186,8 @@ impl Scan {
                 if !self.usage.match_fits(bytes, budget) {
                     if let Some(last_processed) = last_processed {
                         self.before = Some(last_processed);
+                    } else if requested.is_none() {
+                        self.chat_newest = None;
                     }
                     return Ok(SourceStep::Exhausted);
                 }

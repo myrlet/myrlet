@@ -1,13 +1,15 @@
 use std::collections::HashSet;
 
 use protocol::{
-    CreateSpaceMessageRequest, CreateSpaceRequest, InboxCursor, SpaceId, SpaceMessage,
-    UpdateMessageRequest, WatchChatMention, WatchDecision, MAX_INBOX_LIMIT,
-    MAX_SPACE_MESSAGE_LIMIT,
+    CreateSpaceMessageRequest, CreateSpaceRequest, InboxCursor, SpaceId, SpaceMessage, TaskStatus,
+    UpdateMessageRequest, WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal,
+    MAX_INBOX_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
 };
 use store::access::Coordinator;
 use store::chat::SpaceMessagePreparation;
 
+use super::budget::serialized_match_bytes;
+use super::source::Scan;
 use super::{deadline_stops_scan, AttentionStep, AttentionWatcher, ScanBudget};
 use crate::state::{now_ms, HubState};
 
@@ -110,7 +112,7 @@ async fn resume_ready(
     (watcher, decision)
 }
 
-fn message_ids(messages: &[protocol::WatchInboxMessage]) -> Vec<String> {
+fn message_ids(messages: &[WatchInboxMessage]) -> Vec<String> {
     messages.iter().map(|message| message.id.clone()).collect()
 }
 
@@ -190,8 +192,13 @@ async fn drive_attention_past_deadline(
     panic!("attention scan did not finish");
 }
 
-async fn seed_attention_inbox(state: &HubState, count: usize) -> Vec<String> {
-    use protocol::{ClaimTaskRequest, CreateMessageRequest, WorkerInventory};
+struct AttentionSeed {
+    caller: Coordinator,
+    task_id: protocol::TaskId,
+}
+
+async fn attention_seed(state: &HubState) -> AttentionSeed {
+    use protocol::{ClaimTaskRequest, WorkerInventory};
 
     let store = &state.store;
     let issued = store
@@ -247,25 +254,71 @@ async fn seed_attention_inbox(state: &HubState, count: usize) -> Vec<String> {
         )
         .await
         .unwrap();
-    let caller = Coordinator::worker(paired.worker_id, &paired.credential);
+    AttentionSeed {
+        caller: Coordinator::worker(paired.worker_id, &paired.credential),
+        task_id,
+    }
+}
+
+async fn append_attention_inbox(
+    state: &HubState,
+    seed: &AttentionSeed,
+    key: &str,
+    markdown: &str,
+    created_at_ms: i64,
+) -> String {
+    let (message, _, _) = state
+        .store
+        .inbox_create(
+            key.to_owned(),
+            seed.caller.clone(),
+            protocol::CreateMessageRequest {
+                markdown: markdown.to_owned(),
+                task_id: seed.task_id.clone(),
+                decision: None,
+            },
+            created_at_ms,
+        )
+        .await
+        .unwrap();
+    message.id
+}
+
+async fn seed_attention_inbox(state: &HubState, count: usize) -> Vec<String> {
+    let seed = attention_seed(state).await;
     let mut ids = Vec::with_capacity(count);
     for index in 0..count {
-        let (message, _, _) = store
-            .inbox_create(
-                format!("attention-inbox-{index}"),
-                caller.clone(),
-                CreateMessageRequest {
-                    markdown: format!("note {index}"),
-                    task_id: task_id.clone(),
-                    decision: None,
-                },
+        ids.push(
+            append_attention_inbox(
+                state,
+                &seed,
+                &format!("attention-inbox-{index}"),
+                &format!("note {index}"),
                 10_000 + index as i64,
             )
-            .await
-            .unwrap();
-        ids.push(message.id);
+            .await,
+        );
     }
     ids
+}
+
+async fn scan_with_prior_matches(
+    state: &HubState,
+    space: Option<SpaceId>,
+    item_bytes: usize,
+) -> (Scan, ScanBudget) {
+    let mut scan = Scan {
+        spaces: super::tracked_spaces(state, space.as_ref()).await.unwrap(),
+        ..Scan::default()
+    };
+    let terminal = WatchTerminal::task("ABCDEFGHJKMNPQRS".into(), TaskStatus::Failed);
+    let terminal_bytes = serialized_match_bytes(&terminal).unwrap();
+    let mut prior_bytes = 0;
+    while prior_bytes <= item_bytes {
+        scan.push_terminal(terminal.clone()).unwrap();
+        prior_bytes += terminal_bytes;
+    }
+    (scan, budget(8, 64, prior_bytes + item_bytes - 1))
 }
 
 #[tokio::test]
@@ -491,6 +544,61 @@ async fn byte_budget_retains_an_oversized_first_match_and_resumes_in_order() {
 }
 
 #[tokio::test]
+async fn page_one_inbox_exhaustion_clears_unvisited_newest_and_resumes_newer_messages_once() {
+    let (state, _home) = watch_state();
+    let mut watcher = AttentionWatcher::baseline_with_budget(&state, None, ScanBudget::default())
+        .await
+        .unwrap();
+    let seed = attention_seed(&state).await;
+    let first_id =
+        append_attention_inbox(&state, &seed, "attention-inbox-0", "note 0", 10_000).await;
+    let page = state
+        .store
+        .inbox_list(Coordinator::admin(), MAX_INBOX_LIMIT, None)
+        .await
+        .unwrap();
+    let first_message = page
+        .messages
+        .into_iter()
+        .find(|message| message.id == first_id)
+        .unwrap();
+    let first_bytes = serialized_match_bytes(&WatchInboxMessage::from(first_message)).unwrap();
+
+    let (scan, scan_budget) = scan_with_prior_matches(&state, None, first_bytes).await;
+    watcher.budget = scan_budget;
+    watcher.scan = Some(scan);
+
+    let first = next_ready(&mut watcher, &state).await;
+    assert!(first.messages.is_empty(), "{first:?}");
+    assert!(first.inbox_cursor.is_none(), "{first:?}");
+    assert!(first.continuation.is_some(), "{first:?}");
+    assert!(watcher.inbox_baseline.is_none());
+    let continuation = first
+        .continuation
+        .expect("page-one first-item exhaustion must continue");
+
+    let newer_id =
+        append_attention_inbox(&state, &seed, "attention-inbox-1", "note newer", 10_001).await;
+    let (mut resumed, resumed_decision) =
+        resume_ready(&state, None, &continuation, scan_budget).await;
+    assert_eq!(
+        message_ids(&resumed_decision.messages),
+        vec![newer_id.clone(), first_id]
+    );
+    assert!(
+        resumed_decision.continuation.is_none(),
+        "{resumed_decision:?}"
+    );
+    let cursor = InboxCursor::decode(resumed_decision.inbox_cursor.as_deref().unwrap()).unwrap();
+    assert_eq!(cursor.id, newer_id);
+    assert_eq!(resumed.inbox_baseline, Some((10_001, newer_id.clone())));
+    assert!(matches!(
+        resumed.step(&state).await.unwrap(),
+        AttentionStep::Idle
+    ));
+}
+
+#[tokio::test]
 async fn no_match_backlog_is_walked_iteratively_under_the_page_budget() {
     let (state, _home) = watch_state();
     let scan_budget = budget(2, 64, 64 * 1024);
@@ -691,6 +799,73 @@ async fn match_budget_resumes_chat_mid_page_in_order_exactly_once() {
         resumed_third.chat_baselines.get("ops").cloned(),
         Some((newest.created_at_ms, newest.id.clone()))
     );
+}
+
+#[tokio::test]
+async fn page_one_chat_exhaustion_clears_unvisited_newest_and_resumes_newer_mentions_once() {
+    let (state, _home) = watch_state();
+    state
+        .store
+        .create_space(
+            CreateSpaceRequest {
+                id: SpaceId::new("ops"),
+                name: "Operations".into(),
+            },
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let baseline = create_chat_message(&state, "ops", "baseline chatter", 22_000).await;
+    let space = Some(SpaceId::new("ops"));
+    let mut watcher =
+        AttentionWatcher::baseline_with_budget(&state, space.clone(), ScanBudget::default())
+            .await
+            .unwrap();
+    let baseline_position = Some((baseline.created_at_ms, baseline.id.clone()));
+    assert_eq!(
+        watcher.chat_baselines.get("ops").cloned(),
+        baseline_position
+    );
+
+    let first = create_chat_message(&state, "ops", "please check @owner", 22_001).await;
+    let first_bytes = serialized_match_bytes(&WatchChatMention::from(first.clone())).unwrap();
+    let (scan, scan_budget) = scan_with_prior_matches(&state, space.clone(), first_bytes).await;
+    watcher.budget = scan_budget;
+    watcher.scan = Some(scan);
+
+    let first_decision = next_ready(&mut watcher, &state).await;
+    assert!(
+        first_decision.chat_mentions.is_empty(),
+        "{first_decision:?}"
+    );
+    assert!(first_decision.continuation.is_some(), "{first_decision:?}");
+    assert_eq!(
+        watcher.chat_baselines.get("ops").cloned(),
+        baseline_position
+    );
+    let continuation = first_decision
+        .continuation
+        .expect("page-one first-item exhaustion must continue");
+
+    let newer = create_chat_message(&state, "ops", "newer @owner ping", 22_002).await;
+    let (mut resumed, resumed_decision) =
+        resume_ready(&state, space, &continuation, scan_budget).await;
+    assert_eq!(
+        mention_ids(&resumed_decision.chat_mentions),
+        vec![newer.id.clone(), first.id]
+    );
+    assert!(
+        resumed_decision.continuation.is_none(),
+        "{resumed_decision:?}"
+    );
+    assert_eq!(
+        resumed.chat_baselines.get("ops").cloned(),
+        Some((newer.created_at_ms, newer.id.clone()))
+    );
+    assert!(matches!(
+        resumed.step(&state).await.unwrap(),
+        AttentionStep::Idle
+    ));
 }
 
 #[tokio::test]
