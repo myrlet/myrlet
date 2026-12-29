@@ -96,7 +96,11 @@ async fn handle_request(core: Arc<RuntimeCore>, stream: UnixStream) {
             let fallback = LocalReply::rejected_unknown(format!(
                 "control reply could not be encoded: {error}"
             ));
-            serde_json::to_vec(&fallback).expect("a rejected reply always encodes as JSON")
+            let Ok(bytes) = encode_reply(&fallback) else {
+                tracing::error!("could not encode control rejection");
+                return;
+            };
+            bytes
         }
     };
     if let Err(error) = write_half.write_all(&bytes).await {

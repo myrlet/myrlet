@@ -32,14 +32,18 @@ impl Default for LifecycleQueue {
 
 impl LifecycleQueue {
     pub fn enqueue(&mut self, event: LifecycleEvent, observed_at_ms: i64) {
+        let seq = self.next_seq;
+        let Some(next_seq) = seq.checked_add(1) else {
+            tracing::error!("lifecycle sequence exhausted");
+            return;
+        };
+        self.next_seq = next_seq;
         match event {
             LifecycleEvent::Closing => self.closing_announced = true,
             LifecycleEvent::Rejected { request_id: None } => self.startup_rejected = true,
             LifecycleEvent::Begin { .. } => self.startup_rejected = false,
             _ => {}
         }
-        let seq = self.next_seq;
-        self.next_seq = seq.checked_add(1).expect("lifecycle sequence exhausted");
         self.pending.push_back(LifecycleReport {
             seq,
             observed_at_ms,
@@ -56,17 +60,23 @@ impl LifecycleQueue {
         event: LifecycleEvent,
         observed_at_ms: i64,
     ) -> bool {
-        let Some(finish) = self.pending.back() else {
-            return false;
-        };
-        if !matches!(finish.event, LifecycleEvent::Finish) {
+        if self.sequence_exhausted() {
             return false;
         }
-        let finish = self.pending.pop_back().expect("finish was just observed");
+        let Some(finish) = self
+            .pending
+            .pop_back_if(|report| matches!(report.event, LifecycleEvent::Finish))
+        else {
+            return false;
+        };
         self.next_seq = finish.seq;
         self.enqueue(event, observed_at_ms);
         self.enqueue(LifecycleEvent::Finish, finish.observed_at_ms);
         true
+    }
+
+    pub(crate) fn sequence_exhausted(&self) -> bool {
+        self.next_seq == u64::MAX
     }
 
     pub fn head(&self) -> Option<&LifecycleReport> {

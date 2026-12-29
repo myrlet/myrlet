@@ -83,37 +83,27 @@ impl PiParser {
         final_block: bool,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
-            self.message.as_ref().map(|message| {
-                (
-                    message.key.clone(),
-                    message.role,
-                    message.suppressed,
-                    message.tool_result,
-                    message.timestamp_ms,
-                )
-            })
-        else {
+        let Some(message) = self.message.as_mut() else {
             return;
         };
-        {
-            let message = self.message.as_mut().expect("message");
-            if message.block_slot(index).is_none() {
-                return;
-            }
-        }
+        let role = message.role;
+        let timestamp_ms = message.timestamp_ms;
+        let msg_key = message.key.clone();
+        let suppressed = message.suppressed || message.tool_result;
+        let Some(slot) = message.block_slot(index) else {
+            return;
+        };
         match string_field(block, "type").unwrap_or("unknown") {
             // A tool-result message is reconciled as its tool, and the echoed startup prompt
             // is excluded; neither projects message text.
-            "text" if suppressed || tool_result => {}
-            "thinking" if suppressed || tool_result => {}
+            "text" if suppressed => {}
+            "thinking" if suppressed => {}
             "text" => {
                 let incoming = string_field(block, "text").unwrap_or_default().to_owned();
                 let key = format!("pi-msg:{msg_key}:{index}");
                 let (text, completed) = {
-                    let message = self.message.as_mut().expect("message");
-                    if !matches!(message.blocks[index], BlockState::Text { .. }) {
-                        message.blocks[index] = BlockState::Text {
+                    if !matches!(slot, BlockState::Text { .. }) {
+                        *slot = BlockState::Text {
                             text: String::new(),
                             completed: false,
                         };
@@ -121,9 +111,9 @@ impl PiParser {
                     let BlockState::Text {
                         text: current,
                         completed,
-                    } = &mut message.blocks[index]
+                    } = slot
                     else {
-                        unreachable!();
+                        return;
                     };
                     let before = current.len();
                     if has_display_text(&incoming) {
@@ -157,9 +147,8 @@ impl PiParser {
                 let incoming_duration = first_u64(block, &["durationMs", "duration_ms"]);
                 let key = format!("pi-think:{msg_key}:{index}");
                 let (completed, display, duration) = {
-                    let message = self.message.as_mut().expect("message");
-                    if !matches!(message.blocks[index], BlockState::Thinking { .. }) {
-                        message.blocks[index] = BlockState::Thinking {
+                    if !matches!(slot, BlockState::Thinking { .. }) {
+                        *slot = BlockState::Thinking {
                             display: None,
                             duration_ms: None,
                             completed: false,
@@ -169,7 +158,7 @@ impl PiParser {
                         display: current_display,
                         duration_ms,
                         completed,
-                    } = &mut message.blocks[index]
+                    } = slot
                     {
                         if let Some(display) = incoming_display {
                             *current_display = Some(display);
@@ -212,10 +201,7 @@ impl PiParser {
                     return;
                 };
                 let args = block.get("arguments").cloned().unwrap_or(Value::Null);
-                {
-                    let message = self.message.as_mut().expect("message");
-                    message.blocks[index] = BlockState::ToolCall;
-                }
+                *slot = BlockState::ToolCall;
                 // A late snapshot or duplicate `toolcall_end` must not downgrade a tool that
                 // already reached its terminal state; `upsert_tool` skips completed IDs.
                 self.upsert_tool(id, name, &args, ActivityStatus::Running, timestamp_ms, out);

@@ -43,17 +43,12 @@ impl PiParser {
     }
 
     pub(super) fn ensure_thinking_block(&mut self, index: usize) {
-        let Some((suppressed, role)) = self
-            .message
-            .as_ref()
-            .map(|message| (message.suppressed, message.role))
-        else {
+        let Some(message) = self.message.as_mut() else {
             return;
         };
-        if suppressed || role != p::MessageRole::Assistant {
+        if message.suppressed || message.role != p::MessageRole::Assistant {
             return;
         }
-        let message = self.message.as_mut().expect("message");
         if let Some(slot @ BlockState::Other) = message.block_slot(index) {
             *slot = BlockState::Thinking {
                 display: None,
@@ -69,24 +64,16 @@ impl PiParser {
         text: &str,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
-            self.message.as_ref().map(|message| {
-                (
-                    message.key.clone(),
-                    message.role,
-                    message.suppressed,
-                    message.tool_result,
-                    message.timestamp_ms,
-                )
-            })
-        else {
+        let Some(message) = self.message.as_mut() else {
             return;
         };
-        if suppressed || tool_result {
+        let role = message.role;
+        let timestamp_ms = message.timestamp_ms;
+        let msg_key = message.key.clone();
+        if message.suppressed || message.tool_result {
             return;
         }
         let text = {
-            let message = self.message.as_mut().expect("message");
             let Some(slot) = message.block_slot(index) else {
                 return;
             };
@@ -101,7 +88,7 @@ impl PiParser {
                 completed,
             } = slot
             else {
-                unreachable!();
+                return;
             };
             if has_display_text(text) {
                 current.clear();
@@ -130,19 +117,12 @@ impl PiParser {
         delta: &Value,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let Some((msg_key, role, suppressed, tool_result, timestamp_ms)) =
-            self.message.as_ref().map(|message| {
-                (
-                    message.key.clone(),
-                    message.role,
-                    message.suppressed,
-                    message.tool_result,
-                    message.timestamp_ms,
-                )
-            })
-        else {
+        let Some(message) = self.message.as_mut() else {
             return;
         };
+        let role = message.role;
+        let timestamp_ms = message.timestamp_ms;
+        let msg_key = message.key.clone();
         let (kind, text) = match delta {
             Value::String(text) => (None, text.clone()),
             Value::Object(obj) => (
@@ -153,13 +133,12 @@ impl PiParser {
         };
         let thinking =
             kind.as_deref() == Some("thinking") || kind.as_deref() == Some("thinking_delta");
-        if suppressed || tool_result {
+        if message.suppressed || message.tool_result {
             return;
         }
         let key = format!("pi-msg:{msg_key}:{index}");
         let mut snapshot = None;
         {
-            let message = self.message.as_mut().expect("message");
             let Some(slot) = message.block_slot(index) else {
                 return;
             };

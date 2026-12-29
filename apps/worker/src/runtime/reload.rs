@@ -10,7 +10,6 @@
 //! Hub replaces its latest inventory under the current-connection fence and requests a
 //! wakeup pass, so fleet views and scheduling eligibility update without reconnecting.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use execution::config::{ConfigError, WorkerConfig};
@@ -108,8 +107,7 @@ impl RuntimeCore {
         }
         let old_inventory = settings.config.inventory();
         let new_inventory = next.inventory();
-        let built = execution::build_adapters(&next.executors);
-        let mut adapters = HashMap::with_capacity(next.executors.len());
+        let mut adapters = execution::build_adapters(&next.executors);
         for executor in &next.executors {
             let key = executor.key();
             // Reuse the live adapter instance when the launch definition is unchanged, so
@@ -122,10 +120,9 @@ impl RuntimeCore {
                 .find(|old| old.key() == key)
                 .filter(|old| old.same_launch_as(executor))
                 .and_then(|_| settings.adapters.get(&key).cloned());
-            let adapter = existing
-                .or_else(|| built.get(&key).cloned())
-                .expect("build_adapters covers every configured Executor");
-            adapters.insert(key, adapter);
+            if let Some(adapter) = existing {
+                adapters.insert(key, adapter);
+            }
         }
         settings.config = next;
         settings.adapters = adapters;

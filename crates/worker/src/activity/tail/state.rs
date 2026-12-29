@@ -266,9 +266,9 @@ impl ActivityTailer {
         batch
     }
 
-    pub(super) fn take_seq(&mut self) -> u64 {
+    pub(super) fn take_seq(&mut self) -> Option<u64> {
         let seq = self.next_seq;
-        self.next_seq += 1;
-        seq
+        self.next_seq = seq.checked_add(1)?;
+        Some(seq)
     }
 }

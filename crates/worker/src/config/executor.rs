@@ -90,20 +90,20 @@ pub(super) fn check_executable_candidates(
             first_existing = Some(candidate);
         }
     }
-    match first_existing {
-        Some(program) => Err(ConfigError::ExecutableNotExecutable {
+    match (first_existing, first_non_file) {
+        (Some(program), _) => Err(ConfigError::ExecutableNotExecutable {
             executor: label.to_owned(),
             program,
         }),
-        None if first_non_file.is_some() => Err(ConfigError::ExecutableNotFile {
+        (None, Some(program)) => Err(ConfigError::ExecutableNotFile {
             executor: label.to_owned(),
-            program: first_non_file.expect("checked above"),
+            program,
         }),
-        None if direct => Err(ConfigError::ExecutableNotFound {
+        (None, None) if direct => Err(ConfigError::ExecutableNotFound {
             executor: label.to_owned(),
             program: program.to_path_buf(),
         }),
-        None => Err(ConfigError::ExecutableNotOnPath {
+        (None, None) => Err(ConfigError::ExecutableNotOnPath {
             executor: label.to_owned(),
             program: program.to_path_buf(),
         }),
