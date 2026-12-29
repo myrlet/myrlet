@@ -1,6 +1,7 @@
 //! Local-data size, WAL, and filesystem capacity thresholds.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Warn when `hub.sqlite-wal` grows beyond this size.
@@ -19,7 +20,7 @@ pub(crate) fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
 pub(crate) fn directory_size(path: &Path) -> Result<Option<u64>, String> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("could not inspect {}: {error}", path.display())),
     };
     if metadata.file_type().is_symlink() {
@@ -35,25 +36,39 @@ pub(crate) fn directory_size(path: &Path) -> Result<Option<u64>, String> {
     let mut total = 0u64;
     let mut pending = vec![path.to_path_buf()];
     while let Some(dir) = pending.pop() {
-        let entries = fs::read_dir(&dir)
-            .map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound && dir == path => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => return Err(format!("could not read {}: {error}", dir.display())),
+        };
         for entry in entries {
-            let entry =
-                entry.map_err(|error| format!("could not read {}: {error}", dir.display()))?;
-            let child = entry.path();
-            let metadata = fs::symlink_metadata(&child)
-                .map_err(|error| format!("could not inspect {}: {error}", child.display()))?;
-            if metadata.file_type().is_symlink() {
-                return Err(format!("refusing to traverse symlink {}", child.display()));
-            }
-            if metadata.is_dir() {
-                pending.push(child);
-            } else if metadata.is_file() {
-                total = total.saturating_add(metadata.len());
-            }
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(format!("could not read {}: {error}", dir.display())),
+            };
+            total = total.saturating_add(child_size(entry.path(), &mut pending)?);
         }
     }
     Ok(Some(total))
+}
+
+pub(super) fn child_size(child: PathBuf, pending: &mut Vec<PathBuf>) -> Result<u64, String> {
+    match fs::symlink_metadata(&child) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(format!("refusing to traverse symlink {}", child.display()))
+        }
+        Ok(metadata) if metadata.is_file() => Ok(metadata.len()),
+        Ok(metadata) => {
+            if metadata.is_dir() {
+                pending.push(child);
+            }
+            Ok(0)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(format!("could not inspect {}: {error}", child.display())),
+    }
 }
 
 pub(crate) fn file_size_if_present(path: &Path) -> Result<Option<u64>, String> {
@@ -63,7 +78,7 @@ pub(crate) fn file_size_if_present(path: &Path) -> Result<Option<u64>, String> {
         }
         Ok(metadata) if metadata.is_file() => Ok(Some(metadata.len())),
         Ok(_) => Err(format!("{} is not a regular file", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("could not inspect {}: {error}", path.display())),
     }
 }

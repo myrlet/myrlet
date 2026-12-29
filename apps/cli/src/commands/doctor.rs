@@ -27,9 +27,11 @@ pub(super) async fn execute<W: Write>(
     json: bool,
     stdout: &mut W,
 ) -> Result<(), CliError> {
-    let (hub_url, hub_check, clock_check) = hub_checks(env).await;
-    let remote_mcp_check = remote_mcp_oauth_check(env).await;
-    let auth_check = auth_check(env).await;
+    let ((hub_url, hub_check, clock_check), remote_mcp_check, auth_check) = tokio::join!(
+        hub_checks(env),
+        remote_mcp_oauth_check(env),
+        auth_check(env)
+    );
     let (home_check, worker_config_check, local_data_check) = local_checks(env);
     let report = DoctorReport::new(
         hub_url,

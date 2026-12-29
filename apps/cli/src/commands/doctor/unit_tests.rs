@@ -133,6 +133,18 @@ fn oidc_discovery_requires_a_matching_issuer_and_valid_jwks_uri() {
 }
 
 #[test]
+fn vanished_child_contributes_no_bytes() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("pruned"), [1, 2, 3])?;
+    let entry = std::fs::read_dir(directory.path())?.next().unwrap()?;
+    std::fs::remove_file(entry.path())?;
+    let mut pending = Vec::new();
+    assert_eq!(super::storage::child_size(entry.path(), &mut pending)?, 0);
+    assert!(pending.is_empty());
+    Ok(())
+}
+
+#[test]
 fn directory_size_sums_nested_files_without_following_symlinks(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
