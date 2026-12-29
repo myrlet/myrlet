@@ -1,4 +1,5 @@
 use super::*;
+use client::HubAdmin;
 
 fn task_record() -> Value {
     json!({
@@ -40,6 +41,36 @@ fn invalid_base_urls_are_rejected() {
         Client::new("ftp://hub.example", "token"),
         Err(ClientError::InvalidUrl(_))
     ));
+}
+
+#[tokio::test]
+async fn admin_credential_revocation_rejects_dot_path_segments_without_requests() {
+    let seen = SeenPaths::default();
+    let app = Router::new()
+        .fallback(
+            |State(seen): State<SeenPaths>, request: axum::extract::Request| async move {
+                seen.0.lock().unwrap().push((
+                    request.method().to_string(),
+                    request.uri().to_string(),
+                    None,
+                ));
+                StatusCode::NO_CONTENT
+            },
+        )
+        .with_state(seen.clone());
+    let admin = HubAdmin::new(&spawn(app).await, "admin-token", None).unwrap();
+
+    for credential_id in [".", ".."] {
+        let error = admin
+            .revoke_credential(credential_id)
+            .await
+            .expect_err("dot path segments must be rejected");
+        assert!(
+            matches!(error, ClientError::InvalidArgument(_)),
+            "{credential_id:?} returned {error:?}"
+        );
+    }
+    assert!(seen.0.lock().unwrap().is_empty());
 }
 
 /// Rejection is shared by every ID route: the value must be one protocol path segment,
