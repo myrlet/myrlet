@@ -6,10 +6,11 @@
 //! safe without losing or replaying a message.
 
 use protocol::{
-    is_inbox_attention, mentions_owner_or_admin, InboxCursor, SpaceId, SpaceMessageCursor,
+    is_inbox_attention, mentions_owner_or_admin, InboxCursor, SpaceId, SpaceMessageCursor, TaskId,
     WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
     MAX_INBOX_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
 };
+use serde::Serialize;
 
 use super::super::super::{scoped_coordinator, store};
 use super::budget::{serialized_match_bytes, ScanBudget, ScanUsage};
@@ -37,22 +38,59 @@ pub(super) struct Scan {
     pub(super) mentions: Vec<WatchChatMention>,
     pub(super) terminals: Vec<WatchTerminal>,
     pub(super) workers: Vec<WatchWorkerEvent>,
+    pub(super) pending_terminals: Vec<TaskId>,
+    pub(super) pending_workers: Vec<WatchWorkerEvent>,
     pub(super) usage: ScanUsage,
 }
 
 impl Scan {
-    pub(super) fn push_terminal(&mut self, terminal: WatchTerminal) -> Result<(), String> {
-        let bytes = serialized_match_bytes(&terminal)?;
+    fn push_match<T: Serialize>(
+        &mut self,
+        item: T,
+        budget: &ScanBudget,
+        insert: impl FnOnce(&mut Self, T),
+    ) -> Result<Option<T>, String> {
+        let bytes = serialized_match_bytes(&item)?;
+        if !self.usage.match_fits(bytes, budget) {
+            return Ok(Some(item));
+        }
         self.usage.record_match(bytes);
-        self.terminals.push(terminal);
-        Ok(())
+        insert(self, item);
+        Ok(None)
     }
 
-    pub(super) fn push_worker(&mut self, worker: WatchWorkerEvent) -> Result<(), String> {
-        let bytes = serialized_match_bytes(&worker)?;
-        self.usage.record_match(bytes);
-        self.workers.push(worker);
-        Ok(())
+    pub(super) fn push_terminal(
+        &mut self,
+        terminal: WatchTerminal,
+        budget: &ScanBudget,
+    ) -> Result<Option<WatchTerminal>, String> {
+        self.push_match(terminal, budget, |scan, terminal| {
+            scan.terminals.push(terminal)
+        })
+    }
+
+    fn push_inbox(
+        &mut self,
+        message: WatchInboxMessage,
+        budget: &ScanBudget,
+    ) -> Result<Option<WatchInboxMessage>, String> {
+        self.push_match(message, budget, |scan, message| scan.messages.push(message))
+    }
+
+    fn push_mention(
+        &mut self,
+        mention: WatchChatMention,
+        budget: &ScanBudget,
+    ) -> Result<Option<WatchChatMention>, String> {
+        self.push_match(mention, budget, |scan, mention| scan.mentions.push(mention))
+    }
+
+    pub(super) fn push_worker(
+        &mut self,
+        worker: WatchWorkerEvent,
+        budget: &ScanBudget,
+    ) -> Result<Option<WatchWorkerEvent>, String> {
+        self.push_match(worker, budget, |scan, worker| scan.workers.push(worker))
     }
 
     pub(super) fn take_decision(&mut self, cursor: Option<String>) -> Option<WatchDecision> {
@@ -110,8 +148,7 @@ impl Scan {
             let position = (message.created_at_ms, message.id.clone());
             if is_inbox_attention(&message) {
                 let item = WatchInboxMessage::from(message);
-                let bytes = serialized_match_bytes(&item)?;
-                if !self.usage.match_fits(bytes, budget) {
+                if self.push_inbox(item, budget)?.is_some() {
                     if let Some(last_processed) = last_processed {
                         self.inbox_resume = Some(last_processed);
                     } else if requested.is_none() {
@@ -119,8 +156,6 @@ impl Scan {
                     }
                     return Ok(SourceStep::Exhausted);
                 }
-                self.usage.record_match(bytes);
-                self.messages.push(item);
             }
             last_processed = Some(position);
         }
@@ -182,8 +217,7 @@ impl Scan {
             let position = (message.created_at_ms, message.id.clone());
             if mentions_owner_or_admin(&message) {
                 let item = WatchChatMention::from(message);
-                let bytes = serialized_match_bytes(&item)?;
-                if !self.usage.match_fits(bytes, budget) {
+                if self.push_mention(item, budget)?.is_some() {
                     if let Some(last_processed) = last_processed {
                         self.before = Some(last_processed);
                     } else if requested.is_none() {
@@ -191,8 +225,6 @@ impl Scan {
                     }
                     return Ok(SourceStep::Exhausted);
                 }
-                self.usage.record_match(bytes);
-                self.mentions.push(item);
             }
             last_processed = Some(position);
         }

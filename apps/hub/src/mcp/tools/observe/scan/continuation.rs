@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use protocol::{is_message_id, SpaceId};
+use protocol::{
+    is_message_id, SpaceId, TaskId, WatchWorkerBaseline, WatchWorkerEvent, WatchWorkerTracker,
+    WorkerId,
+};
 use serde::{Deserialize, Serialize};
 
 use super::source::Scan;
@@ -12,8 +15,8 @@ use super::Position;
 
 /// Maximum opaque continuation cursor size accepted or produced by the Hub.
 const MAX_CONTINUATION_BYTES: usize = 64 * 1024;
-const CONTINUATION_PREFIX: &str = "watch1:";
-const CONTINUATION_VERSION: u8 = 1;
+const CONTINUATION_PREFIX: &str = "watch2:";
+const CONTINUATION_VERSION: u8 = 2;
 
 /// Opaque resume state for a scan that stopped at its budget.
 ///
@@ -37,6 +40,14 @@ pub(super) struct ScanContinuation {
     pub(super) chat_baselines: Vec<(SpaceId, Position)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) spaces: Vec<SpaceId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) failed_baseline: Vec<TaskId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pending_failed: Vec<TaskId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) worker_baselines: Vec<(WorkerId, WatchWorkerBaseline)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pending_workers: Vec<WatchWorkerEvent>,
     #[serde(default)]
     pub(super) index: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,6 +95,30 @@ impl ScanContinuation {
         if self.chat_baselines.iter().any(|(space, (_, id))| {
             !space.is_canonical() || !seen_baselines.insert(space.as_str()) || !is_message_id(id)
         }) {
+            return Err(malformed());
+        }
+        let mut seen_failed = HashSet::new();
+        if self
+            .failed_baseline
+            .iter()
+            .any(|task| !seen_failed.insert(task.as_str()))
+        {
+            return Err(malformed());
+        }
+        let mut seen_pending_failed = HashSet::new();
+        if self
+            .pending_failed
+            .iter()
+            .any(|task| !seen_pending_failed.insert(task.as_str()))
+        {
+            return Err(malformed());
+        }
+        let mut seen_workers = HashSet::new();
+        if self
+            .worker_baselines
+            .iter()
+            .any(|(worker, _)| !seen_workers.insert(worker.as_str()))
+        {
             return Err(malformed());
         }
         if self.index > self.spaces.len() {
@@ -136,6 +171,8 @@ pub(super) fn decode_continuation(raw: &str) -> Result<ScanContinuation, String>
 pub(super) fn build_continuation(
     space: Option<&SpaceId>,
     inbox_baseline: Option<&Position>,
+    failed_baseline: &HashSet<TaskId>,
+    workers: &WatchWorkerTracker,
     chat_baselines: &HashMap<String, Position>,
     scan: &Scan,
 ) -> Result<String, String> {
@@ -144,6 +181,11 @@ pub(super) fn build_continuation(
         .map(|(space, position)| (SpaceId::new(space.clone()), position.clone()))
         .collect();
     baselines.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
+    let mut failed_baseline: Vec<TaskId> = failed_baseline.iter().cloned().collect();
+    failed_baseline.sort();
+    let mut worker_baselines: Vec<(WorkerId, WatchWorkerBaseline)> =
+        workers.baselines().into_iter().collect();
+    worker_baselines.sort_by(|left, right| left.0.cmp(&right.0));
     encode_continuation(&ScanContinuation {
         version: CONTINUATION_VERSION,
         space: space.cloned(),
@@ -153,6 +195,10 @@ pub(super) fn build_continuation(
         inbox_finished: scan.inbox_finished,
         chat_baselines: baselines,
         spaces: scan.spaces.clone(),
+        failed_baseline,
+        pending_failed: scan.pending_terminals.clone(),
+        worker_baselines,
+        pending_workers: scan.pending_workers.clone(),
         index: scan.index,
         before: scan.before.clone(),
         chat_newest: scan.chat_newest.clone(),

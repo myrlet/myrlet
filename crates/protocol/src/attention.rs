@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::chat::{MessageSenderKind, SpaceMessage};
 use crate::id::{SpaceId, TaskId, WorkerId};
@@ -143,7 +143,7 @@ impl From<SpaceMessage> for WatchChatMention {
 }
 
 /// The kind of Worker attention event an attention wait observed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WatchWorkerEventKind {
     Offline,
@@ -160,7 +160,7 @@ impl WatchWorkerEventKind {
 }
 
 /// One Worker connectivity or approval event observed by an attention wait.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchWorkerEvent {
     pub worker_id: WorkerId,
@@ -372,7 +372,8 @@ pub fn mentions_owner_or_admin(message: &SpaceMessage) -> bool {
 }
 
 /// Snapshot of one Worker's connectivity and approval state used for attention diffs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WatchWorkerBaseline {
     pub online: bool,
     pub revoked: bool,
@@ -409,6 +410,20 @@ pub struct WatchWorkerTracker {
 impl WatchWorkerTracker {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The compact connectivity and approval baseline for every known Worker.
+    pub fn baselines(&self) -> HashMap<WorkerId, WatchWorkerBaseline> {
+        self.known.clone()
+    }
+
+    /// Restore an armed baseline captured by a continuation cursor.
+    pub fn restore(
+        &mut self,
+        baselines: impl IntoIterator<Item = (WorkerId, WatchWorkerBaseline)>,
+    ) {
+        self.known = baselines.into_iter().collect();
+        self.armed = true;
     }
 
     /// Establish the initial baseline without emitting events.
