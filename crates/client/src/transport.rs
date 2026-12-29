@@ -57,31 +57,21 @@ pub(crate) async fn send(
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(body);
     }
-    execute(request, |status| (200..300).contains(&status)).await
-}
-
-/// Bound the body before decoding. Error bodies have a smaller budget and a stalled
-/// error body on a long-lived SSE or download request still has a deadline.
-pub(crate) async fn execute(
-    request: reqwest::RequestBuilder,
-    success: impl FnOnce(u16) -> bool,
-) -> Result<bytes::Bytes, ClientError> {
     let response = http_transport::send_with_total_timeout(request, REQUEST_TIMEOUT)
         .await
         .map_err(map_error)?;
-    read_success_body(response, success, RESPONSE_BODY_LIMIT).await
+    read_success_body(response, |status| (200..300).contains(&status)).await
 }
 
 /// Buffer one response body when `success` accepts its status, otherwise decode its error.
 async fn read_success_body(
     response: reqwest::Response,
     success: impl FnOnce(u16) -> bool,
-    limit: usize,
 ) -> Result<bytes::Bytes, ClientError> {
     if !success(response.status().as_u16()) {
         return Err(http_error(response).await);
     }
-    http_transport::read_limited(response, limit)
+    http_transport::read_limited(response, RESPONSE_BODY_LIMIT)
         .await
         .map_err(map_error)
 }
@@ -109,7 +99,7 @@ pub(crate) async fn probe(
         .get(reqwest::header::DATE)
         .and_then(|value| value.to_str().ok())
         .and_then(parse_http_date_ms);
-    let body = read_success_body(response, success, RESPONSE_BODY_LIMIT).await?;
+    let body = read_success_body(response, success).await?;
     let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     Ok(ProbeResponse {
         latency_ms,
@@ -141,7 +131,7 @@ pub(crate) async fn public_probe(
 
 /// Parse one IMF-fixdate `Date` response header (`Sun, 06 Nov 1994 08:49:37 GMT`) into
 /// Unix milliseconds. Returns `None` for any other shape, invalid weekday, or unsafe year.
-pub(crate) fn parse_http_date_ms(raw: &str) -> Option<i64> {
+fn parse_http_date_ms(raw: &str) -> Option<i64> {
     const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let (weekday, rest) = raw.trim().split_once(", ")?;
     let weekday_index = WEEKDAYS.iter().position(|name| *name == weekday)? as i64;
@@ -248,7 +238,7 @@ fn days_since_epoch(year: i64, month: i64, day: i64) -> Option<i64> {
         .checked_sub(719_468)
 }
 
-pub(crate) async fn http_error(response: reqwest::Response) -> ClientError {
+async fn http_error(response: reqwest::Response) -> ClientError {
     let status = response.status().as_u16();
     let body = tokio::time::timeout(
         REQUEST_TIMEOUT,
@@ -316,7 +306,7 @@ where
 }
 
 /// Map the shared transport classification onto the client's public error surface.
-pub(crate) fn map_error(error: TransportError) -> ClientError {
+fn map_error(error: TransportError) -> ClientError {
     match error {
         TransportError::Transport(message) => ClientError::Transport(message),
         other => ClientError::Decode(other.to_string()),

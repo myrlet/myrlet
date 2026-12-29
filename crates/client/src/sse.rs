@@ -5,14 +5,14 @@ use protocol::HubStreamEvent;
 use crate::error::ClientError;
 
 /// Hard cap on buffered unterminated SSE bytes and on one frame's `data` payload.
-pub(crate) const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
+const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
 
 /// One complete SSE event as received on the wire.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SseFrame {
-    pub id: Option<String>,
-    pub event: Option<String>,
-    pub data: String,
+    pub(crate) id: Option<String>,
+    pub(crate) event: Option<String>,
+    pub(crate) data: String,
 }
 
 /// Incremental parser that holds partial lines until the next chunk arrives.
@@ -26,10 +26,6 @@ pub(crate) struct SseParser {
 }
 
 impl SseParser {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     /// The native reader awaits channel capacity between frames from the same chunk.
     pub(crate) fn frames<'a>(
         &'a mut self,
@@ -124,7 +120,7 @@ mod tests {
 
     #[test]
     fn frames_cross_arbitrary_chunk_boundaries() {
-        let mut parser = SseParser::new();
+        let mut parser = SseParser::default();
         let wire = "id: 7\nevent: task.status_changed\ndata: {\"a\":1}\ndata: {\"b\":2}\n\n";
         let mut frames = Vec::new();
         for chunk in wire.as_bytes().chunks(3) {
@@ -140,7 +136,7 @@ mod tests {
 
     #[test]
     fn many_frames_in_one_chunk_are_streamed() {
-        let mut parser = SseParser::new();
+        let mut parser = SseParser::default();
         let mut chunk = String::new();
         for seq in 0..300u64 {
             chunk.push_str(&format!("data: {{\"seq\":{seq}}}\n\n"));
@@ -155,7 +151,7 @@ mod tests {
 
     #[test]
     fn an_unterminated_frame_is_bounded() {
-        let mut parser = SseParser::new();
+        let mut parser = SseParser::default();
         let chunk = vec![b'x'; MAX_FRAME_BYTES + 1];
         let items: Vec<_> = parser.frames(&chunk).collect();
         assert!(matches!(
@@ -166,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_terminated_frame_larger_than_the_cap_is_rejected() {
-        let mut parser = SseParser::new();
+        let mut parser = SseParser::default();
         let mut chunk = b"data: ".to_vec();
         chunk.extend(std::iter::repeat_n(b'a', MAX_FRAME_BYTES));
         chunk.extend_from_slice(b"\n\n");
@@ -179,7 +175,7 @@ mod tests {
 
     #[test]
     fn an_unterminated_data_field_is_bounded_across_chunks() {
-        let mut parser = SseParser::new();
+        let mut parser = SseParser::default();
         let mut first = b"data: ".to_vec();
         first.extend(std::iter::repeat_n(b'a', MAX_FRAME_BYTES - 64));
         first.push(b'\n');

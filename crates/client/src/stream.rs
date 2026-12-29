@@ -25,7 +25,7 @@ impl EventStream {
 pub fn connect(mut response: reqwest::Response) -> EventStream {
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
     tokio::spawn(async move {
-        let mut parser = SseParser::new();
+        let mut parser = SseParser::default();
         loop {
             let chunk = tokio::select! {
                 _ = tx.closed() => return,

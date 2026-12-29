@@ -59,7 +59,7 @@ impl ReportError {
     /// `409 StaleWrite` fences a superseded connection; `401`/`403` is an authentication
     /// refusal. Every other response preserves the stable Hub code, offending field, and
     /// message when the body decodes, and falls back to the HTTP status when it does not.
-    pub(crate) fn from_hub_response(task_id: &str, status: u16, body: &[u8]) -> Self {
+    pub(super) fn from_hub_response(task_id: &str, status: u16, body: &[u8]) -> Self {
         let parsed = serde_json::from_slice::<ErrorResponse>(body).ok();
         if status == 409
             && parsed
