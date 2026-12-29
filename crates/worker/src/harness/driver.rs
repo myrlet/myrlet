@@ -19,7 +19,7 @@ use super::follow::Record;
 use super::state::{Action, Call, Machine, Span, Timer, Written, RESPONSE_BOUND};
 use super::{follow, open, RoundSignal};
 use crate::activity::tail::RoundBoundaryStore;
-use crate::adapter::runner::{ExecutionPhase, ProcessRunner};
+use crate::adapter::runner::{sleep_until, ExecutionPhase, ProcessRunner};
 use crate::harness::control::{ControlMsg, NativeLaunch, Opened};
 use crate::harness::Harness;
 use crate::shim::ControlInput;
@@ -77,25 +77,20 @@ pub(crate) struct Driver {
 }
 
 pub(crate) async fn run(
-    launch: NativeLaunch,
+    mut launch: NativeLaunch,
     mut commands: mpsc::Receiver<ControlMsg>,
     opened: oneshot::Sender<Opened>,
     published: watch::Sender<Option<bool>>,
 ) {
-    let NativeLaunch {
-        harness,
-        task_dir,
-        model,
-        startup_prompt,
-        events_path,
-        start_offset,
-        ..
-    } = &launch;
-    let harness = *harness;
-    let task_dir = task_dir.clone();
-    let model = model.clone();
-    let startup_prompt = startup_prompt.clone();
-    let lines = follow::follow(events_path.clone(), *start_offset, launch.phase.clone());
+    let harness = launch.harness;
+    let task_dir = std::mem::take(&mut launch.task_dir);
+    let model = launch.model.take();
+    let startup_prompt = std::mem::take(&mut launch.startup_prompt);
+    let lines = follow::follow(
+        std::mem::take(&mut launch.events_path),
+        launch.start_offset,
+        launch.phase.clone(),
+    );
     let mut driver = Driver::new(launch, published, lines);
     if let Err(failure) = open_session(
         &mut driver,
@@ -195,21 +190,7 @@ impl Driver {
             let next_timer = self.timers.iter().map(|(at, _)| *at).min();
             tokio::select! {
                 biased;
-                _ = stopped(&mut self.phase) => {
-                    // A short-lived process can write its final result and exit within
-                    // one follower poll. Drain complete records, never infer settlement
-                    // from EOF. A live descendant cannot hold this loop indefinitely.
-                    self.published.send_replace(None);
-                    let drain = async {
-                        while let Some(record) = self.lines.recv().await {
-                            self.on_record(&record).await;
-                        }
-                    };
-                    let _ = tokio::time::timeout(PERSIST_BOUND, drain).await;
-                    let actions = self.machine.exited();
-                    self.perform(actions).await;
-                    return;
-                }
+                _ = stopped(&mut self.phase) => return self.on_stopped().await,
                 record = self.lines.recv(), if !self.blind => match record {
                     Some(record) => self.on_record(&record).await,
                     None => self.on_follower_lost().await,
@@ -221,11 +202,7 @@ impl Driver {
                         drop(message);
                         continue;
                     }
-                    self.next_call += 1;
-                    let call = self.next_call;
-                    self.replies.insert(call, message.reply);
-                    let actions = self.machine.control(call, &message.request);
-                    self.perform(actions).await;
+                    self.on_control(message).await;
                 }
                 () = sleep_until(next_timer), if next_timer.is_some() => {}
             }
@@ -235,6 +212,28 @@ impl Driver {
                 self.fire_timers().await;
             }
         }
+    }
+
+    async fn on_control(&mut self, message: ControlMsg) {
+        self.next_call += 1;
+        let call = self.next_call;
+        self.replies.insert(call, message.reply);
+        let actions = self.machine.control(call, &message.request);
+        self.perform(actions).await;
+    }
+
+    async fn on_stopped(&mut self) {
+        self.published.send_replace(None);
+        // A short-lived process can write its final result and exit within one follower
+        // poll. Bound the drain in case a descendant keeps the stream open.
+        let drain = async {
+            while let Some(record) = self.lines.recv().await {
+                self.on_record(&record).await;
+            }
+        };
+        let _ = tokio::time::timeout(PERSIST_BOUND, drain).await;
+        let actions = self.machine.exited();
+        self.perform(actions).await;
     }
 
     /// The stdout follower ended; no native record can arrive any more.
@@ -248,9 +247,13 @@ impl Driver {
     async fn on_follower_lost(&mut self) {
         tracing::warn!(task = %self.task_id, "native stdout is no longer followed; ending the execution");
         self.blind = true;
+        self.on_control_lost().await;
+        self.terminate();
+    }
+
+    async fn on_control_lost(&mut self) {
         let actions = self.machine.control_lost();
         self.perform(actions).await;
-        self.terminate();
     }
 
     pub(super) async fn on_record(&mut self, record: &Record) {
@@ -264,17 +267,12 @@ impl Driver {
             end: record.end,
         });
         let decoded = self.codec.decode(bytes);
-        let mut reply_lost = false;
         for reply in decoded.replies {
-            // A broken pipe also surfaces as the execution ending; a failed reply means the
-            // native control channel is gone, so the execution is no longer usable.
+            // A failed write closes stdin, so no later reply can be delivered.
             if !self.write(&reply).await {
-                reply_lost = self.stdin.is_none();
+                self.on_control_lost().await;
+                break;
             }
-        }
-        if reply_lost {
-            let actions = self.machine.control_lost();
-            self.perform(actions).await;
         }
         for (op, bytes) in decoded.followups {
             let written = if self.write(&bytes).await {
@@ -339,13 +337,6 @@ pub(super) async fn stopped(phase: &mut watch::Receiver<ExecutionPhase>) {
     let _ = phase
         .wait_for(|phase| *phase != ExecutionPhase::Running)
         .await;
-}
-
-async fn sleep_until(at: Option<Instant>) {
-    match at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
-    }
 }
 
 #[cfg(test)]

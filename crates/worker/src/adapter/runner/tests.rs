@@ -13,6 +13,41 @@ use crate::process_group::{group_alive, probe_identity, Probe, ProcessIdentity};
 use crate::shim::ShimClient;
 
 #[tokio::test]
+async fn finish_retires_the_cancel_handle_but_only_reports_a_proven_exit() {
+    use super::{ExecutionPhase, HandlingEnded, ProcessRunner};
+    use tokio::sync::{mpsc, watch};
+
+    let runner = ProcessRunner::new();
+    let execution_ref = ExecutionRef::new("test-execution");
+    for (ended, expected) in [
+        (false, ExecutionPhase::Unresolved),
+        (true, ExecutionPhase::Ended),
+    ] {
+        let (mut cancel, _confirmed) = runner.register(&execution_ref);
+        let (phase, observed) = watch::channel(ExecutionPhase::Stopping);
+        let (on_exit, mut events) = mpsc::channel(1);
+        let event = HandlingEnded {
+            reason: protocol::RoundEndReason::Terminated,
+            exit_success: None,
+            task_id: TaskId::new("ABCDEFGHJKMNPQRS").unwrap(),
+            execution_ref: execution_ref.clone(),
+        };
+
+        runner.finish(phase, ended, on_exit, event).await;
+
+        assert_eq!(*observed.borrow(), expected);
+        assert_eq!(
+            cancel.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+        assert_eq!(
+            events.recv().await.map(|e| e.execution_ref),
+            ended.then(|| execution_ref.clone())
+        );
+    }
+}
+
+#[tokio::test]
 async fn unrepresentable_timeout_is_rejected_before_direct_or_shim_spawn() {
     let dir = tempfile::tempdir().unwrap();
     let task = TaskId::new("ABCDEFGHJKMNPQRS").unwrap();
