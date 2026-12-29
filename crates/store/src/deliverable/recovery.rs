@@ -310,7 +310,7 @@ pub mod reconcile_artifacts {
 }
 
 pub(super) const PRUNE_ARTIFACTS_SQL: &str = "SELECT task_id, artifact_id FROM task_artifacts \
-     WHERE confirmed_at_ms IS NULL AND created_at_ms <= ?1";
+     WHERE confirmed_at_ms IS NULL AND created_at_ms < ?1";
 
 /// Expire abandoned intents only when no content exists.
 pub fn prune_artifacts(

@@ -672,6 +672,98 @@ async fn prune_expires_idempotency_keys_without_breaking_recent_replays() {
     assert_eq!(rerun.idempotency_keys, 0);
 }
 
+/// Manual prune uses a strict idempotency cutoff: an exact-cutoff key retains its replay,
+/// then expires as soon as its age exceeds the fixed retention period.
+#[tokio::test]
+async fn manual_prune_keeps_idempotency_keys_at_the_exact_cutoff() {
+    let (_dir, _hub_dir, db, store) = file_store();
+    let retention_ms = store::idempotency::RETENTION_MS;
+    let cutoff = PRUNE_NOW - retention_ms;
+
+    let older_definition = definition("manual older");
+    let older = store
+        .create_task(
+            "manual-older".into(),
+            older_definition,
+            store::access::Coordinator::admin(),
+            cutoff - 1,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+    let boundary_definition = definition("manual boundary");
+    let boundary = store
+        .create_task(
+            "manual-boundary".into(),
+            boundary_definition.clone(),
+            store::access::Coordinator::admin(),
+            cutoff,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+    let recent_definition = definition("manual recent");
+    let recent = store
+        .create_task(
+            "manual-recent".into(),
+            recent_definition.clone(),
+            store::access::Coordinator::admin(),
+            PRUNE_NOW,
+        )
+        .await
+        .unwrap()
+        .0
+        .id;
+
+    let first = store.prune(DAY_MS, false, PRUNE_NOW).await.unwrap();
+    assert_eq!(first.files, 0);
+    assert_eq!(first.idempotency_keys, 1);
+    assert!(!idempotency_key_exists(&db, "manual-older"));
+    assert!(idempotency_key_exists(&db, "manual-boundary"));
+    assert!(idempotency_key_exists(&db, "manual-recent"));
+
+    let replayed = store
+        .create_task(
+            "manual-boundary".into(),
+            boundary_definition.clone(),
+            store::access::Coordinator::admin(),
+            PRUNE_NOW + 1,
+        )
+        .await
+        .unwrap();
+    assert!(replayed.2);
+    assert_eq!(replayed.0.id, boundary);
+    let recent_replay = store
+        .create_task(
+            "manual-recent".into(),
+            recent_definition,
+            store::access::Coordinator::admin(),
+            PRUNE_NOW + 1,
+        )
+        .await
+        .unwrap();
+    assert!(recent_replay.2);
+    assert_eq!(recent_replay.0.id, recent);
+    let reused = store
+        .create_task(
+            "manual-older".into(),
+            definition("manual older"),
+            store::access::Coordinator::admin(),
+            PRUNE_NOW + 1,
+        )
+        .await
+        .unwrap();
+    assert!(!reused.2);
+    assert_ne!(reused.0.id, older);
+
+    let second = store.prune(DAY_MS, false, PRUNE_NOW + 1).await.unwrap();
+    assert_eq!(second.idempotency_keys, 1);
+    assert!(!idempotency_key_exists(&db, "manual-boundary"));
+    assert!(idempotency_key_exists(&db, "manual-recent"));
+}
+
 /// WAL checkpointing and VACUUM shrink a file-backed database and report the reclaimed bytes.
 #[tokio::test]
 async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {

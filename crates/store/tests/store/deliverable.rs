@@ -7,6 +7,7 @@ use protocol::{
     ArtifactRegistrationRequest, LinkRegistrationRequest, MAX_ARTIFACTS_PER_TASK,
     MAX_LINKS_PER_TASK,
 };
+use rusqlite::OptionalExtension;
 use store::deliverable::VerifiedArtifact;
 
 fn root(dir: &tempfile::TempDir) -> std::path::PathBuf {
@@ -678,6 +679,121 @@ async fn periodic_retention_reconciles_a_resident_interrupted_publication() {
         )
         .unwrap();
     assert_eq!(confirmed_at, Some(T0 + 10));
+}
+
+/// Periodic retention reconciles matching files first, preserves every confirmed Artifact,
+/// and prunes abandoned intents only once their age exceeds the upload retention cutoff.
+#[tokio::test]
+async fn periodic_retention_enforces_artifact_age_and_preserves_confirmed_rows() {
+    const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+
+    let dir = tempfile::tempdir().unwrap();
+    let hub_dir = dir.path().join("hub");
+    let db = hub_dir.join("hub.sqlite");
+    let root = hub_dir.join("artifacts");
+    let store = HubStore::open(&db).unwrap();
+    let record = claimed_task(&store, "artifact-retention-boundary").await;
+    let now = T0 + 5 * DAY_MS;
+    let cutoff = now - DAY_MS;
+    let bytes = payload();
+
+    let confirmed_path =
+        confirmed_artifact_file(&store, &record, &root, "art_confirmed", &bytes).await;
+    let reconciled_path =
+        confirmed_artifact_file(&store, &record, &root, "art_reconciled", &bytes).await;
+
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other
+        .execute(
+            "UPDATE task_artifacts SET created_at_ms=?1 WHERE artifact_id='art_confirmed'",
+            rusqlite::params![cutoff - 1],
+        )
+        .unwrap();
+    other
+        .execute(
+            "UPDATE task_artifacts SET created_at_ms=?1, confirmed_at_ms=NULL \
+             WHERE artifact_id='art_reconciled'",
+            rusqlite::params![cutoff - 1],
+        )
+        .unwrap();
+    for (artifact_id, created_at_ms) in [
+        ("art_older", cutoff - 1),
+        ("art_boundary", cutoff),
+        ("art_recent", cutoff + 1),
+    ] {
+        other
+            .execute(
+                "INSERT INTO task_artifacts \
+                 (task_id, artifact_id, name, media_type, size_bytes, sha256, created_at_ms) \
+                 VALUES (?1, ?2, 'abandoned.txt', 'text/plain', 0, ?3, ?4)",
+                rusqlite::params![
+                    record.id.as_str(),
+                    artifact_id,
+                    "0".repeat(64),
+                    created_at_ms
+                ],
+            )
+            .unwrap();
+    }
+    drop(other);
+
+    let first = store
+        .prune_retained(0, 0, root.clone(), DAY_MS, now)
+        .await
+        .unwrap();
+    assert_eq!(
+        first.artifacts, 1,
+        "only the strictly older abandoned intent is pruned"
+    );
+
+    let artifact_state = |artifact_id: &str| -> Option<Option<i64>> {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.query_row(
+            "SELECT confirmed_at_ms FROM task_artifacts \
+             WHERE task_id=?1 AND artifact_id=?2",
+            rusqlite::params![record.id.as_str(), artifact_id],
+            |row| row.get::<_, Option<i64>>(0),
+        )
+        .optional()
+        .unwrap()
+    };
+    assert_eq!(artifact_state("art_confirmed"), Some(Some(T0)));
+    assert_eq!(artifact_state("art_reconciled"), Some(Some(now)));
+    assert_eq!(artifact_state("art_older"), None);
+    assert_eq!(artifact_state("art_boundary"), Some(None));
+    assert_eq!(artifact_state("art_recent"), Some(None));
+    assert!(confirmed_path.exists());
+    assert!(reconciled_path.exists());
+
+    for artifact_id in ["art_confirmed", "art_reconciled"] {
+        let artifact = store
+            .read_artifact(root.clone(), record.id.clone(), artifact_id.into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(download_bytes(artifact), bytes);
+    }
+    assert_eq!(
+        store
+            .get_task(record.id.clone())
+            .await
+            .unwrap()
+            .deliverable
+            .artifacts
+            .len(),
+        2
+    );
+
+    let second = store
+        .prune_retained(0, 0, root, DAY_MS, now + 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        second.artifacts, 1,
+        "the exact-cutoff intent expires once its age exceeds retention"
+    );
+    assert_eq!(artifact_state("art_boundary"), None);
+    assert_eq!(artifact_state("art_recent"), Some(None));
 }
 
 fn stage_with_round(
