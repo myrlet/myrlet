@@ -11,10 +11,35 @@
 //! deadline is left honestly unresolved for the same reason; the runtime never infers that an
 //! execution died just because a connection dropped or a timeout elapsed.
 
+use std::fmt;
 use std::time::Duration;
 
 use execution::CANCEL_ACK_BOUND;
 use tokio::time::Instant;
+
+/// Counts observed by one graceful shutdown drain.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ShutdownSummary {
+    pub(super) drained: usize,
+    pub(super) cancelled: usize,
+    pub(super) preserved: usize,
+    pub(super) preserved_shims: usize,
+    pub(super) unresolved: usize,
+}
+
+impl fmt::Display for ShutdownSummary {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "shutdown drain summary: drained={} cancelled={} preserved={} preserved_shims={} unresolved={}",
+            self.drained,
+            self.cancelled,
+            self.preserved,
+            self.preserved_shims,
+            self.unresolved
+        )
+    }
+}
 
 /// The single absolute drain deadline for one shutdown.
 #[derive(Debug, Clone, Copy)]
@@ -76,5 +101,20 @@ mod tests {
         // A 30 s budget waits ~18 s before cancelling, leaving a full 12 s acknowledgement.
         assert!(cancel_at > now + Duration::from_secs(15));
         assert!(cancel_at <= now + Duration::from_secs(19));
+    }
+
+    #[test]
+    fn shutdown_summary_has_stable_verifiable_fields() {
+        let summary = ShutdownSummary {
+            drained: 1,
+            cancelled: 2,
+            preserved: 3,
+            preserved_shims: 2,
+            unresolved: 1,
+        };
+        assert_eq!(
+            summary.to_string(),
+            "shutdown drain summary: drained=1 cancelled=2 preserved=3 preserved_shims=2 unresolved=1"
+        );
     }
 }

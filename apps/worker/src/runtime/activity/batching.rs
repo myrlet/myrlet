@@ -2,6 +2,8 @@
 
 use protocol::{ActivityItem, ActivityUploadRequest, RunRecord};
 
+use super::ObservationLimit;
+
 /// The maximum encoded Activity items one in-memory observation window may hold.
 const ACTIVITY_OBSERVATION_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 
@@ -9,8 +11,12 @@ const ACTIVITY_OBSERVATION_WINDOW_BYTES: usize = 4 * 1024 * 1024;
 const MIN_ITEM_HEADROOM: usize = 4 * 1024;
 
 /// Bound one observation in place. Reject the entire window if it cannot be queued.
-pub(super) fn bound_observation(mut items: Vec<ActivityItem>) -> Option<Vec<ActivityItem>> {
+pub(super) fn bound_observation(
+    mut items: Vec<ActivityItem>,
+) -> Result<Vec<ActivityItem>, ObservationLimit> {
+    let item_count = items.len();
     let mut bytes = 0usize;
+    let mut exceeded = false;
     for item in &mut items {
         let mut size = item_wire_len(item);
         if size > protocol::MAX_REQUEST_BODY_BYTES {
@@ -18,11 +24,16 @@ pub(super) fn bound_observation(mut items: Vec<ActivityItem>) -> Option<Vec<Acti
             size = item_wire_len(item);
         }
         bytes = bytes.saturating_add(size + 1);
-        if bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES {
-            return None;
-        }
+        exceeded |= bytes > ACTIVITY_OBSERVATION_WINDOW_BYTES;
     }
-    Some(items)
+    if exceeded {
+        return Err(ObservationLimit {
+            items: item_count,
+            bytes,
+            limit_bytes: ACTIVITY_OBSERVATION_WINDOW_BYTES,
+        });
+    }
+    Ok(items)
 }
 
 /// Exact encoded size of the whole request with an empty `items` array.

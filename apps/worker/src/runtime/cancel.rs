@@ -15,6 +15,7 @@
 //! cancellation answer, because the Hub never requested one. A later restart's process-identity
 //! probe alone decides the true state.
 
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
@@ -25,7 +26,7 @@ use protocol::{
 
 use super::blocking;
 use super::registry::TaskEntry;
-use super::shutdown::ShutdownBudget;
+use super::shutdown::{ShutdownBudget, ShutdownSummary};
 use super::{RuntimeCore, RuntimeError};
 use tokio::time::Interval;
 use worker_sdk::wss::HubSink;
@@ -225,20 +226,22 @@ impl RuntimeCore {
     /// Once the WSS session is gone the connection token is cleared, so a pending Finish
     /// cannot be posted at all; waiting for `finish_acked` here would stall for the whole
     /// shutdown budget.
-    pub(super) async fn drain(&self) {
+    pub(super) async fn drain(&self) -> ShutdownSummary {
         let budget = ShutdownBudget::new(Duration::from_millis(self.shutdown_timeout_ms()));
         let cancel_at = budget.cancel_at();
-        let mut cancelled = std::collections::HashSet::new();
+        let mut cancelled = HashSet::new();
+        let mut observed = HashSet::new();
         loop {
             // A launch still in flight may yet record an execution, so it is waited for too.
             let launching = self.admissions_in_flight();
-            let pending: Vec<_> = self
-                .running_executions()
+            let running = self.running_executions();
+            observed.extend(running.iter().map(|record| record.task_id.clone()));
+            let pending: Vec<_> = running
                 .into_iter()
                 .filter(|record| !cancelled.contains(&record.task_id))
                 .collect();
             if pending.is_empty() && !launching {
-                return;
+                return self.shutdown_summary(&observed, &cancelled);
             }
             let now = tokio::time::Instant::now();
             if now >= cancel_at || budget.expired() {
@@ -247,13 +250,39 @@ impl RuntimeCore {
                     self.cancel_executions(pending, budget).await;
                 }
                 if !launching || budget.expired() {
-                    return;
+                    return self.shutdown_summary(&observed, &cancelled);
                 }
             }
             tokio::select! {
                 () = tokio::time::sleep(DRAIN_POLL) => {}
                 () = tokio::time::sleep_until(cancel_at), if now < cancel_at => {}
             }
+        }
+    }
+
+    fn shutdown_summary(
+        &self,
+        observed: &HashSet<TaskId>,
+        cancelled: &HashSet<TaskId>,
+    ) -> ShutdownSummary {
+        let active = self.active_execution_records();
+        let unresolved: HashSet<_> = active
+            .iter()
+            .filter(|record| !preserved_on_shutdown(record))
+            .map(|record| record.task_id.clone())
+            .collect();
+        ShutdownSummary {
+            drained: observed.difference(&unresolved).count(),
+            cancelled: cancelled.len(),
+            preserved: active
+                .iter()
+                .filter(|record| preserved_on_shutdown(record))
+                .count(),
+            preserved_shims: active
+                .iter()
+                .filter(|record| preserved_shim(record))
+                .count(),
+            unresolved: unresolved.len(),
         }
     }
 
@@ -295,15 +324,19 @@ impl RuntimeCore {
     /// the local control surface but leaves them (and their shim) running so the next Worker
     /// process can reconnect `shim.sock`.
     fn running_executions(&self) -> Vec<LocalTaskRecord> {
+        self.active_execution_records()
+            .into_iter()
+            .filter(|record| !preserved_on_shutdown(record))
+            .collect()
+    }
+
+    fn active_execution_records(&self) -> Vec<LocalTaskRecord> {
         self.store
             .work_ids()
             .into_iter()
             .filter_map(|id| self.store.get(&id))
             .filter(|record| {
-                record.execution_ref.is_some()
-                    && !record.finish_pending()
-                    && record.occupies_slot()
-                    && !preserved_on_shutdown(record)
+                record.execution_ref.is_some() && !record.finish_pending() && record.occupies_slot()
             })
             .collect()
     }
@@ -319,9 +352,11 @@ impl RuntimeCore {
     }
 }
 
+fn preserved_shim(record: &LocalTaskRecord) -> bool {
+    record.shim_socket.is_some() || record.shim_pid.is_some()
+}
+
 /// Whether a live execution must survive Worker shutdown for restart recovery.
 fn preserved_on_shutdown(record: &LocalTaskRecord) -> bool {
-    record.shim_socket.is_some()
-        || record.shim_pid.is_some()
-        || HarnessKind::for_kind(record.executor_kind).is_some()
+    preserved_shim(record) || HarnessKind::for_kind(record.executor_kind).is_some()
 }

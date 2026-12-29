@@ -39,6 +39,14 @@ pub(crate) struct ActivityUpload {
     pub(crate) checkpoint: Option<ActivityCheckpoint>,
 }
 
+/// The bounded observation window that refused an Activity batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ObservationLimit {
+    pub(crate) items: usize,
+    pub(crate) bytes: usize,
+    pub(crate) limit_bytes: usize,
+}
+
 /// How the Hub settled one bounded Activity upload.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ActivityDisposition {
@@ -80,9 +88,9 @@ impl ActivityTracker {
     }
 
     /// Parse new complete lines, or finalize the stream once handling has ended.
-    pub(crate) fn refresh(&mut self, finish: bool) {
+    pub(crate) fn refresh(&mut self, finish: bool) -> Option<ObservationLimit> {
         if self.abandoned || !self.queue.is_empty() || self.finalized {
-            return;
+            return None;
         }
         let prior = self.tailer.checkpoint();
         let batch = if finish {
@@ -90,21 +98,21 @@ impl ActivityTracker {
         } else {
             self.tailer.poll(&self.events_path)
         };
-        let Some(items) = bound_observation(batch.items) else {
-            // The observation as a whole exceeded the bounded window. Drop it explicitly and
-            // restore the prior parser cursor so no checkpoint can advance past the bytes
-            // whose items were not queued. Activity is observational telemetry; lifecycle,
-            // run-outcome settlement and the raw archive stay independent.
-            self.tailer.rewind_to(prior);
-            self.abandoned = true;
-            tracing::warn!(
-                path = %self.events_path.display(),
-                "Activity observation exceeded the 4 MiB window; refusing further Activity so its checkpoint never skips unqueued bytes"
-            );
-            return;
+        let items = match bound_observation(batch.items) {
+            Ok(items) => items,
+            Err(limit) => {
+                // The observation as a whole exceeded the bounded window. Drop it explicitly
+                // and restore the prior parser cursor so no checkpoint can advance past the
+                // bytes whose items were not queued. Activity is observational telemetry;
+                // lifecycle, run-outcome settlement and the raw archive stay independent.
+                self.tailer.rewind_to(prior);
+                self.abandoned = true;
+                return Some(limit);
+            }
         };
         self.queue = items;
         self.finalized = batch.ended;
+        None
     }
 
     /// The next bounded upload: an ordered queue prefix whose encoded request fits

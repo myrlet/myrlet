@@ -132,7 +132,7 @@ fn an_empty_item_queue_does_not_prove_the_final_payload_was_acknowledged() {
     assert!(tracker.queue.is_empty());
     assert!(!tracker.is_drained());
 
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     assert!(tracker.queue.is_empty());
     assert!(!tracker.is_drained());
 
@@ -211,9 +211,14 @@ fn an_observation_over_the_window_is_dropped_without_advancing_the_checkpoint() 
     );
     let before = tracker.tailer.checkpoint();
 
-    tracker.refresh(false);
+    let limit = tracker
+        .refresh(false)
+        .expect("the observation exceeds the window");
 
     assert!(tracker.abandoned);
+    assert_eq!(limit.items, 40_000);
+    assert!(limit.bytes > limit.limit_bytes);
+    assert_eq!(limit.limit_bytes, 4 * 1024 * 1024);
     assert!(
         tracker.queue.is_empty(),
         "the oversized observation is dropped as a whole"
@@ -225,7 +230,7 @@ fn an_observation_over_the_window_is_dropped_without_advancing_the_checkpoint() 
     );
     assert!(tracker.take_batch(None, 1024).is_none());
     assert!(tracker.is_drained());
-    tracker.refresh(true);
+    let _ = tracker.refresh(true);
     assert_eq!(tracker.tailer.checkpoint(), before);
 }
 
