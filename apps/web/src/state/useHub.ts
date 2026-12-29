@@ -220,6 +220,7 @@ export function useHub() {
   }, [applySnapshot, bumpRefreshAll, clearRetry, loadSettings, resetViewState, scheduleRefresh, streamOpenRef, subscribe]);
 
   const showSignIn = useCallback(() => {
+    setError(null);
     setRestoring(false);
     setRestoreFailed(false);
   }, []);
@@ -336,6 +337,8 @@ export function useHub() {
     capabilities,
     spaces: spaceState.spaces,
     spacesError: spaceState.error,
+    spacesLoading: spaceState.loading,
+    reloadSpaces: spaceState.reload,
     settings,
     settingsError,
     /** Authoritative Admin authority; never infer it from `session != null`. */

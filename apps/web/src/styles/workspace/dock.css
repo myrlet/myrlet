@@ -2,7 +2,6 @@
 .atlas-cluster-row.atlas-pill,
 .history-ledger-toggle,
 .signal-strip.attention,
-.workspace-notices,
 .digest {
   position: absolute;
   pointer-events: auto;
@@ -24,21 +23,45 @@
 .atlas-board:has(.atlas-minimap) .atlas-stage { margin: 0; width: 100%; }
 .atlas-minimap { border-color: var(--border-default); border-radius: var(--radius-xl); box-shadow: var(--dock-shadow); }
 
-.workspace-notices {
+/* Keep passive updates out of the stage's layout and pointer path. Stack
+   simultaneous failures below the bar rather than covering recovery controls. */
+.workspace-notice-stack {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-chrome);
+  padding-top: var(--dock-clear);
+  pointer-events: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.workspace-notices, .workspace-logout-error {
+  flex: none;
+  display: flex;
+  align-items: center;
   justify-content: center;
-  gap: var(--space-1) var(--space-5);
-  padding: var(--space-1) var(--space-2);
-  border-top: 1px solid var(--status-pending-border);
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  max-width: calc(100% - var(--dock-left) - var(--dock-right));
+  font-size: var(--type-fact);
+  line-height: 1.5;
+}
+.workspace-notices:empty { display: none; }
+.workspace-notices {
+  padding-inline: var(--space-2);
+  border: 1px solid var(--status-pending-border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: var(--status-pending-bg);
   color: var(--status-pending-fg);
-  font-size: var(--text-xs);
 }
-.workspace-notices > span { display: flex; align-items: center; gap: var(--space-1); }
-.workspace-notices svg { flex: none; }
+.workspace-notices > span { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 var(--space-2); }
+.workspace-health > span:first-of-type { font-weight: 600; }
+.workspace-catalog-error { padding-block: var(--space-1); }
+.workspace-notices button, .workspace-logout-error { pointer-events: auto; }
+.workspace-logout-error { margin-top: var(--space-2); }
+.workspace-logout-error-text { flex: 1 1 34ch; overflow-wrap: anywhere; }
 
-.workspace-notices,
 .signal-strip.attention,
 .digest {
   top: calc(var(--dock-clear) + var(--space-3));
@@ -50,6 +73,9 @@
   height: auto;
   min-height: var(--control-default);
 }
+
+.workspace-notices:not(:empty) ~ .signal-strip.attention,
+.workspace-logout-error ~ .signal-strip.attention { position: static; transform: none; }
 
 .timeline-tools,
 .signal-strip { display: flex; gap: var(--space-2); align-items: center; min-height: 30px; }

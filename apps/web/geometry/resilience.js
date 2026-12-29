@@ -6,7 +6,7 @@ await flow('restore', 'connecting timeout signIn', async check => {
     () => !!document.querySelector('.session-restoring[role=status]'), 'no initial status');
   await page.waitForFunction(() => !!document.querySelector('.session-restoring[role=alert]'), null, { timeout: 15000 });
   await check('timeout', { shell, panel: '.session-restoring-card', hit: '.session-restoring-actions button', text: '.session-restoring-sub' },
-    () => document.querySelector('.session-restoring-title').innerText.includes('Could not reach'), 'restore did not time out');
+    () => document.querySelector('.session-restoring-title').innerText.includes('Could not restore the Hub session'), 'restore did not time out');
   await text('Retry');
   await ready('.auth-shell');
   await check('signIn', { shell: '.auth-shell', panel: '.auth-card', hit: '#auth-web-credential' },
@@ -16,7 +16,7 @@ await flow('restore', 'connecting timeout signIn', async check => {
 await flow('empty', 'tasks fleet inbox chat', async check => {
   await load('empty');
   await check('tasks', { panel: '.atlas-empty', hit: button('Inbox'), text: '.atlas-empty span' },
-    () => document.querySelector('.atlas-empty').innerText.includes('No Tasks in this Space'), 'missing Task guidance');
+    () => document.querySelector('.atlas-empty').innerText.includes('No Tasks in any Space'), 'missing Task guidance');
   await key('2');
   await ready('.worker-fleet-empty');
   await check('fleet', { panel: '.worker-fleet-empty', hit: '.worker-fleet-empty button', text: '.worker-fleet-empty p' },

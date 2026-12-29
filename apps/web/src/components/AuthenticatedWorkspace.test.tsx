@@ -90,7 +90,7 @@ function Harness({
     workerRevision: 0,
     archiveRevision: 0,
     accessRevision: 0,
-    snapshot: null,
+    snapshot: { tasks, workers, totalTasks: tasks.length, tasksTruncated: false, generatedAtMs: 1 },
     tasks,
     workers,
     spaces: [{ id: "general", name: "General", createdAtMs: 1, updatedAtMs: 1 }],
@@ -347,7 +347,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     const option = within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Finished/ });
     expect(within(option).getByText("1")).toBeTruthy();
     fireEvent.click(option);
-    expect(screen.queryByText("No Tasks match the current filters")).toBeNull();
+    expect(screen.queryByText("No loaded Tasks match the current filters")).toBeNull();
     expect(screen.getByText("Linked item")).toBeTruthy();
   });
 
@@ -450,6 +450,17 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect((document.body.textContent?.match(/offline/gi) ?? [])).toHaveLength(1);
   });
 
+  it("distinguishes a selected empty Space from the entire Hub and clears the saved narrowing", async () => {
+    window.localStorage.setItem("myrlet.lastSpace", "general");
+    render(<Harness calls={[]} tasks={[]} />);
+    await screen.findByText("No Tasks in this Space");
+    fireEvent.click(screen.getByRole("button", { name: "View all Tasks" }));
+    expect(screen.getByText("No Tasks in any Space")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "View all Tasks" })).toBeNull();
+    expect(window.localStorage.getItem("myrlet.lastSpace")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("main", { name: "Workspace" }));
+  });
+
   it("explains an empty Active scope and returns directly to the finished Tasks in All", async () => {
     render(<Harness calls={[]} tasks={[ENDED]} />);
 
@@ -462,7 +473,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     /* All three assertions run: no early `return waitFor(...)`, whose trailing
        `expect`s would settle after the test already resolved. */
     await waitFor(() => {
-      expect(screen.getByText("No Tasks match the current filters")).toBeTruthy();
+      expect(screen.getByText("No loaded Tasks match the current filters")).toBeTruthy();
       expect(screen.queryByText("No Tasks in this Space")).toBeNull();
     });
 
@@ -476,7 +487,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       within(perspectiveGroup()).getByRole("button", { name: "All" }).getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
-      screen.getByText(/All quiet — no active tasks or dependency graphs/i),
+      screen.getByText("No Tasks on the canvas"),
     ).toBeTruthy();
     expect(
       screen.getByRole("button", { name: /^History 1 finished/i }).getAttribute("aria-expanded"),

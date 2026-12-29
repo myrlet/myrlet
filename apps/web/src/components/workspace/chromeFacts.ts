@@ -15,9 +15,9 @@ export const FINDER_SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘
 
 export const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
   connected: "Hub live",
-  connecting: "Connecting…",
-  reconnecting: "Reconnecting…",
-  disconnected: "Disconnected",
+  connecting: "Connecting to Hub…",
+  reconnecting: "Hub reconnecting…",
+  disconnected: "Hub disconnected",
 };
 
 /** Projection order is the tab order; Arrow keys wrap at each end. */

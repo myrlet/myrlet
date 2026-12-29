@@ -10,6 +10,16 @@ import { SpacePicker } from "./SpacePicker";
 
 afterEach(cleanup);
 
+it("does not mark All Tasks selected when no Space is selected", () => {
+  const select = vi.fn();
+  render(<SpacePicker spaces={[]} currentSpace={null} totalTaskCount={0} onSelectSpace={select} />);
+  fireEvent.click(screen.getByRole("button", { name: "Space: none. Choose Space" }));
+  const all = screen.getByRole("menuitemradio", { name: /All Tasks/ });
+  expect(all.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(all);
+  expect(select).toHaveBeenCalledWith(ALL_TASKS, expect.anything());
+});
+
 it("closes the Space menu immediately on selection, including the current space", () => {
   const select = vi.fn();
   render(

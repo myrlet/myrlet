@@ -211,6 +211,17 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.restoreFailed).toBe(false);
   });
 
+  it("does not carry a restore failure into a new sign-in attempt", async () => {
+    control.snapshot.mockRejectedValueOnce(new Error("Snapshot unavailable"));
+    const { result } = renderHook(() => useHub());
+    await act(async () => {});
+    expect(result.current.restoreFailed).toBe(true);
+    act(() => result.current.showSignIn());
+    expect(result.current.restoreFailed).toBe(false);
+    expect(result.current.error).toBeNull();
+    expect(result.current.session).toBeNull();
+  });
+
   it("keeps the replacement session when an old capability write returns 401", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
@@ -265,6 +276,12 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.session).not.toBeNull();
     expect(result.current.spaces).toBeNull();
     expect(result.current.spacesError).toContain("catalog temporarily unavailable");
+    const previous = result.current.snapshot;
+    await act(() => result.current.reloadSpaces());
+    expect(result.current.spacesError).toBeNull();
+    expect(result.current.spaces).not.toBeNull();
+    expect(result.current.snapshot).toBe(previous);
+    expect(control.spaces).toHaveBeenCalledTimes(2);
   });
 
   it("loads the Space catalog after login and reloads it on a stream resync", async () => {

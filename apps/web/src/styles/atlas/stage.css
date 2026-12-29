@@ -46,7 +46,19 @@
 /* The empty board is the stage's only in-flow child, so it takes the whole
    visible canvas: its icon and copy centre on the stage instead of sitting at
    the left edge of a content-width flex item. */
-.atlas-empty { flex: 1 1 auto; min-width: 0; }
+.atlas-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding-block: var(--dock-clear) var(--space-3);
+  cursor: default;
+}
+/* Keep the recovery button still when a stale snapshot hides the illustration. */
+.atlas-empty-mark { height: 98px; min-height: 0; }
+.atlas-empty-mark svg { height: 100%; }
+.atlas-empty-mark, .atlas-empty > svg { color: var(--text-muted); }
+.atlas-empty > span { flex: none; }
+.atlas-empty code { font-family: var(--font-mono); line-height: 1; user-select: text; }
 
 .atlas-world {
   /* AtlasCanvas supplies the live scale inline. */

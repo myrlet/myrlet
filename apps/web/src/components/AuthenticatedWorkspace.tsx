@@ -1,9 +1,10 @@
 import "../styles/workspace-shell.css";
-import { Button } from "../shared/ui/Button";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
 import { useSpaceFeed } from "../state/useSpaceFeed";
+import { AtlasEmptyScope } from "./atlas/AtlasChrome";
+import { WorkspaceNotices } from "./workspace/WorkspaceNotices";
 import { DispatchNotices } from "./workspace/DispatchNotices";
 import { ALL_TASKS } from "../model/taskSpaces";
 import { TaskCardFactsProvider } from "../state/TaskCardFacts";
@@ -125,6 +126,16 @@ export function AuthenticatedWorkspace({
   }, [scopeOpen, drawerSpace, currentSpace]);
   const feed = useSpaceFeed(hub.clientRef.current, drawerSpace, connection === "connected", hub.inboxRevision, chatOpen);
   const inspect = useCallback((id: string) => navigation.open(id, projection === "workers" ? "By Worker" : "Topology"), [navigation.open, projection]);
+  const selectSpace = (space: string) => {
+    try {
+      if (space !== ALL_TASKS) window.localStorage.setItem(LAST_SPACE_KEY, space);
+      else window.localStorage.removeItem(LAST_SPACE_KEY);
+    } catch {
+      // Storage is best-effort.
+    }
+    if (source) closeSurface();
+    changeSpace(space);
+  };
   const locate = (id: string) => {
     clearStatuses();
     setPerspective("all");
@@ -249,7 +260,6 @@ export function AuthenticatedWorkspace({
               canManageSecurity={canWrite}
               readOnly={readOnly}
               connection={hub.connection}
-              onReconnect={() => void hub.refreshSnapshot()}
               workers={workers}
               theme={theme}
               onChangeTheme={onChangeTheme}
@@ -283,62 +293,48 @@ export function AuthenticatedWorkspace({
               totalTaskCount={allTasksCount}
               matchingCount={projection === "workers" ? undefined : model.visibleTasks.length}
               tasksTruncated={hub.snapshot?.tasksTruncated}
-              onSelectSpace={space => {
-                try {
-                  if (space && space !== ALL_TASKS) window.localStorage.setItem(LAST_SPACE_KEY, space);
-                  else window.localStorage.removeItem(LAST_SPACE_KEY);
-                } catch {
-                  // Storage is best-effort.
-                }
-                if (source) closeSurface();
-                changeSpace(space);
-              }}
-              spacesError={hub.spacesError}
+              onSelectSpace={selectSpace}
               onSelectProjection={selectProjection}
             />
 
-            {hub.logoutError === null ? null : (
-              <div className="alert alert-error workspace-logout-error" role="alert">
-                <span className="workspace-logout-error-text">{hub.logoutError}</span>
-                <Button
-                  size="sm"
-                  onClick={() => void hub.logout()}
-                  disabled={hub.logoutPending}
-                >
-                  Retry sign-out
-                </Button>
-                <Button size="sm" variant="ghost" onClick={hub.clearLogoutError}>
-                  Dismiss
-                </Button>
-              </div>
-            )}
-
-            <DispatchNotices
-              connected={connection === "connected"}
-              showAttention={projection === "topology" && surface !== "documents" && !historyOpen}
-            />
+            <div className="workspace-notice-stack">
+              <WorkspaceNotices hub={hub} />
+              <DispatchNotices
+                connected={connection === "connected"}
+                showAttention={projection === "topology" && surface !== "documents" && !historyOpen}
+              />
+            </div>
           </div>
           <main id="workspace-content" ref={stage} tabIndex={-1} className="workspace-stage" aria-label="Workspace">
             {/* Keep the drawer's inert target stable when switching Spaces. */}
             <div className="workspace-split" data-view="board" data-projection={projection}
               inert={(surface === "documents" && documentsFullscreen) || undefined}>
               <div className="workspace-task-surface">
-                {/* Local camera, minimap search, staging and cursor belong to one Space. */}
-                <WorkspaceViewStack
-                  key={currentSpace}
-                  history={history}
-                  historyOpen={historyOpen}
-                  onHistoryOpenChange={setHistoryOpen}
-                  previewTask={surface === "inbox" ? previewTask : null}
-                  model={model}
-                  reading={reading}
-                  openTask={openTask}
-                  clearSelection={clearSelection}
-                  workspaceRef={workspaceRef}
-                  atlasRef={atlasRef}
-                  listTriggerRef={listTriggerRef}
-                  relationTasks={tasks}
-                />
+                <AtlasEmptyScope value={{
+                  currentSpace, snapshot: hub.snapshot, connected: connection === "connected",
+                  catalogReady: hub.spaces !== null && !hub.spacesError,
+                  showAllSpaces: () => {
+                    stage.current?.focus({ preventScroll: true });
+                    selectSpace(ALL_TASKS);
+                  },
+                }}>
+                  {/* Local camera, minimap search, staging and cursor belong to one Space. */}
+                  <WorkspaceViewStack
+                    key={currentSpace}
+                    history={history}
+                    historyOpen={historyOpen}
+                    onHistoryOpenChange={setHistoryOpen}
+                    previewTask={surface === "inbox" ? previewTask : null}
+                    model={model}
+                    reading={reading}
+                    openTask={openTask}
+                    clearSelection={clearSelection}
+                    workspaceRef={workspaceRef}
+                    atlasRef={atlasRef}
+                    listTriggerRef={listTriggerRef}
+                    relationTasks={tasks}
+                  />
+                </AtlasEmptyScope>
               </div>
             </div>
             <Suspense fallback={loading}>

@@ -13,7 +13,6 @@ import "../styles/auth-gate.css";
  */
 
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
 import { AlertCircle, Eye, EyeOff } from "lucide-react";
 
 import { rememberLoginRoute, restoreLoginRoute } from "../state/sessionHelpers";
@@ -48,23 +47,15 @@ export function AuthGate(props: AuthGateProps) {
 
   const visibleError = signInError ?? error;
   const [revealed, setRevealed] = useState(false);
-  const toggleToken = (event: FormEvent<HTMLButtonElement>): void => {
-    event.preventDefault();
-    setRevealed((current) => !current);
-  };
 
   return (
     <div className="auth-shell">
       <header className="auth-topbar">
         <span className="auth-brand">
-          <BrandMark size={22} />
+          <BrandMark size={24} />
           <span className="brand-name">Myrlet</span>
         </span>
         <span className="header-spacer" />
-        <span className="connection-pill" data-state="disconnected">
-          <span className="connection-dot" aria-hidden="true" />
-          <span>Signed out</span>
-        </span>
         <div className="theme-segment" role="group" aria-label="Appearance">
           {THEMES.map((option) => (
             <button
@@ -75,7 +66,7 @@ export function AuthGate(props: AuthGateProps) {
               aria-pressed={theme === option.id}
               onClick={() => onChangeTheme(option.id)}
             >
-              {option.label}
+              <span className="control-content">{option.label}</span>
             </button>
           ))}
         </div>
@@ -92,6 +83,12 @@ export function AuthGate(props: AuthGateProps) {
             onSubmit={rememberLoginRoute}
             encType="application/x-www-form-urlencoded"
           >
+            {visibleError && (
+              <div id="auth-error" className="auth-error" role="alert">
+                <AlertCircle size={16} aria-hidden="true" />
+                <span>{visibleError}</span>
+              </div>
+            )}
             <div className="field">
               <label className="field-label" htmlFor="auth-web-credential">
                 Web Admin Token or passphrase
@@ -106,29 +103,25 @@ export function AuthGate(props: AuthGateProps) {
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
+                  aria-invalid={signInError ? true : undefined}
+                  aria-describedby={visibleError ? "auth-error" : undefined}
                   required
                   autoFocus
                 />
                 <IconButton
-                  onClick={toggleToken}
+                  onMouseDown={event => event.preventDefault()}
+                  onClick={() => setRevealed(current => !current)}
                   label={revealed ? "Hide Web login credential" : "Show Web login credential"}
                   aria-pressed={revealed}
                 >
                   {revealed ? (
-                    <EyeOff size={14} aria-hidden="true" />
+                    <EyeOff size={16} aria-hidden="true" />
                   ) : (
-                    <Eye size={14} aria-hidden="true" />
+                    <Eye size={16} aria-hidden="true" />
                   )}
                 </IconButton>
               </div>
             </div>
-
-            {visibleError ? (
-              <div className="alert alert-error" role="alert">
-                <AlertCircle size={14} aria-hidden="true" />
-                <span>{visibleError}</span>
-              </div>
-            ) : null}
 
             <Button type="submit" variant="primary" className="button-block">
               Sign in

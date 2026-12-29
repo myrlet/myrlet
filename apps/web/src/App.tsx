@@ -41,19 +41,18 @@ export default function App() {
         <main className="session-restoring" role="alert">
           <div className="session-restoring-card">
             <BrandMark size={28} />
-            <p className="session-restoring-title">Could not reach the Hub</p>
+            <h1 className="session-restoring-title">Could not restore the Hub session</h1>
             <p className="session-restoring-sub">
               {hub.error ?? "The Hub could not be reached. Check that it is running and retry."}
             </p>
             <div className="session-restoring-actions">
               <Button
-                size="sm" variant="primary"
+                variant="primary"
                 onClick={() => void hub.restore()}
               >
                 Retry
               </Button>
               <Button
-                size="sm"
                 onClick={hub.showSignIn}
               >
                 Sign in instead
