@@ -9,7 +9,7 @@ async function act(action, selector) {
 const click = selector => act('click', selector);
 const btn = name => click(button(name));
 const text = name => click(`text="${name}"`);
-const card = id => compact ? `[data-task-id="${id}"] .atlas-compact-select` : `.atlas-node[data-task-id="${id}"]`;
+const card = id => compact ? `[data-task-id="${id}"] .atlas-compact-select` : `.atlas-node[data-task-id="${id}"] .triage-open`;
 const stage = compact ? '.atlas-compact-list' : '.atlas-stage';
 const close = button('Close workbench');
 const selected = '.activity-wf-row[aria-selected=true]';

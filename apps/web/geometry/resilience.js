@@ -46,7 +46,7 @@ await flow('access', 'offline readOnly restricted retry loaded', async check => 
   await click('.inbox-row');
   await ready('.inbox-content');
   await check('readOnly', { panel: '.inbox-content', hit: close },
-    () => !document.querySelector('.inbox-decision-form, button[aria-label="Mark as read"]:enabled'), 'write action available in read-only mode');
+    () => !document.querySelector('.inbox-decision-form, .inbox-quick-read:enabled'), 'write action available in read-only mode');
   await load('restricted');
   await openSpaceChat();
   await ready('.chat-message');

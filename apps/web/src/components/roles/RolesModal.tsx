@@ -7,7 +7,7 @@ import { describeHubError } from "../../api/errors";
 import { HubApiError } from "../../api/http";
 import { formatCompactDateTime } from "../../format";
 import { MasterDetail } from "../../shared/ui/PanelLayout";
-import { SettingsDialog, PropertyList } from "../../shared/ui/SettingsDialog";
+import { SettingsDialog, PropertyList, revealSettingsSelection } from "../../shared/ui/SettingsDialog";
 import { CommandBlock } from "../CommandBlock";
 
 export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, onCopyText, onInspectPrompts }: {
@@ -62,6 +62,7 @@ export function RolesModal({ initialRole, clientRef, returnFocusRef, onClose, on
                   <li key={role.name}>
                     <button
                       type="button"
+                      ref={active ? revealSettingsSelection : undefined}
                       className="flex flex-col gap-1"
                       aria-pressed={active}
                       onClick={() => selectRole(role.name)}

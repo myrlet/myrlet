@@ -20,8 +20,8 @@ export interface SettingsWorkbenchNavValue {
 
 export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavValue | null>(null);
 
-// Each section mounts a new navigation strip. Reveal its selection without moving focus.
-function revealSection(node: HTMLButtonElement | null) {
+// Sections and their entity lists remount on handoff. Reveal the selection without moving focus.
+export function revealSettingsSelection(node: HTMLButtonElement | null) {
   node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
@@ -116,7 +116,7 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
                 {items.map((item) => (
                   <button
                     key={item.id}
-                    ref={nav.activeId === item.id ? revealSection : undefined}
+                    ref={nav.activeId === item.id ? revealSettingsSelection : undefined}
                     type="button"
                     className="settings-workbench-nav-item"
                     aria-current={nav.activeId === item.id ? "page" : undefined}

@@ -55,6 +55,7 @@
 }
 
 .inbox-row:hover { background: var(--bg-hover); }
+.inbox-row:hover .inbox-byline { color: var(--text-secondary); }
 .inbox-row:focus-visible, .inbox-triage button:focus-visible, .inbox-task-scope button:focus-visible { outline-offset: -2px; }
 .inbox-row[data-unread] .inbox-byline::before {
   content: "";
@@ -92,6 +93,7 @@
   font-size: var(--type-fact);
 }
 .inbox-expand, .inbox-quick-read:hover { color: var(--accent); }
+.inbox-expand:hover { text-decoration: underline; }
 .inbox-quick-read[aria-disabled] { cursor: default; color: var(--text-muted); }
 .inbox-content { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 var(--space-3) var(--space-2); }
 .inbox-content .result-markdown > :first-child { margin-top: 0; }
@@ -114,7 +116,7 @@
   overflow-wrap: anywhere;
 }
 .inbox-task > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-task svg { display: inline; vertical-align: text-bottom; }
+.inbox-task svg { flex: none; margin-inline-start: var(--space-1); }
 .inbox-task:hover { color: var(--accent); }
 .inbox-source .icon-button { width: var(--workbench-control-min); height: var(--workbench-control-min); }
 .inbox-details { width: min(296px, calc(100vw - 24px)); overflow-wrap: anywhere; font-size: var(--type-fact); }

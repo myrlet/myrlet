@@ -60,7 +60,7 @@
 }
 .docs-pane .hub-empty-hint .docs-diff { flex: none; padding: 0; overflow: visible; }
 .docs-pane .hub-empty-hint > div { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.docs-pane .docs-reader:focus-visible { outline-offset: -2px; }
+.docs-pane :is(.docs-reader, .docs-diff, .docs-rail button):focus-visible { outline-offset: -2px; }
 @container reader (max-width: 600px) {
   .docs-space, .docs-back span { display: none; }
   .docs-pane .bench-bar { gap: var(--space-2); padding-inline: var(--space-2); }
@@ -70,7 +70,7 @@
 @container reader (max-width: 380px) {
   .docs-pane .bench-actions .bench-close { display: none; }
 }
-.docs-pane .drawer-tools { padding-block: 0; border-bottom: 1px solid var(--border-subtle); }
+.docs-pane .drawer-tools { padding-block: var(--space-1); border-bottom: 1px solid var(--border-subtle); }
 .docs-pane .drawer-tools button { height: auto; min-height: var(--workbench-row-min); min-width: var(--workbench-control-min); }
 .docs-meta, .docs-footer { font-variant-numeric: tabular-nums; }
 .docs-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); min-width: 0; flex: 1 1 12rem; line-height: 1.5; }

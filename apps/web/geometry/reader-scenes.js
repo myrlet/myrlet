@@ -55,7 +55,7 @@ await flow('micro', 'escapeReset searchReset clearQuery escLayers copyDenied cop
     'wrong payload or missing success notice');
   await key('Escape');
   await gone('.task-workbench');
-  await check('returnCurrent', { panel: stage, hit: card('job0'), focus: compact ? card('job0') : `${card('job0')} .triage-open` });
+  await check('returnCurrent', { panel: stage, hit: card('job0'), focus: card('job0') });
   await click(card('job0'));
   await click(overviewTab);
   await ready('.bench-result .bench-copy');
@@ -152,6 +152,8 @@ await flow('long', 'groupTitle toolName resultTable rawJson longChat boardScroll
   await openBoardMemory();
   await ready('.docs-reader table');
   await check('boardScroll', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back')] }, () => {
+    const pane = document.querySelector('.docs-pane');
+    if (pane.scrollHeight > pane.clientHeight + 1) return false;
     const scroll = document.querySelector('.docs-reader .result-table-scroll');
     if (innerWidth <= 768 && !(window.documentEntryWidth <= innerWidth + 1 && Math.abs(window.documentEntryLeft) <= 1)) return false;
     const wide = document.querySelector('.docs-reader .result-wide-table').parentElement;

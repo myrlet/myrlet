@@ -224,7 +224,7 @@
     .workspace-stage > .workspace-drawer { opacity: 0; }
     /* A full-width drawer has no horizontal room to enter without enlarging the stage. */
     @media (width > 768px) {
-      .workspace-stage > .workspace-drawer { transform: translateX(var(--space-3)); }
+      .workspace-stage > .workspace-drawer:not(.chat-ledger) { transform: translateX(var(--space-3)); }
       .workspace-stage > .workspace-drawer[data-left] { transform: translateX(calc(-1 * var(--space-3))); }
     }
     .history-ledger-drawer[data-open="true"] { opacity: 0; transform: translateY(6px); }
