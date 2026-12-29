@@ -11,7 +11,7 @@ export interface ReadingSession {
 
 type SettingsTarget = { targetKey?: string; returnRole?: string };
 
-type Overlay = "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "webhooks" | "shortcuts";
+type Overlay = "metrics" | "inbox" | "chat" | "documents" | "roles" | "schedules" | "list" | "prompts" | "capabilities" | "spaces" | "adminAccess" | "webhooks" | "shortcuts";
 type Surface =
   | { kind: "inbox"; taskId?: string; messageId?: string }
   | { kind: "chat" | "documents"; source?: { id: string; spaceId: string | null; term: string } }
