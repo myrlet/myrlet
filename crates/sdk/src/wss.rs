@@ -1,10 +1,12 @@
 //! Authenticated outbound WSS transport to Hub: verified TLS, bearer upgrade request,
 //! and bounded Worker frame encode/decode helpers.
 
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
@@ -19,7 +21,7 @@ use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{client_async_with_config, WebSocketStream};
 use tracing::instrument::WithSubscriber;
 use url::{Host, Url};
@@ -197,32 +199,34 @@ fn redact_credential(credential: &str, message: &str) -> String {
     }
 }
 
-/// Serialize one envelope, enforcing the frame cap.
-fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message, WssError> {
-    let text = serde_json::to_string(envelope).map_err(WssError::Encode)?;
+fn check_frame_size(text: &str) -> Result<(), WssError> {
     if text.len() > MAX_WS_FRAME_BYTES {
         return Err(WssError::FrameTooLarge(text.len()));
     }
+    Ok(())
+}
+
+fn encode<T: Serialize>(envelope: &WorkerWireEnvelope<T>) -> Result<Message, WssError> {
+    let text = serde_json::to_string(envelope).map_err(WssError::Encode)?;
+    check_frame_size(&text)?;
     Ok(Message::Text(text))
 }
 
-/// Decode one inbound frame; control frames and non-JSON message forms yield `None`.
-///
-/// V1 carries every frame as a JSON document in a **text** message; binary is not a frame
-/// form in the contract. Ignoring binary here matches the Hub, which also ignores non-text
-/// messages instead of treating them as envelopes.
-fn decode(message: Message) -> Result<Option<WorkerWireEnvelope<Value>>, WssError> {
-    let text = match message {
-        Message::Text(text) => text,
-        Message::Binary(_) => return Ok(None),
-        _ => return Ok(None),
-    };
-    if text.len() > MAX_WS_FRAME_BYTES {
-        return Err(WssError::FrameTooLarge(text.len()));
-    }
-    let envelope: WorkerWireEnvelope<Value> =
-        serde_json::from_str(&text).map_err(WssError::Decode)?;
-    Ok(Some(envelope))
+fn decode(text: &str) -> Result<WorkerWireEnvelope<Value>, WssError> {
+    check_frame_size(text)?;
+    serde_json::from_str(text).map_err(WssError::Decode)
+}
+
+/// Keep raw payloads out of traces for the entire write, including the final flush.
+async fn bounded_write(
+    write: impl Future<Output = Result<(), SocketError>>,
+    budget: Duration,
+    timeout_reason: &'static str,
+) -> Result<(), WssError> {
+    tokio::time::timeout(budget, write.with_subscriber(tracing::Dispatch::none()))
+        .await
+        .map_err(|_| WssError::Transport(timeout_reason.into()))?
+        .map_err(|error| WssError::Transport(error.to_string()))
 }
 
 /// Send one envelope over a split sink. The session cannot poll its lease timer
@@ -232,14 +236,12 @@ pub async fn send<T: Serialize>(
     sink: &mut HubSink,
     envelope: &WorkerWireEnvelope<T>,
 ) -> Result<(), WssError> {
-    let lease = std::time::Duration::from_millis(protocol::LEASE_TTL_MS);
-    let send = sink
-        .send(encode(envelope)?)
-        .with_subscriber(tracing::Dispatch::none());
-    tokio::time::timeout(lease, send)
-        .await
-        .map_err(|_| WssError::Transport("worker frame write timed out".into()))?
-        .map_err(|error| WssError::Transport(error.to_string()))
+    bounded_write(
+        sink.send(encode(envelope)?),
+        Duration::from_millis(protocol::LEASE_TTL_MS),
+        "worker frame write timed out",
+    )
+    .await
 }
 
 /// Flush the final envelope and close within one best-effort shutdown budget.
@@ -247,17 +249,14 @@ pub async fn send<T: Serialize>(
 pub async fn send_and_close<T: Serialize>(
     mut sink: HubSink,
     envelope: &WorkerWireEnvelope<T>,
-    budget: std::time::Duration,
+    budget: Duration,
 ) -> Result<(), WssError> {
     let frame = encode(envelope)?;
     let close = async {
         sink.feed(frame).await?;
         sink.close().await
     };
-    tokio::time::timeout(budget, close.with_subscriber(tracing::Dispatch::none()))
-        .await
-        .map_err(|_| WssError::Transport("worker session close timed out".into()))?
-        .map_err(|error| WssError::Transport(error.to_string()))
+    bounded_write(close, budget, "worker session close timed out").await
 }
 
 /// Read the next envelope, skipping control frames. `None` means the stream closed.
@@ -268,17 +267,11 @@ pub async fn next(source: &mut HubSource) -> Result<Option<WorkerWireEnvelope<Va
             .with_subscriber(tracing::Dispatch::none())
             .await
         {
-            Some(Ok(message)) => {
-                let closed = matches!(&message, Message::Close(_));
-                if let Some(envelope) = decode(message)? {
-                    return Ok(Some(envelope));
-                }
-                if closed {
-                    return Ok(None);
-                }
-            }
+            Some(Ok(Message::Text(text))) => return decode(&text).map(Some),
+            Some(Ok(Message::Close(_))) | None => return Ok(None),
+            // Binary, ping and pong carry no protocol envelope and cannot renew a lease.
+            Some(Ok(_)) => continue,
             Some(Err(error)) => return Err(WssError::Transport(error.to_string())),
-            None => return Ok(None),
         }
     }
 }
@@ -319,7 +312,6 @@ mod tests {
     use super::*;
     use protocol::WorkerWireKind;
     use serde_json::json;
-    use std::time::Duration;
 
     fn envelope_text() -> String {
         serde_json::to_string(&json!({
@@ -331,7 +323,7 @@ mod tests {
                 "workerId": "0000000000000000",
                 "connectionId": "conn_test",
                 "heartbeatIntervalMs": 5_000,
-                "leaseTtlMs": 20_000,
+                "leaseTtlMs": protocol::LEASE_TTL_MS,
             },
         }))
         .expect("test envelope json")
@@ -366,28 +358,11 @@ mod tests {
     fn text_frames_over_the_cap_are_rejected_before_json_parse() {
         let oversized = "{".repeat(MAX_WS_FRAME_BYTES + 1);
         assert!(matches!(
-            decode(Message::Text(oversized)),
+            decode(&oversized),
             Err(WssError::FrameTooLarge(size)) if size == MAX_WS_FRAME_BYTES + 1
         ));
         let at_cap = " ".repeat(MAX_WS_FRAME_BYTES);
-        assert!(matches!(
-            decode(Message::Text(at_cap)),
-            Err(WssError::Decode(_))
-        ));
-    }
-
-    #[test]
-    fn close_and_pong_payloads_are_not_envelopes() {
-        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
-        use tokio_tungstenite::tungstenite::protocol::CloseFrame;
-        let close = Message::Close(Some(CloseFrame {
-            code: CloseCode::Normal,
-            reason: envelope_text().into(),
-        }));
-        assert!(decode(close).expect("close is not an error").is_none());
-        assert!(decode(Message::Pong(envelope_text().into_bytes()))
-            .expect("pong is not an error")
-            .is_none());
+        assert!(matches!(decode(&at_cap), Err(WssError::Decode(_))));
     }
 
     #[test]
@@ -399,36 +374,40 @@ mod tests {
         assert!(redacted.contains("[redacted]"));
     }
 
-    #[test]
-    fn text_messages_carry_the_current_envelope() {
-        let decoded = decode(Message::Text(envelope_text()))
-            .expect("a text frame is valid")
-            .expect("a text frame is an envelope");
-        assert_eq!(decoded.kind, WorkerWireKind::HubWelcome);
+    #[tokio::test]
+    async fn only_text_reaches_the_session_and_close_ends_the_stream() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        let (client, peer) = socket_pair().await;
+        let (_, mut source) = client.split();
+        let mut server =
+            HubSocket::from_raw_socket(HubStream::Plain(peer), Role::Server, None).await;
+        let text = envelope_text();
+        for message in [
+            Message::Binary(text.clone().into_bytes()),
+            Message::Binary(vec![0xff, 0xfe]),
+            Message::Ping(Vec::new()),
+            Message::Pong(b"not JSON".to_vec()),
+            Message::Text(text),
+            Message::Close(None),
+        ] {
+            server.send(message).await.unwrap();
+        }
+        assert_eq!(
+            next(&mut source).await.unwrap().unwrap().kind,
+            WorkerWireKind::HubWelcome
+        );
+        // The TCP peer stays open, so waiting for EOF instead of Close would hang.
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), next(&mut source))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
     }
 
-    #[test]
-    fn binary_messages_are_not_a_frame_form() {
-        // A binary body is not a contract frame, even when its bytes happen to be valid JSON.
-        assert!(decode(Message::Binary(envelope_text().into_bytes()))
-            .expect("binary is ignored, not rejected")
-            .is_none());
-        assert!(decode(Message::Binary(vec![0xff, 0xfe]))
-            .expect("invalid binary bytes are ignored")
-            .is_none());
-    }
-
-    #[test]
-    fn control_messages_are_not_envelopes() {
-        assert!(decode(Message::Ping(Vec::new()))
-            .expect("ping is not an error")
-            .is_none());
-        assert!(decode(Message::Close(None))
-            .expect("close is not an error")
-            .is_none());
-    }
-
-    async fn stalled_peer() -> (HubSink, TcpStream) {
+    async fn socket_pair() -> (HubSocket, TcpStream) {
         use tokio::net::TcpSocket;
         use tokio_tungstenite::tungstenite::protocol::Role;
 
@@ -445,6 +424,11 @@ mod tests {
             .unwrap();
         let (peer, _) = listener.accept().await.unwrap();
         let socket = HubSocket::from_raw_socket(HubStream::Plain(stream), Role::Client, None).await;
+        (socket, peer)
+    }
+
+    async fn stalled_peer() -> (HubSink, TcpStream) {
+        let (socket, peer) = socket_pair().await;
         (socket.split().0, peer)
     }
 
@@ -479,7 +463,7 @@ mod tests {
             .unwrap();
         let frame = reader.next().await.unwrap().unwrap();
         assert_eq!(
-            decode(frame).unwrap().unwrap().kind,
+            decode(frame.to_text().unwrap()).unwrap().kind,
             WorkerWireKind::WorkerBye
         );
         assert!(matches!(reader.next().await, Some(Ok(Message::Close(_)))));

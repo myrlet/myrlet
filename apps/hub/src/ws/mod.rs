@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use protocol::{
-    HubWelcomePayload, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
+    HubWelcomePayload, TaskId, WorkerHelloPayload, WorkerId, WorkerWireEnvelope, WorkerWireKind,
     MAX_WS_FRAME_BYTES,
 };
 use serde::Serialize;
@@ -24,16 +24,17 @@ use crate::error::ApiError;
 use crate::state::{now_ms, HubState, LiveWorker, Outbound, CONNECTION_QUEUE};
 use crate::wakeup::request_wakeup;
 use protocol::LEASE_TTL_MS;
-use replay::{close_after_replay_failure, replay_cancels, ReplayOutcome};
+use replay::{replay_cancels, ReplayOutcome};
 
 mod frames;
 mod replay;
 
-const HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const SESSION_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Keep tungstenite's raw TRACE payloads (including connection tokens and Task
 /// inputs) out of the daemon's tracing bridge. Scope this to socket I/O polls.
-pub(super) async fn next_message(socket: &mut WebSocket) -> Option<Result<Message, axum::Error>> {
+async fn next_message(socket: &mut WebSocket) -> Option<Result<Message, axum::Error>> {
     futures::StreamExt::next(socket)
         .with_subscriber(tracing::Dispatch::none())
         .await
@@ -149,7 +150,7 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         retained_task_ids,
     } = hello;
     let connection_id = format!("conn_{}", Uuid::new_v4().simple());
-    let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
+    let (tx, rx) = mpsc::channel(CONNECTION_QUEUE);
     let admitted_at_ms = now_ms();
     // Admission, inventory, and installation are one critical section with Admin rotate and
     // revoke (which commit under this same fence): the presented credential is revalidated
@@ -198,57 +199,85 @@ async fn run(state: HubState, worker_id: WorkerId, token: String, mut socket: We
         drop(fence);
     }
     let welcome = HubWelcomePayload {
-        worker_id: worker_id.clone(),
-        connection_id: connection_id.clone(),
+        worker_id,
+        connection_id,
         heartbeat_interval_ms: HEARTBEAT_INTERVAL_MS,
         lease_ttl_ms: LEASE_TTL_MS,
     };
-    if send_frame(&mut socket, WorkerWireKind::HubWelcome, &worker_id, welcome).await {
-        match replay_cancels(
-            &state,
-            &worker_id,
-            &connection_id,
-            &rx,
-            retained_task_ids,
-            &mut socket,
-        )
-        .await
-        {
-            Ok(ReplayOutcome::Complete) => {
-                request_wakeup(&state);
-                let mut liveness = frames::Liveness::new(admitted_at_ms);
-                let (code, reason) = lease_loop(
-                    &state,
-                    &worker_id,
-                    &connection_id,
-                    &mut socket,
-                    &mut rx,
-                    &mut liveness,
-                )
-                .await;
-                state.unregister_connection(&worker_id, &connection_id);
-                close(&mut socket, code, reason).await;
-                liveness.persist_final(&state, &worker_id).await;
-                return;
-            }
-            Ok(ReplayOutcome::Superseded) => {
-                // A newer session installed itself while this one replayed. It owns the
-                // Worker's current connection and will receive the durable cancellations.
-                tracing::debug!(%worker_id, "cancel replay stopped: connection superseded");
-            }
-            Err(error) => {
-                // A Store read, socket write, or the replay bound failed. Close the session
-                // so the Worker reconnects and `worker.hello` retries the replay; never
-                // enter the lease loop with cancellations undelivered.
-                tracing::warn!(%error, %worker_id, "cancel replay failed; closing the session");
-                // Teardown is bounded independently of replay: unregister first, then try
-                // the close frame without letting a stalled socket keep the Worker online.
-                close_after_replay_failure(&state, &worker_id, &connection_id, &mut socket).await;
-                return;
-            }
-        }
+    run_session(
+        &state,
+        socket,
+        rx,
+        welcome,
+        retained_task_ids,
+        admitted_at_ms,
+    )
+    .await;
+}
+
+async fn run_session(
+    state: &HubState,
+    mut socket: WebSocket,
+    mut rx: mpsc::Receiver<Outbound>,
+    welcome: HubWelcomePayload,
+    retained_task_ids: Vec<TaskId>,
+    admitted_at_ms: i64,
+) {
+    let worker_id = &welcome.worker_id;
+    let connection_id = &welcome.connection_id;
+    if !send_welcome(&mut socket, &welcome).await {
+        state.unregister_connection(worker_id, connection_id);
+        return;
     }
-    state.unregister_connection(&worker_id, &connection_id);
+
+    let replay = replay_cancels(
+        state,
+        worker_id,
+        connection_id,
+        &rx,
+        retained_task_ids,
+        &mut socket,
+    )
+    .await;
+    let mut liveness = frames::Liveness::new(admitted_at_ms);
+    let close_frame = match replay {
+        Ok(ReplayOutcome::Complete) => {
+            request_wakeup(state);
+            lease_loop(
+                state,
+                worker_id,
+                connection_id,
+                &mut socket,
+                &mut rx,
+                &mut liveness,
+            )
+            .await
+        }
+        Ok(ReplayOutcome::Superseded) => {
+            tracing::debug!(%worker_id, "cancel replay stopped: connection superseded");
+            state.unregister_connection(worker_id, connection_id);
+            return;
+        }
+        Err(error) => {
+            // The next hello retries the durable cancellations.
+            tracing::warn!(%error, %worker_id, "cancel replay failed; closing the session");
+            (1011, "cancel replay failed")
+        }
+    };
+    end_session(state, worker_id, connection_id, &mut socket, close_frame).await;
+    liveness.persist_final(state, worker_id).await;
+}
+
+/// A stalled socket must never keep a departing Worker online.
+async fn end_session(
+    state: &HubState,
+    worker_id: &WorkerId,
+    connection_id: &str,
+    socket: &mut (impl futures::Sink<Message> + Unpin),
+    (code, reason): (u16, &'static str),
+) {
+    state.unregister_connection(worker_id, connection_id);
+    close(socket, code, reason).await;
 }
 
 async fn lease_loop(
@@ -324,11 +353,9 @@ async fn read_hello(
             return parse_hello(&text, expected);
         }
     };
-    let timeout = Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
-    match tokio::time::timeout(timeout, handshake).await {
-        Ok(result) => result,
-        Err(_) => Err("worker.hello timed out"),
-    }
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake)
+        .await
+        .map_err(|_| "worker.hello timed out")?
 }
 
 /// Classify a `serde_json` decode failure so valid JSON rejected by the closed protocol
@@ -379,25 +406,29 @@ fn parse_hello(text: &str, expected: &WorkerId) -> Result<WorkerHelloPayload, &'
     Ok(frame.payload)
 }
 
-pub(super) async fn send_frame<T: Serialize>(
-    socket: &mut WebSocket,
-    kind: WorkerWireKind,
-    worker_id: &WorkerId,
-    payload: T,
-) -> bool {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(HANDSHAKE_TIMEOUT_MS);
-    match build_hub_frame(kind, worker_id, now_ms(), payload) {
+async fn send_welcome(socket: &mut WebSocket, welcome: &HubWelcomePayload) -> bool {
+    let deadline = tokio::time::Instant::now() + HANDSHAKE_TIMEOUT;
+    match build_hub_frame(
+        WorkerWireKind::HubWelcome,
+        &welcome.worker_id,
+        now_ms(),
+        welcome,
+    ) {
         Some(frame) => send_message(socket, Message::Text(frame), deadline).await,
         None => false,
     }
 }
 
-async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+async fn close(
+    socket: &mut (impl futures::Sink<Message> + Unpin),
+    code: u16,
+    reason: &'static str,
+) {
     let frame = CloseFrame {
         code,
         reason: reason.into(),
     };
-    let deadline = tokio::time::Instant::now() + replay::SESSION_CLOSE_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + SESSION_CLOSE_TIMEOUT;
     send_message(socket, Message::Close(Some(frame)), deadline).await;
 }
 
