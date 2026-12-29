@@ -56,6 +56,32 @@ fn init_reports_capabilities_and_turns_start() {
 }
 
 #[test]
+fn result_consumes_each_remaining_steer_once_in_wire_order() {
+    let mut codec = Codec::default();
+    codec.steers.insert("first".into(), 1);
+    codec.steers.insert("second".into(), 2);
+    codec.steers.insert("done".into(), 3);
+    for (uuid, state) in [("done", "completed"), ("first", "unknown")] {
+        let decoded = codec.decode(&json!({
+            "type": "command_lifecycle", "command_uuid": uuid, "state": state
+        }));
+        assert!(decoded.events.is_empty());
+    }
+    let decoded = codec.decode(&json!({
+        "type": "result", "user_message_uuid": "first",
+        "user_message_uuids": [null, "done", "first", 42, "second", "second"]
+    }));
+    assert_eq!(
+        decoded.events,
+        vec![
+            Native::SteerConsumed { op: 1 },
+            Native::SteerConsumed { op: 2 },
+            Native::Settled { interrupted: false },
+        ]
+    );
+}
+
+#[test]
 fn command_lifecycle_correlates_acceptance_and_consumption() {
     let mut codec = Codec::default();
     let encoded: Value =

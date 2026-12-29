@@ -5,11 +5,11 @@ use serde_json::{Map, Value};
 use protocol as p;
 
 use crate::activity::{
-    first_string, first_u64, message_event, reasoning_event, string_field, ActivityEvent,
-    ActivityStatus,
+    content_blocks, first_string, first_u64, message_event, reasoning_event, string_field,
+    ActivityEvent, ActivityStatus,
 };
 
-use super::{attach_parent, content_blocks, source_bool, tag, ClaudeParser};
+use super::{attach_parent, source_bool, tag, ClaudeParser};
 
 impl ClaudeParser {
     pub(super) fn push_assistant(
@@ -19,7 +19,7 @@ impl ClaudeParser {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let uuid = string_field(obj, "uuid").map(str::to_owned);
+        let uuid = string_field(obj, "uuid");
         let Some(blocks) = content_blocks(obj) else {
             return;
         };
@@ -28,7 +28,7 @@ impl ClaudeParser {
                 continue;
             };
             let block_type = string_field(block, "type").unwrap_or("unknown");
-            let key = uuid.as_ref().map(|uuid| format!("blk:{uuid}:{index}"));
+            let key = uuid.map(|uuid| format!("blk:{uuid}:{index}"));
             match block_type {
                 "text" => {
                     if let Some(text) = string_field(block, "text") {
@@ -97,7 +97,7 @@ impl ClaudeParser {
         timestamp: Option<i64>,
         out: &mut Vec<ActivityEvent>,
     ) {
-        let uuid = string_field(obj, "uuid").map(str::to_owned);
+        let uuid = string_field(obj, "uuid");
         // `--replay-user-messages` echoes each user message the Worker sent. The first is the
         // startup prompt (not an Activity item); every later one is genuine input.
         let replayed_prompt = if obj.get("isReplay").and_then(Value::as_bool) == Some(true) {
@@ -124,7 +124,7 @@ impl ClaudeParser {
                     if text.is_empty() || replayed_prompt {
                         continue;
                     }
-                    let key = uuid.as_ref().map(|uuid| format!("ublk:{uuid}:{index}"));
+                    let key = uuid.map(|uuid| format!("ublk:{uuid}:{index}"));
                     let mut event = message_event(key, p::MessageRole::User, text.to_owned());
                     event.timestamp_ms = timestamp;
                     if let p::ActivityData::Message(data) = &mut event.data {
