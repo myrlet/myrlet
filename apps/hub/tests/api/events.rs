@@ -16,6 +16,52 @@ async fn stream_only_invalidates_live_writes_and_snapshot_recovers_prior_state()
     assert!(first.get("seq").is_none());
 }
 
+/// A live SSE subscriber that falls a full broadcast backlog behind disconnects at the HTTP
+/// boundary instead of receiving replayed history. A resumable reader must use a cursor to
+/// recover missed events from the larger replay ring.
+#[tokio::test]
+async fn a_lagging_live_stream_disconnects_without_replaying_history() {
+    use tower::ServiceExt;
+
+    let hub = start().await;
+    let request = axum::http::Request::builder()
+        .method("GET")
+        .uri("/v1/events")
+        .header("authorization", format!("Bearer {ADMIN}"))
+        .header("accept", "text/event-stream")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = hub::build_router(hub.state().clone())
+        .oneshot(request)
+        .await
+        .expect("the SSE route responds");
+    assert_eq!(response.status().as_u16(), 200);
+    let content_type = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        content_type.starts_with("text/event-stream"),
+        "unexpected content type: {content_type}"
+    );
+
+    // The handler subscribed before returning the response, but the test deliberately does
+    // not poll the body while the bounded broadcast backlog overflows.
+    let body = response.into_body();
+    for index in 0..=hub::LIVE_CAPACITY {
+        hub.state().publish_event(Some(json_event(index)));
+    }
+    let bytes = axum::body::to_bytes(body, 64 * 1024)
+        .await
+        .expect("the lagging stream ends cleanly");
+    assert!(
+        bytes.is_empty(),
+        "a lagging live stream must disconnect without replaying {} bytes of history",
+        bytes.len()
+    );
+}
+
 /// Presence is a live Hub fact: connecting, losing the socket, and reconnecting each publish
 /// one invalidation, so an idle Web view never keeps a stale online/offline state.
 #[tokio::test]
