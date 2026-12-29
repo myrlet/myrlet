@@ -170,11 +170,19 @@ describe("Workers overlay focus management", () => {
     fireEvent.keyDown(panel, { key: "ArrowUp" });
     expect(detail()).toHaveAttribute("aria-label", "Alpha details");
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.click(within(panel).getByText("JSON"));
-    expect(screen.getByRole("region", { name: "Worker JSON" })).toBeTruthy();
-    fireEvent.keyDown(document, { key: "Escape" });
+    const json = within(panel).getByRole("button", { name: "JSON" });
+    json.focus();
+    fireEvent.click(json);
+    expect(screen.getByRole("button", { name: "Close Worker JSON" })).toHaveFocus();
+    const tree = screen.getByLabelText("Worker JSON tree");
+    tree.focus();
+    fireEvent.keyDown(tree, { key: "ArrowDown" });
+    expect(detail()).toHaveAttribute("aria-label", "Alpha details");
+    expect(tree).toHaveFocus();
+    fireEvent.keyDown(tree, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Worker JSON" })).toBeNull();
-    await waitFor(() => expect(workbench()).toBe(panel));
+    expect(json).toHaveFocus();
+    expect(workbench()).toBe(panel);
   });
 
   it("places focus guards around workbench controls", async () => {

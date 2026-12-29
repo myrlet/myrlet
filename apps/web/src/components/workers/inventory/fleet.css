@@ -152,7 +152,8 @@
 .worker-active-task-list .worker-claim { grid-template-columns: 3ch minmax(0, 1fr) auto; }
 .worker-slot-identity, .claim-fact, .claim-counts, .claim-counts > span { display: inline-flex; align-items: center; gap: var(--space-1); }
 .worker-access button.hub-pill {
-  min-height: var(--control-compact);
+  min-height: var(--workbench-control-min);
+  min-width: var(--workbench-control-min);
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -196,6 +197,7 @@
   .fleet-lower { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 768px) {
+  .worker-detail-actions { gap: var(--space-1); }
   .fleet-rail { padding: var(--space-2) var(--space-3); border-right: 0; border-bottom: 1px solid var(--border-default); max-height: 35dvh; }
   .fleet-rail h2 { font-size: var(--text-base); }
   .fleet-filters { margin: var(--space-1) 0; }
@@ -217,6 +219,10 @@
   .fleet-row .status-badge { flex: none; }
   .fleet-main { padding: var(--space-4); }
   .fleet-name h2 { font-size: 17px; }
+}
+@media (max-width: 640px), (any-pointer: coarse) {
+  .worker-tool .json-fold { width: var(--workbench-control-min); height: var(--workbench-control-min); }
+  .fleet-main .execution-link { min-height: var(--workbench-control-min); }
 }
 .fleet-row:focus:not(:focus-visible) { outline: none; }
 .fleet-enrollment {margin-top:var(--space-1);line-height:1.5;font-size:11px;}

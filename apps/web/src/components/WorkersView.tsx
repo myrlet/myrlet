@@ -151,7 +151,7 @@ export function WorkersView(props: WorkersViewProps) {
       if (
         event.target instanceof Element &&
         event.target.closest(
-          "input,textarea,select,[role=slider],[role=dialog]:not(.bench),[role=menu],[contenteditable=true],.worker-edit-form",
+          "input,textarea,select,[role=slider],[role=dialog]:not(.bench),[role=menu],[contenteditable=true],.worker-inline-panel",
         )
       )
         return;

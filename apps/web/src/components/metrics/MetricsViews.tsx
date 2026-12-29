@@ -111,7 +111,7 @@ export function Efficiency({ model }: Metrics) {
       rows={model.units.map(r => ({ name: r.label, note: `n=${r.tasks.length}`, values: [r.active, r.rounds, r.uncached, r.hit],
         facts: [["Active P50", milliseconds(r.active)], ["Rounds P50", count(r.rounds)], ["Uncached/task", count(r.uncached)],
           ["Complete usage", `n=${r.usageN}`], ["Cache hit", percent(r.hit)], ["Paired cache", `n=${r.cacheN}`]],
-        records: () => r.tasks.map(t => <div key={t.id}>{id(t)}<span>{duration(t.rounds.activeMs)} · {t.rounds.observed} rounds</span></div>),
+        records: () => r.tasks.map(t => <div key={t.id}>{id(t)}<span>{duration(t.rounds.activeMs)} · {t.rounds.observed} {t.rounds.observed === 1 ? "round" : "rounds"}</span></div>),
       }))}>
       <p>Cache hit = cache reads / (input + cache reads), across complete pairs. Finished means closed, not accepted.</p>
     </Comparison>
@@ -133,8 +133,9 @@ export function Capacity({ capacity, truncated }: { capacity: ReturnType<typeof 
         values: w.free == null ? [null, null, null, null] : [w.running, w.idle, w.other, w.free],
         strip: w.cells && <svg aria-hidden width={w.cells.length * 11} height="11">
           {w.cells.map((status, i) => <g key={i} transform={`translate(${11 * i},0)`}>
-            {status === "idle" ? <path d="M1 0h3v11H1zM6 0h3v11H6z" fill="var(--metric-cache)" /> :
-              <rect width="9" height="11" rx="2" fill={!status ? "var(--bg-active)" : status === "running" ? "var(--metric-input)" : "var(--text-secondary)"} />}
+            {!status ? <rect x=".5" y=".5" width="8" height="10" rx="2" fill="none" stroke="var(--text-muted)" /> :
+              status === "idle" ? <path d="M1 0h3v11H1zM6 0h3v11H6z" fill="var(--metric-cache)" /> :
+              <rect width="9" height="11" rx="2" fill={status === "running" ? "var(--metric-input)" : "var(--text-secondary)"} />}
           </g>)}
         </svg>,
         facts: [["Worker", w.workerId], ["Reported claims", w.used], ["Inventory", count(w.slots)], ["Free", count(w.free)]],
