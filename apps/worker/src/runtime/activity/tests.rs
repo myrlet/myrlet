@@ -147,10 +147,13 @@ fn a_prefix_is_the_longest_ordered_run_that_fits_the_budget() {
         message(2, "b".repeat(40)),
         message(3, "c".repeat(40)),
     ];
-    let one = item_wire_len(&items[0]);
+    let request = protocol::ActivityUploadRequest {
+        run: None,
+        items: items[..2].to_vec(),
+    };
     let envelope = envelope_bytes(None);
-    // Room for exactly the envelope and two items (plus array framing).
-    let budget = envelope + 2 + one * 2 + 1;
+    let budget = serde_json::to_vec(&request).unwrap().len();
+    assert_eq!(split_prefix(&items, envelope, budget - 1).0, 1);
     let (count, batch) = split_prefix(&items, envelope, budget);
     assert_eq!(count, 2, "only the ordered prefix that fits is taken");
     assert_eq!(

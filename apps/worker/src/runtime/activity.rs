@@ -27,7 +27,7 @@ mod outcome_tests;
 #[cfg(test)]
 mod tests;
 
-use batching::{enqueue, envelope_bytes, fit_envelope, split_prefix};
+use batching::{bound_observation, envelope_bytes, fit_envelope, split_prefix};
 
 /// One bounded upload: the encoded request and the checkpoint to persist once the whole queue
 /// is drained.
@@ -90,7 +90,7 @@ impl ActivityTracker {
         } else {
             self.tailer.poll(&self.events_path)
         };
-        if !enqueue(&mut self.queue, batch.items) {
+        let Some(items) = bound_observation(batch.items) else {
             // The observation as a whole exceeded the bounded window. Drop it explicitly and
             // restore the prior parser cursor so no checkpoint can advance past the bytes
             // whose items were not queued. Activity is observational telemetry; lifecycle,
@@ -102,7 +102,8 @@ impl ActivityTracker {
                 "Activity observation exceeded the 4 MiB window; refusing further Activity so its checkpoint never skips unqueued bytes"
             );
             return;
-        }
+        };
+        self.queue = items;
         self.finalized = batch.ended;
     }
 
@@ -168,7 +169,7 @@ impl ActivityTracker {
     /// Empty items alone do not settle a pending final run. An abandoned observation is
     /// also terminal telemetry with nothing left to upload or checkpoint.
     pub(crate) fn is_drained(&self) -> bool {
-        self.abandoned || (self.finalized && self.queue.is_empty() && self.final_payload_settled)
+        self.abandoned || self.final_payload_settled
     }
 
     /// Completed tool-call counters for closed Rounds whose observed byte range has been

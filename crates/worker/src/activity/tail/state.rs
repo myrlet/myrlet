@@ -203,15 +203,8 @@ impl ActivityTailer {
             events.push((omitted_record_event(), end));
         }
         if let Some(text) = chunk.text {
-            let mut line_end = chunk.base;
-            let mut raw_lengths = chunk.line_lengths.into_iter();
-            for line in text.split_inclusive('\n') {
-                // Offsets are raw `events.jsonl` bytes. Lossy UTF-8 decoding can expand an
-                // invalid byte to a 3-byte U+FFFD, so never derive the next offset from the
-                // decoded string's length.
-                let raw_length = raw_lengths.next().unwrap_or(line.len() as u64);
-                line_end = line_end.saturating_add(raw_length);
-                for event in self.parser.push_line(line.trim_end_matches('\n')) {
+            for (line, line_end) in text.split_terminator('\n').zip(chunk.line_ends) {
+                for event in self.parser.push_line(line) {
                     events.push((event, line_end));
                 }
             }
