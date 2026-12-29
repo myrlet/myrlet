@@ -34,6 +34,18 @@ pub(super) async fn archive_put(
         return stale_write();
     }
     state.archive_attempts.fetch_add(1, Ordering::SeqCst);
+    let _ = state
+        .archive_attempt_events
+        .send((task_id.clone(), tokio::time::Instant::now()));
+    if let Some((gated_task, gate)) = &state.archive_gate {
+        if task_id == *gated_task
+            && !state
+                .archive_gate_used
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            gate.notified().await;
+        }
+    }
     if state.archive_fails.load(Ordering::SeqCst) {
         return (
             StatusCode::SERVICE_UNAVAILABLE,

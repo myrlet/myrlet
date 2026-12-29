@@ -1,7 +1,9 @@
 //! Async `HubStore` facade for dynamic outbound webhooks.
 
 use crate::error::StoreError;
-use crate::webhooks::{NewWebhook, StoredWebhook, StoredWebhookWithSecrets, WebhookUpdate};
+use crate::webhooks::{
+    NewWebhook, StoredWebhook, StoredWebhookCandidate, StoredWebhookWithSecrets, WebhookUpdate,
+};
 use crate::HubStore;
 
 impl HubStore {
@@ -16,6 +18,12 @@ impl HubStore {
         let keyring = self.mcp_event_keyring.clone();
         self.db
             .call(move |conn| crate::webhooks::get_webhook(conn, &keyring, &id))
+            .await
+    }
+
+    pub async fn list_webhook_candidates(&self) -> Result<Vec<StoredWebhookCandidate>, StoreError> {
+        self.db
+            .call(|conn| crate::webhooks::list_webhook_candidates(conn))
             .await
     }
 
@@ -50,10 +58,11 @@ impl HubStore {
 
     pub async fn list_webhooks_with_secrets(
         &self,
+        ids: Vec<String>,
     ) -> Result<Vec<StoredWebhookWithSecrets>, StoreError> {
         let keyring = self.mcp_event_keyring.clone();
         self.db
-            .call(move |conn| crate::webhooks::list_webhooks_with_secrets(conn, &keyring))
+            .call(move |conn| crate::webhooks::list_webhooks_with_secrets(conn, &keyring, &ids))
             .await
     }
 

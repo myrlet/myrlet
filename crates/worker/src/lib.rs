@@ -35,7 +35,7 @@ pub use adapter::{
     LifecycleSender, RecoverRequest, RecoveryOutcome, ShimInfo, SpawnCallback, SpawnInfo,
     SpawnSpec, StdinMode, SubmitRequest, EXIT_CHANNEL_CAPACITY,
 };
-pub use archive::{compress_events, CompressedArchive};
+pub use archive::{archive_source_metadata, compress_events, CompressedArchive};
 pub use config::{ExecutorConfig, ExecutorKey, WorkerConfig};
 pub use deliverable::stage_artifact;
 pub use harness::{

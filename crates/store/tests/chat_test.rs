@@ -161,12 +161,34 @@ async fn chat_cursor_pages_equal_timestamps_in_descending_id_order() {
         .unwrap();
     assert_eq!(first.messages, expected[..2]);
     let before = protocol::SpaceMessageCursor::decode(&first.next_cursor.unwrap()).unwrap();
+    let newest_plan = ready(
+        &store,
+        "newest",
+        caller.clone(),
+        &general,
+        &owner_request("newest"),
+    )
+    .await;
+    let newest = record(
+        &store,
+        "newest",
+        caller.clone(),
+        newest_plan,
+        Vec::new(),
+        T0 + 1,
+    )
+    .await;
     let second = store
-        .space_message_list(caller, general, 2, Some(before))
+        .space_message_list(caller.clone(), general.clone(), 2, Some(before))
         .await
         .unwrap();
     assert_eq!(second.messages, expected[2..]);
     assert!(second.next_cursor.is_none());
+    let latest = store
+        .space_message_list(caller, general, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(latest.messages, vec![newest]);
 }
 
 #[tokio::test]

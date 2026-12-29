@@ -279,7 +279,8 @@ These bounds are fixed and are not configurable.
 | Space Chat ping-pong guard | 5 task-to-task mentions / 10 s per unordered Task pair | Lightweight in-memory anti-ping-pong limit; excess mentions record `rate_limited` without relaying, and a Hub restart clears the guard. |
 | Concurrent large JSON reads | 8 | Task projections, fleet, statistics, and Snapshot. A permit covers preparation (30 s timeout) through body delivery to HTTP. |
 | Concurrent requests | 128 | Maximum concurrent commands (over-limit returns `413` / `408` / `503`). |
-| Concurrent transfers | 4 | Shared between privately staged binary uploads and downloads. A download may buffer up to 128 MiB. Over-limit requests return `503`. |
+| Concurrent uploads | 4 | Privately staged binary uploads (raw archive and Artifact). Over-limit requests return `503`. |
+| Concurrent downloads | 4 | Raw archive and Artifact downloads, independent of the upload pool. A download may buffer up to 128 MiB. Over-limit requests return `503`. |
 | Pairing-code retention | 24 h | Redeemed or expired `enrollment_codes` rows are swept after this age. |
 | Idempotency-key retention | 7 d | `idempotency_keys` rows older than this are swept. |
 | Native control bound | 10 s | Maximum Adapter-side wait for a native response while answering one `append` control request. The Worker runtime gives up on the Adapter after this bound plus a 500 ms margin (10.5 s), strictly below the control reply timeout. |
@@ -312,7 +313,10 @@ These bounds are fixed and are not configurable.
 | SSE revalidation tick | 60 s | Periodic fallback revalidation of a Worker stream. |
 | SSE replay ring | 2,000 events | In-memory recent positioned Hub events retained for `after_event` replay; older cursors receive `resyncRequired`. |
 | SSE live backlog | 128 events | Per-subscriber bounded broadcast backlog; a lagging live subscriber disconnects and resumes via `after_event` or authoritative HTTP reads. |
-| Webhooks per `hub.yaml` | 64 entries | Maximum static outbound webhook entries; dynamic SQLite entries are managed through the Admin API/CLI. |
+| Concurrent live SSE streams | 128 | Shared by `GET /v1/events` and `GET /mcp`. The permit is acquired before subscribing or resolving replay and held by the response body; overflow returns `503`. |
+| Concurrent MCP attention watches | 32 | Hub-wide long-poll `myrlet_watch_attention` permits. Store polls still borrow command permits; overflow rejects immediately without subscribing or polling. |
+| Active MCP Events subscriptions | 256 global / 32 per principal | New or reactivated subscription identities over either fixed cap are rejected before callback verification; refreshing an already-active identity remains allowed. |
+| Webhooks per static config or dynamic table | 64 entries | Maximum static `hub.yaml` entries and maximum rows in the dynamic `webhooks` table; updates and deletes remain allowed when full. |
 | Webhook id | `[a-z0-9][a-z0-9._-]*`, ≤ 64 chars | Unique entry id within `hub.yaml` or the dynamic `webhooks` table; a dynamic id cannot collide with a static entry. |
 | Webhook URL | 2048 UTF-8 bytes | Absolute `https://` URL, or loopback `http://`, without embedded credentials. Applies to static and dynamic entries. |
 | Webhook secret | 256 UTF-8 bytes | Optional HMAC-SHA256 signing secret for static or dynamic entries; never logged or returned. |

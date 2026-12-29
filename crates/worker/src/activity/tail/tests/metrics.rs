@@ -39,7 +39,7 @@ fn incompletely_observed_tool_ranges_report_unknown_instead_of_zero() {
     let boundaries = Arc::new(RoundBoundaryStore::new());
     boundaries.begin(task2.clone(), 1, 0);
     let line = format!("{}\n", "x".repeat(POLL_READ_LIMIT as usize + 8));
-    std::fs::write(&huge, line).unwrap();
+    write_events(&huge, line);
     let len = std::fs::metadata(&huge).unwrap().len();
     boundaries.settle(&task2, 1, len);
     let mut oversized = fresh_tailer(HarnessKind::Pi)
@@ -113,9 +113,11 @@ fn completed_tool_calls_accumulate_per_round_and_clamp_to_the_round_duration() {
     boundaries.begin(task.clone(), 1, 0);
     let write = |values: &[serde_json::Value]| {
         use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(&events)
             .unwrap();
         for value in values {

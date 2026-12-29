@@ -49,6 +49,7 @@ it("opens the exact linked Prompt despite a stale catalog and restores the origi
   expect(client.getPrompt.mock.calls.map(([key]) => key)).toEqual(["dev-rust"]);
   fireEvent.click(screen.getByRole("button", { name: "Roles" }));
   await screen.findByRole("heading", { name: "dev-codex" });
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "dev-rust" })));
   fireEvent.click(screen.getByRole("button", { name: "Prompts" }));
   await waitFor(() => expect(client.getPrompt).toHaveBeenCalledWith("hub", expect.anything()));
   fireEvent.click(screen.getByRole("button", { name: "Roles" }));

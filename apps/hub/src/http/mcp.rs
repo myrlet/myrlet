@@ -78,8 +78,9 @@ pub async fn post_mcp(State(state): State<HubState>, headers: HeaderMap, body: B
     };
     tracing::debug!(caller = %caller.label(), "remote MCP request");
     match crate::mcp::handle_message(&state, &headers, &caller, mode, message).await {
-        None => StatusCode::ACCEPTED.into_response(),
-        Some(bytes) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
+        Err(error) => unauthorized(&state, error),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Ok(Some(bytes)) => ([(header::CONTENT_TYPE, "application/json")], bytes).into_response(),
     }
 }
 
@@ -105,12 +106,14 @@ pub async fn get_mcp(State(state): State<HubState>, headers: HeaderMap) -> Respo
         )
         .into_response();
     };
+    let stream_permit = match super::acquire_ingress_permit(&state, &state.live_stream_permits) {
+        Ok(permit) => permit,
+        Err(error) => return error.into_response(),
+    };
     let receiver = state.events.subscribe();
-    Sse::new(mcp_event_stream(
-        state,
-        auth,
-        STREAM_REVALIDATE_INTERVAL,
-        receiver,
+    Sse::new(super::hold_stream_permit(
+        mcp_event_stream(state, auth, STREAM_REVALIDATE_INTERVAL, receiver),
+        stream_permit,
     ))
     .keep_alive(KeepAlive::default())
     .into_response()

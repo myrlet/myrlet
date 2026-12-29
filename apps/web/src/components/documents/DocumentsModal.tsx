@@ -122,14 +122,22 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
   const [history, showHistory] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const selected = useRef<HTMLElement | null>(null);
-  const selection = useRef({ start: 0, end: 0, top: 0 });
+  const selection = useRef<{ start: number; end: number; top?: number }>({ start: 0, end: 0 });
   const reader = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [sections, setSections] = useState<HTMLElement[]>([]);
+  const [current, setCurrent] = useState<HTMLElement>();
   function activeHeading() {
     const port = reader.current;
     if (!port) return;
-    const edge = port.getBoundingClientRect().top + 32;
+    const top = port.getBoundingClientRect().top;
+    if (port.scrollTop + port.clientHeight >= port.scrollHeight - 1) {
+      // Several short final sections can share the same clamped jump position.
+      const target = selected.current;
+      if (target && target.getBoundingClientRect().top >= top) return target;
+      if (port.scrollTop > 0) return sections.at(-1);
+    }
+    const edge = top + 32;
     let low = 0;
     let high = sections.length;
     while (low < high) {
@@ -139,10 +147,15 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
     }
     return sections[low - 1];
   }
-  function remember() {
+  useLayoutEffect(() => { setCurrent(activeHeading()); }, [sections, collapsed]);
+  function remember(target?: HTMLElement | null) {
     const port = reader.current;
-    if (!port || preview) return;
-    const heading = activeHeading();
+    // Restoring scroll can fire before the remounted Markdown reports its headings.
+    if (!port || sections[0]?.isConnected === false) return;
+    const heading = target ?? activeHeading();
+    if (selected.current !== heading) selected.current = null;
+    setCurrent(heading);
+    if (preview) return;
     positions.current.set(id, {
       top: port.scrollTop, heading: heading?.dataset.source,
       delta: heading && heading.getBoundingClientRect().top - port.getBoundingClientRect().top,
@@ -153,12 +166,14 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
     const port = reader.current;
     if (!port) return;
     if (preview) {
-      [...headings].reverse().find(node => Number(node.dataset.source) <= selection.current.start)?.scrollIntoView?.({ block: "start" });
+      selected.current = [...headings].reverse().find(node => Number(node.dataset.source) <= selection.current.start) ?? null;
+      selected.current?.scrollIntoView?.({ block: "start" });
       return;
     }
     const saved = positions.current.get(id);
     if (saved) {
       const heading = headings.find(node => node.dataset.source === saved.heading);
+      selected.current = heading ?? null;
       port.scrollTop = heading && saved.delta != null
         ? port.scrollTop + heading.getBoundingClientRect().top - port.getBoundingClientRect().top - saved.delta
         : saved.top;
@@ -198,8 +213,9 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
       const target = selected.current?.getBoundingClientRect();
       const heading = target && bounds && target.bottom >= bounds.top && target.top <= bounds.bottom
         ? selected.current : activeHeading();
+      remember(heading);
       const start = heading && !history ? Number(heading.dataset.source) : 0;
-      selection.current = { start, end: start, top: 0 };
+      selection.current = { start, end: start };
     }
     selected.current = null;
     setDraft(value);
@@ -221,15 +237,21 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
     const field = editor.current;
     if (field) {
       const { start, end, top } = selection.current;
-      field.focus();
+      // Focusing reveals the existing caret, not a range set afterwards.
       field.setSelectionRange(start, end);
-      if (top) field.scrollTop = top;
+      field.focus();
+      if (top !== undefined) field.scrollTop = top;
     }
     if (reader.current && !preview) {
       reader.current.scrollTop = positions.current.get(id)?.top ?? 0;
-      if (document.activeElement === document.body) reader.current.focus({ preventScroll: true });
     }
-  }, [draftEditing, preview, history, id, positions]);
+  }, [draftEditing, preview, history, id, positions, doc]);
+  useLayoutEffect(() => {
+    // A removed view or temporarily disabled save control can leave focus on body.
+    if (document.activeElement !== document.body) return;
+    const target = history ? historyButton.current : editor.current ?? reader.current;
+    target?.focus({ preventScroll: true });
+  }, [draftEditing, preview, history, historyButton, doc, error]);
   const dirty = draft !== null && draft !== doc?.markdown;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   const bytes = new TextEncoder().encode(draft ?? doc?.markdown ?? "").length;
@@ -296,14 +318,16 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
           {rail && !collapsed && markdown && <nav className="docs-rail" aria-label="On this page">
             <strong>On this page</strong>
             {sections.map(heading => <button key={heading.dataset.source} type="button" data-level={heading.tagName}
+              aria-current={current === heading ? "location" : undefined}
               onClick={() => {
                 heading.focus({ preventScroll: true });
                 heading.scrollIntoView({ block: "start" });
               }}>{heading.textContent}</button>)}
           </nav>}
           <div ref={reader} className="docs-reader" role="region" aria-label={`${id} content`} tabIndex={0}
-            onScroll={remember} onFocus={event => {
+            onScroll={() => remember()} onFocus={event => {
               selected.current = event.target.matches("[data-source]") ? event.target : null;
+              if (selected.current) setCurrent(selected.current);
             }} onClick={event => { selected.current = (event.target as HTMLElement).closest("[data-source]"); }}>
             {markdown ? <MarkdownText documentMode markdown={markdown} onCopyText={onCopyText} onSections={readerReady} /> : <p className="text-muted">No content yet.</p>}
           </div>

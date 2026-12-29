@@ -6,7 +6,7 @@ use execution::ActivityParser;
 use protocol as p;
 use serde_json::json;
 
-use super::support::{assert_archive_roundtrip, parse};
+use super::support::{assert_archive_roundtrip, parse, private_tempdir};
 
 #[test]
 fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
@@ -135,9 +135,9 @@ fn claude_projects_non_redacted_thinking_text_and_ignores_redacted_blocks() {
     );
 
     // Raw capture is independent of projection: compression preserves the exact bytes.
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_tempdir();
     let path = dir.path().join("events.jsonl");
-    std::fs::write(&path, raw.as_bytes()).unwrap();
+    protocol::write_private_file_atomic(&path, raw.as_bytes()).unwrap();
     assert_archive_roundtrip(&path, raw);
 }
 

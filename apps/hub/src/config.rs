@@ -22,6 +22,10 @@ pub(crate) const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
+/// Hub-wide `/v1/events` and `GET /mcp` SSE streams.
+pub(crate) const MAX_CONCURRENT_LIVE_STREAMS: usize = 128;
+/// Hub-wide long-poll `myrlet_watch_attention` calls.
+pub(crate) const MAX_CONCURRENT_MCP_WATCHES: usize = 32;
 /// Concurrent costed Web-login verifications. Each attempt performs one fixed-cost PBKDF2
 /// derivation, so this bounds the CPU a burst of login attempts can occupy.
 pub(crate) const MAX_CONCURRENT_WEB_LOGINS: usize = 4;

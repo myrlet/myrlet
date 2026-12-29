@@ -19,12 +19,18 @@ use std::sync::Arc;
 
 fn append(path: &Path, value: &serde_json::Value) {
     use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
         .open(path)
         .unwrap();
     writeln!(file, "{value}").unwrap();
+}
+
+fn write_events(path: &Path, bytes: impl AsRef<[u8]>) {
+    protocol::write_private_file_atomic(path, bytes.as_ref()).unwrap();
 }
 
 fn status(item: &ActivityItem) -> Option<ActivityStatus> {
@@ -124,7 +130,10 @@ fn tool_item(items: &[ActivityItem]) -> &ActivityItem {
 }
 
 fn event_path() -> (tempfile::TempDir, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+
     let temp = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let events = temp.path().join("events.jsonl");
     (temp, events)
 }

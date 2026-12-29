@@ -20,11 +20,17 @@ pub const DEFAULT_EVENT_SUBSCRIPTION_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
 pub const MIN_EVENT_SUBSCRIPTION_TTL_MS: i64 = 60 * 1_000;
 /// Longest subscription lifetime a caller may request.
 pub const MAX_EVENT_SUBSCRIPTION_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+/// Maximum active dynamic MCP Events subscriptions across the Hub.
+pub const MAX_EVENT_SUBSCRIPTIONS: usize = 256;
+/// Maximum active dynamic MCP Events subscriptions owned by one principal.
+pub const MAX_EVENT_SUBSCRIPTIONS_PER_PRINCIPAL: usize = 32;
 
 /// JSON-RPC error: event, subscription, or filter target not found.
 pub const EVENT_ERROR_NOT_FOUND: i64 = -32011;
 /// JSON-RPC error: the authenticated principal may not use Events.
 pub const EVENT_ERROR_FORBIDDEN: i64 = -32012;
+/// JSON-RPC error: the active subscription quota is exhausted.
+pub const EVENT_ERROR_RESOURCE_EXHAUSTED: i64 = -32013;
 /// JSON-RPC error: unsupported feature such as replay, cursor, or a deferred event.
 pub const EVENT_ERROR_UNSUPPORTED: i64 = -32014;
 /// JSON-RPC error: callback verification or delivery endpoint failure.

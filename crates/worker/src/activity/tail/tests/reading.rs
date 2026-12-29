@@ -3,22 +3,20 @@ use super::*;
 #[test]
 fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
     let (_temp, events) = event_path();
-    std::fs::write(
+    write_events(
         &events,
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n{\"type\":\"assis",
-    )
-    .unwrap();
+    );
     let mut tailer = fresh_tailer(HarnessKind::Claude);
     let batch = tailer.poll(&events);
     assert_eq!(batch.items.len(), 1);
     assert_message(&batch.items[0], "one");
     let offset = batch.offset;
 
-    std::fs::write(
+    write_events(
         &events,
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"one\"}]},\"parent_tool_use_id\":null}\n{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"two\"}]},\"parent_tool_use_id\":null}\n",
-    )
-    .unwrap();
+    );
     let checkpoint = ActivityCheckpoint {
         offset,
         next_seq: 1,
@@ -41,7 +39,7 @@ fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
 fn one_poll_reads_at_most_the_fixed_chunk_and_resumes_from_the_last_newline() {
     let (_temp, events) = event_path();
     let body = "x\n".repeat(POLL_READ_LIMIT as usize + 1);
-    std::fs::write(&events, &body).unwrap();
+    write_events(&events, &body);
 
     let mut offset = 0;
     let mut oversized_scan = None;
@@ -112,7 +110,7 @@ fn oversized_partial_line_keeps_its_checkpoint_until_the_newline_arrives() {
     use std::io::Write;
 
     let (_temp, events) = event_path();
-    std::fs::write(&events, "x".repeat(POLL_READ_LIMIT as usize + 1)).unwrap();
+    write_events(&events, "x".repeat(POLL_READ_LIMIT as usize + 1));
     let mut tailer = fresh_tailer(HarnessKind::Claude);
     for _ in 0..2 {
         let batch = tailer.poll(&events);
@@ -153,7 +151,7 @@ fn malformed_utf8_does_not_shift_the_next_records_raw_boundary() {
     // One invalid byte becomes a 3-byte U+FFFD in lossy decoded text, so decoded lengths
     // exceed raw `events.jsonl` byte offsets.
     let malformed = b"{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"bad\xff\"}]},\"parent_tool_use_id\":null}\n";
-    std::fs::write(&events, malformed).unwrap();
+    write_events(&events, malformed);
     let round_one_end = malformed.len() as u64;
     let boundaries = Arc::new(RoundBoundaryStore::new());
     boundaries.begin(task.clone(), 1, 0);
@@ -188,4 +186,57 @@ fn malformed_utf8_does_not_shift_the_next_records_raw_boundary() {
         Some(2),
         "the next record uses its raw byte offset, not the expanded lossy length"
     );
+}
+
+#[test]
+fn symlinked_events_are_not_followed_to_a_sibling() {
+    let (_temp, events) = event_path();
+    let sibling = events.with_file_name("sibling.jsonl");
+    write_events(&sibling, b"{\"type\":\"assistant\"}\n");
+    std::os::unix::fs::symlink(&sibling, &events).unwrap();
+
+    let mut offset = 0;
+    assert!(
+        read_new_lines(&events, &mut offset, &mut None, u64::MAX).is_err(),
+        "a symlinked events file must fail closed"
+    );
+    assert_eq!(offset, 0, "a rejected read never advances the checkpoint");
+}
+
+#[test]
+fn fifo_events_are_rejected_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::mpsc;
+
+    let (_temp, events) = event_path();
+    let path_c = CString::new(events.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+
+    let (sender, receiver) = mpsc::channel();
+    let reader_path = events.clone();
+    let reader = std::thread::spawn(move || {
+        let mut offset = 0;
+        let _ = sender.send(read_new_lines(
+            &reader_path,
+            &mut offset,
+            &mut None,
+            u64::MAX,
+        ));
+    });
+    let result = receiver
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap_or_else(|_| {
+            // Release a regression that opened the FIFO before failing this test.
+            let _writer = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&events);
+            panic!("read_new_lines blocked on a FIFO");
+        });
+    reader.join().unwrap();
+
+    assert!(result.is_err());
 }

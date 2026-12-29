@@ -311,6 +311,16 @@ pub async fn start_with_result_state(text: &str) -> StubHub {
 pub async fn start_with_archive_failure() -> StubHub {
     launch(Options {
         archive_fails: true,
+        ack_heartbeats: true,
+        ..Options::default()
+    })
+    .await
+}
+
+/// Hold the first archive PUT for one Task until the test releases it.
+pub async fn start_with_archive_gate(task_id: &str) -> StubHub {
+    launch(Options {
+        archive_gate: Some((task_id.to_owned(), Arc::new(tokio::sync::Notify::new()))),
         ..Options::default()
     })
     .await

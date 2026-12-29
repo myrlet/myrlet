@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use protocol::{SpaceId, TaskId, WorkerId};
+use protocol::{SpaceId, TaskId, WorkerId, MAX_WEBHOOKS};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::records::{load_meta, load_secret_pair};
@@ -13,7 +13,8 @@ use super::types::{HeadersUpdate, NewWebhook, SecretUpdate, StoredWebhook, Webho
 use crate::error::StoreError;
 use crate::mcp_events_crypto::EventSecretKeyring;
 
-/// Create one dynamic webhook. Duplicate ids are `StoreError::WebhookExists`.
+/// Create one dynamic webhook. Duplicate ids are `StoreError::WebhookExists`; a full table is
+/// `StoreError::WebhookLimitExceeded`.
 pub(crate) fn create_webhook(
     conn: &mut Connection,
     input: &NewWebhook,
@@ -31,6 +32,10 @@ pub(crate) fn create_webhook(
         .optional()?;
     if exists.is_some() {
         return Err(StoreError::WebhookExists);
+    }
+    let count: i64 = tx.query_row("SELECT COUNT(*) FROM webhooks", [], |row| row.get(0))?;
+    if count >= i64::try_from(MAX_WEBHOOKS).unwrap_or(i64::MAX) {
+        return Err(StoreError::WebhookLimitExceeded);
     }
     let (secret_nonce, secret_ciphertext) = seal_secret(
         keyring,

@@ -723,3 +723,80 @@ fn legacy_task_definition_kind_is_ignored_when_loading_local_record() {
     let loaded = reopened.get(&task_id).unwrap();
     assert_eq!(loaded.task_definition.unwrap().title, "Legacy");
 }
+
+#[cfg(unix)]
+#[test]
+fn open_rejects_a_symlinked_task_json_without_reading_its_sibling() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    let sibling = dir.join("sibling.json");
+    let bytes = std::fs::read(&record_path).unwrap();
+    protocol::write_private_file_atomic(&sibling, &bytes).unwrap();
+    std::fs::remove_file(&record_path).unwrap();
+    symlink(&sibling, &record_path).unwrap();
+    drop(store);
+
+    let error = TaskStore::open(dir.parent().unwrap().to_path_buf())
+        .expect_err("a symlinked task.json must fail closed");
+    assert!(matches!(error, StoreError::Io { .. }), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn open_rejects_a_fifo_task_json_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    std::fs::remove_file(&record_path).unwrap();
+    let path_c = CString::new(record_path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+    let tasks_dir = dir.parent().unwrap().to_path_buf();
+    drop(store);
+
+    let (sender, receiver) = mpsc::channel();
+    let opener = std::thread::spawn(move || {
+        let _ = sender.send(TaskStore::open(tasks_dir).is_err());
+    });
+    assert!(
+        receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("TaskStore::open blocked on a FIFO task.json"),
+        "a FIFO task.json must fail closed"
+    );
+    opener.join().unwrap();
+}
+
+#[test]
+fn open_rejects_an_oversized_task_json() {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _task_id, dir) = store(&temp);
+    let record_path = dir.join("task.json");
+    std::fs::remove_file(&record_path).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&record_path)
+        .unwrap();
+    file.set_len(super::filesystem::MAX_TASK_RECORD_BYTES as u64 + 1)
+        .unwrap();
+    drop(file);
+    drop(store);
+
+    let error = TaskStore::open(dir.parent().unwrap().to_path_buf())
+        .expect_err("an oversized task.json must fail closed");
+    let StoreError::Io { source, .. } = error else {
+        panic!("unexpected error: {error}");
+    };
+    assert_eq!(source.kind(), std::io::ErrorKind::InvalidData);
+    assert!(source.to_string().contains("exceeds"), "{source}");
+}

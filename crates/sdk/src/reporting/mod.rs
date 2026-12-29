@@ -282,7 +282,7 @@ impl HubReporter {
         connection: &str,
         id: &TaskId,
         metadata: &ArchiveMetadata,
-        compressed: Vec<u8>,
+        compressed: bytes::Bytes,
     ) -> Result<ArchiveReceipt, ReportError> {
         self.put_bytes(Some(connection), id, "archive", metadata, compressed.into())
             .await

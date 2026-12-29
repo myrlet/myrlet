@@ -5,7 +5,7 @@ use execution::{ActivityEvent, HarnessKind};
 use protocol as p;
 use serde_json::json;
 
-use super::support::{assert_archive_roundtrip, outcome, parse, stream, CLAUDE};
+use super::support::{assert_archive_roundtrip, outcome, parse, private_tempdir, stream, CLAUDE};
 
 /// Protocol/control records never surface as `unknown` Activity for any Harness.
 pub(super) fn assert_no_control_activity(events: &[ActivityEvent]) {
@@ -27,9 +27,9 @@ pub(super) fn assert_no_control_activity(events: &[ActivityEvent]) {
 
 #[test]
 fn replaying_a_retained_fixture_never_mutates_its_bytes() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = private_tempdir();
     let path = temp.path().join("claude.jsonl");
-    std::fs::write(&path, CLAUDE).unwrap();
+    protocol::write_private_file_atomic(&path, CLAUDE.as_bytes()).unwrap();
     let before = std::fs::read(&path).unwrap();
     let body = String::from_utf8(before.clone()).unwrap();
     let _ = parse(HarnessKind::Claude, &body);

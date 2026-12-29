@@ -48,6 +48,10 @@ it("keeps the draft through IME, Escape on discard, and a settings section chang
   fireEvent.keyDown(editor, { key: "Escape" });
   const keep = screen.getByRole("button", { name: "Keep editing" });
   expect(document.activeElement).toBe(keep);
+  fireEvent.keyDown(keep, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Discard" }));
+  fireEvent.keyDown(document.activeElement!, { key: "Tab" });
+  expect(document.activeElement).toBe(keep);
   fireEvent.keyDown(keep, { key: "Escape" });
   expect(document.activeElement).toBe(editor);
   fireEvent.click(screen.getByRole("button", { name: "Roles" }));

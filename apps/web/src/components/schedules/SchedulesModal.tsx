@@ -173,7 +173,7 @@ export function SchedulesModal({
               ["Next Trigger", <span className="tabular">{selected.nextTriggerAtMs ? formatCompactDateTime(selected.nextTriggerAtMs) : "None"}</span>],
               ["Target Space", <span className="mono">{selected.definition.spaceId ?? "general"}</span>],
             ]} />
-            <div className="rounded-control border border-subtle bg-canvas p-3">
+            <div className="flex flex-col gap-2 border-t border-subtle pt-3">
               <span className="text-secondary">Task Template · {selected.definition.title}</span>
               <pre>{selected.definition.prompt}</pre>
             </div>

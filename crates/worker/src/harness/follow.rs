@@ -9,7 +9,7 @@
 //! interval counts every source byte, including a CR before the LF and the LF itself; an
 //! oversized frame that is skipped still advances the interval so later records stay exact.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
@@ -84,12 +84,12 @@ fn phase_ended(
 }
 
 async fn run(
-    path: &PathBuf,
+    path: &Path,
     offset: u64,
     tx: &mpsc::Sender<Record>,
     phase: tokio::sync::watch::Receiver<crate::adapter::runner::ExecutionPhase>,
 ) -> std::io::Result<()> {
-    let mut file = tokio::fs::File::open(path).await?;
+    let mut file = tokio::fs::File::from_std(crate::private_file::open_private_readonly(path)?);
     file.seek(std::io::SeekFrom::Start(offset)).await?;
     follow_reader(&mut file, offset, tx, phase).await
 }
@@ -245,6 +245,14 @@ impl Framer {
 mod tests {
     use super::{Framer, Record};
 
+    fn private_tempdir() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        directory
+    }
+
     #[test]
     fn idle_poll_backoff_is_bounded_and_resets_after_activity() {
         let mut poll = super::IdlePoll::new();
@@ -265,9 +273,9 @@ mod tests {
         use std::time::Duration;
         use tokio::sync::watch;
 
-        let directory = tempfile::tempdir().expect("temp dir");
+        let directory = private_tempdir();
         let path = directory.path().join("events.jsonl");
-        std::fs::write(&path, b"").expect("events file");
+        protocol::write_private_file_atomic(&path, b"").unwrap();
         let (phase_tx, phase) = watch::channel(ExecutionPhase::Running);
         let mut records = super::follow(path.clone(), 0, phase);
 
@@ -463,9 +471,9 @@ mod tests {
         use std::time::{Duration, Instant};
         use tokio::sync::watch;
 
-        let directory = tempfile::tempdir().expect("temp dir");
+        let directory = private_tempdir();
         let path = directory.path().join("events.jsonl");
-        std::fs::write(&path, b"").expect("events file");
+        protocol::write_private_file_atomic(&path, b"").unwrap();
         let (_phase, phase) = watch::channel(ExecutionPhase::Running);
         let receiver = super::follow(path.clone(), 0, phase);
 
@@ -494,9 +502,17 @@ mod tests {
         use super::{CHANNEL, MAX_RECORD_BYTES, WINDOW_BYTES};
         use crate::adapter::runner::ExecutionPhase;
         use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
         use tokio::sync::{mpsc, watch};
 
-        let mut file = tempfile::NamedTempFile::new().unwrap();
+        let directory = private_tempdir();
+        let path = directory.path().join("events.jsonl");
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
         let reply = br#"{"id":1,"result":null}"#;
         let small = WINDOW_BYTES / 4;
         file.write_all(b"old\n").unwrap();
@@ -508,10 +524,10 @@ mod tests {
         file.write_all(b"\n").unwrap();
         file.write_all(&vec![b'y'; WINDOW_BYTES]).unwrap();
         file.write_all(b"\n").unwrap();
+        drop(file);
 
         let (tx, mut rx) = mpsc::channel(CHANNEL);
         let (_, phase) = watch::channel(ExecutionPhase::Running);
-        let path = file.path().to_owned();
         let follower = tokio::spawn(async move { super::run(&path, 4, &tx, phase).await });
         tokio::time::timeout(std::time::Duration::from_secs(15), async {
             // A pending full-channel reservation takes the remaining free slots.
@@ -669,5 +685,48 @@ mod tests {
         }
         assert_eq!(replies, 1);
         assert_eq!(framer.push(b"\n")[0].end, 6 + stream.len() as u64);
+    }
+
+    #[tokio::test]
+    async fn symlinked_events_are_not_followed_to_a_sibling() {
+        use crate::adapter::runner::ExecutionPhase;
+        use std::os::unix::fs::symlink;
+        use std::time::Duration;
+        use tokio::sync::watch;
+
+        let directory = private_tempdir();
+        let sibling = directory.path().join("sibling.jsonl");
+        let path = directory.path().join("events.jsonl");
+        protocol::write_private_file_atomic(&sibling, b"{\"type\":\"secret\"}\n").unwrap();
+        symlink(&sibling, &path).unwrap();
+        let (_phase, phase) = watch::channel(ExecutionPhase::Running);
+        let mut records = super::follow(path, 0, phase);
+
+        assert!(tokio::time::timeout(Duration::from_secs(2), records.recv())
+            .await
+            .expect("the follower must not follow a symlink")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn fifo_events_do_not_wedge_the_follower() {
+        use crate::adapter::runner::ExecutionPhase;
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::time::Duration;
+        use tokio::sync::watch;
+
+        let directory = private_tempdir();
+        let path = directory.path().join("events.jsonl");
+        let path_c = CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `path_c` is a valid NUL-terminated path in a live temporary directory.
+        assert_eq!(unsafe { libc::mkfifo(path_c.as_ptr(), 0o600) }, 0);
+        let (_phase, phase) = watch::channel(ExecutionPhase::Running);
+        let mut records = super::follow(path, 0, phase);
+
+        assert!(tokio::time::timeout(Duration::from_secs(2), records.recv())
+            .await
+            .expect("the follower must reject a FIFO without blocking")
+            .is_none());
     }
 }

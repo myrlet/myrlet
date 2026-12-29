@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::response::Response;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use protocol::{WorkerId, CONNECTION_ID_HEADER};
 
 use crate::config::REQUEST_TIMEOUT_MS;
@@ -202,6 +202,23 @@ fn acquire_ingress_permit(
         .map_err(|_| ApiError::service_unavailable())
 }
 
+/// Keep one owned permit alive until the wrapped streaming response body is dropped.
+pub(crate) fn hold_stream_permit<S>(
+    stream: S,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> impl Stream<Item = S::Item>
+where
+    S: Stream,
+{
+    async_stream::stream! {
+        let _permit = permit;
+        let mut stream = Box::pin(stream);
+        while let Some(item) = stream.next().await {
+            yield item;
+        }
+    }
+}
+
 /// Limit concurrent large JSON reads through the last body chunk. Store work that is
 /// already running synchronously cannot be interrupted by the preparation timeout.
 async fn read_page(
@@ -282,11 +299,38 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    let permit = acquire_ingress_permit(&state, &state.download_permits)?;
+    let permits = state.download_permits.clone();
+    run_transfer_with_limit(state, permits, timeout, download).await
+}
+
+/// Run one binary upload under its dedicated concurrency permit and the upload timeout.
+pub(crate) async fn run_upload<T, F>(
+    state: HubState,
+    upload: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    let permits = state.upload_permits.clone();
+    run_transfer_with_limit(state, permits, protocol::UPLOAD_TIMEOUT, upload).await
+}
+
+async fn run_transfer_with_limit<T, F>(
+    state: HubState,
+    permits: std::sync::Arc<tokio::sync::Semaphore>,
+    timeout: Duration,
+    transfer: F,
+) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, ApiError>> + Send + 'static,
+{
+    let permit = acquire_ingress_permit(&state, &permits)?;
     // The task owns the permit. Dropping the JoinHandle on timeout does not stop the task,
     // so a still-running blocking read continues to hold capacity until it exits.
     let task = tokio::spawn(async move {
-        let result = download.await;
+        let result = transfer.await;
         (result, permit)
     });
     match tokio::time::timeout(timeout, task).await {

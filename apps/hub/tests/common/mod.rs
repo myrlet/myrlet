@@ -70,6 +70,18 @@ pub async fn start_with_config(adjust: impl FnOnce(&mut HubConfig)) -> Hub {
     let mut config = config(true, &home);
     adjust(&mut config);
     let store = Arc::new(HubStore::open_in_memory().unwrap());
+    start_serving(config, home, store).await
+}
+
+/// Start one Hub over an existing store, preserving all rows across a simulated restart.
+pub async fn start_with_store(store: Arc<HubStore>, adjust: impl FnOnce(&mut HubConfig)) -> Hub {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = config(true, &home);
+    adjust(&mut config);
+    start_serving(config, home, store).await
+}
+
+async fn start_serving(config: HubConfig, home: tempfile::TempDir, store: Arc<HubStore>) -> Hub {
     let state = HubState::new(config, store);
     state
         .store

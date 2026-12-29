@@ -257,8 +257,14 @@ function CapabilityRow({
     onKeyDown: removeConfirmKeyDown,
   } = useInlineConfirmation<true>(busy);
   const confirming = pendingRemove !== null;
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (confirming) cancelRemoveRef.current?.scrollIntoView?.({ block: "nearest" });
+    else if (error && document.activeElement === row.current) row.current?.scrollIntoView?.({ block: "nearest" });
+  }, [confirming, cancelRemoveRef, error]);
 
   async function removeCapability() {
+    row.current?.focus();
     setBusy(true);
     setError(null);
     closeRemoveConfirm();
@@ -272,7 +278,7 @@ function CapabilityRow({
   }
 
   return (
-    <li className="settings-row" data-capability={capability.name}>
+    <li ref={row} tabIndex={-1} className="settings-row" data-capability={capability.name}>
       <div className="settings-row-body">
         <span className="settings-row-name mono">{capability.name}</span>
         <span className="settings-row-description">{capability.description}</span>

@@ -14,13 +14,14 @@ mod tools;
 use axum::http::HeaderMap;
 use protocol::{
     error_response, initialize_result_with_capabilities, logging_set_level, message_id,
-    success_response, tool_call_parameters, tool_result, ApiCredentialTier, McpMode,
+    success_response, tool_call_parameters, tool_result, ApiCredentialTier, McpMode, McpTool,
     RuntimeSettings, MCP_NOTIFICATION_DISCLOSURE,
 };
 use serde_json::{json, Value};
 
 use crate::auth::extract_bearer;
 use crate::error::ApiError;
+use crate::http::run_bounded;
 use crate::state::HubState;
 
 /// The authenticated Remote MCP caller identity.
@@ -186,10 +187,10 @@ pub(crate) async fn handle_message(
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
-) -> Option<Vec<u8>> {
+) -> Result<Option<Vec<u8>>, ApiError> {
     let (batch, entries) = match message {
         Value::Array(entries) if entries.len() > protocol::MCP_MAX_BATCH_ITEMS => {
-            return protocol::reject_mcp_batch(&entries);
+            return Ok(protocol::reject_mcp_batch(&entries));
         }
         Value::Array(entries) if !entries.is_empty() => (true, entries),
         other => (false, vec![other]),
@@ -217,11 +218,34 @@ pub(crate) async fn handle_message(
                 }
             }
         };
-        if let Some(response) = handle_single(state, headers, caller, effective, entry).await {
+        let response = if has_own_command_admission(&entry) {
+            handle_single(state, headers, caller, effective, entry).await
+        } else {
+            run_bounded(state.clone(), async {
+                Ok::<_, ApiError>(handle_single(state, headers, caller, effective, entry).await)
+            })
+            .await?
+        };
+        if let Some(response) = response {
             responses.push(response);
         }
     }
-    responses.finish()
+    Ok(responses.finish())
+}
+
+/// Long-poll and detached-relay tools own their short command-permit borrows.
+fn has_own_command_admission(entry: &Value) -> bool {
+    entry.get("method").and_then(Value::as_str) == Some("tools/call")
+        && entry
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .and_then(McpTool::parse)
+            .is_some_and(|tool| {
+                matches!(
+                    tool,
+                    McpTool::WatchAttention | McpTool::AnswerMessage | McpTool::ChatPost
+                )
+            })
 }
 
 async fn handle_single(

@@ -146,6 +146,62 @@ async fn dynamic_webhooks_crud_rotates_and_clears_secrets() {
 }
 
 #[tokio::test]
+async fn dynamic_webhooks_are_capped_at_the_fixed_row_limit() {
+    let store = HubStore::open_in_memory().unwrap();
+    for index in 0..protocol::MAX_WEBHOOKS {
+        store
+            .create_webhook(
+                input(
+                    &format!("hook-{index:02}"),
+                    "https://hooks.example.test/hook",
+                ),
+                10,
+            )
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        store
+            .create_webhook(input("hook-64", "https://hooks.example.test/hook"), 11)
+            .await,
+        Err(StoreError::WebhookLimitExceeded)
+    ));
+    assert!(matches!(
+        store
+            .create_webhook(input("hook-00", "https://hooks.example.test/hook"), 12)
+            .await,
+        Err(StoreError::WebhookExists)
+    ));
+    assert_eq!(
+        store.list_webhooks().await.unwrap().len(),
+        protocol::MAX_WEBHOOKS
+    );
+
+    let updated = store
+        .update_webhook(
+            "hook-00".to_owned(),
+            WebhookUpdate {
+                enabled: Some(false),
+                ..WebhookUpdate::default()
+            },
+            13,
+        )
+        .await
+        .unwrap();
+    assert!(!updated.enabled);
+
+    store.delete_webhook("hook-00".to_owned()).await.unwrap();
+    store
+        .create_webhook(input("hook-64", "https://hooks.example.test/hook"), 14)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.list_webhooks().await.unwrap().len(),
+        protocol::MAX_WEBHOOKS
+    );
+}
+
+#[tokio::test]
 async fn webhook_secrets_are_sealed_at_rest_and_reopen_after_restart() {
     let root = tempfile::tempdir().unwrap();
     let hub_dir = root.path().join("hub");
@@ -381,7 +437,13 @@ async fn unreadable_webhook_secret_fails_strict_read_but_list_tolerates() {
         .await
         .unwrap_err();
     assert!(matches!(strict, StoreError::Internal(_)), "{strict:?}");
-    let listed = store.list_webhooks_with_secrets().await.unwrap();
+    let candidates = store.list_webhook_candidates().await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].id, "sealed");
+    let listed = store
+        .list_webhooks_with_secrets(vec!["sealed".to_owned()])
+        .await
+        .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].secret, None);
 }
@@ -507,4 +569,108 @@ async fn custom_headers_are_sealed_and_support_replace_patch_and_clear() {
         .unwrap()
         .unwrap();
     assert!(loaded.headers.is_empty());
+}
+
+#[tokio::test]
+async fn invalid_header_updates_are_atomic_and_sanitized_reads_omit_material() {
+    let store = HubStore::open_in_memory().unwrap();
+    let headers = std::collections::BTreeMap::from([(
+        "X-Existing".to_owned(),
+        "header-read-secret".to_owned(),
+    )]);
+    store
+        .create_webhook(
+            NewWebhook {
+                id: "headed".to_owned(),
+                url: "https://hooks.example.test/headed".to_owned(),
+                events: vec![EventName::TaskFailed],
+                filter: EventFilter::default(),
+                enabled: true,
+                secret: Some(b"signing-read-secret".to_vec()),
+                bearer_token: Some(b"bearer-read-secret".to_vec()),
+                headers,
+            },
+            100,
+        )
+        .await
+        .unwrap();
+
+    for headers in [
+        store::HeadersUpdate::Replace(std::collections::BTreeMap::from([(
+            "Host".to_owned(),
+            "header-update-secret".to_owned(),
+        )])),
+        store::HeadersUpdate::Replace(std::collections::BTreeMap::from([
+            ("X-A".to_owned(), "a".to_owned()),
+            ("X-B".to_owned(), "b".to_owned()),
+            ("X-C".to_owned(), "c".to_owned()),
+        ])),
+        store::HeadersUpdate::Patch {
+            set: std::collections::BTreeMap::from([
+                ("X-One".to_owned(), "one".to_owned()),
+                ("X-Two".to_owned(), "two".to_owned()),
+            ]),
+            clear: Vec::new(),
+        },
+        store::HeadersUpdate::Patch {
+            set: std::collections::BTreeMap::from([(
+                "X-Bad".to_owned(),
+                "header-error-secret\n".to_owned(),
+            )]),
+            clear: Vec::new(),
+        },
+        store::HeadersUpdate::Patch {
+            set: Default::default(),
+            clear: vec!["Host".to_owned()],
+        },
+    ] {
+        let error = store
+            .update_webhook(
+                "headed".to_owned(),
+                WebhookUpdate {
+                    headers,
+                    ..WebhookUpdate::default()
+                },
+                200,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StoreError::InvalidInput(_)), "{error:?}");
+        for leaked in [
+            "header-update-secret",
+            "header-error-secret",
+            "signing-read-secret",
+            "bearer-read-secret",
+            "header-read-secret",
+        ] {
+            assert!(!error.to_string().contains(leaked), "{error}");
+        }
+    }
+
+    let metadata = store
+        .get_webhook("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metadata.header_names, vec!["X-Existing"]);
+    assert!(metadata.has_headers);
+    let listed = store.list_webhooks().await.unwrap();
+    let opened = store
+        .webhook_with_secrets("headed".to_owned())
+        .await
+        .unwrap()
+        .unwrap();
+    for rendered in [
+        format!("{metadata:?}"),
+        format!("{listed:?}"),
+        format!("{opened:?}"),
+    ] {
+        for leaked in [
+            "signing-read-secret",
+            "bearer-read-secret",
+            "header-read-secret",
+        ] {
+            assert!(!rendered.contains(leaked), "{leaked}: {rendered}");
+        }
+    }
 }

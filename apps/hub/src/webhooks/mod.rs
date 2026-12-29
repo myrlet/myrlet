@@ -232,25 +232,41 @@ impl Webhooks {
                 return;
             }
         }
-        let dynamic = match self.store.list_webhooks_with_secrets().await {
-            Ok(webhooks) => webhooks,
+        let candidates = match self.store.list_webhook_candidates().await {
+            Ok(candidates) => candidates,
             Err(error) => {
                 tracing::warn!(%error, "dynamic webhook lookup failed");
                 Vec::new()
             }
         };
-        for stored in dynamic {
-            if self.has_static_webhook(&stored.webhook.id) {
-                continue;
-            }
-            let Some(webhook) = dynamic_webhook(stored) else {
-                continue;
+        let matched_ids = candidates
+            .into_iter()
+            .filter(|candidate| {
+                !self.has_static_webhook(&candidate.id)
+                    && candidate.enabled
+                    && candidate.events.contains(&event_name)
+                    && occurrence.data.matches(&candidate.filter)
+            })
+            .map(|candidate| candidate.id)
+            .collect::<Vec<_>>();
+        if !matched_ids.is_empty() {
+            let dynamic = match self.store.list_webhooks_with_secrets(matched_ids).await {
+                Ok(webhooks) => webhooks,
+                Err(error) => {
+                    tracing::warn!(%error, "dynamic webhook secret lookup failed");
+                    Vec::new()
+                }
             };
-            if !matches_webhook(&webhook, event_name, &occurrence) {
-                continue;
-            }
-            if !self.spawn_delivery(&webhook, event_name, &occurrence, &body, deliveries) {
-                return;
+            for stored in dynamic {
+                let Some(webhook) = dynamic_webhook(stored) else {
+                    continue;
+                };
+                if !matches_webhook(&webhook, event_name, &occurrence) {
+                    continue;
+                }
+                if !self.spawn_delivery(&webhook, event_name, &occurrence, &body, deliveries) {
+                    return;
+                }
             }
         }
         let subscriptions = match self

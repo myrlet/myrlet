@@ -125,7 +125,15 @@ fn rejecting_a_mixed_batch_does_not_acknowledge_its_run() {
 
 #[test]
 fn an_empty_item_queue_does_not_prove_the_final_payload_was_acknowledged() {
-    let mut tracker = tracker();
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = tempfile::tempdir().expect("temp dir");
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("private temp dir");
+    let mut tracker = ActivityTracker::new(
+        ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh()),
+        directory.path().join("nonexistent-events.jsonl"),
+    );
     tracker.queue = vec![message(0, "one".to_owned())];
     // A non-final acknowledgement drains the item but must not settle the final run.
     tracker.settle(ActivityDisposition::Accepted, 1, None, false);
@@ -234,11 +242,15 @@ fn an_omitted_placeholder_preserves_the_original_round_attribution() {
 
 #[test]
 fn an_observation_over_the_window_is_dropped_without_advancing_the_checkpoint() {
+    use std::os::unix::fs::PermissionsExt;
+
     let directory = tempfile::tempdir().expect("temp dir");
+    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+        .expect("private temp dir");
     let path = directory.path().join("events.jsonl");
     let blocks = vec![r#"{"type":"text","text":"x"}"#; 40_000].join(",");
     let line = format!(r#"{{"type":"assistant","message":{{"content":[{blocks}]}}}}"#);
-    std::fs::write(&path, format!("{line}\n")).expect("events");
+    protocol::write_private_file_atomic(&path, format!("{line}\n").as_bytes()).expect("events");
     let mut tracker = ActivityTracker::new(
         ActivityTailer::new(execution::HarnessKind::Claude, ActivityCheckpoint::fresh()),
         path,
