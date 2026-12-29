@@ -1,7 +1,53 @@
 import type { SnapshotTaskSummary, SpaceMessage } from "../api/types";
 import { isTaskTerminal } from "./taskState";
 
-export const mentions = /(?<![\w.-])@(?:task:[a-zA-Z0-9_-]+|[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?)(?![\w-]|\.[a-zA-Z0-9])/g;
+export const mentions = /(?<![\w.-])@(?:role:[a-z0-9](?:[a-z0-9._-]{0,57}[a-z0-9_-])?(?![\w-]|\.+[\w-])|task:[\w-]+|(?!role:|task:)[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?)(?![\w-]|\.[a-zA-Z0-9]|:+[\w-])/g;
+
+function outsideFences(markdown: string) {
+  let fence = "";
+  return markdown.split("\n").map(line => {
+    const content = line.replace(/^(?: {0,3}>[ \t]?)+/, "");
+    if (fence) {
+      const close = /^[ \t]*(`+|~+)[ \t]*\r?$/.exec(content);
+      if (close?.[1].startsWith(fence)) fence = "";
+      return "";
+    }
+    const open = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t] {0,3})?(`{3,}(?!`)|~{3,})(.*)/.exec(content);
+    if (!open || (open[1][0] === "`" && open[2].includes("`"))) return line;
+    fence = open[1];
+    return "";
+  }).join("\n");
+}
+
+export function draftMentions(markdown: string) {
+  const prose = outsideFences(markdown.trimStart());
+  const query = /(?:^|\s)@([\w.:-]*)$/.exec(prose)?.[1] ?? null;
+  const ends = new Map<number, number>();
+  const stack: number[] = [];
+  for (const match of prose.matchAll(/\\[\s\S]|[()\n]/g)) {
+    if (match[0] === "(") stack.push(match.index);
+    if (match[0] === ")" && stack.length) ends.set(stack.pop()!, match.index + 1);
+    if (match[0] === "\n") stack.length = 0;
+  }
+  const names = new Set<string>();
+  const syntax = /\\[!-/:-@[-`{-~]|`+|<[^<>\s]+>|\]\(|(?:https?:\/\/|mailto:)[^\s<>"']*/;
+  const tokens = new RegExp(`${syntax.source}|${mentions.source}`, "g");
+  let token;
+  while ((token = tokens.exec(prose))) {
+    const value = token[0];
+    if (value.startsWith("@") && value !== "@task") names.add(value);
+    if (value === "](") tokens.lastIndex = ends.get(token.index + 1) ?? tokens.lastIndex;
+    if (value.startsWith("`")) {
+      const runs = /`+/g;
+      runs.lastIndex = tokens.lastIndex;
+      let next;
+      while ((next = runs.exec(prose))) {
+        if (next[0] === value) { tokens.lastIndex = runs.lastIndex; break; }
+      }
+    }
+  }
+  return { names, query };
+}
 
 /** Prefer the durable target from a receipt. Handles can be reused after settlement. */
 export function targetTask(message: SpaceMessage, target: string, tasks: readonly SnapshotTaskSummary[]) {

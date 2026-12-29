@@ -7,12 +7,10 @@ import {
   buildChatRows,
   filterChatRows,
   mentionCandidatesOf,
-  mentionGuard,
-  mentionQueryOf,
+  mentionPreview,
   messageProse,
   recentChatRoutes,
   searchChatHits,
-  visibleDeliveries,
 } from "./chatModel";
 
 const message = (overrides: Partial<SpaceMessage>): SpaceMessage => ({
@@ -73,23 +71,28 @@ describe("Space Chat model helpers", () => {
       makeSnapshot("b", { handle: "builder", status: "finished", spaceId: "team" }),
       makeSnapshot("c", { handle: "builder2", status: "running", spaceId: "other" }),
     ];
-    expect(mentionQueryOf("Hi @bu")).toBe("bu");
-    expect(mentionQueryOf("plain")).toBeNull();
+    expect(mentionPreview("Hi @bu").query).toBe("bu");
+    expect(mentionPreview("plain").query).toBeNull();
     expect(mentionCandidatesOf(tasks.filter(t => t.spaceId === "team" && t.status !== "finished"), "bu", false).map(t => t.handle))
       .toEqual(["build"]);
     expect(mentionCandidatesOf(tasks, "bu", true)).toEqual([]);
-    expect(mentionGuard("@all hi")).toContain("@all is disabled");
-    expect(mentionGuard("@a @b @c @d @e @f")).toContain("at most 5");
-    expect(mentionGuard("one @dev")).toBe("");
+    expect(mentionPreview("@all hi").guard).toContain("@all is disabled");
+    expect(mentionPreview("@a @b @c @d @e @f").guard).toContain("at most 5");
+    expect(mentionPreview("one @dev").guard).toBe("");
   });
 
-  it("strips only the leading recipient mention and hides inline handoff receipts", () => {
+  it("counts distinct prose roles and ignores code, destinations and escaped tokens", () => {
+    const draft = "@role:dev.ops @role:qa_1 @role:dev.ops. `@all` ``@a ` @b``\n> - ~~~\n> @all\n> ~~~\n```ts\n@all\n```\n\\@a [link](/(@b)) https://x/@c";
+    expect(mentionPreview(draft).guard).toBe("");
+    expect(mentionPreview(draft).hint).toMatch(/^2\/5/);
+    expect(mentionPreview(`${draft} @a @b @c @d`).guard).toContain("at most 5");
+    expect(mentionPreview("```\n@dev").query).toBeNull();
+    expect(mentionPreview("` unmatched @all").guard).toContain("disabled");
+  });
+
+  it("strips only the leading recipient mention", () => {
     const recipient = { target: "reviewer", outcome: "appended" as const, label: "@reviewer" };
     expect(messageProse("@reviewer hi there", recipient, makeSnapshot("t", {}))).toBe("hi there");
     expect(messageProse("@other hi", recipient, makeSnapshot("t", {}))).toBe("@other hi");
-    expect(visibleDeliveries([recipient, { target: "owner", outcome: "inbox", label: "@owner" }], true, makeSnapshot("t", {}), recipient)
-      .map(d => d.target)).toEqual([]);
-    expect(visibleDeliveries([{ target: "x", outcome: "attention", label: "@x" }], false, undefined, undefined))
-      .toHaveLength(1);
   });
 });
