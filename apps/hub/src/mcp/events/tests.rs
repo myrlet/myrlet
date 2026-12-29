@@ -47,6 +47,7 @@ enum CallbackBehavior {
     WrongChallenge,
     Status(u16),
     FailWhenReleased(Arc<Notify>),
+    EchoWhenReleased(Arc<Notify>),
     DelayThenEcho(Duration),
     Body { status: u16, body: Vec<u8> },
 }
@@ -108,6 +109,10 @@ async fn handle_mock_callback(
         CallbackBehavior::FailWhenReleased(release) => {
             release.notified().await;
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+        CallbackBehavior::EchoWhenReleased(release) => {
+            release.notified().await;
+            echo_challenge(&body)
         }
         CallbackBehavior::EchoChallenge => echo_challenge(&body),
         CallbackBehavior::WrongChallenge => {
@@ -196,6 +201,7 @@ struct TestState {
     state: HubState,
     admin: McpCaller,
     admin_credential_id: String,
+    admin_token: String,
     webhook_task: tokio::task::JoinHandle<()>,
 }
 
@@ -246,12 +252,7 @@ async fn test_state_with(webhooks: Vec<Webhook>, timing: Timing, timeout: Durati
         timing,
         crate::mcp::events::callback::CallbackSender::local_http(),
     ));
-    let issued = state
-        .store
-        .issue_admin_credential(now_ms())
-        .await
-        .unwrap()
-        .0;
+    let (issued, _) = state.store.issue_admin_credential(now_ms()).await.unwrap();
     let admin = McpCaller::AdminBearer {
         credential_id: issued.credential_id.clone(),
         tier: protocol::ApiCredentialTier::Admin,
@@ -262,6 +263,7 @@ async fn test_state_with(webhooks: Vec<Webhook>, timing: Timing, timeout: Durati
         state,
         admin,
         admin_credential_id: issued.credential_id,
+        admin_token: issued.credential,
         webhook_task,
     }
 }
@@ -304,8 +306,30 @@ fn subscribe_params(name: &str, arguments: Value, url: &str, secret: &str) -> Va
     })
 }
 
-async fn call(state: &HubState, caller: &McpCaller, method: &str, params: Value) -> Value {
-    handle(state, caller, json!(1), method, Some(&params)).await
+fn authorization_header(token: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        axum::http::header::AUTHORIZATION,
+        format!("Bearer {token}").parse().unwrap(),
+    );
+    headers
+}
+
+async fn call(test: &TestState, caller: &McpCaller, method: &str, params: Value) -> Value {
+    let headers = match caller {
+        McpCaller::AdminBearer { .. } => authorization_header(&test.admin_token),
+        _ => HeaderMap::new(),
+    };
+    handle(
+        &test.state,
+        &headers,
+        caller,
+        protocol::McpMode::Full,
+        json!(1),
+        method,
+        Some(&params),
+    )
+    .await
 }
 
 async fn pair_worker(store: &HubStore, worker_id: &str) -> (WorkerId, String) {
