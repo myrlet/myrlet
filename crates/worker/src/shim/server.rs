@@ -4,12 +4,13 @@ use std::io::Write;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{ExitCode, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use super::frame::{read_line, REQUEST_LIMIT};
@@ -26,6 +27,8 @@ const ORPHAN_GRACE: Duration = Duration::from_secs(2);
 const CLIENT_READ_BOUND: Duration = Duration::from_secs(5);
 const CLIENT_WRITE_BOUND: Duration = Duration::from_secs(1);
 const CLIENT_QUEUE: usize = 16;
+/// Bound concurrent client sockets so each shim holds a fixed number of connection tasks.
+const MAX_CLIENT_CONNECTIONS: usize = 16;
 const MALFORMED_REQUEST: &str = "malformed shim request";
 const CANCEL_UNCONFIRMED: &str = "cancel did not confirm termination of the Harness group";
 
@@ -190,6 +193,7 @@ async fn run(config: Config) -> Result<i32, String> {
 struct ClientRequest {
     stream: UnixStream,
     line: Vec<u8>,
+    permit: OwnedSemaphorePermit,
 }
 
 async fn serve(
@@ -201,6 +205,7 @@ async fn serve(
     execution_ref: String,
 ) -> i32 {
     let (requests_tx, mut requests_rx) = mpsc::channel::<ClientRequest>(CLIENT_QUEUE);
+    let connections = Arc::new(Semaphore::new(MAX_CLIENT_CONNECTIONS));
     loop {
         tokio::select! {
             biased;
@@ -214,21 +219,26 @@ async fn serve(
                     return finish_natural(&mut child, pgid).await;
                 }
             }
-            accepted = listener.accept() => {
-                // A permanently failing listener must not busy-spin ahead of the exit poll.
-                let Ok((stream, _)) = accepted else {
-                    tokio::time::sleep(POLL).await;
-                    if leader_exited(pid) {
-                        return finish_natural(&mut child, pgid).await;
+            accepted = accept_client(&listener, &connections) => {
+                match accepted {
+                    Ok(Some((stream, permit))) => {
+                        let requests = requests_tx.clone();
+                        tokio::spawn(async move {
+                            if let Some(request) = read_client(stream, permit).await {
+                                let _ = requests.try_send(request);
+                            }
+                        });
                     }
-                    continue;
-                };
-                let requests = requests_tx.clone();
-                tokio::spawn(async move {
-                    if let Some(request) = read_client(stream).await {
-                        let _ = requests.try_send(request);
+                    Ok(None) => {}
+                    Err(_) => {
+                        // A permanently failing listener must not busy-spin ahead of the exit poll.
+                        tokio::time::sleep(POLL).await;
+                        if leader_exited(pid) {
+                            return finish_natural(&mut child, pgid).await;
+                        }
+                        continue;
                     }
-                });
+                }
                 if leader_exited(pid) {
                     return finish_natural(&mut child, pgid).await;
                 }
@@ -242,10 +252,35 @@ async fn serve(
     }
 }
 
-async fn read_client(mut stream: UnixStream) -> Option<ClientRequest> {
+/// Accept one client only while this shim process holds a connection permit.
+///
+/// An over-limit socket is accepted and closed immediately rather than queued behind the
+/// existing clients.
+async fn accept_client(
+    listener: &UnixListener,
+    connections: &Arc<Semaphore>,
+) -> std::io::Result<Option<(UnixStream, OwnedSemaphorePermit)>> {
+    let (stream, _) = listener.accept().await?;
+    match Arc::clone(connections).try_acquire_owned() {
+        Ok(permit) => Ok(Some((stream, permit))),
+        Err(_) => {
+            drop(stream);
+            Ok(None)
+        }
+    }
+}
+
+async fn read_client(
+    mut stream: UnixStream,
+    permit: OwnedSemaphorePermit,
+) -> Option<ClientRequest> {
     let read = tokio::time::timeout(CLIENT_READ_BOUND, read_line(&mut stream, REQUEST_LIMIT)).await;
     match read {
-        Ok(Ok(line)) => Some(ClientRequest { stream, line }),
+        Ok(Ok(line)) => Some(ClientRequest {
+            stream,
+            line,
+            permit,
+        }),
         _ => None,
     }
 }
@@ -280,7 +315,12 @@ async fn handle_client(
     pid: i32,
     execution_ref: &str,
 ) -> Option<i32> {
-    let ClientRequest { mut stream, line } = request;
+    let ClientRequest {
+        mut stream,
+        line,
+        permit,
+    } = request;
+    let _permit = permit;
     let request = match serde_json::from_slice::<ShimRequest>(&line) {
         Ok(request) => request,
         Err(_) => {
@@ -424,6 +464,48 @@ fn exit_status_code(status: std::process::ExitStatus) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn shim_connection_cap_closes_excess_clients() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let socket = directory.path().join("shim.sock");
+        let listener = UnixListener::bind(&socket).expect("bind shim socket");
+        let connections = Arc::new(Semaphore::new(1));
+
+        let first = UnixStream::connect(&socket).await.expect("first client");
+        let (accepted, permit) = accept_client(&listener, &connections)
+            .await
+            .expect("accept first")
+            .expect("first connection fits");
+        let mut excess = UnixStream::connect(&socket).await.expect("excess client");
+        assert!(
+            accept_client(&listener, &connections)
+                .await
+                .expect("accept excess")
+                .is_none(),
+            "a full connection budget rejects the accepted socket"
+        );
+        let mut byte = [0_u8; 1];
+        let read = tokio::time::timeout(std::time::Duration::from_secs(1), excess.read(&mut byte))
+            .await
+            .expect("excess client closes promptly")
+            .expect("read excess client");
+        assert_eq!(read, 0, "the excess socket is closed immediately");
+
+        drop((accepted, permit));
+        let replacement = UnixStream::connect(&socket)
+            .await
+            .expect("replacement client");
+        assert!(
+            accept_client(&listener, &connections)
+                .await
+                .expect("accept replacement")
+                .is_some(),
+            "releasing a permit admits a later connection"
+        );
+        drop((first, replacement));
+    }
 
     async fn spawn_serve(
         script: &str,

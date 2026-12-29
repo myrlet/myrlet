@@ -5,6 +5,7 @@
 //! what to reconcile. A request for a Task this Worker never registered is rejected, so a
 //! late or duplicate command cannot touch a newer Task.
 
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use protocol::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::context;
 use super::progress::ProgressOutcome;
@@ -26,6 +28,8 @@ use worker_sdk::reporting::ReportError;
 /// One control request is a single small JSON line naming a Task ID. Bound the line so a
 /// local client cannot make the Worker buffer an unbounded request.
 const MAX_CONTROL_REQUEST_BYTES: usize = 8 * 1024;
+/// Bound concurrent clients so accepted sockets cannot grow an unbounded task set.
+const MAX_CONTROL_CONNECTIONS: usize = 64;
 
 /// Bind the private control socket and serve requests until the process exits.
 ///
@@ -52,13 +56,36 @@ pub(super) async fn serve(core: Arc<RuntimeCore>, socket_path: &Path) -> Result<
             source,
         });
     }
+    let connections = Arc::new(Semaphore::new(MAX_CONTROL_CONNECTIONS));
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
+        match accept_connection(&listener, &connections).await {
+            Ok(Some((stream, permit))) => {
                 let core = Arc::clone(&core);
-                tokio::spawn(async move { handle(core, stream).await });
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    handle(core, stream).await;
+                });
             }
+            Ok(None) => {}
             Err(error) => tracing::debug!(%error, "control connection failed"),
+        }
+    }
+}
+
+/// Accept one client only while this process holds a connection permit.
+///
+/// An over-limit socket is accepted and closed immediately rather than queued behind the
+/// existing clients.
+async fn accept_connection(
+    listener: &UnixListener,
+    connections: &Arc<Semaphore>,
+) -> io::Result<Option<(UnixStream, OwnedSemaphorePermit)>> {
+    let (stream, _) = listener.accept().await?;
+    match Arc::clone(connections).try_acquire_owned() {
+        Ok(permit) => Ok(Some((stream, permit))),
+        Err(_) => {
+            drop(stream);
+            Ok(None)
         }
     }
 }
@@ -398,5 +425,52 @@ fn compare(local: Option<&str>, hub: Option<&str>) -> ResultComparison {
         (Some(_), None) => ResultComparison::MissingRemotely,
         (None, Some(_)) => ResultComparison::MissingLocally,
         (None, None) => ResultComparison::Absent,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn control_connection_cap_closes_excess_clients() {
+        let directory = tempfile::tempdir().expect("temp dir");
+        let socket = directory.path().join("control.sock");
+        let listener = UnixListener::bind(&socket).expect("bind control socket");
+        let connections = Arc::new(Semaphore::new(1));
+
+        let first = UnixStream::connect(&socket).await.expect("first client");
+        let (accepted, permit) = accept_connection(&listener, &connections)
+            .await
+            .expect("accept first")
+            .expect("first connection fits");
+        let mut excess = UnixStream::connect(&socket).await.expect("excess client");
+        assert!(
+            accept_connection(&listener, &connections)
+                .await
+                .expect("accept excess")
+                .is_none(),
+            "a full connection budget rejects the accepted socket"
+        );
+        let mut byte = [0_u8; 1];
+        let read = tokio::time::timeout(std::time::Duration::from_secs(1), excess.read(&mut byte))
+            .await
+            .expect("excess client closes promptly")
+            .expect("read excess client");
+        assert_eq!(read, 0, "the excess socket is closed immediately");
+
+        drop((accepted, permit));
+        let replacement = UnixStream::connect(&socket)
+            .await
+            .expect("replacement client");
+        assert!(
+            accept_connection(&listener, &connections)
+                .await
+                .expect("accept replacement")
+                .is_some(),
+            "releasing a permit admits a later connection"
+        );
+        drop((first, replacement));
     }
 }
