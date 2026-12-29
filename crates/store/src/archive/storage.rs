@@ -163,9 +163,8 @@ pub(super) fn existing_archive_len(
     Some(compressed_length)
 }
 
-/// Remove abandoned upload `.part` files with the reserved Hub name. Confirmed bytes are
-/// never touched; an unsafe or missing root is left untouched.
-pub(crate) fn cleanup_partials(root: &Path) {
+/// Remove abandoned upload `.part` files with the reserved Hub name.
+fn cleanup_partials(root: &Path) {
     if verify_private_dir(root).is_err() {
         return;
     }
@@ -190,6 +189,47 @@ pub(crate) fn cleanup_partials(root: &Path) {
             let _ = fs::remove_file(item.path());
         }
     }
+}
+
+/// At exclusive startup, discard reserved temporary files and unreferenced canonical
+/// archives. Any Task that still has a metadata row, including a confirmed archive, is
+/// left untouched; unsafe or missing paths are ignored.
+pub(crate) fn cleanup_startup(conn: &Connection, root: &Path) -> Result<(), StoreError> {
+    cleanup_partials(root);
+    if verify_private_dir(root).is_err() {
+        return Ok(());
+    }
+    let mut removed = false;
+    for item in fs::read_dir(root)
+        .map_err(|source| io_error(root, source))?
+        .flatten()
+    {
+        let name = item.file_name();
+        let Some(raw_id) = name.to_str().and_then(|name| name.strip_suffix(".gz")) else {
+            continue;
+        };
+        let Ok(task_id) = TaskId::new(raw_id) else {
+            continue;
+        };
+        if verify_private_file(&item.path()).is_err() {
+            continue;
+        }
+        let referenced = conn
+            .query_row(
+                "SELECT 1 FROM task_archives WHERE task_id=?1",
+                [task_id.as_str()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !referenced && fs::remove_file(item.path()).is_ok() {
+            removed = true;
+        }
+    }
+    if removed {
+        sync_dir(root)?;
+    }
+    Ok(())
 }
 
 /// Load one confirmed, unpruned archive's metadata row.

@@ -5,7 +5,7 @@ mod storage;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use storage::explain_prune_archives;
-pub(crate) use storage::{cleanup_partials, load_metadata, open_verified, prune_archives};
+pub(crate) use storage::{cleanup_startup, load_metadata, open_verified, prune_archives};
 
 use crate::{events::invalidation, StoreError};
 use protocol::{

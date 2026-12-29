@@ -196,6 +196,43 @@ async fn archive_retention_deletes_the_file_but_keeps_metadata_and_audit_stamp()
     assert_eq!(download.bytes, b"recent bytes");
 }
 
+#[tokio::test]
+async fn exclusive_startup_removes_unreferenced_archives_and_keeps_confirmed_rows() {
+    let (_dir, db, store) = file_store();
+    let (worker, _credential) = enrolled(&store).await;
+    let confirmed = submit(&store, "confirmed-archive", definition("confirmed archive")).await;
+    store
+        .claim_task(worker.clone(), claim(&confirmed), T0)
+        .await
+        .unwrap();
+    publish(&store, &worker, &confirmed, b"confirmed bytes", T0 + 2).await;
+    let root = store.archives_root().to_path_buf();
+    let confirmed_path = root.join(format!("{}.gz", confirmed.as_str()));
+    drop(store);
+
+    let orphan = TaskId::new("CCCCCCCCCCCCCCCC").unwrap();
+    let orphan_path = root.join(format!("{}.gz", orphan.as_str()));
+    protocol::write_private_file_atomic(&orphan_path, &gzip(b"orphan bytes")).unwrap();
+    let unowned_name = root.join("not-a-task.gz");
+    protocol::write_private_file_atomic(&unowned_name, &gzip(b"unowned")).unwrap();
+
+    let reopened = HubStore::open(&db).unwrap();
+    assert!(
+        !orphan_path.exists(),
+        "exclusive startup removes an unreferenced canonical archive"
+    );
+    assert!(
+        confirmed_path.exists(),
+        "a confirmed archive with metadata is retained"
+    );
+    assert!(
+        unowned_name.exists(),
+        "non-canonical names are outside reconciliation scope"
+    );
+    let download = reopened.read_archive(confirmed).await.unwrap().unwrap();
+    assert_eq!(download.bytes, b"confirmed bytes");
+}
+
 /// Re-uploading identical content repairs a same-length canonical archive file whose gzip
 /// stream is corrupt or whose decompressed bytes no longer match the confirmed metadata.
 #[tokio::test]
