@@ -1,12 +1,13 @@
+import { useState } from "react";
 import type { RoundSummary, TaskRecord } from "../../api/types";
 import { formatDurationMs } from "../../format";
 import { tokenCount } from "../../model/triage";
 import { formatTokens } from "./TokenUsage";
 
-export function RoundComparison({ rounds, task, open }: {
+export function RoundComparison({ rounds, task, open, autoExpand = false }: {
   rounds: readonly RoundSummary[]; task: TaskRecord; open: (round: number) => void;
+  autoExpand?: boolean;
 }) {
-  if (rounds.length < 2) return null;
   const files = new Map<number, number>();
   let unknown = 0;
   for (const file of task.deliverable.artifacts) {
@@ -23,7 +24,10 @@ export function RoundComparison({ rounds, task, open }: {
   const peaks = labels.map((_, i) => rows.reduce((max, row) => Math.max(max, row.values[i] ?? 0), 0));
   // Missing values are not zero; a constant column has nothing to compare.
   const varies = peaks.map((peak, i) => rows.some(row => row.values[i] != null && row.values[i] !== peak));
-  return <details className="round-compare-panel">
+  const [expanded, setExpanded] = useState(() => autoExpand &&
+    [0, 1].some(column => rows.filter(row => row.values[column] != null).length >= 2));
+  if (rounds.length < 2) return null;
+  return <details className="round-compare-panel" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>Compare rounds <span>{rounds.length} of {task.rounds.observed} loaded</span></summary>
     <div className="round-matrix tabular">
       <div><span>Round</span>{labels.map(label => <span key={label}>{label}</span>)}</div>

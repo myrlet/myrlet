@@ -195,7 +195,7 @@ export const TaskCard = memo(function TaskCard({
             <CornerDownRight size={12} aria-hidden /> {downstreamTasks.length}
           </span>
         )}
-        {facts && <span className="truncate triage-footer-facts" title={status === "finished" && m.duration ? `Recorded duration · ${m.duration}` : facts}>
+        {facts && <span className="truncate triage-footer-facts tabular text-right" title={status === "finished" && m.duration ? `Recorded duration · ${m.duration}` : facts}>
           {facts}
         </span>}
         <span className="triage-swap">

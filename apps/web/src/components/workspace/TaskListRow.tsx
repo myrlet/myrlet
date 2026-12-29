@@ -89,7 +89,7 @@ export function TaskListRow({
           ) : (
             <span className="list-panel-expand-spacer" data-child={indent > 0 || undefined} aria-hidden="true" />
           )}
-          <span className="list-panel-identity">
+          <span className="list-panel-identity flex-1">
             <span className="list-panel-row-title" title={`${row.title} (${shortId(row.id)})`}>{row.title}</span>
             {searching && (
               <span className="list-panel-task-origin mono truncate" title={`${row.id} · ${model.spaceId}`}>
@@ -125,7 +125,7 @@ export function TaskListRow({
               {row.task.claimedWorkerId && <WorkerMark id={row.task.claimedWorkerId} label={model.worker.label} osFamily={model.worker.osFamily} />}
               <span className="truncate">{workerName || (searching ? "" : "—")}</span>
             </span>}
-            {(!searching || progress) && <span className="list-panel-slot-steps" title={model.progress.ariaText}>
+            {(!searching || progress) && <span className="list-panel-slot-steps justify-end whitespace-nowrap" title={model.progress.ariaText}>
               {progress ? <>
                 <i className={`list-step-bar${done ? " list-step-bar-done" : ""}`} aria-hidden>
                   <b style={{ width: `${Math.min(100, completedSteps / knownSteps * 100)}%` }} />

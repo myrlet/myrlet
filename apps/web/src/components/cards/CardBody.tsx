@@ -135,16 +135,16 @@ export function CardMetrics({ model: m, detailed, planShown }: { model: TaskPres
   if (!sample && !usage && !showRounds && !cumulative && (!detailed || (!active && !events))) return null;
   return (
     <div className="triage-metrics tabular">
+      <ActivityPulse model={m} />
       {cumulative && (
         <span title="Reported steps across all rounds">
-          {m.progress.completedSteps}/{m.progress.knownSteps} total
+          {formatCount(m.progress.completedSteps)}/{formatCount(m.progress.knownSteps)} total
         </span>
       )}
       {showRounds && <RoundCount id={m.id} count={m.observedRounds} />}
       {active && <span title={timeLabel}><Timer aria-hidden /><span className="visually-hidden">{timeLabel} </span>{activeTime}</span>}
       {events && <span title="Activity"><Activity aria-hidden />{formatCount(m.activityCount)}<span className="visually-hidden"> events</span></span>}
       <CardUsage usage={m.usage} activeMs={activeMs} />
-      <ActivityPulse model={m} />
     </div>
   );
 }

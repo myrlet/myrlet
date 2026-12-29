@@ -29,27 +29,21 @@ export function SlotBar({
       {occupied < slots && <span style={{ flex: slots - occupied }} />}
     </span>
   );
-  if (slots > MAX_CELLS || assignments.length !== occupied || (!onSelectTask && !online)) return total;
+  if (!online || worker.draining || slots > MAX_CELLS || assignments.length !== occupied) return total;
   const bySlot = new Map(assignments.map((task) => [task.slotId, task]));
   const cells = Array.from({ length: slots }, (_, i) => bySlot.get(`slot-${i + 1}`));
   if (cells.filter(Boolean).length !== occupied) return total;
   const segments = cells.map((task, i) => {
     if (!task) return <span key={i} />;
     const { label, tone } = taskStateMeta(task.status);
-    const color = online ? `var(--status-${tone}-fg)` : "var(--text-muted)";
+    const color = `var(--status-${tone}-fg)`;
     const handle = task.handle ?? byId.get(task.id)?.handle;
     const reference = handle ? `@${handle}` : `#${task.id.slice(-6)}`;
-    const { completedSteps, knownSteps } = task.rounds;
-    const description = `Slot ${i + 1} · ${online ? label : `Last reported ${label}`} · ${reference} · ${task.title}`;
-    if (!onSelectTask) return <span key={i} title={description} style={{ background: color }} data-busy />;
+    const description = `Slot ${i + 1} · ${label} · ${reference} · ${task.title}`;
+    if (!onSelectTask) return <span key={i} title={description} style={{ color }} data-busy={task.status} />;
     return (
       <Tooltip key={i} label={description}>
-        <button type="button" aria-label={description} style={{ color }} data-busy onClick={() => onSelectTask(task.id)}>
-          <span>{reference}</span>
-          {knownSteps > 0 && <i aria-label={`${completedSteps}/${knownSteps} steps`}>
-            <b style={{ width: `${Math.min(100, 100 * completedSteps / knownSteps)}%` }} />
-          </i>}
-        </button>
+        <button type="button" aria-label={description} style={{ color }} data-busy={task.status} onClick={() => onSelectTask(task.id)} />
       </Tooltip>
     );
   });

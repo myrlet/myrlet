@@ -63,7 +63,9 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
           )}
         </div>
       )}
-      <RoundComparison rounds={rounds} task={task} open={openActivity} />
+      {rounds.length >= 2 && <RoundComparison key={task.id} rounds={rounds} task={task} open={openActivity}
+        autoExpand={!hasOutput && !result && !waiting && !error && !draft && !held && !queued &&
+          task.status !== "cancelled" && task.status !== "failed"} />}
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>
