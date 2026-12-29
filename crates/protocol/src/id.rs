@@ -6,7 +6,7 @@
 //! values and must not derive meaning from their characters.
 
 use rand::RngCore;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 use std::str::FromStr;
 use thiserror::Error;
@@ -41,26 +41,27 @@ fn generate_canonical_id() -> String {
     out
 }
 
-/// Whether `raw` is exactly one canonical identifier.
-fn is_canonical_id(raw: &str) -> bool {
-    raw.len() == CANONICAL_ID_CHARS && raw.bytes().all(|byte| CROCKFORD_BASE32.contains(&byte))
+fn validate_canonical_id(raw: &str) -> Result<(), InvalidId> {
+    if raw.len() == CANONICAL_ID_CHARS && raw.bytes().all(|byte| CROCKFORD_BASE32.contains(&byte)) {
+        Ok(())
+    } else {
+        Err(InvalidId)
+    }
 }
 
 macro_rules! define_canonical_id {
-    ($(#[$meta:meta])* $name:ident) => {
+    ($(#[$meta:meta])* $name:ident, $field:literal) => {
         $(#[$meta])*
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+        #[serde(transparent)]
         pub struct $name(String);
 
         impl $name {
             /// Validate and construct one canonical identifier.
             pub fn new(value: impl AsRef<str>) -> Result<Self, InvalidId> {
                 let value = value.as_ref();
-                if is_canonical_id(value) {
-                    Ok(Self(value.to_owned()))
-                } else {
-                    Err(InvalidId)
-                }
+                validate_canonical_id(value)?;
+                Ok(Self(value.to_owned()))
             }
 
             /// Parse one canonical identifier.
@@ -90,7 +91,8 @@ macro_rules! define_canonical_id {
             type Error = InvalidId;
 
             fn try_from(value: String) -> Result<Self, Self::Error> {
-                Self::new(value)
+                validate_canonical_id(&value)?;
+                Ok(Self(value))
             }
         }
 
@@ -102,29 +104,14 @@ macro_rules! define_canonical_id {
             }
         }
 
-        impl Serialize for $name {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                serializer.serialize_str(&self.0)
-            }
-        }
-
         impl<'de> Deserialize<'de> for $name {
             fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
             where
                 D: Deserializer<'de>,
             {
                 let raw = String::deserialize(deserializer)?;
-                let field = match stringify!($name) {
-                    "TaskId" => "taskId",
-                    "WorkerId" => "workerId",
-                    "ScheduleId" => "scheduleId",
-                    _ => "id",
-                };
-                Self::new(raw).map_err(|error| {
-                    serde::de::Error::custom(format!("invalid `{field}`: {error}"))
+                Self::try_from(raw).map_err(|error| {
+                    serde::de::Error::custom(format_args!("invalid `{}`: {error}", $field))
                 })
             }
         }
@@ -145,15 +132,18 @@ macro_rules! define_canonical_id {
 
 define_canonical_id!(
     /// Durable logical unit of work owned by Hub; the single identity of a handoff.
-    TaskId
+    TaskId,
+    "taskId"
 );
 define_canonical_id!(
     /// Stable identity of one standalone Schedule.
-    ScheduleId
+    ScheduleId,
+    "scheduleId"
 );
 define_canonical_id!(
     /// Enrolled machine identity, independent of hardware, hostname, or display name.
-    WorkerId
+    WorkerId,
+    "workerId"
 );
 
 macro_rules! define_id {
@@ -261,6 +251,7 @@ mod tests {
 
     const CANONICAL: &[&str] = &["ABCDEFGHJKMNPQRS", "0000000000000000", "ABCDEFGHJKMNPQRT"];
     const INVALID: &[&str] = &[
+        "00000000000000é",   // 16 bytes, non-ASCII
         "",                  // empty
         "7K3M9X2R5T8N4Q6",   // too short
         "7K3M9X2R5T8N4Q6PP", // too long
@@ -301,9 +292,16 @@ mod tests {
             assert_eq!(task.as_str(), *raw);
             assert_eq!(worker.as_str(), *raw);
             assert_eq!(schedule.as_str(), *raw);
-            assert!(serde_json::from_str::<TaskId>(&format!("\"{raw}\"")).is_ok());
-            assert!(serde_json::from_str::<WorkerId>(&format!("\"{raw}\"")).is_ok());
-            assert!(serde_json::from_str::<ScheduleId>(&format!("\"{raw}\"")).is_ok());
+            let encoded = serde_json::to_string(raw).unwrap();
+            assert_eq!(serde_json::to_string(&task).unwrap(), encoded);
+            assert_eq!(serde_json::to_string(&worker).unwrap(), encoded);
+            assert_eq!(serde_json::to_string(&schedule).unwrap(), encoded);
+            assert_eq!(serde_json::from_str::<TaskId>(&encoded).unwrap(), task);
+            assert_eq!(serde_json::from_str::<WorkerId>(&encoded).unwrap(), worker);
+            assert_eq!(
+                serde_json::from_str::<ScheduleId>(&encoded).unwrap(),
+                schedule
+            );
         }
         for raw in INVALID {
             assert!(TaskId::new(raw).is_err(), "{raw:?} must be rejected");
@@ -316,9 +314,24 @@ mod tests {
                 "{raw:?} must be rejected"
             );
             let encoded = serde_json::to_string(raw).unwrap();
-            assert!(serde_json::from_str::<TaskId>(&encoded).is_err());
-            assert!(serde_json::from_str::<WorkerId>(&encoded).is_err());
-            assert!(serde_json::from_str::<ScheduleId>(&encoded).is_err());
+            assert_eq!(
+                serde_json::from_str::<TaskId>(&encoded)
+                    .unwrap_err()
+                    .to_string(),
+                format!("invalid `taskId`: {InvalidId}")
+            );
+            assert_eq!(
+                serde_json::from_str::<WorkerId>(&encoded)
+                    .unwrap_err()
+                    .to_string(),
+                format!("invalid `workerId`: {InvalidId}")
+            );
+            assert_eq!(
+                serde_json::from_str::<ScheduleId>(&encoded)
+                    .unwrap_err()
+                    .to_string(),
+                format!("invalid `scheduleId`: {InvalidId}")
+            );
         }
     }
 

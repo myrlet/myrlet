@@ -168,6 +168,47 @@ fn definitions_default_validate_and_reject_bad_values() {
 }
 
 #[test]
+fn title_counts_characters_and_prompt_counts_utf8_bytes() {
+    let mut task = definition();
+    task.title = "界".repeat(MAX_TITLE_CHARS);
+    task.prompt = "é".repeat(MAX_PROMPT_BYTES / 2);
+    assert_eq!(task.validate(), Ok(()));
+
+    task.title.push('x');
+    assert_eq!(task.validate(), Err(TaskValidationError::TitleTooLong));
+    task.title.pop();
+    task.prompt.push('x');
+    assert_eq!(task.validate(), Err(TaskValidationError::PromptTooLong));
+    assert_eq!(
+        task.validate_draft(),
+        Err(TaskValidationError::PromptTooLong)
+    );
+
+    task.prompt = "\u{3000}".into();
+    assert_eq!(task.validate(), Err(TaskValidationError::EmptyPrompt));
+    assert_eq!(task.validate_draft(), Ok(()));
+}
+
+#[test]
+fn priority_round_trips_only_the_canonical_wire_names() {
+    for (priority, name) in [
+        (TaskPriority::Low, "low"),
+        (TaskPriority::Normal, "normal"),
+        (TaskPriority::High, "high"),
+    ] {
+        let wire = serde_json::to_value(priority).unwrap();
+        assert_eq!(wire, name);
+        assert_eq!(
+            serde_json::from_value::<TaskPriority>(wire).unwrap(),
+            priority
+        );
+    }
+    for invalid in ["", "High", "urgent"] {
+        assert!(serde_json::from_value::<TaskPriority>(invalid.into()).is_err());
+    }
+}
+
+#[test]
 fn client_ref_and_soft_preferences_are_bounded() {
     let mut task = definition();
     task.client_ref = Some("c".repeat(MAX_CLIENT_REF_BYTES));
