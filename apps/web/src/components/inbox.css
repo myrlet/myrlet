@@ -29,7 +29,7 @@
   font-size: var(--type-fact);
   color: var(--text-secondary);
 }
-.inbox-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; scrollbar-gutter: stable; }
+.inbox-list { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; position: relative; scrollbar-gutter: stable; scroll-padding-block: var(--space-2); }
 .inbox-item {
   position: relative;
   margin: var(--space-1) var(--space-2);

@@ -6,7 +6,7 @@
 .workspace-drawer .chat-feed { padding: 0; min-height: min(12rem, 35dvh); }
 .chat-columns, .chat-message {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 23%) minmax(0, 24%) minmax(0, 1fr);
+  grid-template-columns: 3rem minmax(12rem, 23%) minmax(0, 24%) minmax(0, 1fr);
   gap: var(--space-1) var(--space-3);
   align-items: start;
   padding: var(--space-2) var(--surface-inline-inset);
@@ -15,6 +15,7 @@
 .chat-columns { flex: none; background: var(--bg-well); color: var(--text-secondary); font-size: var(--type-fact); font-weight: 550; }
 .chat-outcomes { color: var(--text-secondary); font-size: var(--type-meta); line-height: 1.7; }
 .chat-message > * { min-width: 0; overflow-wrap: anywhere; }
+.chat-msg-header > span { display: inline-flex; align-items: baseline; gap: var(--space-1); }
 .chat-msg-header > span, .chat-msg-header .chat-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .chat-summary .chat-link { min-height: var(--workbench-control-min); }
 @container reader (max-width: 760px) {

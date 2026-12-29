@@ -22,7 +22,15 @@ export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavVal
 
 // Sections and their entity lists remount on handoff. Reveal the selection without moving focus.
 export function revealSettingsSelection(node: HTMLButtonElement | null) {
-  node?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  if (!node) return;
+  const reveal = () => node.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  reveal();
+  // The section rail becomes a horizontal strip and the entity list stacks on phones.
+  const rail = node.closest("nav, aside");
+  if (!rail || typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(reveal);
+  observer.observe(rail);
+  return () => observer.disconnect();
 }
 
 export function useSettingsDraft(dirty: boolean) {
