@@ -10,13 +10,13 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(unix)]
 pub fn remove_stale_socket(path: &Path) -> Result<(), std::io::Error> {
     use std::os::unix::fs::FileTypeExt;
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_socket() => std::fs::remove_file(path),
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(path),
         Ok(_) => Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
+            ErrorKind::AlreadyExists,
             format!("{path:?} exists and is not a socket; refusing to replace it"),
         )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
     }
 }
@@ -97,17 +97,7 @@ impl MyrletHome {
         // masked by (or reported as) the Git-repository check. Mode and ownership are
         // enforced on managed children, never on the operator-supplied root, which may be
         // shared or sticky and is never chmod-ed.
-        match fs::symlink_metadata(&root) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(PathError::Symlink { path: root })
-            }
-            Ok(metadata) if !metadata.is_dir() => {
-                return Err(PathError::NotDirectory { path: root })
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(source) => return Err(io_error(&root, source)),
-        }
+        verify_directory_entry(&root, true)?;
         if is_inside_git_repo(&root)? {
             return Err(PathError::InsideGitRepo);
         }
@@ -154,20 +144,8 @@ impl MyrletHome {
 /// Existing ancestors and the root itself are accepted as directories without changing their
 /// owner or mode; a symlink or non-directory at the root fails closed.
 pub fn ensure_root_dir(path: &Path) -> Result<(), PathError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(PathError::Symlink {
-                path: path.to_path_buf(),
-            })
-        }
-        Ok(metadata) if !metadata.is_dir() => {
-            return Err(PathError::NotDirectory {
-                path: path.to_path_buf(),
-            })
-        }
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(source) => return Err(io_error(path, source)),
+    if verify_directory_entry(path, true)? {
+        return Ok(());
     }
 
     let mut missing = vec![path.to_path_buf()];
@@ -191,13 +169,7 @@ pub fn ensure_root_dir(path: &Path) -> Result<(), PathError> {
         match create_private_dir(dir) {
             Ok(()) => {}
             Err(PathError::Io { source, .. }) if source.kind() == ErrorKind::AlreadyExists => {
-                let metadata = fs::symlink_metadata(dir).map_err(|source| io_error(dir, source))?;
-                if metadata.file_type().is_symlink() {
-                    return Err(PathError::Symlink { path: dir.clone() });
-                }
-                if !metadata.is_dir() {
-                    return Err(PathError::NotDirectory { path: dir.clone() });
-                }
+                verify_directory_entry(dir, false)?;
             }
             Err(error) => return Err(error),
         }
@@ -242,25 +214,10 @@ pub fn verify_private_file(path: &Path) -> Result<(), PathError> {
 /// vets the destination (symlink/mode) first, then a synced `0600` sibling is renamed in
 /// and the parent directory entry is synced, so the write survives a crash or power loss.
 pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathError> {
-    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
-        path: path.to_path_buf(),
-    })?;
+    let parent = parent_dir(path)?;
     ensure_private_dir(parent)?;
     verify_private_file(path)?; // existing destinations must already be symlink-free & private
-
-    let (temp_path, mut file) = create_temp_sibling(path)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(source) = written {
-        let _ = fs::remove_file(&temp_path);
-        return Err(io_error(&temp_path, source));
-    }
-    if let Err(source) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(io_error(path, source));
-    }
-    sync_dir_entries(parent)?;
-    Ok(())
+    replace_file_atomic(path, parent, bytes)
 }
 
 /// Read a root-level credential file whose parent is the operator-supplied `MYRLET_HOME`.
@@ -271,18 +228,7 @@ pub fn write_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathEr
 /// a swapped path cannot widen what this returns.
 pub fn open_root_private_read(path: &Path) -> Result<fs::File, PathError> {
     verify_private_file(path)?;
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options
-        .open(path)
-        .map_err(|source| io_error(path, source))?;
-    verify_private_file_handle(path, &file)?;
-    Ok(file)
+    open_verified_private_read(path)
 }
 
 /// Atomically write a root-level `0600` file whose parent is the shared `MYRLET_HOME`.
@@ -291,58 +237,18 @@ pub fn open_root_private_read(path: &Path) -> Result<fs::File, PathError> {
 /// non-symlink status, never its owner or mode, because the operator owns the root. The
 /// written file itself is still created `0600` and the rename is synced.
 pub fn write_root_private_file_atomic(path: &Path, bytes: &[u8]) -> Result<(), PathError> {
-    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
-        path: path.to_path_buf(),
-    })?;
-    match fs::symlink_metadata(parent) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err(PathError::Symlink {
-                path: parent.to_path_buf(),
-            })
-        }
-        Ok(metadata) if !metadata.is_dir() => {
-            return Err(PathError::NotDirectory {
-                path: parent.to_path_buf(),
-            })
-        }
-        Ok(_) => {}
-        Err(source) => return Err(io_error(parent, source)),
-    }
+    let parent = parent_dir(path)?;
+    verify_directory_entry(parent, false)?;
     verify_private_file(path)?;
-
-    let (temp_path, mut file) = create_temp_sibling(path)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(source) = written {
-        let _ = fs::remove_file(&temp_path);
-        return Err(io_error(&temp_path, source));
-    }
-    if let Err(source) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(io_error(path, source));
-    }
-    sync_dir_entries(parent)
+    replace_file_atomic(path, parent, bytes)
 }
 
 /// Read credentials only from a private parent and a verified file descriptor.
 pub fn open_private_read(path: &Path) -> Result<fs::File, PathError> {
-    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
-        path: path.to_path_buf(),
-    })?;
+    let parent = parent_dir(path)?;
     verify_private_dir(parent)?;
     verify_private_file(path)?;
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options
-        .open(path)
-        .map_err(|source| io_error(path, source))?;
-    verify_private_file_handle(path, &file)?;
-    Ok(file)
+    open_verified_private_read(path)
 }
 
 /// Check the descriptor used for I/O, including changes between path lookup and open.
@@ -376,6 +282,58 @@ pub fn verify_sqlite_sidecars(db_path: &Path) -> Result<(), PathError> {
     Ok(())
 }
 
+fn parent_dir(path: &Path) -> Result<&Path, PathError> {
+    path.parent().ok_or_else(|| PathError::NotDirectory {
+        path: path.to_path_buf(),
+    })
+}
+
+/// Verify `path` is a real directory, allowing an absent entry only when requested.
+/// Returns whether the directory exists.
+fn verify_directory_entry(path: &Path, allow_missing: bool) -> Result<bool, PathError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(PathError::Symlink {
+            path: path.to_path_buf(),
+        }),
+        Ok(metadata) if !metadata.is_dir() => Err(PathError::NotDirectory {
+            path: path.to_path_buf(),
+        }),
+        Ok(_) => Ok(true),
+        Err(error) if allow_missing && error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(io_error(path, source)),
+    }
+}
+
+fn open_verified_private_read(path: &Path) -> Result<fs::File, PathError> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(path)
+        .map_err(|source| io_error(path, source))?;
+    verify_private_file_handle(path, &file)?;
+    Ok(file)
+}
+
+fn replace_file_atomic(path: &Path, parent: &Path, bytes: &[u8]) -> Result<(), PathError> {
+    let (temp_path, mut file) = create_temp_sibling(path)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(source) = written {
+        let _ = fs::remove_file(&temp_path);
+        return Err(io_error(&temp_path, source));
+    }
+    if let Err(source) = fs::rename(&temp_path, path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(io_error(path, source));
+    }
+    sync_dir_entries(parent)
+}
+
 fn io_error(path: &Path, source: std::io::Error) -> PathError {
     PathError::Io {
         path: path.to_path_buf(),
@@ -396,7 +354,12 @@ fn verify_entry(path: &Path, want_dir: bool) -> Result<(), PathError> {
             path: path.to_path_buf(),
         });
     }
-    if metadata.is_dir() != want_dir || (!want_dir && !metadata.is_file()) {
+    let valid = if want_dir {
+        metadata.is_dir()
+    } else {
+        metadata.is_file()
+    };
+    if !valid {
         return Err(if want_dir {
             PathError::NotDirectory {
                 path: path.to_path_buf(),
@@ -456,9 +419,7 @@ fn sync_dir_entries(dir: &Path) -> Result<(), PathError> {
 /// Create a unique hidden sibling temp file with `0600`: `create_new` never adopts a
 /// pre-existing file's wider mode, and the sibling keeps the `rename` atomic.
 fn create_temp_sibling(path: &Path) -> Result<(PathBuf, fs::File), PathError> {
-    let parent = path.parent().ok_or_else(|| PathError::NotDirectory {
-        path: path.to_path_buf(),
-    })?;
+    let parent = parent_dir(path)?;
     let name = path.file_name().ok_or_else(|| PathError::NotRegularFile {
         path: path.to_path_buf(),
     })?;

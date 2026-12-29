@@ -39,16 +39,20 @@ macro_rules! tool_defs {
                 }
             }
 
+            fn definition(self) -> (&'static str, McpMode, bool) {
+                match self { $(Self::$tool => ($name, McpMode::$mode, $worker),)* }
+            }
+
             pub fn name(self) -> &'static str {
-                match self { $(Self::$tool => $name,)* }
+                self.definition().0
             }
 
             pub fn mode(self) -> McpMode {
-                match self { $(Self::$tool => McpMode::$mode,)* }
+                self.definition().1
             }
 
             pub fn worker_only(self) -> bool {
-                match self { $(Self::$tool => $worker,)* }
+                self.definition().2
             }
         }
     };

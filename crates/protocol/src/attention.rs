@@ -349,7 +349,7 @@ pub fn is_inbox_attention_state(
 pub fn mentions_include_owner_or_admin(mentions: &[String]) -> bool {
     mentions
         .iter()
-        .any(|target| target == "owner" || target == "admin")
+        .any(|target| matches!(target.as_str(), "owner" | "admin"))
 }
 
 /// Whether a Space Chat message explicitly mentions `@owner` or `@admin`.
@@ -372,6 +372,16 @@ impl From<&SnapshotWorker> for WatchWorkerBaseline {
             revoked: worker.revoked,
             approval: worker.approval,
         }
+    }
+}
+
+impl WatchWorkerBaseline {
+    fn approved(&self) -> bool {
+        !self.revoked && self.approval == WorkerApprovalStatus::Approved
+    }
+
+    fn pending(&self) -> bool {
+        !self.revoked && self.approval == WorkerApprovalStatus::Pending
     }
 }
 
@@ -405,40 +415,23 @@ impl WatchWorkerTracker {
         let mut events = Vec::new();
         for worker in workers {
             let current = WatchWorkerBaseline::from(worker);
-            match self.known.get(&worker.worker_id) {
-                Some(previous) => {
-                    if !previous.revoked
-                        && previous.approval == WorkerApprovalStatus::Approved
-                        && previous.online
-                        && current.approval == WorkerApprovalStatus::Approved
-                        && !current.revoked
-                        && !current.online
-                    {
-                        events.push(WatchWorkerEvent::new(
-                            worker.worker_id.clone(),
-                            WatchWorkerEventKind::Offline,
-                        ));
-                    }
-                    // A revoked Worker re-pairing with the same ID starts a new pending
-                    // approval decision and must wake like any other pending Worker.
-                    if !current.revoked
-                        && current.approval == WorkerApprovalStatus::Pending
-                        && (previous.revoked || previous.approval != WorkerApprovalStatus::Pending)
-                    {
-                        events.push(WatchWorkerEvent::new(
-                            worker.worker_id.clone(),
-                            WatchWorkerEventKind::PendingApproval,
-                        ));
-                    }
-                }
-                None => {
-                    if !current.revoked && current.approval == WorkerApprovalStatus::Pending {
-                        events.push(WatchWorkerEvent::new(
-                            worker.worker_id.clone(),
-                            WatchWorkerEventKind::PendingApproval,
-                        ));
-                    }
-                }
+            let previous = self.known.get(&worker.worker_id);
+            if previous.is_some_and(|previous| previous.approved() && previous.online)
+                && current.approved()
+                && !current.online
+            {
+                events.push(WatchWorkerEvent::new(
+                    worker.worker_id.clone(),
+                    WatchWorkerEventKind::Offline,
+                ));
+            }
+            // A revoked Worker re-pairing with the same ID starts a new pending approval
+            // decision and must wake like any other pending Worker.
+            if current.pending() && !previous.is_some_and(WatchWorkerBaseline::pending) {
+                events.push(WatchWorkerEvent::new(
+                    worker.worker_id.clone(),
+                    WatchWorkerEventKind::PendingApproval,
+                ));
             }
             self.known.insert(worker.worker_id.clone(), current);
         }
@@ -452,10 +445,7 @@ impl WatchWorkerTracker {
             .known
             .iter()
             .filter(|(worker_id, previous)| {
-                !seen.contains(*worker_id)
-                    && !previous.revoked
-                    && previous.approval == WorkerApprovalStatus::Approved
-                    && previous.online
+                !seen.contains(*worker_id) && previous.approved() && previous.online
             })
             .map(|(worker_id, _)| worker_id.clone())
             .collect();
@@ -565,6 +555,14 @@ mod tests {
         assert_eq!(gone.len(), 1);
         assert_eq!(gone[0].event, WatchWorkerEventKind::Offline);
         assert!(tracker.observe(&[]).is_empty());
+        let mut fresh = WatchWorkerTracker::new();
+        fresh.arm(&[]);
+        let first = fresh.observe(&[worker(false, false, WorkerApprovalStatus::Pending)]);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].event, WatchWorkerEventKind::PendingApproval);
+        assert!(fresh
+            .observe(&[worker(false, false, WorkerApprovalStatus::Pending)])
+            .is_empty());
     }
 
     #[test]
