@@ -16,7 +16,7 @@ use crate::transport;
 
 /// An unauthenticated Hub probe plus, after construction, an Admin-authenticated client.
 ///
-/// `new` refuses a base URL that is not an absolute `http(s)` origin because the bearer is
+/// `new` canonicalizes the base URL to one absolute `http(s)` origin because the bearer is
 /// sent only to that exact origin.
 pub struct HubAdmin {
     base_url: String,
@@ -102,8 +102,40 @@ fn encode_segment(raw: &str) -> Result<String, ClientError> {
     Ok(raw.to_string())
 }
 
-/// Require an absolute `http(s)` base URL with no query or fragment; drop any trailing slash.
+/// Return the canonical HTTP(S) origin, rejecting hostless URLs and embedded credentials.
 fn normalize_origin(raw: &str) -> Result<String, ClientError> {
     protocol::canonical_origin(raw)
         .ok_or_else(|| ClientError::InvalidUrl("expected an HTTP(S) origin".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HubAdmin;
+    use crate::ClientError;
+
+    #[test]
+    fn admin_clients_bind_to_one_canonical_origin() {
+        let admin = HubAdmin::new(
+            "https://Hub.Example:443/ignored/path?query=1#fragment",
+            "private-marker",
+            None,
+        )
+        .expect("the URL names a valid HTTP origin");
+        assert_eq!(admin.base_url, "https://hub.example");
+    }
+
+    #[test]
+    fn userinfo_and_non_http_origins_are_rejected_without_echoing_them() {
+        for raw in [
+            "https://private-marker@hub.example",
+            "ftp://hub.example/private-marker",
+            "private-marker",
+        ] {
+            let error = HubAdmin::new(raw, "private-marker", None)
+                .err()
+                .expect("an invalid origin must be rejected");
+            assert!(matches!(error, ClientError::InvalidUrl(_)), "{error:?}");
+            assert!(!format!("{error:?} {error}").contains("private-marker"));
+        }
+    }
 }

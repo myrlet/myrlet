@@ -161,6 +161,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn total_request_deadline_covers_the_body_after_headers_and_redacts_the_url() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 512];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            stream.flush().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        let http = build_http_client(None, None).unwrap();
+        let mut response = send_with_total_timeout(
+            http.get(format!(
+                "http://{address}/private-path?token=private-marker"
+            )),
+            Duration::from_millis(200),
+        )
+        .await
+        .expect("response headers arrive before the total deadline");
+        let error = tokio::time::timeout(
+            Duration::from_secs(1),
+            next_chunk(&mut response, Duration::from_secs(2)),
+        )
+        .await
+        .expect("the total deadline must not reset after extracting the response")
+        .expect_err("the body stalls before the total deadline");
+        assert!(matches!(error, Error::Transport(_)), "{error:?}");
+        let message = error.to_string();
+        assert!(!message.contains(&address.to_string()), "{message}");
+        assert!(!message.contains("private-marker"), "{message}");
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn idle_timeout_bounds_a_stalled_download() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -368,12 +406,13 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_retryable_status_set_includes_408() {
-        for status in [408, 429, 502, 503, 504] {
-            assert!(is_retryable_status(status), "{status}");
-        }
-        for status in [400, 401, 409, 500] {
-            assert!(!is_retryable_status(status), "{status}");
+    fn the_shared_retryable_status_set_is_exact() {
+        for status in 100..=599 {
+            assert_eq!(
+                is_retryable_status(status),
+                matches!(status, 408 | 429 | 502 | 503 | 504),
+                "{status}"
+            );
         }
     }
 }
