@@ -24,6 +24,12 @@ interface DecisionAction {
   error?: string;
 }
 
+function checkCursor(seen: Set<string>, cursor: string | null, count: number) {
+  if (cursor === null) return;
+  if (!count || seen.has(cursor)) throw new Error("Inbox cursor did not advance");
+  seen.add(cursor);
+}
+
 function randomIdempotencyKey(): string {
   return crypto.getRandomValues(new Uint32Array(4)).join("-");
 }
@@ -59,22 +65,29 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     return true;
   }
 
-  useEffect(() => {
+  const cancelRequests = useCallback(() => {
+    summaryRequest.current?.abort();
+    request.current?.controller.abort();
+    write.current?.abort();
+    request.current = null;
+    write.current = null;
+  }, []);
+
+  const resetInbox = useCallback((failure: "refresh" | null) => {
     latest.current = null;
     setPage(null);
     pin(undefined);
-    setError(null);
+    setError(failure);
     setLoading(false);
     setMarker(null);
     setDecisionAction(null);
     setSummaryByTask(new Map());
-    return () => {
-      request.current?.controller.abort();
-      write.current?.abort();
-      request.current = null;
-      write.current = null;
-    };
-  }, [client]);
+  }, []);
+
+  useEffect(() => {
+    resetInbox(null);
+    return cancelRequests;
+  }, [client, resetInbox, cancelRequests]);
 
   const rejected = useCallback((cause: unknown) => {
     if (!client || !(cause instanceof HubApiError)) return false;
@@ -84,23 +97,12 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     }
     if (cause.status === 403) {
       // A late response from before the denial must not restore message text or counts.
-      summaryRequest.current?.abort();
-      request.current?.controller.abort();
-      write.current?.abort();
-      request.current = null;
-      write.current = null;
-      latest.current = null;
-      setPage(null);
-      pin(undefined);
-      setMarker(null);
-      setDecisionAction(null);
-      setSummaryByTask(new Map());
-      setLoading(false);
-      setError("refresh");
+      cancelRequests();
+      resetInbox("refresh");
       return true;
     }
     return false;
-  }, [client, failSession]);
+  }, [client, failSession, cancelRequests, resetInbox]);
 
   const load = useCallback(async (more = false, untilUnread = false) => {
     if (!client || (more && latest.current?.nextCursor == null)) return;
@@ -122,16 +124,13 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       try {
         // A new message can push the last visible row onto another page.
         // Use opaque cursors, including when a byte-limited page is short.
-        const cursors = new Set<string>();
+        const cursors = new Set(cursor === null ? [] : [cursor]);
         let limit: number | undefined = more && untilUnread ? 50 : undefined;
         do {
           const next = await client.listInbox(cursor, read.controller.signal, limit);
           if (read.controller.signal.aborted) return;
-          if (cursor !== null) cursors.add(cursor);
           cursor = next.nextCursor;
-          if (cursor !== null && (!next.messages.length || cursors.has(cursor))) {
-            throw new Error("Inbox cursor did not advance");
-          }
+          checkCursor(cursors, cursor, next.messages.length);
           messages.push(...next.messages);
           // An explicit Unread filter can follow a confirmed match across many
           // pages. Keep the normal list contiguous and avoid restarting the scan.
@@ -180,6 +179,16 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }, [load, revision]);
 
   const pendingWrite = (marker && !marker.error) || (decisionAction && !decisionAction.error);
+  function finishWrite(controller: AbortController) {
+    if (write.current !== controller) return;
+    write.current = null;
+    // A replayed receipt may predate another operator’s changes.
+    if (!controller.signal.aborted && latest.current) {
+      setMutationRevision(v => v + 1);
+      void load();
+    }
+  }
+
   async function toggleRead(message: InboxMessage) {
     if (!client || write.current || pendingWrite) return;
     const read = message.readAtMs === null;
@@ -196,79 +205,34 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
       if (controller.signal.aborted || rejected(cause)) return;
       setMarker({ ...attempt, error: "Could not update the shared read status." });
     } finally {
-      if (write.current === controller) {
-        write.current = null;
-        // A replayed receipt may predate another operator’s read marker.
-        if (!controller.signal.aborted && latest.current) {
-          setMutationRevision(v => v + 1);
-          void load();
-        }
-      }
+      finishWrite(controller);
     }
   }
 
-  async function answerMessage(message: InboxMessage, payload: AnswerInboxRequest): Promise<boolean> {
+  async function submitDecision({ id }: InboxMessage, payload: AnswerInboxRequest | "withdraw"): Promise<boolean> {
     if (!client || write.current || pendingWrite) return false;
-    const payloadKey = payload.choiceId != null ? `choice:${payload.choiceId}` : `text:${payload.text ?? ""}`;
-    const key =
-      decisionAction?.id === message.id &&
-      decisionAction.kind === "answer" &&
-      decisionAction.payloadKey === payloadKey
-        ? decisionAction.key
-        : randomIdempotencyKey();
+    const kind = payload === "withdraw" ? "withdraw" : "answer";
+    const payloadKey = payload === "withdraw" ? "withdraw"
+      : payload.choiceId != null ? `choice:${payload.choiceId}` : `text:${payload.text ?? ""}`;
+    const retry = decisionAction?.id === id && decisionAction.kind === kind &&
+      decisionAction.payloadKey === payloadKey;
+    const key = retry ? decisionAction.key : randomIdempotencyKey();
     const controller = new AbortController();
     write.current = controller;
-    const attempt: DecisionAction = { id: message.id, kind: "answer", payloadKey, key };
+    const attempt: DecisionAction = { id, kind, payloadKey, key };
     setDecisionAction(attempt);
     try {
-      const updated = await client.answerInboxMessage(message.id, payload, key, controller.signal);
+      const updated = payload !== "withdraw"
+        ? await client.answerInboxMessage(id, payload, key, controller.signal)
+        : await client.withdrawInboxMessage(id, key, controller.signal);
       return commitDecision(updated, controller);
     } catch (cause) {
       if (controller.signal.aborted || rejected(cause)) return false;
-      setDecisionAction({
-        ...attempt,
-        error: describeHubError(cause, "Could not submit the decision answer."),
-      });
+      const fallback = payload !== "withdraw" ? "Could not submit the decision answer." : "Could not withdraw the decision request.";
+      setDecisionAction({ ...attempt, error: describeHubError(cause, fallback) });
       return false;
     } finally {
-      if (write.current === controller) {
-        write.current = null;
-        if (!controller.signal.aborted && latest.current) {
-          setMutationRevision(v => v + 1);
-          void load();
-        }
-      }
-    }
-  }
-
-  async function withdrawMessage(message: InboxMessage): Promise<boolean> {
-    if (!client || write.current || pendingWrite) return false;
-    const key =
-      decisionAction?.id === message.id && decisionAction.kind === "withdraw"
-        ? decisionAction.key
-        : randomIdempotencyKey();
-    const controller = new AbortController();
-    write.current = controller;
-    const attempt: DecisionAction = { id: message.id, kind: "withdraw", payloadKey: "withdraw", key };
-    setDecisionAction(attempt);
-    try {
-      const updated = await client.withdrawInboxMessage(message.id, key, controller.signal);
-      return commitDecision(updated, controller);
-    } catch (cause) {
-      if (controller.signal.aborted || rejected(cause)) return false;
-      setDecisionAction({
-        ...attempt,
-        error: describeHubError(cause, "Could not withdraw the decision request."),
-      });
-      return false;
-    } finally {
-      if (write.current === controller) {
-        write.current = null;
-        if (!controller.signal.aborted && latest.current) {
-          setMutationRevision(v => v + 1);
-          void load();
-        }
-      }
+      finishWrite(controller);
     }
   }
 
@@ -322,9 +286,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
             map.set(entry.taskId, entry);
           }
           if (!next.nextCursor) break;
-          if (!next.tasks.length || cursors.has(next.nextCursor)) throw new Error("Summary cursor did not advance");
           cursor = next.nextCursor;
-          cursors.add(cursor);
+          checkCursor(cursors, cursor, next.tasks.length);
         }
         if (!signal.aborted) {
           setSummaryByTask(map);
@@ -351,9 +314,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     const { signal } = controller;
     async function check(source: LoadedInbox, cursor: string) {
       try {
-        const cursors = new Set<string>();
+        const cursors = new Set([cursor]);
         while (!signal.aborted) {
-          cursors.add(cursor);
           const next = await source.client.listInbox(cursor, signal, 50);
           if (signal.aborted) return;
           if (next.messages.some(message => message.readAtMs === null)) {
@@ -364,8 +326,8 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
             setOlderUnread(null);
             return;
           }
-          if (!next.messages.length || cursors.has(next.nextCursor)) return;
           cursor = next.nextCursor;
+          checkCursor(cursors, cursor, next.messages.length);
         }
       } catch (cause) {
         // Keep the last known marker on a transient read failure.
@@ -377,10 +339,11 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
   }, [summaryStatus, client, visible, unreadHere, rejected]);
 
   const summaryAvailable = summaryStatus === "available";
-  const summaryHasPending = Array.from(summaryByTask.values()).some((entry) => entry.pendingDecisionCount > 0);
+  const summaries = Array.from(summaryByTask.values());
+  const summaryHasPending = summaries.some((entry) => entry.pendingDecisionCount > 0);
   // Pending is independent of the shared marker. Only notices have summary
   // read counts; use actual readAtMs for all loaded decisions, including pins.
-  const summaryHasUnread = Array.from(summaryByTask.values()).some(entry => entry.unreadNoticeCount > 0);
+  const summaryHasUnread = summaries.some(entry => entry.unreadNoticeCount > 0);
   const hasPendingDecisions =
     summaryHasPending ||
     messages.some(m => m.decision && !m.answer && m.withdrawnAtMs == null);
@@ -403,7 +366,7 @@ export function useInbox(client: HubClient | null, revision: number, open: boole
     marker,
     toggleRead,
     decisionAction,
-    answerMessage,
-    withdrawMessage,
+    answerMessage: (message: InboxMessage, payload: AnswerInboxRequest) => submitDecision(message, payload),
+    withdrawMessage: (message: InboxMessage) => submitDecision(message, "withdraw"),
   };
 }
