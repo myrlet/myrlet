@@ -8,6 +8,7 @@ mod worker_adapter_lifecycle;
 mod worker_admission_crash;
 mod worker_archive;
 mod worker_boundary;
+mod worker_cancel;
 mod worker_control;
 mod worker_crash_recovery;
 mod worker_daemon;
