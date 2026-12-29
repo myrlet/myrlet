@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use protocol::{CancelState, ExecutionRef, TaskId};
-use tokio::sync::{mpsc::Sender, watch};
+use protocol::{CancelState, ExecutionRef, RoundEndReason, TaskId};
+use tokio::sync::{mpsc::Sender, oneshot, watch};
 
 use super::{
     cancel_foreign_execution, shim::wait_for_group, sleep_until, ExecutionPhase, HandlingEnded,
@@ -53,39 +53,20 @@ impl ProcessRunner {
                 _ = &mut cancel_rx => AdoptedEnd::CancelRequested,
                 natural = wait_adopted_shim(&client, shim_pid, identity.as_ref()) => natural,
             };
-            let reason = match &end {
-                AdoptedEnd::TimedOut => protocol::RoundEndReason::Timeout,
-                AdoptedEnd::CancelRequested => protocol::RoundEndReason::Cancelled,
-                AdoptedEnd::Natural { .. } | AdoptedEnd::Unresolved => {
-                    protocol::RoundEndReason::Terminated
-                }
-            };
             let exit_success = match &end {
                 AdoptedEnd::Natural { exit_code } => exit_code.map(|code| code == 0),
                 _ => None,
             };
-            let ended = match end {
-                AdoptedEnd::Natural { .. } | AdoptedEnd::Unresolved => {
-                    let settled = matches!(end, AdoptedEnd::Natural { .. });
-                    if cancel_rx.try_recv().is_ok() {
-                        let _ = confirmed_tx.send(settled);
-                    }
-                    settled
-                }
-                AdoptedEnd::CancelRequested | AdoptedEnd::TimedOut => {
-                    let confirmed =
-                        cancel_adopted_shim(&client, &watched, identity.as_ref(), CANCEL_GRACE)
-                            .await;
-                    let _ = confirmed_tx.send(confirmed);
-                    if matches!(end, AdoptedEnd::TimedOut) && !confirmed {
-                        tracing::warn!(
-                            task = %watched_task,
-                            "timed-out recovered execution could not be confirmed stopped"
-                        );
-                    }
-                    confirmed
-                }
-            };
+            let (reason, ended) = runner
+                .settle_adopted(end, cancel_rx, &client, &watched, identity.as_ref())
+                .await;
+            let _ = confirmed_tx.send(ended);
+            if reason == RoundEndReason::Timeout && !ended {
+                tracing::warn!(
+                    task = %watched_task,
+                    "timed-out recovered execution could not be confirmed stopped"
+                );
+            }
             runner
                 .finish(
                     phase_tx,
@@ -101,6 +82,35 @@ impl ProcessRunner {
                 .await;
         });
         phase
+    }
+
+    async fn settle_adopted(
+        &self,
+        end: AdoptedEnd,
+        cancel_rx: oneshot::Receiver<()>,
+        client: &ShimClient,
+        execution_ref: &ExecutionRef,
+        identity: Option<&ProcessIdentity>,
+    ) -> (RoundEndReason, bool) {
+        let reason = match end {
+            AdoptedEnd::Natural { .. } => return (RoundEndReason::Terminated, true),
+            AdoptedEnd::TimedOut => RoundEndReason::Timeout,
+            AdoptedEnd::CancelRequested => RoundEndReason::Cancelled,
+            AdoptedEnd::Unresolved => {
+                // Drop the registered sender unless cancel already took it. In that
+                // case wait for its send, even if it hasn't reached the channel yet.
+                self.active
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(execution_ref);
+                if cancel_rx.await.is_err() {
+                    return (RoundEndReason::Terminated, false);
+                }
+                RoundEndReason::Cancelled
+            }
+        };
+        let confirmed = cancel_adopted_shim(client, execution_ref, identity, CANCEL_GRACE).await;
+        (reason, confirmed)
     }
 }
 
@@ -179,6 +189,18 @@ async fn wait_for_adopted_group(identity: Option<&ProcessIdentity>, budget: Dura
 }
 
 #[cfg(test)]
+fn live_group() -> (tokio::process::Child, ProcessIdentity) {
+    let child = tokio::process::Command::new("sleep")
+        .arg("30")
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let identity = ProcessIdentity::capture(child.id().unwrap()).unwrap();
+    (child, identity)
+}
+
+#[cfg(test)]
 #[tokio::test]
 async fn exited_adopted_shim_with_live_group_stays_unresolved() {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -186,14 +208,8 @@ async fn exited_adopted_shim_with_live_group_stays_unresolved() {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("shim.sock");
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
-    let mut child = tokio::process::Command::new("sleep")
-        .arg("30")
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+    let (mut child, identity) = live_group();
     let pid = child.id().unwrap();
-    let identity = ProcessIdentity::capture(pid).unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::channel(1);
     let mut phase = ProcessRunner::new().adopt_shim(
         ExecutionRef::new(identity.encode()),
@@ -224,4 +240,40 @@ async fn exited_adopted_shim_with_live_group_stays_unresolved() {
     assert_eq!(*phase.borrow(), ExecutionPhase::Unresolved);
     assert!(rx.recv().await.is_none());
     child.kill().await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn cancel_racing_unresolved_exit_terminates_the_adopted_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = ShimClient::new(dir.path().join("missing.sock"));
+    let (mut child, identity) = live_group();
+    let execution_ref = ExecutionRef::new(identity.encode());
+    let runner = ProcessRunner::new();
+    let (cancel_rx, confirmed_tx) = runner.register(&execution_ref);
+
+    // Poll cancel first so its request arrives after selection but before settlement.
+    let settle = async {
+        let (reason, ended) = runner
+            .settle_adopted(
+                AdoptedEnd::Unresolved,
+                cancel_rx,
+                &client,
+                &execution_ref,
+                Some(&identity),
+            )
+            .await;
+        assert!(ended);
+        assert_eq!(probe_identity(&identity), Probe::Gone);
+        confirmed_tx.send(ended).unwrap();
+        assert_eq!(reason, RoundEndReason::Cancelled);
+    };
+    let (answer, (), status) = tokio::join!(
+        biased;
+        runner.cancel(&execution_ref),
+        settle,
+        child.wait(),
+    );
+    assert_eq!(answer, CancelState::Confirmed);
+    assert!(!status.unwrap().success());
 }
