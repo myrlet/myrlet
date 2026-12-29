@@ -4,7 +4,7 @@ use protocol as p;
 use serde_json::{Map, Value};
 
 use crate::activity::{
-    first_string, input_value, string_field, text_content, ActivityEvent, ActivityStatus,
+    category, first_string, input_value, string_field, text_content, ActivityEvent, ActivityStatus,
 };
 
 /// Item types that keep open/terminal correlation across `item/started`, progress and
@@ -23,7 +23,7 @@ pub(super) fn is_tool_item(kind: &str) -> bool {
     )
 }
 
-pub(super) fn tool_data(event: &Option<ActivityEvent>) -> Option<&p::ToolCallData> {
+fn tool_data(event: &Option<ActivityEvent>) -> Option<&p::ToolCallData> {
     match event.as_ref()?.data {
         p::ActivityData::ToolCall(ref data) => Some(data),
         _ => None,
@@ -32,18 +32,17 @@ pub(super) fn tool_data(event: &Option<ActivityEvent>) -> Option<&p::ToolCallDat
 
 /// The explicit native status outcome for MCP and file-change items, where `completed` is
 /// the provider's success state. Failed and declined stay non-success; absence is unknown.
-pub(super) fn native_tool_is_error(item: &Map<String, Value>) -> Option<bool> {
+fn native_tool_is_error(item: &Map<String, Value>) -> Option<bool> {
     match string_field(item, "status") {
-        Some("failed" | "declined") => Some(true),
-        Some("completed") => Some(false),
-        _ => None,
+        Some("declined") => Some(true),
+        status => completed_or_failed(status),
     }
 }
 
 /// A command's exit code is the success signal; `completed` alone does not prove exit 0.
 /// An explicit failed/declined status still wins when the exit code is missing.
-pub(super) fn command_is_error(item: &Map<String, Value>) -> Option<bool> {
-    if matches!(string_field(item, "status"), Some("failed" | "declined")) {
+fn command_is_error(item: &Map<String, Value>) -> Option<bool> {
+    if native_tool_is_error(item) == Some(true) {
         return Some(true);
     }
     item.get("exitCode")
@@ -52,7 +51,7 @@ pub(super) fn command_is_error(item: &Map<String, Value>) -> Option<bool> {
 }
 
 /// Preserve only safe file paths and their operation; never patch text or file bodies.
-pub(super) fn file_change_input(item: &Map<String, Value>) -> Option<Value> {
+fn file_change_input(item: &Map<String, Value>) -> Option<Value> {
     let changes = item.get("changes")?.as_array()?;
     let changes: Vec<Value> = changes
         .iter()
@@ -70,7 +69,7 @@ pub(super) fn file_change_input(item: &Map<String, Value>) -> Option<Value> {
     (!changes.is_empty()).then(|| serde_json::json!({"changes": changes}))
 }
 
-pub(super) fn mcp_tool_name(item: &Map<String, Value>) -> Option<String> {
+fn mcp_tool_name(item: &Map<String, Value>) -> Option<String> {
     let name = first_string(item, &["tool", "name"])?;
     Some(match string_field(item, "server") {
         Some(server) => format!("{server}/{name}"),
@@ -78,7 +77,7 @@ pub(super) fn mcp_tool_name(item: &Map<String, Value>) -> Option<String> {
     })
 }
 
-pub(super) fn mcp_tool_is_error(item: &Map<String, Value>) -> Option<bool> {
+fn mcp_tool_is_error(item: &Map<String, Value>) -> Option<bool> {
     let structured = native_tool_is_error(item);
     if structured == Some(true) {
         return Some(true);
@@ -96,7 +95,7 @@ pub(super) fn mcp_tool_is_error(item: &Map<String, Value>) -> Option<bool> {
     structured
 }
 
-pub(super) fn mcp_tool_output(item: &Map<String, Value>) -> Option<String> {
+fn mcp_tool_output(item: &Map<String, Value>) -> Option<String> {
     let result = item.get("result").and_then(mcp_result_text);
     let error = mcp_error_text(item);
     let text = match (result, error) {
@@ -145,92 +144,137 @@ fn mcp_error_text(item: &Map<String, Value>) -> Option<String> {
     }
 }
 
-pub(super) fn collab_agent_tool_data(
-    item: &Map<String, Value>,
-    status: ActivityStatus,
-    previous: Option<&p::ToolCallData>,
-    category: p::ToolCallCategory,
-) -> p::ToolCallData {
-    let name = first_string(item, &["tool"]).unwrap_or_else(|| "collabAgentToolCall".to_owned());
-    let input = item
-        .get("receiverThreadIds")
-        .map(|ids| serde_json::json!({"receiverThreadIds": ids}));
-    let is_error = match string_field(item, "status") {
+fn completed_or_failed(status: Option<&str>) -> Option<bool> {
+    match status {
         Some("failed") => Some(true),
         Some("completed") => Some(false),
         _ => None,
-    };
-    p::ToolCallData {
+    }
+}
+
+fn arguments(item: &Map<String, Value>) -> Option<Value> {
+    input_value(item.get("arguments").or_else(|| item.get("input")))
+}
+
+/// A reported terminal status can precede item/completed. Only the latter
+/// publishes generic web search and image output.
+pub(super) fn project_tool(
+    kind: &str,
+    item: &Map<String, Value>,
+    status: ActivityStatus,
+    completed: bool,
+    fallback: &Option<ActivityEvent>,
+    previous_timestamp: Option<i64>,
+) -> p::ToolCallData {
+    let previous = tool_data(fallback);
+    let mut data = p::ToolCallData {
+        name: kind.to_owned(),
+        category: Some(category::from_name(kind)),
         status,
-        duration_ms: None,
-        is_error,
-        progress: previous.and_then(|data| data.progress.clone()),
-        name,
-        category: Some(category),
-        input,
+        input: None,
         output: None,
         truncated: None,
         original_bytes: None,
-    }
-}
-
-pub(super) fn dynamic_tool_data(
-    item: &Map<String, Value>,
-    status: ActivityStatus,
-    terminal: bool,
-    previous: Option<&p::ToolCallData>,
-    category: p::ToolCallCategory,
-) -> p::ToolCallData {
-    let tool = first_string(item, &["tool"]).unwrap_or_else(|| "dynamicToolCall".to_owned());
-    let name = first_string(item, &["namespace"])
-        .map(|namespace| format!("{namespace}/{tool}"))
-        .unwrap_or(tool);
-    let input = item
-        .get("arguments")
-        .and_then(|arguments| input_value(Some(arguments)));
-    let output = terminal
-        .then(|| item.get("contentItems").and_then(text_content))
-        .flatten();
-    let is_error = match item.get("success").and_then(Value::as_bool) {
-        Some(true) => Some(false),
-        Some(false) => Some(true),
-        None => match string_field(item, "status") {
-            Some("failed") => Some(true),
-            Some("completed") => Some(false),
-            _ => None,
-        },
-    };
-    p::ToolCallData {
-        status,
-        duration_ms: item.get("durationMs").and_then(Value::as_u64),
-        is_error,
         progress: previous.and_then(|data| data.progress.clone()),
-        name,
-        category: Some(category),
-        input,
-        output,
-        truncated: None,
-        original_bytes: None,
-    }
-}
-
-pub(super) fn function_call_output_data(
-    item: &Map<String, Value>,
-    status: ActivityStatus,
-    previous: Option<&p::ToolCallData>,
-    category: p::ToolCallCategory,
-) -> p::ToolCallData {
-    let name = first_string(item, &["name"]).unwrap_or_else(|| "function_call_output".to_owned());
-    p::ToolCallData {
-        status,
-        duration_ms: None,
+        duration_ms: tool_duration_ms(item, previous_timestamp),
         is_error: None,
-        progress: previous.and_then(|data| data.progress.clone()),
-        name,
-        category: Some(category),
-        input: None,
-        output: item.get("output").and_then(text_content),
-        truncated: None,
-        original_bytes: None,
+    };
+    let prior_input = || previous.and_then(|data| data.input.clone());
+    match kind {
+        "commandExecution" => {
+            data.input = item
+                .get("command")
+                .map(|command| serde_json::json!({"command":command}))
+                .or_else(prior_input);
+            data.is_error = command_is_error(item);
+            let output = string_field(item, "aggregatedOutput").map(str::to_owned);
+            set_output(&mut data, output, previous);
+        }
+        "fileChange" => {
+            data.input = file_change_input(item).or_else(prior_input);
+            data.is_error = native_tool_is_error(item);
+        }
+        "mcpToolCall" => {
+            data.name = mcp_tool_name(item)
+                .or_else(|| previous.map(|data| data.name.clone()))
+                .unwrap_or_else(|| "mcp_tool_call".to_owned());
+            data.input = arguments(item).or_else(prior_input);
+            data.is_error = mcp_tool_is_error(item);
+            if status == ActivityStatus::Completed {
+                set_output(&mut data, mcp_tool_output(item), previous);
+            }
+        }
+        "webSearch" | "imageGeneration" => {
+            if kind == "webSearch" {
+                data.name = string_field(item, "query")
+                    .map(|query| format!("web_search: {query}"))
+                    .unwrap_or_else(|| "web_search".to_owned());
+            }
+            data.progress = None;
+            data.is_error = item.get("is_error").and_then(Value::as_bool);
+            data.input = arguments(item);
+            if completed {
+                data.output = item
+                    .get("result")
+                    .and_then(text_content)
+                    .or_else(|| string_field(item, "output").map(str::to_owned));
+            }
+        }
+        "collabAgentToolCall" => {
+            data.duration_ms = None;
+            data.name = first_string(item, &["tool"]).unwrap_or(data.name);
+            data.input = item
+                .get("receiverThreadIds")
+                .map(|ids| serde_json::json!({"receiverThreadIds": ids}));
+            data.is_error = completed_or_failed(string_field(item, "status"));
+        }
+        "dynamicToolCall" => {
+            let tool = first_string(item, &["tool"]).unwrap_or(data.name);
+            data.name = string_field(item, "namespace")
+                .map(|ns| format!("{ns}/{tool}"))
+                .unwrap_or(tool);
+            data.input = input_value(item.get("arguments"));
+            if status == ActivityStatus::Completed {
+                data.output = item.get("contentItems").and_then(text_content);
+            }
+            data.is_error = item
+                .get("success")
+                .and_then(Value::as_bool)
+                .map(|success| !success)
+                .or_else(|| completed_or_failed(string_field(item, "status")));
+            data.duration_ms = item.get("durationMs").and_then(Value::as_u64);
+        }
+        "functionCallOutput" => {
+            data.duration_ms = None;
+            data.name =
+                first_string(item, &["name"]).unwrap_or_else(|| "function_call_output".to_owned());
+            data.output = item.get("output").and_then(text_content);
+        }
+        _ => unreachable!("only tool items reach projection"),
     }
+    data
+}
+
+fn set_output(
+    data: &mut p::ToolCallData,
+    output: Option<String>,
+    previous: Option<&p::ToolCallData>,
+) {
+    if output.is_some() {
+        data.output = output;
+    } else if let Some(previous) = previous {
+        data.output = previous.output.clone();
+        data.truncated = previous.truncated;
+        data.original_bytes = previous.original_bytes;
+    }
+}
+
+fn tool_duration_ms(item: &Map<String, Value>, previous_timestamp: Option<i64>) -> Option<u64> {
+    item.get("durationMs").and_then(Value::as_u64).or_else(|| {
+        let started = crate::activity::time::field_ms(item, "startedAtMs").or(previous_timestamp);
+        crate::activity::elapsed_ms(
+            started,
+            crate::activity::time::field_ms(item, "completedAtMs"),
+        )
+    })
 }
