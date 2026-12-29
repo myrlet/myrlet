@@ -23,7 +23,11 @@
   transition: var(--transition-colors);
 }
 
-.list-panel-row:hover { background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .list-panel-row:hover { background: var(--bg-hover); }
+  .list-panel-expand:hover, .list-panel-detail-btn:hover { background: var(--bg-well); color: var(--text-primary); }
+  .list-panel-pr a:hover { text-decoration: underline; }
+}
 
 .list-panel-row[data-selected="true"] { background: var(--bg-selected); }
 
@@ -45,8 +49,6 @@
   place-items: center;
   flex: none;
 }
-
-.list-panel-expand:hover, .list-panel-detail-btn:hover { background: var(--bg-well); color: var(--text-primary); }
 
 .list-panel-expand-spacer { width: var(--workbench-control-min); flex: none; }
 
@@ -136,10 +138,9 @@
 .list-panel-slot-steps { text-align: right; color: var(--text-secondary); display: inline-flex; align-items: center; gap: var(--space-2); min-width: 72px; font-variant-numeric: tabular-nums; }
 .list-step-bar { display: inline-block; width: 48px; height: 3px; background: var(--border-subtle); overflow: hidden; }
 .list-step-bar b { display: block; height: 100%; background: var(--status-running-fg); }
-.workspace-list-panel .list-panel-row:focus-visible { outline-offset: calc(-1 * var(--focus-ring-offset)); }
+.workspace-list-panel .list-panel-row:focus-visible { outline-offset: var(--focus-ring-inset); }
 
 .list-panel-pr a { color: var(--accent); text-decoration: none; }
-.list-panel-pr a:hover { text-decoration: underline; }
 @media (max-width: 640px), (any-pointer: coarse) {
   .list-panel-pr a {
     display: inline-flex;

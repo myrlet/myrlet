@@ -26,7 +26,7 @@
   cursor: pointer;
 }
 .card-prs svg { width: 1.12em; height: 1.12em; }
-:is(.card-prs a, .card-more-links):is(:hover, :focus-visible) { background: var(--bg-selected); }
+:is(.card-prs a, .card-more-links):focus-visible { background: var(--bg-selected); }
 .card-link-list { display: grid; gap: var(--space-1); }
 .card-outputs .card-files[data-compact] { flex: none; }
 .card-outputs .output-link { min-width: 4.5em; }
@@ -156,7 +156,9 @@
 
 .atlas-node[data-status="held"], .atlas-node[data-status="queued"] { background: var(--task-surface); border-style: dashed; box-shadow: none; }
 .atlas-node[data-status="finished"], .atlas-node[data-status="cancelled"] { opacity: .65; background: transparent; box-shadow: none; }
-.atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
+}
 
 .card-round-number { font-weight: 600; color: var(--text-secondary); }
 .atlas-compact-row:not([data-status="finished"]) .atlas-compact-title { -webkit-line-clamp: 3; }
@@ -223,10 +225,11 @@
   color: var(--text-muted); font-size: inherit; text-align: left; background: transparent;
   border: none; padding: var(--space-half) 0; cursor: pointer; white-space: nowrap;
 }
-.card-reference:hover { text-decoration: underline; }
 /* Extend actions toward the clipped card edges. Keep the title, metrics
    and adjacent links clear. The usage tooltip owns only its own content. */
 @media (hover: hover) and (pointer: fine) {
+  .card-reference:hover { text-decoration: underline; }
+  :is(.card-prs a, .card-more-links):hover { background: var(--bg-selected); }
   .atlas-node .card-reference::after,
   .triage-head .inbox-card-action::after {
     content: "";

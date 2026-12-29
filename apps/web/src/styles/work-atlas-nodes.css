@@ -138,7 +138,6 @@
 .triage-body .triage-caps { flex-wrap: nowrap; width: 100%; }
 .output-link { position: relative; font-weight: 500; text-decoration: none; }
 .output-link[data-pr] { color: var(--accent); }
-.output-link:hover { border-color: currentColor; }
 .triage-footer {
   margin-top: auto;
   padding-top: var(--space-1);
@@ -197,6 +196,7 @@
     border-color: var(--selection-ring);
     box-shadow: 0 2px 10px color-mix(in srgb, var(--text-primary) 12%, transparent);
   }
+  .output-link:hover { border-color: currentColor; }
   .triage:hover .triage-swap > :first-child, .triage-open:hover + .triage .triage-swap > :first-child { opacity: 0; }
   .triage:hover .triage-swap > :last-child,
   .triage-open:hover + .triage .triage-swap > :last-child {

@@ -41,7 +41,9 @@
   transition: var(--transition-colors);
 }
 
-.atlas-minimap-collapse:hover { background: var(--bg-hover); color: var(--text-primary); }
+@media (hover: hover) and (pointer: fine) {
+  .atlas-minimap-collapse:hover { background: var(--bg-hover); color: var(--text-primary); }
+}
 
 .atlas-minimap-body {
   position: relative;

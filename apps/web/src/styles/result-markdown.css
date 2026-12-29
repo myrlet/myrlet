@@ -17,7 +17,6 @@
 .result-markdown ul,
 .result-markdown ol { padding-left: var(--space-5); }
 .result-markdown a { overflow-wrap: anywhere; color: var(--accent); text-decoration: none; }
-.result-markdown a:hover { text-decoration: underline; }
 .result-markdown code {
   padding: 2px var(--space-1);
   border-radius: var(--radius-xs);
@@ -66,7 +65,7 @@
   margin: 0;
   appearance: none;
   border: 1px solid var(--text-muted);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   &:checked { background: var(--text-secondary); border-color: transparent; }
   &:checked::after {
     content: "";
@@ -105,6 +104,8 @@
   }
 }
 @media (hover: hover) and (pointer: fine) {
+  .result-markdown a:hover { text-decoration: underline; }
+  .result-markdown .result-table-scroll[data-frozen] tbody tr:hover td:first-child { background-color: var(--bg-hover); }
   .result-code:not(:hover, :focus-within) .icon-button { opacity: 0; }
 }
 @media (pointer: coarse) {
@@ -158,7 +159,7 @@
     & td[data-column]::before { content: attr(data-column) / ""; color: var(--text-secondary); }
   }
 }
-.result-table-scroll:focus-visible { outline-offset: -2px; }
+.result-table-scroll:focus-visible { outline-offset: var(--focus-ring-inset); }
 .result-markdown .result-table-scroll[data-frozen] {
   & :is(th, td):first-child {
     position: sticky;
@@ -167,7 +168,6 @@
     background-color: var(--bg-surface);
     box-shadow: 1px 0 var(--border-subtle);
   }
-  & tbody tr:hover td:first-child { background-color: var(--bg-hover); }
 }
 }
 

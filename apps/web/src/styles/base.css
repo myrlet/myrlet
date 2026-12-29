@@ -34,14 +34,16 @@ button { cursor: pointer; }
 
 a { color: var(--accent); text-decoration: none; }
 
-a:hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) {
+  a:hover { text-decoration: underline; }
+}
 
 ::selection { background: var(--bg-selected); color: var(--text-primary); }
 
 * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--border-strong) 78%, transparent) transparent; }
 
 :where(a, button, summary, [tabindex]):focus:not(:focus-visible) { outline: none; }
-:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring); outline-offset: var(--focus-ring-offset); }
 
 /* Non-interactive dialog containers receive programmatic focus on open; keep
    focus rings on real interactive controls rather than framing the whole window. */

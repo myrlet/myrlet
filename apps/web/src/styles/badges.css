@@ -193,7 +193,6 @@
 /* ---------------- TaskCard Clickable Inbox Pills ----------------------- */
 
 .inbox-card-action { position: relative; z-index: 2; cursor: pointer; transition: background 140ms ease, border-color 140ms ease, transform 120ms ease; }
-.inbox-card-action:hover { filter: brightness(0.95); }
 .inbox-card-action:active { transform: scale(0.97); }
 
 :is(.resource-reading, .fleet-water span, .lane-resource)[data-level="warning"] { --level-color: var(--status-queued-fg); }
@@ -210,6 +209,7 @@
 .fleet-slot-actions > *::before { content: ""; height: 11px; border-radius: 2px; background: var(--border-default); }
 .fleet-slot-actions button { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
+  .inbox-card-action:hover { filter: brightness(0.95); }
   .fleet-slot-actions button:hover { background: var(--bg-hover); }
 }
 .fleet-slots [data-busy], .fleet-slot-actions button::before { background: currentColor; }

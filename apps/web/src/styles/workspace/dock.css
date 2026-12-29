@@ -93,9 +93,11 @@
   font: inherit;
   cursor: pointer;
 }
-.timeline-tools button:hover,
-.signal-strip button:hover,
-.digest-body button:enabled:hover { background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .timeline-tools button:hover,
+  .signal-strip button:hover,
+  .digest-body button:enabled:hover { background: var(--bg-hover); }
+}
 .signal-strip,
 .digest-body {
   border-bottom: 1px solid var(--border-subtle);
@@ -133,7 +135,7 @@
   overflow-wrap: anywhere;
 }
 .digest-body button:enabled { color: var(--text-primary); }
-.digest-body button:focus-visible { outline-offset: -2px; }
+.digest-body button:focus-visible { outline-offset: var(--focus-ring-inset); }
 .digest-body button:disabled { cursor: default; }
 .digest-body time { font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
 

@@ -27,7 +27,7 @@ export function LeftIsland({ onReset }: { readonly onReset?: () => void } = {}) 
     return (
       <button
         type="button"
-        className="app-bar-brand workspace-brand border-0 bg-transparent p-0 cursor-pointer"
+        className="app-bar-brand workspace-brand border-0 bg-transparent px-1 cursor-pointer"
         onClick={onReset}
         title="Return to Topology & clear filters"
       >
