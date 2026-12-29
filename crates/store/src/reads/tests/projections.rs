@@ -1,0 +1,246 @@
+use super::*;
+
+#[test]
+fn failed_task_ids_includes_archived_rows_across_pages_in_one_indexed_read() {
+    let conn = initialized_connection();
+    let count = protocol::MAX_TASK_LIST_LIMIT + 1;
+    seed(&conn, 0, count, 1);
+    conn.execute("UPDATE tasks SET status = 'failed'", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE tasks SET archived_at_ms = 2 WHERE id = ?1",
+        [seed_id(0, 0).as_str()],
+    )
+    .unwrap();
+    seed(&conn, 1, 1, 3);
+
+    let (ids, statements) = count_statements(&conn, failed_task_ids).unwrap();
+    assert_eq!(statements, 1);
+    assert_eq!(ids, (0..count).map(|i| seed_id(0, i)).collect());
+    let plan =
+        crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {FAILED_TASK_IDS_SQL}"))
+            .unwrap();
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("SEARCH tasks") && step.contains("status=?")),
+        "{plan:?}"
+    );
+}
+
+/// A Snapshot issues the same fixed number of statements whatever the Task count is;
+/// only crossing a parameter chunk (500 IDs) may add statements.
+#[test]
+fn snapshot_statement_count_is_independent_of_task_count_within_a_chunk() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 5, 1);
+    let (small, small_count) = count_statements(&conn, |conn| {
+        list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+    })
+    .unwrap();
+    assert_eq!(small.tasks.len(), 5);
+    seed(&conn, 1, 200, 2);
+    let (large, large_count) = count_statements(&conn, |conn| {
+        list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+    })
+    .unwrap();
+    assert_eq!(large.tasks.len(), 205);
+    assert_eq!(
+        small_count, large_count,
+        "the statement count is independent of the Task count within one chunk"
+    );
+    // One count query, one page query, one event-cursor query, one Worker-list query,
+    // and one statement per batched derived lookup (deps, blocked, progress, activity,
+    // subtree). That is a fixed handful, never proportional to the rows.
+    assert!(
+        (5..20).contains(&large_count),
+        "a Snapshot issues a fixed handful of traced statements, saw small={small_count} large={large_count}"
+    );
+}
+
+/// A panic inside the traced closure still unregisters the trace callback before the
+/// counter is dropped, so the connection can be reused without a dangling callback.
+#[test]
+fn statement_trace_is_unregistered_when_the_closure_panics() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 1, 1);
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = count_statements(&conn, |_conn| -> Result<(), StoreError> {
+            panic!("boom");
+        });
+    }));
+    assert!(panicked.is_err(), "the closure panic propagates");
+
+    // The connection is reusable and no trace callback still points at the freed counter:
+    // if it did, this statement (and everything after) would dereference freed memory.
+    let (_, statements) = count_statements(&conn, |conn| {
+        conn.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get::<_, i64>(0))
+            .map_err(StoreError::from)
+    })
+    .unwrap();
+    assert_eq!(statements, 1, "the re-armed trace counts this query");
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1, "the connection remains usable after the panic");
+}
+
+#[test]
+fn diagnostics_load_one_task_and_ignore_monitoring_tables() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 1, 1);
+    let worker = WorkerId::new("0000000000000001").unwrap();
+    conn.execute(
+        "INSERT INTO workers (worker_id, token_sha256, approval, inventory_json, created_at_ms) \
+        VALUES (?1, 'fixture', 'approved', ?2, 1)",
+        params![
+            worker.as_str(),
+            serde_json::to_string(&inventory(&[])).unwrap()
+        ],
+    )
+    .unwrap();
+    let online = HashSet::from([worker]);
+    let diagnose =
+        |conn: &Connection| crate::eligibility::diagnose(conn, &seed_id(0, 0), &online, 1);
+    let (report, reads) = count_statements_containing(
+        &conn,
+        "FROM tasks t LEFT JOIN task_claims c ON c.task_id = t.id WHERE t.id =",
+        diagnose,
+    )
+    .unwrap();
+    assert_eq!(report.diagnostics.online_eligible_worker_count, 1);
+    assert_eq!(reads, 1);
+    let (_, metric_reads) =
+        count_statements_containing(&conn, "worker_metric_samples", diagnose).unwrap();
+    assert_eq!(metric_reads, 0);
+}
+
+/// Task rows are keyed by column name, so a different physical column order (here `SELECT *`,
+/// which also carries the unused `claimed_context_json` column) cannot shift values.
+#[test]
+fn task_rows_are_read_by_column_name_not_position() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 1, 1);
+    let id = seed_id(0, 0);
+    let sql = format!("{} WHERE t.id = ?1", crate::task_row::full_select());
+    let row = conn
+        .query_row(&sql, [id.as_str()], crate::task_row::task_row)
+        .unwrap();
+    assert_eq!(row.id, id);
+    assert_eq!(row.status, TaskStatus::Queued);
+    assert_eq!(row.title, "seeded");
+}
+
+/// A stored status outside the canonical set is corrupt internal state, not client input.
+#[test]
+fn corrupt_task_status_is_an_internal_storage_error() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 1, 1);
+    conn.execute("UPDATE tasks SET status = 'bogus'", [])
+        .unwrap();
+    let error = crate::task_row::load_task(&conn, &seed_id(0, 0)).unwrap_err();
+    assert!(matches!(error, StoreError::Sqlite(_)), "{error:?}");
+}
+
+/// A stored identifier outside the canonical format is corrupt internal state, not input.
+#[test]
+fn corrupt_stored_task_id_is_an_internal_storage_error() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 1, 1);
+    conn.execute(
+        "UPDATE tasks SET id = 'not-canonical', root_task_id = 'not-canonical'",
+        [],
+    )
+    .unwrap();
+    let error = list_tasks(&conn, &protocol::TaskListQuery::default()).unwrap_err();
+    assert!(matches!(error, StoreError::Sqlite(_)), "{error:?}");
+}
+
+/// Snapshot/list and related summary projections must not read the full record payload
+/// columns; the same row parser still reads every column a full record selects.
+#[test]
+fn summary_reads_select_only_the_narrow_projection() {
+    let conn = initialized_connection();
+    seed(&conn, 0, 2, 1);
+    let ids = vec![seed_id(0, 0), seed_id(0, 1)];
+    for needle in ["definition_json", "run_json", "deliverable_result_markdown"] {
+        let (snapshot, count) = count_statements_containing(&conn, needle, |conn| {
+            list_snapshot(conn, &HashSet::new(), &Default::default(), 1_000, 1)
+        })
+        .unwrap();
+        assert_eq!(snapshot.tasks.len(), 2);
+        assert_eq!(count, 0, "the Snapshot page must not select {needle}");
+
+        let (page, count) = count_statements_containing(&conn, needle, |conn| {
+            list_tasks(conn, &TaskListQuery::default())
+        })
+        .unwrap();
+        assert_eq!(page.tasks.len(), 2);
+        assert_eq!(count, 0, "the Task List must not select {needle}");
+
+        let (related, count) =
+            count_statements_containing(&conn, needle, |conn| related_summaries(conn, &ids))
+                .unwrap();
+        assert_eq!(related.len(), 2);
+        assert_eq!(count, 0, "related summaries must not select {needle}");
+    }
+
+    let (record, count) =
+        count_statements_containing(&conn, "definition_json", |conn| get_task(conn, &ids[0]))
+            .unwrap();
+    assert_eq!(count, 1, "a full record still selects its definition");
+    assert_eq!(record.task.title, "seeded");
+}
+
+/// The three wire projections share one derived Task view: common fields, ordering, and
+/// status agree across list/snapshot summaries, full records, and related reads.
+#[test]
+fn snapshot_record_and_related_projections_agree_on_shared_fields() {
+    let conn = initialized_connection();
+    let tx = conn.unchecked_transaction().unwrap();
+    let root = test_id("TP", 0);
+    let child = test_id("TP", 1);
+    let mut child_definition = definition("child");
+    child_definition.parent_task_id = Some(root.clone());
+    child_definition.dependencies = vec![protocol::Dependency::finished(root.clone())];
+    for (id, depth, def) in [
+        (&root, 1, definition("root")),
+        (&child, 2, child_definition),
+    ] {
+        seed_held(&tx, id, &root, depth, &def, 1);
+    }
+    tx.commit().unwrap();
+
+    let page = list_tasks(
+        &conn,
+        &TaskListQuery {
+            limit: Some(10),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let summary = page.tasks.iter().find(|task| task.id == child).unwrap();
+    let record = get_task(&conn, &child).unwrap();
+    let related = related_summaries(&conn, std::slice::from_ref(&child))
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    assert_eq!(summary.id, record.id);
+    assert_eq!(summary.parent_task_id, record.task.parent_task_id);
+    assert_eq!(summary.depth, record.depth);
+    assert_eq!(summary.title, record.task.title);
+    assert_eq!(summary.status, record.status);
+    assert_eq!(summary.dependencies, record.task.dependencies);
+    assert_eq!(summary.blocked_by, record.blocked_by);
+    assert_eq!(summary.created_at_ms, record.created_at_ms);
+    assert_eq!(summary.updated_at_ms, record.updated_at_ms);
+
+    assert_eq!(related.id, record.id);
+    assert_eq!(related.parent_task_id, record.task.parent_task_id);
+    assert_eq!(related.depth, record.depth);
+    assert_eq!(related.title, record.task.title);
+    assert_eq!(related.status, record.status);
+    assert_eq!(related.dependencies, record.task.dependencies);
+    assert_eq!(related.blocked_by, record.blocked_by);
+}
