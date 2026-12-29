@@ -8,8 +8,6 @@
 
 use std::io::Write;
 
-use tokio::time::Instant;
-
 use client::Client;
 use protocol::SpaceId;
 
@@ -24,32 +22,33 @@ mod resume;
 mod state;
 mod wait;
 
-/// Attention decision shared by the CLI wait and the MCP tool.
+/// MCP waits start without a saved cursor and discard CLI diagnostics.
 pub(crate) async fn decision(
     client: &Client,
     space: Option<SpaceId>,
     timeout_seconds: Option<u64>,
 ) -> Result<WatchDecision, CliError> {
-    let deadline = super::deadline(timeout_seconds);
-    let mut sink = std::io::sink();
-    run_attention(client, space, EventCursor::default(), deadline, &mut sink).await
+    let cursor = EventCursor::default();
+    run_attention(client, space, cursor, timeout_seconds, &mut std::io::sink()).await
 }
 
 async fn run_attention(
     client: &Client,
     space: Option<SpaceId>,
     cursor: EventCursor,
-    deadline: Option<Instant>,
+    timeout_seconds: Option<u64>,
     stderr: &mut dyn Write,
 ) -> Result<WatchDecision, CliError> {
+    let deadline = super::deadline(timeout_seconds);
     let mut resume = ResumeDriver::spawn_attention(client, cursor.after_event, cursor.epoch);
-    let result = match wait_attention(client, space, deadline, &mut resume, stderr).await {
-        Ok(decision) => Ok(decision),
-        Err(CliError::Timeout) => Ok(WatchDecision::timeout(Vec::new())),
-        Err(error) => Err(error),
-    };
+    let result = wait_attention(client, space, deadline, &mut resume, stderr).await;
     super::emit_resume_diagnostic(&mut resume, stderr);
-    result.map(|decision| resume.decorate(decision))
+    let decision = match result {
+        Ok(decision) => decision,
+        Err(CliError::Timeout) => WatchDecision::timeout(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    Ok(resume.decorate(decision))
 }
 
 /// Attention wait: block until any high-signal Owner event is observed.
@@ -62,7 +61,6 @@ pub(super) async fn watch_attention<W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> Result<(), CliError> {
-    let deadline = super::deadline(timeout_seconds);
-    let result = run_attention(client, space, cursor, deadline, stderr).await;
+    let result = run_attention(client, space, cursor, timeout_seconds, stderr).await;
     finish_wait(result, Vec::new(), json, stdout).await
 }
