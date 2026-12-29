@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::HeaderMap;
 use axum::response::Response;
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use protocol::{WorkerId, CONNECTION_ID_HEADER};
 
 use crate::config::REQUEST_TIMEOUT_MS;
@@ -200,6 +200,23 @@ fn acquire_ingress_permit(
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::service_unavailable())
+}
+
+/// Keep one owned permit alive until the wrapped streaming response body is dropped.
+pub(crate) fn hold_stream_permit<S>(
+    stream: S,
+    permit: tokio::sync::OwnedSemaphorePermit,
+) -> impl Stream<Item = S::Item>
+where
+    S: Stream,
+{
+    async_stream::stream! {
+        let _permit = permit;
+        let mut stream = Box::pin(stream);
+        while let Some(item) = stream.next().await {
+            yield item;
+        }
+    }
 }
 
 /// Limit concurrent large JSON reads through the last body chunk. Store work that is

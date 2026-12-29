@@ -91,6 +91,11 @@ impl EventBroadcaster {
         &self.epoch_id
     }
 
+    #[cfg(test)]
+    pub(crate) fn live_receiver_count(&self) -> usize {
+        self.live.receiver_count()
+    }
+
     /// Subscribe to live events from the current point, with no replay.
     pub fn subscribe(&self) -> broadcast::Receiver<Arc<PublishedEvent>> {
         self.live.subscribe()

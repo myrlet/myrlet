@@ -95,6 +95,10 @@ exposes webhook subscriptions through `events/list`, `events/subscribe`, and
 - **Deterministic identity & TTL**: Subscription identity is derived from principal, callback
   URL, event name, and canonical filter arguments (secret and expiry excluded). Default TTL is
   24 hours (clamped 60 s to 7 days), returned as `refreshBefore`. No automatic renewal.
+- **Active subscription bounds**: Active subscriptions are capped globally and per principal by
+  the fixed [storage bounds](storage.md#fixed-constants). A new or reactivated identity over
+  either cap fails before callback verification with JSON-RPC `ResourceExhausted` (`-32013`),
+  `data: { limit: "subscriptions", max }`; refreshing an already-active identity remains allowed.
 - **Single persistence table**: Only active/recent dynamic subscription metadata lives in
   SQLite (`mcp_event_subscriptions`) so Hub restarts do not force cloud bots to re-subscribe.
   Delivery attempts are **not** persisted to SQLite; there is no `mcp_event_deliveries` table,

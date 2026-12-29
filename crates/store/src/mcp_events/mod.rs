@@ -11,9 +11,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::error::StoreError;
 
 pub(crate) use subscriptions::{
-    list_subscriptions, load_subscription, load_subscription_with_key,
-    load_subscriptions_for_event, revoke_subscription, revoke_subscription_by_id,
-    subscription_secret_matches, upsert_subscription,
+    ensure_subscription_capacity, list_subscriptions, load_subscription,
+    load_subscription_with_key, load_subscriptions_for_event, revoke_subscription,
+    revoke_subscription_by_id, subscription_secret_matches, upsert_subscription,
 };
 pub use subscriptions::{NewSubscription, StoredSubscription};
 

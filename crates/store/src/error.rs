@@ -41,6 +41,8 @@ pub enum StoreError {
     WebhookExists,
     #[error("the Hub already has the maximum number of dynamic webhooks")]
     WebhookLimitExceeded,
+    #[error("active MCP Event subscriptions reached the limit of {max}")]
+    EventSubscriptionLimitExceeded { max: usize },
     #[error("the context snapshot is {size} bytes, exceeding the {limit} byte limit")]
     ContextSnapshotTooLarge { size: usize, limit: usize },
     #[error("document revision conflict; current revision is {current_revision}")]
