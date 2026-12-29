@@ -58,6 +58,7 @@ export interface WorkerDetailCanvasProps {
 function capacityLabel(worker: WorkerRecord, online: boolean, capacity: number) {
   if (!worker.inventory) return "Not reported";
   if (!online) return `${capacity} slots last reported`;
+  if (worker.draining) return `${worker.activeTasks} / ${capacity} occupied · draining`;
   const free = Math.max(0, capacity - worker.activeTasks);
   return `${worker.activeTasks} / ${capacity} occupied · ${free} free`;
 }

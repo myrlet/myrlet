@@ -37,11 +37,26 @@ it("labels the last settled output separately and links to its round or the full
   expect(openActivity).toHaveBeenLastCalledWith();
 });
 
+const comparable = [1, 2].map(number => ({ taskId: "sample", number, startedAtMs: 0, endedAtMs: number * 100,
+  usage: null, reason: null, requestId: null, completedSteps: 0, knownSteps: 0, hasResult: false }));
+
+it("waits for two loaded rounds and prioritizes failure diagnostics", () => {
+  const { props } = setup();
+  const view = render(<TaskOverview {...props} rounds={comparable.slice(1)} />);
+  expect(screen.queryByText("Compare rounds")).toBeNull();
+  view.rerender(<TaskOverview {...props} rounds={comparable} />);
+  expect(screen.getByText("Compare rounds").closest("details")?.open).toBe(true);
+  view.unmount();
+  render(<TaskOverview {...props} task={{ ...props.task, status: "failed" }} rounds={comparable} />);
+  expect(screen.getByText("Compare rounds").closest("details")?.open).toBe(false);
+});
+
 it("keeps instructions expandable and does not load a second timeline below a task result", async () => {
   const { props, getTaskRound, getTaskActivity } = setup();
   const task = makeTaskRecord("sample", { status: "finished", task: props.task.task, rounds: props.task.rounds,
     deliverable: makeDeliverable({ result: { markdown: "Task report", sha256: "a".repeat(64), recordedAtMs: 1 } }) });
-  render(<TaskOverview {...props} task={task} hasOutput />);
+  render(<TaskOverview {...props} task={task} hasOutput rounds={comparable} />);
+  expect(screen.getByText("Compare rounds").closest("details")?.open).toBe(false);
   expect(await screen.findByText("Task report")).toBeTruthy();
   const summary = screen.getByText("Instructions");
   expect(summary.closest("details")?.open).toBe(false);

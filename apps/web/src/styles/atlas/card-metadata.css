@@ -160,8 +160,7 @@
 .atlas-node[data-status="finished"]:hover, .atlas-node[data-status="cancelled"]:hover { opacity: 1; }
 
 .card-round-number { font-weight: 600; color: var(--text-secondary); }
-.triage-head .task-card-status .status-icon { display: none; }
-.triage-head .task-card-status::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
+.triage-head .task-card-status .status-icon { width: 16px; height: 16px; flex: none; }
 .atlas-compact-row:not([data-status="finished"]) .atlas-compact-title { -webkit-line-clamp: 3; }
 .triage-metrics > .activity-pulse, .activity-pulse {
   display: inline-flex; flex: none; align-items: end; gap: var(--space-half); height: 16px; margin-inline-start: auto;
@@ -186,7 +185,6 @@
 .atlas-stage[data-low-zoom] .atlas-node .triage .triage-title { margin-top: var(--space-3); font-size: 22px; line-height: 1.2; -webkit-line-clamp: 3; }
 .atlas-stage[data-low-zoom] .atlas-node .triage .triage-body { margin-top: auto; }
 .atlas-stage[data-low-zoom] .atlas-node .triage .triage-footer { margin-top: var(--space-3); font-size: var(--text-xl); }
-.atlas-stage[data-low-zoom] .triage .task-card-status::before { width: 10px; height: 10px; }
 .atlas-stage .atlas-node .triage[data-reading] { min-height: 0; gap: calc(3px / var(--atlas-zoom)); }
 .atlas-stage .atlas-node .triage[data-reading] > * { margin-block: 0; padding-block: 0; flex-shrink: 0; }
 .atlas-stage .atlas-node .triage[data-reading] .triage-title { -webkit-line-clamp: 1; }
