@@ -186,6 +186,69 @@ async fn a_slow_append_never_delays_cancellation() {
     running.stop().await;
 }
 
+async fn failed_cancel_save() -> (StubHub, support::Running, Arc<FakeInteractive>, Value) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let adapter = FakeInteractive::new(30, responder(|_| unreachable!()));
+    let (mut hub, running) = claimed(Arc::clone(&adapter)).await;
+    let dir = running.home.worker_tasks_dir().join(TASK);
+    let limit = Duration::from_secs(5);
+
+    // An unsafe directory rejects the write.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    hub.send_frame(hub.cancel_frame(TASK));
+    let first = frame_of(&mut hub, "task.cancelled", limit).await.unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(support::stored_record(&running.home, TASK)
+        .unwrap()
+        .cancel
+        .is_none());
+
+    (hub, running, adapter, first)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_after_a_failed_cancel_save_reuses_the_first_answer() {
+    let (mut hub, running, adapter, first) = failed_cancel_save().await;
+    let limit = Duration::from_secs(5);
+    // Drop the first reply without an ACK and replay with a different reason.
+    hub.send_frame(support::hub_frame(
+        "task.cancel",
+        json!({"taskId": TASK, "reason": "different replay reason"}),
+    ));
+    let replay = frame_of(&mut hub, "task.cancelled", limit).await.unwrap();
+    assert_eq!(adapter.cancels(), 1);
+    assert_eq!(first["payload"], replay["payload"]);
+    let retry = frame_of(&mut hub, "task.cancelled", limit).await.unwrap();
+    assert_eq!(retry["payload"], first["payload"]);
+    hub.send_frame(support::cancelled_ack(TASK, true));
+    wait_for_cancel_ack(&running).await;
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ack_can_persist_the_unsaved_answer_without_replay() {
+    let (hub, running, adapter, _) = failed_cancel_save().await;
+    hub.send_frame(support::cancelled_ack(TASK, false));
+    wait_for_cancel_ack(&running).await;
+    assert_eq!(adapter.cancels(), 1);
+    running.stop().await;
+}
+
+async fn wait_for_cancel_ack(running: &support::Running) {
+    assert!(
+        support::eventually(
+            || support::stored_record(&running.home, TASK)
+                .and_then(|record| record.cancel)
+                .is_some_and(
+                    |answer| answer.acked && answer.reason.as_deref() == Some("test cancel")
+                ),
+            Duration::from_secs(5)
+        )
+        .await
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn recovery_ends_a_readopted_interactive_execution() {
     use std::os::unix::process::CommandExt;
