@@ -329,9 +329,10 @@ describe("Artifact downloads the Hub cannot serve", () => {
   });
 });
 
-it("shows each current Deliverable entry's own source Round", () => {
+it("puts links and artifacts with their source rounds before the Task Result", () => {
   const task = makeTaskRecord("deliverable-rounds", {
     deliverable: makeDeliverable({
+      ...withResult("Full report"),
       artifacts: [
         {
           id: "art_1",
@@ -353,6 +354,8 @@ it("shows each current Deliverable entry's own source Round", () => {
     }),
   });
   render(<ResultAndArtifacts task={task} onCopyText={vi.fn()} />);
+  expect(screen.getAllByRole("heading", { level: 3 }).map(heading => heading.textContent))
+    .toEqual(["Links", "Artifacts (1)", "Task Result"]);
   expect(screen.getByRole("button", { name: "Download report.md" }).getAttribute("aria-description")).toBe("Registered in Round 1");
   expect(screen.getByRole("link").getAttribute("aria-description")).toBe("Registered in Round 2");
   expect(screen.queryByText(/^Round \d+$/)).toBeNull();

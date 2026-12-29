@@ -20,12 +20,11 @@ export function TaskActions({
   clientRef: RefObject<HubClient | null>;
   onCopyText: (label: string, value: string) => void;
 }) {
-  const [sheet, setSheet] = useState<"json" | "error" | null>(null);
+  const [jsonOpen, setJsonOpen] = useState(false);
   const [failure, setFailure] = useState<{ revision: number; missing: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
-  const close = () => setSheet(null);
   const download = async () => {
     const client = clientRef.current;
     if (!client || busy) return;
@@ -40,13 +39,12 @@ export function TaskActions({
       anchor.download = archiveDownloadFilename(task);
       document.body.appendChild(anchor);
       anchor.click();
-      close();
+      setFailure(null);
       anchor.remove();
       URL.revokeObjectURL(anchor.href);
     } catch (cause) {
       if (controller.signal.aborted || client !== clientRef.current) return;
       setFailure({ revision: archiveRevision, missing: cause instanceof HubApiError && cause.status === 404 });
-      setSheet("error");
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -61,7 +59,7 @@ export function TaskActions({
           <Clipboard size={14} />
           Copy raw JSON
         </MenuItem>
-        <MenuItem className="activity-overflow-item" onClick={() => setSheet("json")}>
+        <MenuItem className="activity-overflow-item" onClick={() => setJsonOpen(true)}>
           <Braces size={14} />
           Inspect raw JSON
         </MenuItem>
@@ -74,17 +72,17 @@ export function TaskActions({
           {busy ? "Downloading…" : "Download archive"}
         </MenuItem>
       </DetailActionMenu>
-      {sheet === "json" && (
-        <TaskSheet title="Raw JSON" close={close}>
+      {jsonOpen && (
+        <TaskSheet title="Raw JSON" close={() => setJsonOpen(false)}>
           <JsonViewer value={task} label="Task JSON" onCopyText={onCopyText} />
         </TaskSheet>
       )}
-      {sheet === "error" && (
-        <TaskSheet title="Download archive" close={close}>
-          {failure?.missing && failure.revision !== archiveRevision ? (
+      {!jsonOpen && failure && (
+        <TaskSheet title="Download archive" close={() => setFailure(null)}>
+          {failure.missing && failure.revision !== archiveRevision ? (
             <p role="status">The archive changed. Try the download again.</p>
           ) : (
-            <p role="alert">{failure?.missing ? "The raw log archive is not available yet." : "Could not download the archive."}</p>
+            <p role="alert">{failure.missing ? "The raw log archive is not available yet." : "Could not download the archive."}</p>
           )}
           <button className="bench-copy" disabled={busy} onClick={download}>Retry download</button>
         </TaskSheet>

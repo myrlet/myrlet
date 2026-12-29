@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { WorkspaceHub } from "../../state/workspaceHub";
 import { emptyRoundStats, makeDeliverable, makeTaskRecord } from "../../test/fixtures";
+import { TaskContext } from "./TaskContext";
 import { TaskOverview } from "./TaskOverview";
 
 afterEach(cleanup);
@@ -26,7 +27,8 @@ it("labels the last settled output separately and links to its round or the full
   const { props, getTaskRound, getTaskActivity, openActivity } = setup();
   render(<TaskOverview {...props} />);
   expect(await screen.findByText("Last output")).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Round 2 result" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Round 2 result" }).classList.contains("round-result")).toBe(true);
+  expect(screen.queryByRole("region", { name: "Task Result" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open activity" })).toBeNull();
   expect(screen.queryByText(/has a recorded output/)).toBeNull();
   expect(getTaskRound).toHaveBeenCalledWith("sample", 2, expect.any(AbortSignal));
@@ -39,6 +41,26 @@ it("labels the last settled output separately and links to its round or the full
 
 const comparable = [1, 2].map(number => ({ taskId: "sample", number, startedAtMs: 0, endedAtMs: number * 100,
   usage: null, reason: null, requestId: null, completedSteps: 0, knownSteps: 0, hasResult: false }));
+
+it("keeps the round rail in ascending page order and identifies a partial history", () => {
+  const { props, openActivity } = setup();
+  const task = { ...props.task, rounds: emptyRoundStats({ observed: 3, settled: 3 }) };
+  const rail = (overviewRounds: typeof comparable) => (
+    <TaskContext {...props} task={task} hub={{ ...props.hub, tasks: [], selectedTree: null }} compact
+      overviewRounds={overviewRounds} onSelectRound={openActivity}
+      blockersInReader={false} queueInReader={false} cancellationInReader={false} />
+  );
+  const view = render(rail(comparable));
+  expect(screen.getByText("2 of 3 rounds loaded")).toBeTruthy();
+  const first = screen.getByRole("button", { name: /Round 1/ });
+  first.focus();
+  view.rerender(rail([...comparable, { ...comparable[1], number: 3 }]));
+  expect(screen.queryByText("2 of 3 rounds loaded")).toBeNull();
+  expect(document.activeElement).toBe(first);
+  expect(screen.getAllByText(/^Round \d+$/).map(row => row.textContent)).toEqual(["Round 1", "Round 2", "Round 3"]);
+  fireEvent.click(screen.getByRole("button", { name: /Round 3/ }));
+  expect(openActivity).toHaveBeenCalledWith(3);
+});
 
 it("waits for two loaded rounds and prioritizes failure diagnostics", () => {
   const { props } = setup();

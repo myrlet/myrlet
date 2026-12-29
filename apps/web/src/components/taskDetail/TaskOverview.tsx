@@ -69,7 +69,7 @@ export function TaskOverview({ task, hub, active, hasOutput, rounds = [], onCopy
       {hasOutput ? <ResultAndArtifacts task={task} clientRef={clientRef} onCopyText={onCopyText} />
         : !draft && !held && !queued && (
           error ? <p role="alert">{error} <button className="task-section-link" onClick={retry}>Retry</button></p>
-            : result ? <DetailSection title={`Round ${latest} result`} actions={
+            : result ? <DetailSection className="round-result" title={`Round ${latest} result`} actions={
               <button className="task-section-link" onClick={() => openActivity(latest ?? undefined)}>View round <ArrowUpRight size={14} /></button>
             }>
               <MarkdownText markdown={result} onCopyText={onCopyText} />
