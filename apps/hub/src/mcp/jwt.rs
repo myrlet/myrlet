@@ -105,70 +105,45 @@ pub fn parse_jwks(value: &Value) -> Result<Vec<Jwk>, String> {
         .get("keys")
         .and_then(Value::as_array)
         .ok_or_else(|| "JWKS document has no keys array".to_owned())?;
-    let mut parsed = Vec::new();
-    for key in keys.iter().take(MAX_JWKS_KEYS) {
-        let Some(object) = key.as_object() else {
-            continue;
-        };
-        if object
-            .get("use")
-            .and_then(Value::as_str)
-            .is_some_and(|usage| usage != "sig")
-        {
-            continue;
-        }
-        let kid = object.get("kid").and_then(Value::as_str).map(str::to_owned);
-        let alg = object.get("alg").and_then(Value::as_str).map(str::to_owned);
-        let kty = object
-            .get("kty")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let parsed_key = match kty {
-            "RSA" => {
-                let Some(n) = object.get("n").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(e) = object.get("e").and_then(Value::as_str) else {
-                    continue;
-                };
-                match (decode_b64url(n), decode_b64url(e)) {
-                    (Ok(n), Ok(e)) if !n.is_empty() && !e.is_empty() => Some(JwkKey::Rsa { n, e }),
-                    _ => None,
-                }
-            }
-            "EC" => {
-                if object.get("crv").and_then(Value::as_str) != Some("P-256") {
-                    continue;
-                }
-                let Some(x) = object.get("x").and_then(Value::as_str) else {
-                    continue;
-                };
-                let Some(y) = object.get("y").and_then(Value::as_str) else {
-                    continue;
-                };
-                let x = decode_b64url(x)
-                    .ok()
-                    .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
-                let y = decode_b64url(y)
-                    .ok()
-                    .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
-                match (x, y) {
-                    (Some(x), Some(y)) => Some(JwkKey::EcP256 { x, y }),
-                    _ => None,
-                }
-            }
-            _ => continue,
-        };
-        if let Some(key) = parsed_key {
-            parsed.push(Jwk { kid, alg, key });
-        }
+    Ok(keys
+        .iter()
+        .take(MAX_JWKS_KEYS)
+        .filter_map(parse_jwk)
+        .collect())
+}
+
+fn parse_jwk(value: &Value) -> Option<Jwk> {
+    let field = |name: &str| value.get(name)?.as_str();
+    if field("use").is_some_and(|usage| usage != "sig") {
+        return None;
     }
-    Ok(parsed)
+    let component = |name: &str| {
+        decode_b64url(field(name)?)
+            .ok()
+            .filter(|bytes| !bytes.is_empty())
+    };
+    let key = match field("kty")? {
+        "RSA" => JwkKey::Rsa {
+            n: component("n")?,
+            e: component("e")?,
+        },
+        "EC" if field("crv") == Some("P-256") => JwkKey::EcP256 {
+            x: component("x")?.try_into().ok()?,
+            y: component("y")?.try_into().ok()?,
+        },
+        _ => return None,
+    };
+    Some(Jwk {
+        kid: field("kid").map(str::to_owned),
+        alg: field("alg").map(str::to_owned),
+        key,
+    })
 }
 
 /// Verify the token signature against the supplied keys.
 pub fn verify_signature(jwt: &ParsedJwt, keys: &[Jwk]) -> VerifyOutcome {
-    let mut candidates = 0usize;
+    let mut outcome = VerifyOutcome::NoMatchingKey;
+    let input = jwt.signing_input.as_bytes();
     for key in keys {
         if jwt.kid.is_some() && key.kid != jwt.kid {
             continue;
@@ -176,45 +151,31 @@ pub fn verify_signature(jwt: &ParsedJwt, keys: &[Jwk]) -> VerifyOutcome {
         if key.alg.as_deref().is_some_and(|alg| alg != jwt.alg) {
             continue;
         }
-        let verified = match (&jwt.alg[..], &key.key) {
-            ("RS256", JwkKey::Rsa { n, e }) => {
-                candidates += 1;
-                RsaPublicKeyComponents {
-                    n: n.as_slice(),
-                    e: e.as_slice(),
-                }
-                .verify(
-                    &signature::RSA_PKCS1_2048_8192_SHA256,
-                    jwt.signing_input.as_bytes(),
-                    &jwt.signature,
-                )
-                .is_ok()
-            }
+        let result = match (jwt.alg.as_str(), &key.key) {
+            ("RS256", JwkKey::Rsa { n, e }) => RsaPublicKeyComponents { n, e }.verify(
+                &signature::RSA_PKCS1_2048_8192_SHA256,
+                input,
+                &jwt.signature,
+            ),
             ("ES256", JwkKey::EcP256 { x, y }) => {
-                candidates += 1;
                 if jwt.signature.len() != 64 {
-                    false
-                } else {
-                    let mut public_key = [0u8; 65];
-                    public_key[0] = 0x04;
-                    public_key[1..33].copy_from_slice(x);
-                    public_key[33..65].copy_from_slice(y);
-                    UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, &public_key)
-                        .verify(jwt.signing_input.as_bytes(), &jwt.signature)
-                        .is_ok()
+                    return VerifyOutcome::InvalidSignature;
                 }
+                let mut public_key = [0u8; 65];
+                public_key[0] = 0x04;
+                public_key[1..33].copy_from_slice(x);
+                public_key[33..].copy_from_slice(y);
+                UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, &public_key)
+                    .verify(input, &jwt.signature)
             }
-            _ => false,
+            _ => continue,
         };
-        if verified {
+        if result.is_ok() {
             return VerifyOutcome::Valid;
         }
+        outcome = VerifyOutcome::InvalidSignature;
     }
-    if candidates == 0 {
-        VerifyOutcome::NoMatchingKey
-    } else {
-        VerifyOutcome::InvalidSignature
-    }
+    outcome
 }
 
 /// The allowlisted identity a validated token represents.
@@ -233,10 +194,8 @@ pub fn validate_claims(
     allowed_emails: &[String],
     now_secs: u64,
 ) -> Result<AuthenticatedSubject, String> {
-    let issuer = claims
-        .get("iss")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "token has no string iss".to_owned())?;
+    let string = |name: &str| claims.get(name)?.as_str();
+    let issuer = string("iss").ok_or_else(|| "token has no string iss".to_owned())?;
     if issuer != config.issuer {
         return Err("token issuer does not match".to_owned());
     }
@@ -275,34 +234,19 @@ pub fn validate_claims(
     if !has_allowlist(allowed_subjects, allowed_emails) {
         return Err("the OAuth allowlist is empty".to_owned());
     }
-    let subject = claims.get("sub").and_then(Value::as_str).map(str::to_owned);
-    let email = claims
-        .get("email")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let allowed_subject = subject
-        .as_deref()
-        .is_some_and(|subject| allowed_subjects.iter().any(|allowed| allowed == subject));
-    let email_verified = claims
-        .get("email_verified")
-        .and_then(Value::as_bool)
-        .is_some_and(|verified| verified);
-    let allowed_email = email_verified
-        && email.as_deref().is_some_and(|email| {
-            allowed_emails
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(email))
-        });
-    if !allowed_subject && !allowed_email {
-        return Err("token subject is not allowlisted".to_owned());
-    }
-    let principal_id = if allowed_subject {
-        format!("sub:{}", subject.as_deref().unwrap_or_default())
-    } else {
-        format!(
-            "email:{}",
-            email.as_deref().unwrap_or_default().to_ascii_lowercase()
-        )
+    let subject = string("sub").map(str::to_owned);
+    let email = string("email").map(str::to_owned);
+    let principal_id = match (&subject, &email) {
+        (Some(sub), _) if allowed_subjects.contains(sub) => format!("sub:{sub}"),
+        (_, Some(address))
+            if claims.get("email_verified") == Some(&Value::Bool(true))
+                && allowed_emails
+                    .iter()
+                    .any(|allowed| allowed.eq_ignore_ascii_case(address)) =>
+        {
+            format!("email:{}", address.to_ascii_lowercase())
+        }
+        _ => return Err("token subject is not allowlisted".to_owned()),
     };
     Ok(AuthenticatedSubject {
         subject,
@@ -327,155 +271,73 @@ mod tests {
         }
     }
 
-    #[test]
-    fn claims_require_issuer_exp_audience_and_allowlist() {
-        let config = oauth();
-        let valid = json!({
-            "iss": "https://id.example.test",
-            "exp": 2_000,
-            "aud": ["other", "myrlet-mcp"],
-            "sub": "alice"
-        });
-        assert_eq!(
-            validate_claims(
-                &valid,
-                &config,
-                &config.allowed_subjects,
-                &config.allowed_emails,
-                1_000
-            )
-            .unwrap()
-            .subject
-            .as_deref(),
-            Some("alice")
-        );
-        assert!(validate_claims(
-            &valid,
-            &config,
+    fn validate(claims: &Value, config: &McpOAuthConfig) -> Result<AuthenticatedSubject, String> {
+        validate_claims(
+            claims,
+            config,
             &config.allowed_subjects,
             &config.allowed_emails,
-            2_000
+            1_000,
         )
-        .is_err());
-        let mut wrong_issuer = valid.clone();
-        wrong_issuer["iss"] = json!("https://evil.example.test");
-        assert!(validate_claims(
-            &wrong_issuer,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_err());
-        let mut wrong_aud = valid.clone();
-        wrong_aud["aud"] = json!("someone-else");
-        assert!(validate_claims(
-            &wrong_aud,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_err());
-        let mut unlisted = valid.clone();
-        unlisted["sub"] = json!("mallory");
-        assert!(validate_claims(
-            &unlisted,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_err());
-        let by_email = json!({
-            "iss": "https://id.example.test",
-            "exp": 2_000,
-            "aud": "myrlet-mcp",
-            "sub": "someone",
-            "email": "BOB@example.test",
-            "email_verified": true
-        });
-        assert!(validate_claims(
-            &by_email,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_ok());
-        let unverified_email = json!({
-            "iss": "https://id.example.test",
-            "exp": 2_000,
-            "aud": "myrlet-mcp",
-            "sub": "someone",
-            "email": "BOB@example.test"
-        });
-        assert!(validate_claims(
-            &unverified_email,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_err());
-        let explicitly_unverified = json!({
-            "iss": "https://id.example.test",
-            "exp": 2_000,
-            "aud": "myrlet-mcp",
-            "sub": "someone",
-            "email": "BOB@example.test",
-            "email_verified": false
-        });
-        assert!(validate_claims(
-            &explicitly_unverified,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_err());
-        let empty = McpOAuthConfig {
-            allowed_subjects: Vec::new(),
-            allowed_emails: Vec::new(),
-            ..config
-        };
-        assert!(validate_claims(
-            &valid,
-            &empty,
-            &empty.allowed_subjects,
-            &empty.allowed_emails,
-            1_000
-        )
-        .is_err());
     }
 
     #[test]
-    fn omitted_audience_does_not_require_an_aud_claim() {
-        let mut config = oauth();
-        config.audience = None;
-        let no_aud = json!({
-            "iss": "https://id.example.test",
-            "exp": 2_000,
-            "sub": "alice"
+    fn claims_require_issuer_time_bounds_audience_and_effective_allowlist() {
+        let config = oauth();
+        let valid = json!({
+            "iss": config.issuer, "exp": 2_000, "nbf": 1_000,
+            "aud": ["other", "myrlet-mcp"], "sub": "alice"
         });
-        assert!(validate_claims(
-            &no_aud,
-            &config,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_ok());
-        let mut blank = config.clone();
-        blank.audience = Some(" ".to_owned());
-        assert!(validate_claims(
-            &no_aud,
-            &blank,
-            &config.allowed_subjects,
-            &config.allowed_emails,
-            1_000
-        )
-        .is_err());
+        assert_eq!(validate(&valid, &config).unwrap().principal_id, "sub:alice");
+        for (field, value) in [
+            ("iss", json!("https://evil.example.test")),
+            ("exp", json!(1_000)),
+            ("exp", json!("2000")),
+            ("nbf", json!(1_001)),
+            ("nbf", Value::Null),
+            ("aud", json!("someone-else")),
+            ("sub", json!("Alice")),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(validate(&invalid, &config).is_err(), "{field}");
+        }
+        assert!(validate_claims(&valid, &config, &[], &[], 1_000).is_err());
+    }
+
+    #[test]
+    fn subject_takes_precedence_over_verified_email() {
+        let config = oauth();
+        let mut claims = json!({
+            "iss": config.issuer, "exp": 2_000, "aud": "myrlet-mcp",
+            "sub": "alice", "email": "BOB@example.test", "email_verified": true
+        });
+        assert_eq!(
+            validate(&claims, &config).unwrap().principal_id,
+            "sub:alice"
+        );
+        claims["sub"] = json!("someone");
+        assert_eq!(
+            validate(&claims, &config).unwrap().principal_id,
+            "email:bob@example.test"
+        );
+        claims.as_object_mut().unwrap().remove("email_verified");
+        assert!(validate(&claims, &config).is_err());
+        for value in [json!(false), json!("true")] {
+            claims["email_verified"] = value;
+            assert!(validate(&claims, &config).is_err());
+        }
+    }
+
+    #[test]
+    fn only_omitted_audience_allows_missing_aud() {
+        let mut config = oauth();
+        let claims = json!({"iss": config.issuer, "exp": 2_000, "sub": "alice"});
+        assert!(validate(&claims, &config).is_err());
+        config.audience = None;
+        assert!(validate(&claims, &config).is_ok());
+        config.audience = Some(" ".to_owned());
+        assert!(validate(&claims, &config).is_err());
     }
 
     #[test]
@@ -489,17 +351,21 @@ mod tests {
         }]});
         let keys = parse_jwks(&jwks).unwrap();
         let token = "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYTEifQ.eyJpc3MiOiJodHRwczovL2lkLmV4YW1wbGUudGVzdCIsImV4cCI6NDAwMDAwMDAwMCwiYXVkIjoibXlybGV0LW1jcCIsInN1YiI6ImFsaWNlIn0.oBNBc6hAhWnmOnTf6UbNNDCesHnBgdJ7SuWg0Km2UlM6r68bIxLL40-fwT_isspQVOfsXzpu1BVXTgbz23z6eAAqrAsYYnygDhI9Lnb7uNIXvjThasFS26598Sc0xjz-awGi0EHiUN32NkVc-LHqKzvMpROD5p0VWqo7BjTL2elrw4nZvQIWbGc50o4bjKcNyKQFvn3bNbdYMIs8XoY0YMFnytaEbp_yDYiHJWPrc4SoCEIOnpMX8FwMPAtfLQ_B9OsyqsMkhWkkrTRguMveBla8_nkFz042-50oN3jxAbw23PSr2wpUCJGIKdyfE_uFh0H6USOu52tHwFM35o5kcw";
-        let parsed = parse(token).unwrap();
+        let mut parsed = parse(token).unwrap();
         assert_eq!(verify_signature(&parsed, &keys), VerifyOutcome::Valid);
-        let claims = validate_claims(
-            &parsed.claims,
-            &oauth(),
-            &oauth().allowed_subjects,
-            &oauth().allowed_emails,
-            1_000,
-        )
-        .unwrap();
+        let claims = validate(&parsed.claims, &oauth()).unwrap();
         assert_eq!(claims.subject.as_deref(), Some("alice"));
+
+        parsed.signature.clear();
+        assert_eq!(
+            verify_signature(&parsed, &keys),
+            VerifyOutcome::InvalidSignature
+        );
+        parsed.kid = Some("unknown".into());
+        assert_eq!(
+            verify_signature(&parsed, &keys),
+            VerifyOutcome::NoMatchingKey
+        );
     }
 
     #[test]
@@ -507,6 +373,9 @@ mod tests {
         let jwks = json!({"keys": [
             {"kty": "RSA", "kid": "r1", "n": "AQAB", "e": "AQAB"},
             {"kty": "EC", "kid": "e1", "crv": "P-256", "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "y": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+            {"kty": "RSA", "n": "", "e": "AQAB"},
+            {"kty": "RSA", "use": "enc", "n": "AQAB", "e": "AQAB"},
+            {"kty": "EC", "crv": "P-256", "x": "AQAB", "y": "AQAB"},
             {"kty": "oct", "kid": "s1", "k": "AQAB"},
             {"kty": "EC", "kid": "p384", "crv": "P-384", "x": "AQAB", "y": "AQAB"}
         ]});
