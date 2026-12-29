@@ -3,6 +3,7 @@
 //! Local intent survives transient failures. Retry each object as one PUT.
 
 mod commands;
+mod poll;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -26,84 +27,6 @@ enum Flow {
 }
 
 impl RuntimeCore {
-    /// Retry pending Deliverable writes independently of Finish/Progress reconciliation.
-    ///
-    /// A slow Artifact upload can take the full upload timeout; it runs under its own
-    /// per-Task Deliverable lock and task set so it never occupies the report loop's
-    /// bounded Task reconciliations or delays an unrelated Task's Finish/Progress.
-    pub(super) async fn run_deliverables(self: Arc<Self>) {
-        let mut ticker = tokio::time::interval(super::REPORT_POLL);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut uploads = tokio::task::JoinSet::new();
-        loop {
-            tokio::select! {
-                _ = ticker.tick() => {
-                    while let Some(result) = uploads.try_join_next() {
-                        if let Err(error) = result {
-                            if error.is_panic() {
-                                std::panic::resume_unwind(error.into_panic());
-                            }
-                        }
-                    }
-                    if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) {
-                        continue;
-                    }
-                    let Some(connection_id) = self.session.connection_id() else {
-                        continue;
-                    };
-                    for task_id in self.store.work_ids() {
-                        let Some(record) = self.store.get(&task_id) else {
-                            continue;
-                        };
-                        if record.deliverable_settled() {
-                            continue;
-                        }
-                        let entry = self.registry.entry(&task_id);
-                        let Ok(guard) = entry.deliverables.clone().try_lock_owned() else {
-                            continue;
-                        };
-                        let core = Arc::clone(&self);
-                        let connection_id = connection_id.clone();
-                        uploads.spawn(async move {
-                            let _guard = guard;
-                            core.sync_deliverables(&task_id, &connection_id).await;
-                        });
-                    }
-                }
-                Some(result) = uploads.join_next(), if !uploads.is_empty() => {
-                    if let Err(error) = result {
-                        if error.is_panic() {
-                            std::panic::resume_unwind(error.into_panic());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// Reconcile every pending Deliverable write for one Task under its Deliverable lock.
-    async fn sync_deliverables(&self, task_id: &TaskId, connection_id: &str) {
-        let Some(record) = self.store.get(task_id) else {
-            return;
-        };
-        for artifact in &record.deliverable_artifacts {
-            if matches!(
-                self.sync_artifact(task_id, artifact, connection_id).await,
-                Flow::Stale
-            ) {
-                return;
-            }
-        }
-        for link in &record.deliverable_links {
-            if matches!(
-                self.sync_link(task_id, link, connection_id).await,
-                Flow::Stale
-            ) {
-                return;
-            }
-        }
-    }
-
     async fn sync_artifact(
         &self,
         task_id: &TaskId,
@@ -129,7 +52,13 @@ impl RuntimeCore {
             Ok(file) => file,
             Err(flow) => return flow,
         };
-        let metadata = artifact_request(artifact);
+        let metadata = ArtifactRegistrationRequest {
+            name: artifact.name.clone(),
+            media_type: artifact.media_type.clone(),
+            size_bytes: artifact.size_bytes,
+            sha256: artifact.sha256.clone(),
+            source_round_number: artifact.source_round_number,
+        };
         match self
             .reporter
             .put_artifact(
@@ -202,25 +131,18 @@ impl RuntimeCore {
         if link.registered {
             return Flow::Retry;
         }
-        let request = link_request(link);
+        let request = LinkRegistrationRequest {
+            title: link.title.clone(),
+            url: link.url.clone(),
+            source_round_number: link.source_round_number,
+        };
         match self
             .reporter
             .put_link(Some(connection_id), task_id, &link.link_id, &request)
             .await
         {
             Ok(_) => {
-                let wanted = link.link_id.clone();
-                let _ = self
-                    .update_record(task_id, move |record| {
-                        if let Some(stored) = record
-                            .deliverable_links
-                            .iter_mut()
-                            .find(|stored| stored.link_id == wanted)
-                        {
-                            stored.registered = true;
-                        }
-                    })
-                    .await;
+                self.confirm_link(task_id, &link.link_id).await;
                 Flow::Confirmed
             }
             Err(error) => {
@@ -242,8 +164,7 @@ impl RuntimeCore {
         result: Result<(), ReportError>,
     ) -> Flow {
         match result {
-            Ok(()) => Flow::Confirmed,
-            Err(error) if is_not_found(&error) => Flow::Confirmed,
+            Ok(()) | Err(ReportError::Response { status: 404, .. }) => Flow::Confirmed,
             Err(error) => self.failure_flow(task_id, connection_id, &error),
         }
     }
@@ -269,22 +190,20 @@ impl RuntimeCore {
     /// drop the superseded live session exactly as the other report paths do. The error's
     /// own field names the Task, not the token.
     fn failure_flow(&self, task_id: &TaskId, connection_id: &str, error: &ReportError) -> Flow {
-        if matches!(error, ReportError::StaleWrite(_)) {
-            self.stale_write(connection_id);
-            return Flow::Stale;
-        }
-        if let ReportError::Response { status, .. } = error {
-            if is_permanent_response(*status) {
-                tracing::warn!(
-                    task = %task_id,
-                    %error,
-                    "the Hub permanently rejected a Deliverable operation; the intent is discarded"
-                );
-                return Flow::Discard;
+        match error {
+            ReportError::StaleWrite(_) => {
+                self.stale_write(connection_id);
+                Flow::Stale
+            }
+            ReportError::Response { status, .. } if is_permanent_response(*status) => {
+                tracing::warn!(task = %task_id, %error, "the Hub permanently rejected a Deliverable operation; the intent is discarded");
+                Flow::Discard
+            }
+            _ => {
+                tracing::debug!(task = %task_id, %error, "Deliverable write deferred until the next poll");
+                Flow::Retry
             }
         }
-        tracing::debug!(task = %task_id, %error, "Deliverable write deferred until the next poll");
-        Flow::Retry
     }
 
     async fn confirm_artifact(&self, task_id: &TaskId, artifact_id: &str, staged: &Path) {
@@ -330,6 +249,21 @@ impl RuntimeCore {
             .await;
     }
 
+    async fn confirm_link(&self, task_id: &TaskId, link_id: &str) {
+        let wanted = link_id.to_owned();
+        let _ = self
+            .update_record(task_id, move |record| {
+                if let Some(stored) = record
+                    .deliverable_links
+                    .iter_mut()
+                    .find(|stored| stored.link_id == wanted)
+                {
+                    stored.registered = true;
+                }
+            })
+            .await;
+    }
+
     async fn drop_link(&self, task_id: &TaskId, link_id: &str) {
         let wanted = link_id.to_string();
         let _ = self
@@ -367,17 +301,15 @@ impl RuntimeCore {
         let Some(connection_id) = self.session.connection_id() else {
             return DeliverableOutcome::Pending;
         };
-        let Some(record) = self.store.get(task_id) else {
+        let Some(artifact) = self.store.get(task_id).and_then(|record| {
+            record
+                .deliverable_artifacts
+                .into_iter()
+                .find(|artifact| artifact.artifact_id == artifact_id)
+        }) else {
             return DeliverableOutcome::Pending;
         };
-        let Some(artifact) = record
-            .deliverable_artifacts
-            .iter()
-            .find(|artifact| artifact.artifact_id == artifact_id)
-        else {
-            return DeliverableOutcome::Pending;
-        };
-        sync_result(self.sync_artifact(task_id, artifact, &connection_id).await)
+        sync_result(self.sync_artifact(task_id, &artifact, &connection_id).await)
     }
 
     /// Reconcile one Link operation and report its exact Hub outcome.
@@ -391,37 +323,15 @@ impl RuntimeCore {
         let Some(connection_id) = self.session.connection_id() else {
             return DeliverableOutcome::Pending;
         };
-        let Some(record) = self.store.get(task_id) else {
+        let Some(link) = self.store.get(task_id).and_then(|record| {
+            record
+                .deliverable_links
+                .into_iter()
+                .find(|link| link.link_id == link_id)
+        }) else {
             return DeliverableOutcome::Pending;
         };
-        let Some(link) = record
-            .deliverable_links
-            .iter()
-            .find(|link| link.link_id == link_id)
-        else {
-            return DeliverableOutcome::Pending;
-        };
-        sync_result(self.sync_link(task_id, link, &connection_id).await)
-    }
-}
-
-/// Build the Hub registration metadata from one durable pending Artifact intent.
-fn artifact_request(artifact: &PendingArtifact) -> ArtifactRegistrationRequest {
-    ArtifactRegistrationRequest {
-        name: artifact.name.clone(),
-        media_type: artifact.media_type.clone(),
-        size_bytes: artifact.size_bytes,
-        sha256: artifact.sha256.clone(),
-        source_round_number: artifact.source_round_number,
-    }
-}
-
-/// Build the Hub registration request from one durable pending Link intent.
-fn link_request(link: &PendingLink) -> LinkRegistrationRequest {
-    LinkRegistrationRequest {
-        title: link.title.clone(),
-        url: link.url.clone(),
-        source_round_number: link.source_round_number,
+        sync_result(self.sync_link(task_id, &link, &connection_id).await)
     }
 }
 
@@ -432,11 +342,6 @@ fn sync_result(flow: Flow) -> DeliverableOutcome {
         Flow::Retry | Flow::Stale => DeliverableOutcome::Pending,
         Flow::Discard => DeliverableOutcome::Rejected,
     }
-}
-
-/// Whether the Hub reported that the target is absent.
-fn is_not_found(error: &ReportError) -> bool {
-    matches!(error, ReportError::Response { status: 404, .. })
 }
 
 /// Whether a Hub HTTP status permanently rejects the Deliverable operation.
@@ -474,8 +379,18 @@ async fn staged_state(path: &std::path::Path) -> std::io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_permanent_response, is_unresolved_source_round};
+    use super::{is_permanent_response, is_unresolved_source_round, sync_result, Flow};
+    use protocol::DeliverableOutcome;
     use worker_sdk::reporting::ReportError;
+
+    #[test]
+    fn only_hub_acknowledgement_confirms_a_local_operation() {
+        assert_eq!(sync_result(Flow::Confirmed), DeliverableOutcome::Confirmed);
+        assert_eq!(sync_result(Flow::Discard), DeliverableOutcome::Rejected);
+        for flow in [Flow::Stale, Flow::Retry] {
+            assert_eq!(sync_result(flow), DeliverableOutcome::Pending);
+        }
+    }
 
     #[test]
     fn permanent_deliverable_statuses_exclude_timeouts_and_rate_limits() {
