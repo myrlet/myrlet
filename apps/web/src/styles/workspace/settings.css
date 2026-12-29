@@ -111,6 +111,7 @@
 [data-theme="light"] .settings-popover .theme-segment { background: var(--bg-canvas); border-color: var(--border-subtle); }
 [data-theme="light"] .settings-popover .theme-segment-btn[data-active="true"] { background: var(--bg-surface); border-color: var(--border-subtle); box-shadow: none; }
 .settings-environment { border-top: 1px solid var(--border-subtle); padding: var(--space-2) var(--space-2) var(--space-1); color: var(--text-muted); font-size: var(--type-meta); }
+.settings-environment-version { font-variant-numeric: tabular-nums; }
 
 .island-tokens { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
 

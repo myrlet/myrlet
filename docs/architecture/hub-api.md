@@ -153,7 +153,7 @@ Rounds are durable Task-local children read only through bounded routes; there i
 
 | Method & Path | Purpose |
 | --- | --- |
-| `GET /v1/health` | Unauthenticated liveness response `{ status }`. |
+| `GET /v1/health` | Unauthenticated liveness response `{ status, version?, revision? }`. `version` is the Hub package version; `revision` is the embedded Git revision when built from a checkout. |
 | `POST /v1/worker/pair` | Redeem a one-time pairing code (`{ enrollmentCode, workerId? }`) for `{ workerId, credential }` in one step (omitted ID uses the suggested ID or a generated one) (body/timeout/concurrency bounded). |
 | `GET /.well-known/oauth-protected-resource` | Opt-in RFC 9728 protected-resource metadata for Remote MCP; `404 NotFound` unless `mcp.enabled` and `mcp.oauth` are configured. |
 | `POST /mcp` | Opt-in Remote MCP JSON-RPC 2.0 over Streamable HTTP (`tools/*`, `events/*`); `404 NotFound` unless `mcp.enabled` is true. |

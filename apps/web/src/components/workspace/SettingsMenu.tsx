@@ -33,14 +33,30 @@ function SettingsLink({ icon, label, onOpen, mobile }: {
 
 function HubEnvironment({ client }: { client: HubClient }) {
   const [status, setStatus] = useState("Checking…");
+  const [identity, setIdentity] = useState<{ version: string; revision?: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     client.remoteMcpStatus(controller.signal).then(value => {
       if (!controller.signal.aborted) setStatus(value);
     }).catch(() => { if (!controller.signal.aborted) setStatus("Unknown"); });
+    client.health(controller.signal).then(value => {
+      if (!controller.signal.aborted && value.version) {
+        setIdentity({ version: value.version, revision: value.revision });
+      }
+    }).catch(() => { if (!controller.signal.aborted) setIdentity(null); });
     return () => controller.abort();
   }, [client]);
-  return <div className="settings-environment" role="status">Remote MCP · {status}</div>;
+  const build = identity && `Hub ${identity.version}${identity.revision ? ` · ${identity.revision.slice(0, 7)}` : ""}`;
+  return (
+    <div className="settings-environment" role="status">
+      {build && (
+        <div className="settings-environment-version" title={identity?.revision ? `Revision ${identity.revision}` : undefined}>
+          {build}
+        </div>
+      )}
+      <div>Remote MCP · {status}</div>
+    </div>
+  );
 }
 
 interface RightIslandProps {

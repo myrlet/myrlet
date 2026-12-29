@@ -522,3 +522,38 @@ fn task_list_defaults_and_contract_bounds_are_explicit() {
     assert_eq!(DEFAULT_TASK_LIST_LIMIT, 500);
     assert_eq!(MAX_TASK_LIST_LIMIT, 2_000);
 }
+
+#[test]
+fn health_response_keeps_minimal_liveness_compatible_and_round_trips_identity() {
+    let minimal: HealthResponse =
+        serde_json::from_value(serde_json::json!({ "status": "ok" })).unwrap();
+    assert_eq!(
+        minimal,
+        HealthResponse {
+            status: "ok".into(),
+            version: None,
+            revision: None,
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&minimal).unwrap(),
+        serde_json::json!({ "status": "ok" })
+    );
+
+    let full = HealthResponse {
+        status: "ok".into(),
+        version: Some("0.1.0".into()),
+        revision: Some("abc123".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(&full).unwrap(),
+        serde_json::json!({ "status": "ok", "version": "0.1.0", "revision": "abc123" })
+    );
+    assert_eq!(
+        serde_json::from_value::<HealthResponse>(
+            serde_json::json!({ "status": "ok", "version": "0.1.0", "revision": "abc123" })
+        )
+        .unwrap(),
+        full
+    );
+}
