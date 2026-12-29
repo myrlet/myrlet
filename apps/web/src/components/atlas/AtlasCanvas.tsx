@@ -13,7 +13,7 @@ import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefOb
 import { AtlasCardLayer } from "./AtlasCardLayer";
 import { AtlasEdgeLayer, AtlasEdgeMarkers } from "./AtlasEdges";
 import type { AtlasCardMetrics } from "./atlasProjection";
-import { SUMMARY_THRESHOLD, type AtlasDensity } from "./atlasViewport";
+import { focusPan, SUMMARY_THRESHOLD, type AtlasDensity } from "./atlasViewport";
 import { NODE_HEIGHT } from "../workAtlasLayout";
 import type { AtlasEdge, AtlasLayout, AtlasPosition, AtlasSubgraph, AtlasView } from "../workAtlasLayout";
 import type { WorkerRecord } from "../../api/types";
@@ -123,14 +123,16 @@ export function AtlasCanvas({
         const target = card ?? control.closest<HTMLElement>(".atlas-group-toggle");
         if (!target) return;
         focus.onKeyboardTask(card?.dataset.taskId ?? null);
-        const stage = event.currentTarget.getBoundingClientRect();
-        const bounds = target.getBoundingClientRect();
-        const rect = bounds.height + 16 > stage.height ? control.getBoundingClientRect() : bounds;
-        const computed = getComputedStyle(event.currentTarget);
-        const topInset = (parseFloat(computed.getPropertyValue("--dock-clear")) || 48) + 20;
-        const bottomInset = (parseFloat(computed.getPropertyValue("--dock-foot")) || 68) + 12;
-        const dx = Math.max(0, stage.left + 8 - rect.left) - Math.max(0, rect.right - stage.right + 8);
-        const dy = Math.max(0, stage.top + topInset - rect.top) - Math.max(0, rect.bottom - stage.bottom + bottomInset);
+        const host = event.currentTarget;
+        const stage = host.getBoundingClientRect();
+        const bar = host.closest(".workspace-root")?.querySelector(".workspace-bar");
+        const tools = host.parentElement?.querySelector(".atlas-cluster-row");
+        const map = host.parentElement?.querySelector(".atlas-minimap");
+        const { dx, dy } = focusPan({
+          left: stage.left, right: stage.right,
+          top: bar?.getBoundingClientRect().bottom ?? stage.top,
+          bottom: tools?.getBoundingClientRect().top ?? stage.bottom,
+        }, target.getBoundingClientRect(), control.getBoundingClientRect(), map?.getBoundingClientRect());
         if (Math.abs(dx) > 1 || Math.abs(dy) > 1) focus.onReveal(dx, dy);
       }}
       onBlur={() => focus.onKeyboardTask(null)}
