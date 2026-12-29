@@ -61,7 +61,14 @@ pub(crate) fn open_private_readonly(path: &Path) -> io::Result<File> {
         flags | OFlags::NONBLOCK,
         Mode::empty(),
     )?);
-    if file.metadata()?.permissions().mode() & 0o077 != 0 {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "private read path is not a regular file",
+        ));
+    }
+    if metadata.permissions().mode() & 0o077 != 0 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(file)

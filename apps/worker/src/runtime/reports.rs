@@ -294,12 +294,17 @@ mod tests {
             format!("{event}\n").as_bytes(),
         )
         .expect("events");
-        // Recovery reads this checkpoint through a symlink, while the atomic save rejects the
-        // same symlink. The tracker therefore cannot persist its accepted final upload.
+        // Recovery starts from a valid checkpoint. Swap it for a symlink before reconciliation
+        // so the atomic save fails and the tracker keeps its accepted final upload pending.
         let checkpoint = home.worker_dir().join("checkpoint.json");
         execution::save_activity_checkpoint(&checkpoint, &execution::ActivityCheckpoint::fresh())
             .expect("checkpoint");
-        symlink(&checkpoint, task_dir.join("activity.json")).expect("checkpoint symlink");
+        let activity_path = task_dir.join("activity.json");
+        execution::save_activity_checkpoint(
+            &activity_path,
+            &execution::ActivityCheckpoint::fresh(),
+        )
+        .expect("initial checkpoint");
 
         let mut record = LocalTaskRecord::new(
             task_id.clone(),
@@ -327,6 +332,8 @@ mod tests {
             !entry.activity_drained(),
             "the recovered tracker still owes its final Activity upload"
         );
+        std::fs::remove_file(&activity_path).expect("remove initial checkpoint");
+        symlink(&checkpoint, &activity_path).expect("checkpoint symlink");
 
         core.session.set_connection("connection".to_owned());
         core.reconcile_task(&task_id).await;
