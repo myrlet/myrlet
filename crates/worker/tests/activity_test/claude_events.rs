@@ -6,7 +6,7 @@ use execution::ActivityParser;
 use protocol as p;
 use serde_json::json;
 
-use super::support::{assert_archive_roundtrip, parse, private_tempdir};
+use super::support::{assert_archive_roundtrip, parse, private_tempdir, stream};
 
 #[test]
 fn claude_background_tasks_publish_and_errors_map_to_their_kinds() {
@@ -531,6 +531,115 @@ fn terminal_only_update_closes_or_stays_uncertain_without_guessing_success() {
     assert!(!events
         .iter()
         .any(|event| matches!(event.data, p::ActivityData::Unknown(_))));
+}
+
+#[test]
+fn claude_background_window_evicts_oldest_and_pins_active_tasks() {
+    const WINDOW: usize = 256;
+    let mut records = vec![
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"task_started","task_id":"active",
+               "is_backgrounded":true,"description":"long"}),
+    ];
+    for index in 0..=WINDOW {
+        let id = format!("bg{index}");
+        records.push(
+            json!({"type":"system","subtype":"task_started","task_id":id,
+            "is_backgrounded":true,"description":"short"}),
+        );
+        records.push(
+            json!({"type":"system","subtype":"task_notification","task_id":id,
+            "status":"completed","summary":"done"}),
+        );
+    }
+    // bg0 is evicted after 257 completions. Late correlation-only task records must not reopen
+    // it, even when they carry terminal state.
+    records.push(
+        json!({"type":"system","subtype":"task_progress","task_id":"bg0",
+        "summary":"late progress"}),
+    );
+    records.push(
+        json!({"type":"system","subtype":"task_updated","task_id":"bg0",
+        "patch":{"status":"completed","description":"late terminal"}}),
+    );
+    records.push(
+        json!({"type":"system","subtype":"task_notification","task_id":"bg0",
+        "status":"completed","summary":"late notification"}),
+    );
+    // New starts remain observable, and the active task stays pinned across the full window.
+    records.push(
+        json!({"type":"system","subtype":"task_started","task_id":"fresh",
+        "is_backgrounded":true,"description":"new"}),
+    );
+    records.push(
+        json!({"type":"system","subtype":"task_progress","task_id":"active",
+        "summary":"still running"}),
+    );
+    records.push(
+        json!({"type":"system","subtype":"task_notification","task_id":"active",
+        "status":"completed","summary":"finished"}),
+    );
+
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream(&records));
+    let tasks_for = |id: &str| {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::BackgroundTask(data)
+                    if event.key.as_deref() == Some(&format!("bg:{id}")) =>
+                {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let evicted = tasks_for("bg0");
+    assert_eq!(evicted.len(), 2, "evicted terminal task was reopened");
+    assert_eq!(evicted[0].status, p::ActivityStatus::Running);
+    assert_eq!(evicted[1].status, p::ActivityStatus::Completed);
+    assert_eq!(evicted[1].summary.as_deref(), Some("done"));
+    let fresh = tasks_for("fresh");
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].status, p::ActivityStatus::Running);
+
+    let active = tasks_for("active");
+    assert_eq!(active.len(), 3, "the active task stays pinned");
+    assert_eq!(active[1].summary.as_deref(), Some("still running"));
+    assert_eq!(active[2].status, p::ActivityStatus::Completed);
+    assert_eq!(active[2].summary.as_deref(), Some("finished"));
+}
+
+#[test]
+fn claude_foreground_active_id_survives_completed_foreground_window() {
+    const WINDOW: usize = 256;
+    let mut records = vec![
+        json!({"type":"system","subtype":"init","model":"m","session_id":"s"}),
+        json!({"type":"system","subtype":"task_started","task_id":"fg-active",
+               "is_backgrounded":false,"description":"long foreground"}),
+    ];
+    for index in 0..=WINDOW {
+        let id = format!("fg{index}");
+        records.push(
+            json!({"type":"system","subtype":"task_started","task_id":id,
+            "is_backgrounded":false,"description":"short foreground"}),
+        );
+        records.push(
+            json!({"type":"system","subtype":"task_notification","task_id":id,
+            "status":"completed","summary":"done"}),
+        );
+    }
+    records.push(
+        json!({"type":"system","subtype":"task_notification","task_id":"fg-active",
+        "status":"completed","summary":"finished"}),
+    );
+
+    let (events, _) = parse(execution::HarnessKind::Claude, &stream(&records));
+    assert!(
+        background_events(&events).is_empty(),
+        "active foreground ids stay excluded past the completed foreground window"
+    );
 }
 
 #[test]

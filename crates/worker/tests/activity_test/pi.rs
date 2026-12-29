@@ -5,7 +5,7 @@
 use protocol as p;
 use serde_json::json;
 
-use super::support::{parse, PI};
+use super::support::{parse, stream, PI};
 
 #[test]
 fn pi_stream_reconciles_tool_representations_and_counts_completed_edits() {
@@ -344,6 +344,89 @@ fn pi_completion_only_observation_is_still_visible_with_its_native_name() {
                 && data.output.as_deref() == Some("hi")
                 && data.duration_ms == Some(15)
     ));
+}
+
+#[test]
+fn pi_completed_tool_window_evicts_oldest_and_pins_active_tools() {
+    const WINDOW: usize = 256;
+    let mut records = vec![
+        json!({"type":"tool_execution_start","toolCallId":"active","toolName":"bash",
+            "args":{"command":"sleep"}}),
+    ];
+    for index in 0..=WINDOW {
+        let id = format!("t{index}");
+        records.push(json!({"type":"tool_execution_start","toolCallId":id,
+            "toolName":"bash","args":{"command":"true"}}));
+        records.push(json!({"type":"tool_execution_end","toolCallId":id,
+            "toolName":"bash","args":{"command":"true"},
+            "result":{"content":[{"type":"text","text":"ok"}]},"isError":false}));
+    }
+    // t0 is evicted after 257 completions. Late correlation-only completions must not reopen
+    // it, and completion-only observations past a full window must not recreate a row.
+    records.push(
+        json!({"type":"tool_execution_end","toolCallId":"t0","toolName":"bash",
+        "args":{"command":"late"},"result":{"content":[{"type":"text","text":"late"}]},
+        "isError":false}),
+    );
+    records.push(json!({"type":"message_end","message":{"role":"toolResult",
+        "toolCallId":"t0","content":[{"type":"text","text":"late result"}],"isError":false}}));
+    records.push(
+        json!({"type":"tool_execution_end","toolCallId":"orphan-at-cap",
+        "toolName":"bash","args":{"command":"orphan"},
+        "result":{"content":[{"type":"text","text":"late"}]},"isError":false}),
+    );
+    records.push(json!({"type":"turn_end","messages":[
+        {"role":"toolResult","toolCallId":"snapshot-at-cap",
+            "content":[{"type":"text","text":"late snapshot"}]}
+    ]}));
+    // New starts remain observable, and the active tool stays pinned across the full window.
+    records.push(json!({"type":"tool_execution_start","toolCallId":"fresh",
+        "toolName":"bash","args":{"command":"echo fresh"}}));
+    records.push(json!({"type":"tool_execution_update","toolCallId":"active",
+        "partialResult":{"content":[{"type":"text","text":"pinned progress"}]}}));
+    records.push(json!({"type":"tool_execution_end","toolCallId":"active",
+        "toolName":"bash","args":{"command":"sleep"},
+        "result":{"content":[{"type":"text","text":"done"}]},"isError":false}));
+
+    let (events, _) = parse(execution::HarnessKind::Pi, &stream(&records));
+    let tools_for = |id: &str| {
+        events
+            .iter()
+            .filter_map(|event| match &event.data {
+                p::ActivityData::ToolCall(data) if event.source_id.as_deref() == Some(id) => {
+                    Some(data)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let evicted = tools_for("t0");
+    assert_eq!(evicted.len(), 2, "evicted terminal tool was reopened");
+    assert_eq!(evicted[0].status, p::ActivityStatus::Running);
+    assert_eq!(evicted[1].status, p::ActivityStatus::Completed);
+    assert_eq!(evicted[1].output.as_deref(), Some("ok"));
+    assert!(
+        tools_for("orphan-at-cap").is_empty(),
+        "a completion-only observation past the window must not create a row"
+    );
+    assert!(
+        tools_for("snapshot-at-cap").is_empty(),
+        "a snapshot tool result past the window must not create a row"
+    );
+    let fresh = tools_for("fresh");
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0].status, p::ActivityStatus::Running);
+
+    let active = tools_for("active");
+    assert_eq!(
+        active.len(),
+        3,
+        "the pinned active tool keeps start, progress and completion"
+    );
+    assert_eq!(active[1].progress.as_deref(), Some("pinned progress"));
+    assert_eq!(active[2].status, p::ActivityStatus::Completed);
+    assert_eq!(active[2].output.as_deref(), Some("done"));
 }
 
 #[test]

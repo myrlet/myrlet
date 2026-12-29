@@ -114,6 +114,12 @@ impl CodexParser {
         if is_tool && self.terminal.contains(&key) {
             return;
         }
+        // A completion-only tool observation normally remains visible, but once the terminal
+        // window is full an unknown id may belong to an evicted terminal tool. Do not let
+        // that correlation-only completion recreate or reopen an already-terminal item.
+        if is_tool && completed && !self.started.contains_key(&key) && self.terminal.at_capacity() {
+            return;
+        }
         let reported_status = string_field(item, "status");
         let reported_terminal = matches!(
             reported_status,
@@ -137,14 +143,15 @@ impl CodexParser {
         // its first observation. The first genuine input is the echoed startup prompt, which is
         // not an Activity item; every later one is.
         if kind == "userMessage" {
-            if self.suppressed_items.contains(id) || !self.seen_user_items.insert(id.to_owned()) {
+            if self.suppressed_item.as_deref() == Some(id) || self.seen_user_items.contains(id) {
                 return;
             }
             self.user_messages += 1;
             if self.user_messages == 1 {
-                self.suppressed_items.insert(id.to_owned());
+                self.suppressed_item = Some(id.to_owned());
                 return;
             }
+            self.seen_user_items.remember(id.to_owned());
         }
 
         let fallback = if terminal {
@@ -212,7 +219,7 @@ impl CodexParser {
         event.source_id = Some(id.to_owned());
         if terminal {
             if is_tool {
-                self.terminal.insert(key_for_pending);
+                self.terminal.remember(key_for_pending);
             }
         } else {
             self.started.insert(key_for_pending, event.clone());
@@ -229,7 +236,8 @@ impl CodexParser {
         out: &mut Vec<ActivityEvent>,
     ) {
         let seen_key = format!("{kind}:{id}");
-        let count = if self.unknown_seen.insert(seen_key, 1).is_none() {
+        let count = if !self.unknown_seen.contains(&seen_key) {
+            self.unknown_seen.remember(seen_key);
             let count = self.unknown.entry(kind.to_owned()).or_insert(0);
             *count += 1;
             *count

@@ -18,14 +18,15 @@
 //! Usage is Round Result data reported by the native codec, never Activity. Pi's own
 //! cumulative session stats are not consulted.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
 use protocol as p;
 
 use crate::activity::{
-    lifecycle_event, record_unknown, string_field, ActivityEvent, RunEndOutcome, RunFacts,
+    lifecycle_event, record_unknown, string_field, ActivityEvent, RecentKeys, RunEndOutcome,
+    RunFacts,
 };
 
 mod messages;
@@ -37,9 +38,10 @@ const CONTROL_TYPES: &[&str] = &["response", "queue_update", "extension_ui_reque
 pub struct PiParser {
     message: Option<MessageState>,
     tools: HashMap<String, ToolState>,
-    /// Tool keys already completed, so a later snapshot, late progress, duplicate start or
-    /// duplicate completion cannot reopen, overwrite or downgrade a terminal row.
-    completed_tools: HashSet<String>,
+    /// Recently completed tool keys, so a later snapshot, late progress, duplicate start or
+    /// duplicate completion cannot reopen, overwrite or downgrade a terminal row; active tools
+    /// stay pinned in `tools` outside this window.
+    completed_tools: RecentKeys,
     unknown: HashMap<String, u64>,
     turn_index: u64,
     message_index: u64,
@@ -89,7 +91,7 @@ impl PiParser {
         Self {
             message: None,
             tools: HashMap::new(),
-            completed_tools: HashSet::new(),
+            completed_tools: RecentKeys::default(),
             unknown: HashMap::new(),
             turn_index: 0,
             message_index: 0,
