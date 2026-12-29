@@ -24,14 +24,20 @@
 
 use std::sync::Arc;
 
+use futures::{stream, StreamExt};
 use protocol::ExecutionRef;
 
 use execution::{probe_identity, Probe, ProcessIdentity};
-use execution::{ActivityTailer, HarnessKind, LocalTaskRecord, RecoverRequest, RecoveryOutcome};
+use execution::{
+    ActivityTailer, ExecutorAdapter, HarnessKind, LocalTaskRecord, RecoverRequest, RecoveryOutcome,
+};
 
 use super::activity::ActivityTracker;
 use super::blocking;
 use super::RuntimeCore;
+
+/// Small fixed bound on per-Task restart recovery probes.
+const RECOVERY_CONCURRENCY: usize = 4;
 
 impl RuntimeCore {
     /// Load the store, re-probe every recorded execution, and seed per-Task entries so a
@@ -40,136 +46,149 @@ impl RuntimeCore {
         let records = self.store.load_all();
         let adapters = self.adapters_snapshot();
         tracing::info!(retained = records.len(), "worker recovery starting");
-        for record in records {
-            if record.finish_acked() {
-                continue;
-            }
-            let entry = self.registry.entry(&record.task_id);
-            if let Some(adapter) = adapters.get(&record.executor_key()).cloned() {
-                entry.set_adapter(adapter);
-            }
-            // An observed exit or an accepted events prefix can outlive the execution reference.
-            // A corrupt or unreadable checkpoint is rejected instead of reset to offset/seq 0,
-            // which would replay or overwrite an accepted Activity prefix. Lifecycle recovery
-            // and the raw archive remain independent.
-            let checkpoint = match execution::load_activity_checkpoint(
-                &record.task_dir.join("activity.json"),
-            ) {
-                Ok(mut checkpoint) => {
-                    // Round boundary offsets are owned by the durable lifecycle Round record,
-                    // not by whether an Activity upload happened to checkpoint after the
-                    // transition. Drop any older Activity-only collector snapshot and rebuild
-                    // from the durable observations.
-                    checkpoint.rounds.clear();
-                    Some(checkpoint)
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        task = %record.task_id,
-                        %error,
-                        "Activity checkpoint is unreadable; refusing to reset its offset and skipping Activity capture"
-                    );
-                    None
-                }
-            };
-            let boundaries = entry.activity_boundaries();
-            for round in &record.rounds {
-                if round.number == 0 {
-                    continue;
-                }
-                if let Some(start_offset) = round.start_offset {
-                    boundaries.begin(record.task_id.clone(), round.number, start_offset);
-                    if let Some(end_offset) = round.end_offset {
-                        boundaries.settle(&record.task_id, round.number, end_offset);
-                    }
-                }
-            }
-            if let Some(checkpoint) = checkpoint {
-                let submitted = record.execution_ref.is_some()
-                    || record.group_observed_gone
-                    || checkpoint.offset > 0;
-                if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
-                    .filter(|_| submitted && record.submit_error.is_none())
-                {
-                    let tailer = ActivityTailer::new(harness, checkpoint)
-                        .with_task_id(record.task_id.clone())
-                        .with_boundaries(boundaries);
-                    entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
-                }
-            }
-            let Some(execution_ref) = record.execution_ref.clone() else {
-                // Registered without a durable execution identity. A start failure already
-                // converges through the Finish path, and a pending Finish needs no probe.
-                // Anything else may be a crash between `submit` and the identity write, so the
-                // process cannot be proven either way: nothing is signalled, no cancellation
-                // answer or Finish is invented, and the Slot stays occupied.
-                if record.submit_error.is_none() && !record.finish_pending() {
-                    tracing::warn!(
-                        task = %record.task_id,
-                        "registered execution has no provable identity; leaving it uncertain"
-                    );
-                }
-                continue;
-            };
-            if let Some(adapter) = entry
-                .adapter()
-                .filter(|_| record.shim_socket.is_some() && record.shim_pid.is_some())
-            {
-                let request = RecoverRequest {
-                    record: record.clone(),
-                    lifecycle: self.open_lifecycle(&entry),
-                    activity_boundaries: Some(entry.activity_boundaries()),
-                };
-                // The Slot probe must defer to this Task's recovery while replay retries.
-                entry.set_runner_managed();
-                // Allow a potentially live shim its full status handshake before
-                // connecting to the Hub. Gone groups only need a short replay window.
-                let startup_wait = match probe(execution_ref.as_str()) {
-                    Probe::Gone => super::REPORT_POLL,
-                    _ => execution::CANCEL_ACK_BOUND + super::REPORT_POLL,
-                };
+        let unfinished: Vec<_> = records
+            .into_iter()
+            .filter(|record| !record.finish_acked())
+            .collect();
+        stream::iter(unfinished)
+            .for_each_concurrent(RECOVERY_CONCURRENCY, |record| {
                 let core = Arc::clone(&self);
-                let mut recovery = Box::pin(async move {
-                    match adapter.recover(request, core.on_exit.clone()).await {
-                        RecoveryOutcome::Live => {
-                            tracing::info!(
-                                task = %record.task_id,
-                                "reconnected the surviving per-Task shim after restart"
-                            );
-                            return;
-                        }
-                        RecoveryOutcome::Exited { exit_code } => {
-                            core.observed_gone(&record, exit_code.map(|code| code == 0))
-                                .await;
-                        }
-                        RecoveryOutcome::Unresolved => {
-                            tracing::warn!(
-                                task = %record.task_id,
-                                "recovered shim exited without proof that its process group is gone; handing the Slot to the probe"
-                            );
-                        }
-                        RecoveryOutcome::Unsupported
-                        | RecoveryOutcome::Unreachable
-                        | RecoveryOutcome::Mismatched => {
-                            core.recover_group(record, execution_ref).await;
-                        }
-                    }
-                    entry.clear_runner_managed();
-                });
-                // Keep fast recovery synchronous. A slow Task continues under the same
-                // shutdown supervision as its checkpoint pump, without restarting replay.
-                if tokio::time::timeout(startup_wait, &mut recovery)
-                    .await
-                    .is_err()
-                {
-                    self.lifecycle_tasks
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(tokio::spawn(recovery));
-                }
-            } else {
-                self.recover_group(record, execution_ref).await;
+                let adapter = adapters.get(&record.executor_key()).cloned();
+                async move { core.recover_task(record, adapter).await }
+            })
+            .await;
+    }
+
+    async fn recover_task(
+        self: Arc<Self>,
+        record: LocalTaskRecord,
+        adapter: Option<Arc<dyn ExecutorAdapter>>,
+    ) {
+        let entry = self.registry.entry(&record.task_id);
+        if let Some(adapter) = adapter {
+            entry.set_adapter(adapter);
+        }
+        // An observed exit or an accepted events prefix can outlive the execution reference.
+        // A corrupt or unreadable checkpoint is rejected instead of reset to offset/seq 0,
+        // which would replay or overwrite an accepted Activity prefix. Lifecycle recovery
+        // and the raw archive remain independent.
+        let checkpoint = match execution::load_activity_checkpoint(
+            &record.task_dir.join("activity.json"),
+        ) {
+            Ok(mut checkpoint) => {
+                // Round boundary offsets are owned by the durable lifecycle Round record,
+                // not by whether an Activity upload happened to checkpoint after the
+                // transition. Drop any older Activity-only collector snapshot and rebuild
+                // from the durable observations.
+                checkpoint.rounds.clear();
+                Some(checkpoint)
             }
+            Err(error) => {
+                tracing::warn!(
+                    task = %record.task_id,
+                    %error,
+                    "Activity checkpoint is unreadable; refusing to reset its offset and skipping Activity capture"
+                );
+                None
+            }
+        };
+        let boundaries = entry.activity_boundaries();
+        for round in &record.rounds {
+            if round.number == 0 {
+                continue;
+            }
+            if let Some(start_offset) = round.start_offset {
+                boundaries.begin(record.task_id.clone(), round.number, start_offset);
+                if let Some(end_offset) = round.end_offset {
+                    boundaries.settle(&record.task_id, round.number, end_offset);
+                }
+            }
+        }
+        if let Some(checkpoint) = checkpoint {
+            let submitted = record.execution_ref.is_some()
+                || record.group_observed_gone
+                || checkpoint.offset > 0;
+            if let Some(harness) = HarnessKind::for_kind(record.executor_kind)
+                .filter(|_| submitted && record.submit_error.is_none())
+            {
+                let tailer = ActivityTailer::new(harness, checkpoint)
+                    .with_task_id(record.task_id.clone())
+                    .with_boundaries(boundaries);
+                entry.seed_activity(ActivityTracker::new(tailer, record.events_path()));
+            }
+        }
+        let Some(execution_ref) = record.execution_ref.clone() else {
+            // Registered without a durable execution identity. A start failure already
+            // converges through the Finish path, and a pending Finish needs no probe.
+            // Anything else may be a crash between `submit` and the identity write, so the
+            // process cannot be proven either way: nothing is signalled, no cancellation
+            // answer or Finish is invented, and the Slot stays occupied.
+            if record.submit_error.is_none() && !record.finish_pending() {
+                tracing::warn!(
+                    task = %record.task_id,
+                    "registered execution has no provable identity; leaving it uncertain"
+                );
+            }
+            return;
+        };
+        if let Some(adapter) = entry
+            .adapter()
+            .filter(|_| record.shim_socket.is_some() && record.shim_pid.is_some())
+        {
+            let request = RecoverRequest {
+                record: record.clone(),
+                lifecycle: self.open_lifecycle(&entry),
+                activity_boundaries: Some(entry.activity_boundaries()),
+            };
+            // The Slot probe must defer to this Task's recovery while replay retries.
+            entry.set_runner_managed();
+            // Allow a potentially live shim its full status handshake before
+            // connecting to the Hub. Gone groups only need a short replay window.
+            let startup_wait = match probe(execution_ref.as_str()) {
+                Probe::Gone => super::REPORT_POLL,
+                _ => execution::CANCEL_ACK_BOUND + super::REPORT_POLL,
+            };
+            let core = Arc::clone(&self);
+            let mut recovery = Box::pin(async move {
+                match adapter.recover(request, core.on_exit.clone()).await {
+                    RecoveryOutcome::Live => {
+                        tracing::info!(
+                            task = %record.task_id,
+                            "reconnected the surviving per-Task shim after restart"
+                        );
+                        return;
+                    }
+                    RecoveryOutcome::Exited { exit_code } => {
+                        core.observed_gone(&record, exit_code.map(|code| code == 0))
+                            .await;
+                    }
+                    RecoveryOutcome::Unresolved => {
+                        tracing::warn!(
+                            task = %record.task_id,
+                            "recovered shim exited without proof that its process group is gone; handing the Slot to the probe"
+                        );
+                    }
+                    RecoveryOutcome::Unsupported
+                    | RecoveryOutcome::Unreachable
+                    | RecoveryOutcome::Mismatched => {
+                        core.recover_group(record, execution_ref).await;
+                    }
+                }
+                entry.clear_runner_managed();
+            });
+            // Keep fast recovery synchronous. A slow Task continues under the same
+            // shutdown supervision as its checkpoint pump, without restarting replay.
+            if tokio::time::timeout(startup_wait, &mut recovery)
+                .await
+                .is_err()
+            {
+                self.lifecycle_tasks
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(tokio::spawn(recovery));
+            }
+        } else {
+            self.recover_group(record, execution_ref).await;
         }
     }
 

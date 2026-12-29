@@ -69,13 +69,18 @@ impl TaskStore {
     /// Corrupt or unsafe records fail closed instead of being silently dropped.
     pub fn open(tasks_dir: PathBuf) -> Result<Self, StoreError> {
         ensure_private_dir(&tasks_dir)?;
+        filesystem::clean_trash(&tasks_dir)?;
         let mut index = Index::default();
         let io_error = |source| StoreError::Io {
             path: tasks_dir.clone(),
             source,
         };
+        let trash = tasks_dir.join(filesystem::TRASH_DIR);
         for entry in std::fs::read_dir(&tasks_dir).map_err(io_error)? {
             let dir = entry.map_err(io_error)?.path();
+            if dir == trash {
+                continue;
+            }
             if let Some(record) = filesystem::load_record(&tasks_dir, &dir)? {
                 index.insert(record);
             }
@@ -240,22 +245,52 @@ impl TaskStore {
     /// directory. The caller must have proven the Task is terminal and that nothing is
     /// still pending (Finish acknowledged, no outstanding Progress/Result/Activity intent).
     /// A non-empty `artifacts/` staging directory defers the removal and keeps the record.
-    /// Missing files are not an error; the record is dropped last so a failure leaves a
-    /// retryable state.
+    /// The canonical directory is atomically renamed into the store's private trash and the
+    /// record is dropped while holding the write serialization; recursive deletion then
+    /// runs outside it. A crash or deletion failure after the rename leaves only trash,
+    /// which the next [`Self::open`] removes. Missing files are not an error.
     pub fn prune(&self, task_id: &TaskId) -> Result<bool, StoreError> {
-        // Serialize the filesystem removal with every register/update. A concurrent `update`
-        // must either finish before the directory disappears or observe the removed index.
-        // Only this canonical runtime directory is removed; confirmed Deliverables/Artifacts
-        // are Hub-owned, and the local `artifacts/` staging area is already proven empty.
-        let _serial = self.write_serial();
-        let dir = self.tasks_dir.join(task_id.as_str());
-        if !filesystem::remove_task_dir(dir)? {
-            return Ok(false);
+        self.prune_with(task_id, filesystem::remove_trash_dir)
+    }
+
+    /// Shared prune path with an injectable trash deletion for deterministic concurrency
+    /// tests. The rename and index removal stay under the write serialization; deletion runs
+    /// after that guard is released.
+    pub(super) fn prune_with(
+        &self,
+        task_id: &TaskId,
+        delete_trash: impl FnOnce(&std::path::Path) -> Result<(), StoreError>,
+    ) -> Result<bool, StoreError> {
+        // Serialize the directory move and index removal with every register/update. A
+        // concurrent `update` must either finish before the directory disappears or
+        // observe the removed index. Only this canonical runtime directory is removed;
+        // confirmed Deliverables/Artifacts are Hub-owned, and the local `artifacts/`
+        // staging area is already proven empty.
+        let (pruned, trash) = {
+            let _serial = self.write_serial();
+            let dir = self.tasks_dir.join(task_id.as_str());
+            let trash = match filesystem::trash_task_dir(&self.tasks_dir, &dir)? {
+                filesystem::TrashOutcome::Deferred => return Ok(false),
+                filesystem::TrashOutcome::Absent => None,
+                filesystem::TrashOutcome::Trashed(path) => Some(path),
+            };
+            let mut index = self.write_guard();
+            index.work.remove(task_id);
+            index.archives.remove(task_id);
+            let pruned = index.records.remove(task_id).is_some();
+            (pruned, trash)
+        };
+        if let Some(trash) = trash {
+            if let Err(error) = delete_trash(&trash) {
+                tracing::warn!(
+                    task = %task_id,
+                    path = %trash.display(),
+                    %error,
+                    "Task trash deletion failed; startup will retry"
+                );
+            }
         }
-        let mut index = self.write_guard();
-        index.work.remove(task_id);
-        index.archives.remove(task_id);
-        Ok(index.records.remove(task_id).is_some())
+        Ok(pruned)
     }
 
     /// Reconcile local Artifact staging after a restart.
