@@ -2,6 +2,7 @@
 #![allow(unused_imports)]
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
@@ -101,6 +102,8 @@ pub(crate) struct Hub {
     pub(crate) fleet_page_delay: Arc<Mutex<Option<std::time::Duration>>>,
     /// Upcoming retryable `503` replies for `GET /v1/tasks` cursor (later-page) reads.
     pub(crate) fleet_page_failures: Arc<Mutex<usize>>,
+    /// When set, later `GET /v1/tasks` pages probe this directory for an export temp file.
+    pub(crate) export_write_probe: Arc<Mutex<Option<ExportWriteProbe>>>,
     /// Scripted SSE frames returned by `GET /v1/events`; absent serves the default pair.
     pub(crate) event_frames: Arc<Mutex<Option<Vec<Value>>>>,
     /// Optional delay before the stub answers `GET /v1/events`.
@@ -154,6 +157,13 @@ pub(crate) struct Hub {
     pub(crate) scripted_retryable_errors: Arc<Mutex<HashMap<String, usize>>>,
     /// One-shot structured HTTP errors keyed by `METHOD /path`.
     scripted_http_errors: Arc<Mutex<HashMap<String, ScriptedHttpError>>>,
+}
+
+/// Records whether a later export page is requested after a temp file write began.
+#[derive(Clone)]
+pub(crate) struct ExportWriteProbe {
+    pub(crate) directory: PathBuf,
+    pub(crate) observed: Arc<Mutex<bool>>,
 }
 
 /// Tracks concurrent full Task reads in the stub and the peak observed.
@@ -454,6 +464,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let fleet_page_size = Arc::clone(&hub.fleet_page_size);
     let fleet_page_delay = Arc::clone(&hub.fleet_page_delay);
     let fleet_page_failures = Arc::clone(&hub.fleet_page_failures);
+    let export_write_probe = Arc::clone(&hub.export_write_probe);
     let stats_generated_at_ms = Arc::clone(&hub.stats_generated_at_ms);
     let stats_delay = Arc::clone(&hub.stats_delay);
     let stats_failures = Arc::clone(&hub.stats_failures);
@@ -1158,7 +1169,28 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let fleet_page_size = Arc::clone(&fleet_page_size);
                     let fleet_page_delay = Arc::clone(&fleet_page_delay);
                     let fleet_page_failures = Arc::clone(&fleet_page_failures);
+                    let export_write_probe = Arc::clone(&export_write_probe);
                     async move {
+                        if query.contains_key("cursor") {
+                            if let Some(probe) = export_write_probe.lock().unwrap().clone() {
+                                let observed = std::fs::read_dir(&probe.directory)
+                                    .map(|entries| {
+                                        entries.filter_map(Result::ok).any(|entry| {
+                                            entry
+                                                .file_name()
+                                                .to_string_lossy()
+                                                .starts_with(".myrlet-export-")
+                                                && entry
+                                                    .metadata()
+                                                    .is_ok_and(|metadata| metadata.len() > 0)
+                                        })
+                                    })
+                                    .unwrap_or(false);
+                                if observed {
+                                    *probe.observed.lock().unwrap() = true;
+                                }
+                            }
+                        }
                         if query.contains_key("cursor")
                             && later_page_gate(&fleet_page_failures, &fleet_page_delay).await
                         {
