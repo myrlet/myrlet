@@ -122,6 +122,10 @@ fn authorize_sender(
     }
 }
 
+// Match the partial unique index so only misses need to search history.
+const ACTIVE_HANDLE_SQL: &str = "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2
+    AND status NOT IN ('finished', 'failed', 'cancelled')";
+
 fn resolve_mention(
     conn: &Connection,
     space_id: &SpaceId,
@@ -165,15 +169,19 @@ fn resolve_mention(
             ))
         }
         MentionTarget::Handle(handle) => {
-            let found: Option<(String, Option<String>)> = conn
-                .query_row(
+            let lookup = |sql: &str| {
+                conn.query_row(sql, params![space_id.as_str(), handle.as_str()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
+                .optional()
+            };
+            let found = match lookup(ACTIVE_HANDLE_SQL)? {
+                Some(active) => Some(active),
+                None => lookup(
                     "SELECT id, status FROM tasks WHERE space_id = ?1 AND handle = ?2 \
-                     ORDER BY CASE WHEN status NOT IN ('finished', 'failed', 'cancelled') \
-                                   THEN 0 ELSE 1 END, created_at_ms DESC, id DESC LIMIT 1",
-                    params![space_id.as_str(), handle.as_str()],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()?;
+                     ORDER BY created_at_ms DESC, id DESC LIMIT 1",
+                )?,
+            };
             let Some((raw_id, raw_status)) = found else {
                 return Ok(MentionResolution::Immediate {
                     target,
@@ -421,7 +429,7 @@ pub(crate) fn list_space_messages(
 
 #[cfg(test)]
 mod tests {
-    use super::deterministic_message_id;
+    use super::{deterministic_message_id, Connection, ACTIVE_HANDLE_SQL};
 
     #[test]
     fn chat_message_id_is_scoped_to_caller_and_idempotency_key() {
@@ -432,6 +440,25 @@ mod tests {
         assert_ne!(
             id,
             deterministic_message_id("0000000000000000", "retry-key")
+        );
+    }
+
+    #[test]
+    fn active_handle_lookup_seeks_the_partial_index() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::schema::initialize(&conn, false).unwrap();
+        let plan =
+            crate::query_plan::explain(&conn, &format!("EXPLAIN QUERY PLAN {ACTIVE_HANDLE_SQL}"))
+                .unwrap()
+                .join("\n");
+        assert!(
+            plan.contains("SEARCH tasks USING INDEX idx_tasks_space_active_handle"),
+            "{plan}"
+        );
+        assert!(plan.contains("space_id=? AND handle=?"), "{plan}");
+        assert!(
+            !plan.contains("SCAN tasks") && !plan.contains("TEMP B-TREE"),
+            "{plan}"
         );
     }
 }

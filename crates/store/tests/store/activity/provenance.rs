@@ -87,7 +87,10 @@ async fn activity_round_provenance_is_optional_immutable_and_task_global() {
         .record_activity(
             worker(),
             record.id.clone(),
-            activity(vec![with_round(0, "conflict", Some(2))]),
+            activity(vec![
+                with_round(2, "must roll back", Some(1)),
+                with_round(0, "conflict", Some(2)),
+            ]),
             T0 + 3,
         )
         .await;

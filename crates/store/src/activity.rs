@@ -11,7 +11,7 @@
 //! Round provenance is immutable attribution metadata, never a foreign key or a dependency on
 //! Round arrival.
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Statement};
 
 use protocol::{
     ActivityData, ActivityItem, ActivityPage, ActivityUploadReceipt, ActivityUploadRequest,
@@ -225,14 +225,14 @@ fn omitted_placeholder(item: &ActivityItem, original_payload_bytes: u64) -> Acti
     }
 }
 
-/// Reject a repeated `(task_id, seq)` whose stored optional Round attribution differs from
-/// the incoming item, without overwriting anything.
 fn unreadable_item(error: serde_json::Error) -> StoreError {
     StoreError::corrupt(format!("stored activity item is unreadable: {error}"))
 }
 
+/// Reject a repeated `(task_id, seq)` whose stored optional Round attribution differs from
+/// the incoming item, without overwriting anything.
 fn validate_item(
-    conn: &Connection,
+    existing_payload: &mut Statement<'_>,
     task_id: &TaskId,
     item: &ActivityItem,
 ) -> Result<i64, StoreError> {
@@ -240,12 +240,10 @@ fn validate_item(
     item.validate_received_at_ms()
         .map_err(StoreError::invalid)?;
     let seq = stored_i64(item.seq, "sequence")?;
-    if let Some(existing) = conn
-        .query_row(
-            "SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2",
-            params![task_id.as_str(), seq],
-            |row| row.get::<_, String>(0),
-        )
+    if let Some(existing) = existing_payload
+        .query_row(params![task_id.as_str(), seq], |row| {
+            row.get::<_, String>(0)
+        })
         .optional()?
     {
         let stored: ActivityItem = serde_json::from_str(&existing).map_err(unreadable_item)?;
@@ -266,31 +264,22 @@ fn validate_item(
 /// NULL. A replay with the same optional attribution replaces the payload; a different
 /// optional attribution or a Worker-supplied receipt is refused without overwriting.
 fn upsert_item(
-    conn: &Connection,
+    upsert: &mut Statement<'_>,
     task_id: &TaskId,
     item: &ActivityItem,
     seq: i64,
     received_at_ms: i64,
 ) -> Result<bool, StoreError> {
     let payload = payload_json(item)?;
-    let changed = conn.execute(
-        "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json, received_at_ms) \
-         VALUES (?1, ?2, ?3, ?4, ?5) \
-         ON CONFLICT(task_id, seq) DO UPDATE SET \
-         parent_seq = excluded.parent_seq, \
-         payload_json = excluded.payload_json \
-         WHERE task_activity.payload_json IS NOT excluded.payload_json \
-            OR task_activity.parent_seq IS NOT excluded.parent_seq",
-        params![
-            task_id.as_str(),
-            seq,
-            item.parent_seq
-                .map(|parent| stored_i64(parent, "parent sequence"))
-                .transpose()?,
-            payload,
-            received_at_ms
-        ],
-    )?;
+    let changed = upsert.execute(params![
+        task_id.as_str(),
+        seq,
+        item.parent_seq
+            .map(|parent| stored_i64(parent, "parent sequence"))
+            .transpose()?,
+        payload,
+        received_at_ms
+    ])?;
     Ok(changed > 0)
 }
 
@@ -338,15 +327,28 @@ pub fn record_activity(
     let task = load_task(&tx, task_id)?;
     let mut activity_changed = false;
     let mut stored = 0u64;
-    for item in &request.items {
-        // Validate every uploaded item even when it is omitted from persistence, so malformed
-        // or forged fields are rejected consistently.
-        let seq = validate_item(&tx, task_id, item)?;
-        if item.data.is_plain_step_boundary() {
-            continue;
+    if !request.items.is_empty() {
+        let mut existing_payload =
+            tx.prepare("SELECT payload_json FROM task_activity WHERE task_id = ?1 AND seq = ?2")?;
+        let mut upsert = tx.prepare(
+            "INSERT INTO task_activity (task_id, seq, parent_seq, payload_json, received_at_ms) \
+             VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT(task_id, seq) DO UPDATE SET \
+             parent_seq = excluded.parent_seq, \
+             payload_json = excluded.payload_json \
+             WHERE task_activity.payload_json IS NOT excluded.payload_json \
+                OR task_activity.parent_seq IS NOT excluded.parent_seq",
+        )?;
+        for item in &request.items {
+            // Validate every uploaded item even when it is omitted from persistence, so malformed
+            // or forged fields are rejected consistently.
+            let seq = validate_item(&mut existing_payload, task_id, item)?;
+            if item.data.is_plain_step_boundary() {
+                continue;
+            }
+            stored += 1;
+            activity_changed |= upsert_item(&mut upsert, task_id, item, seq, now_ms)?;
         }
-        stored += 1;
-        activity_changed |= upsert_item(&tx, task_id, item, seq, now_ms)?;
     }
     let mut run_changed = false;
     if let Some(run) = &request.run {
