@@ -10,7 +10,7 @@ use store::{HubStore, StoreError};
 mod common;
 
 use common::rounds::report;
-use common::space::request as space_request;
+use common::space::{create_named, create_space};
 use common::task::{child, claim, definition, submit};
 use common::worker::{connect, enrolled, pair_as, OTHER};
 use common::T0;
@@ -20,14 +20,44 @@ fn grant(level: SpaceAccessLevel) -> PutSpaceGrantRequest {
 }
 
 #[tokio::test]
+async fn recreating_a_space_does_not_restore_its_grants() {
+    let store = HubStore::open_in_memory().unwrap();
+    let (worker, _) = enrolled(&store).await;
+    for id in ["ops", "dev"] {
+        create_space(&store, id).await;
+        store
+            .put_space_grant(
+                SpaceId::new(id),
+                worker.clone(),
+                grant(SpaceAccessLevel::Read),
+                T0,
+            )
+            .await
+            .unwrap();
+    }
+
+    let ops = SpaceId::new("ops");
+    store.remove_space(ops.clone(), T0 + 1).await.unwrap();
+    create_space(&store, "ops").await;
+
+    assert!(store
+        .list_space_grants(ops)
+        .await
+        .unwrap()
+        .grants
+        .is_empty());
+    assert!(store
+        .worker_space_access(worker, SpaceId::new("dev"), SpaceAccessLevel::Read)
+        .await
+        .unwrap());
+}
+
+#[tokio::test]
 async fn grants_are_ordered_admin_managed_and_general_is_implicit() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
     let pending = pair_as(&store, OTHER).await.0;
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     let general = SpaceId::new("general");
     let ops = SpaceId::new("ops");
 
@@ -220,10 +250,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
     let (worker, _credential) = enrolled(&store).await;
     let (other_worker, _) = pair_as(&store, OTHER).await;
     connect(&store, &other_worker, &[]).await;
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     let ops = SpaceId::new("ops");
 
     let mut task = definition("restricted");
@@ -364,10 +391,7 @@ async fn shared_space_capabilities_cannot_bypass_claim_admission() {
 async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, credential) = enrolled(&store).await;
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     let ops = SpaceId::new("ops");
     let root = submit(&store, "root", definition("Root")).await;
     let general_child = submit(&store, "general", child("General", &root)).await;
@@ -492,10 +516,7 @@ async fn cross_space_dependencies_and_edges_are_rejected_or_concealed() {
 async fn a_revoked_worker_cannot_be_granted_a_space() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     store.revoke_worker(worker.clone(), T0 + 1).await.unwrap();
     let error = store
         .put_space_grant(
@@ -513,10 +534,7 @@ async fn a_revoked_worker_cannot_be_granted_a_space() {
 async fn re_pairing_a_revoked_worker_clears_explicit_space_grants() {
     let store = HubStore::open_in_memory().unwrap();
     let (worker, _credential) = enrolled(&store).await;
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     let ops = SpaceId::new("ops");
     store
         .put_space_grant(
@@ -557,10 +575,7 @@ async fn re_pairing_a_revoked_worker_clears_explicit_space_grants() {
 #[tokio::test]
 async fn space_read_predicate_agrees_across_list_spaces_list_tasks_and_related_reads() {
     let store = HubStore::open_in_memory().unwrap();
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     let ops = SpaceId::new("ops");
     let root = submit(&store, "root", definition("Root")).await;
     let mut ops_def = child("Ops child", &root);
@@ -693,10 +708,7 @@ async fn space_read_predicate_agrees_across_list_spaces_list_tasks_and_related_r
 #[tokio::test]
 async fn changing_space_is_rejected_while_dependency_edges_exist() {
     let store = HubStore::open_in_memory().unwrap();
-    store
-        .create_space(space_request("ops", "Operations"), T0)
-        .await
-        .unwrap();
+    create_named(&store, "ops", "Operations").await;
     let root = submit(&store, "root", definition("Root")).await;
     let prereq = submit(&store, "prereq", child("Prereq", &root)).await;
     let mut dependent = child("Dependent", &root);

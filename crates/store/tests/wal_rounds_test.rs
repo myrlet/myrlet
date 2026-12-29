@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use protocol::{TaskId, TaskStatus};
+use protocol::{Dependency, TaskId, TaskStatus};
 use rusqlite::{Connection, OpenFlags};
 use store::{HubStore, StoreError};
 use tokio::sync::Barrier;
@@ -21,6 +21,43 @@ async fn claimed(dir: &tempfile::TempDir) -> (Arc<HubStore>, TaskId) {
     let id = submit(&store, "manual", manual_definition("manual")).await;
     store.claim_task(worker(), claim(&id), T0).await.unwrap();
     (store, id)
+}
+
+#[tokio::test]
+async fn deleting_tasks_cascades_claims_rounds_and_both_dependency_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, first) = claimed(&dir).await;
+    store
+        .report_lifecycle(worker(), first.clone(), begin_first(T0 + 1), T0 + 2)
+        .await
+        .unwrap();
+    let mut middle = manual_definition("middle");
+    middle.dependencies = vec![Dependency::finished(first.clone())];
+    let middle = submit(&store, "middle", middle).await;
+    let mut last = manual_definition("last");
+    last.dependencies = vec![Dependency::finished(middle.clone())];
+    submit(&store, "last", last).await;
+
+    let conn = Connection::open(dir.path().join("hub/hub.sqlite")).unwrap();
+    conn.pragma_update(None, "foreign_keys", true).unwrap();
+    let counts = || -> (i64, i64, i64, i64) {
+        conn.query_row(
+            "SELECT (SELECT count(*) FROM tasks),
+                    (SELECT count(*) FROM task_dependencies),
+                    (SELECT count(*) FROM task_claims),
+                    (SELECT count(*) FROM task_rounds)",
+            [],
+            |row| row.try_into(),
+        )
+        .unwrap()
+    };
+    assert_eq!(counts(), (3, 2, 1, 1));
+    conn.execute("DELETE FROM tasks WHERE id = ?1", [middle.as_str()])
+        .unwrap();
+    assert_eq!(counts(), (2, 0, 1, 1));
+    conn.execute("DELETE FROM tasks WHERE id = ?1", [first.as_str()])
+        .unwrap();
+    assert_eq!(counts(), (1, 0, 0, 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
