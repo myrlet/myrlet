@@ -360,6 +360,134 @@ async fn high_signal_events_use_standard_webhooks_and_filters() {
 }
 
 #[tokio::test]
+async fn chat_escalations_emit_the_expected_attention_notification_payloads() {
+    let (base, mut seen) = start_mock(&[], Duration::ZERO).await;
+    let yaml = format!(
+        "webhooks:\n  - id: attention\n    url: {base}/attention\n    \
+         events: [inbox.attention_required, chat.owner_mentioned]\n"
+    );
+    let config = load_yaml(&yaml).unwrap();
+    let hub = start_with_config(move |hub_config| {
+        hub_config.webhooks = config.webhooks.clone();
+    })
+    .await;
+
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "notify-task")
+        .await;
+
+    // A Task-sender @admin escalation emits one Inbox attention occurrence and one
+    // chat owner-mention occurrence for the same committed row.
+    let (status, escalated) = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("notify-admin-escalation"),
+            Some(
+                &json!({"markdown": "needs an operator @admin", "fromTaskId": task_id}).to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, 201, "{escalated}");
+    let message_id = escalated["id"].as_str().unwrap().to_owned();
+
+    let first = recv(&mut seen).await;
+    let second = recv(&mut seen).await;
+    let mut delivered = [first, second];
+    delivered.sort_by_key(|captured| captured.event());
+    assert_eq!(delivered[0].event(), "chat.owner_mentioned");
+    assert_eq!(delivered[1].event(), "inbox.attention_required");
+
+    let chat = delivered[0].json();
+    assert_eq!(chat["data"]["message_id"], message_id);
+    assert_eq!(chat["data"]["space_id"], "general");
+    assert_eq!(chat["data"]["task_id"], task_id);
+    assert_eq!(chat["data"]["mentions"], json!(["admin"]));
+
+    let inbox = delivered[1].json();
+    assert_eq!(inbox["data"]["message_id"], message_id);
+    assert_eq!(inbox["data"]["space_id"], "general");
+    assert_eq!(inbox["data"]["task_id"], task_id);
+    assert_eq!(inbox["data"]["attention_kind"], "unread_message");
+
+    // A Task decision in Space Chat without a mention emits one decision-request attention
+    // occurrence and no owner-mention occurrence.
+    let (status, decision) = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(&credential),
+            Some("notify-chat-decision"),
+            Some(
+                &json!({
+                    "markdown": "choose one",
+                    "fromTaskId": task_id,
+                    "decision": {"choices": []},
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(status, 201, "{decision}");
+    let decision_id = decision["id"].as_str().unwrap().to_owned();
+    let attention = recv(&mut seen).await;
+    assert_eq!(attention.event(), "inbox.attention_required");
+    assert_eq!(attention.json()["data"]["message_id"], decision_id);
+    assert_eq!(
+        attention.json()["data"]["attention_kind"],
+        "decision_request"
+    );
+    assert_quiet(&mut seen).await;
+
+    // Lifecycle writes after creation never emit another attention notification.
+    let (status, marked) = hub
+        .request(
+            "PATCH",
+            &format!("/v1/inbox/{message_id}"),
+            Some(ADMIN),
+            Some("notify-mark"),
+            Some(r#"{"read":true}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{marked}");
+    let (status, withdrawn) = hub
+        .request(
+            "PATCH",
+            &format!("/v1/inbox/{decision_id}"),
+            Some(&credential),
+            Some("notify-withdraw"),
+            Some(r#"{"withdraw":true}"#),
+        )
+        .await;
+    assert_eq!(status, 200, "{withdrawn}");
+    assert_quiet(&mut seen).await;
+
+    // A standalone Admin @owner post emits only chat.owner_mentioned with a null task_id.
+    let (status, standalone) = hub
+        .request(
+            "POST",
+            "/v1/spaces/general/messages",
+            Some(ADMIN),
+            Some("notify-standalone-owner"),
+            Some(r#"{"markdown":"operator note @owner"}"#),
+        )
+        .await;
+    assert_eq!(status, 201, "{standalone}");
+    let mention = recv(&mut seen).await;
+    assert_eq!(mention.event(), "chat.owner_mentioned");
+    assert_eq!(
+        mention.json()["data"]["message_id"],
+        standalone["id"].as_str().unwrap()
+    );
+    assert_eq!(mention.json()["data"]["space_id"], "general");
+    assert_eq!(mention.json()["data"]["task_id"], Value::Null);
+    assert_eq!(mention.json()["data"]["mentions"], json!(["owner"]));
+    assert_quiet(&mut seen).await;
+}
+
+#[tokio::test]
 async fn failed_lifecycle_dispatches_one_task_failed_webhook() {
     let (base, mut seen) = start_mock(&[], Duration::ZERO).await;
     let yaml =

@@ -508,3 +508,41 @@ async fn same_idempotency_key_across_different_messages_rejects_before_second_ap
         "a same-key conflict across messages must not record or send a second answer"
     );
 }
+
+#[tokio::test]
+async fn concurrent_same_key_answers_replay_one_append_and_one_committed_answer() {
+    let hub = start().await;
+    let (worker_id, credential, mut socket, _connection, task_id) =
+        worker_with_claimed_task(&hub, "inbox-same-key-race").await;
+    let decision = create_decision(&hub, &credential, &task_id, "same-key-race", json!([])).await;
+    let message_id = decision["id"].as_str().unwrap().to_owned();
+    let path = format!("/v1/inbox/{message_id}/answer");
+
+    let first = spawn_inbox_request(
+        &hub,
+        "POST",
+        path.clone(),
+        ADMIN.to_owned(),
+        Some("same-key".to_owned()),
+        Some(r#"{"text":"go"}"#.to_owned()),
+    );
+    let second = spawn_inbox_request(
+        &hub,
+        "POST",
+        path,
+        ADMIN.to_owned(),
+        Some("same-key".to_owned()),
+        Some(r#"{"text":"go"}"#.to_owned()),
+    );
+    let frame = next_control(&mut socket).await;
+    assert_eq!(frame["payload"]["requestId"], format!("inbox_{message_id}"));
+    accept_control(&mut socket, &worker_id, &frame).await;
+
+    let (one_status, one) = first.await.unwrap();
+    let (two_status, two) = second.await.unwrap();
+    assert_eq!(one_status, 200, "{one}");
+    assert_eq!(two_status, 200, "{two}");
+    assert_eq!(one, two, "same-key retries replay one committed response");
+    assert_eq!(one["answer"]["text"], "go");
+    assert_no_control_frame(&mut socket).await;
+}
