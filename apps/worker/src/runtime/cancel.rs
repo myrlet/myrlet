@@ -15,7 +15,7 @@
 //! cancellation answer, because the Hub never requested one. A later restart's process-identity
 //! probe alone decides the true state.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use execution::{CancelReport, ExecutorAdapter, HarnessKind, LocalTaskRecord};
@@ -24,6 +24,7 @@ use protocol::{
 };
 
 use super::blocking;
+use super::registry::TaskEntry;
 use super::shutdown::ShutdownBudget;
 use super::{RuntimeCore, RuntimeError};
 use tokio::time::Interval;
@@ -31,6 +32,30 @@ use worker_sdk::wss::HubSink;
 
 /// How often the drain wait re-reads the store for still-running executions.
 const DRAIN_POLL: Duration = Duration::from_millis(100);
+
+// TaskStore updates are disk-first. Keep only answers awaiting a successful write,
+// scoped to the registry entry so a reused Task ID cannot inherit another runtime's answer.
+// The session serializes cancel and ACK frames. Never hold this lock across I/O.
+static UNSAVED: Mutex<Vec<(Weak<TaskEntry>, CancelReport)>> = Mutex::new(Vec::new());
+
+fn unsaved_answer(entry: &Arc<TaskEntry>) -> Option<CancelReport> {
+    let key = Arc::downgrade(entry);
+    UNSAVED
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(owner, _)| owner.ptr_eq(&key))
+        .map(|(_, answer)| answer.clone())
+}
+
+fn set_unsaved_answer(entry: &Arc<TaskEntry>, answer: Option<CancelReport>) {
+    let key = Arc::downgrade(entry);
+    let mut pending = UNSAVED.lock().unwrap_or_else(PoisonError::into_inner);
+    pending.retain(|(owner, _)| owner.strong_count() != 0 && !owner.ptr_eq(&key));
+    if let Some(answer) = answer {
+        pending.push((key, answer));
+    }
+}
 
 impl RuntimeCore {
     /// Relay a Hub cancellation request and report what the backend answered.
@@ -57,8 +82,13 @@ impl RuntimeCore {
                 .send_cancelled(sink, &cancel.task_id, CancelState::Uncertain, cancel.reason)
                 .await;
         };
-        let (state, reason) = match record.cancel.as_ref() {
-            Some(cancel) => (cancel.state, cancel.reason.clone()),
+        if let Some(answer) = record.cancel {
+            return self
+                .send_cancelled(sink, &record.task_id, answer.state, answer.reason)
+                .await;
+        }
+        let answer = match unsaved_answer(&entry) {
+            Some(answer) => answer,
             None => {
                 let state = match (
                     record.execution_ref.as_ref(),
@@ -75,26 +105,30 @@ impl RuntimeCore {
                     }
                     _ => CancelState::Uncertain,
                 };
-                (state, cancel.reason)
+                CancelReport {
+                    state,
+                    reason: cancel.reason,
+                    acked: false,
+                }
             }
         };
-        if let Err(error) =
-            blocking::update_record(Arc::clone(&self.store), record.task_id.clone(), {
-                let reason = reason.clone();
-                move |record| {
-                    let acked = record.cancel.as_ref().is_some_and(|cancel| cancel.acked);
-                    record.cancel = Some(CancelReport {
-                        state,
-                        reason,
-                        acked,
-                    });
-                }
-            })
-            .await
+        let saved = answer.clone();
+        match blocking::update_record(
+            Arc::clone(&self.store),
+            record.task_id.clone(),
+            move |record| {
+                record.cancel = Some(saved);
+            },
+        )
+        .await
         {
-            tracing::warn!(task = %record.task_id, %error, "cancel answer was not saved");
+            Ok(_) => set_unsaved_answer(&entry, None),
+            Err(error) => {
+                set_unsaved_answer(&entry, Some(answer.clone()));
+                tracing::warn!(task = %record.task_id, %error, "keeping cancel answer in memory");
+            }
         }
-        self.send_cancelled(sink, &record.task_id, state, reason)
+        self.send_cancelled(sink, &record.task_id, answer.state, answer.reason)
             .await
     }
 
@@ -132,7 +166,16 @@ impl RuntimeCore {
     /// authoritative refusal after the Task already became terminal: no later replay can
     /// change that outcome, so keeping the two-second retry alive would never converge.
     pub(super) async fn mark_cancel_acked(&self, task_id: &TaskId) {
-        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), |record| {
+        let entry = self.registry.get(task_id);
+        let mut pending = entry.as_ref().and_then(unsaved_answer);
+        if let Some(answer) = &mut pending {
+            answer.acked = true;
+        }
+        let saved = pending.clone();
+        match blocking::update_record(Arc::clone(&self.store), task_id.clone(), move |record| {
+            if record.cancel.is_none() {
+                record.cancel = saved;
+            }
             if let Some(cancel) = &mut record.cancel {
                 cancel.acked = true;
             }
@@ -142,8 +185,15 @@ impl RuntimeCore {
         })
         .await
         {
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some(entry) = entry {
+                    set_unsaved_answer(&entry, None);
+                }
+            }
             Err(error) => {
+                if let Some(entry) = entry {
+                    set_unsaved_answer(&entry, pending);
+                }
                 tracing::warn!(task = %task_id, %error, "acknowledged cancel was not saved")
             }
         }
@@ -239,7 +289,7 @@ impl RuntimeCore {
         }
     }
 
-    /// Tasks whose adapter execution is still owned locally: not ended and not cancelled.
+    /// A Hub answer alone does not prove the owned process group is gone.
     ///
     /// Live shim-backed / Harness executions are excluded: shutdown closes the Hub session and
     /// the local control surface but leaves them (and their shim) running so the next Worker
@@ -252,8 +302,7 @@ impl RuntimeCore {
             .filter(|record| {
                 record.execution_ref.is_some()
                     && !record.finish_pending()
-                    && !record.finish_acked()
-                    && record.cancel.is_none()
+                    && record.occupies_slot()
                     && !preserved_on_shutdown(record)
             })
             .collect()

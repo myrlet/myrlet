@@ -79,7 +79,39 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
     let (directory, home) = support::temp_home();
     let fake = directory.path().join("claude");
     write_fake_claude(&fake);
-    let yaml = config_for(&hub.url, &fake.display().to_string());
+    let yaml = config_for(&hub.url, &fake.display().to_string()).replace("slots: 1", "slots: 2");
+
+    // A recovered Process with an acknowledged timeout answer still owns its group.
+    use std::os::unix::process::CommandExt;
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("60")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let _guard = support::KillOnDrop(pid as i32);
+    let group = ProcessIdentity::capture(pid).unwrap();
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    let process_id = protocol::TaskId::new("0000000000000002").unwrap();
+    let answer = execution::CancelReport {
+        state: protocol::CancelState::Uncertain,
+        reason: Some("timeout".into()),
+        acked: true,
+    };
+    {
+        let store = execution::TaskStore::open(home.worker_tasks_dir()).unwrap();
+        let mut process = execution::LocalTaskRecord::new(
+            process_id.clone(),
+            protocol::SlotId::new("slot-2"),
+            ExecutorKind::Process,
+            store.task_dir(&process_id).unwrap(),
+        );
+        process.execution_ref = Some(protocol::ExecutionRef::new(group.encode()));
+        process.cancel = Some(answer.clone());
+        assert!(store.register_if_absent(process).unwrap());
+    }
 
     let (worker, shutdown) = start_worker(&home, &yaml).await;
     hub.complete_handshake().await;
@@ -91,6 +123,7 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
     assert!(shim_socket.exists());
     let dir = home.worker_tasks_dir().join(TASK);
 
+    assert_eq!(execution::probe_identity(&group), Probe::Alive);
     // Worker shutdown leaves the Harness and shim alive, with no fabricated Finish.
     shutdown.send(true).expect("shutdown");
     let result = tokio::time::timeout(Duration::from_secs(10), worker)
@@ -112,6 +145,10 @@ async fn worker_shutdown_preserves_idle_shim_and_new_worker_reconnects_control()
         "the shim socket survives Worker shutdown"
     );
     assert!(!hub.saw_finish(), "shutdown fabricates no Finish");
+
+    assert!(!support::process_alive(pid as i32));
+    let process = support::stored_record(&home, process_id.as_str()).unwrap();
+    assert_eq!(process.cancel, Some(answer));
 
     // A new Worker on the same home reconnects the live shim.
     let (worker, shutdown) = start_worker(&home, &yaml).await;
