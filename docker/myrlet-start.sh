@@ -405,8 +405,9 @@ converge_local_worker() {
     return 1
   fi
   approval="$(printf '%s' "$show" | sed -n 's/.*"approval"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
-  # Wait until the Worker has connected and reported at least one inventory.
-  if ! printf '%s' "$show" | grep -q '"inventory"'; then
+  # Wait until the Worker has connected and reported at least one inventory. A present
+  # `"inventory": null` is the pre-connection placeholder, not a report.
+  if ! printf '%s' "$show" | grep -Eq '"inventory"[[:space:]]*:[[:space:]]*\{'; then
     return 1
   fi
   if [ "$approval" != "approved" ]; then

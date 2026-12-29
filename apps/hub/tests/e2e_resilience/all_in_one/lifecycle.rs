@@ -179,6 +179,96 @@ async fn the_entrypoint_converges_a_paired_worker_left_unapproved() {
     entry.stop();
 }
 
+/// A paired Worker is approved only once it actually reports an inventory object.
+///
+/// Before the Worker connects, `show worker:<id>` carries `"inventory":null`; matching the
+/// bare key would approve the Worker on that placeholder. Gate the Worker daemon while the
+/// entrypoint polls, then release it and observe approval.
+#[tokio::test]
+async fn the_entrypoint_waits_for_a_reported_inventory_before_approving() {
+    let (hub_bin, worker_bin, cli_bin) = binaries();
+    let fixture = Fixture::new();
+    let home = fixture.home();
+    let bind = format!("127.0.0.1:{}", free_port());
+
+    let release = fixture.path("release-worker");
+    let gated_worker = fixture.path("gated-worker.sh");
+    std::fs::write(
+        &gated_worker,
+        format!(
+            "#!/bin/sh\nwhile [ ! -f '{}' ]; do sleep 0.1; done\nexec '{}' \"$@\"\n",
+            release.display(),
+            worker_bin.display()
+        ),
+    )
+    .expect("write gated worker wrapper");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&gated_worker, std::fs::Permissions::from_mode(0o755))
+            .expect("gated worker wrapper executable");
+    }
+
+    let mut entry = fixture.start(
+        &hub_bin,
+        &gated_worker,
+        &cli_bin,
+        &home,
+        &bind,
+        "inventory.log",
+    );
+    let worker_id = entry.poll(
+        &cli_bin,
+        &home,
+        "the paired local worker",
+        Duration::from_secs(30),
+        |run| {
+            let list = run(&["--json", "list", "workers"])?;
+            let worker = list["workers"].as_array()?.first()?.clone();
+            Some(worker["workerId"].as_str()?.to_owned())
+        },
+    );
+
+    // Let the entrypoint's approval loop pass several times while the Worker is still
+    // absent and its inventory is the `null` placeholder.
+    std::thread::sleep(Duration::from_secs(2));
+    let detail = entry
+        .cli(
+            &cli_bin,
+            &home,
+            &["--json", "show", &format!("worker:{worker_id}")],
+        )
+        .expect("worker show");
+    assert!(
+        detail["worker"]["inventory"].is_null(),
+        "the Worker has not reported an inventory yet: {detail}"
+    );
+    assert_eq!(
+        detail["worker"]["approval"], "pending",
+        "the entrypoint must not approve on the null inventory placeholder: {detail}"
+    );
+    assert!(
+        !entry.log().contains("approved the local worker"),
+        "the entrypoint must wait for a reported inventory:\n{}",
+        entry.log()
+    );
+
+    std::fs::write(&release, b"release").expect("release the gated Worker");
+    let approved_id = wait_worker_approved(&entry, &cli_bin, &home, "the worker approved");
+    assert_eq!(approved_id, worker_id);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !entry.log().contains("approved the local worker") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the entrypoint logs its approval:\n{}",
+            entry.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    entry.stop();
+}
+
 #[tokio::test]
 async fn a_separately_enrolled_worker_connects_but_stays_pending() {
     let (hub_bin, worker_bin, cli_bin) = binaries();
