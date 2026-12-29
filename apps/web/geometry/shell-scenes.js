@@ -68,10 +68,46 @@ await flow('lanes', 'worker staging timeline cursor hover backTab fleet', async 
     () => document.querySelector('.bench').innerText.includes('compute-01'), 'worker detail missing');
 });
 
-await flow('settings', 'roles tags prompt draft', async check => {
+await flow('metrics', 'open wall rounds rework efficiency capacity return', async check => {
+  await load('metrics');
+  const trigger = `.workspace-bar-right ${button('Metrics')}`;
+  const bench = '.metrics-bench[role=dialog]';
+  const tabs = '.metrics-tabs [role=tab]';
+  const view = { panel: [bench, '.metrics-bench .bench-bar', '.metrics-tabs', '#metrics-panel', tabs, '.metrics-row'], overflowTolerance: 0,
+    hit: [tabs, button('Refresh metrics'), close] };
+  await click(trigger);
+  await ready('.metrics-plot [role=slider]');
+  await check('open', { ...view, focus: bench }, () =>
+    document.querySelector('.metrics-body').innerText.includes('Space totals · 7 tasks') &&
+    document.querySelectorAll('.metrics-plot [role=slider] rect').length >= 3,
+    'missing Space totals or wall-time bars');
+  await click('.metrics-row >> nth=0');
+  await check('wall', { ...view, focus: '.metrics-row[aria-pressed=true]' }, () =>
+    document.querySelector('.metrics-records code')?.textContent === 'done', 'pin did not reveal the finished task');
+  await act('focus', `${tabs}[aria-selected=true]`);
+  for (const [scene, heading] of [
+    ['rounds', 'Round escalation'], ['rework', 'Rework & handoffs'],
+    ['efficiency', 'Role efficiency'], ['capacity', 'Capacity snapshot'],
+  ]) {
+    await key('ArrowRight');
+    await wait(title => document.querySelector('#metrics-panel h2')?.textContent === title, heading);
+    await check(scene, { ...view, focus: `${tabs}[aria-selected=true]` });
+  }
+  await dismiss(bench);
+  await check('return', { panel: '.workspace-bar', hit: trigger, focus: `${trigger}[aria-expanded=false]`, overflowTolerance: 0 });
+});
+
+await flow('settings', 'disconnect roles tags prompt draft', async check => {
   await load();
   await btn('Settings and theme');
   await ready('.settings-popover');
+  await key('End');
+  await check('disconnect', { panel: '.settings-popover', hit: '.settings-menu-item-danger', focus: '.settings-menu-item-danger' }, () => {
+    const action = document.querySelector('.settings-menu-item-danger');
+    const divider = action.previousElementSibling;
+    return action.innerText === 'Disconnect' && divider.matches('[role=separator]') &&
+      divider.offsetHeight > 0 && divider.getBoundingClientRect().bottom < action.getBoundingClientRect().top;
+  }, 'Disconnect lost its separate menu row');
   await text('Roles');
   await ready('.property-list');
   await check('roles', { panel: '.settings-detail', hit: button('Close Roles') },
@@ -95,9 +131,19 @@ await flow('settings', 'roles tags prompt draft', async check => {
     'Escape lost the draft or left a confirmation open');
 });
 
-await flow('chat', 'chat phone return reducedMotion reducedTask', async check => {
+await flow('chat', 'handoffs chat phone return reducedMotion reducedTask', async check => {
   await load();
   await openSpaceChat();
+  await ready('.chat-delivery');
+  await check('handoffs', { panel: '.chat-msg-header', hit: button('Locate recipient @work-1'),
+    icons: '.chat-connector, .chat-receipt[data-outcome=rejected] svg' }, () => {
+    const path = id => document.querySelector(`[data-message="${id}"] .chat-connector path`)?.getBoundingClientRect();
+    const fork = path('msg0'), arrow = path('msg1'), stop = path('msg2');
+    const rejected = document.querySelector('[data-message=msg0] [data-outcome=rejected]');
+    return fork?.height > 30 && arrow?.height > 0 && arrow.width > stop?.width && stop.height > 0 &&
+      document.querySelector('[data-message=msg0] [data-outcome=appended]')?.parentElement.innerText.includes('@work-1') &&
+      rejected?.parentElement.innerText.includes('@task:missing') && rejected.querySelector('svg path')?.getTotalLength() > 0;
+  }, 'missing fork, arrow, stop bar or target-specific rejection mark');
   await btn('Search loaded messages');
   await ready('.chat-search input');
   await page.keyboard.insertText('PR');
@@ -127,16 +173,29 @@ await flow('chat', 'chat phone return reducedMotion reducedTask', async check =>
   } finally { await media(false); }
 });
 
-await flow('documents', 'board diff doc768', async check => {
+await flow('documents', 'board outline diff doc768', async check => {
   await load();
   await openBoardMemory();
-  await ready('.docs-reader h2');
-  await check('board', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back')], text: '.docs-reader h2' });
+  const rail = width >= 1280;
+  await ready('.docs-rail');
+  await check('board', { panel: ['.docs-pane', '.docs-reader'], hit: [button('Revisions'), button('Back'),
+    rail ? '.docs-rail button' : button('Document outline')], text: '.docs-reader h2' });
+  if (!rail) await btn('Document outline');
+  await click(`${rail ? '.docs-rail button' : '.report-outline-item'}:has-text("Artifacts")`);
+  await wait(() => document.activeElement.matches('.docs-reader h3'));
+  await check('outline', { panel: '.docs-reader', hit: button('Revisions'), focus: '.docs-reader h3' }, () => {
+    const reader = document.querySelector('.docs-reader');
+    const heading = document.activeElement.getBoundingClientRect();
+    return reader.scrollTop > 0 && heading.top >= reader.getBoundingClientRect().top &&
+      heading.bottom <= reader.getBoundingClientRect().bottom && document.activeElement.textContent === 'Artifacts' &&
+      document.querySelector('.docs-rail [aria-current=location]')?.textContent === 'Artifacts';
+  }, 'outline did not reveal and focus the selected heading');
   await btn('Revisions');
   await ready('.docs-diff');
-  await click('.docs-revisions button >> nth=1');
-  const diff = { panel: ['.docs-pane', '.docs-revisions'], hit: ['.docs-revisions button', button('Back')], text: '.docs-diff' };
-  await check('diff', diff, () => document.querySelector('.docs-diff').innerText.includes('build 1'), '.docs-diff expected revision 1');
+  await btn('Compare revision 1 with revision 3');
+  const diff = { panel: ['.docs-pane', '.docs-revisions', '.docs-diff'], hit: ['.docs-revisions button', button('Back')], text: '.docs-diff' };
+  await check('diff', diff, () => document.querySelector('.docs-diff [data-change=removed]')?.textContent.includes('Review build 1') &&
+    document.querySelector('.docs-diff [data-change=added]')?.textContent.includes('Review build 3'), 'wrong revision or reversed diff');
   await check('doc768', diff, () => document.querySelector('.docs-pane').getBoundingClientRect().width >= innerWidth * .9, 'document history does not fill the stage');
 });
 
@@ -160,8 +219,15 @@ await flow('inbox', 'inbox folded pending receipt', async check => {
   await ready('input[type=radio]');
   await act('focus', '.inbox-row');
   await key('2');
-  await check('pending', { panel: ['.inbox-content', '.inbox-pending-age'], hit: '.inbox-decision-actions button', text: '.inbox-state' },
-    () => document.querySelector('input:checked')?.value === 'b', 'radio shortcut 2 did not choose Release');
+  await check('pending', { panel: ['.inbox-content', '.inbox-pending-age'], hit: ['.inbox-choice-btn', '.inbox-decision-actions button'],
+    focus: '.inbox-choice-btn input[value=b]:checked', text: '.inbox-state' }, () => {
+    const choices = document.querySelectorAll('[role=radiogroup] label:has(input[type=radio])');
+    return choices.length === 2 && [...choices].every(row => {
+      const style = getComputedStyle(row);
+      return style.borderBottomWidth === '1px' && style.borderTopWidth === '0px' &&
+        style.borderInlineWidth === '0px' && style.borderRadius === '0px';
+    });
+  }, 'expected two flat radio rows with bottom dividers');
   await click('.inbox-decision-actions button[type=submit]');
   await ready('[aria-label="Review answer"]');
   await wait(() => document.activeElement.textContent === 'Go back' && !document.querySelector('.inbox-append-facts'));
@@ -169,4 +235,31 @@ await flow('inbox', 'inbox folded pending receipt', async check => {
   await ready('.inbox-append-facts');
   await check('receipt', { panel: '.inbox-append-facts', hit: close, text: '.inbox-append-facts dd' },
     () => /Append accepted.*Starts round.*Yes/s.test(document.querySelector('.inbox-append-facts').innerText), 'missing append receipt');
+});
+
+await flow('motion', 'view filter', async check => {
+  await media(true);
+  try {
+    await load();
+    // Sample during the switch, before check() waits for animations to finish.
+    const switchTo = async selector => {
+      await click(selector);
+      const active = await page.evaluate(() => document.getAnimations()
+        .filter(a => a.pending || a.playState === 'running')
+        .map(a => a.animationName ?? a.transitionProperty ?? 'Web Animation'));
+      if (active.length) throw new Error(`${selector} animated under reduced motion: ${active.join(', ')}`);
+    };
+    await switchTo('#projection-workers');
+    await ready('.worker-section');
+    await check('view', { panel: '.worker-section', hit: '#projection-workers', focus: '#projection-workers[aria-selected=true]' },
+      () => matchMedia('(prefers-reduced-motion: reduce)').matches, 'reduced motion not enabled');
+    await btn('Inbox');
+    await ready('.inbox-row');
+    await settle();
+    await switchTo(button('History'));
+    await check('filter', { panel: '.inbox-empty', hit: button('History'), focus: `${button('History')}[aria-pressed=true]` },
+      () => !document.querySelector('.filter-exit, .filter-enter, .inbox-row') &&
+        document.querySelector('.inbox-empty strong')?.textContent === 'No answered or withdrawn decisions',
+      'History did not switch directly to its empty state');
+  } finally { await media(false); }
 });

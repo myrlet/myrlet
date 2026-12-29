@@ -55,7 +55,7 @@ it("pairs simultaneous deliveries with each recipient independently of folding a
     { ...base, id: "a", markdown: "Notice", deliveries: [] },
     { ...base, id: "b", markdown: `[approved] head ${sha} ${"审阅 evidence ".repeat(50)}`, inInbox: true,
       deliveries: [{ target: "task:dev", outcome: "appended" }, { target: "task:absent", outcome: "rejected" },
-        { target: "owner", outcome: "inbox" }] },
+        { target: "task:offline", outcome: "rejected" }, { target: "owner", outcome: "inbox" }] },
   ];
   const client = { listSpaceMessages: vi.fn().mockResolvedValue({ messages, nextCursor: "older" }) } as unknown as HubClient;
   const locate = vi.fn(), inbox = vi.fn();
@@ -69,12 +69,19 @@ it("pairs simultaneous deliveries with each recipient independently of folding a
   const view = render(<Chat />);
   const [notice, mixed] = await view.findAllByRole("article");
   expect(within(notice).getByText("No delivery")).toBeTruthy();
-  expect(notice.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 36 18");
-  expect(mixed.querySelector("svg")?.getAttribute("viewBox")).toBe("0 0 36 40");
-  const rejected = within(mixed).getByText("Rejected");
-  expect(rejected.parentElement?.textContent).toContain("@task:absent");
-  expect(rejected.querySelector("svg")).toBeTruthy();
-  expect(mixed.querySelectorAll("[data-outcome]")).toHaveLength(3);
+  expect(notice.querySelector(".chat-connector")?.getAttribute("viewBox")).toBe("0 0 36 18");
+  expect(mixed.querySelector(".chat-connector")?.getAttribute("viewBox")).toBe("0 0 36 40");
+  const connector = (row: HTMLElement) => row.querySelector('.chat-connector[aria-hidden="true"] path')?.getAttribute("d");
+  expect(connector(notice)).toBeTruthy();
+  expect(connector(mixed)).toBeTruthy();
+  expect(connector(mixed)).not.toBe(connector(notice));
+  for (const target of ["@task:absent", "@task:offline"]) {
+    const row = within(mixed).getByText(target).parentElement!;
+    const rejected = within(row).getByText("Rejected");
+    expect(rejected.querySelector('svg[aria-hidden="true"] path[d]')).toBeTruthy();
+  }
+  expect(within(mixed).getByText("appended").parentElement?.textContent).toContain("@dev");
+  expect(mixed.querySelectorAll("[data-outcome]")).toHaveLength(4);
   fireEvent.click(view.getByRole("button", { name: "Search loaded messages" }));
   fireEvent.change(view.getByRole("searchbox"), { target: { value: sha.slice(-12) } });
   expect(view.getByText(sha)).toBeTruthy();

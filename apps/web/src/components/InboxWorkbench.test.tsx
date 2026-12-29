@@ -494,7 +494,7 @@ it("reserves empty artwork for a confirmed page and keeps older-page recovery on
   expect(art()).toBeNull();
   expect(screen.getByRole("alert")).toBeTruthy();
   rerender(view(true, false, null));
-  expect(art()).toBeTruthy();
+  expect(art()?.querySelectorAll("path[d]")).toHaveLength(2);
   expect(screen.getAllByRole("status")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Refresh Inbox" }));
   expect(load).toHaveBeenCalledWith();
@@ -515,6 +515,7 @@ it("keeps History scoped, cancels an inert exit on reversal and skips keyboard a
     const line = document.querySelector(".inbox-triage .selection-line");
     fireEvent.click(history, { detail: 1 });
     expect(screen.getByRole("status").textContent).toContain("No answered or withdrawn decisions");
+    expect(document.querySelectorAll('.inbox-empty svg[aria-hidden="true"] path[d]')).toHaveLength(1);
     expect(screen.getByRole("status").textContent).toContain("Loaded messages only");
     expect(document.querySelector('.filter-exit[inert][aria-hidden="true"] .inbox-row')).toBeTruthy();
     expect(screen.getByRole("button", { name: "Load older messages" }).closest("[inert]")).toBeNull();

@@ -68,7 +68,8 @@ export function workspace(count, sample) {
     title: long && i === 0 ? '服务端状态核对🧑‍💻'.repeat(36) + link : ['Analyze changes', 'Check platform targets', 'Review failure paths', 'Refresh catalog'][i % 4],
     claimedWorkerId: w.workerId, workerOnline: w.online, handle: `work-${i}`, rounds: stats, activityCount: 12,
   }));
-  if (!empty) tasks.push(finished, blocked('held', 'job0', 'Publish release notes'), makeSnapshot('queued', { title: 'Verify output', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
+  const done = sample === 'metrics' ? { ...finished, rounds: { ...stats, current: null, observed: 2 } } : finished;
+  if (!empty) tasks.push(done, blocked('held', 'job0', 'Publish release notes'), makeSnapshot('queued', { title: 'Verify output', createdAtMs: now - 80000, updatedAtMs: now - 80000 }));
   if (extremes) {
     for (const task of tasks.filter(t => t.status === 'running')) {
       const n = history(task.id).length;
@@ -98,7 +99,25 @@ export function workspace(count, sample) {
   };
   const prompt = { id: 'hub', name: 'myrlet', createdAtMs: now, updatedAtMs: now, isDefault: true };
   const guidance = '## Release checks\n\nReview platform compatibility and report the verification results.';
+  const board = revision => `## Release\n\nReview build ${revision}\n\n## Checks\n\n${'Verify the platform.\n\n'.repeat(32)}### Artifacts\n\nReview checksums.`;
+  const deliveries = [
+    [{ target: 'task:job1', outcome: 'appended' }, { target: 'task:missing', outcome: 'rejected' }],
+    [{ target: 'task:job2', outcome: 'appended' }],
+    [],
+  ];
+  if (sample === 'metrics') {
+    const record = records.get(done.id);
+    record.claimedAtMs = now - 600000;
+    record.task.role = 'dev';
+    // Usage goes through the JSON transport directly, not a HubClient method.
+    window.fetch = async url => {
+      if (url !== '/v1/stats/usage?spaceId=general') throw new Error(`Unexpected request: ${url}`);
+      return Response.json({ spaceId: 'general', generatedAtMs: now, tasks: { total: tasks.length },
+        rounds: { total: 14, durationMs: { median: 160000 } }, tokens: { cacheHitRate: .5 } });
+    };
+  }
   const client = {
+    baseUrl: '',
     listPrompts: async () => ({ prompts: [{ ...prompt, byteLength: guidance.length }] }),
     getPrompt: async id => {
       if (id !== prompt.id) throw new HubApiError(404, 'NotFound', 'Not configured');
@@ -124,11 +143,11 @@ export function workspace(count, sample) {
     listSpaceGrants: async () => ({ grants: [] }),
     listSpaceMessages: async spaceId => ({ nextCursor: null, messages: empty ? [] : ['PR 42 ready', 'Check artifacts', 'Review PR 43'].map((markdown, i) => ({
       id: `msg${i}`, spaceId, senderKind: 'task', taskId: 'job0', senderWorkerId: 'node0', markdown: long && i === 0 ? link : markdown, createdAtMs: now - (i + 1) * 60000,
-      mentions: [], deliveries: [], inInbox: false, visibility: 'space',
+      mentions: deliveries[i].map(d => d.target), deliveries: deliveries[i], inInbox: false, visibility: 'space',
     })) }),
-    getDocument: async id => ({ id, spaceId: 'general', revision: 3, markdown: content?.report ?? '## Release\n\nReview build 3', updatedAtMs: now, updatedBy: actor }),
+    getDocument: async id => ({ id, spaceId: 'general', revision: 3, markdown: content?.report ?? board(3), updatedAtMs: now, updatedBy: actor }),
     listDocumentRevisions: async () => ({ revisions: [2, 1].map(revision => ({
-      revision, markdown: `## Release\n\nReview build ${revision}`, savedAtMs: now - (3 - revision) * 60000, updatedBy: actor,
+      revision, markdown: board(revision), savedAtMs: now - (3 - revision) * 60000, updatedBy: actor,
     })) }),
     listInbox: async () => ({ messages: empty ? [] : [message], nextCursor: null }),
     getInboxSummary: async () => ({ tasks: empty ? [] : [{ taskId: 'job0', pendingDecisionCount: message.answer ? 0 : 1, unreadNoticeCount: 0 }], nextCursor: null }),
