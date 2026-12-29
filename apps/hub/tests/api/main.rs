@@ -35,3 +35,4 @@ mod spaces;
 mod trust;
 mod ui;
 mod usage_stats;
+mod ws_admission;

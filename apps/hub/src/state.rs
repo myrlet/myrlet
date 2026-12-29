@@ -19,7 +19,7 @@ use crate::event_stream::EventBroadcaster;
 use crate::chat_rate::ChatRateLimiter;
 use crate::config::{
     HubConfig, MAX_CONCURRENT_LIVE_STREAMS, MAX_CONCURRENT_MCP_WATCHES, MAX_CONCURRENT_REQUESTS,
-    MAX_CONCURRENT_WEB_LOGINS,
+    MAX_CONCURRENT_WEB_LOGINS, MAX_CONCURRENT_WSS_CONNECTIONS,
 };
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
@@ -74,6 +74,8 @@ pub struct HubState {
     pub(crate) read_permits: Arc<Semaphore>,
     /// Bounds the live `/v1/events` and `GET /mcp` SSE response bodies together.
     pub(crate) live_stream_permits: Arc<Semaphore>,
+    /// Bounds admitted Worker WSS upgrade tasks from handshake through session exit.
+    pub wss_permits: Arc<Semaphore>,
     /// Bounds long-poll Remote MCP attention watches independent of command permits.
     pub(crate) watch_permits: Arc<Semaphore>,
     #[cfg(test)]
@@ -135,6 +137,7 @@ impl HubState {
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             read_permits: Arc::new(Semaphore::new(8)),
             live_stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_STREAMS)),
+            wss_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WSS_CONNECTIONS)),
             watch_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_MCP_WATCHES)),
             #[cfg(test)]
             response_test_gate: Arc::new(Semaphore::new(1)),
