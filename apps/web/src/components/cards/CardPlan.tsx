@@ -4,8 +4,13 @@ import { formatCount, formatDuration, slotLabel } from "../../format";
 import { age, minutes, pressure, reviewerTags } from "../../model/dispatch";
 import type { TaskPresentation } from "../../model/taskPresentation";
 import { workerLabel } from "../../model/workerPresence";
-import { useDispatchFacts } from "../../state/DispatchContext";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import {
+  useDispatchSelector,
+  useTaskDispatchById,
+  useTaskEstimate,
+  useTaskObservation,
+} from "../../state/DispatchContext";
+import { useCardFactsSelector, useTaskCardFact } from "../../state/TaskCardFacts";
 import { ProgressMeter, RecentStep, StepTiming } from "../CardReport";
 import { StepMark, stepStatusLabel } from "../taskDetail/ExecutionPlan";
 import { hasStepEstimate } from "../taskDetail/planSegments";
@@ -16,7 +21,7 @@ export function RoundNumber({ model }: { model: TaskPresentation }) {
 }
 
 export function ActivityPulse({ model }: { model: TaskPresentation }) {
-  const sample = useDispatchFacts().observations.get(model.id);
+  const sample = useTaskObservation(model.id);
   if (model.status !== "running" || !sample?.activity?.length) return null;
   const bins = Array.from({ length: 8 }, () => ({ count: 0, error: false }));
   const quiet = sample.last && model.nowMs - sample.last.time > 180000;
@@ -36,7 +41,7 @@ export function ActivityPulse({ model }: { model: TaskPresentation }) {
 }
 
 export function RoundCount({ count, id }: { count: number; id: string }) {
-  const sample = useDispatchFacts().observations.get(id);
+  const sample = useTaskObservation(id);
   const high = count >= 6 || pressure(sample?.rounds);
   return (
     <span className="triage-rounds" data-heavy={high || undefined} title={high ? "Check context pressure · Consider rotating this Task" : "Observed rounds"}>
@@ -50,15 +55,20 @@ export function CardPlan({ model: m, slotShown, expanded, roomy }: {
   model: TaskPresentation; slotShown?: boolean; expanded?: boolean; roomy?: boolean;
 }) {
   const { currentPlan, progress, roundNumber, signal } = m;
-  const { observations, estimates, byId, prs, reviews, tasks } = useDispatchFacts();
-  const { workers, factsById } = useTaskCardFacts();
-  const sample = observations.get(m.id);
-  const eta = m.status === "running" && currentPlan?.knownSteps ? estimates.get(m.id)?.finish : undefined;
+  const sample = useTaskObservation(m.id);
+  const estimate = useTaskEstimate(m.id);
+  const task = useTaskDispatchById(m.id);
+  const taskPrs = useDispatchSelector((s) => s.prs.get(m.id));
+  const reviews = useDispatchSelector((s) => s.reviews);
+  const tasks = useDispatchSelector((s) => s.tasks);
+  const workers = useCardFactsSelector((s) => s.workers);
+  const ownFacts = useTaskCardFact(m.id);
+  const factsById = useCardFactsSelector((s) => s.factsById);
+  const eta = m.status === "running" && currentPlan?.knownSteps ? estimate?.finish : undefined;
   const last = sample?.rounds?.at(-1);
   const idleMs = m.status === "idle" && last?.endedAtMs && last.number === m.observedRounds ? m.nowMs - last.endedAtMs : null;
-  const task = byId.get(m.id);
-  const standby = m.status === "idle" && reviewerTags(factsById.get(m.id)?.tags);
-  const awaiting = !standby && idleMs != null && prs.get(m.id)?.some(key => reviews.get(key)?.label.endsWith("reviewing"));
+  const standby = m.status === "idle" && reviewerTags(ownFacts?.tags);
+  const awaiting = !standby && idleMs != null && taskPrs?.some(key => reviews.get(key)?.label.endsWith("reviewing"));
   const reviewer = useMemo(() => {
     if (!awaiting) return undefined;
     return workers.find(w => w.online && !w.revoked && w.approval === "approved" &&

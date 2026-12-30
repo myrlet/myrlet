@@ -23,7 +23,6 @@ const TaskListPanel = lazy(() => import("./TaskListPanel").then(module => ({ def
 
 export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   model, history, historyOnly, historyOpen, onHistoryOpenChange: setHistoryOpen,
-  previewTask,
   reading, openTask, clearSelection,
   workspaceRef,
   atlasRef,
@@ -34,7 +33,6 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   readonly historyOnly: boolean;
   readonly historyOpen: boolean;
   readonly onHistoryOpenChange: (open: boolean) => void;
-  readonly previewTask?: string | null;
   readonly model: ReturnType<typeof useWorkspaceModel>;
   readonly reading: ReturnType<typeof useWorkspaceNavigation>["reading"];
   readonly openTask: ReturnType<typeof useWorkspaceNavigation>["open"];
@@ -47,6 +45,7 @@ export const WorkspaceViewStack = memo(function WorkspaceViewStack({
   const selectedTaskId = useWorkspaceStore(canvasSelection);
   const projection = useWorkspaceStore((s) => s.layoutMode);
   const surface = useWorkspaceStore((s) => s.surface?.kind);
+  const previewTask = useWorkspaceStore((s) => (s.surface?.kind === "inbox" ? s.previewTask : null));
   const boardMode = surface !== "list";
   const camera = useRef<CameraBookmark | null>(null);
   const finderPosition = useRef<FinderPosition | null>(null);

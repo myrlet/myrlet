@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef } from "react";
 import type { TaskPresentation } from "../model/taskPresentation";
 import { age } from "../model/dispatch";
-import { useDispatchFacts } from "../state/DispatchContext";
+import { useDispatchSelector } from "../state/DispatchContext";
 import { formatDurationMs } from "../format";
 import { stepPace } from "./taskDetail/planSegments";
 
 /** The plan scrolls independently so that a new step never displaces neighbouring tasks. */
 export function CardReadout({ model }: { model: TaskPresentation }) {
-  const tools = useDispatchFacts().observations.get(model.id)?.tools;
+  const tools = useDispatchSelector((s) => s.observations.get(model.id)?.tools);
   const plan = model.currentPlan;
   const list = useRef<HTMLDivElement>(null);
   const current = plan?.steps.find(s => s.status === "running" || s.status === "blocked")?.index;

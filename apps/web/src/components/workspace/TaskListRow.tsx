@@ -6,17 +6,17 @@ import { shortId } from "../../model/shortId";
 import { isTaskArchived } from "../../model/taskFilters";
 import type { TaskPresentation } from "../../model/taskPresentation";
 import type { TreeRow } from "../../model/taskTree";
-import { useDispatchFacts } from "../../state/DispatchContext";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useTaskObservation } from "../../state/DispatchContext";
+import { useObserveCard } from "../../state/TaskCardFacts";
 import { useTaskClock } from "../../state/TaskClockContext";
 import { TaskStatusBadge } from "../StatusBadge";
 import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { WorkerMark } from "../workers/WorkerMark";
 
 function LiveRowDuration({ task, fallback }: { task: TreeRow["task"]; fallback: string }) {
-  const { observations } = useDispatchFacts();
+  const observation = useTaskObservation(task.id);
   const nowMs = useTaskClock();
-  const active = liveActiveMs(task, observations.get(task.id), nowMs);
+  const active = liveActiveMs(task, observation, nowMs);
   return <span className="list-panel-slot-duration">{active ? formatDuration(0, active) : fallback}</span>;
 }
 
@@ -40,7 +40,7 @@ export const TaskListRow = memo(function TaskListRow({
   onOpen: (id: string) => void;
   onToggleExpand: (id: string) => void;
 }) {
-  const { observeCard } = useTaskCardFacts();
+  const observeCard = useObserveCard();
   const searching = !!query;
   const { completedSteps, knownSteps } = model.progress;
   const progress = knownSteps > 0 ? `${formatCount(completedSteps)}/${formatCount(knownSteps)}` : null;

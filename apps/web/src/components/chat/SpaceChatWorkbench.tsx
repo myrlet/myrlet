@@ -13,7 +13,7 @@ import { chatTarget, indexChatTasks, mentions } from "../../model/chatTargets";
 const MENTIONS_SPLIT_RE = new RegExp(`(${mentions.source})`, "g");
 const COMMIT_SHA_SPLIT_RE = /(?<=\b(?:head|merge|commit) )([a-f0-9]{40})\b/i;
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
-import { useDispatchFacts } from "../../state/DispatchContext";
+import { useDispatchSelector, type DispatchState } from "../../state/DispatchContext";
 import type { useSpaceFeed } from "../../state/useSpaceFeed";
 import { WorkspaceDrawer } from "../workspace/WorkspaceDrawer";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
@@ -70,7 +70,7 @@ const positions = new WeakMap<Props["clientRef"], ReadingPosition>();
 const FILTERS: readonly ChatFilter[] = ["All", "Handoffs", "Selected task"];
 
 export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers, canPost, feed, fallbackRef, onCopyText, onOpenTask: locate, onOpenInbox, onClose }: Props) {
-  const { tasks } = useDispatchFacts();
+  const tasks = useDispatchSelector((s) => s.tasks);
   const taskById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks]);
   const chatTaskIndex = useMemo(() => indexChatTasks(tasks, taskById), [tasks, taskById]);
   const workerById = useMemo(() => new Map(workers.map(worker => [worker.workerId, worker])), [workers]);
@@ -341,7 +341,7 @@ function ChatComposer({
 }: {
   clientRef: RefObject<HubClient | null>;
   spaceId?: string;
-  tasks: ReturnType<typeof useDispatchFacts>["tasks"];
+  tasks: DispatchState["tasks"];
   feed: ReturnType<typeof useSpaceFeed>;
   searchInputRef: RefObject<HTMLInputElement | null>;
   followRef: RefObject<boolean>;

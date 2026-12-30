@@ -14,9 +14,9 @@ import { LIST_GROUPS, type ListGroup } from "../../model/workspaceMode";
 import { Button } from "../../shared/ui/Button";
 import { GlidingPill } from "../../shared/ui/GlidingPill";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
-import { useDispatchFacts } from "../../state/DispatchContext";
+import { useDispatchSelector } from "../../state/DispatchContext";
 import { useTaskClock } from "../../state/TaskClockContext";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useCardFactsSelector, useObserveCard, useTaskCardFact } from "../../state/TaskCardFacts";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { AtlasEmptyBoard } from "../atlas/AtlasChrome";
 import { TaskCardStatus, TaskStatusIcon } from "../StatusBadge";
@@ -119,8 +119,8 @@ function GroupSwitch({ group }: { group: ListGroup }) {
 }
 
 function ActiveTime({ task }: { task: SnapshotTaskSummary }) {
-  const { observations, connected } = useDispatchFacts();
-  const active = liveActiveMs(task, connected ? observations.get(task.id) : undefined, useTaskClock());
+  const observation = useDispatchSelector((s) => (s.connected ? s.observations.get(task.id) : undefined));
+  const active = liveActiveMs(task, observation, useTaskClock());
   return active > 0 ? formatDuration(0, active) : formatActiveTime(task.rounds);
 }
 
@@ -177,7 +177,8 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group, filterQuery, onC
   filterQuery: string;
   onClearFilter: () => void;
 }) {
-  const { workerById, factsById, observeCard } = useTaskCardFacts();
+  const workerById = useCardFactsSelector((s) => s.workerById);
+  const observeCard = useObserveCard();
   const filteredTasks = useMemo(() => {
     const term = filterQuery.trim().toLowerCase();
     if (!term) return tasks;
@@ -288,7 +289,6 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group, filterQuery, onC
             key={task.id}
             task={task}
             group={group}
-            facts={factsById.get(task.id)}
             workerById={workerById}
             selected={activeId === task.id}
             observeCard={observeCard}
@@ -303,7 +303,6 @@ function TaskRows({ tasks, selectedTaskId, onSelectTask, group, filterQuery, onC
 const GroupedTaskRow = memo(function GroupedTaskRow({
   task,
   group,
-  facts,
   workerById,
   selected,
   observeCard,
@@ -311,12 +310,12 @@ const GroupedTaskRow = memo(function GroupedTaskRow({
 }: {
   task: SnapshotTaskSummary;
   group: ListGroup;
-  facts: ReturnType<typeof useTaskCardFacts>["factsById"] extends ReadonlyMap<string, infer V> ? V | undefined : never;
   workerById: ReadonlyMap<string, WorkerRecord>;
   selected: boolean;
-  observeCard?: ReturnType<typeof useTaskCardFacts>["observeCard"];
+  observeCard?: ReturnType<typeof useObserveCard>;
   onSelect: (id: string) => void;
 }) {
+  const facts = useTaskCardFact(task.id);
   const tags = facts && facts.updatedAtMs >= task.updatedAtMs
     ? facts.tags.filter(tag => !task.role || tag !== `role:${task.role}`) : null;
   const worker = workerPresentation(task, workerById, null);

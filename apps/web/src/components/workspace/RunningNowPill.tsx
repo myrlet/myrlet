@@ -4,8 +4,8 @@ import type { SnapshotTaskSummary } from "../../api/types";
 import { formatCount, slotLabel, taskStateMeta } from "../../format";
 import { workerLabel } from "../../model/workerPresence";
 import { Popover, type PopoverActions } from "../../shared/ui/Popover";
-import { useDispatchFacts } from "../../state/DispatchContext";
-import { useTaskCardFacts } from "../../state/TaskCardFacts";
+import { useDispatchInspect } from "../../state/DispatchContext";
+import { useCardFactsSelector } from "../../state/TaskCardFacts";
 import { useWorkspaceStore } from "../../state/useWorkspaceStore";
 import { TaskStatusBadge } from "../StatusBadge";
 
@@ -26,8 +26,9 @@ export function RunningNowPill({
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const popover = useRef<PopoverActions>(null);
-  const { inspect } = useDispatchFacts();
-  const { workers, roundsById } = useTaskCardFacts();
+  const inspect = useDispatchInspect();
+  const workers = useCardFactsSelector((s) => s.workers);
+  const roundsById = useCardFactsSelector((s) => s.roundsById);
   const workerMap = new Map(workers.map((w) => [w.workerId, w]));
 
   const active = tasks

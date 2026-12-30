@@ -1,4 +1,4 @@
-import { useDispatchFacts } from "../state/DispatchContext";
+import { useDispatchSelector } from "../state/DispatchContext";
 import { prKey } from "../model/dispatch";
 import { GitPullRequest, Paperclip } from "lucide-react";
 import type { TaskPresentation } from "../model/taskPresentation";
@@ -12,7 +12,7 @@ const numberLabel = (link: ClassifiedLink) => link.shortLabel.replace(/^PR /, ""
 export function CardPullRequests({ links, limit, compactReview }: {
   links: readonly ClassifiedLink[]; limit: number; compactReview?: boolean;
 }) {
-  const { reviews } = useDispatchFacts();
+  const reviews = useDispatchSelector((s) => s.reviews);
   const seen = new Set<string>();
   const prs = links.filter(link => {
     if (link.kind !== "github_pr") return false;
