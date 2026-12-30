@@ -161,6 +161,34 @@ pub(crate) async fn claimed(store: &HubStore, definition: TaskDefinition, key: &
     store.get_task(record.id).await.unwrap()
 }
 
+pub(crate) async fn begin_second_round(store: &HubStore, id: &TaskId, settled_at: i64) {
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            settle_idle(2, 1, settled_at),
+            settled_at,
+        )
+        .await
+        .unwrap();
+    store
+        .report_lifecycle(
+            worker(),
+            id.clone(),
+            report(
+                3,
+                settled_at + 1,
+                LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("req-round-2".into()),
+                },
+            ),
+            settled_at + 1,
+        )
+        .await
+        .unwrap();
+}
+
 pub(crate) fn bundle_request() -> TaskBundleImportRequest {
     serde_json::from_value(serde_json::json!({
         "tasks": [

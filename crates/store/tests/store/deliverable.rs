@@ -815,20 +815,12 @@ fn stage_with_round(
 async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
     let store = HubStore::open_in_memory().unwrap();
     let _ = enrolled(&store).await;
-    let record = submit(
+    let record = claimed(
         &store,
-        "deliverable-provenance",
         manual_definition("deliverable-provenance"),
+        "deliverable-provenance",
     )
     .await;
-    store
-        .claim_task(worker(), claim(&record.id), T0)
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(worker(), record.id.clone(), begin_first(T0), T0)
-        .await
-        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let root = root(&dir);
     let bytes_one = payload();
@@ -870,31 +862,7 @@ async fn deliverable_provenance_is_per_object_and_survives_later_rounds() {
         .unwrap();
 
     // Round 2 updates the current Task Result and adds its own Deliverable entries.
-    store
-        .report_lifecycle(
-            worker(),
-            record.id.clone(),
-            settle_idle(2, 1, T0 + 4),
-            T0 + 4,
-        )
-        .await
-        .unwrap();
-    store
-        .report_lifecycle(
-            worker(),
-            record.id.clone(),
-            report(
-                3,
-                T0 + 5,
-                protocol::LifecycleEvent::Begin {
-                    round_number: 2,
-                    request_id: Some("req-round-2".into()),
-                },
-            ),
-            T0 + 5,
-        )
-        .await
-        .unwrap();
+    begin_second_round(&store, &record.id, T0 + 4).await;
     store
         .record_result(
             worker(),
