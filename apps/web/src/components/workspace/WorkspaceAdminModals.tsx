@@ -32,6 +32,7 @@ function preloadSettingsPanels() {
   void loadSpacesPanel();
   void loadRolesModal();
   void loadPromptsModal();
+  void import("../ResultMarkdown");
   void loadSchedulesModal();
   void loadCapabilitiesPanel();
   void loadAdminAccessPanel();
@@ -204,25 +205,47 @@ export function WorkspaceAdminModals({
             busy={savingPolicy} onRefresh={() => { setPolicyError(null); void hub.refresh(); }}
             error={policyError ?? hub.settingsError}
             description="Applies to new Worker pairings across this Hub. Pairing codes with immediate approval bypass this requirement.">
-            <div className="settings-detail">
+            <div className="settings-detail browser-preferences">
               {!canInspectAdmin || typeof approval !== "boolean" ? (
                 <p role="status">Worker approval policy unavailable.</p>
               ) : (
-                <div className="flex items-center gap-2">
-                  <DropdownMenu label="Change Worker approval" align="start" trigger={
-                    <Button disabled={policyDisabled}>
-                      {approval ? "Admin approval required" : "Automatic approval"}
-                      <ChevronDown size={14} aria-hidden />
-                    </Button>
-                  }>
-                    <MenuCheckbox className="settings-menu-item" checked={approval} disabled={policyDisabled}
-                      onCheckedChange={checked => void changePolicy(checked)}>
-                      <Check size={14} aria-hidden className={approval ? undefined : "invisible"} />
-                      Require Worker approval
-                    </MenuCheckbox>
-                  </DropdownMenu>
-                  {savingPolicy && <span role="status">Saving policy…</span>}
-                </div>
+                <>
+                  <div className="preference-row">
+                    <div className="preference-copy">
+                      <strong>Default enrollment policy</strong>
+                      <span className="preference-desc">
+                        {approval
+                          ? "New Workers stay pending until an Admin approves them in Manage workers."
+                          : "New Workers join immediately with a valid enrollment code."}
+                      </span>
+                    </div>
+                    <div className="preference-control">
+                      <DropdownMenu label="Change Worker approval" align="start" trigger={
+                        <Button disabled={policyDisabled}>
+                          {approval ? "Admin approval required" : "Automatic approval"}
+                          <ChevronDown size={14} aria-hidden />
+                        </Button>
+                      }>
+                        <MenuCheckbox className="settings-menu-item" checked={approval} disabled={policyDisabled}
+                          onCheckedChange={checked => void changePolicy(checked)}>
+                          <Check size={14} aria-hidden className={approval ? undefined : "invisible"} />
+                          Require Worker approval
+                        </MenuCheckbox>
+                      </DropdownMenu>
+                      {savingPolicy && <span role="status">Saving policy…</span>}
+                    </div>
+                  </div>
+                  <div className="policy-summary-grid" aria-label="Approval modes">
+                    <div className="policy-summary-item" data-active={approval ? "true" : undefined}>
+                      <strong>Admin approval required</strong>
+                      <p>Paired Workers remain quarantined until explicitly approved by an Admin.</p>
+                    </div>
+                    <div className="policy-summary-item" data-active={!approval ? "true" : undefined}>
+                      <strong>Automatic approval</strong>
+                      <p>Any Worker presenting a valid enrollment code can claim Tasks right away.</p>
+                    </div>
+                  </div>
+                </>
               )}
             </div>
           </SettingsDialog>
