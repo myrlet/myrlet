@@ -119,9 +119,9 @@ async fn stall_download(hub: &Hub, path: &str) -> tokio::net::TcpStream {
     stream
 }
 
-async fn wait_for_download_permits(hub: &Hub, expected: usize) {
+async fn wait_for_transfer_permits(hub: &Hub, expected: usize) {
     tokio::time::timeout(Duration::from_secs(5), async {
-        while hub.state().download_permits.available_permits() != expected {
+        while hub.state().transfer_permits.available_permits() != expected {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
@@ -129,13 +129,13 @@ async fn wait_for_download_permits(hub: &Hub, expected: usize) {
     .unwrap_or_else(|_| {
         panic!(
             "download permits stayed at {}, expected {expected}",
-            hub.state().download_permits.available_permits()
+            hub.state().transfer_permits.available_permits()
         )
     });
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stalled_download_bodies_hold_only_the_download_pool() {
+async fn stalled_download_bodies_hold_only_the_transfer_pool() {
     let hub = common::start().await;
     let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
     let task_id = hub
@@ -174,12 +174,12 @@ async fn stalled_download_bodies_hold_only_the_download_pool() {
     let mut stalled = Vec::new();
     for (index, path) in paths.into_iter().enumerate() {
         stalled.push(stall_download(&hub, path).await);
-        wait_for_download_permits(&hub, 3 - index).await;
+        wait_for_transfer_permits(&hub, 3 - index).await;
     }
     assert_eq!(
-        hub.state().download_permits.available_permits(),
+        hub.state().transfer_permits.available_permits(),
         0,
-        "both artifact and archive streams share the fixed download pool"
+        "both artifact and archive streams share the fixed transfer pool"
     );
     assert_eq!(
         hub.state().command_permits.available_permits(),
@@ -189,19 +189,17 @@ async fn stalled_download_bodies_hold_only_the_download_pool() {
 
     let (status, task) = hub.get_admin(&format!("/v1/tasks/{task_id}")).await;
     assert_eq!(status, 200, "ordinary commands stay available: {task}");
-    assert_eq!(
+    let upload = || {
         upload_artifact(
             &hub,
             &credential,
             &connection,
             &task_id,
-            "art_while_saturated",
+            "art_retry",
             b"small",
         )
-        .await,
-        200,
-        "uploads use a pool independent of downloads"
-    );
+    };
+    assert_eq!(upload().await, 503, "stalled downloads also bound uploads");
 
     let refused = reqwest::Client::new()
         .get(format!("{}{artifact_path}", hub.base))
@@ -216,10 +214,11 @@ async fn stalled_download_bodies_hold_only_the_download_pool() {
     );
 
     drop(stalled);
-    wait_for_download_permits(&hub, 4).await;
+    wait_for_transfer_permits(&hub, 4).await;
+    assert_eq!(upload().await, 200, "retry after transfers drain");
     let downloaded = reqwest::Client::new()
         .get(format!(
-            "{}/v1/tasks/{task_id}/deliverable/artifacts/art_while_saturated",
+            "{}/v1/tasks/{task_id}/deliverable/artifacts/art_retry",
             hub.base
         ))
         .bearer_auth(ADMIN)

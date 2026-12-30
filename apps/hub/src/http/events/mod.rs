@@ -70,7 +70,7 @@ pub async fn events(
         ));
     }
     let query = query::events(query)?;
-    let stream_permit = super::acquire_ingress_permit(&state, &state.live_stream_permits)?;
+    let stream_permit = super::acquire_ingress_permit(&state, &state.stream_permits)?;
     let credential = match caller {
         auth::Caller::Api(api) => StreamAuth::Admin(api.credential),
         auth::Caller::Worker { worker_id, .. } => StreamAuth::Worker {

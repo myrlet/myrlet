@@ -48,10 +48,7 @@ pub(crate) async fn control_task(
     task_id: protocol::TaskId,
     request: TaskControlRequest,
 ) -> Result<TaskControlReply, ApiError> {
-    // The shared command permit covers only validation and the short Store read. The
-    // Worker relay below is admitted by its own fixed pool instead of retaining a
-    // command permit for up to the full control-reply timeout.
-    let (payload, target) = run_bounded(state.clone(), async {
+    run_bounded(state.clone(), async {
         request.validate().map_err(invalid_request)?;
         let target = state
             .store
@@ -62,17 +59,9 @@ pub(crate) async fn control_task(
         }
         let payload = request.into_payload(task_id);
         let target = route_target(&target, payload.operation);
-        Ok::<_, ApiError>((payload, target))
+        Ok(answer(state, payload, target).await)
     })
-    .await?;
-    let _relay_permit = match &target {
-        Target::Relay(_) => Some(super::acquire_ingress_permit(
-            state,
-            &state.control_relay_permits,
-        )?),
-        Target::Local(_) => None,
-    };
-    Ok(answer(state, payload, target).await)
+    .await
 }
 
 /// A malformed control request is `400 InvalidInput`, naming the offending field.

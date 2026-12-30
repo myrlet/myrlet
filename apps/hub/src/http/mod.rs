@@ -225,7 +225,7 @@ async fn read_page(
     state: &HubState,
     read: impl Future<Output = Result<Response, ApiError>>,
 ) -> Result<Response, ApiError> {
-    let permit = acquire_ingress_permit(state, &state.read_permits)?;
+    let permit = acquire_ingress_permit(state, &state.command_permits)?;
     let response = prepare_response(state, read).await?;
     Ok(response_with_permit(response, permit))
 }
@@ -299,7 +299,7 @@ pub(crate) struct Download {
 /// Run one large download under its own concurrency permit and the request timeout.
 ///
 /// Archive and Artifact downloads may verify up to the fixed 128 MiB bounds, so they use the
-/// smaller download pool instead of occupying the general command pool. The 30 s bound covers
+/// shared transfer pool instead of occupying the general command pool. The 30 s bound covers
 /// **response preparation** (the Store load plus decompression, hashing, and file reads); it
 /// does not cover streaming the prepared body, which is bounded by holding the
 /// permit for the body's lifetime (see [`download_response`]).
@@ -316,24 +316,10 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    run_download_with_limit(state, Duration::from_millis(REQUEST_TIMEOUT_MS), download).await
+    run_transfer_with_limit(state, Duration::from_millis(REQUEST_TIMEOUT_MS), download).await
 }
 
-/// [`run_download`] with an explicit preparation bound, so tests need not wait 30 s.
-pub(crate) async fn run_download_with_limit<T, F>(
-    state: HubState,
-    timeout: Duration,
-    download: F,
-) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
-where
-    T: Send + 'static,
-    F: Future<Output = Result<T, ApiError>> + Send + 'static,
-{
-    let permits = state.download_permits.clone();
-    run_transfer_with_limit(state, permits, timeout, download).await
-}
-
-/// Run one binary upload under its dedicated concurrency permit and the upload timeout.
+/// Run one binary upload under a transfer permit and the upload timeout.
 pub(crate) async fn run_upload<T, F>(
     state: HubState,
     upload: F,
@@ -342,13 +328,11 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    let permits = state.upload_permits.clone();
-    run_transfer_with_limit(state, permits, protocol::UPLOAD_TIMEOUT, upload).await
+    run_transfer_with_limit(state, protocol::UPLOAD_TIMEOUT, upload).await
 }
 
 async fn run_transfer_with_limit<T, F>(
     state: HubState,
-    permits: std::sync::Arc<tokio::sync::Semaphore>,
     timeout: Duration,
     transfer: F,
 ) -> Result<(T, tokio::sync::OwnedSemaphorePermit), ApiError>
@@ -356,7 +340,7 @@ where
     T: Send + 'static,
     F: Future<Output = Result<T, ApiError>> + Send + 'static,
 {
-    let permit = acquire_ingress_permit(&state, &permits)?;
+    let permit = acquire_ingress_permit(&state, &state.transfer_permits)?;
     // The task owns the permit. Dropping the JoinHandle on timeout does not stop the task,
     // so a still-running blocking read continues to hold capacity until it exits.
     let task = tokio::spawn(async move {

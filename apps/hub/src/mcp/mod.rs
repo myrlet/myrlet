@@ -227,10 +227,10 @@ pub(crate) async fn handle_message(
             }
         };
         let response = if has_own_command_admission(&entry) {
-            handle_single(state, headers, caller, effective, entry).await?
+            handle_single(state, headers, caller, effective, entry).await
         } else {
             run_bounded(state.clone(), async {
-                handle_single(state, headers, caller, effective, entry).await
+                Ok(handle_single(state, headers, caller, effective, entry).await)
             })
             .await?
         };
@@ -241,11 +241,9 @@ pub(crate) async fn handle_message(
     Ok(responses.finish())
 }
 
-/// Long-poll, live-control, detached-relay, and event-verification paths own their short
-/// command-permit borrows.
+/// Watches, live controls and detached relays acquire their own permits.
 fn has_own_command_admission(entry: &Value) -> bool {
     match entry.get("method").and_then(Value::as_str) {
-        Some("events/subscribe") => true,
         Some("tools/call") => entry
             .pointer("/params/name")
             .and_then(Value::as_str)
@@ -270,37 +268,35 @@ async fn handle_single(
     caller: &McpCaller,
     mode: McpMode,
     message: Value,
-) -> Result<Option<Value>, ApiError> {
+) -> Option<Value> {
     let object = match message.as_object() {
         Some(object) => object,
         None => {
-            return Ok(Some(error_response(Value::Null, -32600, "Invalid Request")));
+            return Some(error_response(Value::Null, -32600, "Invalid Request"));
         }
     };
     let id = match message_id(object) {
         Ok(id) => id,
-        Err(_) => return Ok(Some(error_response(Value::Null, -32600, "Invalid Request"))),
+        Err(_) => return Some(error_response(Value::Null, -32600, "Invalid Request")),
     };
     if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return Ok(Some(error_response(
+        return Some(error_response(
             id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request",
-        )));
+        ));
     }
     let Some(method) = object.get("method").and_then(Value::as_str) else {
-        return Ok(Some(error_response(
+        return Some(error_response(
             id.unwrap_or(Value::Null),
             -32600,
             "Invalid Request",
-        )));
+        ));
     };
     let params = object.get("params");
-    let Some(id) = id else {
-        // Notifications never receive a JSON-RPC response.
-        return Ok(None);
-    };
-    let response = match method {
+    // Notifications never receive a JSON-RPC response.
+    let id = id?;
+    match method {
         "initialize" => match initialize(params, caller.is_worker()) {
             Ok(result) => Some(success_response(id, result)),
             Err((code, message)) => Some(error_response(id, code, message)),
@@ -319,11 +315,10 @@ async fn handle_single(
         )),
         "tools/call" => Some(tool_call(state, caller, mode, id, params).await),
         "events/list" | "events/subscribe" | "events/unsubscribe" => {
-            Some(events::handle(state, headers, caller, mode, id, method, params).await?)
+            Some(events::handle(state, headers, caller, mode, id, method, params).await)
         }
         _ => Some(error_response(id, -32601, "Method not found")),
-    };
-    Ok(response)
+    }
 }
 
 fn initialize(params: Option<&Value>, worker: bool) -> Result<Value, (i64, String)> {

@@ -296,19 +296,14 @@ pub async fn test_webhook(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     require_admin(&state, &headers).await?;
-    // Command admission covers only validation and the Store/static lookup. The outbound
-    // attempt uses its own small pool so slow receivers cannot retain shared ingress slots.
-    let lookup_state = state.clone();
-    let webhook = run_bounded(state.clone(), async move {
+    run_command_response(&state, async {
         let id = ids::webhook_id(id)?;
-        lookup_state
+        let response = state
             .webhooks
-            .test_target(&id)
+            .test(&id)
             .await?
-            .ok_or_else(ApiError::not_found)
+            .ok_or_else(ApiError::not_found)?;
+        Ok(Json(response).into_response())
     })
-    .await?;
-    let _test_permit = super::acquire_ingress_permit(&state, &state.webhook_test_permits)?;
-    let response = state.webhooks.send_test(webhook).await?;
-    Ok(Json(response).into_response())
+    .await
 }

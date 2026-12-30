@@ -325,10 +325,7 @@ impl Webhooks {
     }
 
     /// Resolve one explicit connectivity-test target without performing outbound I/O.
-    pub(crate) async fn test_target(
-        &self,
-        webhook_id: &str,
-    ) -> Result<Option<Webhook>, store::StoreError> {
+    async fn test_target(&self, webhook_id: &str) -> Result<Option<Webhook>, store::StoreError> {
         match self
             .webhooks
             .iter()
@@ -356,10 +353,7 @@ impl Webhooks {
     /// Synchronously send one `webhook.test` event to an already-resolved target, with no
     /// queue and no retries. The configured secret signs the exact body when present, and a
     /// configured bearer token adds `Authorization: Bearer <token>`.
-    pub(crate) async fn send_test(
-        &self,
-        webhook: Webhook,
-    ) -> Result<WebhookTestResponse, store::StoreError> {
+    async fn send_test(&self, webhook: Webhook) -> Result<WebhookTestResponse, store::StoreError> {
         let event_id = format!("evt_{}", Uuid::new_v4().simple());
         let timestamp_ms = protocol::now_ms();
         let timestamp = protocol::format_rfc3339_utc(timestamp_ms);
@@ -401,10 +395,7 @@ impl Webhooks {
         Ok(response)
     }
 
-    /// Synchronously resolve and test one webhook. Used by direct dispatcher tests; Hub
-    /// HTTP calls split target lookup from outbound I/O so command permits are released
-    /// before the network attempt.
-    #[cfg(test)]
+    /// Resolve and test one webhook outside the background delivery queue.
     pub(crate) async fn test(
         &self,
         webhook_id: &str,

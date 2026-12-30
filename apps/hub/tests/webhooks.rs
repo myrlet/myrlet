@@ -752,7 +752,7 @@ async fn admin_webhook_test_and_delivery_receipts_routes() {
 }
 
 #[tokio::test]
-async fn explicit_webhook_tests_release_command_permits_and_use_their_own_pool() {
+async fn explicit_webhook_tests_hold_a_command_permit_through_outbound_io() {
     let (base, mut seen, release) = start_blocking_mock().await;
     let hub = start().await;
     let created = hub
@@ -772,7 +772,6 @@ async fn explicit_webhook_tests_release_command_permits_and_use_their_own_pool()
     assert_eq!(created.0, 201, "{}", created.1);
 
     let command_capacity = hub.state().command_permits.available_permits();
-    let test_capacity = hub.state().webhook_test_permits.available_permits();
     let url = format!("{}/v1/webhooks/ops/test", hub.base);
     let first = tokio::spawn(async move {
         let response = reqwest::Client::new()
@@ -793,40 +792,16 @@ async fn explicit_webhook_tests_release_command_permits_and_use_their_own_pool()
     );
     assert_eq!(
         hub.state().command_permits.available_permits(),
-        command_capacity,
-        "webhook target I/O must not retain a command permit"
-    );
-    assert_eq!(
-        hub.state().webhook_test_permits.available_permits(),
-        test_capacity - 1
+        command_capacity - 1
     );
 
-    let held = hub
-        .state()
-        .webhook_test_permits
-        .clone()
-        .try_acquire_many_owned((test_capacity - 1) as u32)
-        .unwrap();
-    let saturated = tokio::time::timeout(
-        Duration::from_secs(2),
-        hub.post_admin("/v1/webhooks/ops/test", None, None),
-    )
-    .await
-    .expect("a saturated webhook test pool must fail immediately");
-    assert_eq!(saturated.0, 503, "{}", saturated.1);
-    assert_eq!(
-        hub.state().command_permits.available_permits(),
-        command_capacity
-    );
-
-    drop(held);
     release.send(()).unwrap();
     let (status, body) = first.await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["statusCode"], 200);
     assert_eq!(
-        hub.state().webhook_test_permits.available_permits(),
-        test_capacity
+        hub.state().command_permits.available_permits(),
+        command_capacity
     );
     assert_quiet(&mut seen).await;
 }

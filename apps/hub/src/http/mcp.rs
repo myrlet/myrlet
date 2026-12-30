@@ -107,7 +107,7 @@ pub async fn get_mcp(State(state): State<HubState>, headers: HeaderMap) -> Respo
         )
         .into_response();
     };
-    let stream_permit = match super::acquire_ingress_permit(&state, &state.live_stream_permits) {
+    let stream_permit = match super::acquire_ingress_permit(&state, &state.stream_permits) {
         Ok(permit) => permit,
         Err(error) => return error.into_response(),
     };

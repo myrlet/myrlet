@@ -23,7 +23,7 @@ fn handshake_status(error: WsError) -> u16 {
 async fn wait_for_available_permits(hub: &Hub, expected: usize) {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if hub.state().wss_permits.available_permits() == expected {
+            if hub.state().stream_permits.available_permits() == expected {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -37,9 +37,9 @@ async fn wait_for_available_permits(hub: &Hub, expected: usize) {
 async fn active_wss_upgrades_are_capped_after_auth_and_release_their_permit() {
     let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
-    let initial = hub.state().wss_permits.available_permits();
+    let initial = hub.state().stream_permits.available_permits();
     let mut held = Vec::new();
-    while let Ok(permit) = hub.state().wss_permits.clone().try_acquire_owned() {
+    while let Ok(permit) = hub.state().stream_permits.clone().try_acquire_owned() {
         held.push(permit);
     }
     assert_eq!(held.len(), initial);
@@ -58,7 +58,7 @@ async fn active_wss_upgrades_are_capped_after_auth_and_release_their_permit() {
         handshake_status(*hub.connect_with(&credential).await.unwrap_err()),
         503
     );
-    assert_eq!(hub.state().wss_permits.available_permits(), 0);
+    assert_eq!(hub.state().stream_permits.available_permits(), 0);
 
     // A failed post-upgrade handshake drops its permit with the upgrade task.
     drop(held.pop().expect("one held permit"));
@@ -95,7 +95,7 @@ async fn active_wss_upgrades_are_capped_after_auth_and_release_their_permit() {
 
     // A normal session holds the final permit and releases it on disconnect.
     let (socket, _connection) = hub.connect(&worker_id, &credential).await;
-    assert_eq!(hub.state().wss_permits.available_permits(), 0);
+    assert_eq!(hub.state().stream_permits.available_permits(), 0);
     drop(socket);
     wait_for_available_permits(&hub, 1).await;
     assert_eq!(held.len(), initial - 1);
@@ -124,7 +124,7 @@ async fn send_hello(hub: &Hub, worker_id: &str, credential: &str, retained: Vec<
 async fn retained_task_ids_are_capped_before_store_admission() {
     let hub = start().await;
     let (worker_id, credential) = hub.pair().await;
-    let initial = hub.state().wss_permits.available_permits();
+    let initial = hub.state().stream_permits.available_permits();
     let retained = vec!["0000000000000000".to_string(); MAX_RETAINED_TASK_IDS + 1];
     let mut socket = send_hello(&hub, &worker_id, &credential, retained).await;
 
@@ -145,7 +145,7 @@ async fn retained_task_ids_are_capped_before_store_admission() {
         close.reason.to_string(),
         "worker.hello retainedTaskIds exceeds the maximum"
     );
-    assert_eq!(hub.state().wss_permits.available_permits(), initial);
+    assert_eq!(hub.state().stream_permits.available_permits(), initial);
     let (status, worker) = hub.get_admin(&format!("/v1/workers/{worker_id}")).await;
     assert_eq!(status, 200);
     assert_eq!(worker["worker"]["online"], false);

@@ -1,9 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-
-use axum::body::Bytes;
-use axum::response::{IntoResponse, Response};
 
 #[tokio::test]
 async fn watch_attention_ends_promptly_when_the_hub_shuts_down() {
@@ -758,183 +754,51 @@ async fn watch_attention_returns_continuation_at_budget_and_resumes_in_order() {
     }
 }
 
-struct StallCallbackState {
-    hits: AtomicUsize,
-    release: tokio::sync::watch::Sender<bool>,
-}
-
-struct StallCallback {
-    url: String,
-    state: Arc<StallCallbackState>,
-}
-
-impl StallCallback {
-    async fn start() -> Self {
-        let (release, _) = tokio::sync::watch::channel(false);
-        let state = Arc::new(StallCallbackState {
-            hits: AtomicUsize::new(0),
-            release,
-        });
-        let app = Router::new()
-            .fallback(stall_callback)
-            .with_state(Arc::clone(&state));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        Self {
-            url: format!("http://{address}/callback"),
-            state,
-        }
-    }
-
-    fn url_path(&self, path: &str) -> String {
-        format!("{}/{path}", self.url)
-    }
-}
-
-async fn stall_callback(State(state): State<Arc<StallCallbackState>>, body: Bytes) -> Response {
-    state.hits.fetch_add(1, Ordering::SeqCst);
-    let mut release = state.release.subscribe();
-    let _ = release.wait_for(|released| *released).await;
-    let challenge = serde_json::from_slice::<Value>(&body)
-        .ok()
-        .and_then(|value| {
-            value
-                .get("challenge")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
-        .expect("verification challenge");
-    Json(json!({ "challenge": challenge })).into_response()
-}
-
-async fn start_mcp_with_local_callbacks(config: hub::McpConfig, attempt_timeout: Duration) -> Hub {
-    crate::common::start_with_config_and_state(
-        move |config_ref| config_ref.mcp = config,
-        move |state| state.use_local_mcp_event_callbacks_for_test(attempt_timeout),
-    )
-    .await
-}
-
 #[tokio::test]
-async fn stalled_event_subscribe_verification_uses_dedicated_capacity() {
-    let mock = StallCallback::start().await;
-    let hub =
-        start_mcp_with_local_callbacks(admin_only(McpMode::ReadOnly), Duration::from_secs(5)).await;
-    let command_capacity = hub.state().command_permits.available_permits();
-    let verification_capacity = hub.state().event_verification_permits.available_permits();
-    assert!(verification_capacity > 0);
-    assert!(verification_capacity < command_capacity);
-
-    let mut requests = tokio::task::JoinSet::new();
-    for index in 0..verification_capacity + 1 {
-        let base = hub.base.clone();
-        let callback_url = mock.url_path(&format!("stalled-{index}"));
-        let secret = format!(
-            "whsec_{}",
-            base64::engine::general_purpose::STANDARD.encode([(index + 1) as u8; 32])
-        );
-        requests.spawn(async move {
-            let response = reqwest::Client::new()
-                .post(format!("{base}/mcp"))
-                .bearer_auth(ADMIN)
-                .json(&rpc(
-                    1,
-                    "events/subscribe",
-                    Some(json!({
-                        "name": "inbox.attention_required",
-                        "arguments": {"space_id": "general"},
-                        "delivery": {
-                            "mode": "webhook",
-                            "url": callback_url,
-                            "secret": secret,
-                        },
-                    })),
-                ))
-                .send()
-                .await
-                .unwrap();
-            let status = response.status().as_u16();
-            let body: Value = response.json().await.unwrap();
-            (index, status, body)
-        });
-    }
-
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while mock.state.hits.load(Ordering::SeqCst) < verification_capacity {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+async fn callback_verification_holds_the_last_command_permit() {
+    let hub = crate::common::start_with_config_and_state(
+        |config| config.mcp = admin_only(McpMode::ReadOnly),
+        |state| state.use_local_mcp_event_callbacks_for_test(Duration::from_secs(5)),
+    )
+    .await;
+    let permits = &hub.state().command_permits;
+    let _held = permits
+        .try_acquire_many((permits.available_permits() - 1) as u32)
+        .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let app = Router::new().fallback({
+        let started = started.clone();
+        let release = release.clone();
+        move |Json(body): Json<Value>| async move {
+            started.notify_one();
+            release.notified().await;
+            Json(json!({"challenge": body["challenge"]}))
         }
-    })
-    .await
-    .expect("all admitted verification callbacks must reach the stalled receiver");
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
-    let (overflow_index, overflow_status, overflow_body) =
-        tokio::time::timeout(Duration::from_secs(2), requests.join_next())
+    let params = json!({
+        "name": "inbox.attention_required",
+        "arguments": {"space_id": "general"},
+        "delivery": {
+            "mode": "webhook",
+            "url": format!("http://{address}/callback"),
+            "secret": format!("whsec_{}", base64::engine::general_purpose::STANDARD.encode([1; 32])),
+        },
+    });
+    let subscribe = post_rpc(&hub, ADMIN, 1, "events/subscribe", Some(params));
+    let observe = async {
+        tokio::time::timeout(Duration::from_secs(3), started.notified())
             .await
-            .expect("an overflow subscribe must fail without waiting for callback capacity")
-            .expect("overflow subscribe task present")
-            .expect("overflow subscribe task completes");
-    assert_eq!(overflow_status, 200, "overflow {overflow_index}");
-    assert_eq!(
-        overflow_body["error"]["code"],
-        protocol::EVENT_ERROR_RESOURCE_EXHAUSTED,
-        "overflow {overflow_index}: {overflow_body}"
-    );
-    assert_eq!(
-        overflow_body["error"]["data"]["limit"],
-        "event_verifications"
-    );
-    assert_eq!(
-        overflow_body["error"]["data"]["max"],
-        verification_capacity as u64
-    );
-    assert_eq!(
-        mock.state.hits.load(Ordering::SeqCst),
-        verification_capacity,
-        "an overflow request must not reach the callback"
-    );
-    assert_eq!(
-        hub.state().command_permits.available_permits(),
-        command_capacity,
-        "stalled verification must not retain command permits"
-    );
-    assert_eq!(
-        hub.state().event_verification_permits.available_permits(),
-        0
-    );
-    let listed = post_rpc(&hub, ADMIN, 2, "tools/list", None).await;
-    listed.assert_status(200);
-    assert!(listed.body.get("error").is_none(), "{}", listed.body);
-
-    mock.state.release.send_replace(true);
-    let mut succeeded = 0;
-    while let Some(completed) = tokio::time::timeout(Duration::from_secs(5), requests.join_next())
-        .await
-        .expect("admitted subscribes must finish after callback release")
-    {
-        let (index, status, body) = completed.expect("subscribe task completes");
-        assert_eq!(status, 200, "subscribe {index}: {body}");
-        assert!(body.get("error").is_none(), "subscribe {index}: {body}");
-        assert!(body["result"]["id"].is_string(), "{body}");
-        succeeded += 1;
-    }
-    assert_eq!(succeeded, verification_capacity);
-    assert_eq!(
-        hub.store()
-            .list_mcp_event_subscriptions()
-            .await
-            .unwrap()
-            .len(),
-        verification_capacity
-    );
-    assert_eq!(
-        hub.state().command_permits.available_permits(),
-        command_capacity
-    );
-    assert_eq!(
-        hub.state().event_verification_permits.available_permits(),
-        verification_capacity
-    );
+            .unwrap();
+        assert_eq!(permits.available_permits(), 0);
+        release.notify_one();
+    };
+    let (reply, ()) = tokio::join!(subscribe, observe);
+    reply.assert_status(200);
+    assert!(reply.body["result"]["id"].is_string(), "{}", reply.body);
+    assert_eq!(permits.available_permits(), 1);
 }

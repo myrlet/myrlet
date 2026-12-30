@@ -164,15 +164,13 @@ pub(crate) async fn create_space_message(
     })
     .await
     .map_err(|_| ApiError::request_timeout())??;
-    drop(permit);
     let plan = match preflight {
         store::chat::SpaceMessagePreparation::Replay(message) => return Ok(message),
         store::chat::SpaceMessagePreparation::Ready(plan) => plan,
     };
-    let relay_permit = super::acquire_ingress_permit(state, &state.chat_relay_permits)?;
     let task_state = state.clone();
     let task = tokio::spawn(async move {
-        let _relay_permit = relay_permit;
+        let _permit = permit;
         let _key_gate = key_gate;
         let provenance = provenance_header(&plan.sender)?;
         let mut deliveries = Vec::with_capacity(plan.resolutions.len());

@@ -147,9 +147,9 @@ store or replay API. Receivers that require completeness must reconcile against 
 webhook using the same Standard Webhooks body, headers, optional `Authorization: Bearer`
 header, optional custom static headers, optional `webhook-signature`, 10 s timeout, and
 transport policy. It is allowed for a disabled entry, makes exactly one attempt with no
-retries, and bypasses the background queue and in-flight budget. Target validation and
-static/SQLite lookup release the shared command permit before the outbound attempt, which
-holds one permit from a dedicated fixed pool of four; a saturated pool returns `503`. Passing `--test` to
+retries, and bypasses the background queue and in-flight budget. One shared command permit
+covers target validation, static/SQLite lookup and the outbound attempt. A saturated
+[command pool](storage.md#fixed-constants) returns `503`. Passing `--test` to
 `myrlet create webhook:<id>` runs this connectivity test immediately after creation and prints
 both the created webhook record and the test result in one step.
 
