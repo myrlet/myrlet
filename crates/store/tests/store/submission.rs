@@ -755,6 +755,41 @@ async fn bundle_import_rejects_resolved_dependency_cycles_and_duplicates() {
     );
 }
 
+#[tokio::test]
+async fn bundle_import_rejects_a_three_task_handle_cycle_without_writing() {
+    let store = HubStore::open_in_memory().unwrap();
+    let cyclic: TaskBundleImportRequest = serde_json::from_value(serde_json::json!({
+        "tasks": [
+            { "clientRef": "a", "handle": "a", "title": "A", "prompt": "p",
+              "dependencies": [{"taskId": "@c"}] },
+            { "clientRef": "b", "handle": "b", "title": "B", "prompt": "p",
+              "dependencies": [{"taskId": "@a"}] },
+            { "clientRef": "c", "handle": "c", "title": "C", "prompt": "p",
+              "dependencies": [{"taskId": "@b"}] }
+        ]
+    }))
+    .unwrap();
+    assert_eq!(
+        cyclic.validate(),
+        Ok(()),
+        "handles resolve inside the Hub transaction, after protocol validation"
+    );
+    let error = store
+        .import_bundle(
+            "handle-cycle-three".into(),
+            cyclic,
+            Coordinator::admin(),
+            T0,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::InvalidInput(_)), "{error}");
+    assert_eq!(
+        store.list_tasks(list_limit(100)).await.unwrap().total_tasks,
+        0
+    );
+}
+
 /// Task priority lives in its dedicated `tasks.priority` column (numeric rank), round-trips
 /// into records, summaries and queued definitions, and is editable while unclaimed.
 #[tokio::test]
