@@ -18,9 +18,9 @@ use crate::event_stream::EventBroadcaster;
 
 use crate::chat_rate::ChatRateLimiter;
 use crate::config::{
-    HubConfig, MAX_CONCURRENT_LIVE_STREAMS, MAX_CONCURRENT_MCP_WATCHES, MAX_CONCURRENT_RELAYS,
-    MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_WEBHOOK_TESTS, MAX_CONCURRENT_WEB_LOGINS,
-    MAX_CONCURRENT_WSS_CONNECTIONS,
+    HubConfig, MAX_CONCURRENT_EVENT_VERIFICATIONS, MAX_CONCURRENT_LIVE_STREAMS,
+    MAX_CONCURRENT_MCP_WATCHES, MAX_CONCURRENT_RELAYS, MAX_CONCURRENT_REQUESTS,
+    MAX_CONCURRENT_WEBHOOK_TESTS, MAX_CONCURRENT_WEB_LOGINS, MAX_CONCURRENT_WSS_CONNECTIONS,
 };
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
@@ -88,6 +88,8 @@ pub struct HubState {
     pub wss_permits: Arc<Semaphore>,
     /// Bounds long-poll Remote MCP attention watches independent of command permits.
     pub(crate) watch_permits: Arc<Semaphore>,
+    /// Bounds outbound DNS/HTTPS verification for Remote MCP Events subscriptions.
+    pub event_verification_permits: Arc<Semaphore>,
     #[cfg(test)]
     pub(crate) response_test_gate: Arc<Semaphore>,
     /// Bounds how many large download responses can be buffered at once.
@@ -153,6 +155,9 @@ impl HubState {
             live_stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_STREAMS)),
             wss_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WSS_CONNECTIONS)),
             watch_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_MCP_WATCHES)),
+            event_verification_permits: Arc::new(Semaphore::new(
+                MAX_CONCURRENT_EVENT_VERIFICATIONS,
+            )),
             #[cfg(test)]
             response_test_gate: Arc::new(Semaphore::new(1)),
             download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
@@ -172,6 +177,11 @@ impl HubState {
             live_presence: Arc::default(),
             metrics: Arc::default(),
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn use_local_mcp_event_callbacks_for_test(&mut self, attempt_timeout: std::time::Duration) {
+        self.mcp_events = Arc::new(crate::mcp::events::McpEvents::for_test(attempt_timeout));
     }
 }
 

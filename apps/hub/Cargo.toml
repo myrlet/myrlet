@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+test-support = []
+
 [[bin]]
 name = "hub"
 path = "src/main.rs"
@@ -35,6 +38,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+hub = { path = ".", features = ["test-support"] }
 libc.workspace = true
 tar.workspace = true
 tower.workspace = true

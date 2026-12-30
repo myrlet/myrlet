@@ -673,6 +673,7 @@ dependencies = [
  "futures",
  "hmac",
  "http-transport",
+ "hub",
  "libc",
  "protocol",
  "reqwest",

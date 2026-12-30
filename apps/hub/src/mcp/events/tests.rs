@@ -330,6 +330,7 @@ async fn call(test: &TestState, caller: &McpCaller, method: &str, params: Value)
         Some(&params),
     )
     .await
+    .expect("events RPC")
 }
 
 async fn pair_worker(store: &HubStore, worker_id: &str) -> (WorkerId, String) {
