@@ -241,7 +241,7 @@ pub(crate) async fn handle_message(
     Ok(responses.finish())
 }
 
-/// Long-poll and detached-relay tools own their short command-permit borrows.
+/// Long-poll, live-control, and detached-relay tools own their short command-permit borrows.
 fn has_own_command_admission(entry: &Value) -> bool {
     entry.get("method").and_then(Value::as_str) == Some("tools/call")
         && entry
@@ -251,7 +251,11 @@ fn has_own_command_admission(entry: &Value) -> bool {
             .is_some_and(|tool| {
                 matches!(
                     tool,
-                    McpTool::WatchAttention | McpTool::AnswerMessage | McpTool::ChatPost
+                    McpTool::AppendTask
+                        | McpTool::CloseTask
+                        | McpTool::WatchAttention
+                        | McpTool::AnswerMessage
+                        | McpTool::ChatPost
                 )
             })
 }

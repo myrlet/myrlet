@@ -323,25 +323,18 @@ impl Webhooks {
         true
     }
 
-    /// Synchronously send one `webhook.test` event to the named configured webhook, with
-    /// no queue and no retries. Returns `Ok(None)` when the id is not configured; an
-    /// unreadable dynamic secret returns an explicit error rather than masquerading as a
-    /// missing webhook.
-    ///
-    /// The configured secret signs the exact body when present, and a configured bearer
-    /// token adds `Authorization: Bearer <token>`. A disabled entry is still explicitly
-    /// testable.
-    pub(crate) async fn test(
+    /// Resolve one explicit connectivity-test target without performing outbound I/O.
+    pub(crate) async fn test_target(
         &self,
         webhook_id: &str,
-    ) -> Result<Option<WebhookTestResponse>, store::StoreError> {
-        let webhook = match self
+    ) -> Result<Option<Webhook>, store::StoreError> {
+        match self
             .webhooks
             .iter()
             .find(|webhook| webhook.id == webhook_id)
             .cloned()
         {
-            Some(webhook) => webhook,
+            Some(webhook) => Ok(Some(webhook)),
             None => {
                 let Some(stored) = self
                     .store
@@ -350,13 +343,22 @@ impl Webhooks {
                 else {
                     return Ok(None);
                 };
-                dynamic_webhook(stored).ok_or_else(|| {
+                Ok(Some(dynamic_webhook(stored).ok_or_else(|| {
                     store::StoreError::internal(
                         "dynamic webhook secret material could not be opened",
                     )
-                })?
+                })?))
             }
-        };
+        }
+    }
+
+    /// Synchronously send one `webhook.test` event to an already-resolved target, with no
+    /// queue and no retries. The configured secret signs the exact body when present, and a
+    /// configured bearer token adds `Authorization: Bearer <token>`.
+    pub(crate) async fn send_test(
+        &self,
+        webhook: Webhook,
+    ) -> Result<WebhookTestResponse, store::StoreError> {
         let event_id = format!("evt_{}", Uuid::new_v4().simple());
         let timestamp_ms = protocol::now_ms();
         let timestamp = protocol::format_rfc3339_utc(timestamp_ms);
@@ -394,7 +396,21 @@ impl Webhooks {
             timestamp_ms: protocol::now_ms(),
             error: response.error.clone(),
         });
-        Ok(Some(response))
+        Ok(response)
+    }
+
+    /// Synchronously resolve and test one webhook. Used by direct dispatcher tests; Hub
+    /// HTTP calls split target lookup from outbound I/O so command permits are released
+    /// before the network attempt.
+    #[cfg(test)]
+    pub(crate) async fn test(
+        &self,
+        webhook_id: &str,
+    ) -> Result<Option<WebhookTestResponse>, store::StoreError> {
+        let Some(webhook) = self.test_target(webhook_id).await? else {
+            return Ok(None);
+        };
+        self.send_test(webhook).await.map(Some)
     }
 }
 

@@ -229,15 +229,17 @@ pub(crate) async fn answer_message_in_process(
     })
     .await
     .map_err(|_| ApiError::request_timeout())??;
+    drop(permit);
     let ready = match preflight {
         AnswerPreparation::Replay(message) => return Ok(message),
         AnswerPreparation::Ready(ready) => ready,
     };
+    let relay_permit = super::acquire_ingress_permit(state, &state.inbox_relay_permits)?;
 
     // From here on the Append frame may be written. Run relay + durable record in a
-    // detached task owning the gates and command permit: dropping this HTTP future on
-    // timeout or client disconnect cannot discard the relay's outcome, and the gates are
-    // not released until the answer and idempotency row are committed. The outer timeout
+    // detached task owning the gates and dedicated relay permit: dropping this HTTP future
+    // on timeout or client disconnect cannot discard the relay's outcome, and neither gate
+    // is released until the answer and idempotency row are committed. The outer timeout
     // still bounds the HTTP response; a retry with the same key waits on the held gate and
     // then replays the committed response.
     let task_state = state.clone();
@@ -246,7 +248,7 @@ pub(crate) async fn answer_message_in_process(
         responder: ready.responder.clone(),
     };
     let task = tokio::spawn(async move {
-        let _permit = permit;
+        let _relay_permit = relay_permit;
         let _key_gate = key_gate;
         let _gate = gate;
         let append_text = answer_append_text(&ready.message, &request, &ready.responder)?;
