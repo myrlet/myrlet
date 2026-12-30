@@ -1,5 +1,12 @@
 use super::*;
 
+fn append_bytes(path: &Path, bytes: &[u8]) {
+    use std::io::Write;
+
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    file.write_all(bytes).unwrap();
+}
+
 #[test]
 fn partial_lines_are_deferred_and_a_persisted_offset_resumes() {
     let (_temp, events) = event_path();
@@ -239,4 +246,173 @@ fn fifo_events_are_rejected_without_blocking() {
     reader.join().unwrap();
 
     assert!(result.is_err());
+}
+
+#[test]
+fn seq_stays_monotonic_across_partial_line_reads_and_restarts() {
+    let (_temp, events) = event_path();
+    let lines: Vec<String> = ["zero", "one", "two", "three", "four", "five"]
+        .into_iter()
+        .map(line)
+        .collect();
+    let split_two = lines[2].len() / 2;
+    let split_four = lines[4].len() / 2;
+
+    write_events(
+        &events,
+        format!("{}{}{}", lines[0], lines[1], &lines[2][..split_two]),
+    );
+    let mut tailer = fresh_tailer(HarnessKind::Claude);
+    let first = tailer.poll(&events);
+    let first_texts: Vec<_> = first
+        .items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(first_texts, ["zero", "one"]);
+    assert_eq!(
+        first.items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        [0, 1]
+    );
+    assert_eq!(first.next_seq, 2);
+    let first_offset = (lines[0].len() + lines[1].len()) as u64;
+    assert_eq!(first.offset, first_offset);
+
+    let mut resumed = ActivityTailer::new(
+        HarnessKind::Claude,
+        persist_checkpoint(&tailer.checkpoint()),
+    );
+    append_bytes(
+        &events,
+        format!(
+            "{}{}{}",
+            &lines[2][split_two..],
+            lines[3],
+            &lines[4][..split_four]
+        )
+        .as_bytes(),
+    );
+    let second = resumed.poll(&events);
+    let second_texts: Vec<_> = second
+        .items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(second_texts, ["two", "three"]);
+    assert_eq!(
+        second.items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        [2, 3]
+    );
+    assert_eq!(second.next_seq, 4);
+    let second_offset = first_offset + (lines[2].len() + lines[3].len()) as u64;
+    assert_eq!(second.offset, second_offset);
+
+    let mut resumed = ActivityTailer::new(
+        HarnessKind::Claude,
+        persist_checkpoint(&resumed.checkpoint()),
+    );
+    append_bytes(
+        &events,
+        format!("{}{}", &lines[4][split_four..], lines[5]).as_bytes(),
+    );
+    let third = resumed.poll(&events);
+    let third_texts: Vec<_> = third
+        .items
+        .iter()
+        .filter_map(|item| match &item.data {
+            ActivityData::Message(data) => Some(data.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(third_texts, ["four", "five"]);
+    assert_eq!(
+        third.items.iter().map(|item| item.seq).collect::<Vec<_>>(),
+        [4, 5]
+    );
+    assert_eq!(third.next_seq, 6);
+    assert_eq!(third.offset, std::fs::metadata(&events).unwrap().len());
+    assert!(resumed.finish(&events).ended);
+}
+
+#[test]
+fn oversized_partial_line_restart_omits_once_and_preserves_seq() {
+    let (_temp, events) = event_path();
+    let oversized_len = POLL_READ_LIMIT as usize + 1;
+    write_events(&events, "x".repeat(oversized_len));
+
+    let mut first = fresh_tailer(HarnessKind::Claude);
+    let before_newline = first.poll(&events);
+    assert!(before_newline.items.is_empty());
+    assert_eq!(before_newline.offset, 0);
+    let checkpoint = persist_checkpoint(&first.checkpoint());
+    assert_eq!(checkpoint.offset, 0);
+    assert_eq!(checkpoint.next_seq, 0);
+
+    let mut restarted = ActivityTailer::new(HarnessKind::Claude, checkpoint);
+    append_bytes(&events, format!("\n{}", line("after")).as_bytes());
+    let scan = restarted.poll(&events);
+    assert!(scan.items.is_empty());
+    assert_eq!(scan.offset, 0);
+
+    let omitted = restarted.poll(&events);
+    assert_eq!(omitted.items.len(), 1);
+    assert_eq!(omitted.items[0].seq, 0);
+    assert!(matches!(
+        &omitted.items[0].data,
+        ActivityData::Message(data) if data.text.contains("record omitted by Worker")
+    ));
+    assert_eq!(omitted.offset, oversized_len as u64 + 1);
+    assert_eq!(omitted.next_seq, 1);
+
+    let after = restarted.poll(&events);
+    assert_eq!(after.items.len(), 1);
+    assert_eq!(after.items[0].seq, 1);
+    assert_message(&after.items[0], "after");
+    assert_eq!(after.offset, std::fs::metadata(&events).unwrap().len());
+    assert_eq!(after.next_seq, 2);
+
+    let mut restored = ActivityTailer::new(
+        HarnessKind::Claude,
+        persist_checkpoint(&restarted.checkpoint()),
+    );
+    let idle = restored.poll(&events);
+    assert!(idle.items.is_empty());
+    assert_eq!(idle.next_seq, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_activity_directory_is_rejected_for_events_and_checkpoints() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let real = root.path().join("real");
+    protocol::ensure_private_dir(&real).unwrap();
+    let linked = root.path().join("linked");
+    symlink(&real, &linked).unwrap();
+
+    write_events(&real.join("events.jsonl"), line("private"));
+    let linked_events = linked.join("events.jsonl");
+    let mut offset = 0;
+    assert!(
+        read_new_lines(&linked_events, &mut offset, &mut None, u64::MAX).is_err(),
+        "a symlinked activity directory must not redirect an events read"
+    );
+    assert_eq!(offset, 0);
+    let mut tailer = fresh_tailer(HarnessKind::Claude);
+    assert!(tailer.poll(&linked_events).items.is_empty());
+    assert_eq!(tailer.checkpoint().offset, 0);
+
+    save_activity_checkpoint(&real.join("activity.json"), &ActivityCheckpoint::fresh()).unwrap();
+    assert!(
+        load_activity_checkpoint(&linked.join("activity.json")).is_err(),
+        "a symlinked activity directory must not redirect a checkpoint read"
+    );
 }
