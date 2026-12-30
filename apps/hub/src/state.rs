@@ -18,9 +18,7 @@ use crate::event_stream::EventBroadcaster;
 
 use crate::chat_rate::ChatRateLimiter;
 use crate::config::{
-    HubConfig, MAX_CONCURRENT_EVENT_VERIFICATIONS, MAX_CONCURRENT_LIVE_STREAMS,
-    MAX_CONCURRENT_MCP_WATCHES, MAX_CONCURRENT_RELAYS, MAX_CONCURRENT_REQUESTS,
-    MAX_CONCURRENT_WEBHOOK_TESTS, MAX_CONCURRENT_WEB_LOGINS, MAX_CONCURRENT_WSS_CONNECTIONS,
+    HubConfig, MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_STREAMS, MAX_CONCURRENT_TRANSFERS,
 };
 use crate::control_relay::{ControlGuard, ControlRelay, ControlWaiter};
 use crate::wakeup::WakeupSignals;
@@ -35,10 +33,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use outbound::{
-    ConnectionPresence, LiveWorker, Outbound, CONNECTION_QUEUE, MAX_CONCURRENT_DOWNLOADS,
-    MAX_CONCURRENT_UPLOADS,
-};
+pub use outbound::{ConnectionPresence, LiveWorker, Outbound, CONNECTION_QUEUE};
 /// SSE invalidation hint emitted when a Worker's presence (online/offline) changes. A
 /// replacement connection keeps the Worker online, so it emits no hint.
 pub use store::workers::EVENT_WORKER_PRESENCE;
@@ -72,32 +67,10 @@ pub struct HubState {
     /// publication is unresolved, even when the caller abandoned its response.
     pub(crate) uploads: Arc<Mutex<HashSet<(TaskId, String)>>>,
     pub command_permits: Arc<Semaphore>,
-    /// Bounds live Task control relays independent of command ingress.
-    pub control_relay_permits: Arc<Semaphore>,
-    /// Bounds detached Space Chat relay-and-record tasks independent of command ingress.
-    pub chat_relay_permits: Arc<Semaphore>,
-    /// Bounds detached Inbox answer relay-and-record tasks independent of command ingress.
-    pub inbox_relay_permits: Arc<Semaphore>,
-    /// Bounds explicit webhook connectivity tests independent of command ingress and the
-    /// background delivery dispatcher.
-    pub webhook_test_permits: Arc<Semaphore>,
-    pub(crate) read_permits: Arc<Semaphore>,
-    /// Bounds the live `/v1/events` and `GET /mcp` SSE response bodies together.
-    pub(crate) live_stream_permits: Arc<Semaphore>,
-    /// Bounds admitted Worker WSS upgrade tasks from handshake through session exit.
-    pub wss_permits: Arc<Semaphore>,
-    /// Bounds long-poll Remote MCP attention watches independent of command permits.
-    pub(crate) watch_permits: Arc<Semaphore>,
-    /// Bounds outbound DNS/HTTPS verification for Remote MCP Events subscriptions.
-    pub event_verification_permits: Arc<Semaphore>,
+    pub stream_permits: Arc<Semaphore>,
+    pub transfer_permits: Arc<Semaphore>,
     #[cfg(test)]
     pub(crate) response_test_gate: Arc<Semaphore>,
-    /// Bounds how many large download responses can be buffered at once.
-    pub download_permits: Arc<Semaphore>,
-    /// Bounds how many binary uploads can stage or verify at once, independently of downloads.
-    pub upload_permits: Arc<Semaphore>,
-    /// Bounds concurrent costed passphrase verifications during Web login.
-    pub web_login_permits: Arc<Semaphore>,
     /// `false` while serving, `true` once a shutdown drain has begun.
     shutdown: watch::Sender<bool>,
     pub config: HubConfig,
@@ -147,22 +120,10 @@ impl HubState {
             inbox_gates: Arc::default(),
             uploads: Arc::default(),
             command_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
-            control_relay_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_RELAYS)),
-            chat_relay_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_RELAYS)),
-            inbox_relay_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_RELAYS)),
-            webhook_test_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEBHOOK_TESTS)),
-            read_permits: Arc::new(Semaphore::new(8)),
-            live_stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_LIVE_STREAMS)),
-            wss_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WSS_CONNECTIONS)),
-            watch_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_MCP_WATCHES)),
-            event_verification_permits: Arc::new(Semaphore::new(
-                MAX_CONCURRENT_EVENT_VERIFICATIONS,
-            )),
+            stream_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS)),
+            transfer_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_TRANSFERS)),
             #[cfg(test)]
             response_test_gate: Arc::new(Semaphore::new(1)),
-            download_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_DOWNLOADS)),
-            upload_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_UPLOADS)),
-            web_login_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_WEB_LOGINS)),
             shutdown: watch::Sender::new(false),
             config,
             mcp_oauth,

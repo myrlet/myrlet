@@ -81,7 +81,7 @@ pub async fn connect_worker(
     let Some(upgrade) = upgrade else {
         return ApiError::bad_request("a WebSocket upgrade request is required").into_response();
     };
-    let Ok(permit) = state.wss_permits.clone().try_acquire_owned() else {
+    let Ok(permit) = state.stream_permits.clone().try_acquire_owned() else {
         return ApiError::service_unavailable().into_response();
     };
     // Bound the transport itself to the documented frame cap, so the Hub never buffers a

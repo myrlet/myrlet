@@ -139,48 +139,6 @@ async fn web_login_rejects_a_wrong_token_and_cross_origin_requests() {
 }
 
 #[tokio::test]
-async fn a_saturated_kdf_pool_fails_fast_without_taking_global_command_permits() {
-    let hub = start().await;
-    let _ = create_web_token(&hub).await;
-    // Hold every costed-verification slot, as four slow logins would.
-    let mut held = Vec::new();
-    while let Ok(permit) = hub.state().web_login_permits.clone().try_acquire_owned() {
-        held.push(permit);
-    }
-    assert!(!held.is_empty());
-    let global_before = hub.state().command_permits.available_permits();
-
-    // A burst is refused immediately: it never waits while holding a global command permit.
-    let mut logins = Vec::new();
-    for _ in 0..16 {
-        let base = hub.base.clone();
-        logins.push(tokio::spawn(async move {
-            reqwest::Client::new()
-                .post(format!("{base}/v1/auth/web/login"))
-                .header(ORIGIN, base.as_str())
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .body("password=whatever")
-                .send()
-                .await
-                .unwrap()
-                .status()
-                .as_u16()
-        }));
-    }
-    for login in logins {
-        assert_eq!(login.await.unwrap(), 503);
-    }
-    assert_eq!(
-        hub.state().command_permits.available_permits(),
-        global_before,
-        "a login burst must not consume global command permits"
-    );
-    // Unrelated authenticated API traffic is still served while the KDF pool is saturated.
-    assert_eq!(hub.get_admin("/v1/snapshot").await.0, 200);
-    drop(held);
-}
-
-#[tokio::test]
 async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_finishes() {
     let hub = start().await;
     // A deliberately expensive but schema-valid verifier keeps the blocking derivation
@@ -203,17 +161,10 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
     assert!(reply.ok);
     hub.state().publish_events(events);
 
-    // Hold three of the four slots, leaving exactly one for the request we cancel.
-    let mut held = Vec::new();
-    for _ in 0..3 {
-        held.push(
-            hub.state()
-                .web_login_permits
-                .clone()
-                .try_acquire_owned()
-                .expect("one of the four KDF slots is free"),
-        );
-    }
+    // Leave just enough of the shared request budget for one derivation.
+    let permits = &hub.state().command_permits;
+    let cost = permits.available_permits() / 4;
+    let _held = permits.try_acquire_many((3 * cost) as u32).unwrap();
 
     let base = hub.base.clone();
     let origin = base.clone();
@@ -233,7 +184,7 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
 
     // Wait until the request owns the last slot, which it moves into the blocking closure.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while hub.state().web_login_permits.available_permits() != 0 {
+    while permits.available_permits() != 0 {
         assert!(
             Instant::now() < deadline,
             "the login request never acquired the last KDF slot"
@@ -246,7 +197,7 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
     login.abort();
     assert!(login.await.unwrap_err().is_cancelled());
     assert_eq!(
-        hub.state().web_login_permits.available_permits(),
+        permits.available_permits(),
         0,
         "cancelling the request released a KDF slot while the derivation was still running"
     );
@@ -257,15 +208,14 @@ async fn cancelling_a_login_does_not_release_its_kdf_slot_before_the_derivation_
 
     // The detached derivation eventually finishes and returns its slot.
     let deadline = Instant::now() + Duration::from_secs(60);
-    while hub.state().web_login_permits.available_permits() == 0 {
+    while permits.available_permits() == 0 {
         assert!(
             Instant::now() < deadline,
             "the detached KDF task never released its slot"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(hub.state().web_login_permits.available_permits(), 1);
-    drop(held);
+    assert_eq!(permits.available_permits(), cost);
 }
 
 #[tokio::test]

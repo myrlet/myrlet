@@ -419,7 +419,6 @@ async fn pending_challenge_subscription() -> (
             Some(&params),
         )
         .await
-        .expect("events RPC")
     });
     (mock, test, release, id, pending)
 }

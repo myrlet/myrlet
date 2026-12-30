@@ -22,21 +22,8 @@ pub(crate) const MAX_BODY_BYTES: usize = protocol::MAX_REQUEST_BODY_BYTES;
 pub(crate) const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
-/// Hub-wide detached Worker relays waiting for a control reply or durable record.
-pub(crate) const MAX_CONCURRENT_RELAYS: usize = MAX_CONCURRENT_REQUESTS;
-/// Hub-wide explicit outbound webhook connectivity tests.
-pub(crate) const MAX_CONCURRENT_WEBHOOK_TESTS: usize = 4;
-/// Hub-wide `/v1/events` and `GET /mcp` SSE streams.
-pub(crate) const MAX_CONCURRENT_LIVE_STREAMS: usize = 128;
-/// Hub-wide admitted Worker WSS sessions, acquired after auth and before upgrade.
-pub(crate) const MAX_CONCURRENT_WSS_CONNECTIONS: usize = 128;
-/// Hub-wide long-poll `myrlet_watch_attention` calls.
-pub(crate) const MAX_CONCURRENT_MCP_WATCHES: usize = 32;
-/// Hub-wide Remote MCP Events callback DNS/HTTPS verifications.
-pub(crate) const MAX_CONCURRENT_EVENT_VERIFICATIONS: usize = 8;
-/// Concurrent costed Web-login verifications. Each attempt performs one fixed-cost PBKDF2
-/// derivation, so this bounds the CPU a burst of login attempts can occupy.
-pub(crate) const MAX_CONCURRENT_WEB_LOGINS: usize = 4;
+pub(crate) const MAX_CONCURRENT_STREAMS: usize = 128;
+pub(crate) const MAX_CONCURRENT_TRANSFERS: usize = 4;
 const SHUTDOWN_TIMEOUT_MS: u64 = 30_000;
 /// Redeemed or expired pairing codes are kept this long for debugging, then pruned.
 pub(crate) const PAIRING_CODE_RETENTION_MS: i64 = 24 * 60 * 60 * 1_000;

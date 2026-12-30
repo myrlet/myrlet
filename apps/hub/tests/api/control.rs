@@ -378,47 +378,17 @@ async fn a_correlated_reply_round_trips_and_nothing_is_persisted() {
 }
 
 #[tokio::test]
-async fn control_relays_use_their_own_permits_without_holding_command_permits() {
+async fn control_relays_hold_one_command_permit_until_reply() {
     let hub = start().await;
     let (worker_id, _credential, mut socket, task_id) = claimed(&hub).await;
     let command_capacity = hub.state().command_permits.available_permits();
-    let relay_capacity = hub.state().control_relay_permits.available_permits();
-
     let first = spawn_request(&hub, "POST", &task_id, ADMIN, Some(APPEND));
     let frame = next_control(&mut socket).await;
     assert_eq!(
         hub.state().command_permits.available_permits(),
-        command_capacity,
-        "a pending Worker relay must release the shared command permit"
-    );
-    assert_eq!(
-        hub.state().control_relay_permits.available_permits(),
-        relay_capacity - 1
+        command_capacity - 1
     );
 
-    let held = hub
-        .state()
-        .control_relay_permits
-        .clone()
-        .try_acquire_many_owned((relay_capacity - 1) as u32)
-        .unwrap();
-    let second_body =
-        r#"{"requestId":"req_control_saturated","operation":"append","message":"second"}"#;
-    let (status, body) = hub
-        .post_admin(
-            &format!("/v1/tasks/{task_id}/control"),
-            None,
-            Some(second_body),
-        )
-        .await;
-    assert_eq!(status, 503, "{body}");
-    assert_eq!(hub.state().control_relay_permits.available_permits(), 0);
-    assert_eq!(
-        hub.state().command_permits.available_permits(),
-        command_capacity
-    );
-
-    drop(held);
     let message_id = frame["messageId"].as_str().unwrap().to_owned();
     let reply = json!({
         "taskId": task_id, "requestId": "req_append", "operation": "append",
@@ -433,8 +403,8 @@ async fn control_relays_use_their_own_permits_without_holding_command_permits() 
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["outcome"], "accepted");
     assert_eq!(
-        hub.state().control_relay_permits.available_permits(),
-        relay_capacity
+        hub.state().command_permits.available_permits(),
+        command_capacity
     );
 }
 

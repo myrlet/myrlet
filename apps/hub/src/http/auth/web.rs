@@ -73,9 +73,10 @@ pub async fn web_login(
     // the blocking closure ties it to the actual PBKDF2 work: cancelling the HTTP request
     // cannot release a slot while the detached derivation is still running.
     let permit = state
-        .web_login_permits
+        .command_permits
         .clone()
-        .try_acquire_owned()
+        // Charge a quarter of the shared budget to bound concurrent derivations to four.
+        .try_acquire_many_owned((crate::config::MAX_CONCURRENT_REQUESTS / 4) as u32)
         .map_err(|_| ApiError::service_unavailable())?;
     let expected = verifier.clone();
     let valid = tokio::time::timeout(

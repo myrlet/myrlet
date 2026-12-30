@@ -124,6 +124,7 @@ async fn ordinary_get_commands_share_the_command_permit_pool() {
         .unwrap();
 
     for (path, headers) in [
+        ("/v1/tasks", &admin),
         ("/v1/spaces", &admin),
         ("/v1/roles", &admin),
         ("/v1/capabilities", &admin),
@@ -141,16 +142,6 @@ async fn ordinary_get_commands_share_the_command_permit_pool() {
             "{path} bypassed the shared command permit"
         );
     }
-
-    let tasks = build_router(state.clone())
-        .oneshot(get_request("/v1/tasks", &admin))
-        .await
-        .unwrap();
-    assert_eq!(
-        tasks.status(),
-        StatusCode::OK,
-        "large task reads must stay on the separate read permit pool"
-    );
 
     let health = build_router(state.clone())
         .oneshot(get_request("/v1/health", &HeaderMap::new()))
@@ -205,6 +196,7 @@ async fn direct_get_handlers_time_out_after_thirty_seconds() {
         .unwrap();
 
     for (path, headers) in [
+        ("/v1/tasks", &admin),
         ("/v1/spaces", &admin),
         ("/v1/roles", &admin),
         ("/v1/capabilities", &admin),
@@ -342,10 +334,10 @@ async fn live_streams_share_one_pool_before_subscribing_and_release_on_drop() {
     use axum::http::StatusCode;
 
     let (state, headers, _) = mcp_admin().await;
-    let capacity = state.live_stream_permits.available_permits();
+    let capacity = state.stream_permits.available_permits();
     let receivers = state.events.live_receiver_count();
     let held_all = state
-        .live_stream_permits
+        .stream_permits
         .try_acquire_many(capacity as u32)
         .unwrap();
     let query = || Query(vec![("after_event".to_owned(), "0".to_owned())]);
@@ -364,14 +356,14 @@ async fn live_streams_share_one_pool_before_subscribing_and_release_on_drop() {
     drop(held_all);
 
     let held_rest = state
-        .live_stream_permits
+        .stream_permits
         .try_acquire_many((capacity - 1) as u32)
         .unwrap();
     let events_response = events::events(State(state.clone()), headers.clone(), query())
         .await
         .unwrap();
     assert_eq!(events_response.status(), StatusCode::OK);
-    assert_eq!(state.live_stream_permits.available_permits(), 0);
+    assert_eq!(state.stream_permits.available_permits(), 0);
     assert_eq!(state.events.live_receiver_count(), receivers + 1);
 
     let mcp_rejected = mcp::get_mcp(State(state.clone()), headers.clone()).await;
@@ -379,18 +371,18 @@ async fn live_streams_share_one_pool_before_subscribing_and_release_on_drop() {
     assert_eq!(state.events.live_receiver_count(), receivers + 1);
 
     drop(events_response);
-    assert_eq!(state.live_stream_permits.available_permits(), 1);
+    assert_eq!(state.stream_permits.available_permits(), 1);
     assert_eq!(state.events.live_receiver_count(), receivers);
 
     let mcp_response = mcp::get_mcp(State(state.clone()), headers).await;
     assert_eq!(mcp_response.status(), StatusCode::OK);
-    assert_eq!(state.live_stream_permits.available_permits(), 0);
+    assert_eq!(state.stream_permits.available_permits(), 0);
     assert_eq!(state.events.live_receiver_count(), receivers + 1);
     drop(mcp_response);
-    assert_eq!(state.live_stream_permits.available_permits(), 1);
+    assert_eq!(state.stream_permits.available_permits(), 1);
     assert_eq!(state.events.live_receiver_count(), receivers);
     drop(held_rest);
-    assert_eq!(state.live_stream_permits.available_permits(), capacity);
+    assert_eq!(state.stream_permits.available_permits(), capacity);
 }
 
 #[tokio::test]
@@ -635,81 +627,6 @@ fn worker_write_headers_share_one_reader_and_length_bound() {
     assert_eq!(connection_id(&valid).unwrap(), "conn_current");
 }
 
-/// Large downloads have their own small pool; a fifth concurrent download is refused with
-/// `503` instead of buffering another 128 MiB response behind the command permits.
-#[tokio::test]
-async fn large_downloads_are_bounded_by_the_download_pool() {
-    let state = state();
-    let mut held = Vec::new();
-    for _ in 0..crate::state::MAX_CONCURRENT_DOWNLOADS {
-        held.push(state.download_permits.clone().try_acquire_owned().unwrap());
-    }
-    let refused = run_download(state.clone(), async { Ok::<_, ApiError>(()) }).await;
-    assert!(matches!(
-        refused,
-        Err(ref error) if error.status() == axum::http::StatusCode::SERVICE_UNAVAILABLE
-    ));
-
-    held.pop();
-    let (value, permit) = run_download(state.clone(), async { Ok::<_, ApiError>(()) })
-        .await
-        .unwrap();
-    assert_eq!(value, ());
-    drop(permit);
-}
-
-#[tokio::test]
-async fn slow_uploads_use_an_independent_pool_and_downloads_remain_available() {
-    use axum::http::StatusCode;
-    use tokio::sync::Barrier;
-
-    let state = state();
-    let barrier = Arc::new(Barrier::new(crate::state::MAX_CONCURRENT_UPLOADS + 1));
-    let mut uploads = Vec::new();
-    for _ in 0..crate::state::MAX_CONCURRENT_UPLOADS {
-        let state = state.clone();
-        let barrier = barrier.clone();
-        uploads.push(tokio::spawn(async move {
-            run_upload(state, async move {
-                barrier.wait().await;
-                Ok::<_, ApiError>(())
-            })
-            .await
-        }));
-    }
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while state.upload_permits.available_permits() != 0 {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("four uploads acquire the upload pool");
-    assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS
-    );
-
-    let refused = run_upload(state.clone(), async { Ok::<_, ApiError>(()) }).await;
-    assert!(matches!(
-        refused,
-        Err(ref error) if error.status() == StatusCode::SERVICE_UNAVAILABLE
-    ));
-    let (_, download_permit) = run_download(state.clone(), async { Ok::<_, ApiError>(()) })
-        .await
-        .expect("slow uploads must not block downloads");
-    drop(download_permit);
-
-    barrier.wait().await;
-    for upload in uploads {
-        let (_, permit) = upload.await.unwrap().unwrap();
-        drop(permit);
-    }
-    assert_eq!(
-        state.upload_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_UPLOADS
-    );
-}
-
 /// The permit lives as long as the response body, not just its preparation: a slow client
 /// must keep its slot while it drains the buffered bytes.
 #[tokio::test]
@@ -721,7 +638,7 @@ async fn a_download_permit_is_held_until_its_body_is_dropped() {
     let bytes = vec![7u8; 200 * 1024];
     file.write_all(&bytes).unwrap();
     file.rewind().unwrap();
-    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let permit = state.transfer_permits.clone().try_acquire_owned().unwrap();
     let response = download_response(
         Download {
             body: DownloadBody::File {
@@ -734,23 +651,23 @@ async fn a_download_permit_is_held_until_its_body_is_dropped() {
     );
     let mut stream = response.into_body().into_data_stream();
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS - 1
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS - 1
     );
 
     let first = stream.next().await.unwrap().unwrap();
     assert_eq!(first.len(), 64 * 1024);
     // The body still owns the rest (and the permit) after the first frame.
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS - 1
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS - 1
     );
 
     // Dropping an unread body releases the slot for the next download.
     drop(stream);
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS
     );
 }
 
@@ -780,7 +697,7 @@ async fn artifact_file_download_rewinds_and_detects_a_truncated_second_pass() {
         .unwrap()
         .expect("verified artifact");
     let length = artifact.size_bytes;
-    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let permit = state.transfer_permits.clone().try_acquire_owned().unwrap();
     let response = download_response(
         Download {
             body: DownloadBody::File {
@@ -813,7 +730,7 @@ async fn artifact_file_download_rewinds_and_detects_a_truncated_second_pass() {
         .unwrap()
         .set_len((64 * 1024 + 17) as u64)
         .unwrap();
-    let permit = state.download_permits.clone().try_acquire_owned().unwrap();
+    let permit = state.transfer_permits.clone().try_acquire_owned().unwrap();
     let response = download_response(
         Download {
             body: DownloadBody::File {
@@ -831,8 +748,8 @@ async fn artifact_file_download_rewinds_and_detects_a_truncated_second_pass() {
     assert!(stream.next().await.is_none());
     drop(stream);
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS
     );
 }
 
@@ -858,15 +775,15 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
         Ok::<_, ApiError>(())
     };
 
-    let result = run_download_with_limit(state.clone(), Duration::from_millis(50), download).await;
+    let result = run_transfer_with_limit(state.clone(), Duration::from_millis(50), download).await;
     assert!(matches!(
         result,
         Err(ref error) if error.status() == axum::http::StatusCode::REQUEST_TIMEOUT
     ));
     started_rx.await.expect("the blocking closure started");
     assert_eq!(
-        state.download_permits.available_permits(),
-        crate::state::MAX_CONCURRENT_DOWNLOADS - 1,
+        state.transfer_permits.available_permits(),
+        crate::config::MAX_CONCURRENT_TRANSFERS - 1,
         "the timed-out blocking work still holds its permit"
     );
 
@@ -876,7 +793,7 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
         cvar.notify_all();
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while state.download_permits.available_permits() != crate::state::MAX_CONCURRENT_DOWNLOADS {
+    while state.transfer_permits.available_permits() != crate::config::MAX_CONCURRENT_TRANSFERS {
         assert!(
             tokio::time::Instant::now() < deadline,
             "capacity was never released after the blocking work finished"
@@ -889,7 +806,7 @@ async fn a_timed_out_download_keeps_capacity_until_its_blocking_work_finishes() 
 async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
     let state = state();
     let mut pages = Vec::new();
-    for _ in 0..state.read_permits.available_permits() {
+    for _ in 0..state.command_permits.available_permits() {
         pages.push(
             read_page(&state, async { Ok(Response::new(Body::from("data"))) })
                 .await
@@ -902,7 +819,7 @@ async fn slow_json_readers_hold_capacity_until_their_body_is_dropped() {
         axum::http::StatusCode::SERVICE_UNAVAILABLE
     );
     pages.pop();
-    assert_eq!(state.read_permits.available_permits(), 1);
+    assert_eq!(state.command_permits.available_permits(), 1);
 }
 
 #[tokio::test]
