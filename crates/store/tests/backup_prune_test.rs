@@ -169,8 +169,19 @@ fn archive_prune_stamp(db: &Path, task_id: &TaskId) -> Option<i64> {
     .unwrap()
 }
 
-/// A prune or retention sweep cannot delete a confirmed Archive while a backup's SQLite
-/// snapshot is already taken and its file capture is still in progress.
+fn artifact_row_exists(db: &Path, task_id: &TaskId, artifact_id: &str) -> bool {
+    let conn = Connection::open(db).unwrap();
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM task_artifacts \
+         WHERE task_id=?1 AND artifact_id=?2)",
+        rusqlite::params![task_id.as_str(), artifact_id],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+/// A prune or retention sweep cannot delete a confirmed Archive or expired Artifact intent
+/// while a backup's SQLite snapshot is already taken and file capture is still in progress.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn destructive_pruning_waits_for_backup_file_capture() {
     let dir = tempfile::tempdir().unwrap();
@@ -223,13 +234,25 @@ async fn destructive_pruning_waits_for_backup_file_capture() {
 
     // Retention: the periodic sweep is gated the same way.
     let (retained_task, retained_archive) = seed_old_archive(&store, &worker, "retained").await;
+    let artifacts_root = hub_dir.join("artifacts");
+    protocol::ensure_private_dir(&artifacts_root).unwrap();
+    store
+        .execute_test_sql(format!(
+            "INSERT INTO task_artifacts \
+             (task_id, artifact_id, name, media_type, size_bytes, sha256, created_at_ms) \
+             VALUES ('{}', 'art_old', 'old.txt', 'text/plain', 0, '{}', {T0})",
+            retained_task.as_str(),
+            "0".repeat(64)
+        ))
+        .await
+        .unwrap();
     let second_output = dir.path().join("backup-before-retention.tar.gz");
     let (pause, backup) = start_paused_backup(&store, &second_output).await;
 
     let retention = store.prune_retained_with_archive(
         DAY_MS,
         DAY_MS,
-        hub_dir.join("artifacts"),
+        artifacts_root,
         DAY_MS,
         hub_dir.join("archives"),
         Some(OLDER_THAN_MS),
@@ -247,12 +270,18 @@ async fn destructive_pruning_waits_for_backup_file_capture() {
         archive_path(&store, &retained_task).exists(),
         "the referenced archive survives until capture completes"
     );
+    assert!(
+        artifact_row_exists(&db, &retained_task, "art_old"),
+        "the expired Artifact intent survives until capture completes"
+    );
 
     pause.release();
     backup.await.unwrap();
     let sweep = retention.await.unwrap();
     assert_eq!(sweep.archives, 1);
+    assert_eq!(sweep.artifacts, 1);
     assert!(!archive_path(&store, &retained_task).exists());
+    assert!(!artifact_row_exists(&db, &retained_task, "art_old"));
     assert_eq!(archive_prune_stamp(&db, &retained_task), Some(PRUNE_NOW));
 
     let entries = tar_entries(&second_output);
