@@ -185,7 +185,16 @@ async fn run(config: Config) -> Result<i32, String> {
         return Ok(1);
     }
 
-    let exit_code = serve(listener, child, stdin, pgid, pid, execution_ref).await;
+    let exit_code = serve(
+        listener,
+        child,
+        stdin,
+        pgid,
+        pid,
+        execution_ref,
+        config.socket.clone(),
+    )
+    .await;
     let _ = std::fs::remove_file(&config.socket);
     Ok(exit_code)
 }
@@ -203,10 +212,19 @@ async fn serve(
     pgid: u32,
     pid: i32,
     execution_ref: String,
+    socket: PathBuf,
 ) -> i32 {
     let (requests_tx, mut requests_rx) = mpsc::channel::<ClientRequest>(CLIENT_QUEUE);
     let connections = Arc::new(Semaphore::new(MAX_CLIENT_CONNECTIONS));
+    let mut socket_reap_attempted = false;
     loop {
+        if !socket_reap_attempted && socket_path_missing(&socket) {
+            socket_reap_attempted = true;
+            let termination = terminate_process_group(&mut child, Some(pgid), CANCEL_GRACE).await;
+            if termination.leader_exited {
+                return 1;
+            }
+        }
         tokio::select! {
             biased;
             Some(request) = requests_rx.recv() => {
@@ -296,6 +314,15 @@ fn prepare_socket_path(path: &std::path::Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("checking {}: {error}", path.display())),
     }
+}
+
+/// A shim whose socket pathname is gone cannot be reached by any future Worker. Preserve
+/// the Harness only while a reconnect is possible; otherwise clean up its process group.
+fn socket_path_missing(path: &std::path::Path) -> bool {
+    matches!(
+        std::fs::symlink_metadata(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    )
 }
 
 fn write_ready(response: &ShimResponse) -> std::io::Result<()> {
@@ -558,6 +585,7 @@ mod tests {
             pgid,
             pid,
             "exec_test".to_owned(),
+            socket.clone(),
         ));
         (dir, socket, server)
     }

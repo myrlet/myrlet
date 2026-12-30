@@ -257,6 +257,30 @@ async fn shim_cancel_terminates_the_harness_process_group() {
 }
 
 #[tokio::test]
+async fn unlinking_the_socket_reaps_the_unreachable_harness_group() {
+    let mut shim = spawn_shim_with(ShimBinary::Standalone, "exec sleep 30").await;
+    let pgid = shim.ready["status"]["pgid"].as_u64().expect("pgid") as i32;
+
+    std::fs::remove_file(&shim.socket).expect("unlink shim.sock");
+    let status = tokio::time::timeout(Duration::from_secs(12), shim.child.wait())
+        .await
+        .expect("shim exits after losing its socket path")
+        .expect("wait shim");
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "forced cleanup reports abnormal exit"
+    );
+    // SAFETY: signal zero only probes the process group reported by this shim.
+    assert_eq!(unsafe { libc::kill(-pgid, 0) }, -1);
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH),
+        "the Harness process group is gone"
+    );
+}
+
+#[tokio::test]
 async fn standalone_myrlet_shim_cancel_terminates_the_harness_process_group() {
     cancel_terminates_the_harness_process_group(ShimBinary::Standalone).await;
 }
