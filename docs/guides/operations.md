@@ -90,6 +90,8 @@ The optional **Minimap** encodes graph extent, the current viewport, and selecti
 
 Resize **History** below the canvas by dragging its top edge or pressing `↑` or `↓` on the separator. `Home` and `End` set the minimum and maximum height. Press `Enter` or double-click to toggle it. `Escape` cancels a resize or closes History.
 
+In a Task’s **Overview → Artifacts**, choose **Preview** for images (up to 10 MiB), Markdown, text, JSON, CSV, logs or single-file HTML (up to 2 MiB). HTML opens in a sandbox. The embedded Hub’s security policy blocks inline scripts, so interactive controls may be unavailable. Press `Esc` or use the close button to return. Select the filename to download larger or unsupported files.
+
 ### Metrics workbench
 
 Select a Space and open **Metrics** in the top right. The global view asks you to choose a Space first. Press `Escape` to return to the workspace.

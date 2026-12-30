@@ -107,9 +107,11 @@
   border-radius: var(--radius-md);
 }
 .bench-filename { display: flex; min-width: 0; flex: 1; text-align: start; }
-.bench-file[aria-disabled], .output-files .task-section-link[aria-disabled] { cursor: wait; }
+.bench-file[aria-disabled] { cursor: wait; }
 .bench-file[aria-busy], .bench-file[aria-busy] small { color: var(--accent); }
-.bench-file:hover { color: var(--text-primary); background: var(--bg-hover); }
+@media (hover: hover) and (pointer: fine) {
+  .bench-file:hover { color: var(--text-primary); background: var(--bg-hover); }
+}
 .bench-file small { overflow: hidden; text-overflow: ellipsis; max-width: 50%; font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; font-size: var(--type-meta); }
 .bench-file svg { flex: none; }
 
@@ -160,13 +162,12 @@
 .output-files > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); }
 .output-files .bench-file:not(:has(+ .task-section-link)) { grid-column: 1 / -1; }
 .output-files .task-section-link { min-width: 10ch; }
-.output-files :is([role="alert"], .artifact-preview) { grid-column: 1 / -1; margin-top: var(--space-1); overflow-wrap: anywhere; }
-.output-files [role="alert"] { flex-wrap: wrap; }
-.artifact-preview { margin: 0; padding: var(--space-2); border-radius: var(--radius-md); background: var(--bg-well); }
-.artifact-preview figcaption { display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-fact); }
-.artifact-preview figcaption > span { margin-inline-end: auto; }
-.artifact-preview .bench-copy { flex: none; min-height: var(--workbench-control-min); }
-.artifact-preview img { display: block; margin: var(--space-1) auto 0; max-height: 420px; max-width: 100%; border-radius: var(--radius-sm); object-fit: contain; }
+.output-files [role="alert"] { grid-column: 1 / -1; margin-top: var(--space-1); overflow-wrap: anywhere; flex-wrap: wrap; }
+.output-files .task-section-link + .artifact-result-link { grid-column: 2; grid-row: 2; }
+@container reader (min-width: 560px) {
+  .output-files li:has(.task-section-link + .artifact-result-link) { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .output-files .task-section-link + .artifact-result-link { grid-column: 3; grid-row: 1; }
+}
 .bench-outputs .output-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 .bench-outputs .output-links li { gap: 0; }
 .bench-outputs .output-link { min-width: 0; }
@@ -178,6 +179,7 @@
   .bench-outputs .output-links { align-items: flex-start; }
   .bench-outputs .output-links li[data-source-round] { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
   .output-files li[data-source-round]::after { grid-row: 2; }
+  .output-files li[data-source-round]:has(.task-section-link + .artifact-result-link)::after { grid-column: 1; }
   .bench-outputs li[data-source-round]::after {
     content: "Registered in Round " attr(data-source-round) / "";
     grid-column: 1 / -1;

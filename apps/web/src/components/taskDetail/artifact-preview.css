@@ -1,0 +1,64 @@
+@layer components {
+.dialog-panel.artifact-preview {
+  max-width: min(960px, calc(100vw - var(--space-6)));
+  height: min(80dvh, 720px);
+  max-height: calc(100dvh - var(--space-6));
+  background: var(--bg-surface);
+}
+.artifact-preview .dialog-header {
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+}
+.artifact-preview .dialog-title { font-size: var(--type-panel-title); font-weight: 600; }
+.artifact-meta, .artifact-sandbox-note {
+  color: var(--text-secondary);
+  font-size: var(--type-fact);
+}
+.artifact-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.artifact-sandbox-note, .artifact-download-error { padding: var(--space-2) var(--space-4); overflow-wrap: anywhere; }
+.artifact-preview > p[role] {
+  margin: auto;
+  padding: var(--space-4);
+  text-align: center;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+.artifact-preview > [role=alert] { color: var(--status-cancelled-fg); }
+.artifact-preview > iframe, .artifact-image, .artifact-document {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  margin: 0;
+  outline-offset: var(--focus-ring-inset);
+}
+.artifact-image { display: flex; align-items: center; justify-content: center; background: var(--bg-canvas); padding: var(--space-4); }
+.artifact-image img { max-width: 100%; max-height: 100%; object-fit: contain; pointer-events: none; }
+.artifact-document {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5) var(--space-6);
+  font: var(--text-base)/1.65 var(--font-sans);
+}
+pre.artifact-document {
+  white-space: pre;
+  tab-size: 4;
+  font: var(--type-body)/1.6 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.artifact-document .result-markdown { max-width: 80ch; margin-inline: auto; }
+.artifact-document .result-markdown h1 { font-size: var(--text-xl); }
+.artifact-document .result-markdown h2 { font-size: var(--type-panel-title); }
+@media (max-width: 640px) {
+  .dialog-panel.artifact-preview { height: calc(100dvh - var(--space-6)); }
+  .artifact-preview .dialog-header, .artifact-document { padding: var(--space-3); }
+  .artifact-preview .dialog-header :is(.button, .icon-button) { min-height: var(--workbench-control-min); }
+}
+}

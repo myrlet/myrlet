@@ -1,5 +1,5 @@
 // Stress the real controls with long names and short, local-only Inbox pages.
-await flow('status', 'files inline missing noOutput', async check => {
+await flow('status', 'files preview missing noOutput', async check => {
   await load('status');
   await openTask('job0', 'Overview');
   const first = '.output-files li:first-child';
@@ -14,10 +14,11 @@ await flow('status', 'files inline missing noOutput', async check => {
   }, 'missing files, clipped extension or missing full download name');
   await key('Enter');
   await wait(() => document.querySelector('.artifact-preview img')?.naturalWidth === 288);
-  await check('inline', { panel: `${first} figure`, hit: 'figcaption button', focus: preview }, () =>
-    document.querySelector('figure img').getBoundingClientRect().bottom <= document.querySelector('.bench-reader[aria-label=Overview]').getBoundingClientRect().bottom + 1,
-  'preview opened below the reader');
-  await btn('Close image preview');
+  await check('preview', { panel: '.artifact-preview', hit: '.artifact-preview header button', focus: button('Close preview') }, () =>
+    document.querySelector('.artifact-preview img').getBoundingClientRect().bottom <= innerHeight &&
+    document.querySelector('.artifact-preview h2').textContent === document.querySelector('.bench-filename').textContent,
+  'preview clipped the image or lost the full filename');
+  await key('Escape');
   await wait(selector => document.activeElement.matches(selector), preview);
   await click('.output-files li:nth-child(3) .bench-file');
   await ready('.output-files [role=alert]');

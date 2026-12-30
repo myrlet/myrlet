@@ -1,4 +1,4 @@
-/** Classify metadata for display. Artifact bytes are download-only. */
+/** Classify metadata for display. Preview uses a narrower allowlist. */
 import type { ArtifactMetadata } from "../../api/types";
 
 export type ArtifactKind = "markdown" | "code" | "diff" | "image" | "html" | "file";
@@ -11,7 +11,7 @@ export interface TaskArtifact extends ArtifactMetadata {
 }
 
 const MARKDOWN_EXTS = new Set(["md", "mdx"]);
-const TEXT_EXTS = new Set(["txt", "log", "rst", "env", "conf"]);
+const TEXT_EXTS = new Set(["txt", "log", "csv", "rst", "env", "conf"]);
 const JSON_EXTS = new Set(["json", "jsonl", "ndjson", "yaml", "yml", "toml", "xml"]);
 const CODE_EXTS = new Set([
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "py", "go", "java",
@@ -28,10 +28,6 @@ export function artifactExtension(name: string): string {
   return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : "";
 }
 
-/**
- * Present an Artifact by extension first, then media type. SVG is classified as
- * an image so it is shown as metadata only; it is never executed or inlined.
- */
 export function artifactKind(
   name: string,
   mediaType?: string | null,
@@ -52,4 +48,56 @@ export function projectArtifact(artifact: ArtifactMetadata): TaskArtifact {
     kind: artifactKind(artifact.name, artifact.mediaType),
     extension: artifactExtension(artifact.name),
   };
+}
+
+const imageTypes = new Map([
+  ["png", "image/png"], ["jpg", "image/jpeg"], ["jpeg", "image/jpeg"],
+  ["webp", "image/webp"], ["gif", "image/gif"], ["svg", "image/svg+xml"],
+]);
+const documents = new Map([
+  ["md", "text/markdown"], ["txt", "text/plain"], ["json", "application/json"],
+  ["csv", "text/csv"], ["log", "text/plain"], ["html", "text/html"],
+]);
+const imageMimes = new Set(imageTypes.values());
+const documentMimes = new Set(documents.values());
+
+export interface ArtifactPreview {
+  kind: "image" | "markdown" | "text" | "html";
+  mime: string;
+  limit: number;
+}
+
+/** Never promote an image or a text file to executable HTML based on a conflicting hint. */
+export function artifactPreview(file: TaskArtifact): ArtifactPreview | null {
+  const hint = file.mediaType?.split(";", 1)[0].trim().toLowerCase();
+  const mime = imageTypes.get(file.extension) ?? documents.get(file.extension) ?? hint;
+  if (!mime) return null;
+  if (imageMimes.has(mime)) return { kind: "image", mime, limit: 10 * 1024 * 1024 };
+  if (!documentMimes.has(mime)) return null;
+  const kind = mime === "text/html" ? "html" : mime === "text/markdown" ? "markdown" : "text";
+  return { kind, mime, limit: 2 * 1024 * 1024 };
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  const kib = bytes / 1024;
+  if (kib < 1024) return `${kib.toFixed(1)} KiB`;
+  const mib = kib / 1024;
+  return `${mib.toFixed(1)} MiB`;
+}
+
+export function unavailableMessage(name: string): string {
+  return `${name} is unavailable. The Hub keeps its metadata but cannot serve the file.`;
+}
+
+/** Downloads keep the original size-only fallback outside secure contexts. Previews fail closed. */
+export async function matchesMetadata(blob: Blob, artifact: ArtifactMetadata, signal: AbortSignal, action: "download" | "preview") {
+  if (blob.size !== artifact.sizeBytes) return false;
+  if (!artifact.sha256 || !globalThis.crypto?.subtle || typeof blob.arrayBuffer !== "function") return action === "download";
+  const bytes = await blob.arrayBuffer();
+  if (signal.aborted) return false;
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  return hex === artifact.sha256.toLowerCase();
 }

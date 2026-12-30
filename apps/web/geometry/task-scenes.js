@@ -12,12 +12,12 @@ await flow('task', 'overview rounds artifact stream waterfall trace', async chec
       ['Tokens: Not reported', 'Tools: Not reported', 'Time: Not reported', 'Files: 1', 'Files: 0'].every(t => document.querySelector(`.round-matrix [title="${t}"]`)),
     '.round-matrix missing measured, unknown or zero states');
   await btn('Preview review.png');
-  await wait(() => document.querySelector('figure img')?.naturalWidth === 288);
-  await act('focus', button('Close image preview'));
-  await check('artifact', { panel: ['figure', 'figcaption'], hit: 'figcaption button' },
-    () => document.querySelector('figure img').clientWidth >= 288, 'figure img: local 288px preview was squeezed');
-  await btn('Close image preview');
-  await gone('figure img');
+  await wait(() => document.querySelector('.artifact-preview img')?.naturalWidth === 288);
+  await act('focus', button('Close preview'));
+  await check('artifact', { panel: ['.artifact-preview', '.artifact-preview header'], hit: '.artifact-preview header button' },
+    () => document.querySelector('.artifact-preview img').clientWidth >= 288, '.artifact-preview img: local 288px preview was squeezed');
+  await btn('Close preview');
+  await gone('.artifact-preview img');
   await click(activityTab);
   await selectActivityFilter('all');
   await ready('.log-line');
@@ -31,6 +31,50 @@ await flow('task', 'overview rounds artifact stream waterfall trace', async chec
   await click('.activity-wf-row >> nth=2');
   await key('ArrowDown');
   await check('trace', { ...waterfall, focus: `${selected}[aria-posinset="4"]` });
+});
+
+await flow('previews', 'svg markdown json sandbox return', async check => {
+  await load('preview');
+  await openTask('job0', 'Overview');
+  const panel = '.artifact-preview';
+  const modal = { panel, hit: `${panel} header button`, focus: button('Close preview'), text: '.artifact-meta' };
+  await btn('Preview pipeline.svg');
+  await wait(() => document.querySelector('.artifact-image img')?.naturalWidth === 480);
+  await check('svg', modal, () => document.querySelector('.artifact-image img').src.startsWith('blob:') &&
+    !document.querySelector('.artifact-image svg, .artifact-image object'), 'SVG must stay in an image');
+  await dismiss(panel);
+  await btn('Preview release-notes.md');
+  await ready('.artifact-document table');
+  await check('markdown', modal, () => document.querySelector('.artifact-document h1').textContent === 'Release notes',
+    'Markdown heading missing');
+  await dismiss(panel);
+  await btn('Preview manifest.json');
+  await ready('pre.artifact-document');
+  await check('json', modal, () => {
+    const code = document.querySelector('pre.artifact-document');
+    const style = getComputedStyle(code);
+    return JSON.parse(code.textContent).artifacts === 2 && style.borderWidth === '0px' && parseFloat(style.paddingLeft) % 4 === 0;
+  }, 'expected literal JSON without a nested border');
+  await dismiss(panel);
+  await page.evaluate(() => {
+    window.addEventListener('message', event => {
+      if (event.origin !== 'null' || event.source !== document.querySelector('.artifact-preview iframe')?.contentWindow) return;
+      if (event.data?.type === 'preview-isolation') window.isolation = event.data.isolation;
+      if (event.data?.type === 'preview-count') window.counter = event.data.count;
+    });
+  });
+  await btn('Preview counter.html');
+  await wait(() => !!window.isolation);
+  await click('role:button[name="Increment"]');
+  await wait(() => window.counter === 1);
+  await check('sandbox', { panel: [panel, `${panel} iframe`], hit: button('Close preview') }, () => {
+    const frame = document.querySelector('.artifact-preview iframe');
+    return frame.sandbox.value === 'allow-scripts' && !frame.contentDocument && !frame.hasAttribute('src') &&
+      ['cookie', 'localStorage', 'sessionStorage', 'parentDOM'].every(key => window.isolation[key] === 'SecurityError');
+  }, 'single-file prototype escaped its opaque origin');
+  await dismiss(panel);
+  const trigger = button('Preview counter.html');
+  await check('return', { panel: '.output-files', hit: trigger, focus: trigger });
 });
 
 await flow('relations', 'graph edge isolated', async check => {
