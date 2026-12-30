@@ -164,6 +164,7 @@ fn empty_database_is_zero_safe() {
     assert_eq!(stats.rounds.tool_latency_share, None);
     assert_eq!(stats.rounds.tool_error_rate, None);
     assert!(stats.workers.is_empty());
+    assert!(stats.models.is_empty());
 }
 
 #[test]
@@ -199,6 +200,49 @@ fn tool_metrics_aggregate_over_settled_reported_rounds_only() {
     assert!((share - 4_000.0 / 13_000.0).abs() < 1e-9, "{share}");
     let rate = stats.rounds.tool_error_rate.expect("error rate");
     assert!((rate - 2.0 / 6.0).abs() < 1e-9, "{rate}");
+}
+
+#[test]
+fn models_group_across_workers_but_not_harnesses() {
+    let conn = in_memory_connection().unwrap();
+    seed(&conn);
+    conn.execute("UPDATE task_claims SET run_json = json_object('model', 'shared') WHERE task_id != 'T000000000000005'", []).unwrap();
+    conn.execute(
+        "UPDATE task_claims SET executor_kind = 'pi' WHERE task_id = 'T000000000000002'",
+        [],
+    )
+    .unwrap();
+    let stats = store::usage_stats::usage_stats(&conn, &UsageStatsQuery::default(), T0).unwrap();
+    let [unknown, claude, pi] = stats.models.as_slice() else {
+        panic!("{:?}", stats.models)
+    };
+    assert_eq!(unknown.model, None);
+    assert_eq!(
+        (
+            unknown.tasks,
+            unknown.settled_rounds,
+            unknown.median_duration_ms
+        ),
+        (1, 0, None)
+    );
+    assert_eq!(claude.model.as_deref(), Some("shared"));
+    assert_eq!(claude.executor_kind, protocol::ExecutorKind::Claude);
+    assert_eq!(
+        (
+            claude.tasks,
+            claude.settled_rounds,
+            claude.median_duration_ms
+        ),
+        (2, 3, Some(4000))
+    );
+    assert_eq!(claude.tokens.cache_hit_rate, Some(0.75));
+    assert_eq!(pi.executor_kind, protocol::ExecutorKind::Pi);
+    assert_eq!(
+        (pi.tasks, pi.settled_rounds, pi.median_duration_ms),
+        (1, 1, Some(3000))
+    );
+    assert_eq!(pi.tokens.output_tokens, Some(10));
+    assert_eq!(pi.tokens.cache_hit_rate, None);
 }
 
 #[test]
@@ -609,6 +653,8 @@ fn oracle_usage_stats(
         (Some(errors), Some(calls)) if calls > 0 => Some(errors as f64 / calls as f64),
         _ => None,
     };
+    let settled_rounds = durations.len() as u64;
+    let duration_ms = oracle_percentiles(durations);
     UsageStatsResponse {
         generated_at_ms: now_ms,
         since_ms: query.since_ms,
@@ -616,7 +662,7 @@ fn oracle_usage_stats(
         tasks,
         rounds: UsageRoundAggregate {
             total: rounds,
-            duration_ms: oracle_percentiles(durations),
+            duration_ms,
             tool_duration_ms,
             tool_call_count,
             tool_error_count,
@@ -624,6 +670,14 @@ fn oracle_usage_stats(
             tool_error_rate,
         },
         tokens: TokenTotals::from_usage(usage),
+        models: vec![protocol::ModelUsage {
+            model: None,
+            executor_kind: protocol::ExecutorKind::Claude,
+            tasks: per_worker.values().map(|(count, _)| count).sum(),
+            settled_rounds,
+            median_duration_ms: duration_ms.median,
+            tokens: TokenTotals::from_usage(usage),
+        }],
         workers: per_worker
             .into_iter()
             .map(|(worker_id, (tasks, usage))| WorkerUsage {
