@@ -19,19 +19,17 @@ axum.workspace = true
 base64.workspace = true
 futures.workspace = true
 flate2.workspace = true
-hmac.workspace = true
 http-transport.workspace = true
 protocol.workspace = true
-reqwest = { workspace = true, features = ["json", "stream"] }
+reqwest = { workspace = true, features = ["stream"] }
 ring.workspace = true
-sha2.workspace = true
 store.workspace = true
 serde.workspace = true
 subtle.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["fs", "signal"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
@@ -40,12 +38,13 @@ uuid.workspace = true
 [dev-dependencies]
 hub = { path = ".", features = ["test-support"] }
 libc.workspace = true
+reqwest = { workspace = true, features = ["json"] }
 tar.workspace = true
 tower.workspace = true
 # Integration tests import explicit Worker credentials to prove principal separation.
 store = { workspace = true, features = ["test-support"] }
 rusqlite.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["process", "test-util"] }
 tokio-tungstenite.workspace = true
 
 [lints]
