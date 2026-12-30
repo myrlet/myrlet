@@ -158,7 +158,7 @@ dispatcher**:
     "failure_category": "terminated"
   },
   "cursor": null,
-  "onboardingHint": "Before acting, read prompt:hub, prompt:space:SPACE, doc:space:SPACE:memory, and doc:space:SPACE:board."
+  "onboardingHint": "Before acting, read prompt:hub, prompt:space:SPACE, doc:space:SPACE:memory, and doc:space:SPACE:board. For Owner Agents, run myrlet brief --space SPACE and myrlet show prompt:owner."
 }
 ```
 

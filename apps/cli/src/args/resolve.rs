@@ -260,7 +260,10 @@ impl Verb {
                 None,
             ),
             Self::Watch(args) => watch::resolve(args),
-            Self::Brief { space } => Ok(Command::Brief { space_id: space }),
+            Self::Brief { space, owner } => Ok(Command::Brief {
+                space_id: space,
+                owner,
+            }),
             Self::Stats(args) => {
                 if args.usage {
                     if let Some(raw) = &args.since {
