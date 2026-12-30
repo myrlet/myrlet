@@ -139,7 +139,11 @@ pub(super) enum Verb {
     /// Edit a Task, message:<id> read state, worker:<id>, space:<id>, schedule:<id>, webhook:<id>, prompt:<id>, role:<name>, doc:<id>, the approval policy, or runtime settings
     ///
     /// update <task-id> edits an unclaimed Task; omitted fields stay unchanged and at least
-    /// one edit is required. update role:<name> replaces the whole blueprint; omitted fields reset.
+    /// one edit is required. update role:<name> reads the current Role and preserves omitted fields
+    /// with inline flags. --tag and --capability replace their respective lists. Use
+    /// --clear-capabilities, --clear-preferred-worker, --clear-preferred-executor-kind or
+    /// --clear-preferred-executor-name to clear routing fields. Use --file alone for full
+    /// replacement, resetting omitted fields to defaults.
     /// update worker-config edits local worker.yaml offline. update worker:<id> sets --permission-tier or --name;
     /// update space:<id> sets --name, --grant-worker <id> --access read|collaborate,
     /// or --revoke-worker <id>; update prompt:<id> --file <path> creates or replaces the

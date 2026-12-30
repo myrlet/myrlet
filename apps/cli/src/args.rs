@@ -21,8 +21,8 @@ mod verb;
 pub use command::{
     AnswerCommand, AuthCommand, ChatCommand, ChatListCommand, ChatPostCommand, Command,
     CompletionShell, CreateCommand, DeleteCommand, DownloadCommand, DownloadTarget, ExportCommand,
-    ExportFormat, ListCommand, McpConfigClient, ShowCommand, TasksCommand, UpdateCommand,
-    WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
+    ExportFormat, ListCommand, McpConfigClient, RoleUpdate, ShowCommand, TasksCommand,
+    UpdateCommand, WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 
 use verb::Verb;

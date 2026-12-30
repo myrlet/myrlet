@@ -197,7 +197,7 @@ pub(crate) fn role_value(name: &str) -> Value {
         "tags": ["review"],
         "routing": {
             "requiredCapabilities": ["docker"],
-            "preferredWorkerId": null,
+            "preferredWorkerId": "00000000000A0000",
             "preferredExecutorKind": "claude"
         },
         "execution": {

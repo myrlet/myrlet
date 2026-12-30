@@ -19,7 +19,7 @@ pub use read::{
 };
 pub use tasks::TasksCommand;
 pub use update::{
-    UpdateCommand, WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
+    RoleUpdate, UpdateCommand, WorkerConfigExecutor, WorkerConfigExecutorModels, WorkerConfigUpdate,
 };
 
 /// Shells supported by `myrlet completions`.

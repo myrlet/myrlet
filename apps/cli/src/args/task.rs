@@ -274,8 +274,31 @@ impl TaskEdit {
         ]
     }
 
+    pub(super) fn take_routing(&mut self) -> Result<TaskRoutingUpdate, CliError> {
+        let required_capabilities = if self.clear_capabilities {
+            Some(Vec::new())
+        } else {
+            self.capabilities.take().map(bounded).transpose()?
+        };
+        Ok(TaskRoutingUpdate {
+            required_capabilities,
+            preferred_worker_id: clearable(
+                self.preferred_worker_id.take(),
+                self.clear_preferred_worker,
+            ),
+            preferred_executor_kind: clearable(
+                self.preferred_executor_kind,
+                self.clear_preferred_executor_kind,
+            ),
+            preferred_executor_name: clearable(
+                self.preferred_executor_name.take(),
+                self.clear_preferred_executor_name,
+            ),
+        })
+    }
+
     pub(super) fn into_update(
-        self,
+        mut self,
         id: String,
         idempotency_key: Option<String>,
         file: Option<String>,
@@ -287,6 +310,7 @@ impl TaskEdit {
                  --completion-policy, --file, or a routing flag",
             ));
         }
+        let routing = self.take_routing()?;
         let dependencies = if self.dependencies.is_none() && self.dependencies_idle.is_none() {
             None
         } else {
@@ -304,11 +328,6 @@ impl TaskEdit {
                     .collect(),
             )
         };
-        let required_capabilities = if self.clear_capabilities {
-            Some(Vec::new())
-        } else {
-            self.capabilities.map(bounded).transpose()?
-        };
         Ok(UpdateCommand::Task {
             id,
             idempotency_key,
@@ -318,21 +337,7 @@ impl TaskEdit {
             title: self.title,
             prompt: self.prompt,
             handle: clearable(self.handle, self.clear_handle),
-            routing: Box::new(TaskRoutingUpdate {
-                required_capabilities,
-                preferred_worker_id: clearable(
-                    self.preferred_worker_id,
-                    self.clear_preferred_worker,
-                ),
-                preferred_executor_kind: clearable(
-                    self.preferred_executor_kind,
-                    self.clear_preferred_executor_kind,
-                ),
-                preferred_executor_name: clearable(
-                    self.preferred_executor_name,
-                    self.clear_preferred_executor_name,
-                ),
-            }),
+            routing: Box::new(routing),
             completion_policy: self.completion_policy,
             file,
         })
