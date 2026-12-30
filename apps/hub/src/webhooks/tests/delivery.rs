@@ -39,6 +39,10 @@ async fn delivers_standard_webhooks_signed_and_filtered() {
     assert_eq!(body["name"], "task.failed");
     assert_eq!(body["data"]["task_id"], "ABCDEFGHJKMNPQRS");
     assert_eq!(body["cursor"], Value::Null);
+    assert_eq!(
+        body["onboardingHint"],
+        "Before acting, read prompt:hub, prompt:space:general, doc:space:general:memory, and doc:space:general:board."
+    );
     assert_eq!(body["eventId"], delivered.header("webhook-id").unwrap());
     assert!(delivered.header("webhook-timestamp").is_some());
     assert!(delivered
@@ -96,6 +100,7 @@ async fn explicit_test_sends_signed_webhook_test_once_and_records_receipt() {
     assert_eq!(body["eventId"], response.event_id);
     assert_eq!(body["data"], json!({}));
     assert_eq!(body["cursor"], Value::Null);
+    assert_eq!(body["onboardingHint"], "Before acting, read prompt:hub.");
     assert_eq!(
         captured.header("webhook-id"),
         Some(response.event_id.as_str())

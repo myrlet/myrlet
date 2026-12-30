@@ -114,14 +114,24 @@ fn assert_event_id_shape(id: &str) {
 fn assert_webhook_envelope(body: &Value, event_id: &str, name: &str, timestamp: &str) {
     assert_event_id_shape(event_id);
     let object = body.as_object().expect("webhook body object");
-    assert_eq!(object.len(), 5);
-    for field in ["eventId", "name", "timestamp", "data", "cursor"] {
+    assert_eq!(object.len(), 6);
+    for field in [
+        "eventId",
+        "name",
+        "timestamp",
+        "data",
+        "cursor",
+        "onboardingHint",
+    ] {
         assert!(object.contains_key(field), "missing {field}");
     }
     assert_eq!(body["eventId"], event_id);
     assert_eq!(body["name"], name);
     assert_eq!(body["timestamp"], timestamp);
     assert_eq!(body["cursor"], Value::Null);
+    assert!(body["onboardingHint"]
+        .as_str()
+        .is_some_and(|hint| hint.contains("prompt:hub")));
 }
 
 fn webhook_data_event_name(data: &EventWebhookData) -> &'static str {
@@ -445,6 +455,20 @@ fn webhook_bodies_round_trip_through_serde_for_every_occurrence_variant() {
         );
         assert_eq!(serde_json::to_value(&decoded).unwrap(), encoded);
     }
+}
+
+#[test]
+fn webhook_onboarding_hint_adds_space_context_only_when_present() {
+    let scoped = EventOccurrence::task_failed(space_id(), task_id(), TS_MS);
+    let body: EventWebhookBody = EventWebhookBody::from_occurrence(&scoped);
+    assert_eq!(
+        body.onboarding_hint,
+        "Before acting, read prompt:hub, prompt:space:general, doc:space:general:memory, and doc:space:general:board."
+    );
+
+    let worker = EventOccurrence::worker_offline(worker_id(), TS_MS);
+    let body: EventWebhookBody = EventWebhookBody::from_occurrence(&worker);
+    assert_eq!(body.onboarding_hint, "Before acting, read prompt:hub.");
 }
 
 #[test]

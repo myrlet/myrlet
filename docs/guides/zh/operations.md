@@ -17,7 +17,7 @@ myrlet --json show 'worker:<worker-id>'
 
 ### 运行本地诊断
 
-`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）、`MYRLET_HOME` 各受管路径的所有权与权限、本地 Hub/Worker 数据占用（存在时包含 `hub.sqlite` 与 WAL 大小；WAL 超过 64 MiB 或可用磁盘空间极低时告警），以及有界的未认证 Remote MCP OAuth 可达性探测（当 Remote MCP 或 OAuth 未启用时，OAuth 元数据不可用，`404` 会作为跳过处理；否则校验 `authorization_servers`，并要求 issuer 的 OIDC discovery 返回匹配的 `issuer` 和有效的 `jwks_uri`）做一次只读体检。它绝不打印凭据或令牌。
+`myrlet doctor` 对 CLI 环境、所选凭据的身份与权限层级、Hub `/v1/health` 连通性与延迟、相对 Hub 响应 `Date` 头的时钟偏差、本地 `worker/worker.yaml` 与各 Executor 可执行性（若存在）、`MYRLET_HOME` 各受管路径的所有权与权限、本地 Hub/Worker 数据占用（存在时包含 `hub.sqlite` 与 WAL 大小；WAL 超过 64 MiB 或可用磁盘空间极低时告警），以及有界的未认证 Remote MCP OAuth 可达性探测（当 Remote MCP 或 OAuth 未启用时，OAuth 元数据不可用，`404` 会作为跳过处理；否则校验 `authorization_servers`，并要求 issuer 的 OIDC discovery 返回匹配的 `issuer` 和有效的 `jwks_uri`）做一次只读体检。它绝不打印凭据或令牌。面向人的输出末尾会附一行 onboarding 提示；`--json` 输出绝不包含该行。
 
 ```bash
 myrlet doctor
@@ -172,7 +172,7 @@ myrlet list event-subscriptions
 myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
 ```
 
-每次投递都是 Standard Webhooks JSON `POST`（`{"eventId","name","timestamp","data","cursor":null}`），携带 `webhook-id`、`webhook-timestamp`；配置了 `secret` 时还会携带 `webhook-signature: v1,<base64>`（对 `"<eventId>.<timestamp>.<原始请求体>"` 计算 HMAC-SHA256）。请先校验签名再信任内容，并按 `webhook-id`（`eventId`）去重——同一次事件的重试会复用同一个 `eventId`。
+每次投递都是 Standard Webhooks JSON `POST`（`{"eventId","name","timestamp","data","cursor":null,"onboardingHint"}`），携带 `webhook-id`、`webhook-timestamp`；配置了 `secret` 时还会携带 `webhook-signature: v1,<base64>`（对 `"<eventId>.<timestamp>.<原始请求体>"` 计算 HMAC-SHA256）。`onboardingHint` 指向 `prompt:hub`；事件带 Space 时，还会在接收端行动前指向该 Space 的 `prompt:space:<id>`、`doc:space:<id>:memory` 与 `doc:space:<id>:board`。请先校验签名再信任内容，并按 `webhook-id`（`eventId`）去重——同一次事件的重试会复用同一个 `eventId`。
 
 投递尽力而为，不保证顺序。Hub 校验 TLS，忽略代理设置，不跟随重定向。漏收通知或 Hub 重启后，先用 `show`、`list` 或 `owner brief` 回读再行动。参见[投递和重试](../../architecture/webhooks.md#delivery)。
 

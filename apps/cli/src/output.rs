@@ -7,6 +7,8 @@ use std::io::{self, Write};
 use protocol::{GlobalSnapshot, HubStreamEvent, LocalReply};
 use serde::Serialize;
 
+pub(crate) const ONBOARDING_TIP: &str = "Onboarding: run `myrlet show prompt:hub`, inspect `myrlet list spaces` and `myrlet list roles`, and read each Space's prompt, memory, and board before acting.";
+
 pub(crate) mod auth;
 mod control;
 pub(crate) mod doctor;
@@ -60,6 +62,11 @@ pub use webhooks::{
     event_subscription_list, event_subscription_removed, webhook_deliveries, webhook_list,
     webhook_record, webhook_removed, webhook_test,
 };
+
+/// Append the one-line cold-start tip to human-readable output.
+pub(crate) fn onboarding_tip<W: Write>(out: &mut W) -> io::Result<()> {
+    writeln!(out, "\n{ONBOARDING_TIP}")
+}
 
 /// Write one JSON line. Serialize before writing so an unencodable value never leaves a
 /// partial line on the stream, and emit the value and terminator in one write.

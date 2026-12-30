@@ -103,7 +103,8 @@ pub fn stats<W: Write>(out: &mut W, overview: &StatsResponse) -> io::Result<()> 
         out,
         "Queued: {} (backlog, dependency-ready {}), oldest {}",
         overview.queued.count, overview.queued.dependency_ready, oldest
-    )
+    )?;
+    super::onboarding_tip(out)
 }
 
 /// Print usage and latency analytics.
@@ -146,7 +147,7 @@ pub fn usage_stats<W: Write>(out: &mut W, stats: &UsageStatsResponse) -> io::Res
             )?;
         }
     }
-    Ok(())
+    super::onboarding_tip(out)
 }
 
 fn format_duration(value: Option<u64>) -> String {

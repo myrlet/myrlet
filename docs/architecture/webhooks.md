@@ -112,7 +112,10 @@ one in-memory Standard Webhooks dispatcher:
 
 - **Request:** `POST` to the configured `url` with `Content-Type: application/json` and the
   unified Standard Webhooks body:
-  `{"eventId","name","timestamp","data","cursor":null}` (capped at 256 KiB).
+  `{"eventId","name","timestamp","data","cursor":null,"onboardingHint"}` (capped at 256 KiB).
+  `onboardingHint` always points to `prompt:hub` and adds the event Space's
+  `prompt:space:<id>`, `doc:space:<id>:memory`, and `doc:space:<id>:board` when `space_id` is
+  present, as specified by [Unified Notifications — Unified Standard Webhooks push dispatcher](mcp-events.md#unified-standard-webhooks-push-dispatcher).
 - **Headers (Standard Webhooks):**
   - `webhook-id`: the occurrence `eventId` (`evt_` + 32 lowercase hex chars), reused across
     retries so receivers can deduplicate.

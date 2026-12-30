@@ -229,19 +229,32 @@ pub struct EventWebhookBody {
     pub timestamp: String,
     pub data: EventWebhookData,
     pub cursor: Option<Value>,
+    pub onboarding_hint: String,
 }
 
 impl EventWebhookBody {
     /// Adapt one internal occurrence to the external body model.
     pub fn from_occurrence(occurrence: &EventOccurrence) -> Self {
         let timestamp = format_rfc3339_utc(occurrence.occurred_at_ms);
+        let space_id = occurrence.data.scope().space_id;
         Self {
             event_id: occurrence.event_id.clone(),
             name: occurrence.data.event_name(),
             timestamp: timestamp.clone(),
             data: EventWebhookData::from_data(&occurrence.data, &timestamp),
             cursor: None,
+            onboarding_hint: webhook_onboarding_hint(space_id.as_ref()),
         }
+    }
+}
+
+/// Compact cold-start pointer carried by every outbound webhook body.
+pub fn webhook_onboarding_hint(space_id: Option<&SpaceId>) -> String {
+    match space_id {
+        Some(space_id) => format!(
+            "Before acting, read prompt:hub, prompt:space:{space_id}, doc:space:{space_id}:memory, and doc:space:{space_id}:board."
+        ),
+        None => "Before acting, read prompt:hub.".to_owned(),
     }
 }
 

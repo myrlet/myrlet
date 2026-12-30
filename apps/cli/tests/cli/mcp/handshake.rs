@@ -16,8 +16,23 @@ async fn mcp_initialize_lists_tools_and_reports_protocol_and_hub_errors() {
     let instructions = init["result"]["instructions"]
         .as_str()
         .expect("initialize instructions string");
-    assert!(instructions.contains("doc:space:<space>:memory"));
-    assert!(instructions.contains("doc:space:<space>:board"));
+    assert!((4..=6).contains(&instructions.lines().count()));
+    for pointer in [
+        "prompt:hub",
+        "list spaces",
+        "list roles",
+        "prompt:space:<id>",
+        "doc:space:<id>:memory",
+        "doc:space:<id>:board",
+        "parentTaskId",
+        "dependsOn",
+        "tags",
+    ] {
+        assert!(
+            instructions.contains(pointer),
+            "missing {pointer}: {instructions}"
+        );
+    }
     assert!(instructions.contains("notifications/message"));
     assert!(instructions.contains("webhooks"));
     assert!(instructions.contains("watch"));
