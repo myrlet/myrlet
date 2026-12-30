@@ -102,9 +102,9 @@ async fn wait_for_socket(home: &MyrletHome) {
 async fn claim_task(hub: &mut support::StubHub, home: &MyrletHome) {
     hub.complete_handshake().await;
     hub.send_frame(support::wakeup_frame(TASK_ID));
-    let registered = home.worker_tasks_dir().join(TASK_ID).join("task.json");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-    while !registered.exists() {
+    wait_for_socket(home).await;
+    while !context(home, TASK_ID).local_receipt {
         assert!(
             tokio::time::Instant::now() < deadline,
             "the Task was never registered"

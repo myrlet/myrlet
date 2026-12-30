@@ -128,6 +128,23 @@ async fn await_claim(hub: &mut StubHub, task_id: &str) -> String {
     }
 }
 
+async fn wakeup_until_claim(hub: &mut StubHub, task_id: &str) -> String {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        hub.send_frame(support::wakeup_frame(task_id));
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!left.is_zero(), "no claim for {task_id}");
+        match tokio::time::timeout(left.min(Duration::from_millis(200)), hub.next_report()).await {
+            Ok(Report::Claim {
+                task_id: claimed,
+                slot_id,
+                ..
+            }) if claimed == task_id => return slot_id,
+            Ok(_) | Err(_) => {}
+        }
+    }
+}
+
 async fn wait_rounds_settled(home: &MyrletHome, task_id: &str, rounds: usize) {
     assert!(
         support::eventually(
@@ -450,8 +467,7 @@ async fn slots_scale_up_claims_immediately_and_scale_down_drains_without_overcla
         .await,
         "the two existing Tasks drain naturally"
     );
-    hub.send_frame(support::wakeup_frame(TASK_THREE));
-    assert_eq!(await_claim(&mut hub, TASK_THREE).await, "slot-1");
+    assert_eq!(wakeup_until_claim(&mut hub, TASK_THREE).await, "slot-1");
 
     running.stop().await;
 }

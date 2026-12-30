@@ -43,6 +43,19 @@ fn assert_leader_gone(pid: i32) {
     panic!("process {pid} survived");
 }
 
+struct GroupKillGuard {
+    pgid: i32,
+    armed: bool,
+}
+
+impl Drop for GroupKillGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            support::kill_group(self.pgid);
+        }
+    }
+}
+
 #[test]
 fn identity_round_trips_through_the_execution_ref() {
     let identity = ProcessIdentity {
@@ -112,6 +125,62 @@ fn probe_reports_unprovable_for_a_mismatched_start_time() {
 
     assert_eq!(probe_identity(&identity), Probe::Unprovable);
     support::kill_group_and_reap(&mut child);
+}
+
+#[test]
+fn probe_requires_the_whole_group_after_the_recorded_leader_exits() {
+    let directory = tempfile::tempdir().expect("temp dir");
+    let gate = directory.path().join("leader-exit");
+    let script = format!(
+        "while [ ! -f '{}' ]; do sleep 0.02; done; exit 0",
+        gate.display()
+    );
+    let mut leader = spawn_grouped(&script);
+    let identity = identity_of(&leader);
+    let pgid = identity.pgid;
+    let mut guard = GroupKillGuard { pgid, armed: true };
+
+    let mut member_command = Command::new("/bin/sleep");
+    member_command
+        .arg("30")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: `setpgid` is async-signal-safe and touches no Rust-managed state after
+    // fork; failure is reported through `spawn()`.
+    unsafe {
+        member_command.pre_exec(move || {
+            if libc::setpgid(0, pgid) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut member = member_command
+        .spawn()
+        .expect("spawn a member in the recorded group");
+
+    assert_eq!(probe_identity(&identity), Probe::Alive);
+    std::fs::write(&gate, b"exit").expect("release the leader");
+    assert!(leader.wait().expect("reap the leader").success());
+    assert_eq!(
+        probe_identity(&identity),
+        Probe::Unprovable,
+        "a reaped leader with a surviving same-group member is neither alive nor gone"
+    );
+    assert!(
+        member.try_wait().expect("probe the member").is_none(),
+        "the descendant must still pin the original group"
+    );
+
+    member.kill().expect("kill the surviving member");
+    member.wait().expect("reap the surviving member");
+    assert_eq!(
+        probe_identity(&identity),
+        Probe::Gone,
+        "only disappearance of the whole group proves the recorded execution gone"
+    );
+    guard.armed = false;
 }
 
 /// The restart path: a fresh runner has no in-memory handle, but the recorded identity is

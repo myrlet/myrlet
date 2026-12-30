@@ -44,6 +44,30 @@ impl BlockingRecovery {
     }
 }
 
+struct BoundedRecovery {
+    release: Arc<tokio::sync::Semaphore>,
+    started: AtomicUsize,
+    progress: tokio::sync::watch::Sender<usize>,
+    active: AtomicUsize,
+    max_active: AtomicUsize,
+}
+
+impl BoundedRecovery {
+    fn new() -> (Arc<Self>, tokio::sync::watch::Receiver<usize>) {
+        let (progress, started) = tokio::sync::watch::channel(0);
+        (
+            Arc::new(Self {
+                release: Arc::new(tokio::sync::Semaphore::new(0)),
+                started: AtomicUsize::new(0),
+                progress,
+                active: AtomicUsize::new(0),
+                max_active: AtomicUsize::new(0),
+            }),
+            started,
+        )
+    }
+}
+
 struct ActiveGuard<'a>(&'a AtomicUsize);
 
 impl Drop for ActiveGuard<'_> {
@@ -82,6 +106,56 @@ impl ExecutorAdapter for BlockingRecovery {
         }
         RecoveryOutcome::Live
     }
+}
+
+#[async_trait]
+impl ExecutorAdapter for BoundedRecovery {
+    async fn submit(
+        &self,
+        _req: SubmitRequest,
+        _on_exit: tokio::sync::mpsc::Sender<HandlingEnded>,
+    ) -> Result<ExecutionRef, AdapterError> {
+        panic!("bounded recovery test adapter never submits");
+    }
+
+    async fn cancel(&self, _execution_ref: &ExecutionRef) -> CancelState {
+        CancelState::Unsupported
+    }
+
+    async fn recover(
+        &self,
+        _request: RecoverRequest,
+        _on_exit: tokio::sync::mpsc::Sender<HandlingEnded>,
+    ) -> RecoveryOutcome {
+        let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_active.fetch_max(active, Ordering::SeqCst);
+        let started = self.started.fetch_add(1, Ordering::SeqCst) + 1;
+        self.progress.send_replace(started);
+        let permit = self
+            .release
+            .acquire()
+            .await
+            .expect("recovery release semaphore stays open");
+        permit.forget();
+        self.active.fetch_sub(1, Ordering::SeqCst);
+        RecoveryOutcome::Live
+    }
+}
+
+async fn await_recovery_started(
+    started: &mut tokio::sync::watch::Receiver<usize>,
+    expected: usize,
+) {
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if *started.borrow_and_update() >= expected {
+                return;
+            }
+            started.changed().await.expect("started watch stays open");
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("recovery did not start {expected} probes"));
 }
 
 fn recovery_runtime(directory: &tempfile::TempDir) -> (WorkerRuntime, MyrletHome) {
@@ -338,6 +412,47 @@ async fn surviving_shim_recovery_probes_run_concurrently() {
         RECOVERY_CONCURRENCY,
         "all probes were in flight at the same time"
     );
+    assert_eq!(adapter.active.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn recovery_probes_are_bounded_and_drain_queued_tasks() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut runtime, home) = recovery_runtime(&directory);
+    let (adapter, mut started) = BoundedRecovery::new();
+    runtime.install_adapter(ExecutorKind::Claude, adapter.clone());
+    let core = runtime.core;
+    for index in 1..=RECOVERY_CONCURRENCY + 1 {
+        seed_shim_recovery(&core.store, &home, index, "opaque");
+    }
+
+    let recovery = tokio::spawn(core.clone().recover());
+    await_recovery_started(&mut started, RECOVERY_CONCURRENCY).await;
+    assert_eq!(
+        *started.borrow(),
+        RECOVERY_CONCURRENCY,
+        "the queued Task must wait for an in-flight probe to finish"
+    );
+    assert_eq!(adapter.active.load(Ordering::SeqCst), RECOVERY_CONCURRENCY);
+    assert_eq!(
+        adapter.max_active.load(Ordering::SeqCst),
+        RECOVERY_CONCURRENCY
+    );
+
+    adapter.release.add_permits(1);
+    await_recovery_started(&mut started, RECOVERY_CONCURRENCY + 1).await;
+    assert_eq!(
+        adapter.max_active.load(Ordering::SeqCst),
+        RECOVERY_CONCURRENCY,
+        "starting the queued probe must not raise active recovery above the bound"
+    );
+    assert_eq!(adapter.active.load(Ordering::SeqCst), RECOVERY_CONCURRENCY);
+
+    adapter.release.add_permits(RECOVERY_CONCURRENCY);
+    timeout(Duration::from_secs(3), recovery)
+        .await
+        .expect("recovery drains once permits are available")
+        .expect("recovery task joins");
     assert_eq!(adapter.active.load(Ordering::SeqCst), 0);
 }
 
