@@ -96,6 +96,8 @@
   & hr { margin-block: var(--space-5); border-color: var(--border-subtle); }
 }
 @container reader (max-width: 500px) {
+  /* Cloned end padding can extend past the wrap point of a long path. */
+  :is(.bench-result, .round-result) .result-markdown :not(pre) > code { box-decoration-break: slice; }
   :is(.bench-result, .round-result) .result-markdown :is(th, td) {
     min-width: 4.5em;
     padding-inline: var(--space-1);
