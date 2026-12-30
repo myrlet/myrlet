@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useWorkspaceStore, type ReadingSession } from "./useWorkspaceStore";
 
 /** Open and request together. Locating a canvas card never starts a detail read. */
@@ -41,33 +41,48 @@ export function useWorkspaceNavigation(select: (id: string | null) => Promise<vo
     [read],
   );
   const clearSelection = useCallback(() => {
-    if (reading?.origin === "Workers") openWorkers();
-    else if (reading?.origin === "Inbox") openInbox(reading.inbox?.taskId, reading.inbox?.messageId);
+    const current = useWorkspaceStore.getState().surface;
+    const active = current?.kind === "task" ? current.reading : null;
+    if (active?.origin === "Workers") openWorkers();
+    else if (active?.origin === "Inbox") openInbox(active.inbox?.taskId, active.inbox?.messageId);
     else clear();
     selectOnce(null);
-  }, [clear, openInbox, openWorkers, reading?.origin, reading?.inbox, selectOnce]);
+  }, [clear, openInbox, openWorkers, selectOnce]);
 
   // The labelled Back button returns to the finder. Dismiss still exits to
   // the canvas and restores focus to the Search trigger.
-  function returnToOrigin() {
-    if (reading?.origin !== "Finder") return clearSelection();
+  const returnToOrigin = useCallback(() => {
+    const current = useWorkspaceStore.getState().surface;
+    const active = current?.kind === "task" ? current.reading : null;
+    if (active?.origin !== "Finder") return clearSelection();
     openOverlay("list");
     selectOnce(null);
-  }
+  }, [clearSelection, openOverlay, selectOnce]);
 
   // Preserve entry order across Snapshot refreshes and relation jumps.
   const index = reading ? reading.order.indexOf(reading.id) : -1;
-  function related(id: string) {
-    if (reading && id !== reading.id) read({ ...reading, id, stack: [...reading.stack, reading.id] });
-  }
-  function back() {
-    const id = reading?.stack.at(-1);
-    if (reading && id) read({ ...reading, id, stack: reading.stack.slice(0, -1) });
-  }
-  function step(delta: number) {
-    if (!reading || index < 0) return;
-    const id = reading.order[index + delta];
-    if (id) read({ ...reading, id });
-  }
-  return { reading, index, open, back, step, related, clearSelection, returnToOrigin };
+  const related = useCallback((id: string) => {
+    const current = useWorkspaceStore.getState().surface;
+    const active = current?.kind === "task" ? current.reading : null;
+    if (active && id !== active.id) read({ ...active, id, stack: [...active.stack, active.id] });
+  }, [read]);
+  const back = useCallback(() => {
+    const current = useWorkspaceStore.getState().surface;
+    const active = current?.kind === "task" ? current.reading : null;
+    const id = active?.stack.at(-1);
+    if (active && id) read({ ...active, id, stack: active.stack.slice(0, -1) });
+  }, [read]);
+  const step = useCallback((delta: number) => {
+    const current = useWorkspaceStore.getState().surface;
+    const active = current?.kind === "task" ? current.reading : null;
+    if (!active) return;
+    const pos = active.order.indexOf(active.id);
+    if (pos < 0) return;
+    const id = active.order[pos + delta];
+    if (id) read({ ...active, id });
+  }, [read]);
+  return useMemo(
+    () => ({ reading, index, open, back, step, related, clearSelection, returnToOrigin }),
+    [reading, index, open, back, step, related, clearSelection, returnToOrigin],
+  );
 }

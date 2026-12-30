@@ -149,7 +149,7 @@
 .docs-diff [data-change] > span { float: left; margin-left: -2ch; font-weight: 600; }
 .docs-diff :is([data-change="added"], [data-change="removed"]) { border-inline-start-color: currentColor; }
 .docs-diff [data-change="removed"] { color: var(--status-cancelled-fg); background: var(--status-cancelled-bg); }
-.docs-diff [data-change="added"] { color: var(--status-idle-fg); background: var(--status-idle-bg); }
+.docs-diff [data-change="added"] { color: var(--status-positive-fg); background: var(--status-positive-bg); }
 .docs-pane .drawer-tools[role="group"] { padding-block: 0; column-gap: var(--space-4); row-gap: 0; }
 .docs-pane .drawer-tools[role="group"] button { padding-inline: 0; border: 0; border-radius: 0; border-bottom: 2px solid transparent; background: transparent; }
 .docs-pane .drawer-tools[role="group"] button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--accent); background: transparent; }

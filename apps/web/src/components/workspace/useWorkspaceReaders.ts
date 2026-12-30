@@ -25,8 +25,11 @@ export function useWorkspaceReaders(hub: WorkspaceHub, viewingSlots: boolean, su
   const inboxOpen = surface === "inbox" || fromInbox;
   const chatOpen = surface === "chat";
   const inbox = useInbox(inboxEnabled ? hub.clientRef.current : null, hub.inboxRevision, inboxOpen, hub.failSession, inboxMessageId);
-  const pendingCount = Array.from(inbox.summaryByTask.values()).reduce((n, t) => n + t.pendingDecisionCount, 0) ||
-    inbox.messages.filter(m => m.decision && !m.answer && !m.withdrawnAtMs).length;
+  const pendingCount = useMemo(
+    () => Array.from(inbox.summaryByTask.values()).reduce((n, t) => n + t.pendingDecisionCount, 0) ||
+      inbox.messages.filter(m => m.decision && !m.answer && !m.withdrawnAtMs).length,
+    [inbox.summaryByTask, inbox.messages],
+  );
   useEffect(() => {
     if (!inspectingTask) setInspection(null);
   }, [inspectingTask]);
@@ -45,13 +48,14 @@ export function useWorkspaceReaders(hub: WorkspaceHub, viewingSlots: boolean, su
   // defers the next one by one sampling interval. The Hub handles tab resume.
   const metricsVisible = (inspectingTask && !fromWorkers) || surface === "workers" || ((!surface || chatOpen || surface === "documents" || surface === "inbox") && viewingSlots);
   const { connection, workers, lastSyncedAtMs, refreshSnapshot } = hub;
+  const hasOnlineWorker = workers.some(w => w.online);
   useEffect(() => {
-    if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !workers.some(w => w.online)) return;
+    if (!metricsVisible || connection !== "connected" || lastSyncedAtMs == null || !hasOnlineWorker) return;
     const timer = window.setTimeout(() => {
       if (!document.hidden) void refreshSnapshot();
     }, Math.max(0, 10_000 - (Date.now() - lastSyncedAtMs)));
     return () => window.clearTimeout(timer);
-  }, [metricsVisible, connection, lastSyncedAtMs, workers, refreshSnapshot]);
+  }, [metricsVisible, connection, lastSyncedAtMs, hasOnlineWorker, refreshSnapshot]);
   const inspectSpace = useWorkspaceStore(s => s.surface?.kind === "workers" ? s.surface.spaceId : undefined);
   const closeSurface = useWorkspaceStore((s) => s.closeSurface);
 

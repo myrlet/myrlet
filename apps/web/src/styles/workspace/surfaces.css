@@ -45,7 +45,12 @@
   box-shadow: var(--shadow-popover);
   container: reader / inline-size;
 }
-.workspace-stage > .workspace-drawer.inbox-bench[data-left] { left: var(--dock-left); right: auto; }
+.workspace-stage > .workspace-drawer.inbox-bench[data-left] {
+  left: 0;
+  right: auto;
+  border-inline-start: 0;
+  border-inline-end: 1px solid var(--border-default);
+}
 .workspace-stage > .workspace-drawer.inbox-bench[data-folded] {
   bottom: auto;
   height: auto;
@@ -56,7 +61,6 @@
 .inbox-bench[data-folded] > :not(.bench-bar) { display: none; }
 .inbox-bench[data-folded] .bench-bar { border-bottom: 0; }
 .bench.inbox-bench .bench-bar .dock-resume { width: auto; white-space: normal; overflow-wrap: anywhere; font-weight: 550; }
-.inbox-bench .inbox-list { flex: 0 1 auto; scrollbar-gutter: auto; }
 .inbox-bench .inbox-task b { font: 500 var(--text-xs) var(--font-mono); color: var(--text-muted); margin-right: var(--space-1); }
 .inbox-bench[data-read-only] :is(.inbox-custom, .inbox-decision-actions, .inbox-choice-btn .kbd) { display: none; }
 .inbox-bench[data-read-only] .inbox-choice-btn { min-height: var(--control-default); padding-block: var(--space-1); color: var(--text-secondary); }

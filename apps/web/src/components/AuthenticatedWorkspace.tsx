@@ -1,5 +1,5 @@
 import "../styles/workspace-shell.css";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { DispatchProvider } from "../state/DispatchContext";
 import { useSpaceFeed } from "../state/useSpaceFeed";
@@ -218,6 +218,17 @@ export function AuthenticatedWorkspace({
     reading || workersOpen || surface === "list" || surface === "shortcuts" ||
     (surface && isSettingsSection(surface)),
   );
+  const hasAdminModal = Boolean(surface && (isSettingsSection(surface) || surface === "shortcuts"));
+  const atlasEmptyScopeValue = useMemo(() => ({
+    currentSpace,
+    snapshot: hub.snapshot,
+    connected: connection === "connected",
+    catalogReady: hub.spaces !== null && !hub.spacesError,
+    showAllSpaces: () => {
+      stage.current?.focus({ preventScroll: true });
+      selectSpace(ALL_TASKS);
+    },
+  }), [currentSpace, hub.snapshot, connection, hub.spaces, hub.spacesError, selectSpace]);
   const hasDrawerOpen = Boolean((inboxEnabled && inboxOpen) || chatOpen);
   const hasOverlayOpen = hasModalOpen || hasDrawerOpen || surface === "documents";
 
@@ -298,14 +309,7 @@ export function AuthenticatedWorkspace({
             <div className="workspace-split" data-view="board" data-projection={projection}
               inert={(surface === "documents" && documentsFullscreen) || undefined}>
               <div className="workspace-task-surface">
-                <AtlasEmptyScope value={{
-                  currentSpace, snapshot: hub.snapshot, connected: connection === "connected",
-                  catalogReady: hub.spaces !== null && !hub.spacesError,
-                  showAllSpaces: () => {
-                    stage.current?.focus({ preventScroll: true });
-                    selectSpace(ALL_TASKS);
-                  },
-                }}>
+                <AtlasEmptyScope value={atlasEmptyScopeValue}>
                   {/* Local camera, minimap search, staging and cursor belong to one Space. */}
                   <WorkspaceViewStack
                     key={currentSpace}
@@ -365,17 +369,19 @@ export function AuthenticatedWorkspace({
           )}
           {workersPanel}
           {fromWorkers && taskPanel(listTriggerRef)}
-          <WorkspaceAdminModals
-            theme={theme}
-            onChangeTheme={onChangeTheme}
-            surface={surface}
-            hub={hub}
-            spaces={spaces}
-            canWrite={canWrite}
-            settingsTriggerRef={settingsTriggerRef}
-            onClose={closeSurface}
-            onCopyText={copyText}
-          />
+          {hasAdminModal && (
+            <WorkspaceAdminModals
+              theme={theme}
+              onChangeTheme={onChangeTheme}
+              surface={surface}
+              hub={hub}
+              spaces={spaces}
+              canWrite={canWrite}
+              settingsTriggerRef={settingsTriggerRef}
+              onClose={closeSurface}
+              onCopyText={copyText}
+            />
+          )}
         </div>
       </ActivityUiCacheProvider>
       </DispatchProvider>

@@ -48,7 +48,7 @@ it("keeps invalid reported durations distinct from clamped run intervals", () =>
   expect(formatDurationMs(0)).toBe("0ms");
   expect(formatDurationMs(1_000)).toBe("1.0s");
   expect(formatDuration(0, 59_500)).toBe("1m");
-  expect(formatDurationMs(119_500)).toBe("1m 60s");
+  expect(formatDurationMs(119_500)).toBe("2m");
   expect(formatDuration(0, 119_500)).toBe("2m");
   expect(formatDurationMs(90_060_000)).toBe("25h 1m");
   expect(formatDuration(0, 90_060_000)).toBe("25h 1m");

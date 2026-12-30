@@ -2,7 +2,7 @@ import { Button, IconButton } from "../../shared/ui/Button";
 import "./finder.css";
 /** The task finder preserves the filtered display order for workbench stepping. */
 
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useId, useMemo, useRef, useState } from "react";
 import { ArchiveToggle } from "./ArchiveToggle";
 import type { ComponentProps, RefObject } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Search, X } from "lucide-react";
@@ -72,12 +72,13 @@ export function TaskListPanel({
   const treeId = useId();
   const [saved] = useState(() => positionRef?.current);
   const [query, setQuery] = useState(saved?.query ?? "");
+  const deferredQuery = useDeferredValue(query);
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(saved?.taskId ?? selectedTaskId);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const { trimmed, visibleRows, models, hasPr, matches } = useFinderRows(
-    query, workers, rows, filterActive, getSearchRows,
+    deferredQuery, workers, rows, filterActive, getSearchRows,
   );
   const searching = !!trimmed;
   const contextRows = visibleRows.length - matches;

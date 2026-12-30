@@ -78,7 +78,12 @@ export function useTaskActivity({
   clientRef,
 }: UseTaskActivityOptions): TaskActivityState {
   const ranges = useActivityRanges();
-  const [loaded, setLoaded] = useState<LoadedActivity | null>(null);
+  const initialCached = (() => {
+    if (taskId === null) return null;
+    const entry = ranges?.get(activityCacheKey(taskId)) ?? null;
+    return entry !== null && entry.client === clientRef.current ? entry : null;
+  })();
+  const [loaded, setLoaded] = useState<LoadedActivity | null>(initialCached);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +93,7 @@ export function useTaskActivity({
   const currentTaskRef = useRef<string | null>(taskId);
   currentTaskRef.current = taskId;
   /** The latest committed range, readable without capturing stale state. */
-  const loadedRef = useRef<LoadedActivity | null>(null);
+  const loadedRef = useRef<LoadedActivity | null>(initialCached);
   /** The mode whose read failed, so Retry repeats exactly that read. */
   const failedModeRef = useRef<LoadMode | null>(null);
   /** Aborts the previous Activity read when a newer one supersedes it. */

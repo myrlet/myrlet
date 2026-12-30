@@ -18,12 +18,14 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 0 var(--lane-inset) var(--space-6);
   scroll-padding-block: var(--space-4);
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
+.worker-sections .slot-timeline { background: transparent; }
 .worker-sections-inner {
   container: lanes / inline-size;
   width: 100%;
@@ -42,7 +44,6 @@
   padding: var(--space-2) var(--space-4);
   transition: var(--transition-surface);
 }
-.worker-section:last-child { border-bottom: 0; }
 .worker-staging-bar:focus-visible, .worker-section:focus-visible { outline-offset: var(--focus-ring-inset); }
 .worker-staging-toggle, .staging-row-btn {
   display: flex;

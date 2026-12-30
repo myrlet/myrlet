@@ -4,7 +4,7 @@ import { Dialog } from "../../shared/ui/Dialog";
 import { IconButton } from "../../shared/ui/Button";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 import { BookOpen, ChartColumn, Cpu, Inbox, MessageSquare, Search, Settings, X } from "lucide-react";
-import { lazy, Suspense, useRef } from "react";
+import { lazy, startTransition, Suspense, useMemo, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 
 import type { HubClient } from "../../api/client";
@@ -102,12 +102,13 @@ export function WorkspaceChrome({
 }: WorkspaceChromeProps) {
   const panel = useWorkspaceStore(s => s.surface?.kind);
   const openOverlay = useWorkspaceStore((s) => s.openOverlay);
+  const openOverlaySmooth = (kind: Parameters<typeof openOverlay>[0]) => startTransition(() => openOverlay(kind));
   const metricsTrigger = useRef<HTMLButtonElement>(null);
   const metricsButton = (
     <IconButton ref={metricsTrigger} label="Metrics" title={currentSpace ? "Metrics" : "Choose a Space for Metrics"}
       className="xl:w-auto xl:gap-1 xl:px-2" aria-haspopup={currentSpace ? "dialog" : "menu"}
       aria-expanded={currentSpace ? panel === "metrics" : undefined}
-      onClick={currentSpace ? () => openOverlay("metrics") : undefined}>
+      onClick={currentSpace ? () => openOverlaySmooth("metrics") : undefined}>
       <ChartColumn size={16} strokeWidth={1.8} aria-hidden /><span className="hidden xl:inline text-xs font-medium">Metrics</span>
     </IconButton>
   );
@@ -119,8 +120,8 @@ export function WorkspaceChrome({
   const openWorkers = useWorkspaceStore((s) => s.openWorkersWorkbench);
   const onToggleWorkers = () => openWorkers();
   const { tasks } = useDispatchFacts();
-  const mix = slotMix(workers, tasks);
-  const fleet = fleetSummary(workers, mix, connection);
+  const mix = useMemo(() => slotMix(workers, tasks), [workers, tasks]);
+  const fleet = useMemo(() => fleetSummary(workers, mix, connection), [workers, mix, connection]);
   const nonHealthy = connection !== "connected";
   const scope = spaceScopeLabel(currentSpace, spaces);
 
@@ -248,7 +249,7 @@ export function WorkspaceChrome({
               data-active={listOpen}
               aria-pressed={listOpen}
               title={`${listOpen ? "Close task list" : "Search tasks"} (${FINDER_SHORTCUT})`}
-              onClick={() => listOpen ? closeSurface() : openOverlay("list")}
+              onClick={() => listOpen ? closeSurface() : openOverlaySmooth("list")}
             >
               <Search size={14} strokeWidth={1.9} aria-hidden="true" />
               <span>Search</span>
@@ -263,7 +264,7 @@ export function WorkspaceChrome({
               title="Space Chat"
               label="Space Chat"
               aria-haspopup="dialog"
-              aria-expanded={panel === "chat"} onClick={() => panel === "chat" ? closeSurface() : openOverlay("chat")}
+              aria-expanded={panel === "chat"} onClick={() => panel === "chat" ? closeSurface() : openOverlaySmooth("chat")}
             >
               <MessageSquare size={15} strokeWidth={1.8} aria-hidden />
             </IconButton>
@@ -274,7 +275,7 @@ export function WorkspaceChrome({
               className="drawer-trigger"
               title="Board & Memory"
               label="Board and Memory"
-              aria-expanded={documentsOpen} onClick={() => documentsOpen ? closeSurface() : openOverlay("documents")}
+              aria-expanded={documentsOpen} onClick={() => documentsOpen ? closeSurface() : openOverlaySmooth("documents")}
             >
               <BookOpen size={15} strokeWidth={1.8} aria-hidden />
             </IconButton>
@@ -283,7 +284,7 @@ export function WorkspaceChrome({
             <IconButton ref={inboxTriggerRef} className="inbox-trigger"
               title={pendingCount ? `Inbox · ${pendingCount} pending` : hasUnread ? "Inbox · Unread messages" : "Inbox"} label="Inbox"
               aria-description={pendingCount ? `${pendingCount} pending decisions` : hasUnread ? "Unread messages" : undefined} aria-haspopup="dialog"
-              data-unread={(!pendingCount && hasUnread) || undefined} data-pending={pendingCount || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlay("inbox")}>
+              data-unread={(!pendingCount && hasUnread) || undefined} data-pending={pendingCount || undefined} aria-expanded={panel === "inbox"} onClick={() => panel === "inbox" ? closeSurface() : openOverlaySmooth("inbox")}>
               <Inbox size={16} strokeWidth={1.8} aria-hidden />
               {!!pendingCount && <><span className="dock-inbox-label">Inbox</span><strong className="dock-badge">{formatCount(pendingCount)}</strong></>}
             </IconButton>
@@ -292,7 +293,7 @@ export function WorkspaceChrome({
             <SpacePicker spaces={spaces} currentSpace={currentSpace} totalTaskCount={totalTaskCount}
               metricsTrigger={metricsButton} onSelectSpace={space => {
                 onSelectSpace(space);
-                openOverlay("metrics");
+                openOverlaySmooth("metrics");
               }} />
           )}
           {panel === "metrics" && currentSpace && (
@@ -305,7 +306,7 @@ export function WorkspaceChrome({
             </Dialog>
           )}
           <IconButton ref={settingsTriggerRef} className="workspace-settings-trigger" label="Settings" title="Settings"
-            aria-haspopup="dialog" aria-expanded={isSettingsSection(panel ?? null)} onClick={() => openOverlay("preferences")}>
+            aria-haspopup="dialog" aria-expanded={isSettingsSection(panel ?? null)} onClick={() => openOverlaySmooth("preferences")}>
             <Settings size={15} strokeWidth={1.75} aria-hidden />
           </IconButton>
         </div>

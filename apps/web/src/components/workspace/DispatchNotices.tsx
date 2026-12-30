@@ -49,14 +49,14 @@ function CatchUp() {
           {merged ? ` · ${merged} reported merged` : ""}{failed ? ` · ${failed} failed runs` : ""}{tokens ? ` · ${formatTokens(tokens)} tok` : ""}
           {partialHistory && " · Partial history"}
         </span>
-      <button className="digest-toggle" aria-labelledby="digest-label digest-action" aria-expanded={open} onClick={() => expand(open ? undefined : until)}>
+      <button type="button" className="digest-toggle" aria-labelledby="digest-label digest-action" aria-expanded={open} onClick={() => expand(open ? undefined : until)}>
         <span id="digest-action">{open ? "Hide digest" : "View digest"}</span>
       </button>
-      <button onClick={() => dismiss(until)} aria-label="Dismiss digest"><X size={14} />Dismiss</button>
+      <button type="button" onClick={() => dismiss(until)} aria-label="Dismiss digest"><X size={14} aria-hidden="true" />Dismiss</button>
     </div>
     {open && <div className="digest-body"><p>Loaded Tasks and Space messages · Tokens from complete Tasks or Rounds within the interval</p>
       {events.sort((a, b) => priority(a.tone) - priority(b.tone) || b.at - a.at).map((event, i) => (
-        <button key={i} className="digest-event-row" data-tone={event.tone} disabled={!event.id} onClick={() => event.id && inspect?.(event.id)}>
+        <button type="button" key={i} className="digest-event-row" data-tone={event.tone} disabled={!event.id} onClick={() => event.id && inspect?.(event.id)}>
           <i className="digest-event-dot" aria-hidden="true" />
           <span className="digest-event-label">{event.label}</span>
           <time dateTime={new Date(event.at).toISOString()}>{formatCompactDateTime(event.at)}</time>

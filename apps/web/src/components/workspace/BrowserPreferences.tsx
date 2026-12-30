@@ -72,7 +72,7 @@ export function BrowserPreferences({ theme, onChangeTheme, client, onClose, retu
           </Button>
         </div>
       </div>
-      <ShortcutsModal open={showKeys} onClose={() => setShowKeys(false)} returnFocusRef={shortcuts} />
+      <ShortcutsModal open={showKeys} nested onClose={() => setShowKeys(false)} returnFocusRef={shortcuts} />
     </SettingsDialog>
   );
 }

@@ -280,9 +280,10 @@ export function formatDurationMs(durationMs: number | null | undefined): string 
 }
 
 function formatMinutes(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
+  const rounded = Math.round(totalSeconds);
+  const minutes = Math.floor(rounded / 60);
   if (minutes < 60) {
-    const seconds = Math.round(totalSeconds % 60);
+    const seconds = rounded % 60;
     return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
   }
   const hours = Math.floor(minutes / 60);

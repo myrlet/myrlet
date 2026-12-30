@@ -105,7 +105,6 @@
   --border-control: color-mix(in srgb, var(--text-muted) 84%, var(--bg-surface));
   --atlas-edge-dependency: #5a6678;
   --atlas-running-blue: var(--status-running-fg);
-  --status-failed-fg: var(--status-cancelled-fg);
 }
 
 /* Only paint feedback pauses when a theme changes, including in portals. */
@@ -134,7 +133,7 @@
   --border-subtle: rgba(15, 23, 42, 0.06); --border-default: rgba(15, 23, 42, 0.11); --border-strong: rgba(15, 23, 42, 0.20);
 
   /* Text: three distinct tonal tiers for sharp scannable hierarchy. */
-  --text-primary: #111318; --text-secondary: #4e5664; --text-muted: #626b79;
+  --text-primary: #111318; --text-secondary: #4e5664; --text-muted: #596475;
 
   /* Accent & primary controls */
   --accent: #2460e6; --accent-hover: #1d4ed8; --accent-fg: #ffffff; --accent-soft: rgba(37, 99, 235, 0.08);
@@ -178,7 +177,7 @@
   --status-running-fg: #285da8;
 
   /* Task status: idle — availability between Rounds, not completion. */
-  --status-idle-fg: #3d6a62; --status-idle-bg: #e9f4f1;
+  --status-idle-fg: #8c5a18; --status-idle-bg: #fcf4e6;
 
   /* Task status: closing — draining accepted work. */
   --status-closing-fg: #7a5a13;
@@ -189,9 +188,13 @@
   /* Task status: dispatched is the retired alias for the running tone. */
   --status-dispatched-fg: var(--status-running-fg);
 
-  /* Task status: cancelled */
+  /* Task status: failed & cancelled */
+  --status-failed-fg: #c81e1e;
   --status-cancelled-fg: #9a3f2e; --status-cancelled-bg: #fcede9;
   --status-cancelled-border: #f0cfc6;
+
+  /* Positive / merged / diff additions */
+  --status-positive-fg: #2f6b57; --status-positive-bg: #e8f5ef;
 
   /* Worker connectivity */
   --status-online-fg: #2f6b57;
@@ -210,7 +213,7 @@
 
   --border-subtle: rgba(255, 255, 255, 0.06); --border-default: rgba(255, 255, 255, 0.11); --border-strong: rgba(255, 255, 255, 0.20);
 
-  --text-primary: #f2f4f8; --text-secondary: #a1a8b5; --text-muted: #8993a4;
+  --text-primary: #f2f4f8; --text-secondary: #a1a8b5; --text-muted: #909aad;
 
   --accent: #60a5fa; --accent-hover: #93c5fd; --accent-fg: #0b0c0e; --accent-soft: rgba(96, 165, 250, 0.12);
   --control-primary-bg: #f2f4f8; --control-primary-bg-hover: #ffffff; --control-primary-fg: #0b0c0e;
@@ -243,14 +246,17 @@
 
   --status-starting-fg: #93a9d6;
   --status-running-fg: #89b2ed;
-  --status-idle-fg: #7fbfae; --status-idle-bg: #11201d;
+  --status-idle-fg: #e2b15b; --status-idle-bg: #261e12;
   --status-closing-fg: #e4b85e;
   --status-dispatched-fg: var(--status-running-fg);
 
   --status-finished-fg: #aeb8c6;
 
+  --status-failed-fg: #f87171;
   --status-cancelled-fg: #f0907e; --status-cancelled-bg: #2a1815;
   --status-cancelled-border: #4e2b24;
+
+  --status-positive-fg: #6fd3b5; --status-positive-bg: #13261f;
 
   --status-online-fg: #6fd3b5;
   --status-offline-fg: #98a2b3;

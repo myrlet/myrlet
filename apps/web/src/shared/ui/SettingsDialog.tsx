@@ -1,6 +1,6 @@
 import "./settings-dialog.css";
-import { createContext, useContext, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
-import { RefreshCw, X } from "lucide-react";
+import { createContext, startTransition, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type MutableRefObject, type ReactNode, type RefObject } from "react";
+import { ArrowUpRight, RefreshCw, X } from "lucide-react";
 import { Button, IconButton } from "./Button";
 import { useInlineConfirmation } from "./useInlineConfirmation";
 import { Dialog } from "./Dialog";
@@ -10,6 +10,7 @@ export interface SettingsNavItem {
   readonly label: string;
   readonly group: "This Browser" | "Spaces & Work" | "Hub Configuration";
   readonly icon: ReactNode;
+  readonly external?: boolean;
 }
 
 export interface SettingsWorkbenchNavValue {
@@ -20,11 +21,99 @@ export interface SettingsWorkbenchNavValue {
 
 export const SettingsWorkbenchNavContext = createContext<SettingsWorkbenchNavValue | null>(null);
 
+interface SettingsWorkbenchHostValue {
+  readonly beforeLeaveRef: MutableRefObject<(leave: () => void) => void>;
+}
+
+const SettingsWorkbenchHostContext = createContext<SettingsWorkbenchHostValue | null>(null);
+
 const narrowSettings = typeof window !== "undefined" && window.matchMedia?.("(max-width: 768px)");
 function subscribeWidth(update: () => void) {
   if (!narrowSettings) return () => {};
   narrowSettings.addEventListener("change", update);
   return () => narrowSettings.removeEventListener("change", update);
+}
+
+/**
+ * Persistent single-Dialog shell for the Settings workbench.
+ * Keeps the outer Dialog, backdrop, and left navigation rail mounted across section
+ * switches so clicking between Settings tabs never unmounts or re-animates the modal.
+ */
+export function SettingsWorkbenchHost({
+  nav,
+  onClose,
+  returnFocus,
+  children,
+}: {
+  nav: SettingsWorkbenchNavValue;
+  onClose: () => void;
+  returnFocus?: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  const beforeLeaveRef = useRef<(leave: () => void) => void>((leave) => leave());
+  const hostValue = useMemo(() => ({ beforeLeaveRef }), []);
+  const narrow = useSyncExternalStore(subscribeWidth, () => !!narrowSettings && narrowSettings.matches);
+  const activeItem = nav.items.find((item) => item.id === nav.activeId);
+  const label = activeItem?.label ?? "Settings";
+  const groups = (["This Browser", "Spaces & Work", "Hub Configuration"] as const)
+    .map((group) => ({ group, items: nav.items.filter((item) => item.group === group) }))
+    .filter((entry) => entry.items.length > 0);
+
+  function requestClose() {
+    beforeLeaveRef.current(onClose);
+  }
+
+  function switchTo(id: string) {
+    if (nav.activeId !== id) {
+      beforeLeaveRef.current(() => startTransition(() => nav.onSelect(id)));
+    }
+  }
+
+  return (
+    <SettingsWorkbenchNavContext.Provider value={nav}>
+      <SettingsWorkbenchHostContext.Provider value={hostValue}>
+        <Dialog
+          label={label}
+          onClose={requestClose}
+          returnFocus={returnFocus}
+          className="dialog-panel settings-dialog settings-workbench"
+        >
+          <div className="settings-workbench-layout">
+            <nav className="settings-workbench-nav" aria-label="Settings sections">
+              {narrow ? (
+                <label>Settings
+                  <select aria-label="Settings section" value={nav.activeId} onChange={(event) => switchTo(event.target.value)}>
+                    {groups.map(({ group, items }) => <optgroup key={group} label={group}>
+                      {items.map((item) => <option key={item.id} value={item.id}>{item.external ? `${item.label} ↗` : item.label}</option>)}
+                    </optgroup>)}
+                  </select>
+                </label>
+              ) : groups.map(({ group, items }) => (
+                <div key={group} className="settings-workbench-group" role="group" aria-label={group}>
+                  <div className="settings-workbench-group-label">{group}</div>
+                  {items.map((item) => (
+                    <button
+                      key={item.id}
+                      ref={nav.activeId === item.id ? revealSettingsSelection : undefined}
+                      type="button"
+                      className="settings-workbench-nav-item"
+                      aria-current={nav.activeId === item.id ? "page" : undefined}
+                      onClick={() => switchTo(item.id)}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {item.external && <ArrowUpRight size={13} className="ms-auto opacity-65" aria-hidden />}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </nav>
+            {children}
+          </div>
+        </Dialog>
+      </SettingsWorkbenchHostContext.Provider>
+    </SettingsWorkbenchNavContext.Provider>
+  );
 }
 
 // Sections and their entity lists remount on handoff. Reveal the selection without moving focus.
@@ -83,12 +172,29 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
   const fallback = useRef<HTMLButtonElement>(null);
   const close = closeRef ?? fallback;
   const nav = useContext(SettingsWorkbenchNavContext);
+  const host = useContext(SettingsWorkbenchHostContext);
   const requestClose = () => beforeLeave(onClose);
   const narrow = useSyncExternalStore(subscribeWidth, () => !!narrowSettings && narrowSettings.matches);
+
+  useEffect(() => {
+    if (!host) return;
+    host.beforeLeaveRef.current = beforeLeave;
+    return () => {
+      host.beforeLeaveRef.current = (leave) => leave();
+    };
+  }, [host, beforeLeave]);
+
+  const didFocusRef = useRef(false);
+  useEffect(() => {
+    if (!host || didFocusRef.current) return;
+    didFocusRef.current = true;
+    (initialFocus ?? close).current?.focus();
+  }, [host, initialFocus, close]);
+
   function switchTo(id: string) {
     if (nav && nav.activeId !== id) beforeLeave(() => nav.onSelect(id));
   }
-  const useWorkbench = nav !== null;
+  const useWorkbench = nav !== null && host === null;
   const groups = useWorkbench
     ? (["This Browser", "Spaces & Work", "Hub Configuration"] as const)
         .map((group) => ({ group, items: nav.items.filter((item) => item.group === group) }))
@@ -118,6 +224,10 @@ export function SettingsDialog({ label, description, icon, meta, wide, onRefresh
       {children}
     </div>
   );
+
+  if (host) {
+    return mainContent;
+  }
 
   return (
     <Dialog label={label} onClose={requestClose} initialFocus={initialFocus ?? close} returnFocus={returnFocus}

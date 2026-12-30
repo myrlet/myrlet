@@ -77,9 +77,9 @@
 
 .inbox-state { font-weight: 550; }
 .inbox-item[data-state="Pending"] .inbox-state { color: var(--status-pending-fg); background: var(--status-pending-bg); border-radius: var(--radius-md); padding: 2px var(--space-2); }
-.inbox-item[data-state="Merged"] .inbox-state { color: var(--status-idle-fg); }
+.inbox-item[data-state="Merged"] .inbox-state { color: var(--status-positive-fg); }
 .inbox-item[data-state="Blocked"] .inbox-state { color: var(--status-queued-fg); }
-.inbox-item[data-state="Failed"] .inbox-state { color: var(--status-cancelled-fg); }
+.inbox-item[data-state="Failed"] .inbox-state { color: var(--status-failed-fg); }
 .inbox-excerpt, .inbox-content .result-markdown { font-size: var(--type-body); line-height: 1.55; overflow-wrap: anywhere; }
 .inbox-excerpt { margin: 0; white-space: pre-wrap; }
 .inbox-marker-error { flex-wrap: wrap; }

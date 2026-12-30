@@ -156,7 +156,7 @@
 
 .list-panel-slot-duration { text-align: right; font-size: inherit; color: var(--text-muted); white-space: nowrap; }
 
-.list-step-bar-done b { background: var(--status-idle-fg); }
+.list-step-bar-done b { background: var(--status-positive-fg); }
 
 /* Drop secondary columns before they squeeze the task name. */
 @media (max-width: 768px) {

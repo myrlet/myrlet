@@ -16,7 +16,7 @@
 .fleet-nav { grid-column: 1; color: var(--text-muted); }
 .bench-bar .fleet-nav > button[aria-label] { max-width: none; flex: none; }
 .fleet-nav > span { padding-inline: var(--space-3); border-left: 1px solid var(--border-default); }
-.fleet-rail, .fleet-main { overflow-y: auto; overscroll-behavior: contain; }
+.fleet-rail, .fleet-main { overflow-y: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
 .fleet-rail { padding: var(--space-5) var(--space-3); border-right: 1px solid var(--border-default); background: var(--bg-canvas); }
 .fleet-rail header,
 .fleet-filters,

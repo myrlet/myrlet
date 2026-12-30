@@ -1,7 +1,7 @@
 import { Button } from "../shared/ui/Button";
 import "./workers/inventory.css";
 import { MasterDetail } from "../shared/ui/PanelLayout";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkspaceStore } from "../state/useWorkspaceStore";
 import { Plus, Search } from "lucide-react";
@@ -79,6 +79,7 @@ export function WorkersView(props: WorkersViewProps) {
 
   const [requestedFilter, setFilter] = useState<WorkerFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const counts = useMemo(() => workerCounts(workers), [workers]);
   const filterCounts = useMemo(() => workerFilterCounts(counts), [counts]);
   const [selectedId, setSelectedId] = useState(() => {
@@ -91,7 +92,7 @@ export function WorkersView(props: WorkersViewProps) {
   const singleStatus = choices.length === 2 ? choices[1] : null;
   const listRef = useRef<HTMLDivElement>(null);
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const normalizedQuery = deferredSearchQuery.trim().toLowerCase();
   const matches = useMemo(
     () =>
       sortWorkers(

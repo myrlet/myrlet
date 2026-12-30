@@ -13,7 +13,7 @@ import { HarnessGlyph, harnessName } from "../workers/WorkerInventory";
 import { HistoryResize } from "./HistoryResize";
 import { ArchiveToggle } from "./ArchiveToggle";
 import { isTaskArchived } from "../../model/taskFilters";
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Archive, ChevronRight, Clock3, History, ListChecks, Search, SearchX, X } from "lucide-react";
 
 import type { SnapshotTaskSummary, WorkerRecord } from "../../api/types";
@@ -81,23 +81,30 @@ export function StandaloneHistoryLedger({
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const searchTrigger = useRef<HTMLButtonElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const savedScroll = useRef<number | null>(null);
   const workerNames = useMemo(() => new Map(workers.map(w => [w.workerId, workerLabel(w)])), [workers]);
-  const term = query.trim().toLowerCase();
-  function workerName(task: SnapshotTaskSummary) {
-    return task.claimedWorkerId ? workerNames.get(task.claimedWorkerId) ?? shortId(task.claimedWorkerId) : "—";
-  }
+  const term = deferredQuery.trim().toLowerCase();
+  const workerName = (task: SnapshotTaskSummary) =>
+    task.claimedWorkerId ? workerNames.get(task.claimedWorkerId) ?? shortId(task.claimedWorkerId) : "—";
   const [archiveChoice, setIncluded] = useState<boolean | null>(null);
   const included = archiveChoice ?? onlyArchived;
-  const matches = (task: SnapshotTaskSummary) =>
-    (included || !isTaskArchived(task)) &&
-    (!failedOnly || isFailedTask(task)) &&
-    (!term || [task.title, task.id, taskStateMeta(task.status).label, workerName(task)].some(value => value.toLowerCase().includes(term)));
-  const finishedRows = finished.filter(matches);
-  const cancelledRows = failedOnly ? [] : cancelled.filter(matches);
+  const { finishedRows, cancelledRows } = useMemo(() => {
+    const matchesTask = (task: SnapshotTaskSummary) => {
+      if (!included && isTaskArchived(task)) return false;
+      if (failedOnly && !isFailedTask(task)) return false;
+      if (!term) return true;
+      const wName = task.claimedWorkerId ? workerNames.get(task.claimedWorkerId) ?? shortId(task.claimedWorkerId) : "—";
+      return [task.title, task.id, taskStateMeta(task.status).label, wName].some(value => value.toLowerCase().includes(term));
+    };
+    return {
+      finishedRows: finished.filter(matchesTask),
+      cancelledRows: failedOnly ? [] : cancelled.filter(matchesTask),
+    };
+  }, [finished, cancelled, included, failedOnly, term, workerNames]);
   const matchesCount = finishedRows.length + cancelledRows.length;
   const displayed = term || cancelledOpen ? [...finishedRows, ...cancelledRows] : finishedRows;
   const openTask = (id: string) => {
