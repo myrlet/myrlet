@@ -1,7 +1,7 @@
 //! Admin outbound webhook and dynamic MCP Events subscription commands over the Hub API.
 
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io::Write;
 
 use client::Client;
 use protocol::{CreateWebhookRequest, UpdateWebhookRequest, WebhookRecord};
@@ -181,14 +181,12 @@ fn render_record<W: Write>(
 
 fn read_secret(stdin_line: Option<&str>, label: &str) -> Result<String, CliError> {
     let raw = match stdin_line {
-        Some(line) => line.to_owned(),
-        None => {
-            let mut line = String::new();
-            io::stdin().read_line(&mut line).map_err(|error| {
-                CliError::Runtime(format!("failed to read {label} from stdin: {error}"))
-            })?;
-            line
-        }
+        Some(line) => crate::input::read_bounded_text(
+            line.as_bytes(),
+            protocol::MAX_REQUEST_BODY_BYTES,
+            label,
+        )?,
+        None => crate::input::read_stdin_line(protocol::MAX_REQUEST_BODY_BYTES, label)?,
     };
     let value = raw.trim_end_matches(['\r', '\n']).to_owned();
     if value.is_empty() {

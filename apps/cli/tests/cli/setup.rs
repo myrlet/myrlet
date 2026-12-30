@@ -304,6 +304,58 @@ fn worker_credential_import_supports_file_and_stdin_without_leaking_secrets() {
     }
 }
 
+#[test]
+fn oversized_worker_stdin_is_rejected_before_parsing_or_pairing() {
+    let (directory, home) = worker_home();
+    let oversized = "x".repeat(protocol::MAX_REQUEST_BODY_BYTES + 1);
+
+    let output = run_cli(
+        directory.path(),
+        &["--json", "import", "worker", "--stdin"],
+        Some(&oversized),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let (stdout, stderr) = text(&output);
+    assert!(stdout.is_empty(), "{stdout}");
+    let error: Value = serde_json::from_str(stderr.trim()).expect("structured error");
+    let message = error["error"]["message"].as_str().expect("error message");
+    assert!(
+        message.contains("exceeds the 2097152-byte limit"),
+        "{message}"
+    );
+    assert!(
+        !message.to_ascii_lowercase().contains("utf-8")
+            && !message.contains("invalid credential document"),
+        "the byte cap must run before UTF-8 decoding or JSON parsing: {message}"
+    );
+
+    let output = run_cli(
+        directory.path(),
+        &[
+            "--json",
+            "pair",
+            "--hub-url",
+            "http://127.0.0.1:0",
+            "--worker-id",
+            "0000000000000000",
+        ],
+        Some(&oversized),
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let (stdout, stderr) = text(&output);
+    assert!(stdout.is_empty(), "{stdout}");
+    let error: Value = serde_json::from_str(stderr.trim()).expect("structured error");
+    let message = error["error"]["message"].as_str().expect("error message");
+    assert!(
+        message.contains("exceeds the 2097152-byte limit"),
+        "{message}"
+    );
+    assert!(
+        !home.worker_credentials().exists(),
+        "oversized stdin must fail before pairing writes credentials"
+    );
+}
+
 async fn start_pair_hub() -> (
     String,
     oneshot::Receiver<Value>,

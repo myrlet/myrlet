@@ -8,6 +8,7 @@ use protocol::PutPromptRequest;
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;
+use crate::input;
 use crate::output;
 use crate::CliError;
 
@@ -44,9 +45,11 @@ pub(super) async fn update<W: Write>(
             "internal error: non-Prompt update routed to Prompt execution".into(),
         ));
     };
-    let text = std::fs::read_to_string(&file).map_err(|error| {
-        CliError::Runtime(format!("prompt file {file:?} could not be read: {error}"))
-    })?;
+    let text = input::read_file_text(
+        &file,
+        protocol::MAX_PROMPT_TEXT_BYTES,
+        &format!("prompt file {file:?}"),
+    )?;
     let prompt = client
         .put_prompt(&id, &PutPromptRequest { text })
         .await

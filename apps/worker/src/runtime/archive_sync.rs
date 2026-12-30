@@ -264,6 +264,9 @@ impl RuntimeCore {
             if in_flight.contains(task_id) {
                 continue;
             }
+            if !archive_retry_due(states, task_id, now) {
+                continue;
+            }
             let entry = self.registry.entry(task_id);
             if entry.archive_blocked.load(Ordering::Relaxed) {
                 states.remove(task_id);
@@ -278,9 +281,6 @@ impl RuntimeCore {
             if record.archive_settled() || !record.finish_acked() {
                 states.remove(task_id);
                 cache.remove(task_id);
-                continue;
-            }
-            if !states.get(task_id).is_none_or(|state| state.due(now)) {
                 continue;
             }
             let state = states.remove(task_id).unwrap_or_default();
@@ -305,6 +305,14 @@ impl RuntimeCore {
             }
         }
     }
+}
+
+fn archive_retry_due(
+    states: &HashMap<TaskId, ArchiveSyncState>,
+    task_id: &TaskId,
+    now: Instant,
+) -> bool {
+    states.get(task_id).is_none_or(|state| state.due(now))
 }
 
 fn prune_removed_archives(
@@ -489,6 +497,28 @@ mod tests {
             Bytes::from_static(b"cached compressed bytes")
         );
         assert_eq!(prepared.metadata.raw_sha256, protocol::sha256_hex(b"bbbb"));
+    }
+
+    #[test]
+    fn retry_backoff_is_checked_by_task_id_before_record_selection() {
+        let retrying = task_id(1);
+        let now = Instant::now();
+        let retry_after = now + ARCHIVE_POLL;
+        let states = HashMap::from([(
+            retrying.clone(),
+            ArchiveSyncState {
+                failures: 2,
+                retry_after: Some(retry_after),
+            },
+        )]);
+
+        assert!(!archive_retry_due(&states, &retrying, now));
+        assert_eq!(
+            states.get(&retrying).map(|state| state.failures),
+            Some(2),
+            "backoff eligibility must be checked without discarding state"
+        );
+        assert!(archive_retry_due(&states, &retrying, retry_after));
     }
 
     fn task_id(index: u8) -> TaskId {

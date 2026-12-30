@@ -5,6 +5,7 @@ use std::{io::Write, process::ExitCode};
 pub mod args;
 mod bundle;
 pub mod commands;
+mod input;
 pub mod output;
 mod template;
 

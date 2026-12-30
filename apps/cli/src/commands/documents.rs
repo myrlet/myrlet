@@ -8,6 +8,7 @@ use protocol::PutDocumentRequest;
 
 use super::{render, runtime};
 use crate::args::UpdateCommand;
+use crate::input;
 use crate::output;
 use crate::CliError;
 
@@ -59,9 +60,11 @@ pub(super) async fn update<W: Write>(
             "internal error: non-Document update routed to Document execution".into(),
         ));
     };
-    let markdown = std::fs::read_to_string(&file).map_err(|error| {
-        CliError::Runtime(format!("document file {file:?} could not be read: {error}"))
-    })?;
+    let markdown = input::read_file_text(
+        &file,
+        protocol::MAX_DOCUMENT_BYTES,
+        &format!("document file {file:?}"),
+    )?;
     let document = client
         .put_document(
             &id,

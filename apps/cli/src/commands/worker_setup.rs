@@ -1,6 +1,6 @@
 //! Worker-local setup that must work before the daemon starts.
 
-use std::io::{Read, Write};
+use std::io::Write;
 
 use execution::WorkerConfig;
 use protocol::{InstanceLock, MyrletHome, WorkerCredentials};
@@ -98,8 +98,11 @@ pub(super) fn import<W: Write>(
     stdout: &mut W,
 ) -> Result<(), CliError> {
     let text = match (file, stdin) {
-        (Some(path), false) => std::fs::read_to_string(&path)
-            .map_err(|error| CliError::Runtime(format!("{path}: {error}")))?,
+        (Some(path), false) => crate::input::read_file_text(
+            &path,
+            protocol::MAX_REQUEST_BODY_BYTES,
+            &format!("worker credential file {path:?}"),
+        )?,
         (None, true) => read_stdin()?,
         _ => {
             return Err(CliError::Usage(
@@ -133,10 +136,7 @@ pub(super) fn resolve_worker_home(env: &Env<'_>) -> Result<MyrletHome, CliError>
 }
 
 fn read_pairing_code() -> Result<String, CliError> {
-    let mut code = String::new();
-    std::io::stdin()
-        .read_line(&mut code)
-        .map_err(|error| CliError::Runtime(format!("could not read pairing code: {error}")))?;
+    let code = crate::input::read_stdin_line(protocol::MAX_REQUEST_BODY_BYTES, "pairing code")?;
     let code = code.trim();
     if code.is_empty() {
         return Err(CliError::Usage(
@@ -147,11 +147,10 @@ fn read_pairing_code() -> Result<String, CliError> {
 }
 
 fn read_stdin() -> Result<String, CliError> {
-    let mut text = String::new();
-    std::io::stdin()
-        .read_to_string(&mut text)
-        .map_err(|error| CliError::Runtime(error.to_string()))?;
-    Ok(text)
+    crate::input::read_stdin_text(
+        protocol::MAX_REQUEST_BODY_BYTES,
+        "worker credential document",
+    )
 }
 
 pub(super) fn runtime(error: impl std::fmt::Display) -> CliError {
