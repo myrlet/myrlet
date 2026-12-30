@@ -235,6 +235,25 @@ async fn brief_composes_only_requested_reads() {
 }
 
 #[tokio::test]
+async fn brief_owner_includes_only_a_configured_prompt() {
+    let hub = Hub::default();
+    let url = start(hub.clone()).await;
+    let (human, _) = ok(&["brief", "--owner", "--space", "ops"], &url).await;
+    assert!(human.contains("# prompt:owner\nReview safely."));
+    assert!(human.contains("# prompt:space:ops\nReview safely."));
+
+    let args = ["brief", "--owner", "--json"];
+    let (raw, _) = ok(&args, &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(value["ownerPrompt"]["id"], "owner");
+
+    hub.script_http_error("GET", "/v1/prompts/owner", 404, Value::Null);
+    let (raw, _) = ok(&args, &url).await;
+    let value: Value = serde_json::from_str(&raw).unwrap();
+    assert!(value.get("ownerPrompt").is_none());
+}
+
+#[tokio::test]
 async fn brief_omits_unavailable_space_records_but_surfaces_server_errors() {
     let hub = Hub::default();
     let url = start(hub.clone()).await;

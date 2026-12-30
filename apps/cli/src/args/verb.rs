@@ -331,6 +331,9 @@ pub(super) enum Verb {
     ///
     /// Credential: Readonly, Owner or Admin.
     Brief {
+        /// Include prompt:owner when configured
+        #[arg(long)]
+        owner: bool,
         /// Include orientation for this Space
         #[arg(long, value_name = "ID", value_parser = super::locator::canonical_space)]
         space: Option<protocol::SpaceId>,

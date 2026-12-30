@@ -125,6 +125,7 @@ pub enum Command {
     Delete(DeleteCommand),
     Tasks(TasksCommand),
     Brief {
+        owner: bool,
         space_id: Option<protocol::SpaceId>,
     },
     Stats {
