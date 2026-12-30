@@ -68,6 +68,17 @@ install -m 0600 /var/lib/myrlet-worker/worker/credentials.json /path/to/worker-c
 
 先停 Worker，再停 Hub。保留整套数据根的匹配备份，包括数据库及 SQLite 辅助文件、Artifact 目录、配置和每台 Worker 的本地任务与凭据。备份必须沿用原有的私有权限。回滚时先按同样步骤排空新版本并单独保存它的数据，再将旧版本二进制和匹配的备份一起恢复。先启动 Hub，再启动 Worker。两个版本间不会自动合并任务或外部副作用。
 
+### 重启兼容的 Worker，保持 Harness 运行
+
+仅当已确认原生 Worker 新二进制兼容当前 Hub、数据和运行中的独立 shim 时，才使用此流程。兼容性不明、schema 变更、回退到 `worker shim` 或存在普通 `process` 作业时，按上文排空。保留原数据根、套接字和 `myrlet-shim` 可执行文件（包括 macOS 代码身份）。暂停新工作，保留旧 Worker 二进制以备恢复。
+
+1. 从同一发行版下载对应平台的文件和可信的 `SHA256SUMS.txt`。例如在 Linux amd64 上运行 `sha256sum worker-linux-amd64 myrlet-linux-amd64`，在 Apple 芯片上运行 `shasum -a 256 worker-macos-arm64 myrlet-macos-arm64`。按完整文件名逐项核对全部摘要；缺项或不一致就停止。
+2. 在 Worker 主机的仓库根目录操作，使用能读取统计数据的运维凭据，并确保可查看进程。从 `MYRLET_HOME` 下各活跃任务的 `worker/tasks/<taskId>/task.json` 记录 `shimPid`。将示例 PID 换成这些值，运行 `scripts/verify-worker-upgrade.sh 1234 5678`，私下保存输出。没有运行中的 shim 就无法验证连续性。
+3. 把已校验的 `worker` 和 CLI 暂存为各自安装路径旁的新文件，设置正确的属主和执行权限。在同一文件系统内逐个重命名替换（例如在安装目录执行 `mv worker.new worker`），切勿原地覆写运行中的文件。只重启 Worker：
+   - **Linux/systemd：** 重启前用 `systemctl show "$unit" -p KillMode` 确认 Worker 单元显示 `KillMode=process`。必要时用 `systemctl edit "$unit"` 在 `[Service]` 下设置 `KillMode=process`，运行 `systemctl daemon-reload` 后复查。按组终止会连带杀掉已分离的 shim。执行 `systemctl restart "$unit"`。
+   - **macOS/launchd：** 确认正常退出也会自动拉起（`KeepAlive`），用 `launchctl print "$target"` 核实 Worker 服务目标，再对该目标执行 `launchctl kill SIGTERM "$target"`。保留已分离的 shim 会话，不卸载服务，不向进程组发信号。
+4. 确认新 Worker PID、可执行文件路径和 Hub 重连状态。用**原来的** PID 再运行脚本。核对 shim PID 和启动时间不变、任务仍有活动、CLI 修订号符合预期（`myrlet --version` 不是 Worker 版本）、`myrlet doctor` 健康、`myrlet stats` 的在线数和积压符合预期。失败时继续暂停提交，检查服务日志并核实任务退出情况后再试。切勿重放状态不明的输入。
+
 ## Schema 变更
 
 在新版打开已有数据库前先备份。查阅[针对性的 schema 切换](../../architecture/storage.md#schema-cutover)，复核旧 API 凭据：补入的 `tier` 默认是 `admin`。不会自动迁移不兼容的数据库。
