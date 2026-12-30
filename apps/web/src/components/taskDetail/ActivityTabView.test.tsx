@@ -636,10 +636,10 @@ describe("ActivityTabView focus idempotency", () => {
 
 it("reveals the selected round below shared context once, not on every batch", () => {
   const task = makeTaskRecord("round-reader", { activityCount: 2 });
-  const pane = (count: number) => (
+  const pane = (count: number, round?: number) => (
     <div className="bench-split">
       <div className="detail-body" style={{ overflowY: "visible" }}>
-        <ActivityTabView task={task} round={2} onCopyText={vi.fn()}
+        <ActivityTabView task={task} round={round} onCopyText={vi.fn()}
           activity={makeActivityState(allKinds.slice(0, count).map(item => ({ ...item, roundNumber: 2 })))} />
       </div>
     </div>
@@ -648,10 +648,13 @@ it("reveals the selected round below shared context once, not on every batch", (
   const split = view.container.firstElementChild as HTMLElement;
   split.getBoundingClientRect = () => new DOMRect(0, 100, 390, 700);
   split.firstElementChild!.getBoundingClientRect = () => new DOMRect(0, 950 - split.scrollTop, 390, 1400);
-  view.rerender(pane(1));
+  view.rerender(pane(0, 2));
+  expect(split.scrollTop).toBe(850);
+  split.scrollTop = 500; // Clamped to the bottom of the short loading state.
+  view.rerender(pane(1, 2));
   expect(split.scrollTop).toBe(850);
   split.scrollTop = 990;
-  view.rerender(pane(2));
+  view.rerender(pane(2, 2));
   expect(split.scrollTop).toBe(990);
 });
 

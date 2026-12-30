@@ -196,7 +196,7 @@ export function useActivityScroll(
 
   useLayoutEffect(() => {
     const controls = controlsRef.current;
-    if (!hasItems || !controls) return;
+    if (!controls || (!hasItems && !embedded)) return;
     const reader = controls.closest<HTMLElement>(".detail-body");
     const split = controls.closest<HTMLElement>(".bench-split");
     const port = scrollport(controls);
@@ -208,8 +208,11 @@ export function useActivityScroll(
     fitControls(port);
     if (focusSeq === null && initialScroll.current != null) {
       restorePosition(port, controls, listRef.current, initialScroll.current);
-      initialScroll.current = undefined;
+      // Reveal the empty state and pagination even if the first page belongs
+      // to earlier Rounds. A short placeholder can clamp the initial scroll.
+      if (hasItems) initialScroll.current = undefined;
     }
+    if (!hasItems) return;
     // Crossing the single-column breakpoint swaps the scroll container. Browsers
     // can emit a scroll on the new container before the first resize callback.
     let current = port;
@@ -265,7 +268,7 @@ export function useActivityScroll(
       reader?.removeEventListener("scroll", onScroll);
       split?.removeEventListener("scroll", onScroll);
     };
-  }, [cache, focusSeq, follow, hasItems, viewKey]);
+  }, [cache, embedded, focusSeq, follow, hasItems, viewKey]);
 
   useEffect(() => {
     if (lastSeq == null) return;
