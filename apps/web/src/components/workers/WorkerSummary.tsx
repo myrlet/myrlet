@@ -3,9 +3,8 @@ import { SpaceAccess, type SpaceAccessProps } from "./SpaceAccess";
 import { WorkerClaims } from "./WorkerClaims";
 import { WorkerMark } from "./WorkerMark";
 import { MenuItem } from "../../shared/ui/DropdownMenu";
-import { ArrowUpRight, Copy, Check, Braces, Pencil, Shield, Terminal } from "lucide-react";
+import { ArrowUpRight, Copy, Braces, Pencil, Shield, Terminal } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useCopyFeedback } from "../../shared/hooks/useCopyFeedback";
 
 import type {
   PermissionTier,
@@ -95,7 +94,6 @@ export function WorkerDetailCanvas({
   const [activeTool, setActiveTool] = useState<WorkerTool | null>(null);
   const json = activeTool === "json";
   const editing = activeTool === "edit";
-  const { copied, flash: flashCopied } = useCopyFeedback();
   useEffect(() => {
     if (canManage) void loadOnce();
   }, [canManage, loadOnce]);
@@ -155,18 +153,10 @@ export function WorkerDetailCanvas({
             <button
               className="bench-id mono"
               aria-label={`Copy Worker ID ${worker.workerId}`}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(worker.workerId);
-                } catch {
-                  onCopyText("Worker ID", worker.workerId);
-                  return;
-                }
-                flashCopied();
-              }}
+              onClick={() => onCopyText("Worker ID", worker.workerId)}
             >
               {worker.workerId}
-              {copied ? <Check size={12} /> : <Copy size={12} />}
+              <Copy size={12} aria-hidden />
             </button>
             {!online && <span title={worker.lastSeenAtMs == null ? undefined : formatTimestamp(worker.lastSeenAtMs)}>
               Last contact {worker.lastSeenAtMs == null ? "unknown" : formatRelativeTime(worker.lastSeenAtMs)}

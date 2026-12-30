@@ -49,8 +49,10 @@ export function WorkspaceAdminModals({
   const [savingPolicy, setSavingPolicy] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
   const approval = hub.settings?.requireWorkerApproval;
+  const policyDisabled = !canWrite || savingPolicy || !!hub.settingsError;
 
   async function changePolicy(requireWorkerApproval: boolean) {
+    if (policyDisabled) return;
     setSavingPolicy(true);
     setPolicyError(null);
     try {
@@ -172,22 +174,22 @@ export function WorkspaceAdminModals({
               {!canInspectAdmin || typeof approval !== "boolean" ? (
                 <p role="status">Worker approval policy unavailable.</p>
               ) : (
-                <div>
+                <div className="flex items-center gap-2">
                   <DropdownMenu label="Change Worker approval" align="start" trigger={
-                    <Button disabled={!canWrite || savingPolicy || !!hub.settingsError}>
+                    <Button disabled={policyDisabled}>
                       {approval ? "Admin approval required" : "Automatic approval"}
                       <ChevronDown size={14} aria-hidden />
                     </Button>
                   }>
-                    <MenuCheckbox className="settings-menu-item" checked={approval}
+                    <MenuCheckbox className="settings-menu-item" checked={approval} disabled={policyDisabled}
                       onCheckedChange={checked => void changePolicy(checked)}>
                       <Check size={14} aria-hidden className={approval ? undefined : "invisible"} />
                       Require Worker approval
                     </MenuCheckbox>
                   </DropdownMenu>
+                  {savingPolicy && <span role="status">Saving policy…</span>}
                 </div>
               )}
-              {savingPolicy && <p role="status">Saving policy…</p>}
             </div>
           </SettingsDialog>
         )}

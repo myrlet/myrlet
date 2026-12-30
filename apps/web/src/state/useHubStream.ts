@@ -50,8 +50,8 @@ export function useHubStream({
   // Publish Round corrections with the coalesced Snapshot, not during a
   // notification-only render that React may discard. null means all Tasks.
   const pendingRounds = useRef<Set<string> | null>(new Set());
-  /** Whether the SSE stream is open, so a recovered read can restore `connected`. */
-  const streamOpenRef = useRef(false);
+  /** Snapshot reads belong to one opening, not the whole reconnect loop. */
+  const streamOpenRef = useRef<AbortController | null>(null);
 
   const applySnapshot = useCallback((next: GlobalSnapshot) => {
     if (pendingRounds.current === null) invalidateTaskCache(clientRef.current);
@@ -79,7 +79,13 @@ export function useHubStream({
     setConnection,
   });
 
+  const closeOpening = useCallback(() => {
+    streamOpenRef.current?.abort();
+    streamOpenRef.current = null;
+  }, []);
+
   const stopStream = useCallback(() => {
+    closeOpening();
     streamRef.current?.abort();
     streamRef.current = null;
     if (refreshTimerRef.current !== null) {
@@ -87,13 +93,12 @@ export function useHubStream({
       refreshTimerRef.current = null;
       refreshDeadlineRef.current = null;
     }
-  }, []);
+  }, [closeOpening]);
 
   /** Drop every non-detail fact tied to the previous Hub session. */
   const clearViewData = useCallback(() => {
     pendingRounds.current = new Set();
     clearRetry();
-    streamOpenRef.current = false;
     refreshIntentRef.current = NO_REFRESH;
     refreshDeadlineRef.current = null;
     backgroundOnlyRef.current = true;
@@ -211,7 +216,7 @@ export function useHubStream({
       void runEventLoop({
         client, signal, isLive,
         onOpen: (resumed) => {
-          streamOpenRef.current = true;
+          streamOpenRef.current = new AbortController();
           if (!opened) {
             opened = true;
             resolve();
@@ -237,7 +242,7 @@ export function useHubStream({
           handleEvent(event);
         },
         onClosed: () => {
-          if (streamRef.current === controller) streamOpenRef.current = false;
+          if (streamRef.current === controller) closeOpening();
         },
         onUnauthorized: () => {
           if (opened) failSession(client);
@@ -246,7 +251,7 @@ export function useHubStream({
         setConnection,
       }).catch(reject);
     });
-  }, [clientRef, failSession, handleEvent, noteActivityReconnect, refresh, refreshAll, restoreRef, setConnection]);
+  }, [clientRef, closeOpening, failSession, handleEvent, noteActivityReconnect, refresh, refreshAll, restoreRef, setConnection]);
 
   return {
     snapshot, lastSyncedAtMs, applySnapshot, activityHint, invalidateCardsRef,

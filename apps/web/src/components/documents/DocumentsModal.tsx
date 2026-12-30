@@ -276,7 +276,7 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
   const byline = author?.kind === "admin" ? "Admin" : author && (worker ? workerLabel(worker) : `Worker ${author.workerId}`);
   const markdown = (draft ?? doc?.markdown)?.replace(/\r\n/g, "\n");
   const rail = sections.length >= 3;
-  const draftStatus = saving ? "Saving…" : dirty ? "Unsaved changes" : null;
+  const draftStatus = saving ? "Saving…" : draftEditing && !canManage ? "Read only" : dirty ? "Unsaved changes" : null;
   return <>
     {error && <div role="status" className="hub-empty-hint">{error.message}
       {draft !== null && <div><Button size="sm" onClick={() => onCopyText("draft", draft)}>Copy draft</Button>
@@ -304,12 +304,12 @@ function DocumentSlot({ positions, editButton, historyButton, clientRef, id, ini
       {history && client ? (
         <DocumentHistory client={client} doc={doc} onRestore={canManage ? edit : undefined} />
       ) : draft !== null && !preview ? (
-        <textarea ref={editor} className="docs-editor mono" aria-label={`Edit ${id}`} disabled={saving || !canManage}
+        <textarea ref={editor} className="docs-editor mono" aria-label={`Edit ${id}`} readOnly={saving || !canManage}
           value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
             if (!e.nativeEvent.isComposing && !e.defaultPrevented && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
               e.preventDefault();
-              if (!cancel.value) void save();
+              if (!cancel.value && !e.repeat) void save();
             }
           }}
           placeholder="Write Markdown…" />

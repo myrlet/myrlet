@@ -3,10 +3,42 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { HubClient } from "../../api/client";
 import { DispatchProvider } from "../../state/DispatchContext";
 import { useSpaceFeed } from "../../state/useSpaceFeed";
-import { makeSnapshot } from "../../test/fixtures";
+import { deferred, makeSnapshot } from "../../test/fixtures";
 import { SpaceChatWorkbench } from "./SpaceChatWorkbench";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("keeps the draft and selection while offline or sending and blocks repeated submits", async () => {
+  const sent = deferred<never>();
+  const postSpaceMessage = vi.fn(() => sent.promise);
+  const client = { listSpaceMessages: async () => ({ messages: [], nextCursor: null }), postSpaceMessage } as unknown as HubClient;
+  function Chat({ connected }: { connected: boolean }) {
+    const feed = useSpaceFeed(client, "draft", connected, 0, true);
+    return <SpaceChatWorkbench clientRef={{ current: client }} spaceId="draft" feed={feed} canPost workers={[]}
+      onCopyText={vi.fn()} fallbackRef={{ current: null }} onOpenTask={vi.fn()} onClose={vi.fn()} />;
+  }
+  const view = render(<Chat connected />);
+  const input = await view.findByRole("textbox", { name: "Message draft" }) as HTMLTextAreaElement;
+  input.focus();
+  fireEvent.change(input, { target: { value: "Review logs" } });
+  input.setSelectionRange(7, 11);
+  const send = () => fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  view.rerender(<Chat connected={false} />);
+  expect(input.readOnly).toBe(true);
+  send();
+  expect(postSpaceMessage).not.toHaveBeenCalled();
+  view.rerender(<Chat connected />);
+  send();
+  expect(view.getByRole("button", { name: "Sending…" }).hasAttribute("disabled")).toBe(true);
+  expect(input.readOnly).toBe(true);
+  send();
+  expect(postSpaceMessage).toHaveBeenCalledOnce();
+  sent.reject(new Error("Message refused"));
+  await view.findByText("Message refused");
+  expect(input.readOnly).toBe(false);
+  expect(document.activeElement).toBe(input);
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Review logs", 7, 11]);
+});
 
 it("keeps Hub receipts separate from author tags and resumes mobile search after locating a Task", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: true }));

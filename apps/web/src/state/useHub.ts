@@ -181,6 +181,7 @@ export function useHub() {
     try {
       await restoreRead(() => subscribe(client, controller), controller);
       if (clientRef.current !== client) return false;
+      const opening = streamOpenRef.current;
       const [initial] = await Promise.all([
         restoreRead((signal) => client.getSnapshot(signal), controller),
         restoreRead((signal) => loadSettings(client, signal), controller),
@@ -192,7 +193,7 @@ export function useHub() {
       restoreLoginRoute();
       setSession({ baseUrl: client.baseUrl });
       setRestoring(false);
-      setConnection(streamOpenRef.current ? "connected" : "reconnecting");
+      setConnection(opening && opening === streamOpenRef.current ? "connected" : "reconnecting");
       bumpRefreshAll();
       return true;
     } catch (connectError) {

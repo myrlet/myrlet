@@ -371,6 +371,20 @@ describe("useHub Snapshot refresh recovery", () => {
     expect(result.current.snapshot?.generatedAtMs).toBe(2);
   });
 
+  it("does not call a restore read live if the stream reopened while it was pending", async () => {
+    const initial = deferred<GlobalSnapshot>();
+    control.snapshot.mockReturnValueOnce(initial.promise).mockResolvedValueOnce(snapshot(2));
+    const { result } = renderHook(() => useHub());
+    await act(async () => {});
+    await act(async () => resolveOpenOutcome("ended"));
+    await act(async () => vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS));
+    await act(async () => initial.resolve(snapshot(1)));
+    expect(result.current.connection).toBe("reconnecting");
+    await act(async () => vi.advanceTimersByTimeAsync(150));
+    expect(result.current.snapshot?.generatedAtMs).toBe(2);
+    expect(result.current.connection).toBe("connected");
+  });
+
   it("re-reads the Snapshot when the SSE stream reconnects", async () => {
     const { result } = renderHook(() => useHub());
     await connect(result);
@@ -737,18 +751,29 @@ describe("useHub Snapshot freshness", () => {
   });
 
   it("coalesces a reconnect during a read and refreshes visible resources on return", async () => {
+    const loaded = { ...snapshot(1), tasks: [makeSnapshot("task-1")], totalTasks: 1 };
+    control.snapshot.mockResolvedValueOnce(loaded);
     const { result } = renderHook(() => useHub());
-    await connect(result);
+    await act(async () => {});
     await act(async () => result.current.selectTask("task-1"));
     const older = deferred<GlobalSnapshot>();
-    control.snapshot.mockClear().mockReturnValueOnce(older.promise).mockResolvedValue(snapshot(9));
+    const resumed = deferred<GlobalSnapshot>();
+    control.snapshot.mockClear().mockReturnValueOnce(older.promise).mockReturnValueOnce(resumed.promise)
+      .mockResolvedValue(snapshot(9));
     let done!: Promise<void>;
     act(() => { done = result.current.refresh(); });
     await act(async () => resolveOpenOutcome("ended"));
+    expect(control.snapshot.mock.calls[0][1].aborted).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(RECONNECT_BASE_MS));
     expect(control.snapshot).toHaveBeenCalledTimes(1);
-    await act(async () => { older.resolve(snapshot(2)); await done; });
+    // Even a transport that finishes the old empty read after abort must not
+    // unmount the canvas or enable writes while the new Snapshot is pending.
+    await act(async () => older.resolve(snapshot(2)));
     expect(control.snapshot).toHaveBeenCalledTimes(2);
+    expect(result.current.snapshot).toBe(loaded);
+    expect(result.current.selectedTask?.id).toBe("task-1");
+    expect(result.current.connection).toBe("reconnecting");
+    await act(async () => { resumed.resolve({ ...loaded, generatedAtMs: 9 }); await done; });
     expect(result.current.snapshot?.generatedAtMs).toBe(9);
     expect(result.current.connection).toBe("connected");
     const revision = result.current.refreshRevision;

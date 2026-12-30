@@ -317,6 +317,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
           const name = worker ? workerLabel(worker) : `Worker ${senderWorkerId.slice(-5)}`;
           const unread = message.readAtMs === null;
           const decision = decisionAction?.id === id ? decisionAction : null;
+          const marking = marker?.id === id && !marker.error;
           const markerError = marker?.id === id && marker.read === unread && marker.error;
           return <div key={id} className="inbox-item" data-open={active || undefined} data-state={state}
             onFocus={event => {
@@ -368,7 +369,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
               </div>
               <MessageBody markdown={markdown} />
               {!readOnly && <button type="button" className="inbox-quick-read" disabled={!connected}
-                aria-disabled={busy || undefined} aria-busy={marker?.id === id && !marker.error || undefined}
+                aria-disabled={busy || undefined} aria-busy={marking || undefined}
                 onClick={event => {
                   if (!canWrite) return;
                   if (filter === "Unread") {
@@ -376,7 +377,7 @@ export function InboxWorkbench({ inbox, workers, tasks, connected, readOnly, pen
                     setOpen(null);
                   }
                   void toggleRead(message);
-                }}>{unread ? "Mark read for all" : "Mark unread for all"}</button>}
+                }}>{marking ? "Updating shared status…" : unread ? "Mark read for all" : "Mark unread for all"}</button>}
               {markerError && <p className="inbox-marker-error alert alert-error" role="alert">{markerError}
                 <button type="button" className="bench-copy" disabled={!canWrite} onClick={() => void toggleRead(message)}>Retry</button>
               </p>}

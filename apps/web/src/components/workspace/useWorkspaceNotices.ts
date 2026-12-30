@@ -62,16 +62,14 @@ export function useWorkspaceNotices({
   }, [announcedNotifications, notify, notificationAction, notificationAlerts]);
 
   return useCallback(
-    (label: string, text: string) => {
-      const clipboard: Clipboard | undefined = typeof navigator === "undefined" ? undefined : navigator.clipboard;
-      if (!clipboard || typeof clipboard.writeText !== "function") {
+    async (label: string, text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
         notify(`Could not copy ${label}`, "error");
         return;
       }
-      void clipboard.writeText(text).then(
-        () => notify(`Copied ${label}`),
-        () => notify(`Could not copy ${label}`, "error"),
-      );
+      notify(`Copied ${label}`);
     },
     [notify],
   );

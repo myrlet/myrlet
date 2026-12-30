@@ -48,6 +48,13 @@
   line-height: 1.5;
 }
 .workspace-notices:empty { display: none; }
+/* Make room for the actual notice height rather than covering drawer controls. */
+.workspace-root:has(.workspace-drawer, .workspace-page) .workspace-notice-stack:has(.workspace-health) {
+  position: relative;
+  top: var(--dock-clear);
+  padding-top: 0;
+  flex: none;
+}
 .workspace-notices {
   padding-inline: var(--space-2);
   border: 1px solid var(--status-pending-border);
