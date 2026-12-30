@@ -235,15 +235,37 @@ export function WorkspaceAdminModals({
                       {savingPolicy && <span role="status">Saving policy…</span>}
                     </div>
                   </div>
-                  <div className="policy-summary-grid" aria-label="Approval modes">
-                    <div className="policy-summary-item" data-active={approval ? "true" : undefined}>
-                      <strong>Admin approval required</strong>
+                  <div className="policy-summary-grid" role="radiogroup" aria-label="Approval modes">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={approval}
+                      disabled={policyDisabled}
+                      className="policy-summary-item"
+                      data-active={approval ? "true" : undefined}
+                      onClick={() => { if (!approval) void changePolicy(true); }}
+                    >
+                      <span className="policy-summary-head">
+                        <strong>Admin approval required</strong>
+                        {approval && <span className="policy-active-dot" aria-hidden />}
+                      </span>
                       <p>Paired Workers remain quarantined until explicitly approved by an Admin.</p>
-                    </div>
-                    <div className="policy-summary-item" data-active={!approval ? "true" : undefined}>
-                      <strong>Automatic approval</strong>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!approval}
+                      disabled={policyDisabled}
+                      className="policy-summary-item"
+                      data-active={!approval ? "true" : undefined}
+                      onClick={() => { if (approval) void changePolicy(false); }}
+                    >
+                      <span className="policy-summary-head">
+                        <strong>Automatic approval</strong>
+                        {!approval && <span className="policy-active-dot" aria-hidden />}
+                      </span>
                       <p>Any Worker presenting a valid enrollment code can claim Tasks right away.</p>
-                    </div>
+                    </button>
                   </div>
                 </>
               )}

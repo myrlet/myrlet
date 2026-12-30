@@ -66,6 +66,7 @@
   align-items: center;
   gap: var(--space-1) var(--space-2);
   padding-block: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .settings-workbench-pane .dialog-header > button:last-of-type { grid-column: 3; }
 .settings-workbench-pane .dialog-description { grid-column: 1 / -1; }
@@ -91,7 +92,7 @@
   color: var(--text-primary);
   cursor: pointer;
 }
-.settings-list button[aria-pressed="true"] { background: var(--bg-selected); border-color: var(--accent); }
+.settings-list button[aria-pressed="true"] { background: var(--bg-selected); border-color: transparent; color: var(--accent); font-weight: 600; }
 .settings-list .hub-pill, .property-list .hub-pill { white-space: normal; }
 .settings-detail {
   display: flex;
