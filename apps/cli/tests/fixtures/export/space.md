@@ -79,7 +79,7 @@ Result (SHA-256 `abc123`):
 
 ## Inbox summary
 
-| Task | Pending decisions | Unread notices |
-| --- | --- | --- |
-| `R1DX502S605EFK24` | 2 | 1 |
-| `H0JDJ76PRKWAXKWK` | 0 | 3 |
+| Task | Pending decisions | Unread notices | From Space Chat | Unknown origin |
+| --- | --- | --- | --- | --- |
+| `R1DX502S605EFK24` | 2 | 1 | 1 | 0 |
+| `H0JDJ76PRKWAXKWK` | 0 | 3 | 0 | 3 |

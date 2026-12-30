@@ -1,6 +1,6 @@
 //! Streaming paginated Hub reads for one Space export.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use client::Client;
 use protocol::{
@@ -21,6 +21,14 @@ pub(super) struct Counts {
     pub inbox: usize,
 }
 
+/// Only unread notices confirmed through the exported Space Chat have a known origin.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NoticeOrigins {
+    pub space_chat: u64,
+    pub unknown: u64,
+}
+
 /// Receives one Space export while it is paged from the Hub.
 pub(super) trait ExportSink {
     fn start(
@@ -39,7 +47,7 @@ pub(super) trait ExportSink {
     fn messages_done(&mut self) -> Result<(), CliError> {
         Ok(())
     }
-    fn inbox(&mut self, row: &InboxTaskSummary) -> Result<(), CliError>;
+    fn inbox(&mut self, row: &InboxTaskSummary, origins: NoticeOrigins) -> Result<(), CliError>;
     fn finish(&mut self, counts: &Counts) -> Result<(), CliError>;
 }
 
@@ -99,6 +107,32 @@ pub(super) async fn stream<S: ExportSink>(
     }
     sink.tasks_done()?;
 
+    let mut summaries = Vec::new();
+    let mut origins = HashMap::new();
+    let mut cursor = None;
+    loop {
+        let page = client
+            .list_inbox_summary_for_space(space_id, Some(100), cursor.as_deref())
+            .await
+            .map_err(runtime)?;
+        for row in page.tasks {
+            if !included.contains(&row.task_id) {
+                continue;
+            }
+            origins.insert(
+                row.task_id.clone(),
+                NoticeOrigins {
+                    space_chat: 0,
+                    unknown: row.unread_notice_count,
+                },
+            );
+            summaries.push(row);
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
     let mut before = None;
     loop {
         let page = client
@@ -111,6 +145,7 @@ pub(super) async fn stream<S: ExportSink>(
                 reached_since_boundary = true;
                 break;
             }
+            attribute_notice(client, &message, &mut origins).await?;
             counts.messages += 1;
             sink.message(&message)?;
         }
@@ -124,24 +159,34 @@ pub(super) async fn stream<S: ExportSink>(
     }
     sink.messages_done()?;
 
-    let mut cursor = None;
-    loop {
-        let page = client
-            .list_inbox_summary_for_space(space_id, Some(100), cursor.as_deref())
-            .await
-            .map_err(runtime)?;
-        for row in page.tasks {
-            if !included.contains(&row.task_id) {
-                continue;
-            }
-            counts.inbox += 1;
-            sink.inbox(&row)?;
-        }
-        match page.next_cursor {
-            Some(next) => cursor = Some(next),
-            None => break,
-        }
+    counts.inbox = summaries.len();
+    for row in summaries {
+        let origin = origins.remove(&row.task_id).expect("one summary per Task");
+        sink.inbox(&row, origin)?;
     }
     sink.finish(&counts)?;
     Ok(counts)
+}
+
+async fn attribute_notice(
+    client: &Client,
+    message: &SpaceMessage,
+    origins: &mut HashMap<TaskId, NoticeOrigins>,
+) -> Result<(), CliError> {
+    if !message.in_inbox || message.decision.is_some() {
+        return Ok(());
+    }
+    let Some(origin) = message.task_id.as_ref().and_then(|id| origins.get_mut(id)) else {
+        return Ok(());
+    };
+    // Chat lacks the shared read marker. Stop looking up notices once the
+    // summary total is accounted for, even if read state changes mid-export.
+    if origin.unknown > 0 {
+        let notice = client.get_message(&message.id).await.map_err(runtime)?;
+        if notice.read_at_ms.is_none() {
+            origin.space_chat += 1;
+            origin.unknown -= 1;
+        }
+    }
+    Ok(())
 }
