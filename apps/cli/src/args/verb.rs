@@ -324,6 +324,17 @@ pub(super) enum Verb {
     ///
     /// Credential: Task visibility for targeted waits; Readonly, Owner or Admin for global waits.
     Watch(WatchArgs),
+    /// Read the Hub prompt, Spaces, Roles, and stats in one brief
+    ///
+    /// With --space, include its prompt, memory and board when available.
+    /// Missing or forbidden Space documents are omitted. --json emits one object.
+    ///
+    /// Credential: Readonly, Owner or Admin.
+    Brief {
+        /// Include orientation for this Space
+        #[arg(long, value_name = "ID", value_parser = super::locator::canonical_space)]
+        space: Option<protocol::SpaceId>,
+    },
     /// Read-only Hub operations overview, or usage and latency analytics with --usage
     ///
     /// --usage reports Task terminal-state counts, total Rounds, token totals and cache hit

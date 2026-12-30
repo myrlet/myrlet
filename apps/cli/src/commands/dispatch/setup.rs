@@ -4,7 +4,7 @@ use std::io::Write;
 
 use client::Client;
 
-use super::super::setup;
+use super::super::{brief, setup};
 use super::hub::not_dispatched;
 use crate::args::{Command, CreateCommand, DeleteCommand, ListCommand, ShowCommand, UpdateCommand};
 use crate::CliError;
@@ -33,6 +33,7 @@ pub(super) async fn execute<W: Write>(
         Command::Update(UpdateCommand::Settings { request }) => {
             setup::settings_update(client, request, json, stdout).await
         }
+        Command::Brief { space_id } => brief::execute(client, space_id, json, stdout).await,
         Command::Stats {
             usage,
             space_id,

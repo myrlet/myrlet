@@ -11,6 +11,7 @@ use crate::CliError;
 
 mod admin;
 mod auth;
+mod brief;
 mod bundle;
 mod chat;
 mod completions;

@@ -124,6 +124,9 @@ pub enum Command {
     },
     Delete(DeleteCommand),
     Tasks(TasksCommand),
+    Brief {
+        space_id: Option<protocol::SpaceId>,
+    },
     Stats {
         usage: bool,
         space_id: Option<protocol::SpaceId>,
@@ -177,6 +180,7 @@ impl Command {
             | Self::List(_)
             | Self::Show(_)
             | Self::Download(_)
+            | Self::Brief { .. }
             | Self::Stats { .. }
             | Self::Watch { .. }
             | Self::Doctor
