@@ -260,6 +260,8 @@ These bounds are fixed and are not configurable.
 | Bundle size | 100 Tasks | Maximum Tasks in one atomic import. |
 | Related-summary page | 200 summaries | One-hop related-Task page, ordered by `(createdAtMs, id)`. |
 | WSS frame size | 512 KiB | Maximum size of one WSS frame. |
+| Active Worker WSS sessions | 128 | Hub-wide admitted Worker WSS upgrade tasks. The fixed semaphore is acquired after credential authentication and before the `101` upgrade; overflow returns `503`, and the permit drops on exit or failure. |
+| WSS retained task IDs | 256 | Maximum `retainedTaskIds` entries in one `worker.hello`, including duplicate entries; a larger array closes the session as a protocol error before Store access. Accepted values are deduplicated once for O(1) cancellation-replay membership. |
 | Inventory payload | 256 KiB, `slots` ≤ 256 | Maximum `worker.hello` inventory; at most 256 Slots. |
 | Heartbeat interval | 5 s | Fixed liveness keepalive interval. |
 | Lease TTL | 15 s | Fixed connection lease. |

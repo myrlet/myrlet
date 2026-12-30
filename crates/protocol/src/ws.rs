@@ -9,11 +9,13 @@ pub const LEASE_TTL_MS: u64 = 15_000;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{SlotId, TaskId, WorkerId};
+use crate::id::{SlotId, TaskId, WorkerId, MAX_SLOTS};
 use crate::inventory::WorkerInventory;
 use crate::task::CancelState;
 /// Maximum accepted WSS frame size (512 KiB).
 pub const MAX_WS_FRAME_BYTES: usize = 512 * 1024;
+/// Maximum `retainedTaskIds` entries accepted in one `worker.hello`, matching the Slot bound.
+pub const MAX_RETAINED_TASK_IDS: usize = MAX_SLOTS as usize;
 
 /// Header carrying the current connection token on every Worker HTTP write.
 pub const CONNECTION_ID_HEADER: &str = "Myrlet-Connection-Id";
@@ -67,6 +69,8 @@ pub struct WorkerWireEnvelope<T = serde_json::Value> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerHelloPayload {
     pub inventory: WorkerInventory,
+    /// Locally retained non-terminal Task IDs, capped by [`MAX_RETAINED_TASK_IDS`]
+    /// before the Hub deduplicates them for cancellation replay.
     #[serde(default)]
     pub retained_task_ids: Vec<TaskId>,
 }

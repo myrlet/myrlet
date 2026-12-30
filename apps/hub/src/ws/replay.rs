@@ -3,6 +3,7 @@
 //! Replay writes directly to the socket (the outbound queue is not drained yet), stops as
 //! soon as the session is superseded, and never holds the per-Worker fence across I/O.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::extract::ws::Message;
@@ -53,7 +54,7 @@ pub(super) async fn replay_cancels<S>(
     worker_id: &WorkerId,
     connection_id: &str,
     rx: &mpsc::Receiver<Outbound>,
-    retained_task_ids: Vec<protocol::TaskId>,
+    retained_task_ids: HashSet<protocol::TaskId>,
     socket: &mut S,
 ) -> Result<ReplayOutcome, ReplayError>
 where
@@ -77,7 +78,7 @@ async fn replay_cancels_within<S>(
     worker_id: &WorkerId,
     connection_id: &str,
     rx: &mpsc::Receiver<Outbound>,
-    retained_task_ids: Vec<protocol::TaskId>,
+    retained_task_ids: HashSet<protocol::TaskId>,
     socket: &mut S,
     limit: Duration,
 ) -> Result<ReplayOutcome, ReplayError>
@@ -161,9 +162,9 @@ mod replay_tests {
     }
 
     /// Seed `count` cancelled Tasks claimed by the replay Worker, all awaiting an answer.
-    async fn seed_cancels(state: &HubState, count: usize) -> Vec<TaskId> {
+    async fn seed_cancels(state: &HubState, count: usize) -> HashSet<TaskId> {
         let mut sql = format!("INSERT INTO workers (worker_id,token_sha256,revoked,approval,permission_tier,created_at_ms) VALUES ('{REPLAY_WORKER}','fixture',0,'approved','worker',1);");
-        let mut ids = Vec::with_capacity(count);
+        let mut ids = HashSet::with_capacity(count);
         for index in 0..count {
             let id = format!("RPY{index:013}");
             sql.push_str(&format!(
@@ -173,7 +174,7 @@ mod replay_tests {
                  INSERT INTO task_claims(task_id, worker_id, slot_id, executor_kind, claimed_at_ms, claimed_context_json) \
                  VALUES ('{id}', '{REPLAY_WORKER}', 'slot-{}', 'process', 1, '{{}}');", index+1
             ));
-            ids.push(TaskId::new(id).unwrap());
+            ids.insert(TaskId::new(id).unwrap());
         }
         state.store.execute_test_sql(sql).await.unwrap();
         ids
@@ -302,7 +303,7 @@ mod replay_tests {
             &worker,
             "conn_replay",
             &rx,
-            vec![TaskId::new("ABCDEFGHJKMNPQRT").unwrap()],
+            HashSet::from([TaskId::new("ABCDEFGHJKMNPQRT").unwrap()]),
             &mut sink,
         )
         .await
@@ -338,7 +339,7 @@ mod replay_tests {
         let rx = install(&state, &worker, "conn_old");
         let _new_rx = install(&state, &worker, "conn_new");
         let mut sink = RecordingSink::new(Gate::ready());
-        let outcome = replay_cancels(&state, &worker, "conn_old", &rx, vec![], &mut sink)
+        let outcome = replay_cancels(&state, &worker, "conn_old", &rx, HashSet::new(), &mut sink)
             .await
             .unwrap();
         assert!(matches!(outcome, ReplayOutcome::Superseded));

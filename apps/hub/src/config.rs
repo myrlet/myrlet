@@ -24,6 +24,8 @@ pub(crate) const REQUEST_TIMEOUT_MS: u64 = 30_000;
 pub(crate) const MAX_CONCURRENT_REQUESTS: usize = 128;
 /// Hub-wide `/v1/events` and `GET /mcp` SSE streams.
 pub(crate) const MAX_CONCURRENT_LIVE_STREAMS: usize = 128;
+/// Hub-wide admitted Worker WSS sessions, acquired after auth and before upgrade.
+pub(crate) const MAX_CONCURRENT_WSS_CONNECTIONS: usize = 128;
 /// Hub-wide long-poll `myrlet_watch_attention` calls.
 pub(crate) const MAX_CONCURRENT_MCP_WATCHES: usize = 32;
 /// Concurrent costed Web-login verifications. Each attempt performs one fixed-cost PBKDF2

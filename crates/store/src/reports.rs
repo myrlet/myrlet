@@ -2,6 +2,8 @@
 //!
 //! The answer is keyed by `taskId` and never claims physical termination.
 
+use std::collections::HashSet;
+
 use rusqlite::{params, Connection};
 
 use protocol::{HubEventEnvelope, TaskCancelledPayload, TaskStatus, WorkerId};
@@ -88,7 +90,7 @@ pub fn record_cancellation_report(
 pub fn unacknowledged_cancels(
     conn: &Connection,
     worker_id: &WorkerId,
-    retained_task_ids: &[protocol::TaskId],
+    retained_task_ids: &HashSet<protocol::TaskId>,
 ) -> Result<Vec<(protocol::TaskId, Option<String>)>, StoreError> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.cancel_reason FROM tasks t JOIN task_claims c ON c.task_id = t.id \
@@ -102,10 +104,7 @@ pub fn unacknowledged_cancels(
     for row in rows {
         let (id, reason) = row?;
         let task_id: protocol::TaskId = stored_id("tasks.id", id)?;
-        if retained_task_ids
-            .iter()
-            .any(|retained| retained == &task_id)
-        {
+        if retained_task_ids.contains(&task_id) {
             cancels.push((task_id, reason));
         }
     }
@@ -114,6 +113,8 @@ pub fn unacknowledged_cancels(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
     use crate::schema;
     use protocol::CancelState;
@@ -139,6 +140,21 @@ mod tests {
             "INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, \
              status, created_at_ms, updated_at_ms) VALUES (?1, ?1, 1, 'general', 't', '{}', ?2, 1, 1)",
             params![task_id.as_str(), status],
+        )
+        .unwrap();
+    }
+
+    fn insert_claim(
+        conn: &Connection,
+        task_id: &protocol::TaskId,
+        worker_id: &WorkerId,
+        slot: &str,
+        claimed_at_ms: i64,
+    ) {
+        conn.execute(
+            "INSERT INTO task_claims (task_id, worker_id, slot_id, executor_kind, \
+             claimed_at_ms, claimed_context_json) VALUES (?1, ?2, ?3, 'process', ?4, '{}')",
+            params![task_id.as_str(), worker_id.as_str(), slot, claimed_at_ms],
         )
         .unwrap();
     }
@@ -169,5 +185,46 @@ mod tests {
         let error = record_cancellation_report(&mut conn, &worker_id(), &report(task_id), 1)
             .expect_err("a corrupt stored status must propagate");
         assert!(matches!(error, StoreError::Sqlite(_)), "{error}");
+    }
+
+    #[test]
+    fn unacknowledged_cancels_filter_by_retained_set_in_claim_order() {
+        let conn = connection_with_worker();
+        let worker = worker_id();
+        let first = protocol::TaskId::new("EEEE000000000001").unwrap();
+        let second = protocol::TaskId::new("EEEE000000000002").unwrap();
+        let third = protocol::TaskId::new("EEEE000000000003").unwrap();
+        let acknowledged = protocol::TaskId::new("EEEE000000000004").unwrap();
+        let running = protocol::TaskId::new("EEEE000000000005").unwrap();
+
+        for task_id in [&first, &second, &third, &acknowledged] {
+            insert_task(&conn, task_id, "cancelled");
+        }
+        insert_task(&conn, &running, "running");
+        conn.execute(
+            "UPDATE tasks SET cancel_reason = 'first reason' WHERE id = ?1",
+            params![first.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE tasks SET cancel_state = 'confirmed' WHERE id = ?1",
+            params![acknowledged.as_str()],
+        )
+        .unwrap();
+        for (task_id, slot, claimed_at_ms) in [
+            (&third, "slot-3", 30),
+            (&first, "slot-1", 10),
+            (&second, "slot-2", 20),
+            (&acknowledged, "slot-4", 40),
+            (&running, "slot-5", 50),
+        ] {
+            insert_claim(&conn, task_id, &worker, slot, claimed_at_ms);
+        }
+
+        let retained = HashSet::from([second.clone(), first.clone(), running.clone()]);
+        assert_eq!(
+            unacknowledged_cancels(&conn, &worker, &retained).unwrap(),
+            vec![(first, Some("first reason".to_string())), (second, None),]
+        );
     }
 }
