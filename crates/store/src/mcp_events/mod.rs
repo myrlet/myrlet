@@ -24,12 +24,7 @@ pub(crate) fn filter_targets_visible(
     filter: &EventFilter,
 ) -> Result<bool, StoreError> {
     if let Some(space_id) = &filter.space_id {
-        let exists: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM spaces WHERE id = ?1)",
-            params![space_id.as_str()],
-            |row| row.get(0),
-        )?;
-        if !exists {
+        if !crate::space::space_exists(conn, space_id)? {
             return Ok(false);
         }
     }

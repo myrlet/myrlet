@@ -213,14 +213,7 @@ fn require_slot_target(conn: &Connection, slot: &DocumentSlot) -> Result<(), Sto
     let Some(space_id) = slot.space_id() else {
         return Ok(());
     };
-    let exists: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM spaces WHERE id = ?1",
-            params![space_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if exists.is_none() {
+    if !crate::space::space_exists(conn, space_id)? {
         return Err(StoreError::NotFound);
     }
     Ok(())

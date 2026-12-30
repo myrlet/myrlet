@@ -260,15 +260,10 @@ pub fn explain_related_lookup(
     let approved = grants::is_approved(conn, worker_id)?;
     let sql = format!("EXPLAIN QUERY PLAN {}", related_ids_sql());
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(
+    crate::query_plan::details(
+        &mut stmt,
         params![task_id.as_str(), 10i64, approved, worker_id.as_str()],
-        |row| row.get::<_, String>(3),
-    )?;
-    let mut plan = Vec::new();
-    for row in rows {
-        plan.push(row?);
-    }
-    Ok(plan)
+    )
 }
 
 /// `EXPLAIN QUERY PLAN` for the production claim-authorization lookup.
@@ -283,12 +278,5 @@ pub fn explain_assignment_lookup(
 ) -> Result<Vec<String>, StoreError> {
     let sql = format!("EXPLAIN QUERY PLAN {WORKER_CLAIMED_SQL}");
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![task_id.as_str(), worker_id.as_str()], |row| {
-        row.get::<_, String>(3)
-    })?;
-    let mut plan = Vec::new();
-    for row in rows {
-        plan.push(row?);
-    }
-    Ok(plan)
+    crate::query_plan::details(&mut stmt, params![task_id.as_str(), worker_id.as_str()])
 }

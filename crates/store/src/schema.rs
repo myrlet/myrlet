@@ -150,15 +150,19 @@ fn in_transaction(
     tx.commit()
 }
 
-fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Result<()> {
-    tx.execute_batch(SCHEMA)?;
-    tx.execute_batch(MESSAGING)?;
+fn ensure_indexes(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(PAGE_INDEXES)?;
     tx.execute_batch(REFERENCE_INDEXES)?;
     tx.execute_batch(ROUND_USAGE_INDEXES)?;
     tx.execute_batch(ROUND_STATS_INDEXES)?;
     tx.execute_batch(PARTIAL_QUERY_INDEXES)?;
-    tx.execute_batch(AUTH_INDEXES)?;
+    tx.execute_batch(AUTH_INDEXES)
+}
+
+fn create_catalog(tx: &Transaction<'_>, seed_hub_prompt: bool) -> rusqlite::Result<()> {
+    tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(MESSAGING)?;
+    ensure_indexes(tx)?;
     if seed_hub_prompt {
         // A real initialization stamp: the UI renders `updatedAtMs` relative to now, and a
         // zero would present the freshly seeded default as thousands of days old.

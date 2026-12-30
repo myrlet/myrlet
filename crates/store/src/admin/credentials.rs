@@ -1,7 +1,7 @@
 //! Per-device Admin CLI credentials, the single shared Web login credential, and the
 //! browser sessions issued after a successful Web login.
 
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 
 use protocol::{
     self_identifying_credential, sha256_hex, validate_admin_credential_label,
@@ -88,18 +88,6 @@ fn write_web_credential(
     ))
 }
 
-/// Read the provisioned Web login credential verifier, if any.
-fn current_web_verifier(conn: &Connection) -> Result<Option<String>, StoreError> {
-    let stored: Option<Option<String>> = conn
-        .query_row(
-            "SELECT web_admin_token_hash FROM hub_settings WHERE singleton = 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(stored.flatten())
-}
-
 /// Issue one new per-device Admin CLI credential. The secret is generated once and returned
 /// once; only its SHA-256 verifier is stored. Issuance is an authenticated Admin operation
 /// distinct from rotating the shared Web login credential.
@@ -177,7 +165,7 @@ pub fn rotate_web_admin_token(
     conn: &mut Connection,
     now_ms: i64,
 ) -> Result<(String, HubEventEnvelope), StoreError> {
-    if current_web_verifier(conn)?.is_none() {
+    if super::web_credential_verifier(conn)?.is_none() {
         return Err(StoreError::WebAdminTokenNotProvisioned);
     }
     let token = random_hex(protocol::WEB_ADMIN_TOKEN_BYTES);
@@ -193,7 +181,7 @@ pub fn set_web_admin_token(
     create_only: bool,
     now_ms: i64,
 ) -> Result<(String, HubEventEnvelope), StoreError> {
-    let existing = current_web_verifier(conn)?;
+    let existing = super::web_credential_verifier(conn)?;
     guard_credential_write(create_only, existing.is_some())?;
     let token = random_hex(protocol::WEB_ADMIN_TOKEN_BYTES);
     let tx = conn.transaction()?;
@@ -216,7 +204,7 @@ pub fn set_web_admin_password(
             "the Web login password verifier is malformed",
         ));
     }
-    let existing = current_web_verifier(conn)?;
+    let existing = super::web_credential_verifier(conn)?;
     guard_credential_write(create_only, existing.is_some())?;
     let tx = conn.transaction()?;
     let event = write_web_credential(&tx, Some(verifier), now_ms)?;
@@ -244,7 +232,7 @@ pub fn create_web_admin_session(
     expected_verifier: &str,
     now_ms: i64,
 ) -> Result<Option<String>, StoreError> {
-    if current_web_verifier(conn)?.as_deref() != Some(expected_verifier) {
+    if super::web_credential_verifier(conn)?.as_deref() != Some(expected_verifier) {
         return Ok(None);
     }
     let session = random_hex(protocol::WEB_ADMIN_TOKEN_BYTES);

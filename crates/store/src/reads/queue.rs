@@ -280,12 +280,5 @@ pub(super) fn explain_queued_positions(conn: &Connection) -> Result<Vec<String>,
 #[cfg(any(test, feature = "test-support"))]
 pub fn explain_queued_scan(conn: &Connection) -> Result<Vec<String>, StoreError> {
     let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", queued_keyset_sql(false)))?;
-    let rows = stmt.query_map(params![i64::MAX, i64::MIN, "", i64::MAX], |row| {
-        row.get::<_, String>(3)
-    })?;
-    let mut plan = Vec::new();
-    for row in rows {
-        plan.push(row?);
-    }
-    Ok(plan)
+    crate::query_plan::details(&mut stmt, params![i64::MAX, i64::MIN, "", i64::MAX])
 }
