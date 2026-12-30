@@ -62,7 +62,8 @@ pub(crate) struct CreateArgs {
     /// Role: whole execution limit in seconds, including idle time
     #[arg(long, value_name = "N")]
     timeout_seconds: Option<u64>,
-    /// Role: auto (default) finishes and releases the Slot after normal Round 1; manual stays idle for Chat or append (PRs, standing reviewers)
+    /// Role: auto (default) closes on the next ordinary Round settlement and releases the Slot on Finish.
+    /// After interruption the Task stays idle and retains its Slot. With manual the Task stays idle for Chat or append (PRs, standing reviewers)
     #[arg(long, value_name = "POLICY", value_parser = tokens(ROLE_COMPLETION_POLICIES, CompletionPolicy::parse))]
     completion_policy: Option<CompletionPolicy>,
     /// Name of the Space or standalone Schedule (required)

@@ -260,7 +260,7 @@ myrlet --json submit --space project --role auditor \
 - `--depends-on-idle <id>` releases the Task after a durable idle Round or Finish.
 - `manual` prerequisites keep their Slot after a Round settles, so close them once accepted.
 
-Do not add external polling loops. The Hub computes `held` and `queued` readiness and wakes eligible Workers when conditions are met. Use bounded foreground waits such as `myrlet watch --until settled --timeout 600` when coordination must block.
+Do not add external polling loops. The Hub computes `held` and `queued` readiness and wakes eligible Workers when conditions are met. Use bounded foreground waits such as `myrlet watch "$api_id" "$ui_id" --until settled --timeout 600` when coordination must block.
 
 ### 3. Isolate host operations in `space:general`
 

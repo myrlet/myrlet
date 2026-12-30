@@ -129,13 +129,13 @@ fn group_alive(pgid: i32) -> bool {
     result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-struct GroupGuard(i32);
+struct GroupGuard(Option<i32>);
 
 impl Drop for GroupGuard {
     fn drop(&mut self) {
-        if group_alive(self.0) {
+        if let Some(pgid) = self.0.filter(|&id| id > 1 && group_alive(id)) {
             // SAFETY: negative pid targets this test's isolated Harness process group.
-            unsafe { libc::kill(-self.0, libc::SIGKILL) };
+            unsafe { libc::kill(-pgid, libc::SIGKILL) };
         }
     }
 }
@@ -490,7 +490,8 @@ async fn crash_and_upgrade_preserve_shim_claim_and_recover_queued_work() {
         .and_then(|value| u32::try_from(value).ok())
         .expect("shim pid");
     let shim_socket = task_dir.join("shim.sock");
-    let _group_guard = GroupGuard(pid_group);
+    assert!(pid_group > 1);
+    let mut group_guard = GroupGuard(Some(pid_group));
     assert!(group_alive(pid_group));
     assert!(process_alive(shim_pid));
 
@@ -606,7 +607,14 @@ async fn crash_and_upgrade_preserve_shim_claim_and_recover_queued_work() {
     poll(
         "shim and Harness group released",
         Duration::from_secs(15),
-        || (!group_alive(pid_group) && !shim_socket.exists()).then_some(()),
+        || {
+            if group_guard.0.is_some_and(group_alive) {
+                return None;
+            }
+            // The kernel can reuse the PGID while we wait for the shim.
+            group_guard.0 = None;
+            (!shim_socket.exists()).then_some(())
+        },
     );
     let queued_dir = home.join("worker/tasks").join(&queued);
     poll(

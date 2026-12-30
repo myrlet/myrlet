@@ -244,7 +244,7 @@ myrlet --json submit --space project --role auditor \
 - `--depends-on-idle <id>` 在前置 Task 有持久 idle Round 或 Finish 后释放。
 - `manual` 前置 Task 在 Round 结算后仍占用 Slot，验收完成后请关闭它。
 
-不要构建外部轮询循环。Hub 会计算 `held` 与 `queued` 就绪状态，并在条件满足时唤醒符合条件的 Worker。需要阻塞等待时，使用有界前台等待，例如 `myrlet watch --until settled --timeout 600`。
+不要构建外部轮询循环。Hub 会计算 `held` 与 `queued` 就绪状态，并在条件满足时唤醒符合条件的 Worker。需要阻塞等待时，使用有界前台等待，例如 `myrlet watch "$api_id" "$ui_id" --until settled --timeout 600`。
 
 ### 3. 在 `space:general` 中隔离主机运维
 
