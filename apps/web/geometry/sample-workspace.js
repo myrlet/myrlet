@@ -1,4 +1,5 @@
 // In-memory Hub source and client used by the workspace geometry fixture.
+import { previews } from './preview-sample';
 import { statusSample } from './status-sample';
 import { adminSample } from './admin';
 import { HubApiError } from '../src/api/http';
@@ -82,6 +83,7 @@ export function workspace(count, sample) {
     tasks[0].activityCount = 180;
     tasks.push(running('stage-run', { title: 'Staging smoke test', spaceId: 'other', rounds: stats, slotId: 'slot-2' }));
   }
+  if (sample === 'preview') tasks[0].title = 'Review release packages';
   if (sample === 'board') tasks.splice(0, tasks.length, ...large);
   const records = new Map(tasks.map(task => [task.id, makeTaskRecord(task.id, {
     ...task, task: {
@@ -93,6 +95,9 @@ export function workspace(count, sample) {
       artifacts: [content?.file ?? artifact.file],
     }),
   })]));
+  if (sample === 'preview') {
+    records.get('job0').deliverable.artifacts.push(...previews.map(row => row.file));
+  }
   let message = {
     id: 'decision', senderWorkerId: 'node0', taskId: 'job0', createdAtMs: now - 1870000, readAtMs: null,
     markdown: 'Choose a branch', decision: { choices: [{ id: 'a', label: 'Main' }, { id: 'b', label: 'Release' }] },
@@ -138,7 +143,7 @@ export function workspace(count, sample) {
       const nextSeq = items.at(-1)?.seq ?? null;
       return { taskId: id, items, nextSeq, truncated: nextSeq != null && nextSeq < total };
     },
-    getTaskArtifact: async () => artifact.blob,
+    getTaskArtifact: async (_, id) => previews.find(row => row.file.id === id)?.blob ?? artifact.blob,
     listRoles: async () => ({ roles: [role] }),
     listSpaceGrants: async () => ({ grants: [] }),
     listSpaceMessages: async spaceId => ({ nextCursor: null, messages: empty ? [] : ['PR 42 ready', 'Check artifacts', 'Review PR 43'].map((markdown, i) => ({

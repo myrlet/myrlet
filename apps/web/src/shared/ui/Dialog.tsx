@@ -9,6 +9,7 @@ interface Props {
   onClose: () => void;
   className?: string;
   workbench?: boolean;
+  nestedBackdrop?: boolean;
   /** Keyboard-first surfaces such as the finder should be immediate. */
   instant?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
@@ -24,6 +25,7 @@ export function Dialog({
   onClose,
   className = "dialog-panel",
   workbench,
+  nestedBackdrop,
   instant,
   initialFocus,
   returnFocus,
@@ -55,8 +57,9 @@ export function Dialog({
     >
       <Base.Portal>
         <Base.Backdrop
+          forceRender={nestedBackdrop}
           data-dialog-shade={animate.current || undefined}
-          className={`fixed inset-0 z-workbench backdrop-blur-[2px] ${workbench ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
+          className={`fixed inset-0 z-workbench ${nestedBackdrop ? "" : "backdrop-blur-[2px]"} ${workbench || nestedBackdrop ? "bg-black/30 dark:bg-black/55" : "bg-black/50"}`}
         />
         <Base.Popup
           ref={panel}

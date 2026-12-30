@@ -16,6 +16,7 @@ export const GROUPS = [
   { name: 'inbox', scenes: ['inbox', 'folded', 'pending', 'receipt'] },
   { name: 'motion', scenes: ['view', 'filter'] },
   { name: 'task', scenes: ['overview', 'rounds', 'artifact', 'stream', 'waterfall', 'trace'] },
+  { name: 'previews', scenes: ['svg', 'markdown', 'json', 'sandbox', 'return'] },
   { name: 'relations', scenes: ['graph', 'edge', 'isolated'] },
   { name: 'density', scenes: ['base', 'reading', 'expanded', 'middle', 'reduced', 'dense'] },
   { name: 'map', scenes: ['locate'] },
@@ -32,7 +33,7 @@ export const GROUPS = [
   { name: 'empty', scenes: ['tasks', 'fleet', 'inbox', 'chat'] },
   { name: 'access', scenes: ['offline', 'readOnly', 'restricted', 'retry', 'loaded'] },
   { name: 'reader', scenes: ['direct', 'summary', 'populated', 'step'] },
-  { name: 'status', scenes: ['files', 'inline', 'missing', 'noOutput', 'confirm', 'cancel', 'readonly', 'denied', 'choices', 'quickRetry', 'lastPage'] },
+  { name: 'status', scenes: ['files', 'preview', 'missing', 'noOutput', 'confirm', 'cancel', 'readonly', 'denied', 'choices', 'quickRetry', 'lastPage'] },
   { name: 'admin', scenes: [
     'picker', 'blueprint', 'schedule', 'spaces', 'access', 'webhooks', 'capabilities', 'confirm', 'cancel', 'refused', 'restricted',
     'effective', 'discard', 'resume', 'revisions', 'edit', 'return', 'pairing', 'short',

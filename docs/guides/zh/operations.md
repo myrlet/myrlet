@@ -90,6 +90,8 @@ Task 与 Round 的变化会发布 `task.lifecycle` 失效提示。把它当作�
 
 拖动画布下方 **History** 的上边缘，或聚焦分隔条后按 `↑`、`↓` 调整高度。`Home` 和 `End` 分别设为最小和最大高度。按 `Enter` 或双击可展开或收起，按 `Escape` 可取消调整或关闭 History。
 
+在任务的 **Overview → Artifacts** 中，点击 **Preview** 查看图片（最多 10 MiB）、Markdown、文本、JSON、CSV、日志或单文件 HTML（最多 2 MiB）。HTML 在隔离沙箱中显示；内置 Hub 的安全策略会阻止内联脚本，交互控件可能不可用。按 `Esc` 或点击关闭按钮返回。超限或不支持的文件仍可点击文件名下载。
+
 ### Metrics 工作台
 
 选择一个 Space，打开右上角的 **Metrics**。如果当前是全局视图，页面会提示先选择 Space。按 `Escape` 返回工作区。
