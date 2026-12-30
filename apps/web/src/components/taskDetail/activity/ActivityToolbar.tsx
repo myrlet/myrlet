@@ -34,19 +34,19 @@ export function ActivityToolbar({
             </button>
           )}
         </div>
+        <select
+          className="activity-filter-select tabular"
+          aria-label="Filter Activity"
+          value={filter}
+          onChange={(event) => selectFilter(event.target.value as ActivityFilter)}
+        >
+          {ACTIVITY_FILTERS.map((entry) => (
+            <option key={entry.id} value={entry.id}>
+              {`${entry.label} (${matches[entry.id].length})`}
+            </option>
+          ))}
+        </select>
         <div className="activity-toolbar-utilities">
-          <select
-            className="activity-filter-select tabular"
-            aria-label="Filter Activity"
-            value={filter}
-            onChange={(event) => selectFilter(event.target.value as ActivityFilter)}
-          >
-            {ACTIVITY_FILTERS.map((entry) => (
-              <option key={entry.id} value={entry.id}>
-                {`${entry.label} (${matches[entry.id].length})`}
-              </option>
-            ))}
-          </select>
           <ToolDurations items={matches.tools} onLocate={locateInStream} />
           {shownItems.length > 1 && (
             <button

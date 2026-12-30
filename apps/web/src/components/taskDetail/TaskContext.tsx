@@ -1,7 +1,7 @@
 import { taskTiming } from "../../model/activityTiming";
 import { ProgressMeter } from "../CardReport";
 import { ProgressTrail } from "./ProgressTrail";
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatDurationMs, slotLabel } from "../../format";
 import { pressure } from "../../model/dispatch";
 import type { RoundSummary, TaskRecord } from "../../api/types";
@@ -69,6 +69,17 @@ export function TaskContext({
   const runModel = task.run?.model?.trim();
   const plan = m.lastRound ?? (connected && task.workerOnline ? m.currentPlan : null);
   const loadedRounds = overviewRounds?.length ?? 0;
+  const roundList = useRef<HTMLOListElement>(null);
+  const pendingFocus = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const index = pendingFocus.current;
+    if (index === null || loadingMoreRounds) return;
+    pendingFocus.current = null;
+    if (loadedRounds <= index) return;
+    const firstNew = roundList.current?.children[index]?.querySelector("button");
+    firstNew?.focus({ preventScroll: true });
+    firstNew?.scrollIntoView?.({ block: "nearest" });
+  }, [loadedRounds, loadingMoreRounds]);
   const partialRounds = loadedRounds > 0 && loadedRounds < task.rounds.observed;
   const roundCount = partialRounds
     ? `${loadedRounds} of ${task.rounds.observed} rounds loaded`
@@ -149,7 +160,7 @@ export function TaskContext({
                 {task.rounds.knownSteps > 0 && <span>{task.rounds.completedSteps}/{task.rounds.knownSteps} steps</span>}
               </span>
             ) : null}
-            <ol className="context-round-list" aria-label="Round history">
+            <ol ref={roundList} className="context-round-list" aria-label="Round history">
               {overviewRounds.map(round => {
                 const dur = round.endedAtMs == null ? "Running" : formatDurationMs(round.endedAtMs - round.startedAtMs) ?? "—";
                 const steps = round.knownSteps > 0 ? `${round.completedSteps}/${round.knownSteps}` : null;
@@ -172,8 +183,16 @@ export function TaskContext({
                 );
               })}
               {hasMoreRounds && onLoadMoreRounds && <li>
+                {/* Native disabled would blur the trigger before the next page arrives. */}
                 <button type="button" className="context-round-row context-round-more"
-                  disabled={loadingMoreRounds} onClick={onLoadMoreRounds}>
+                  aria-disabled={loadingMoreRounds}
+                  onBlur={() => { pendingFocus.current = null; }}
+                  onClick={event => {
+                    if (loadingMoreRounds) return;
+                    pendingFocus.current = event.detail === 0 && event.currentTarget === document.activeElement
+                      ? loadedRounds : null;
+                    onLoadMoreRounds();
+                  }}>
                   {loadingMoreRounds ? "Loading more rounds…" : "Load more rounds"}
                 </button>
               </li>}

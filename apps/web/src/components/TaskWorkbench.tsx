@@ -276,7 +276,7 @@ export function TaskWorkbench({ hub, nav, fallbackRef, onCopyText, onInspectWork
           </div>
           {identity && (
             <h2 className="bench-current-task" title={identity.title}>
-              <TaskStatusIcon status={identity.state.tone} size={14} />
+              <TaskStatusIcon status={identity.state.tone} />
               <span>{identity.state.label} · {identity.title}</span>
             </h2>
           )}

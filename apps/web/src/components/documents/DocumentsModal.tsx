@@ -96,7 +96,7 @@ export function DocumentsModal(props: Props) {
     </>}>
     <DocumentSlot key={`${id}-${version}`} {...props} id={id} positions={positions}
       editButton={editButton} historyButton={historyButton} setEditing={setEditing} onDirtyChange={setDirty} />
-    {confirmClose && <Dialog label="Discard document draft" className="dialog-panel" onClose={() => setConfirmClose(false)}>
+    {confirmClose && <Dialog label="Discard document draft" className="dialog-panel document-discard-dialog" onClose={() => setConfirmClose(false)}>
       <div className="hub-empty-hint">
         <strong>Discard unsaved changes?</strong>
         <span>Your draft will be lost if you close Board &amp; Memory.</span>

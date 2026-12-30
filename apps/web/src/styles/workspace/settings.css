@@ -11,7 +11,10 @@
   font-size: var(--type-body);
 }
 .browser-preferences .preference-row:last-child { border-bottom: 0; }
-.browser-preferences .theme-segment-btn { min-height: var(--control-compact); padding-inline: var(--space-3); }
+.browser-preferences .theme-segment-btn { min-height: var(--workbench-control-min); padding-inline: var(--space-3); }
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .browser-preferences .theme-segment-btn { min-height: var(--control-compact); }
+}
 
 .settings-menu-item {
   display: flex;

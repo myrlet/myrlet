@@ -40,8 +40,8 @@ it("keeps the draft and selection while offline or sending and blocks repeated s
   expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["Review logs", 7, 11]);
 });
 
-it("keeps Hub receipts separate from author tags and resumes mobile search after locating a Task", async () => {
-  vi.stubGlobal("matchMedia", () => ({ matches: true }));
+it("keeps Hub receipts separate from author tags and restores the full-width ledger at 768px", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 768px)" }));
   const tasks = [makeSnapshot("dev", { handle: "dev", spaceId: "team", status: "running" })];
   const outcomes = ["appended", "skipped_finished", "rejected", "inbox", "attention", "rate_limited"];
   const messages = outcomes.map((outcome, index) => ({
@@ -52,11 +52,12 @@ it("keeps Hub receipts separate from author tags and resumes mobile search after
   const client = { listSpaceMessages: vi.fn().mockResolvedValue({ messages: messages.reverse(), nextCursor: null }) } as unknown as HubClient;
   const clientRef = { current: client };
   const locate = vi.fn();
+  const close = vi.fn();
   function Chat() {
     const feed = useSpaceFeed(client, "team", true, 0, true);
     return <DispatchProvider tasks={tasks} client={null} connected={false} byWorker={false} feed={feed} inspect={vi.fn()}>
       <SpaceChatWorkbench clientRef={clientRef} spaceId="team" feed={feed} canPost workers={[]}
-        onCopyText={vi.fn()} fallbackRef={{ current: null }} onOpenTask={locate} onClose={vi.fn()} />
+        onCopyText={vi.fn()} fallbackRef={{ current: null }} onOpenTask={locate} onClose={close} />
     </DispatchProvider>;
   }
   const view = render(<Chat />);
@@ -72,6 +73,7 @@ it("keeps Hub receipts separate from author tags and resumes mobile search after
   view.getByRole("log").scrollTop = 85;
   fireEvent.click(within(rows[1]).getByRole("button", { name: "@dev" }));
   expect(locate).toHaveBeenCalledWith("dev");
+  expect(close).toHaveBeenCalledOnce();
   view.unmount();
   const back = render(<Chat />);
   await back.findByText("2 / 6");

@@ -141,9 +141,7 @@ export function AuthenticatedWorkspace({
     clearStatuses();
     setPerspective("all");
     setFocusWorkerId(null);
-    const state = useWorkspaceStore.getState();
-    state.locateTask(id);
-    if (window.matchMedia?.("(max-width: 760px)").matches) closeSurface();
+    useWorkspaceStore.getState().locateTask(id);
   };
 
   const focusWorkerTasks = (id: string) => {

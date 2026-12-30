@@ -140,8 +140,9 @@ export function SpaceChatWorkbench({ clientRef, spaceId, focusMessageId, workers
   }
   function onOpenTask(id: string) {
     follow.current = false;
-    if (window.matchMedia?.("(max-width: 760px)").matches) {
+    if (window.matchMedia?.("(max-width: 768px)").matches) {
       positions.set(clientRef, { ...remember(), spaceId, filter, participant, query, activeHit, beforeSearch: beforeSearch.current });
+      onClose();
     } else if (!aside) {
       restore.current = remember();
       setAside(true);

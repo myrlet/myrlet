@@ -196,6 +196,7 @@
 .inbox-decision-textarea { width: 100%; height: auto; min-height: 4lh; padding-block: var(--space-2); resize: vertical; font-size: var(--type-fact); }
 .inbox-decision-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .inbox-decision-actions button { min-height: var(--workbench-control-min); }
+.inbox-decision-actions button[type="submit"] { margin-inline-start: auto; }
 .inbox-decision-actions, .inbox-decision-meta { justify-content: space-between; color: var(--text-muted); font-size: var(--type-meta); }
 .inbox-decision-receipt p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inbox-append-facts { margin: var(--space-1) 0 0; font-size: var(--type-fact); }
