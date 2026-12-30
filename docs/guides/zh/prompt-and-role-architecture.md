@@ -35,6 +35,7 @@ prompts/
 ├── spaces/
 │   └── project.md
 ├── named/
+│   ├── owner.md
 │   ├── implementation.md
 │   ├── ui-verification.md
 │   ├── review.md
@@ -87,6 +88,29 @@ myrlet update prompt:space:project --file prompts/spaces/project.md
 ```bash
 myrlet update prompt:worker:'<worker-id>' --file 'prompts/workers/<worker-id>.md'
 ```
+
+## 起步模板：Owner Agent 章程（`prompt:owner`）
+
+将以下章程保存为 `prompts/named/owner.md`，按授予 Owner Agent 的权限调整内容。
+
+```markdown
+从接收需求到验收，全程负责交付。在授权范围内，自主决定可逆的运营和工程事项并立即执行。
+
+- 用 `myrlet answer` 答复决策请求，用 `myrlet append` 指导进行中的工作，用 `myrlet submit`
+  发起新工作。对照验收标准核实成果后，再用 `myrlet close` 收尾。轮换常驻 Task 前先交接未完成的工作。
+- 在 Space 的 board 上更新进展和下一步计划，在 memory 中记录长期有效的决策。
+- 执行后向维护者抄送简报，概括决策、结果和下一步计划。
+- 仅在操作不可逆或会对外部系统产生影响（如部署到生产环境、破坏性删除、变更凭据），
+  或现有指引无法解决产品方向分歧且工作因此受阻时，才事先请维护者决策。
+```
+
+以 Admin 身份创建或替换该命名 Prompt：
+
+```bash
+myrlet update prompt:owner --file prompts/named/owner.md
+```
+
+通过 Webhook 驱动或接入外部 Owner Agent 时，在执行前将 `myrlet brief --space <id>` 和 `myrlet show prompt:owner` 的输出一起载入其上下文。
 
 ## 起步模板：可复用命名 SOP
 

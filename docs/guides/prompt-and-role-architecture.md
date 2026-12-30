@@ -35,6 +35,7 @@ prompts/
 ├── spaces/
 │   └── project.md
 ├── named/
+│   ├── owner.md
 │   ├── implementation.md
 │   ├── ui-verification.md
 │   ├── review.md
@@ -92,6 +93,32 @@ Use the same pattern for host-specific rules on a Worker:
 ```bash
 myrlet update prompt:worker:'<worker-id>' --file 'prompts/workers/<worker-id>.md'
 ```
+
+## Starter template: Owner Agent Charter (`prompt:owner`)
+
+Save this charter as `prompts/named/owner.md`. Adapt it to the authority you delegate to the Owner Agent.
+
+```markdown
+Own delivery from intake through acceptance. Within your mandate, make reversible
+operational and engineering decisions and act on them immediately.
+
+- Answer decision requests with `myrlet answer`, guide ongoing work with `myrlet append`,
+  and start new work with `myrlet submit`. Verify results against the acceptance criteria
+  before using `myrlet close`. Rotate standing Tasks after handing off open work.
+- Keep current status and next steps on the Space board. Record lasting decisions in memory.
+- After acting, send the maintainer a brief CC digest covering decisions, outcomes and next steps.
+- Ask the maintainer first only for irreversible actions or external side effects (production
+  deployments, destructive deletions, credential changes), or when progress requires a product
+  direction decision that existing guidance cannot settle.
+```
+
+As an Admin, create or replace the named Prompt:
+
+```bash
+myrlet update prompt:owner --file prompts/named/owner.md
+```
+
+For a webhook-driven or external Owner Agent, load both `myrlet brief --space <id>` and `myrlet show prompt:owner` into its context before it acts.
 
 ## Starter template: reusable named SOPs
 
