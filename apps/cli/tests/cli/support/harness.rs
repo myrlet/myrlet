@@ -447,6 +447,7 @@ pub(crate) fn router(hub: Hub) -> Router {
     let cancel_reply = Arc::clone(&hub.cancel_reply);
     let task_statuses = Arc::clone(&hub.task_statuses);
     let fleet_tasks = Arc::clone(&hub.fleet_tasks);
+    let task_read_fleet_tasks = Arc::clone(&hub.fleet_tasks);
     let task_settled = Arc::clone(&hub.task_settled);
     let task_terminal_at_ms = Arc::clone(&hub.task_terminal_at_ms);
     let task_archived_at_ms = Arc::clone(&hub.task_archived_at_ms);
@@ -1253,6 +1254,13 @@ pub(crate) fn router(hub: Hub) -> Router {
                         let Some(all) = fleet_tasks.lock().unwrap().clone() else {
                             return Json(task_list()).into_response();
                         };
+                        let all: Vec<Value> = match query.get("spaceId") {
+                            Some(space_id) => all
+                                .into_iter()
+                                .filter(|task| task["spaceId"].as_str() == Some(space_id.as_str()))
+                                .collect(),
+                            None => all,
+                        };
                         let (tasks, next_cursor) = page_items(
                             &all,
                             query.get("cursor").map(String::as_str),
@@ -1326,6 +1334,7 @@ pub(crate) fn router(hub: Hub) -> Router {
                 let task_links = Arc::clone(&task_links);
                 let task_terminal_at_ms = Arc::clone(&task_terminal_at_ms);
                 let task_archived_at_ms = Arc::clone(&task_archived_at_ms);
+                let fleet_tasks = Arc::clone(&task_read_fleet_tasks);
                 async move {
                     let _in_flight =
                         ReadInFlight::enter(task_reads_in_flight, task_reads_max_in_flight);
@@ -1365,6 +1374,19 @@ pub(crate) fn router(hub: Hub) -> Router {
                     let mut read = task_read(&status, claim());
                     read["task"]["id"] = json!(id);
                     read["task"]["rootTaskId"] = json!(id);
+                    if let Some(summary) = fleet_tasks
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(|tasks| {
+                            tasks
+                                .iter()
+                                .find(|task| task["id"].as_str() == Some(id.as_str()))
+                        })
+                    {
+                        read["task"]["task"]["spaceId"] = summary["spaceId"].clone();
+                        read["task"]["updatedAtMs"] = summary["updatedAtMs"].clone();
+                    }
                     // An idle Task in this stub always has a usable live control channel.
                     read["task"]["controlAvailable"] = json!(status == "idle");
                     if let Some(request_id) = rejected_request_ids.lock().unwrap().get(&id) {

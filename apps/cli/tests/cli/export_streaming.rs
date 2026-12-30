@@ -94,6 +94,15 @@ fn temp_entries(dir: &Path) -> Vec<String> {
 }
 
 async fn run_export(hub: &Hub, format: &str, output: &Path) -> (ExitCode, String, String) {
+    run_export_with_since(hub, format, output, None).await
+}
+
+async fn run_export_with_since(
+    hub: &Hub,
+    format: &str,
+    output: &Path,
+    since: Option<i64>,
+) -> (ExitCode, String, String) {
     let url = start(hub.clone()).await;
     let home = short_worker_home("worker-bearer", &url);
     let mut args = vec![
@@ -106,6 +115,10 @@ async fn run_export(hub: &Hub, format: &str, output: &Path) -> (ExitCode, String
     ];
     if format == "markdown" {
         args.extend(["--format", "markdown"]);
+    }
+    let since = since.map(|since| since.to_string());
+    if let Some(since) = since.as_deref() {
+        args.extend(["--since", since]);
     }
     run_with_home(&args, &url, Some("admin-token"), home.path()).await
 }
@@ -175,5 +188,61 @@ async fn large_export_streams_to_temp_file_before_all_pages_are_fetched() {
             temp_entries(dir.path()).is_empty(),
             "{format}: temporary export files remain"
         );
+    }
+}
+
+#[tokio::test]
+async fn filtered_export_matches_reference_format_bytes_for_both_formats() {
+    let expected_jsonl = GOLDEN_JSONL
+        .replace("\"updatedAtMs\":20", "\"updatedAtMs\":250")
+        .replace("\"sinceMs\":null", "\"sinceMs\":250")
+        .lines()
+        .filter(|line| {
+            !line.contains("\"markdown\":\"first\"") && !line.contains("\"markdown\":\"second\"")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let expected_markdown = GOLDEN_MARKDOWN
+        .replace("- Since (ms): beginning", "- Since (ms): 250")
+        .replace("- Updated at (ms): 20", "- Updated at (ms): 250")
+        .replace("Space Chat messages: 3", "Space Chat messages: 1")
+        .replace(
+            "- `msg_00000000000000000000000000000001` (task, 100): first\n\n- `msg_00000000000000000000000000000002` (task, 200): second\n\n",
+            "",
+        );
+
+    for (format, expected) in [
+        ("jsonl", expected_jsonl.as_str()),
+        ("markdown", expected_markdown.as_str()),
+    ] {
+        let hub = streaming_hub();
+        for task in hub.fleet_tasks.lock().unwrap().as_mut().unwrap() {
+            task["updatedAtMs"] = json!(250);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join(format!("filtered.{format}"));
+        let (code, stdout, stderr) = run_export_with_since(&hub, format, &out, Some(250)).await;
+        assert_eq!(code, ExitCode::SUCCESS, "{format}: {stderr}");
+
+        let receipt: Value = serde_json::from_str(stdout.trim()).unwrap();
+        assert_eq!(receipt["format"], format);
+        assert_eq!(receipt["tasks"], 3);
+        assert_eq!(receipt["rounds"], 6);
+        assert_eq!(receipt["links"], 3);
+        assert_eq!(receipt["spaceChatMessages"], 1);
+        assert_eq!(receipt["inboxSummaries"], 2);
+
+        let content = std::fs::read_to_string(&out).unwrap();
+        let normalized = if format == "jsonl" {
+            normalize_jsonl(&content)
+        } else {
+            normalize_markdown(&content)
+        };
+        assert_eq!(
+            normalized, expected,
+            "{format}: --since must preserve the reference format bytes"
+        );
+        assert!(temp_entries(dir.path()).is_empty());
     }
 }
