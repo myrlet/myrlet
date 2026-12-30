@@ -272,12 +272,12 @@ pub enum EventWebhookData {
         task_id: TaskId,
         finished_at: String,
     },
-    WorkerPendingApproval {
-        worker_id: WorkerId,
-    },
     WorkerOffline {
         worker_id: WorkerId,
         offline_at: String,
+    },
+    WorkerPendingApproval {
+        worker_id: WorkerId,
     },
 }
 
