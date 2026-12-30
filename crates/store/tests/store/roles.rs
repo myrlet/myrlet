@@ -2,7 +2,10 @@
 
 use crate::support::*;
 
-use protocol::{CancelTaskRequest, ExecutorKind, PutPromptRequest, PutRoleRequest, RoleName};
+use protocol::{
+    CancelTaskRequest, ExecutorKind, PutPromptRequest, PutRoleRequest, RoleName,
+    UpdateScheduleRequest,
+};
 
 fn role_request(raw: serde_json::Value) -> PutRoleRequest {
     serde_json::from_value(raw).unwrap()
@@ -814,6 +817,46 @@ async fn role_is_rejected_for_draft_and_schedule_capture() {
         .unwrap()
         .schedules
         .is_empty());
+
+    let valid = store
+        .create_schedule(
+            "valid-schedule".into(),
+            serde_json::from_value(serde_json::json!({
+                "name": "Valid schedule",
+                "definition": { "title": "Scheduled", "prompt": "BODY" },
+                "nextTriggerAtMs": T0 + 60_000
+            }))
+            .unwrap(),
+            Coordinator::admin(),
+            T0,
+        )
+        .await
+        .unwrap()
+        .0;
+    let update_error = store
+        .update_schedule(
+            "role-schedule-update".into(),
+            valid.id.clone(),
+            UpdateScheduleRequest {
+                definition: Some(definition),
+                ..Default::default()
+            },
+            Coordinator::admin(),
+            T0 + 1,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(update_error, StoreError::InvalidInput(_)),
+        "{update_error}"
+    );
+    assert_eq!(
+        store
+            .get_schedule(valid.id.clone(), Coordinator::admin())
+            .await
+            .unwrap(),
+        valid
+    );
 }
 
 #[tokio::test]
