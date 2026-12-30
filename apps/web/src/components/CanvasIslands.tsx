@@ -1,10 +1,9 @@
 /**
- * Workspace chrome controls: the brand cluster, the Filter popover, and the
- * Settings menu.
+ * Workspace chrome controls: the brand cluster and the Filter popover.
  *
  * The Filter popover owns the All / Active & Blocked perspective, the status
  * multi-select, and the active Worker / lineage tokens. It is only mounted for
- * the Topology projection; By Worker has no status narrowing of its own.
+ * the Topology projection; List has no status narrowing of its own.
  *
  * Every value is a Hub fact; nothing here infers health, progress, or a verdict.
  */
@@ -18,8 +17,6 @@ import type { TaskPerspective } from "../model/taskFilters";
 import { Popover } from "../shared/ui/Popover";
 import { BrandMark } from "./BrandMark";
 import { StatusMenu } from "./StatusMenu";
-
-export { RightIsland } from "./workspace/SettingsMenu";
 
 export function LeftIsland({ onReset }: { readonly onReset?: () => void } = {}) {
   const brand = <><BrandMark size={20} /><span className="brand-name">Myrlet</span></>;

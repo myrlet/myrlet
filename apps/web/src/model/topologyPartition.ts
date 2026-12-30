@@ -9,7 +9,7 @@
  *   non-archived Topology Island (parent/child, dependency, or source edge to any Task in scope).
  *
  * Standalone History Ledger holds:
- * - Archived and isolated terminal Tasks (all terminal Tasks in By Worker) (`finished`, `cancelled`) with no graph edges,
+ * - Archived and isolated terminal Tasks (all terminal Tasks in List) (`finished`, `cancelled`) with no graph edges,
  *   sorted newest-first so the infinite canvas stays spacious and focused on
  *   live work and topology structure.
  */
@@ -35,7 +35,7 @@ function newestFirst(a: SnapshotTaskSummary, b: SnapshotTaskSummary): number {
 /** Partition a Task set into Topology canvas tasks vs. standalone history rows. */
 export function partitionTopologyTasks(
   tasks: readonly SnapshotTaskSummary[],
-  layout: "topology" | "workers" = "topology",
+  layout: "topology" | "list" = "topology",
 ): TopologyPartition {
   if (tasks.length === 0) {
     return { canvasTasks: [], standaloneFinished: [], standaloneCancelled: [] };

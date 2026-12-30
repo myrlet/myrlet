@@ -28,11 +28,11 @@ await flow('admin', 'picker blueprint schedule spaces access webhooks capabiliti
     ['access', 'Admin access', '[aria-label="Issue CLI credential"]'], ['webhooks', 'Webhooks', '.webhook-body'],
     ['capabilities', 'Capabilities', '[data-capability]'],
   ]) {
-    await click(`loc=role:button[name="${item}"]`);
+    await chooseSetting(item);
     await ready(target);
-    await check(scene, { panel: '.settings-workbench-pane', hit: '.settings-workbench-nav-item[aria-current]',
+    await check(scene, { panel: '.settings-workbench-pane', hit: '.settings-workbench-nav-item[aria-current], .settings-workbench-nav select',
       text: '.dialog-description' }, () => {
-      const item = document.querySelector('.settings-workbench-nav-item[aria-current]').getBoundingClientRect();
+      const item = document.querySelector('.settings-workbench-nav-item[aria-current], .settings-workbench-nav select').getBoundingClientRect();
       const nav = document.querySelector('.settings-workbench-nav').getBoundingClientRect();
       return item.left >= nav.left - 1 && item.right <= nav.right + 1;
     }, 'current settings section clipped');

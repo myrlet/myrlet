@@ -165,7 +165,11 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
       const { rerender } = render(view());
       await advance(12_000);
       expect(refreshSnapshot).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+      fireEvent.click(screen.getByRole("tab", { name: "List" }));
+      act(() => {
+        useWorkspaceStore.getState().setListGroup("worker");
+        useWorkspaceStore.getState().setSlotsOpen(true);
+      });
       await advance(1);
       expect(refreshSnapshot).toHaveBeenCalledTimes(1);
       rerender(view());
@@ -185,7 +189,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     }
   });
 
-  it("keeps the measured grid after switching back from By Worker", async () => {
+  it("keeps the measured grid after switching back from List", async () => {
     vi.useFakeTimers();
     // jsdom has no layout. Give the real stage desktop dimensions so the
     // topology camera has something to frame.
@@ -197,7 +201,7 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
         card => card.style.transform);
       const before = positions();
       expect(new Set(before.map(transform => transform.split(",")[0])).size).toBe(2);
-      fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+      fireEvent.click(screen.getByRole("tab", { name: "List" }));
       await act(() => vi.advanceTimersByTimeAsync(600));
       fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
       await act(() => vi.advanceTimersByTimeAsync(600));
@@ -223,7 +227,8 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     try {
       render(<Harness calls={[]} tasks={dispatched} />);
       for (let flip = 0; flip < 3; flip += 1) {
-        fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+        fireEvent.click(screen.getByRole("tab", { name: "List" }));
+        if (flip === 0) await openSlots();
         await screen.findByRole("region", { name: "Slot timeline" });
         const cards = Array.from(
           document.querySelectorAll<HTMLElement>(".worker-slots-view [data-task-id]"),
@@ -316,7 +321,8 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
   it("does not expand Staging behind the task dialog when stepping from a slot", async () => {
     const calls: (string | null)[] = [];
     render(<Harness calls={calls} />);
-    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
+    await openSlots();
     const staging = await screen.findByRole("button", { name: /Staging/ });
     fireEvent.click(screen.getByRole("button", { name: /Slot 1 Filtered target/ }));
     const dialog = await screen.findByRole("dialog", { name: "Task workbench" });
@@ -326,9 +332,9 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(staging.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("keeps terminal tasks accessible from By Worker and only offers Locate for canvas rows", async () => {
+  it("keeps terminal tasks accessible from List and only offers Locate for canvas rows", async () => {
     render(<Harness calls={[]} tasks={[{ ...ENDED, archivedAtMs: 1 }]} />);
-    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
     expect(screen.getByRole("button", { name: /^History/ }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("Ended visible")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Search tasks" }));
@@ -428,13 +434,14 @@ describe("AuthenticatedWorkspace navigation defaults", () => {
     expect(empty.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("hides the Filter popover in By Worker and states Hub, Worker, and slot facts", () => {
+  it("hides the Filter popover in List and states Hub, Worker, and slot facts", () => {
     render(<Harness calls={[]} />);
 
-    const workers = screen.getByRole("tab", { name: "By Worker" });
-    expect(workers.getAttribute("title")).toContain("Hub live");
-    expect(workers.getAttribute("title")).toContain("1/1 Workers online");
-    expect(workers.getAttribute("title")).toContain("1/2 slots occupied");
+    const workers = screen.getByRole("tab", { name: "List" });
+    const fleet = screen.getByRole("button", { name: /Workspace statistics/ });
+    expect(fleet.getAttribute("title")).toContain("Hub live");
+    expect(fleet.getAttribute("title")).toContain("1/1 Workers online");
+    expect(fleet.getAttribute("title")).toContain("1/2 slots occupied");
     expect(screen.getByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeTruthy();
 
     fireEvent.click(workers);
@@ -605,14 +612,14 @@ describe("AuthenticatedWorkspace projection tabs", () => {
   it("keeps one roving tab stop and moves selection with arrow keys", () => {
     render(<Harness calls={[]} />);
     const topology = screen.getByRole("tab", { name: "Topology" });
-    const workers = screen.getByRole("tab", { name: "By Worker" });
+    const workers = screen.getByRole("tab", { name: "List" });
     expect(topology.tabIndex).toBe(0);
     expect(workers.tabIndex).toBe(-1);
 
     topology.focus();
     fireEvent.keyDown(topology, { key: "ArrowRight" });
     expect(workers.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tabpanel", { name: "By Worker" }).id).toBe(workers.getAttribute("aria-controls"));
+    expect(screen.getByRole("tabpanel", { name: "List" }).id).toBe(workers.getAttribute("aria-controls"));
     expect(workers.tabIndex).toBe(0);
     expect(topology.tabIndex).toBe(-1);
     expect(document.activeElement).toBe(workers);
@@ -666,10 +673,10 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
       screen.getByRole("button", { name: "Filter, 2 non-default filters" }),
     ).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
-    const panel = document.querySelector(".worker-slots-view");
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
+    const panel = await screen.findByRole("region", { name: "Task groups" });
     expect(panel).not.toBeNull();
-    // By Worker has no status narrowing of its own.
+    // List has no status narrowing of its own.
     expect(screen.queryByRole("button", { name: /^Filter Tasks$|^Filter, / })).toBeNull();
     fireEvent.click(await within(panel as HTMLElement).findByText("Filtered target"));
 
@@ -699,8 +706,8 @@ describe("AuthenticatedWorkspace jumpToTask", () => {
     );
     expect(within(screen.getByRole("group", { name: "Filter by status" })).getByRole("button", { name: /Running/, pressed: true })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
-    const panel = document.querySelector(".worker-slots-view") as HTMLElement;
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
+    const panel = await screen.findByRole("region", { name: "Task groups" });
     fireEvent.click(await within(panel).findByText("Filtered target"));
 
     await waitFor(() => expect(calls).toContain(TARGET.id));
@@ -733,8 +740,8 @@ describe("AuthenticatedWorkspace Worker administration", () => {
   });
 
   async function openWorkers() {
-    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Manage workers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Manage workers" }));
     return screen.findByRole("dialog", { name: "Workers and pairing" });
   }
 
@@ -840,12 +847,12 @@ describe("AuthenticatedWorkspace sign-out guard", () => {
     expect(retry.hasAttribute("disabled")).toBe(false);
   });
 
-  it("disables the settings-menu Disconnect action while a sign-out is pending", () => {
+  it("disables the Settings Disconnect action while a sign-out is pending", () => {
     render(<Harness calls={[]} logoutPending />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
-    const disconnect = screen.getByRole("menuitem", { name: /Disconnect/ });
-    expect(disconnect.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const disconnect = screen.getByRole("button", { name: /Disconnect/ });
+    expect(disconnect.hasAttribute("disabled")).toBe(true);
   });
 });
 
@@ -983,8 +990,8 @@ describe("AuthenticatedWorkspace Schedules boundary", () => {
     });
     render(<Harness calls={[]} client={client} adminAuthorization="confirmed" />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Schedules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Schedules" }));
     expect((await screen.findAllByText("Nightly audit")).length).toBeGreaterThan(0);
     expect(screen.getByText(/Read-only monitoring/)).toBeTruthy();
     expect(document.querySelector("select")).toBeNull();
@@ -997,14 +1004,17 @@ describe("AuthenticatedWorkspace Schedules boundary", () => {
 
 it("separates Disconnect from browser shortcuts without offering admin navigation to a denied session", () => {
   render(<Harness calls={[]} tasks={[]} adminAuthorization="denied" />);
-  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
-  const disconnect = screen.getByRole("menuitem", { name: "Disconnect" });
-  expect(disconnect.previousElementSibling?.getAttribute("role")).toBe("separator");
-  expect(disconnect.querySelectorAll("svg")).toHaveLength(1);
-  expect(screen.getByRole("menuitem", { name: "Keyboard shortcuts" }).nextElementSibling).not.toBe(disconnect);
-  expect(screen.getByRole("menuitem", { name: "Roles" }).querySelectorAll("svg")).toHaveLength(2);
-  expect(screen.queryByRole("menuitem", { name: "Admin access" })).toBeNull();
-  expect(screen.getAllByRole("menuitemradio").map(item => item.textContent)).toEqual(["System", "Light", "Dark"]);
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  const disconnect = screen.getByRole("button", { name: "Disconnect" });
+  expect(disconnect.parentElement).not.toBe(screen.getByRole("button", { name: "Keyboard shortcuts" }).parentElement);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  const nav = within(screen.getByRole("navigation", { name: "Settings sections" }));
+  expect(nav.getAllByRole("group")).toHaveLength(3);
+  expect(nav.getAllByRole("button", { name: "Roles" })).toHaveLength(1);
+  expect(nav.queryByRole("button", { name: "Admin access" })).toBeNull();
+  expect(within(screen.getByRole("group", { name: "Appearance" })).getAllByRole("button").map(item => item.textContent))
+    .toEqual(["System", "Light", "Dark"]);
 });
 
 it("shows the Hub version and optional revision in the Settings footer", async () => {
@@ -1014,7 +1024,7 @@ it("shows the Hub version and optional revision in the Settings footer", async (
     status: "ok", version: "0.1.0", revision: "0123456789abcdef0123456789abcdef01234567",
   });
   render(<Harness calls={[]} client={client} tasks={[]} adminAuthorization="denied" />);
-  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(await screen.findByText("Hub 0.1.0 · 0123456")).toBeTruthy();
   expect(screen.getByTitle("Revision 0123456789abcdef0123456789abcdef01234567")).toBeTruthy();
   expect(health).toHaveBeenCalled();
@@ -1025,7 +1035,7 @@ it("omits the Hub version line when the health build identity is unavailable", a
   vi.spyOn(client, "remoteMcpStatus").mockResolvedValue("Enabled");
   vi.spyOn(client, "health").mockRejectedValue(new Error("offline"));
   render(<Harness calls={[]} client={client} tasks={[]} adminAuthorization="denied" />);
-  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(await screen.findByText(/Remote MCP · Enabled/)).toBeTruthy();
   expect(screen.getByText("This Browser")).toBeTruthy();
   expect(screen.getByText("Spaces & Work")).toBeTruthy();
@@ -1044,12 +1054,12 @@ it("restricts delivery receipts to confirmed Admin sessions", async () => {
     <Harness calls={[]} client={client} tasks={[]} adminAuthorization={adminAuthorization} />
   );
   const view = render(app("denied"));
-  fireEvent.click(screen.getByRole("button", { name: "Settings and theme" }));
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
   expect(await screen.findByText(/Remote MCP · Enabled/)).toBeTruthy();
-  expect(screen.queryByText("Webhooks & deliveries")).toBeNull();
+  expect(screen.queryByText("Webhooks")).toBeNull();
   expect(load).not.toHaveBeenCalled();
   view.rerender(app("confirmed"));
-  fireEvent.click(await screen.findByText("Webhooks & deliveries"));
+  fireEvent.click(await screen.findByText("Webhooks"));
   await screen.findByText("No recent delivery receipts.");
   view.rerender(app("denied"));
   expect(screen.queryByRole("dialog", { name: "Webhooks & deliveries" })).toBeNull();
@@ -1094,13 +1104,13 @@ it("keeps the underlying canvas mounted and returns from Board to the selected p
   expect(view.container.querySelector(".workspace-split")).toBe(canvas);
   fireEvent.click(open);
   await screen.findByText("Read the board");
-  fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+  fireEvent.click(screen.getByRole("tab", { name: "List" }));
   expect(screen.queryByRole("region", { name: "Board & Memory" })).toBeNull();
   expect(view.container.querySelector(".workspace-split")).toBe(canvas);
-  expect(canvas.getAttribute("data-projection")).toBe("workers");
+  expect(canvas.getAttribute("data-projection")).toBe("list");
 });
 
-it.each(["Topology", "By Worker"])("keeps %s History in place across Inbox and returns focus to the original row", async projection => {
+it.each(["Topology", "List"])("keeps %s History in place across Inbox and returns focus to the original row", async projection => {
   const client = new HubClient({ baseUrl: "" });
   vi.spyOn(client, "listInbox").mockResolvedValue({ messages: [{
     id: "message", taskId: TARGET.id, senderWorkerId: WORKER.workerId, markdown: "Review handoff",
@@ -1169,10 +1179,17 @@ it("returns from the finder to the same History search, row, scroll and archive 
   expect(document.activeElement).toBe(rows[0]);
 });
 
-it("keeps a fixed Timeline range across projection changes, including fixed 12h", () => {
+async function openSlots() {
+  fireEvent.click(await screen.findByRole("radio", { name: "Worker" }));
+  fireEvent.click(screen.getByRole("button", { name: "Slots and timeline" }));
+  await screen.findByRole("region", { name: "Slot timeline" });
+}
+
+it("keeps a fixed Timeline range across projection changes, including fixed 12h", async () => {
   render(<Harness calls={[]} />);
-  const workers = screen.getByRole("tab", { name: "By Worker" });
+  const workers = screen.getByRole("tab", { name: "List" });
   fireEvent.click(workers);
+  await openSlots();
   expect(screen.getByRole("button", { name: "Slots", pressed: true })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Timeline" }));
   for (const name of ["2h", "12h", "Auto-fit"]) {
@@ -1210,7 +1227,7 @@ it("reads the existing Board offsets and keeps the operator's camera across proj
     fireEvent.wheel(view.container.querySelector(".atlas-stage")!, { deltaY: 80 });
     const moved = camera();
     expect(moved).not.toBe(before);
-    fireEvent.click(screen.getByRole("tab", { name: "By Worker" }));
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
     fireEvent.click(screen.getByRole("tab", { name: "Topology" }));
     expect(camera()).toBe(moved);
     expect(node().style.transform).toBe(offset);
@@ -1359,4 +1376,63 @@ it("keeps the covered canvas inert when switching Space under Inbox", async () =
   } finally {
     width.mockRestore();
   }
+});
+
+it("restores grouped List links, keyboard selection and workbench order without reopening the finder", async () => {
+  window.history.replaceState(null, "", "/?view=list&group=role");
+  const calls: (string | null)[] = [];
+  render(<Harness calls={calls} tasks={[OTHER, { ...TARGET, role: "review" }, ENDED]} />);
+  const role = await screen.findByRole("radio", { name: "Role", checked: true });
+  const list = within(screen.getByRole("region", { name: "Task groups" }));
+  expect(list.getByRole("heading", { name: /review/ })).toBeTruthy();
+  expect(list.getByRole("heading", { name: /No role/ })).toBeTruthy();
+  fireEvent.keyDown(role, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(list.getByRole("radio", { name: "Worker", checked: true }));
+  expect(window.location.search).toContain("group=worker");
+  const target = list.getByRole("button", { name: /Filtered target/ });
+  fireEvent.keyDown(target, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(list.getByRole("button", { name: /Other visible/ }));
+  target.focus();
+  fireEvent.click(target);
+  const bench = await screen.findByRole("dialog", { name: "Task workbench" });
+  fireEvent.keyDown(bench, { key: "j" });
+  expect(calls).toEqual([TARGET.id, OTHER.id]);
+  fireEvent.click(within(bench).getByRole("button", { name: "Back to List" }));
+  await waitFor(() => expect(document.activeElement).toBe(target));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.keyDown(document, { key: "1" });
+  expect(window.location.search).not.toContain("group=");
+  fireEvent.keyDown(document, { key: "2" });
+  expect(screen.getByRole("radio", { name: "Worker", checked: true })).toBeTruthy();
+  expect(window.localStorage.getItem("myrlet.lastView")).toBe("list");
+  expect(window.localStorage.getItem("myrlet.lastGroup")).toBe("worker");
+});
+
+it("keeps Worker approval distinct from Admin access in settings links", async () => {
+  const client = new HubClient({ baseUrl: "" });
+  window.history.replaceState(null, "", "/?panel=settings&section=workerApproval");
+  render(<Harness calls={[]} client={client} />);
+  const panel = await screen.findByRole("dialog", { name: "Worker Approval Policy" });
+  expect(within(panel).getByRole("button", { name: "Automatic approval" })).toBeTruthy();
+  expect(window.location.search).toContain("section=workerApproval");
+});
+
+it("keeps a live task reachable when it moves between status groups and restores saved grouping", async () => {
+  window.localStorage.setItem("myrlet.lastView", "list");
+  window.localStorage.setItem("myrlet.lastGroup", "role");
+  const view = render(<Harness calls={[]} tasks={[TARGET, OTHER]} />);
+  expect(await screen.findByRole("radio", { name: "Role", checked: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Status" }));
+  const list = within(screen.getByRole("region", { name: "Task groups" }));
+  const target = list.getByRole("button", { name: /Filtered target — Running/ });
+  target.focus();
+  view.rerender(<Harness calls={[]} tasks={[{ ...TARGET, status: "idle" }, OTHER]} />);
+  expect(list.getByRole("button", { name: /Filtered target — Idle/ })).toBe(target);
+  expect(document.activeElement).toBe(target);
+  expect(target.querySelector(".grouped-active")?.textContent).toBe("—");
+  act(() => {
+    window.history.pushState(null, "", "/?view=list&group=invalid");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(window.location.search).toBe("?view=list&group=status");
 });

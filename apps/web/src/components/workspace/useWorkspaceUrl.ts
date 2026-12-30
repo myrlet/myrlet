@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ALL_TASKS } from "../../model/taskSpaces";
-import type { WorkspaceProjection } from "../../model/workspaceMode";
+import { DEFAULT_GROUP, LIST_GROUPS, type WorkspaceProjection } from "../../model/workspaceMode";
 import type { WorkspaceHub } from "../../state/workspaceHub";
 import type { useWorkspaceNavigation } from "../../state/useWorkspaceNavigation";
 import { useWorkspaceStore, type SurfaceKind } from "../../state/useWorkspaceStore";
 
 const SETTINGS_SECTIONS = [
+  "preferences",
+  "workerApproval",
   "spaces",
   "prompts",
   "roles",
@@ -17,6 +19,11 @@ const SETTINGS_SECTIONS = [
 type SettingsSection = typeof SETTINGS_SECTIONS[number];
 export const LAST_SPACE_KEY = "myrlet.lastSpace";
 export const LAST_VIEW_KEY = "myrlet.lastView";
+const LAST_GROUP_KEY = "myrlet.lastGroup";
+
+function saved(key: string) {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+}
 
 export function isSettingsSection(value: string | null): value is SettingsSection {
   return SETTINGS_SECTIONS.some(section => section === value);
@@ -39,21 +46,30 @@ export function useWorkspaceUrl({
   actions: UrlActions;
 }) {
   const { reading } = navigation;
+  const group = useWorkspaceStore(s => s.listGroup);
   const urlActionsRef = useRef(actions);
   urlActionsRef.current = actions;
-  const [urlHydrated, setUrlHydrated] = useState(false);
+  // Reconcile even when a popstate resolves to the already-selected group.
+  const [urlRevision, setUrlRevision] = useState(0);
   const pendingUrlTaskRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!urlRevision || projection !== "list") return;
+    try { window.localStorage.setItem(LAST_GROUP_KEY, group); } catch { /* Storage is optional. */ }
+  }, [urlRevision, projection, group]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     const applyUrl = (initial: boolean) => {
       try {
         const params = new URLSearchParams(window.location.search);
         const urlView = params.get("view");
-        if (urlView === "topology" || urlView === "workers") {
+        const requested = params.get("group") ?? (initial ? saved(LAST_GROUP_KEY) : null);
+        useWorkspaceStore.getState().setListGroup(LIST_GROUPS.find(id => id === requested) ?? DEFAULT_GROUP);
+        if (urlView === "topology" || urlView === "list") {
           urlActionsRef.current.setLayoutMode(urlView);
         } else if (initial && window.location.search === "") {
-          const savedView = window.localStorage.getItem(LAST_VIEW_KEY);
-          if (savedView === "topology" || savedView === "workers") {
+          const savedView = saved(LAST_VIEW_KEY);
+          if (savedView === "topology" || savedView === "list") {
             urlActionsRef.current.setLayoutMode(savedView);
           }
         } else if (!initial) {
@@ -63,18 +79,21 @@ export function useWorkspaceUrl({
         if (urlSpace) {
           urlActionsRef.current.changeSpace(urlSpace);
         } else if (initial && window.location.search === "") {
-          const savedSpace = window.localStorage.getItem(LAST_SPACE_KEY);
+          const savedSpace = saved(LAST_SPACE_KEY);
           if (savedSpace) {
             urlActionsRef.current.changeSpace(savedSpace);
           }
         } else if (!initial) {
           urlActionsRef.current.changeSpace(ALL_TASKS);
         }
+        const urlTask = params.get("task");
+        pendingUrlTaskRef.current = urlTask;
+        if (!urlTask && !initial) urlActionsRef.current.clearSelection();
         const urlPanel = params.get("panel");
         const urlMsg = params.get("msg");
         if (urlPanel === "settings") {
           const section = params.get("section");
-          urlActionsRef.current.openOverlay(isSettingsSection(section) ? section : "spaces");
+          urlActionsRef.current.openOverlay(isSettingsSection(section) ? section : "preferences");
         } else if (urlPanel === "chat") {
           if (urlMsg) {
             useWorkspaceStore.getState().openSource("chat", urlMsg, urlSpace ?? "", "");
@@ -94,23 +113,16 @@ export function useWorkspaceUrl({
         } else if (!initial) {
           urlActionsRef.current.closeSurface();
         }
-        const urlTask = params.get("task");
-        if (urlTask) {
-          pendingUrlTaskRef.current = urlTask;
-        } else if (!initial) {
-          urlActionsRef.current.clearSelection();
-        }
       } catch {
         // Ignore malformed URLs in restricted environments.
       }
+      setUrlRevision(revision => revision + 1);
     };
     applyUrl(true);
-    setUrlHydrated(true);
     const onPopState = () => applyUrl(false);
     window.addEventListener("popstate", onPopState);
     return () => {
       window.removeEventListener("popstate", onPopState);
-      setUrlHydrated(false);
     };
   }, []);
 
@@ -119,18 +131,23 @@ export function useWorkspaceUrl({
     if (!taskId || tasks.length === 0) return;
     pendingUrlTaskRef.current = null;
     if (tasks.some((t) => t.id === taskId)) {
-      navigation.open(taskId, projection === "workers" ? "By Worker" : "Topology");
+      navigation.open(taskId, useWorkspaceStore.getState().layoutMode === "list" ? "List" : "Topology");
     }
   }, [tasks, navigation, projection]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !urlHydrated) return;
+    if (typeof window === "undefined" || !urlRevision) return;
     try {
       const url = new URL(window.location.href);
       if (currentSpace && currentSpace !== ALL_TASKS) url.searchParams.set("space", currentSpace);
       else url.searchParams.delete("space");
-      if (projection === "workers") url.searchParams.set("view", "workers");
-      else url.searchParams.delete("view");
+      if (projection === "list") {
+        url.searchParams.set("view", "list");
+        url.searchParams.set("group", group);
+      } else {
+        url.searchParams.delete("view");
+        url.searchParams.delete("group");
+      }
       // Do not rebind the outgoing reader's tab and round to a different task.
       // A deep link already naming the incoming task keeps its explicit scope.
       if (!reading || url.searchParams.get("task") !== reading.id) {
@@ -159,5 +176,5 @@ export function useWorkspaceUrl({
     } catch {
       // Ignore history errors in restricted environments.
     }
-  }, [urlHydrated, currentSpace, projection, reading?.id, surface, activeMsgId]);
+  }, [urlRevision, currentSpace, projection, group, reading?.id, surface, activeMsgId]);
 }

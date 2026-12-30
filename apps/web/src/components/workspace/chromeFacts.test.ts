@@ -25,11 +25,11 @@ describe("Workspace chrome facts", () => {
   });
 
   it("wraps roving focus across the two projections and ignores unrelated keys", () => {
-    expect(nextProjectionId("topology", null, "ArrowRight")).toBe("workers");
-    expect(nextProjectionId("workers", null, "ArrowRight")).toBe("topology");
-    expect(nextProjectionId("topology", "workers", "ArrowLeft")).toBe("topology");
-    expect(nextProjectionId("topology", null, "End")).toBe("workers");
-    expect(nextProjectionId("workers", null, "Home")).toBe("topology");
+    expect(nextProjectionId("topology", null, "ArrowRight")).toBe("list");
+    expect(nextProjectionId("list", null, "ArrowRight")).toBe("topology");
+    expect(nextProjectionId("topology", "list", "ArrowLeft")).toBe("topology");
+    expect(nextProjectionId("topology", null, "End")).toBe("list");
+    expect(nextProjectionId("list", null, "Home")).toBe("topology");
     expect(nextProjectionId("topology", null, "Tab")).toBeNull();
   });
 

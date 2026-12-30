@@ -15,7 +15,7 @@
 
 /* ---- 4 Standard Responsive Breakpoints (1280 / 1024 / 768 / 640) ---- */
 @media (width > 640px) {
-  .settings-popover .mobile-drawer-item { display: none; }
+  .browser-preferences .mobile-drawer-item { display: none; }
   .workspace-bar .drawer-trigger { width: var(--control-default); height: var(--control-default); }
 }
 

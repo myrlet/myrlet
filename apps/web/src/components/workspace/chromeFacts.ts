@@ -23,10 +23,10 @@ export const CONNECTION_LABELS: Readonly<Record<ConnectionStatus, string>> = {
 /** Projection order is the tab order; Arrow keys wrap at each end. */
 export const PROJECTIONS: readonly { readonly id: WorkspaceProjection; readonly label: string }[] = [
   { id: "topology", label: "Topology" },
-  { id: "workers", label: "By Worker" },
+  { id: "list", label: "List" },
 ];
 
-/** Worker count and slot wording shown in the By Worker tab tooltip and telemetry ribbon. */
+/** Worker count and slot wording shown in the telemetry ribbon. */
 export interface FleetSummary {
   readonly workerTooltip: string;
   readonly workerSummary: string;

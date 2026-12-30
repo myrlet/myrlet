@@ -23,7 +23,7 @@ const promptEditor = '.prompts-editor-textarea';
 const editPrompt = 'button[title="Edit Prompt"]';
 
 async function load(sample = 'desk') {
-  await page.goto(`${url}?space=general&sample=${sample}&view=${sample === 'workers' ? 'workers' : 'topology'}`);
+  await page.goto(`${url}?space=general&sample=${sample}&view=${sample === 'workers' ? 'list&group=worker' : 'topology'}`);
   if (await page.title() !== 'Myrlet geometry fixture') throw new Error('Unexpected preview, stopping');
   const metrics = await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]);
   if (metrics[0] !== width || metrics[1] !== height || Math.abs(metrics[2] - zoom) > .001) {
@@ -31,6 +31,7 @@ async function load(sample = 'desk') {
   }
   await page.snapshot();
   const surfaces = { cold: '.session-restoring', empty: '.atlas-empty', trace: '.span-directory', workers: '.fleet-fold' };
+  if (sample === 'workers') await openSlots();
   await ready(surfaces[sample] ?? '.atlas-node');
   // A direct Task link already owns focus; its underlying canvas is inert.
   if (compact && !surfaces[sample] && !sample.includes('&task=')) {
@@ -46,19 +47,30 @@ async function dismiss(selector) {
 }
 async function openSurface(name, item, selector) {
   if (phone) {
-    await btn('Settings and theme');
-    await ready('.settings-popover');
-    await text(item);
+    await btn('Settings');
+    await ready('.browser-preferences');
+    await click(`.browser-preferences button:has-text("${item}")`);
   } else await btn(name);
   await ready(selector);
   await settle();
 }
 const openSpaceChat = () => openSurface('Space Chat', 'Space Chat', drawer);
 const openBoardMemory = () => openSurface('Board and Memory', 'Board & Memory', '.workspace-page.docs-pane[role="region"]');
+async function chooseSetting(item) {
+  if (width > 768) return click(`role:button[name="${item}"]`);
+  await page.snapshot();
+  await page.selectOption('.settings-workbench-nav select', { label: item });
+  await frames();
+}
 async function openSettings(item) {
-  await btn('Settings and theme');
-  await ready('.settings-popover');
-  await text(item);
+  await btn('Settings');
+  await ready('.browser-preferences');
+  await chooseSetting(item);
+}
+async function openSlots() {
+  await ready('.grouped-toolbar');
+  await click('.grouped-toolbar button:has-text("Worker")');
+  await btn('Slots and timeline');
 }
 async function openTask(id, tab) {
   await click(card(id));

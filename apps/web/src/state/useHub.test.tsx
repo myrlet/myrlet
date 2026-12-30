@@ -336,7 +336,7 @@ describe("useHub Snapshot refresh recovery", () => {
     control.snapshot.mockResolvedValue(snapshot(1));
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     const stream = control.openEvents.mock.calls[0][1];
-    for (const layout of ["workers", "topology", "workers"] as const) {
+    for (const layout of ["list", "topology", "list"] as const) {
       act(() => hook.result.current.view.setLayoutMode(layout));
       for (const kind of ["chat", "documents", "inbox"] as const) act(() => hook.result.current.view.openOverlay(kind));
     }
