@@ -147,8 +147,16 @@ pub(crate) async fn authenticate(
             &runtime.mcp_oauth_allowed_emails.value,
         )
         .await
-        .map_err(|_| ApiError::unauthorized())?;
+        .map_err(oauth_authentication_error)?;
     Ok(McpCaller::OAuth(subject))
+}
+
+fn oauth_authentication_error(error: oauth::VerifyError) -> ApiError {
+    if error.is_overloaded() {
+        ApiError::service_unavailable()
+    } else {
+        ApiError::unauthorized()
+    }
 }
 
 /// Refusal for Worker-execution MCP while that Worker has a live WSS connection.

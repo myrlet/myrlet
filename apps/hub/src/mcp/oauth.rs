@@ -1,11 +1,12 @@
 //! Cached OIDC discovery/JWKS retrieval and OAuth Bearer verification for Remote MCP.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Semaphore};
 use url::Host;
 
 use super::config::{allows_jwks_fetch_ip, McpOAuthConfig};
@@ -14,13 +15,85 @@ use super::jwt::{self, AuthenticatedSubject, Jwk, VerifyOutcome};
 const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 const JWKS_TTL: Duration = Duration::from_secs(300);
 const INVALID_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
+const MAX_REFRESH_WAITERS: usize = 64;
 const MAX_DISCOVERY_BODY_BYTES: usize = 256 * 1024;
 const MAX_JWKS_BODY_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct CachedJwks {
     keys: Vec<Jwk>,
     fetched_at: Instant,
+}
+
+type RefreshOutcome = Result<CachedJwks, String>;
+type RefreshSignal = Option<Arc<RefreshOutcome>>;
+
+#[derive(Default)]
+struct RefreshState {
+    active: Option<watch::Receiver<RefreshSignal>>,
+}
+
+struct RefreshLeader<'a> {
+    verifier: &'a OAuthVerifier,
+    completion: watch::Sender<RefreshSignal>,
+}
+
+impl Drop for RefreshLeader<'_> {
+    fn drop(&mut self) {
+        lock_unpoisoned(&self.verifier.refresh).active = None;
+    }
+}
+
+enum RefreshAction<'a> {
+    Ready(CachedJwks),
+    Leader(RefreshLeader<'a>),
+    Wait(watch::Receiver<RefreshSignal>),
+}
+
+#[derive(Clone, Copy)]
+enum RefreshNeed {
+    Fresh,
+    NewerThan(Instant),
+}
+
+impl RefreshNeed {
+    fn matches(self, cached: &CachedJwks) -> bool {
+        cached.fetched_at.elapsed() < JWKS_TTL
+            && match self {
+                Self::Fresh => true,
+                Self::NewerThan(previous) => cached.fetched_at > previous,
+            }
+    }
+}
+
+/// Failure to authenticate one OAuth bearer token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VerifyError {
+    Invalid(String),
+    Overloaded,
+}
+
+impl VerifyError {
+    pub(crate) fn is_overloaded(&self) -> bool {
+        matches!(self, Self::Overloaded)
+    }
+}
+
+impl std::fmt::Display for VerifyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(message) => formatter.write_str(message),
+            Self::Overloaded => {
+                formatter.write_str("too many concurrent OAuth JWKS refresh waiters")
+            }
+        }
+    }
+}
+
+impl From<String> for VerifyError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
 }
 
 /// Verifies OAuth JWT bearer tokens against the configured issuer and allowlist.
@@ -28,7 +101,8 @@ pub struct OAuthVerifier {
     config: McpOAuthConfig,
     client: Result<reqwest::Client, http_transport::TlsConfigError>,
     cache: Mutex<Option<CachedJwks>>,
-    refresh: Mutex<()>,
+    refresh: Mutex<RefreshState>,
+    refresh_waiters: Semaphore,
     invalid_refresh: Mutex<Option<Instant>>,
 }
 
@@ -48,7 +122,8 @@ impl OAuthVerifier {
             config,
             client,
             cache: Mutex::new(None),
-            refresh: Mutex::new(()),
+            refresh: Mutex::new(RefreshState::default()),
+            refresh_waiters: Semaphore::new(MAX_REFRESH_WAITERS),
             invalid_refresh: Mutex::new(None),
         }
     }
@@ -60,7 +135,7 @@ impl OAuthVerifier {
         token: &str,
         allowed_subjects: &[String],
         allowed_emails: &[String],
-    ) -> Result<AuthenticatedSubject, String> {
+    ) -> Result<AuthenticatedSubject, VerifyError> {
         let parsed = jwt::parse(token)?;
         let cached = self.current_keys().await?;
         let outcome = jwt::verify_signature(&parsed, &cached.keys);
@@ -68,13 +143,19 @@ impl OAuthVerifier {
             // A missing key id can mean a rotated JWKS; retry once after a bounded refresh.
             if cached.fetched_at.elapsed() >= Duration::from_secs(1) {
                 let Some(refreshed) = self.refresh_after_invalid(cached.fetched_at).await? else {
-                    return Err("token signature verification failed".to_owned());
+                    return Err(VerifyError::Invalid(
+                        "token signature verification failed".to_owned(),
+                    ));
                 };
                 if jwt::verify_signature(&parsed, &refreshed.keys) != VerifyOutcome::Valid {
-                    return Err("token signature verification failed".to_owned());
+                    return Err(VerifyError::Invalid(
+                        "token signature verification failed".to_owned(),
+                    ));
                 }
             } else {
-                return Err("token signature verification failed".to_owned());
+                return Err(VerifyError::Invalid(
+                    "token signature verification failed".to_owned(),
+                ));
             }
         }
         let now_secs = SystemTime::now()
@@ -88,49 +169,91 @@ impl OAuthVerifier {
             allowed_emails,
             now_secs,
         )
+        .map_err(VerifyError::from)
     }
 
-    async fn current_keys(&self) -> Result<CachedJwks, String> {
-        if let Some(cached) = self.cache.lock().await.as_ref() {
-            if cached.fetched_at.elapsed() < JWKS_TTL {
-                return Ok(cached.clone());
-            }
-        }
-        self.fetch_and_cache().await
+    async fn current_keys(&self) -> Result<CachedJwks, VerifyError> {
+        self.refresh_keys(RefreshNeed::Fresh).await
     }
 
     /// Refresh keys at most once per cooldown when unauthenticated invalid-signature traffic
     /// asks for a retry. Reuse newer cached keys even during cooldown; return `None`
     /// only when a new fetch is needed but still throttled.
-    async fn refresh_after_invalid(&self, previous: Instant) -> Result<Option<CachedJwks>, String> {
-        let _guard = self.refresh.lock().await;
-        if let Some(cached) = self.cache.lock().await.as_ref() {
-            if cached.fetched_at > previous && cached.fetched_at.elapsed() < JWKS_TTL {
-                return Ok(Some(cached.clone()));
-            }
+    async fn refresh_after_invalid(
+        &self,
+        previous: Instant,
+    ) -> Result<Option<CachedJwks>, VerifyError> {
+        let need = RefreshNeed::NewerThan(previous);
+        if let Some(cached) = self.cached_for(need) {
+            return Ok(Some(cached));
         }
         {
-            let mut last = self.invalid_refresh.lock().await;
+            let mut last = lock_unpoisoned(&self.invalid_refresh);
             if matches!(*last, Some(at) if at.elapsed() < INVALID_REFRESH_COOLDOWN) {
                 return Ok(None);
             }
             *last = Some(Instant::now());
         }
-        self.fetch_locked().await.map(Some)
+        self.refresh_keys(need).await.map(Some)
     }
 
-    async fn fetch_and_cache(&self) -> Result<CachedJwks, String> {
-        let _guard = self.refresh.lock().await;
-        if let Some(cached) = self.cache.lock().await.as_ref() {
-            if cached.fetched_at.elapsed() < JWKS_TTL {
-                return Ok(cached.clone());
+    /// Share one in-flight discovery/JWKS fetch without holding state locks across I/O.
+    async fn refresh_keys(&self, need: RefreshNeed) -> Result<CachedJwks, VerifyError> {
+        loop {
+            let action = {
+                let mut state = lock_unpoisoned(&self.refresh);
+                if let Some(cached) = self.cached_for(need) {
+                    RefreshAction::Ready(cached)
+                } else if let Some(active) = state.active.as_ref() {
+                    RefreshAction::Wait(active.clone())
+                } else {
+                    let (completion, receiver) = watch::channel::<RefreshSignal>(None);
+                    state.active = Some(receiver);
+                    RefreshAction::Leader(RefreshLeader {
+                        verifier: self,
+                        completion,
+                    })
+                }
+            };
+            match action {
+                RefreshAction::Ready(cached) => return Ok(cached),
+                RefreshAction::Leader(leader) => {
+                    let result = self.fetch_jwks().await;
+                    if let Ok(cached) = &result {
+                        *lock_unpoisoned(&self.cache) = Some(cached.clone());
+                    }
+                    leader
+                        .completion
+                        .send_replace(Some(Arc::new(result.clone())));
+                    drop(leader);
+                    return result.map_err(VerifyError::Invalid);
+                }
+                RefreshAction::Wait(mut completion) => {
+                    let _permit = self
+                        .refresh_waiters
+                        .try_acquire()
+                        .map_err(|_| VerifyError::Overloaded)?;
+                    let Ok(signal) = completion.wait_for(Option::is_some).await else {
+                        continue;
+                    };
+                    let Some(outcome) = (*signal).clone() else {
+                        continue;
+                    };
+                    return (*outcome).clone().map_err(VerifyError::Invalid);
+                }
             }
         }
-        self.fetch_locked().await
     }
 
-    /// Fetch discovery/JWKS. The caller holds the refresh lock.
-    async fn fetch_locked(&self) -> Result<CachedJwks, String> {
+    fn cached_for(&self, need: RefreshNeed) -> Option<CachedJwks> {
+        lock_unpoisoned(&self.cache)
+            .as_ref()
+            .filter(|cached| need.matches(cached))
+            .cloned()
+    }
+
+    /// Fetch discovery/JWKS without holding cache or coordination state across network I/O.
+    async fn fetch_jwks(&self) -> Result<CachedJwks, String> {
         let jwks_uri = self.resolve_jwks_uri().await?;
         let document = self
             .fetch_json("JWKS", &jwks_uri, MAX_JWKS_BODY_BYTES)
@@ -140,7 +263,6 @@ impl OAuthVerifier {
             keys,
             fetched_at: Instant::now(),
         };
-        *self.cache.lock().await = Some(cached.clone());
         Ok(cached)
     }
 
@@ -207,7 +329,7 @@ impl OAuthVerifier {
     /// is already the destination. A hostname is refused when any answer is not allowed for
     /// that host, so a mixed DNS record or a name that resolves to loopback cannot bypass
     /// the pin. DNS itself is bounded by `FETCH_TIMEOUT` so a stalled resolver cannot hold
-    /// the JWKS refresh lock indefinitely.
+    /// a single-flight JWKS refresh indefinitely.
     async fn client_for(&self, label: &str, url: &url::Url) -> Result<reqwest::Client, String> {
         let port = url
             .port_or_known_default()
@@ -257,6 +379,12 @@ impl OAuthVerifier {
             .cloned()
             .map_err(|_| "OIDC HTTP client could not be built".to_owned())
     }
+}
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 enum HostLookupError {

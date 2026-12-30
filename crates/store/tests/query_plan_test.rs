@@ -169,6 +169,20 @@ fn the_inbox_summary_searches_the_partial_task_index_without_full_scans() {
 }
 
 #[test]
+fn the_space_filtered_inbox_summary_seeks_space_and_task_without_full_scans() {
+    let conn = in_memory_connection().unwrap();
+    let plan = plan_text(store::inbox::explain_inbox_summary_for_space(&conn).unwrap());
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH m USING INDEX idx_messages_inbox_space_task (space_id=? AND task_id>?)",
+    );
+    assert_index_search_without_scan(
+        &plan,
+        "SEARCH a USING COVERING INDEX sqlite_autoindex_inbox_answers_1",
+    );
+}
+
+#[test]
 fn worker_bearer_auth_seeks_the_unique_token_index_without_a_scan() {
     let conn = in_memory_connection().unwrap();
     seed_auth_rows(&conn, 200);
