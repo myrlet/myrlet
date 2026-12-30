@@ -42,6 +42,29 @@ it("labels the last settled output separately and links to its round or the full
 const comparable = [1, 2].map(number => ({ taskId: "sample", number, startedAtMs: 0, endedAtMs: number * 100,
   usage: null, reason: null, requestId: null, completedSteps: 0, knownSteps: 0, hasResult: false }));
 
+it.each(["keyboard", "moved away", "pointer"])("handles focus on the last round page: %s", input => {
+  const { props } = setup();
+  const load = vi.fn();
+  const rail = (count: number, loading = false) => (
+    <TaskContext {...props} hub={{ ...props.hub, tasks: [], selectedTree: null }} compact
+      overviewRounds={comparable.slice(0, count)} hasMoreRounds={count < 2}
+      loadingMoreRounds={loading} onLoadMoreRounds={load}
+      blockersInReader={false} queueInReader={false} cancellationInReader={false} />
+  );
+  const view = render(rail(1));
+  const more = screen.getByRole("button", { name: "Load more rounds" });
+  more.focus();
+  fireEvent.click(more, { detail: input === "pointer" ? 1 : 0 });
+  view.rerender(rail(1, true));
+  fireEvent.click(more);
+  expect(load).toHaveBeenCalledOnce();
+  const first = screen.getByRole("button", { name: /Round 1/ });
+  if (input === "moved away") first.focus();
+  view.rerender(rail(2));
+  expect(document.activeElement === screen.getByRole("button", { name: /Round 2/ })).toBe(input === "keyboard");
+  if (input === "moved away") expect(document.activeElement).toBe(first);
+});
+
 it("keeps the round rail in ascending page order and identifies a partial history", () => {
   const { props, openActivity } = setup();
   const task = { ...props.task, rounds: emptyRoundStats({ observed: 3, settled: 3 }) };

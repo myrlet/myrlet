@@ -59,6 +59,7 @@ pre.artifact-document {
 @media (max-width: 640px) {
   .dialog-panel.artifact-preview { height: calc(100dvh - var(--space-6)); }
   .artifact-preview .dialog-header, .artifact-document { padding: var(--space-3); }
+  .artifact-sandbox-note { padding-inline: var(--space-3); }
   .artifact-preview .dialog-header :is(.button, .icon-button) { min-height: var(--workbench-control-min); }
 }
 }

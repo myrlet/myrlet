@@ -85,6 +85,12 @@
   .metrics-tabs button > span, .metrics-row > .metrics-name { transition: transform var(--duration-fast) var(--ease-out); }
   .metrics-tabs button:active > span, .metrics-row:active > .metrics-name { transform: scale(.97); }
 }
+@media (width > 640px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .metrics-chart[data-columns="4"] .metrics-row:has(.metrics-value svg) {
+    padding-block: var(--space-1);
+    min-height: var(--workbench-row-min);
+  }
+}
 @media (width > 640px) {
   .metrics-chart:has(.metrics-stack) :is(.metrics-head, .metrics-row) {
     grid-template-columns: minmax(0, 4fr) repeat(4, minmax(0, 1fr));

@@ -78,6 +78,10 @@
 }
 .result-markdown ul ul { list-style-type: circle; }
 
+:is(.bench-result, .round-result, .artifact-document) .result-markdown :is(th, td) {
+  border-width: 0 0 1px;
+  font-variant-numeric: tabular-nums;
+}
 /* Reports share the reader's width. Preserve whitespace when a long command wraps. */
 :is(.bench-result, .round-result) .result-markdown {
   & pre { white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; line-height: 1.5; }
@@ -85,7 +89,7 @@
   & .result-code { position: relative; margin-block: var(--space-3); }
   & .result-code pre { margin: 0; padding-inline-end: calc(2 * var(--space-6)); }
   & .result-code button { position: absolute; inset: 6px 6px auto auto; }
-  & :is(th, td) { min-width: 4.5em; padding: var(--space-2); border-width: 0 0 1px; font-variant-numeric: tabular-nums; }
+  & :is(th, td) { min-width: 4.5em; padding: var(--space-2); }
   & th { background: transparent; color: var(--text-secondary); border-color: var(--border-default); }
   & :is(th, td) :is(code, a) { overflow-wrap: anywhere; }
   & :is(th, td) code { white-space: normal; }

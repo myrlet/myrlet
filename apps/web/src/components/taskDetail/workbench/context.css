@@ -197,6 +197,7 @@
   transition: var(--transition-colors);
 }
 .context-round-row:hover { background: var(--bg-hover); color: var(--text-primary); }
+.context-round-row:focus-visible { outline-offset: var(--focus-ring-inset); }
 .context-round-row[data-selected="true"] { background: var(--bg-selected); color: var(--text-primary); }
 .context-round-more { color: var(--accent); justify-content: center; }
 .context-round-dot {
@@ -207,6 +208,12 @@
   flex: none;
 }
 .context-round-row[data-open] .context-round-dot { background: var(--status-running-fg); }
+.context-round-row[aria-current] .context-round-dot {
+  width: var(--space-half);
+  height: var(--space-4);
+  margin-inline: var(--space-half);
+  border-radius: var(--radius-pill);
+}
 .context-round-name { color: var(--text-primary); font-weight: 500; }
 .context-round-steps { color: var(--text-muted); font-size: var(--type-meta); }
 .context-round-dur { margin-inline-start: auto; color: var(--text-muted); font-size: var(--type-meta); }

@@ -74,7 +74,7 @@
 .bench-outputs { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .bench-outputs .detail-section-actions { display: contents; }
 .bench-result .task-result-body,
-.bench-result .result-markdown > :is(h1,h2,h3) { scroll-margin-top: 56px; }
+.bench-result .result-markdown > :is(h1,h2,h3) { scroll-margin-top: calc(var(--workbench-control-min) + var(--space-6)); }
 .bench-outputs time {
   margin-inline-end: auto;
   min-width: 0;
