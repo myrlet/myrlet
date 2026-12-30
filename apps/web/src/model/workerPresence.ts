@@ -5,9 +5,9 @@ export function isWorkerOnline(worker: WorkerRecord | undefined): boolean {
   return !!worker?.online && !worker.revoked;
 }
 
-/** Only approved, connected Workers contribute scheduling capacity. */
+/** Draining leaves existing claims online but blocks new ones. */
 export function isWorkerSchedulable(worker: WorkerRecord): boolean {
-  return isWorkerOnline(worker) && worker.approval === "approved";
+  return isWorkerOnline(worker) && worker.approval === "approved" && !worker.draining;
 }
 
 /** Display name for a Worker, falling back to a short form of its ID. */

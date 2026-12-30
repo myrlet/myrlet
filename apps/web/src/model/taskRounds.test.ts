@@ -30,6 +30,15 @@ describe("Round totals and time", () => {
     expect(currentRound(emptyRoundStats())).toBeNull();
   });
 
+  it("distinguishes an unmeasured first Round from a measured zero across settlements", () => {
+    const first = emptyRoundStats({ observed: 1, current: 1 });
+    expect(formatActiveTime(first)).toBe("—");
+    expect(formatActiveTime({ ...first, current: null, settled: 1 })).toBe("0s");
+    const next = emptyRoundStats({ observed: 3, current: 3, settled: 2, activeMs: 0 });
+    expect(formatActiveTime(next)).toBe("0s");
+    expect(formatRoundTotals(next)).toBe("2/3");
+  });
+
   it("keeps wall-clock elapsed distinct from measured active time and labels it separately", () => {
     // Elapsed keeps growing while Idle; it must not be substituted for active time.
     expect(formatElapsed({ createdAtMs: 500, claimedAtMs: 1_000 }, "idle", 61_000)).toBe("1m");
