@@ -89,10 +89,7 @@ pub fn web_credential_verifier(conn: &Connection) -> Result<Option<String>, Stor
             |row| row.get(0),
         )
         .optional()?;
-    Ok(match stored {
-        Some(Some(verifier)) => Some(verifier),
-        _ => None,
-    })
+    Ok(stored.flatten())
 }
 
 /// Authenticate one opaque browser session credential in constant time.

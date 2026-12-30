@@ -160,14 +160,9 @@ pub fn workers_with_access(
 
 /// Whether the Space exists.
 fn require_space_exists(conn: &Connection, space_id: &SpaceId) -> Result<(), StoreError> {
-    let exists: Option<i64> = conn
-        .query_row(
-            "SELECT 1 FROM spaces WHERE id = ?1",
-            params![space_id.as_str()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    exists.map(|_| ()).ok_or(StoreError::NotFound)
+    crate::space::space_exists(conn, space_id)?
+        .then_some(())
+        .ok_or(StoreError::NotFound)
 }
 
 /// Whether the Worker is an active enrolled identity (pending or approved, not revoked).

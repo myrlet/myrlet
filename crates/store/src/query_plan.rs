@@ -15,12 +15,15 @@ pub(crate) fn explain(conn: &Connection, sql: &str) -> Result<Vec<String>, Store
     let mut stmt = conn.prepare(sql)?;
     let placeholders = stmt.parameter_count();
     let values = std::iter::repeat_n(rusqlite::types::Value::Null, placeholders);
-    let mut rows = stmt.query(rusqlite::params_from_iter(values))?;
-    let mut plan = Vec::new();
-    while let Some(row) = rows.next()? {
-        plan.push(row.get::<_, String>(3)?);
-    }
-    Ok(plan)
+    details(&mut stmt, rusqlite::params_from_iter(values))
+}
+
+pub(crate) fn details(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<String>, StoreError> {
+    let rows = stmt.query_map(params, |row| row.get(3))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 #[cfg(test)]
