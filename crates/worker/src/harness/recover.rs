@@ -421,6 +421,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn checkpoint_recovery_rejects_mismatched_or_unbounded_checkpoints() {
+        let dir = private_tempdir();
+        let path = dir.path().join("events.jsonl");
+        write_events(&path, b"");
+        let checkpoint =
+            RecoveryCheckpoint::capture(10, None, &(HarnessKind::Pi.harness().codec)());
+
+        let mut open = LocalRound::new(1, 1);
+        open.start_offset = Some(5);
+        let wrong_kind = match recover_surface_with_checkpoint(
+            HarnessKind::Claude,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[open.clone()],
+            &LifecycleQueue::default(),
+            Some(&checkpoint),
+        )
+        .await
+        {
+            Ok(_) => panic!("a checkpoint from another Harness kind must be rejected"),
+            Err(error) => error,
+        };
+        assert_eq!(wrong_kind.kind(), io::ErrorKind::InvalidData);
+        assert!(wrong_kind.to_string().contains("Harness kind"));
+
+        let ahead = match recover_surface_with_checkpoint(
+            HarnessKind::Pi,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[open],
+            &LifecycleQueue::default(),
+            Some(&checkpoint),
+        )
+        .await
+        {
+            Ok(_) => panic!("a checkpoint ahead of the open Round boundary must be rejected"),
+            Err(error) => error,
+        };
+        assert_eq!(ahead.kind(), io::ErrorKind::InvalidData);
+        assert!(ahead
+            .to_string()
+            .contains("ahead of the durable Round boundary"));
+
+        let mut settled = LocalRound::new(1, 1);
+        settled.start_offset = Some(0);
+        settled.ended_at_ms = Some(2);
+        let unbounded = match recover_surface_with_checkpoint(
+            HarnessKind::Pi,
+            dir.path(),
+            &path,
+            None,
+            CompletionPolicy::Manual,
+            &[settled],
+            &LifecycleQueue::default(),
+            Some(&checkpoint),
+        )
+        .await
+        {
+            Ok(_) => panic!("a checkpoint without a durable Round boundary must be rejected"),
+            Err(error) => error,
+        };
+        assert_eq!(unbounded.kind(), io::ErrorKind::InvalidData);
+        assert!(unbounded.to_string().contains("no durable Round boundary"));
+    }
+
+    #[tokio::test]
     async fn codex_checkpoint_resumes_the_previous_round_protocol_state() {
         use crate::harness::codex::codec::Codec as CodexCodec;
         use crate::harness::state::Command;
@@ -840,6 +910,121 @@ mod tests {
                 "duplicate recovery completed={completed}"
             );
             assert_eq!(machine.open_round(), (!completed).then_some(2));
+        }
+    }
+
+    #[tokio::test]
+    async fn checkpoint_recovery_replays_a_pi_turn_after_the_last_durable_idle() {
+        use serde_json::json;
+
+        for completed in [false, true] {
+            let dir = private_tempdir();
+            let path = dir.path().join("events.jsonl");
+            let first = [
+                json!({
+                    "id": "myrlet-1",
+                    "type": "response",
+                    "command": "prompt",
+                    "success": true,
+                    "data": {}
+                }),
+                json!({"type": "agent_start"}),
+                json!({"type": "agent_settled", "aborted": false}),
+            ];
+            let mut bytes: Vec<u8> = first.iter().flat_map(super::super::codec::line).collect();
+            let boundary = bytes.len() as u64;
+
+            let mut codec = (HarnessKind::Pi.harness().codec)();
+            for record in &first {
+                codec.decode_value(record);
+            }
+            codec.round_settled();
+            let checkpoint = RecoveryCheckpoint::capture(boundary, None, &codec);
+
+            let mut round = LocalRound::new(1, 1);
+            round.start_offset = Some(0);
+            round.ended_at_ms = Some(2);
+            round.end_offset = Some(boundary);
+
+            let mut second = vec![json!({"type": "agent_start"})];
+            if completed {
+                second.push(json!({"type": "agent_settled", "aborted": false}));
+            }
+            bytes.extend(second.iter().flat_map(super::super::codec::line));
+            write_events(&path, &bytes);
+
+            let mut queue = LifecycleQueue::default();
+            let request = protocol::TaskControlPayload {
+                task_id: TaskId::new("4QWFZ2T2MR7907R3").unwrap(),
+                request_id: "resume-pi-round-two".into(),
+                operation: protocol::ControlOperation::Append,
+                message: Some("continue".into()),
+                after_round: Some(1),
+            };
+            assert!(queue.recent.reserve(&request, None, 2).is_none());
+            queue.recent.record(
+                &request.request_id,
+                protocol::ControlAnswer {
+                    outcome: protocol::ControlOutcome::Accepted,
+                    reason: None,
+                    round_number: Some(2),
+                    starts_round: true,
+                },
+            );
+
+            let surface = recover_surface_with_checkpoint(
+                HarnessKind::Pi,
+                dir.path(),
+                &path,
+                None,
+                CompletionPolicy::Manual,
+                &[round],
+                &queue,
+                Some(&checkpoint),
+            )
+            .await
+            .unwrap();
+            assert_eq!(surface.follow_offset, bytes.len() as u64);
+            assert!(!surface.replay.is_empty());
+            assert!(surface
+                .replay
+                .iter()
+                .all(|(span, _)| span.start >= boundary));
+
+            let mut machine = surface.machine;
+            let mut lifecycle = Vec::new();
+            for (span, events) in surface.replay {
+                machine.observe(span);
+                for event in events {
+                    lifecycle.extend(machine.native(event).into_iter().filter_map(|action| {
+                        if let Action::Lifecycle { event, .. } = action {
+                            Some(event)
+                        } else {
+                            None
+                        }
+                    }));
+                }
+            }
+            let expected = if completed {
+                vec![
+                    LifecycleEvent::Begin {
+                        round_number: 2,
+                        request_id: Some("resume-pi-round-two".into()),
+                    },
+                    LifecycleEvent::Settle {
+                        round_number: 2,
+                        reason: RoundEndReason::Idle,
+                    },
+                ]
+            } else {
+                vec![LifecycleEvent::Begin {
+                    round_number: 2,
+                    request_id: Some("resume-pi-round-two".into()),
+                }]
+            };
+            assert_eq!(lifecycle, expected, "completed={completed}");
+            assert_eq!(machine.open_round(), (!completed).then_some(2));
+            assert!(machine.control_available());
         }
     }
 
