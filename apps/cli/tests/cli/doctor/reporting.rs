@@ -37,6 +37,7 @@ async fn doctor_json_reports_every_check_and_never_echoes_secrets() {
     let (code, out, err) = run_with_home(&["--json", "doctor"], &url, None, home.path()).await;
     assert_eq!(code, ExitCode::SUCCESS, "{err}");
     assert!(err.is_empty(), "{err}");
+    assert!(!out.contains("Onboarding:"), "{out}");
 
     let report = parse_json(&out);
     assert_eq!(report["ok"], true, "{report}");
@@ -171,6 +172,12 @@ async fn doctor_human_output_is_a_compact_checklist_without_secrets() {
     );
     assert!(
         out.contains("Status: ok (5 ok, 0 warn, 0 fail, 2 skipped)"),
+        "{out}"
+    );
+    assert!(
+        out.lines()
+            .last()
+            .is_some_and(|line| line.starts_with("Onboarding:") && line.contains("prompt:hub")),
         "{out}"
     );
     assert_no_secret(&[&out, &err], &["worker-bearer-secret"]);

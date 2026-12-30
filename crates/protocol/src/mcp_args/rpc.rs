@@ -39,6 +39,19 @@ pub fn cancelled_request_key(params: Option<&Value>) -> Option<String> {
 /// instructions.
 pub const MCP_NOTIFICATION_DISCLOSURE: &str = "All notifications (MCP notifications/message, webhooks, and watch wakes) are best-effort hints: delivery and current state are not guaranteed, so before taking action call authoritative read-only tools such as myrlet_owner_brief, myrlet_show_task, or myrlet_list_tasks to confirm state.";
 
+/// Shared cold-start guidance for every MCP transport's `initialize` instructions.
+pub const MCP_INITIALIZATION_GUIDANCE: &str = concat!(
+    "Read prompt:hub first, then inspect Spaces and Roles (`list spaces` / `list roles`).\n",
+    "Before acting in a Space, read prompt:space:<id>, doc:space:<id>:memory, and doc:space:<id>:board.\n",
+    "Prefer native orchestration with parentTaskId, dependsOn, and tags instead of manual dispatch loops.\n",
+    "Use myrlet_* tools for operations; call myrlet_owner_brief for one compact cross-Space snapshot."
+);
+
+/// Complete shared `initialize` instructions, including the mandatory notification disclosure.
+pub fn mcp_initialization_instructions() -> String {
+    format!("{MCP_INITIALIZATION_GUIDANCE}\n{MCP_NOTIFICATION_DISCLOSURE}")
+}
+
 /// Shared MCP `initialize` result with server-specific name/instructions.
 ///
 /// Advertises the standard `logging` capability because both transports emit

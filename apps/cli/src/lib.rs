@@ -153,6 +153,13 @@ async fn dispatch<W: Write, E: Write, F: Fn(&str) -> Option<String>>(
     if let args::Command::Help(text) = &parsed.command {
         return stdout
             .write_all(text.as_bytes())
+            .and_then(|()| {
+                if parsed.json {
+                    Ok(())
+                } else {
+                    output::onboarding_tip(stdout)
+                }
+            })
             .map_err(|error| CliError::Runtime(error.to_string()));
     }
     let explicit_home = env("MYRLET_HOME").filter(|home| !home.trim().is_empty());

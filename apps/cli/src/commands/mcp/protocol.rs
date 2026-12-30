@@ -3,8 +3,8 @@
 use std::io::Write;
 
 use protocol::{
-    cancelled_request_key, error_response, initialize_result, logging_set_level, message_id,
-    success_response, tool_call_parameters, MCP_NOTIFICATION_DISCLOSURE,
+    cancelled_request_key, error_response, initialize_result, logging_set_level,
+    mcp_initialization_instructions, message_id, success_response, tool_call_parameters,
 };
 use serde_json::{json, Value};
 
@@ -84,9 +84,7 @@ fn invalid_request(id: Value) -> Value {
 }
 
 fn initialize(params: Option<&Value>) -> Result<Value, (i64, String)> {
-    let instructions = format!(
-        "Use myrlet_* tools to coordinate Tasks, Space Chat, the Inbox, coordinator Documents, attention waits, stats, Workers, and Roles; call myrlet_owner_brief for one compact cross-Space Owner snapshot. They reuse the myrlet CLI's Hub URL, credential selection, and server-side authorization. Before submitting tasks or coordinating in a Space, read doc:space:<space>:memory (standing operating contract) and doc:space:<space>:board (live state). {MCP_NOTIFICATION_DISCLOSURE}"
-    );
+    let instructions = mcp_initialization_instructions();
     initialize_result("myrlet", &instructions, params)
 }
 

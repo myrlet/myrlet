@@ -620,8 +620,8 @@ test('MCP initialize guidance to read Space memory and board is documented', asy
   ]) {
     const text = await readFile(path.join(repoRoot, doc), 'utf8');
     assert.match(text, /initialize/i, `${doc}: missing initialize guidance`);
-    assert.match(text, /doc:space:<space>:memory/, `${doc}: missing Space memory guidance`);
-    assert.match(text, /doc:space:<space>:board/, `${doc}: missing Space board guidance`);
+    assert.match(text, /doc:space:<id>:memory/, `${doc}: missing Space memory guidance`);
+    assert.match(text, /doc:space:<id>:board/, `${doc}: missing Space board guidance`);
   }
 });
 

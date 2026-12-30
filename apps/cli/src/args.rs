@@ -136,7 +136,7 @@ pub fn parse_args(args: &[String]) -> Result<ParsedCli, ParseFailure> {
             command: Command::Version,
         }),
         Err(error) if !error.use_stderr() => Ok(ParsedCli {
-            json: false,
+            json: args.iter().any(|arg| arg == "--json"),
             command: Command::Help(error.render().to_string()),
         }),
         Err(error) => {

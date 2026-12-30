@@ -73,6 +73,7 @@ pub(crate) struct WireBody<'a> {
     pub(crate) timestamp: &'a str,
     pub(crate) data: Value,
     pub(crate) cursor: Option<()>,
+    pub(crate) onboarding_hint: String,
 }
 
 /// Unified in-memory Standard Webhooks dispatcher owned by [`crate::HubState`].
@@ -368,6 +369,7 @@ impl Webhooks {
             timestamp: &timestamp,
             data: serde_json::json!({}),
             cursor: None,
+            onboarding_hint: protocol::webhook_onboarding_hint(None),
         })
         .map_err(|error| {
             store::StoreError::internal(format!(

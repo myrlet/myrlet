@@ -311,6 +311,17 @@ async fn list_tasks_filters_and_stats_render() {
     let (human, _) = ok(&["stats"], &url).await;
     assert!(human.contains("Workers: 1 online"), "{human}");
     assert!(human.contains("dependency-ready 1"), "{human}");
+    assert!(
+        human
+            .lines()
+            .last()
+            .is_some_and(|line| line.starts_with("Onboarding:") && line.contains("prompt:hub")),
+        "{human}"
+    );
+
+    let (raw, _) = ok(&["--json", "stats"], &url).await;
+    serde_json::from_str::<Value>(&raw).unwrap();
+    assert!(!raw.contains("Onboarding:"), "{raw}");
 }
 
 #[tokio::test]
@@ -342,6 +353,13 @@ async fn stats_usage_sends_filters_renders_and_validates() {
     assert!(human.contains("median=2000ms"), "{human}");
     assert!(human.contains("cacheHitRate=70.00%"), "{human}");
     assert!(human.contains("0000000000000000  tasks=2"), "{human}");
+    assert!(
+        human
+            .lines()
+            .last()
+            .is_some_and(|line| line.starts_with("Onboarding:") && line.contains("prompt:hub")),
+        "{human}"
+    );
     let recorded = hub.all().pop().unwrap();
     assert_eq!(recorded.path, "/v1/stats/usage");
 

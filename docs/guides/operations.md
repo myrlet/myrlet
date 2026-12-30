@@ -17,7 +17,7 @@ A pending Worker can be healthy and connected while claiming nothing. A disconne
 
 ### Run local diagnostics
 
-`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, `MYRLET_HOME` ownership and permissions across managed paths, local Hub/Worker data usage (including `hub.sqlite` and WAL size when present, with warnings for a WAL above 64 MiB or critically low free disk), and a bounded unauthenticated Remote MCP OAuth reachability probe (`404` is skipped because OAuth metadata is unavailable when Remote MCP or OAuth is disabled; otherwise the check validates `authorization_servers` and requires the issuer's OIDC discovery to return a matching `issuer` and valid `jwks_uri`). It never prints a credential or token.
+`myrlet doctor` runs a read-only checkup of the CLI environment, the selected credential's identity and permission tier, Hub `/v1/health` reachability and latency, clock skew against the Hub response `Date` header, local `worker/worker.yaml` validity and Executor executability when present, `MYRLET_HOME` ownership and permissions across managed paths, local Hub/Worker data usage (including `hub.sqlite` and WAL size when present, with warnings for a WAL above 64 MiB or critically low free disk), and a bounded unauthenticated Remote MCP OAuth reachability probe (`404` is skipped because OAuth metadata is unavailable when Remote MCP or OAuth is disabled; otherwise the check validates `authorization_servers` and requires the issuer's OIDC discovery to return a matching `issuer` and valid `jwks_uri`). It never prints a credential or token. Human output ends with a one-line onboarding hint; `--json` output never includes it.
 
 ```bash
 myrlet doctor
@@ -172,7 +172,7 @@ myrlet list event-subscriptions
 myrlet delete event-subscription:sub_0123456789abcdef0123456789abcdef
 ```
 
-Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
+Each delivery is a Standard Webhooks JSON `POST` (`{"eventId","name","timestamp","data","cursor":null,"onboardingHint"}`) carrying `webhook-id`, `webhook-timestamp`, and, when a `secret` is set, `webhook-signature: v1,<base64>` (HMAC-SHA256 over `"<eventId>.<timestamp>.<raw body>"`). `onboardingHint` points to `prompt:hub` and, for Space-scoped events, that Space's `prompt:space:<id>`, `doc:space:<id>:memory`, and `doc:space:<id>:board` before the receiver acts. Verify the signature before trusting it, and deduplicate on `webhook-id` (`eventId`), which is reused across retries of the same occurrence.
 
 Delivery is best-effort and unordered. The Hub verifies TLS, ignores proxy settings and does not follow redirects. After a missed notification or restart, reconcile with `show`, `list` or `owner brief` before acting. See [delivery and retries](../architecture/webhooks.md#delivery).
 
