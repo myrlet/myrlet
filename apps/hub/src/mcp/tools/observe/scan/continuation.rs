@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use protocol::{
-    is_message_id, SpaceId, TaskId, WatchWorkerBaseline, WatchWorkerEvent, WatchWorkerTracker,
+    is_message_id, SpaceId, TaskId, WatchWorkerEvent, WatchWorkerTracker, WorkerApprovalStatus,
     WorkerId,
 };
 use serde::{Deserialize, Serialize};
+use store::reads::FailedTaskCursor;
 
 use super::source::Scan;
 use super::Position;
@@ -17,6 +18,14 @@ use super::Position;
 const MAX_CONTINUATION_BYTES: usize = 64 * 1024;
 const CONTINUATION_PREFIX: &str = "watch2:";
 const CONTINUATION_VERSION: u8 = 2;
+
+/// Last failed Task covered by the scan in `(terminalAtMs, id)` order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct FailureBaseline {
+    pub(super) terminal_at_ms: i64,
+    pub(super) id: TaskId,
+}
 
 /// Opaque resume state for a scan that stopped at its budget.
 ///
@@ -40,14 +49,16 @@ pub(super) struct ScanContinuation {
     pub(super) chat_baselines: Vec<(SpaceId, Position)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) spaces: Vec<SpaceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) failed_baseline: Option<FailureBaseline>,
+    /// Approved Workers that were online, so a later transition can report Offline.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) failed_baseline: Vec<TaskId>,
+    pub(super) online_worker_baselines: Vec<WorkerId>,
+    /// Workers already observed as pending approval, so they are not reported again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) pending_failed: Vec<TaskId>,
+    pub(super) pending_worker_baselines: Vec<WorkerId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) worker_baselines: Vec<(WorkerId, WatchWorkerBaseline)>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) pending_workers: Vec<WatchWorkerEvent>,
+    pub(super) pending_worker_events: Vec<WatchWorkerEvent>,
     #[serde(default)]
     pub(super) index: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,28 +108,19 @@ impl ScanContinuation {
         }) {
             return Err(malformed());
         }
-        let mut seen_failed = HashSet::new();
+        let mut seen_online_workers = HashSet::new();
         if self
-            .failed_baseline
+            .online_worker_baselines
             .iter()
-            .any(|task| !seen_failed.insert(task.as_str()))
+            .any(|worker| !seen_online_workers.insert(worker.as_str()))
         {
             return Err(malformed());
         }
-        let mut seen_pending_failed = HashSet::new();
-        if self
-            .pending_failed
-            .iter()
-            .any(|task| !seen_pending_failed.insert(task.as_str()))
-        {
-            return Err(malformed());
-        }
-        let mut seen_workers = HashSet::new();
-        if self
-            .worker_baselines
-            .iter()
-            .any(|(worker, _)| !seen_workers.insert(worker.as_str()))
-        {
+        let mut seen_pending_workers = HashSet::new();
+        if self.pending_worker_baselines.iter().any(|worker| {
+            !seen_pending_workers.insert(worker.as_str())
+                || seen_online_workers.contains(worker.as_str())
+        }) {
             return Err(malformed());
         }
         if self.index > self.spaces.len() {
@@ -171,7 +173,7 @@ pub(super) fn decode_continuation(raw: &str) -> Result<ScanContinuation, String>
 pub(super) fn build_continuation(
     space: Option<&SpaceId>,
     inbox_baseline: Option<&Position>,
-    failed_baseline: &HashSet<TaskId>,
+    failed_baseline: Option<&FailedTaskCursor>,
     workers: &WatchWorkerTracker,
     chat_baselines: &HashMap<String, Position>,
     scan: &Scan,
@@ -181,11 +183,7 @@ pub(super) fn build_continuation(
         .map(|(space, position)| (SpaceId::new(space.clone()), position.clone()))
         .collect();
     baselines.sort_by(|left, right| left.0.as_str().cmp(right.0.as_str()));
-    let mut failed_baseline: Vec<TaskId> = failed_baseline.iter().cloned().collect();
-    failed_baseline.sort();
-    let mut worker_baselines: Vec<(WorkerId, WatchWorkerBaseline)> =
-        workers.baselines().into_iter().collect();
-    worker_baselines.sort_by(|left, right| left.0.cmp(&right.0));
+    let (online_worker_baselines, pending_worker_baselines) = worker_baselines(workers);
     encode_continuation(&ScanContinuation {
         version: CONTINUATION_VERSION,
         space: space.cloned(),
@@ -195,12 +193,33 @@ pub(super) fn build_continuation(
         inbox_finished: scan.inbox_finished,
         chat_baselines: baselines,
         spaces: scan.spaces.clone(),
-        failed_baseline,
-        pending_failed: scan.pending_terminals.clone(),
-        worker_baselines,
-        pending_workers: scan.pending_workers.clone(),
+        failed_baseline: failed_baseline.map(|cursor| FailureBaseline {
+            terminal_at_ms: cursor.terminal_at_ms,
+            id: cursor.id.clone(),
+        }),
+        online_worker_baselines,
+        pending_worker_baselines,
+        pending_worker_events: scan.pending_workers.clone(),
         index: scan.index,
         before: scan.before.clone(),
         chat_newest: scan.chat_newest.clone(),
     })
+}
+
+fn worker_baselines(workers: &WatchWorkerTracker) -> (Vec<WorkerId>, Vec<WorkerId>) {
+    let mut online = Vec::new();
+    let mut pending = Vec::new();
+    for (worker_id, baseline) in workers.baselines() {
+        if baseline.revoked {
+            continue;
+        }
+        match baseline.approval {
+            WorkerApprovalStatus::Approved if baseline.online => online.push(worker_id),
+            WorkerApprovalStatus::Pending => pending.push(worker_id),
+            _ => {}
+        }
+    }
+    online.sort();
+    pending.sort();
+    (online, pending)
 }

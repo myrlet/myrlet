@@ -94,7 +94,14 @@ store_facade! {
     {
         reads::get_task_tree(conn, &task_id, direction, max_depth, limit)
     }
-    failed_task_ids() -> HashSet<TaskId> { reads::failed_task_ids(conn) }
+    failed_task_watermark() -> Option<reads::FailedTaskCursor> {
+        reads::failed_task_watermark(conn)
+    }
+    failed_tasks_after(after: Option<reads::FailedTaskCursor>, limit: usize)
+        -> Vec<reads::FailedTaskCursor>
+    {
+        reads::failed_tasks_after(conn, after.as_ref(), limit)
+    }
     list_tasks(query: TaskListQuery) -> TaskListResponse { reads::list_tasks(conn, &query) }
     list_tasks_for_worker(worker_id: WorkerId, query: TaskListQuery)
         -> TaskListResponse

@@ -372,8 +372,7 @@ pub fn mentions_owner_or_admin(message: &SpaceMessage) -> bool {
 }
 
 /// Snapshot of one Worker's connectivity and approval state used for attention diffs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WatchWorkerBaseline {
     pub online: bool,
     pub revoked: bool,

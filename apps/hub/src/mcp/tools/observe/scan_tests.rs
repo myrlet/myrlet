@@ -119,16 +119,13 @@ async fn continuation_keeps_failed_and_worker_deltas_within_the_match_budget() {
         .expect("page exhaustion must produce a continuation");
 
     let base = now_ms();
-    let mut expected = [
-        fail_task(&state, &seed, "failed-a", 2, base).await,
-        fail_task(&state, &seed, "failed-b", 3, base + 10).await,
-    ];
-    expected.sort();
+    let failed_a = fail_task(&state, &seed, "failed-a", 2, base).await;
+    let failed_b = fail_task(&state, &seed, "failed-b", 3, base + 10).await;
     state.unregister_connection(&seed.worker_id, "watch-conn");
     let match_budget = budget(8, 1, 64 * 1024);
 
     let (_second_watcher, second) = resume_ready(&state, None, &continuation, match_budget).await;
-    assert_eq!(terminal_ids(&second), vec![expected[0].to_string()]);
+    assert_eq!(terminal_ids(&second), vec![failed_a.to_string()]);
     assert!(second.workers.is_empty(), "{second:?}");
     let continuation = second
         .continuation
@@ -136,7 +133,7 @@ async fn continuation_keeps_failed_and_worker_deltas_within_the_match_budget() {
 
     let third_task = fail_task(&state, &seed, "failed-c", 4, base + 20).await;
     let (_third_watcher, third) = resume_ready(&state, None, &continuation, match_budget).await;
-    assert_eq!(terminal_ids(&third), vec![expected[1].to_string()]);
+    assert_eq!(terminal_ids(&third), vec![failed_b.to_string()]);
     assert!(third.workers.is_empty(), "{third:?}");
     let continuation = third
         .continuation
@@ -164,6 +161,94 @@ async fn continuation_keeps_failed_and_worker_deltas_within_the_match_budget() {
             .unwrap();
     assert!(matches!(
         finished.step(&state).await.unwrap(),
+        AttentionStep::Idle
+    ));
+}
+
+#[tokio::test]
+async fn failed_watermark_keeps_continuation_bounded_and_resumes_without_replaying_history() {
+    let (state, _home) = watch_state();
+    let seed = attention_seed(&state).await;
+    // 3000 failed Task IDs alone overflow the old full-set cursor (>64 KiB once base64
+    // encoded), and retained Worker history used to grow the Worker baseline linearly.
+    state
+        .store
+        .execute_test_sql(
+            "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 3000)
+             INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, status,
+                                created_at_ms, updated_at_ms, terminal_at_ms, archived_at_ms)
+             SELECT printf('%016d', n), printf('%016d', n), 1, 'general',
+                    'historical failure', '{}', 'failed', 1, 1, 1000 + n,
+                    CASE WHEN n <= 1000 THEN 1 END
+             FROM seq;
+             INSERT INTO tasks (id, root_task_id, depth, space_id, title, definition_json, status,
+                                created_at_ms, updated_at_ms, terminal_at_ms)
+             VALUES ('9999999999999999', '9999999999999999', 1, 'general',
+                     'legacy failure', '{}', 'failed', 1, 1, NULL);
+             WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000)
+             INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier,
+                                  draining, created_at_ms)
+             SELECT printf('%016d', 100000 + n), printf('historical-%d', n), n <= 500, 'approved', 'worker',
+                    0, 1
+             FROM seq;
+             INSERT INTO workers (worker_id, token_sha256, revoked, approval, permission_tier,
+                                  draining, created_at_ms)
+             VALUES ('000000000000000B', 'pending-worker', 0, 'pending', 'worker', 0, 1);"
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+
+    let page_budget = budget(1, 64, 64 * 1024);
+    let mut watcher = AttentionWatcher::baseline_with_budget(&state, None, page_budget)
+        .await
+        .unwrap();
+    let first = next_ready(&mut watcher, &state).await;
+    assert!(terminal_ids(&first).is_empty(), "{first:?}");
+    assert!(first.workers.is_empty(), "{first:?}");
+    let continuation = first
+        .continuation
+        .expect("page exhaustion must return a continuation with historical failures");
+    assert!(
+        continuation.len() < 8 * 1024,
+        "continuation grew with retained history: {} bytes",
+        continuation.len()
+    );
+
+    let base = now_ms().max(10_000);
+    let failed_a = fail_task(&state, &seed, "watermark-a", 2, base).await;
+    let failed_b = fail_task(&state, &seed, "watermark-b", 3, base + 10).await;
+    let match_budget = budget(8, 1, 64 * 1024);
+
+    let (_second_watcher, second) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(
+        terminal_ids(&second),
+        vec![failed_a.to_string()],
+        "{second:?}"
+    );
+    assert!(second.workers.is_empty(), "{second:?}");
+    let continuation = second
+        .continuation
+        .expect("a budget-stopped scan must return its match plus a continuation");
+    assert!(continuation.len() < 8 * 1024);
+
+    let (_third_watcher, third) = resume_ready(&state, None, &continuation, match_budget).await;
+    assert_eq!(
+        terminal_ids(&third),
+        vec![failed_b.to_string()],
+        "{third:?}"
+    );
+    assert!(third.workers.is_empty(), "{third:?}");
+    let continuation = third
+        .continuation
+        .expect("the unvisited Space still needs a page");
+
+    let mut drained =
+        AttentionWatcher::resume_with_budget(&state, None, &continuation, ScanBudget::default())
+            .await
+            .unwrap();
+    assert!(matches!(
+        drained.step(&state).await.unwrap(),
         AttentionStep::Idle
     ));
 }

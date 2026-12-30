@@ -6,11 +6,13 @@
 //! resumes that same scan in order exactly once. A deadline may therefore end the
 //! watch only between scans instead of interrupting a walk with no resume path.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use protocol::{
-    SnapshotWorker, SpaceId, TaskId, TaskStatus, WatchDecision, WatchTerminal, WatchWorkerTracker,
+    SnapshotWorker, SpaceId, TaskStatus, WatchDecision, WatchTerminal, WatchWorkerBaseline,
+    WatchWorkerTracker, WorkerApprovalStatus,
 };
+use store::reads::FailedTaskCursor;
 
 use super::super::{scoped_coordinator, store};
 use crate::state::HubState;
@@ -19,7 +21,7 @@ mod budget;
 mod continuation;
 mod source;
 
-use budget::ScanBudget;
+use budget::{ScanBudget, FAILED_TASK_PAGE};
 use continuation::{build_continuation, decode_continuation};
 use source::{encode_inbox_position, Position, Scan, SourceStep};
 
@@ -38,7 +40,7 @@ pub(super) fn deadline_stops_scan(scan_in_flight: bool, expired: bool) -> bool {
 pub(super) struct AttentionWatcher {
     space: Option<SpaceId>,
     inbox_baseline: Option<Position>,
-    failed: HashSet<TaskId>,
+    failed_watermark: Option<FailedTaskCursor>,
     workers: WatchWorkerTracker,
     chat_baselines: HashMap<String, Position>,
     budget: ScanBudget,
@@ -60,7 +62,7 @@ impl AttentionWatcher {
             .messages
             .first()
             .map(|message| (message.created_at_ms, message.id.clone()));
-        let failed = store(state.store.failed_task_ids().await)?;
+        let failed_watermark = store(state.store.failed_task_watermark().await)?;
         let mut workers = WatchWorkerTracker::new();
         workers.arm(&worker_snapshots(state).await?);
         let mut chat_baselines = HashMap::new();
@@ -72,7 +74,7 @@ impl AttentionWatcher {
         Ok(Self {
             space,
             inbox_baseline,
-            failed,
+            failed_watermark,
             workers,
             chat_baselines,
             budget,
@@ -104,9 +106,38 @@ impl AttentionWatcher {
                 continuation.spaces.push(current);
             }
         }
-        let failed = continuation.failed_baseline.into_iter().collect();
+        let failed_watermark = continuation
+            .failed_baseline
+            .map(|baseline| FailedTaskCursor {
+                terminal_at_ms: baseline.terminal_at_ms,
+                id: baseline.id,
+            });
         let mut workers = WatchWorkerTracker::new();
-        workers.restore(continuation.worker_baselines);
+        let mut worker_baselines = Vec::with_capacity(
+            continuation.online_worker_baselines.len()
+                + continuation.pending_worker_baselines.len(),
+        );
+        for worker_id in continuation.online_worker_baselines {
+            worker_baselines.push((
+                worker_id,
+                WatchWorkerBaseline {
+                    online: true,
+                    revoked: false,
+                    approval: WorkerApprovalStatus::Approved,
+                },
+            ));
+        }
+        for worker_id in continuation.pending_worker_baselines {
+            worker_baselines.push((
+                worker_id,
+                WatchWorkerBaseline {
+                    online: false,
+                    revoked: false,
+                    approval: WorkerApprovalStatus::Pending,
+                },
+            ));
+        }
+        workers.restore(worker_baselines);
         let chat_baselines = continuation
             .chat_baselines
             .into_iter()
@@ -120,14 +151,13 @@ impl AttentionWatcher {
             index: continuation.index,
             before: continuation.before,
             chat_newest: continuation.chat_newest,
-            pending_terminals: continuation.pending_failed,
-            pending_workers: continuation.pending_workers,
+            pending_workers: continuation.pending_worker_events,
             ..Scan::default()
         };
         Ok(Self {
             space,
             inbox_baseline: continuation.inbox_baseline,
-            failed,
+            failed_watermark,
             workers,
             chat_baselines,
             budget,
@@ -146,23 +176,25 @@ impl AttentionWatcher {
                 ..Scan::default()
             }),
         };
-        let current_failed = store(state.store.failed_task_ids().await)?;
-        let mut new_failed = current_failed
-            .difference(&self.failed)
-            .cloned()
-            .collect::<Vec<_>>();
-        new_failed.sort();
-        let mut terminal_ids = VecDeque::from(std::mem::take(&mut scan.pending_terminals));
-        terminal_ids.extend(new_failed);
-        while let Some(id) = terminal_ids.pop_front() {
-            let terminal = WatchTerminal::task(id.to_string(), TaskStatus::Failed);
-            if scan.push_terminal(terminal, &budget)?.is_some() {
-                scan.pending_terminals.push(id);
-                scan.pending_terminals.extend(terminal_ids);
+        let failures = store(
+            state
+                .store
+                .failed_tasks_after(self.failed_watermark.clone(), FAILED_TASK_PAGE + 1)
+                .await,
+        )?;
+        let mut failed_backlog = false;
+        for (processed, cursor) in failures.into_iter().enumerate() {
+            if processed == FAILED_TASK_PAGE {
+                failed_backlog = true;
                 break;
             }
+            let terminal = WatchTerminal::task(cursor.id.to_string(), TaskStatus::Failed);
+            if scan.push_terminal(terminal, &budget)?.is_some() {
+                failed_backlog = true;
+                break;
+            }
+            self.failed_watermark = Some(cursor);
         }
-        self.failed = current_failed;
         let mut worker_events = VecDeque::from(std::mem::take(&mut scan.pending_workers));
         worker_events.extend(self.workers.observe(&worker_snapshots(state).await?));
         while let Some(event) = worker_events.pop_front() {
@@ -173,8 +205,8 @@ impl AttentionWatcher {
             }
         }
 
-        let mut exhausted = !scan.pending_terminals.is_empty() || !scan.pending_workers.is_empty();
-        if !scan.inbox_finished {
+        let mut exhausted = failed_backlog || !scan.pending_workers.is_empty();
+        if !exhausted && !scan.inbox_finished {
             match scan
                 .read_inbox_page(state, self.inbox_baseline.as_ref(), &budget)
                 .await?
@@ -210,7 +242,10 @@ impl AttentionWatcher {
             }
         }
 
-        if scan.inbox_finished && scan.index >= scan.spaces.len() {
+        if failed_backlog && !scan.usage.budget_reached(&budget) {
+            return Ok(AttentionStep::Continue);
+        }
+        if !exhausted && scan.inbox_finished && scan.index >= scan.spaces.len() {
             let cursor = scan.inbox_newest.as_ref().map(encode_inbox_position);
             let decision = scan.take_decision(cursor);
             self.scan = None;
@@ -226,7 +261,7 @@ impl AttentionWatcher {
         let continuation = build_continuation(
             self.space.as_ref(),
             self.inbox_baseline.as_ref(),
-            &self.failed,
+            self.failed_watermark.as_ref(),
             &self.workers,
             &self.chat_baselines,
             scan,

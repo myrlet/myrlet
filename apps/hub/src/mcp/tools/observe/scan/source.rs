@@ -6,7 +6,7 @@
 //! safe without losing or replaying a message.
 
 use protocol::{
-    is_inbox_attention, mentions_owner_or_admin, InboxCursor, SpaceId, SpaceMessageCursor, TaskId,
+    is_inbox_attention, mentions_owner_or_admin, InboxCursor, SpaceId, SpaceMessageCursor,
     WatchChatMention, WatchDecision, WatchInboxMessage, WatchTerminal, WatchWorkerEvent,
     MAX_INBOX_LIMIT, MAX_SPACE_MESSAGE_LIMIT,
 };
@@ -38,7 +38,6 @@ pub(super) struct Scan {
     pub(super) mentions: Vec<WatchChatMention>,
     pub(super) terminals: Vec<WatchTerminal>,
     pub(super) workers: Vec<WatchWorkerEvent>,
-    pub(super) pending_terminals: Vec<TaskId>,
     pub(super) pending_workers: Vec<WatchWorkerEvent>,
     pub(super) usage: ScanUsage,
 }
