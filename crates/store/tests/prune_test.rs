@@ -764,7 +764,7 @@ async fn manual_prune_keeps_idempotency_keys_at_the_exact_cutoff() {
     assert!(idempotency_key_exists(&db, "manual-recent"));
 }
 
-/// WAL checkpointing and VACUUM shrink a file-backed database and report the reclaimed bytes.
+/// WAL checkpointing and bounded vacuum shrink a file-backed database and report reclaimed bytes.
 #[tokio::test]
 async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {
     let (_dir, hub_dir, db, store) = file_store();
@@ -794,7 +794,7 @@ async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {
         "freed {}",
         summary.bytes_freed
     );
-    assert!(after * 2 < before, "after={after} before={before}");
+    assert!(after < before, "after={after} before={before}");
     let wal_len = fs::metadata(hub_dir.join("hub.sqlite-wal"))
         .map(|metadata| metadata.len())
         .unwrap_or(0);
@@ -804,7 +804,10 @@ async fn prune_vacuums_sqlite_and_reports_reclaimed_bytes() {
     let freelist: i64 = conn
         .query_row("PRAGMA freelist_count", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(freelist, 0, "VACUUM leaves no free pages");
+    assert!(
+        freelist < 2_000,
+        "bounded vacuum leaves a small free list: {freelist}"
+    );
 }
 
 /// Credentials, Spaces, Roles, Prompts, and Documents are never touched by prune.

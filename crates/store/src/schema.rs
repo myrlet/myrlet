@@ -130,6 +130,7 @@ pub fn initialize(conn: &Connection, seed_hub_prompt: bool) -> rusqlite::Result<
         apply(conn, pragma)?;
     }
     if empty {
+        apply(conn, "PRAGMA auto_vacuum = INCREMENTAL")?;
         apply(conn, "PRAGMA journal_mode = WAL")?;
         in_transaction(conn, |tx| create_catalog(tx, seed_hub_prompt))?;
     } else if is_myrlet_database(conn)? {

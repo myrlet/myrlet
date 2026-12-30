@@ -9,6 +9,9 @@ use rusqlite::{params, Connection};
 use crate::error::{stored_id, StoreError};
 use crate::HubStore;
 
+const MAX_INCREMENTAL_VACUUM_PAGES: i64 = 16_384;
+const MAX_LEGACY_VACUUM_BYTES: i64 = 64 * 1024 * 1024;
+
 impl HubStore {
     /// Remove old terminal archive files and expired idempotency keys, then reclaim SQLite
     /// space. A dry run reports eligible work without changing files or the database.
@@ -180,7 +183,7 @@ fn archive_file_state(path: &Path) -> ArchiveFileState {
 }
 
 fn sqlite_disk_bytes(hub_dir: &Path) -> u64 {
-    ["hub.sqlite", "hub.sqlite-wal"]
+    ["hub.sqlite", "hub.sqlite-wal", "hub.sqlite-shm"]
         .iter()
         .filter_map(|name| fs::symlink_metadata(hub_dir.join(name)).ok())
         .filter(|metadata| metadata.file_type().is_file())
@@ -203,13 +206,29 @@ fn ignore_busy(error: rusqlite::Error) -> Result<(), rusqlite::Error> {
 }
 
 fn reclaim_sqlite(conn: &Connection) -> Result<(), StoreError> {
-    conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
-        .or_else(ignore_busy)?;
-    match conn.execute_batch("VACUUM") {
-        Ok(()) => {}
-        Err(error) => ignore_busy(error)?,
+    let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| row.get(0))?;
+    if busy != 0 {
+        return Ok(());
     }
-    Ok(())
+
+    let auto_vacuum: i64 = conn.query_row("PRAGMA auto_vacuum", [], |row| row.get(0))?;
+    let freelist_pages: i64 = conn.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+    if freelist_pages > 0 {
+        if auto_vacuum == 2 {
+            let pages = freelist_pages.min(MAX_INCREMENTAL_VACUUM_PAGES);
+            conn.execute_batch(&format!("PRAGMA incremental_vacuum({pages})"))?;
+        } else {
+            let page_size: i64 = conn.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+            let free_bytes = freelist_pages.saturating_mul(page_size);
+            if free_bytes <= MAX_LEGACY_VACUUM_BYTES {
+                match conn.execute_batch("VACUUM") {
+                    Ok(()) => {}
+                    Err(error) => ignore_busy(error)?,
+                }
+            }
+        }
+    }
+    checkpoint_truncate(conn)
 }
 
 fn checkpoint_truncate(conn: &Connection) -> Result<(), StoreError> {
