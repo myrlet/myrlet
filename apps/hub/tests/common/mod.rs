@@ -81,6 +81,15 @@ pub async fn start_with_store(store: Arc<HubStore>, adjust: impl FnOnce(&mut Hub
     start_serving(config, home, store).await
 }
 
+/// Start one Hub over a file-backed store in its own persistent home, so backup images and
+/// startup reconciliation see the same on-disk state the HTTP routes use.
+pub async fn start_file_backed() -> Hub {
+    let home = tempfile::tempdir().unwrap();
+    let config = config(true, &home);
+    let store = Arc::new(HubStore::open(&config.home.hub_database()).unwrap());
+    start_serving(config, home, store).await
+}
+
 async fn start_serving(config: HubConfig, home: tempfile::TempDir, store: Arc<HubStore>) -> Hub {
     let state = HubState::new(config, store);
     state

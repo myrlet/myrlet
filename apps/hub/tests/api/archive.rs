@@ -349,3 +349,89 @@ async fn periodic_archive_retention_prunes_at_the_inclusive_boundary() {
     assert_eq!(status, 200);
     assert_eq!(bytes, b"younger");
 }
+
+#[tokio::test]
+async fn an_archive_that_expands_past_the_uncompressed_bound_is_rejected() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "archive-bomb")
+        .await;
+
+    // The compressed stream is tiny, but it inflates past the fixed 128 MiB bound while the
+    // declaration itself stays at the boundary.
+    let chunk = vec![0u8; 1024 * 1024];
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
+    for _ in 0..129 {
+        encoder.write_all(&chunk).unwrap();
+    }
+    let compressed = encoder.finish().unwrap();
+    assert!(
+        compressed.len() < 2 * 1024 * 1024,
+        "compressed test stream must stay under the compressed bound"
+    );
+    let rejected = send(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        compressed,
+        protocol::MAX_ARCHIVE_UNCOMPRESSED_BYTES,
+        "0".repeat(64),
+    )
+    .await;
+    assert_eq!(rejected.0, 409, "{}", rejected.1);
+    assert_eq!(rejected.1["error"], "ArchiveVerificationFailed");
+    let (status, _) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
+    assert_eq!(
+        status, 404,
+        "an over-expanded archive is never downloadable"
+    );
+
+    let staging = hub.state.as_ref().unwrap().config.home.hub_archives_dir();
+    assert!(
+        !std::fs::read_dir(&staging).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".myrlet-upload-")
+        }),
+        "a rejected archive leaves no private staging file"
+    );
+}
+
+#[tokio::test]
+async fn a_mismatched_archive_retry_cannot_replace_confirmed_bytes() {
+    let hub = start().await;
+    let (_worker_id, credential, mut socket, connection) = hub.enrolled().await;
+    let task_id = hub
+        .claim_one(&mut socket, &credential, &connection, "archive-retry")
+        .await;
+
+    let confirmed = upload(&hub, &credential, &connection, &task_id, RAW).await;
+    assert_eq!(confirmed.0, 200, "{}", confirmed.1);
+
+    // A valid gzip stream with the declared uncompressed length but different bytes fails
+    // the digest check without replacing the confirmed archive.
+    let mut altered = RAW.to_vec();
+    altered[0] ^= 0xff;
+    assert_eq!(altered.len(), RAW.len());
+    assert_ne!(altered, RAW);
+    let retry = send(
+        &hub,
+        &credential,
+        &connection,
+        &task_id,
+        gzip(&altered),
+        RAW.len() as u64,
+        protocol::sha256_hex(RAW),
+    )
+    .await;
+    assert_eq!(retry.0, 409, "{}", retry.1);
+    assert_eq!(retry.1["error"], "ArchiveVerificationFailed");
+
+    let (status, bytes) = get_bytes(&hub, &format!("/v1/tasks/{task_id}/archive"), ADMIN).await;
+    assert_eq!(status, 200);
+    assert_eq!(bytes, RAW, "the confirmed archive remains byte-exact");
+}

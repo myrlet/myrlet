@@ -27,6 +27,7 @@ mod metrics;
 mod prometheus;
 mod pull_worker;
 mod reads;
+mod recovery;
 mod reports;
 mod roles;
 mod rounds;
