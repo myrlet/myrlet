@@ -421,6 +421,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pi_checkpoint_recovery_reads_only_open_round_tail_and_matches_legacy_scan() {
+        use serde_json::json;
+
+        let dir = private_tempdir();
+        let kind = HarnessKind::Pi;
+        let closed_record = json!({"type": "message_end", "message": {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "closed round"}],
+        }});
+        let mut prefix = Vec::new();
+        for _ in 0..5_000 {
+            prefix.extend(super::super::codec::line(&closed_record));
+        }
+        let boundary = prefix.len() as u64;
+        let live = (kind.harness().codec)();
+        let checkpoint = RecoveryCheckpoint::capture(boundary, None, &live);
+
+        let tail = [
+            json!({"type": "message_end", "message": {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "open round"}],
+            }}),
+            json!({"type": "agent_settled", "aborted": false}),
+        ]
+        .iter()
+        .flat_map(super::super::codec::line)
+        .collect::<Vec<_>>();
+        let tail_len = tail.len();
+        let mut events = prefix;
+        events.extend(&tail);
+
+        let mut first = LocalRound::new(1, 1);
+        first.ended_at_ms = Some(2);
+        first.start_offset = Some(0);
+        first.end_offset = Some(boundary);
+        let mut second = LocalRound::new(2, 3);
+        second.start_offset = Some(boundary);
+        let rounds = [first, second];
+        let lifecycle = LifecycleQueue::default();
+
+        let (reader, fast_read) = CountingReader::new(Cursor::new(events.clone()));
+        let fast = recover_surface_reader(
+            kind,
+            dir.path(),
+            Some(reader),
+            None,
+            CompletionPolicy::Manual,
+            &rounds,
+            &lifecycle,
+            Some(&checkpoint),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fast_read.load(Ordering::Relaxed),
+            tail_len,
+            "Pi checkpoint recovery must read only the open-Round tail"
+        );
+
+        let (reader, legacy_read) = CountingReader::new(Cursor::new(events.clone()));
+        let oracle = recover_surface_reader(
+            kind,
+            dir.path(),
+            Some(reader),
+            None,
+            CompletionPolicy::Manual,
+            &rounds,
+            &lifecycle,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            legacy_read.load(Ordering::Relaxed),
+            events.len(),
+            "the legacy oracle scans from byte zero"
+        );
+        assert!(events.len() > 100_000);
+        assert_eq!(fast.follow_offset, oracle.follow_offset);
+        assert_eq!(fast.replay, oracle.replay);
+        assert_eq!(fast.machine.open_round(), oracle.machine.open_round());
+        assert_eq!(
+            fast.machine.control_available(),
+            oracle.machine.control_available()
+        );
+        assert!(fast.codec.is_some());
+        assert!(oracle.codec.is_some());
+    }
+
+    #[tokio::test]
     async fn checkpoint_recovery_rejects_mismatched_or_unbounded_checkpoints() {
         let dir = private_tempdir();
         let path = dir.path().join("events.jsonl");

@@ -1,4 +1,5 @@
 use super::*;
+use crate::harness::codec::RecoveryCheckpoint;
 
 #[test]
 fn managed_child_thread_keeps_background_pending_without_polluting_parent() {
@@ -266,4 +267,141 @@ fn recovery_state_preserves_the_bounded_child_sets_and_overflow_gate() {
     assert_eq!(restored.pending_children.len(), MAX_MANAGED_CHILDREN);
     assert!(restored.children_overflowed);
     assert_eq!(restored.pending_child_count(), MAX_MANAGED_CHILDREN);
+}
+
+fn restored_child_codec(
+    managed: Vec<String>,
+    pending: Vec<String>,
+    terminal: Vec<String>,
+) -> Codec {
+    let mut state = serde_json::to_value(opened().recovery_state()).unwrap();
+    state["managedChildren"] = json!(managed);
+    state["pendingChildren"] = json!(pending);
+    state["terminalChildren"] = json!(terminal);
+    state["childrenOverflowed"] = json!(false);
+    let state = serde_json::from_value(state).unwrap();
+    Codec::from_recovery(state)
+}
+
+#[test]
+fn recovery_rebounds_oversized_child_sets_and_sets_the_overflow_gate() {
+    let ids = (0..MAX_MANAGED_CHILDREN + 4)
+        .map(|index| format!("child-{index:03}"))
+        .collect::<Vec<_>>();
+    let restored = restored_child_codec(
+        ids.clone(),
+        ids[..MAX_MANAGED_CHILDREN + 2].to_vec(),
+        ids[..MAX_MANAGED_CHILDREN].to_vec(),
+    );
+
+    assert_eq!(restored.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert_eq!(restored.pending_children.len(), MAX_MANAGED_CHILDREN);
+    assert!(
+        restored.terminal_children.is_empty(),
+        "pending ids cannot also remain terminal after recovery"
+    );
+    assert!(restored.children_overflowed);
+    assert_eq!(restored.pending_child_count(), MAX_MANAGED_CHILDREN);
+}
+
+#[test]
+fn recovery_discards_oversized_and_unmanaged_child_ids() {
+    let oversized = "x".repeat(MAX_CHILD_ID_BYTES + 1);
+    let unicode_at_limit = "é".repeat(MAX_CHILD_ID_BYTES / 2);
+    let restored = restored_child_codec(
+        vec!["known".into(), oversized.clone(), unicode_at_limit.clone()],
+        vec![oversized.clone(), "unknown".into()],
+        vec![oversized, "unknown".into(), "known".into()],
+    );
+
+    assert!(restored.managed_children.contains("known"));
+    assert!(restored.managed_children.contains(&unicode_at_limit));
+    assert_eq!(restored.managed_children.len(), 2);
+    assert!(restored.pending_children.is_empty());
+    assert_eq!(
+        restored.terminal_children,
+        HashSet::from(["known".to_owned()])
+    );
+    assert!(restored.children_overflowed);
+}
+
+#[test]
+fn child_budget_evicts_terminal_ids_before_pending_and_accepts_duplicates() {
+    let mut codec = opened();
+    let pending = (0..40)
+        .map(|index| format!("pending-{index:03}"))
+        .collect::<Vec<_>>();
+    let terminal = (40..MAX_MANAGED_CHILDREN)
+        .map(|index| format!("terminal-{index:03}"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        sync_children(&mut codec, &pending, "running"),
+        vec![Native::ChildAgentsChanged { active: 40 }]
+    );
+    assert_eq!(
+        sync_children(&mut codec, &terminal, "completed"),
+        vec![Native::ChildAgentsChanged { active: 40 }]
+    );
+    assert_eq!(codec.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert_eq!(codec.pending_children.len(), 40);
+    assert_eq!(codec.terminal_children.len(), MAX_MANAGED_CHILDREN - 40);
+
+    assert_eq!(
+        sync_children(&mut codec, &pending[..1], "running"),
+        vec![Native::ChildAgentsChanged { active: 40 }]
+    );
+    assert_eq!(codec.terminal_children.len(), MAX_MANAGED_CHILDREN - 40);
+    assert!(!codec.children_overflowed);
+
+    let fresh = "fresh-child".to_owned();
+    assert_eq!(
+        sync_children(&mut codec, std::slice::from_ref(&fresh), "running"),
+        vec![Native::ChildAgentsChanged { active: 41 }]
+    );
+    assert!(codec.pending_children.contains(&fresh));
+    assert_eq!(codec.pending_children.len(), 41);
+    assert_eq!(codec.terminal_children.len(), MAX_MANAGED_CHILDREN - 41);
+    assert_eq!(codec.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert!(!codec.children_overflowed);
+
+    assert_eq!(
+        sync_children(&mut codec, &[String::new()], "running"),
+        vec![Native::ChildAgentsChanged { active: 41 }]
+    );
+    assert!(codec.children_overflowed);
+    assert_eq!(codec.managed_children.len(), MAX_MANAGED_CHILDREN);
+}
+
+#[test]
+fn recovery_checkpoint_round_boundary_resets_the_round_child_gate() {
+    let mut codec = opened();
+    let pending = (0..MAX_MANAGED_CHILDREN)
+        .map(|index| format!("child-{index:03}"))
+        .collect::<Vec<_>>();
+    sync_children(&mut codec, &pending, "running");
+    sync_children(&mut codec, &["overflow".to_owned()], "running");
+    assert!(codec.children_overflowed);
+
+    let checkpoint = RecoveryCheckpoint::capture(
+        4096,
+        Some((true, true)),
+        &crate::harness::codec::Codec::Codex(codec),
+    );
+    let mut replay = checkpoint.into_recovery();
+    replay.begin_round();
+    let crate::harness::codec::Codec::Codex(mut restored) =
+        replay.into_codec().expect("opened Codex checkpoint")
+    else {
+        panic!("the checkpoint must restore the Codex codec");
+    };
+
+    let fresh = "fresh-child".to_owned();
+    assert_eq!(
+        sync_children(&mut restored, std::slice::from_ref(&fresh), "running"),
+        vec![Native::ChildAgentsChanged { active: 1 }]
+    );
+    assert!(restored.pending_children.contains(&fresh));
+    assert_eq!(restored.pending_children.len(), 1);
+    assert_eq!(restored.managed_children.len(), MAX_MANAGED_CHILDREN);
+    assert!(!restored.children_overflowed);
 }

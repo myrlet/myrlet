@@ -268,3 +268,84 @@ fn expired_steer_correlations_are_bounded_and_cleared_on_settlement() {
         .values()
         .any(|pending| matches!(pending, Pending::Steer(_))));
 }
+
+#[test]
+fn round_settlement_clears_steers_but_preserves_delayed_start_reconciliation() {
+    let mut codec = opened();
+    let start: Value =
+        serde_json::from_slice(&codec.encode(1, &Command::Prompt("one".into())).unwrap()).unwrap();
+    let start_id = start["id"].as_i64().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"method":"turn/started","params":{"threadId":"th1","turn":{"id":"tu1"}}}"#
+        )
+        .events,
+        vec![Native::TurnStarted]
+    );
+    let steer: Value =
+        serde_json::from_slice(&codec.encode(2, &Command::Steer("more".into())).unwrap()).unwrap();
+    let steer_id = steer["id"].as_i64().unwrap();
+    let client_id = steer["params"]["clientUserMessageId"].as_str().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            r#"{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu1","status":"completed"}}}"#
+        )
+        .events,
+        vec![Native::Settled { interrupted: false }]
+    );
+
+    codec.round_settled();
+
+    assert!(decode(
+        &mut codec,
+        &format!(r#"{{"id":{steer_id},"result":{{"turnId":"tu1"}}}}"#)
+    )
+    .events
+    .is_empty());
+    assert!(decode(
+        &mut codec,
+        &format!(
+            r#"{{"method":"item/started","params":{{"threadId":"th1","turnId":"tu1","item":{{"type":"userMessage","clientId":"{client_id}","content":[]}}}}}}"#
+        )
+    )
+    .events
+    .is_empty());
+
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{start_id},"result":{{"turn":{{"id":"tu1","status":"inProgress","items":[]}}}}}}"#
+            )
+        )
+        .events,
+        vec![Native::Response {
+            op: 1,
+            result: Ok(NativeReply::default())
+        }],
+        "the delayed prompt ACK still reconciles its own operation"
+    );
+
+    let next: Value =
+        serde_json::from_slice(&codec.encode(3, &Command::Prompt("two".into())).unwrap()).unwrap();
+    let next_id = next["id"].as_i64().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"id":{next_id},"result":{{"turn":{{"id":"tu2","status":"inProgress","items":[]}}}}}}"#
+            )
+        )
+        .events,
+        vec![
+            Native::Response {
+                op: 3,
+                result: Ok(NativeReply::default())
+            },
+            Native::TurnStarted
+        ],
+        "the next Round accepts its own turn"
+    );
+}

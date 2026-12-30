@@ -79,6 +79,12 @@ impl Codec {
         for (id, _) in self.pending_steers.drain() {
             self.pending.remove(&id);
         }
+        for (id, _) in self.clear_queues.drain() {
+            self.pending.remove(&id);
+        }
+        self.queued_steers.clear();
+        self.steering_len = 0;
+        self.deferred_consumed = 0;
     }
 
     fn prune_steer_correlations(&mut self, newest: Op) {
@@ -276,6 +282,133 @@ mod tests {
         codec.round_settled();
         assert!(codec.pending_steers.is_empty());
         assert!(codec.pending.is_empty());
+    }
+
+    #[test]
+    fn round_settlement_discards_queued_steer_correlation_before_the_next_round() {
+        for drop_before_ack in [false, true] {
+            let mut codec = Codec::default();
+            codec.encode(1, &Command::Steer("old".into()));
+            if drop_before_ack {
+                assert_eq!(
+                    decode(
+                        &mut codec,
+                        r#"{"type":"queue_update","steering":["old"],"followUp":[]}"#
+                    )
+                    .events,
+                    vec![Native::QueueChanged(1)]
+                );
+                assert_eq!(
+                    decode(
+                        &mut codec,
+                        r#"{"type":"queue_update","steering":[],"followUp":[]}"#
+                    )
+                    .events,
+                    vec![Native::QueueChanged(0)],
+                    "without the ACK the old drop is deferred"
+                );
+            } else {
+                assert_eq!(
+                    decode(
+                        &mut codec,
+                        r#"{"id":"myrlet-1","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}}"#
+                    )
+                    .events,
+                    vec![Native::Response {
+                        op: 1,
+                        result: Ok(NativeReply::default())
+                    }]
+                );
+                assert_eq!(
+                    decode(
+                        &mut codec,
+                        r#"{"type":"queue_update","steering":["old"],"followUp":[]}"#
+                    )
+                    .events,
+                    vec![Native::QueueChanged(1)]
+                );
+            }
+
+            codec.round_settled();
+
+            codec.encode(2, &Command::Steer("new".into()));
+            assert_eq!(
+                decode(
+                    &mut codec,
+                    r#"{"type":"queue_update","steering":["new"],"followUp":[]}"#
+                )
+                .events,
+                vec![Native::QueueChanged(1)]
+            );
+            assert_eq!(
+                decode(
+                    &mut codec,
+                    r#"{"id":"myrlet-2","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}}"#
+                )
+                .events,
+                vec![Native::Response {
+                    op: 2,
+                    result: Ok(NativeReply::default())
+                }],
+                "drop_before_ack={drop_before_ack}"
+            );
+            assert_eq!(
+                decode(
+                    &mut codec,
+                    r#"{"type":"queue_update","steering":[],"followUp":[]}"#
+                )
+                .events,
+                vec![Native::SteerConsumed { op: 2 }, Native::QueueChanged(0)],
+                "drop_before_ack={drop_before_ack}"
+            );
+        }
+    }
+
+    #[test]
+    fn round_settlement_discards_a_late_clear_queue_correlation() {
+        let mut codec = Codec::default();
+        codec.encode(1, &Command::ClearQueue);
+        codec.round_settled();
+
+        codec.encode(2, &Command::Steer("new".into()));
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"type":"queue_update","steering":["new"],"followUp":[]}"#
+            )
+            .events,
+            vec![Native::QueueChanged(1)]
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"type":"queue_update","steering":[],"followUp":[]}"#
+            )
+            .events,
+            vec![Native::QueueChanged(0)],
+            "a settled clear_queue must not suppress the new round's consumption"
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"id":"myrlet-2","type":"response","command":"steer","success":true,"data":{"disposition":"queued"}}"#
+            )
+            .events,
+            vec![
+                Native::SteerConsumed { op: 2 },
+                Native::Response {
+                    op: 2,
+                    result: Ok(NativeReply::default())
+                }
+            ]
+        );
+        assert_eq!(
+            decode(
+                &mut codec,
+                r#"{"id":"myrlet-1","type":"response","command":"clear_queue","success":true,"data":{"steering":[],"followUp":[]}}"#
+            ),
+            Decoded::default()
+        );
     }
 
     #[test]

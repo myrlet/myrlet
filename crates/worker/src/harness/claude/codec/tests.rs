@@ -41,6 +41,54 @@ fn expired_steer_correlations_are_bounded_and_cleared_on_settlement() {
 }
 
 #[test]
+fn round_settlement_discards_old_steer_correlation_before_the_next_round() {
+    let mut codec = Codec::default();
+    let old: Value =
+        serde_json::from_slice(&codec.encode(1, &Command::Steer("old".into())).unwrap()).unwrap();
+    let old_uuid = old["uuid"].as_str().unwrap();
+    codec.round_settled();
+
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"type":"result","subtype":"success","user_message_uuids":["{old_uuid}"]}}"#
+            )
+        )
+        .events,
+        vec![Native::Settled { interrupted: false }],
+        "an old Steer UUID must not consume work in the next Round"
+    );
+
+    let next: Value =
+        serde_json::from_slice(&codec.encode(2, &Command::Steer("new".into())).unwrap()).unwrap();
+    let next_uuid = next["uuid"].as_str().unwrap();
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"type":"command_lifecycle","command_uuid":"{next_uuid}","state":"queued"}}"#
+            )
+        )
+        .events,
+        vec![Native::Response {
+            op: 2,
+            result: Ok(NativeReply::default())
+        }]
+    );
+    assert_eq!(
+        decode(
+            &mut codec,
+            &format!(
+                r#"{{"type":"command_lifecycle","command_uuid":"{next_uuid}","state":"started"}}"#
+            )
+        )
+        .events,
+        vec![Native::SteerConsumed { op: 2 }]
+    );
+}
+
+#[test]
 fn init_reports_capabilities_and_turns_start() {
     let mut codec = Codec::default();
     assert_eq!(
