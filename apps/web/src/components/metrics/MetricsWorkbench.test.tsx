@@ -61,18 +61,55 @@ it("only reads the chosen Space on open, follows round pages and restores focus 
   const dev = screen.getByRole("button", { name: /dev n=1/ });
   const chart = screen.getByRole("group");
   act(() => dev.focus());
-  fireEvent.mouseEnter(within(chart).getByRole("button", { name: /All roles/ }));
+  fireEvent.mouseMove(within(chart).getByRole("button", { name: /All roles/ }));
   expect(screen.getByRole("complementary")).toHaveTextContent("All roles");
   fireEvent.mouseLeave(chart);
   expect(screen.getByRole("complementary")).toHaveTextContent("dev");
   fireEvent.click(dev);
-  expect(screen.getByText("sample")).toBeVisible();
+  const records = screen.getByRole("region", { name: "Selected records" });
+  expect(within(records).getByText("sample")).toBeVisible();
+  expect(dev).toHaveAttribute("aria-controls", records.id);
+  expect(within(records).getByRole("heading")).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(dev).toHaveFocus();
+  expect(dev).toHaveAttribute("aria-expanded", "false");
+  expect(records).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole("tab", { name: "Wall time" }), { key: "ArrowRight" });
   expect(screen.getByRole("tab", { name: "Rounds" })).toHaveFocus();
   expect(screen.getByText(/2 of 2 settled/)).toBeVisible();
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   await waitFor(() => expect(opener).toHaveFocus());
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps the selected role and exact task reading when a refresh changes the order", async () => {
+  const { client, read } = setup();
+  const other = { ...task, id: "other", createdAtMs: 2, finishedAtMs: 65_432, role: "review" };
+  read.mockImplementation(async id => ({ task: makeTaskRecord(id, { claimedAtMs: 10 }), related: [], relatedTruncated: false }));
+  const dev = { ...task, role: "dev" };
+  const view = render(<Harness client={client} tasks={[other, dev]} />);
+  fireEvent.click(trigger());
+  const plot = await screen.findByRole("slider");
+  expect(plot).toHaveAttribute("aria-valuetext", "other · Queue 8 ms · Active 20 ms · Wait 65,402 ms");
+  fireEvent.keyDown(plot, { key: "End" });
+  expect(plot).toHaveAttribute("aria-valuenow", "2");
+  const row = screen.getByRole("button", { name: /dev n=1/ });
+  act(() => row.focus());
+  fireEvent.click(row, { detail: 1 });
+  expect(row).toHaveFocus();
+  const newest = { ...other, id: "newest", role: "dev-codex", createdAtMs: 3, finishedAtMs: 99_999 };
+  view.rerender(<Harness client={client} tasks={[newest, other, dev]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh metrics" }));
+  await waitFor(() => expect(plot).toHaveAttribute("aria-valuemax", "3"));
+  expect(plot).toHaveAttribute("aria-valuenow", "3");
+  expect(plot).toHaveAttribute("aria-valuetext", "sample · Queue 9 ms · Active 20 ms · Wait 20 ms");
+  expect(row).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("region", { name: "Selected records" })).toHaveTextContent("sample");
+  vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 144));
+  fireEvent(plot, new MouseEvent("pointermove", { bubbles: true, clientX: 25 }));
+  expect(plot).toHaveAttribute("aria-valuenow", "1");
+  fireEvent.keyDown(plot, { key: "ArrowLeft" });
+  expect(plot).toHaveAttribute("aria-valuenow", "2");
 });
 
 it("does not announce a refresh while the first empty Space read is pending", async () => {

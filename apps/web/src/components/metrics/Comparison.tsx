@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { formatCount, formatDuration, formatDurationMs } from "../../format";
 import { isPlainKey } from "../../shared/ui/isPlainKey";
 
@@ -22,6 +22,7 @@ export function navigate(event: KeyboardEvent, selector: string) {
 
 type Column = { label: string; format?: (value: number) => string; ink?: string };
 type Row = {
+  id?: string;
   name: string;
   note?: string;
   strip?: ReactNode;
@@ -29,17 +30,26 @@ type Row = {
   facts: [string, ReactNode][];
   records?: false | (() => ReactNode);
 };
+const rowKey = (row: Row) => row.id ?? row.name;
 
 /** The DOM carries labels and exact values. SVG ink is redundant, so text can
  * reflow instead of shrinking or colliding when the available width changes. */
 export function Comparison({ label, columns, rows, children }: {
   label: string; columns: Column[]; rows: Row[]; children?: ReactNode;
 }) {
-  const [preview, setPreview] = useState<number>();
-  const [pinned, pin] = useState<number>();
-  const [stop, setStop] = useState(0);
-  const current = rows[preview ?? pinned ?? 0] ?? rows[0];
-  const selected = pinned == null ? null : rows[pinned];
+  const [preview, setPreview] = useState<string>();
+  const [pinned, pin] = useState<{ key: string; keyboard: boolean }>();
+  const [stop, setStop] = useState<string>();
+  const selected = rows.find(row => rowKey(row) === pinned?.key);
+  const current = rows.find(row => rowKey(row) === preview) ?? selected ?? rows[0];
+  const tabStop = rows.find(row => rowKey(row) === stop) ?? rows[0];
+  const recordsId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Keyboard activation skips the rest of a potentially very long chart.
+    if (pinned?.keyboard) heading.current?.focus();
+  }, [pinned]);
   const maxima = columns.map((_, i) => {
     const values = rows.map(r => r.values[i]).filter((v): v is number => v != null);
     return new Set(values).size > 1 ? Math.max(...values) : 0;
@@ -54,12 +64,15 @@ export function Comparison({ label, columns, rows, children }: {
           <span>{label}</span>
           {columns.map(c => <span key={c.label}>{c.label}</span>)}
         </div>
-        {rows.map((row, index) => (
-          <button type="button" className="metrics-row" key={index} aria-pressed={pinned === index}
-            tabIndex={index === Math.min(stop, rows.length - 1) ? 0 : -1}
+        {rows.map(row => (
+          <button type="button" className="metrics-row" key={rowKey(row)} aria-pressed={selected === row}
+            ref={selected === row ? trigger : undefined} tabIndex={row === tabStop ? 0 : -1}
+            aria-expanded={row.records ? selected === row : undefined}
+            aria-controls={row.records && selected === row ? recordsId : undefined}
             data-preview={current === row || undefined}
-            onMouseEnter={() => setPreview(index)} onFocus={() => { setPreview(index); setStop(index); }}
-            onBlur={() => setPreview(undefined)} onClick={() => pin(index === pinned ? undefined : index)}>
+            onMouseMove={() => setPreview(rowKey(row))} onFocus={() => { setPreview(rowKey(row)); setStop(rowKey(row)); }}
+            onBlur={() => setPreview(undefined)}
+            onClick={e => pin(selected === row ? undefined : { key: rowKey(row), keyboard: e.detail === 0 })}>
             <span className="metrics-name"><strong>{row.name}</strong> {row.note && <span>{row.note}</span>}{row.strip}</span>
             {columns.map(({ label, format = count, ink }, i) => {
               const v = row.values[i];
@@ -78,10 +91,17 @@ export function Comparison({ label, columns, rows, children }: {
     <aside className="metrics-readout" aria-label="Metric readout" aria-live="polite">
       <h3>{current.name}</h3><p>{current.note}</p>
       <dl>{current.facts.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
-      <p>{current.records ? "Select a row to inspect records below." : "Select a row to pin its reading."}</p>
+      <p>{current === selected ? "Select again to unpin." :
+        current.records ? "Select a row to inspect records below." : "Select a row to pin its reading."}</p>
     </aside>
-    {selected?.records && <section className="metrics-records" aria-label="Selected records">
-      <h3>{selected.name} · {selected.note}</h3>{selected.records()}
+    {selected?.records && <section className="metrics-records" id={recordsId} aria-label="Selected records">
+      <h3 tabIndex={0} ref={heading} onKeyDown={e => {
+        if (e.key !== "Escape" || !isPlainKey(e)) return;
+        e.stopPropagation();
+        trigger.current?.focus();
+        pin(undefined);
+      }}>{selected.name} · {selected.note}<span className="visually-hidden"> · Escape to return to row</span></h3>
+      {selected.records()}
     </section>}
   </div>;
 }

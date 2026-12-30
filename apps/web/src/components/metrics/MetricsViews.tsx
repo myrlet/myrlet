@@ -18,6 +18,8 @@ function Stack({ queue, active, wait, total }: { queue: number; active: number; 
     <rect x={width(queue)} width={width(active)} height="12" fill="var(--metric-input)" />
     <rect x={width(queue + active)} width={width(wait)} height="12" fill="var(--metric-cache)" />
     {[25, 50, 75].map(x => <line key={x} x1={`${x}%`} x2={`${x}%`} y2="12" stroke="var(--border-subtle)" />)}
+    {queue > 0 && active + wait > 0 && <rect x={width(queue)} width="1" height="12" fill="var(--bg-surface)" shapeRendering="crispEdges" />}
+    {active > 0 && wait > 0 && <rect x={width(queue + active)} width="1" height="12" fill="var(--bg-surface)" shapeRendering="crispEdges" />}
   </svg>;
 }
 
@@ -41,7 +43,7 @@ export function WallTime({ model }: Metrics) {
           ["Total wall", milliseconds(row.total)], ["Wait share", percent(row.total ? row.wait / row.total : null)]],
         records: () => <><p>Longest post-claim wait first · Queue / Active / Wait</p>
           {row.rows.map(t => <div key={t.task.id}>{id(t.task)}<Stack {...t} total={longest} />
-            <span>{duration(t.queue)} / {duration(t.active)} / {duration(t.wait)}</span></div>)}</>,
+            <span>{milliseconds(t.queue)} / {milliseconds(t.active)} / {milliseconds(t.wait)}</span></div>)}</>,
       }))}>
       <p>Bars divide cumulative wall time. Columns show independent P50 values, not additive stages.</p>
       <WallPlot rows={all.rows} />
@@ -60,8 +62,9 @@ export function Rounds({ model }: Metrics) {
         values: [r.uncached, r.cache, r.active],
         facts: [["Input + output", count(r.uncached)], ["Reported", `${r.usageN}/${r.pool.length}`],
           ["Cache read", count(r.cache)], ["Cache samples", `${r.cacheN}/${r.pool.length}`], ["Active", milliseconds(r.active)]],
-        records: r.pool.length > 0 && (() => r.pool.map(t => <div key={`${t.task.id}:${t.number}`}>{id(t.task)}<span>R{t.number}</span>
-          <span>{count(t.uncached)} uncached · {count(t.cache ?? null)} cache · {duration(t.active)}</span></div>)),
+        records: r.pool.length > 0 && (() => r.pool.map(t => <div className="metrics-round" key={`${t.task.id}:${t.number}`}>
+          {id(t.task)}<span>R{t.number}</span>
+          <span>{count(t.uncached)} uncached · {count(t.cache ?? null)} cache · {milliseconds(t.active)}</span></div>)),
       }))}>
       <p>Uncached = input + output. Cache reads measure repeated token reads, not context length. Columns scale independently.</p>
     </Comparison>
@@ -129,7 +132,7 @@ export function Capacity({ capacity, truncated }: { capacity: ReturnType<typeof 
       <span>Space queued <b>{truncated ? "≥" : ""}{queued}</b></span>
     </div>
     {rows.length ? <Comparison label="Worker · used / slots" columns={[{ label: "Running" }, { label: "Idle" }, { label: "Other" }, { label: "Free" }]}
-      rows={rows.map(w => ({ name: w.label, note: `${w.used}/${count(w.slots)} · ${w.state}`,
+      rows={rows.map(w => ({ id: w.workerId, name: w.label, note: `${w.used}/${count(w.slots)} · ${w.state}`,
         values: w.free == null ? [null, null, null, null] : [w.running, w.idle, w.other, w.free],
         strip: w.cells && <svg aria-hidden width={w.cells.length * 11} height="11">
           {w.cells.map((status, i) => <g key={i} transform={`translate(${11 * i},0)`}>
