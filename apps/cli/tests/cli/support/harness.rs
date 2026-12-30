@@ -1752,6 +1752,24 @@ pub(crate) fn router(hub: Hub) -> Router {
                         "latencyMs": 15,
                         "timestampMs": 1_700_000_000_000_i64,
                         "error": null
+                    }, {
+                        "eventId": "evt_0123456789abcdef0123456789abcde0",
+                        "webhookId": "ops-alerts",
+                        "eventType": "webhook.test",
+                        "statusCode": 503,
+                        "attempts": 1,
+                        "latencyMs": 12,
+                        "timestampMs": 1_699_999_999_000_i64,
+                        "error": "non-2xx response"
+                    }, {
+                        "eventId": "evt_0123456789abcdef0123456789abcde1",
+                        "webhookId": "ops-alerts",
+                        "eventType": "webhook.test",
+                        "statusCode": null,
+                        "attempts": 1,
+                        "latencyMs": 10000,
+                        "timestampMs": 1_699_999_998_000_i64,
+                        "error": "timed out"
                     }]
                 }))
             }),

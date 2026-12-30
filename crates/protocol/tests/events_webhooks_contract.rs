@@ -463,7 +463,7 @@ fn webhook_onboarding_hint_adds_space_context_only_when_present() {
     let body: EventWebhookBody = EventWebhookBody::from_occurrence(&scoped);
     assert_eq!(
         body.onboarding_hint,
-        "Before acting, read prompt:hub, prompt:space:general, doc:space:general:memory, and doc:space:general:board."
+        "Before acting, read prompt:hub, prompt:space:general, doc:space:general:memory, and doc:space:general:board. For Owner Agents, run myrlet brief --space general and myrlet show prompt:owner."
     );
 
     let worker = EventOccurrence::worker_offline(worker_id(), TS_MS);

@@ -252,7 +252,7 @@ impl EventWebhookBody {
 pub fn webhook_onboarding_hint(space_id: Option<&SpaceId>) -> String {
     match space_id {
         Some(space_id) => format!(
-            "Before acting, read prompt:hub, prompt:space:{space_id}, doc:space:{space_id}:memory, and doc:space:{space_id}:board."
+            "Before acting, read prompt:hub, prompt:space:{space_id}, doc:space:{space_id}:memory, and doc:space:{space_id}:board. For Owner Agents, run myrlet brief --space {space_id} and myrlet show prompt:owner."
         ),
         None => "Before acting, read prompt:hub.".to_owned(),
     }
