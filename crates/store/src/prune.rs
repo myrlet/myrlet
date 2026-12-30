@@ -97,8 +97,11 @@ fn prune(
     tx.commit()?;
 
     if hub_dir.is_some() {
-        reclaim_sqlite(conn)?;
-        checkpoint_truncate(conn)?;
+        let timeout: u32 = conn.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+        conn.busy_timeout(std::time::Duration::ZERO)?;
+        let result = reclaim_sqlite(conn);
+        conn.busy_timeout(std::time::Duration::from_millis(timeout.into()))?;
+        result?;
     }
     let database_bytes_after = hub_dir.map_or(0, sqlite_disk_bytes);
     let database_freed = database_bytes_before.saturating_sub(database_bytes_after);
@@ -205,14 +208,7 @@ fn ignore_busy(error: rusqlite::Error) -> Result<(), rusqlite::Error> {
 fn reclaim_sqlite(conn: &Connection) -> Result<(), StoreError> {
     conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))
         .or_else(ignore_busy)?;
-    match conn.execute_batch("VACUUM") {
-        Ok(()) => {}
-        Err(error) => ignore_busy(error)?,
-    }
-    Ok(())
-}
-
-fn checkpoint_truncate(conn: &Connection) -> Result<(), StoreError> {
+    conn.execute_batch("VACUUM").or_else(ignore_busy)?;
     conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
         .or_else(ignore_busy)?;
     Ok(())
